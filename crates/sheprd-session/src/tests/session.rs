@@ -171,3 +171,65 @@ fn the_most_pressing_state_wins() {
         AgentStatus::Working
     );
 }
+
+#[test]
+fn an_unnamed_workspace_takes_its_agents_title_and_a_named_one_keeps_its_name() {
+    let panes = [Panes::single(terminal("t1")), Panes::single(terminal("t2"))];
+    let workspace = |id, label, custom_label| CoreWorkspace {
+        branch: None,
+        custom_label,
+        worktree: None,
+        cwd: "",
+        id,
+        label,
+    };
+    let tabs = [
+        CoreTab {
+            id: 1,
+            panes: &panes[0],
+            title: "",
+            workspace_id: "auto",
+        },
+        CoreTab {
+            id: 2,
+            panes: &panes[1],
+            title: "",
+            workspace_id: "named",
+        },
+    ];
+    let mut with_title = info("t1", AgentStatus::Idle);
+    with_title.title = Some("  Fix the sidebar  ".to_owned());
+    let mut also_titled = info("t2", AgentStatus::Idle);
+    also_titled.title = Some("Other".to_owned());
+    let infos = [with_title, also_titled];
+    let session = Session::core(
+        [
+            workspace("auto", "folder", false),
+            workspace("named", "mine", true),
+            workspace("idle", "quiet", false),
+        ],
+        tabs,
+        None,
+        |id| infos.iter().find(|info| &info.id == id),
+    );
+    let label = |id| session.workspace(id).unwrap().label.as_str();
+    assert_eq!(label("auto"), "Fix the sidebar");
+    assert_eq!(label("named"), "mine");
+    assert_eq!(label("idle"), "quiet");
+
+    // A terminal with no agent, or no title, leaves the folder's name.
+    let mut plain = info("t1", AgentStatus::Unknown);
+    plain.title = Some("user@host:~".to_owned());
+    let session = Session::core(
+        [workspace("auto", "folder", false)],
+        [CoreTab {
+            id: 1,
+            panes: &panes[0],
+            title: "",
+            workspace_id: "auto",
+        }],
+        None,
+        |_| Some(&plain),
+    );
+    assert_eq!(session.workspace("auto").unwrap().label, "folder");
+}

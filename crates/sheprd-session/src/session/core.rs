@@ -4,6 +4,7 @@
 use super::{Agent, Keeper, Session, Tab, Workspace, Worktree, most_pressing};
 use crate::{CoreTab, SavedWorkspace};
 use sheprd_backend::{AgentStatus, TerminalId, TerminalInfo};
+use std::collections::HashSet;
 
 /// A workspace the app keeps for herdr-core terminals.
 #[derive(Clone, Debug)]
@@ -63,6 +64,8 @@ impl Session {
                 })
                 .collect(),
         };
+        // Workspaces already named after an agent's title: the first one wins.
+        let mut titled = HashSet::new();
         for tab in tabs {
             let id = tab.id.to_string();
             let mut statuses = Vec::new();
@@ -72,6 +75,18 @@ impl Session {
                     continue;
                 };
                 statuses.push(info.agent);
+                // A workspace the user never named shows its agent's title,
+                // as the tab does; naming it stops this for good.
+                let title = info.title.as_deref().map(str::trim).unwrap_or_default();
+                if !title.is_empty()
+                    && !titled.contains(tab.workspace_id)
+                    && let Some(workspace) = session.workspaces.iter_mut().find(|workspace| {
+                        workspace.id == tab.workspace_id && !workspace.custom_label
+                    })
+                {
+                    workspace.label = title.to_owned();
+                    titled.insert(tab.workspace_id.to_owned());
+                }
                 session.agents.push(Agent {
                     focused: false,
                     identity: None,

@@ -77,14 +77,20 @@ fn row(id: &str) -> String {
 }
 
 /// Polls the worker into the view, as the window's tick does, until
-/// `selector` renders or ten seconds pass.
-fn wait_for_row(view: &gpui::Entity<OrchestratorView>, cx: &mut VisualTestContext, selector: &str) {
+/// `selector` renders, or no longer does when `shown` is false, or ten
+/// seconds pass.
+fn wait_for(
+    view: &gpui::Entity<OrchestratorView>,
+    cx: &mut VisualTestContext,
+    selector: &str,
+    shown: bool,
+) {
     let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         cx.update(|_, cx| view.update(cx, |view, cx| view.poll(cx)));
         cx.run_until_parked();
-        if cx.debug_bounds(selector).is_some() {
+        if cx.debug_bounds(selector).is_some() == shown {
             return;
         }
         let snapshot = cx.update(|_, cx| {
@@ -93,25 +99,36 @@ fn wait_for_row(view: &gpui::Entity<OrchestratorView>, cx: &mut VisualTestContex
         });
         assert!(
             Instant::now() < deadline,
-            "{selector} never rendered; last snapshot: {snapshot}"
+            "{selector} never became shown={shown}; last snapshot: {snapshot}"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-#[gpui::test]
-fn pull_requests_and_issues_list_a_local_checkout(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let linked = repository(dir.path());
-    let token = format!("e2e-{}", std::process::id());
-    let github = FakeGithub::start(&token);
-    let main = crate::github::Profile::fixture("penso", Arc::new(token.as_str().into()), &[]);
+fn wait_for_row(view: &gpui::Entity<OrchestratorView>, cx: &mut VisualTestContext, selector: &str) {
+    wait_for(view, cx, selector, true);
+}
+
+/// The linked worktree of [`repository`] in `dir`, viewed by an account
+/// whose `token` reaches a GitHub on loopback.
+fn open<'a>(
+    dir: &Path,
+    token: &str,
+    cx: &'a mut TestAppContext,
+) -> (
+    gpui::Entity<OrchestratorView>,
+    &'a mut VisualTestContext,
+    FakeGithub,
+) {
+    let linked = repository(dir);
+    let github = FakeGithub::start(token);
+    let main = crate::github::Profile::fixture("penso", Arc::new(token.into()), &[]);
     let request = Request {
         target: sheprd_client::ConnectTarget::Local,
         checkout: linked.to_string_lossy().into_owned(),
         workspace_id: "w1".into(),
         token: Some(crate::github::Tokens::new(Some(&main), std::iter::empty())),
-        data_root: Some(dir.path().join("data")),
+        data_root: Some(dir.join("data")),
         azure_store: Default::default(),
         gitlab_store: Default::default(),
         timing: Timing {
@@ -127,6 +144,14 @@ fn pull_requests_and_issues_list_a_local_checkout(cx: &mut TestAppContext) {
     };
     let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::with_repo(request, look, cx));
     cx.simulate_resize(gpui::size(gpui::px(1100.), gpui::px(600.)));
+    (view, cx, github)
+}
+
+#[gpui::test]
+fn pull_requests_and_issues_list_a_local_checkout(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let token = format!("e2e-{}", std::process::id());
+    let (view, cx, github) = open(dir.path(), &token, cx);
 
     // Issues show first; the rewrite named the repository GitHub was asked for.
     wait_for_row(&view, cx, &row("7"));
@@ -146,4 +171,31 @@ fn pull_requests_and_issues_list_a_local_checkout(cx: &mut TestAppContext) {
     wait_for_row(&view, cx, &row("pr/8"));
     let shown = cx.update(|_, cx| view.read(cx).repo_snapshot_for_tests());
     assert!(shown.items.iter().any(|item| item.title == PULL_TITLE));
+}
+
+#[gpui::test]
+fn signing_out_empties_the_lists_and_keeps_what_was_stored(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let token = format!("e2e-signed-out-{}", std::process::id());
+    let (view, cx, _github) = open(dir.path(), &token, cx);
+    wait_for_row(&view, cx, &row("7"));
+
+    let set_signed_out = |signed_out, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let local = sheprd_client::ConnectTarget::Local;
+                view.set_github(&local, None, None, signed_out, cx);
+            });
+        });
+    };
+    set_signed_out(true, cx);
+    wait_for(&view, cx, &row("7"), false);
+
+    // No account yet, but no longer certain: a sign-in is being looked for.
+    set_signed_out(false, cx);
+    wait_for_row(&view, cx, &row("7"));
+
+    // As at a launch signed out: the look ends without an account.
+    set_signed_out(true, cx);
+    wait_for(&view, cx, &row("7"), false);
 }

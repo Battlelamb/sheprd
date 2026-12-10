@@ -33,6 +33,7 @@ mod remote;
 mod repo;
 mod rows;
 mod scope;
+mod sign_in;
 mod stack;
 mod status;
 mod tasks;
@@ -661,47 +662,6 @@ impl OrchestratorView {
         self.live = live;
         self.live_branches = branches;
         self.refresh_rows();
-        cx.notify();
-    }
-
-    /// The account GitHub is read as on `target`; a change syncs that host's
-    /// repositories again at once and reads the open pull request again.
-    pub(crate) fn set_github(
-        &mut self,
-        target: &sheprd_client::ConnectTarget,
-        token: Option<crate::github::Tokens>,
-        login: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let mut changed = false;
-        for repo in self
-            .repos
-            .iter_mut()
-            .filter(|repo| repo.remote.is_none() && repo.request.target == *target)
-        {
-            repo.login = login.clone();
-            let same = match (&token, &repo.request.token) {
-                (Some(new), Some(old)) => new.same(old),
-                (None, None) => true,
-                _ => false,
-            };
-            if same {
-                continue;
-            }
-            repo.request.token = token.clone();
-            if let Some(service) = &repo.service {
-                service.refresh(token.clone());
-            }
-            changed = true;
-        }
-        if !changed {
-            return;
-        }
-        // What the old account read goes, and the open pull request is read
-        // again as the new one: a lookup made signed out was dropped.
-        self.pr.track(None);
-        self.reload_pull_request();
-        self.follow_pull_request();
         cx.notify();
     }
 

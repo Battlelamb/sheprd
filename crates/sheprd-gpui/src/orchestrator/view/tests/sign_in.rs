@@ -207,3 +207,67 @@ fn an_azure_source_waiting_for_a_token_offers_to_connect_azure_devops(cx: &mut T
     assert_eq!(organizations, ["contoso"]);
     assert!(waiting);
 }
+
+#[gpui::test]
+fn the_tick_tells_every_repository_once_no_github_account_is_signed_in(cx: &mut TestAppContext) {
+    let repositories = tempfile::tempdir().unwrap();
+    for folder in ["worktrees", "other"] {
+        gix::init(repositories.path().join(folder)).unwrap();
+    }
+    let (window, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    cx.update(|_, cx| {
+        window.update(cx, |window, cx| {
+            window.config.sidebar_style.activity_bar = true;
+            window.live.status = crate::state::ConnectionStatus::Connected;
+            window.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
+            window.prepare_orchestrator_projects_for_tests(repositories.path(), cx);
+        });
+    });
+    let mut told = |account: crate::github::Auth| -> Vec<bool> {
+        cx.update(|win, cx| {
+            window.update(cx, |window, cx| {
+                window.menu.github = account;
+                window.poll_orchestrators(win, cx);
+                let id = window.activity.section_view.unwrap();
+                let repos = &window.orchestrators[&id].view.read(cx).repos;
+                repos.iter().map(|repo| repo.github_signed_out).collect()
+            })
+        })
+    };
+    // At launch the saved sign-in is not looked for yet.
+    assert_eq!(told(crate::github::Auth::default()), [false, false]);
+    assert_eq!(
+        told(crate::github::Auth::no_account_fixture()),
+        [true, true]
+    );
+    assert_eq!(
+        told(crate::github::Auth::connected_fixture()),
+        [false, false]
+    );
+}
+
+#[gpui::test]
+fn a_sign_out_empties_the_github_lists_without_waiting_for_the_worker(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (request, look) = (request(dir.path()), look());
+    let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::with_repo(request, look, cx));
+    let listed = |view: &mut OrchestratorView| -> Vec<Provider> {
+        let repo = view.repo_mut();
+        let rows = repo.issue_rows.iter();
+        rows.map(|row| repo.snapshot.items[row.item].key.source.provider)
+            .collect()
+    };
+    let (before, after) = view.update(cx, |view, cx| {
+        let updated = "2026-01-01T00:00:00Z";
+        view.repo_mut().snapshot.items = std::sync::Arc::new(vec![
+            item(Provider::Github, "1", "A GitHub issue", updated),
+            item(Provider::Beads, "2", "A Beads issue", updated),
+        ]);
+        view.refresh_rows();
+        let before = listed(view);
+        view.set_github(&sheprd_client::ConnectTarget::Local, None, None, true, cx);
+        (before, listed(view))
+    });
+    assert_eq!(before, [Provider::Beads, Provider::Github]);
+    assert_eq!(after, [Provider::Beads]);
+}

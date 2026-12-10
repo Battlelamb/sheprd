@@ -49,6 +49,8 @@ pub(crate) struct Repo {
     pub(super) issue_matches: Vec<ItemRow>,
     /// The signed-in GitHub login on its host, for "Mine".
     pub(super) login: Option<String>,
+    /// Whether the worker was last told that no GitHub account is signed in.
+    pub(super) github_signed_out: bool,
     /// What it reads from Azure DevOps when no checkout is behind it: an
     /// organization's own pull requests, or a repository browsed to.
     pub(super) remote: Option<RemoteScope>,
@@ -83,6 +85,7 @@ impl Repo {
             task_rows: Vec::new(),
             issue_matches: Vec::new(),
             login: None,
+            github_signed_out: false,
             remote: None,
             pending_dispatches: 0,
             attempted_branches: VecDeque::new(),
@@ -127,6 +130,7 @@ impl Repo {
             task_rows: Vec::new(),
             issue_matches: Vec::new(),
             login: None,
+            github_signed_out: false,
             remote: Some(scope),
             pending_dispatches: 0,
             attempted_branches: VecDeque::new(),

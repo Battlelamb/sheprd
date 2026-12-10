@@ -68,7 +68,9 @@ impl Render for SheprdWindow {
         // leaves none behind.
         if let Some(marks) = crate::mark_layer::Marks::of(window, cx) {
             marks.begin_frame(cx.entity_id());
-            if sidebar.is_none() && !self.hosted {
+            if sidebar.is_some() {
+                marks.note_drawn(self.sidebar_view.entity_id());
+            } else if !self.hosted {
                 marks.forget(self.sidebar_view.entity_id());
             }
         }

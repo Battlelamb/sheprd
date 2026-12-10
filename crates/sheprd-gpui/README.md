@@ -2925,7 +2925,9 @@ window at once, and `sheprd ui panel NAME` shows a section.
   counts what needs you.
 - **Pull requests** and **Issues** list every repository the connected hosts'
   workspaces hold (see [Orchestrator](#orchestrator)). Refresh spins while a
-  sync runs.
+  sync runs. Each icon counts its open items; `[sidebar] pull_requests_count =
+  false` and `[sidebar] issues_count = false` (**Settings > Sidebar**) turn a
+  count off and keep its section.
 - **Ports** lists every TCP port your user listens on in this computer,
   whoever started it: the app or script behind it (`vite`, `next dev`,
   `manage.py runserver`), its project, CPU and memory, uptime, and the

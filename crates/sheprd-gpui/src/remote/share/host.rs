@@ -17,8 +17,12 @@ use sheprd_remote_control::control::{
 };
 use std::{collections::BTreeMap, sync::atomic::AtomicBool, time::Duration};
 
-/// Maximum JSON answer read from `sheprd-remote-control share` on a host.
-const OUTPUT: u64 = 256 * 1024;
+/// Maximum JSON answer read from `sheprd-remote-control share` on a host: a
+/// preview may carry a link card of up to [`sheprd_relay::wire::MAX_CARD`]
+/// PNG bytes in base64, plus the preview text and the rest of the answer.
+const OUTPUT: u64 = (sheprd_relay::wire::MAX_CARD.div_ceil(3) * 4 + TEXT) as u64;
+/// Room in [`OUTPUT`] for everything but the card's base64.
+const TEXT: usize = 256 * 1024;
 /// How long a remote host may stay silent while probing, previewing, or
 /// connecting to a relay to create a share.
 const IDLE: Duration = Duration::from_secs(25);
@@ -327,6 +331,30 @@ mod tests {
             ..local
         };
         assert_eq!(remote_pane_id(&remote_core), "core:t1");
+    }
+
+    #[test]
+    fn output_limit_fits_largest_card_preview() {
+        let card = sheprd_remote_control::control::sharing::CardImage {
+            png: "A".repeat(sheprd_relay::wire::MAX_CARD.div_ceil(3) * 4),
+            width: 1200,
+            height: 630,
+            token: "t".repeat(64),
+        };
+        let entries = (0..32)
+            .map(|_| sheprd_remote_control::control::sharing::PreviewEntry {
+                role: sheprd_remote_control::control::sharing::PreviewRole::Agent,
+                text: "\u{1F600}".repeat(240),
+            })
+            .collect();
+        let answer = HostResponse::Preview(SharePreview {
+            entries,
+            truncated: true,
+            total_entries: 500,
+            card: Some(card),
+        });
+        let json = serde_json::to_vec(&answer).unwrap();
+        assert!(json.len() as u64 <= OUTPUT, "{} > {OUTPUT}", json.len());
     }
 
     #[test]

@@ -41,6 +41,7 @@ data class Transcript(
     val plan: List<PlanEntry> = emptyList(),
     @SerialName("pull_requests") val pullRequests: List<ChatPullRequest> = emptyList(),
     val queued: List<Queued> = emptyList(),
+    @SerialName("prompt_delivery_v1") val promptDelivery: Boolean = false,
     @SerialName("read_only") val readOnly: Boolean = false,
     /** The service that owns the conversation, such as `t3_code`, when it runs apart from the chat's agent. */
     val service: String? = null,

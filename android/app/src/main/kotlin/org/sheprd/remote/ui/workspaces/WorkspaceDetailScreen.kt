@@ -667,6 +667,7 @@ fun ComputerDetailScreen(
                 }
             }
             item { ComputerAddressesCard(fleet, machine) }
+            item { org.sheprd.remote.ui.chat.ComputerOutbox(fleet, pc) }
             item {
                 ComputerAgentsCard(
                     fleet = fleet,

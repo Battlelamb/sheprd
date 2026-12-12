@@ -365,7 +365,14 @@ impl Chat {
         if relays_guest(&command) {
             return Ok(Some(sheprd_chat_protocol::Rejection::Unsupported));
         }
-        let id = CommandId::random();
+        self.command_with_id(CommandId::random(), command).await
+    }
+
+    pub(crate) async fn command_with_id(
+        &self,
+        id: CommandId,
+        command: Command,
+    ) -> Result<Option<sheprd_chat_protocol::Rejection>> {
         let (sender, receiver) = oneshot::channel();
         {
             let writer = lock(&self.writer);

@@ -230,6 +230,25 @@ class RemoteClient(
         ).rejected
     }
 
+    @Serializable
+    internal data class Delivery(val status: String, val reason: String? = null)
+
+    internal suspend fun delivery(
+        pane: String,
+        id: String,
+        bearer: String,
+        target: JsonElement,
+        prompt: ChatCommand.Prompt?,
+    ): Delivery = send(
+        if (prompt == null) "GET" else "POST",
+        "/api/chat/${seg(pane)}/deliveries/$id",
+        bodyJson = prompt?.let { buildJsonObject {
+            put("target", target)
+            put("prompt", it.toJsonObject())
+        }.toString() },
+        bearer = bearer,
+    )
+
     suspend fun uploadChatImage(bytes: ByteArray, pane: String, bearer: String): String {
         @Serializable data class Answer(val id: String)
         return sendBinary<Answer>("POST", "/api/chat/${seg(pane)}/upload", bytes, bearer, timeoutSec = 60).id

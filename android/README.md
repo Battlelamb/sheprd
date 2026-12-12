@@ -2,6 +2,8 @@
 
 Native Android client for Sheprd's remote control (`sheprd-remote-control`), built with Jetpack Compose, Material 3 Expressive (Material You dynamic color), and a modular Kotlin/JVM core verified against the repository's Rust test vectors and v2 JSON fixtures.
 
+See [offline messages and delivery recovery](../docs/mobile-outbox.md).
+
 ## Highlights (À la Android)
 
 - **Material 3 Expressive + Dynamic Color:** Adapts to the device wallpaper on Android 12+, supports Light / Dark / System appearance (terminals always stay dark), edge-to-edge drawing, and predictive back gestures.

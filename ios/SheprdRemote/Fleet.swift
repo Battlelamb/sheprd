@@ -44,8 +44,7 @@ final class Fleet {
     /// Low-frequency, value-deduplicated signals derived from `machines`
     /// so root/toolbar SwiftUI views never invalidate on routine status ticks.
     @ObservationIgnored let signals = FleetSignals()
-    /// How each computer's addresses fared in its link's latest race, apart
-    /// from `machines` so a retry redraws only the computer's page.
+    /// Kept apart so a retry redraws only the computer’s page.
     private(set) var attempts: [String: AddressAttempts] = [:]
     /// Each computer's latest link events, for an agent's `sheprd phone links`.
     @ObservationIgnored private(set) var linkLogs: [String: LinkLog] = [:]
@@ -57,7 +56,6 @@ final class Fleet {
     private var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
     private var chats: [PaneKey: ChatStore] = [:]
-    /// Questions from tapped notifications for chats not yet opened.
     @ObservationIgnored private var seededQuestions: [PaneKey: Permission] = [:]
     private var terms: [PaneKey: TermStore] = [:]
     /// How many views show each chat or terminal: iPad windows can show
@@ -114,6 +112,7 @@ final class Fleet {
     private static let slowCall: Duration = .seconds(5)
     /// Commands sent to chats that have not come back yet.
     let pending = PendingCommands()
+    let outbox = PhoneOutbox()
     private var active = false
     let sessions: Sessions
     let cache: Cache
@@ -143,6 +142,7 @@ final class Fleet {
         }
         let wanted = Set(computers.map(\.device))
         for machine in machines where !wanted.contains(machine.id) {
+            outbox.forget(machine.id)
             carrier?.forget(machine.id)
             stopLink(machine.id)
             cache.clear(machine.id)
@@ -880,7 +880,7 @@ final class Fleet {
                 for store in chats.values where store.key.device == device { store.markStale() }
                 onOffline?(device)
             }
-            if case .revoked = status { stopLink(device) }
+            if case .revoked = status { outbox.forget(device); stopLink(device) }
             // A race is over once the link is up or down: the addresses
             // still trying lost to the winner, which may then have failed.
             if status != .connecting, attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }

@@ -61,6 +61,8 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `Spikes/` | Phase 0 spikes (`docs/ios-spikes.md`) |
 | `tools/` | The simulator loop's control client and the TestFlight upload scripts |
 
+See [offline messages and delivery recovery](../docs/mobile-outbox.md).
+
 ## Build and test
 
 Requires Xcode 27 or later (App Store uploads need the iOS 27 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).

@@ -81,6 +81,35 @@ impl<R: FnMut(Update)> Session<R> {
             None => {}
         }
         let rejected = match command {
+            Command::DeliverPrompt {
+                target,
+                draft_editor,
+                text,
+                attachments,
+                origin,
+            } => {
+                if !target.matches(&self.transcript, self.cursor())
+                    || text.trim_start().starts_with('/')
+                {
+                    Err(Rejection::NotReady)
+                } else {
+                    // Never clear a newer draft (including identical words
+                    // typed by another client) on delayed delivery.
+                    let clear = draft_editor.filter(|editor| {
+                        self.transcript
+                            .draft
+                            .as_ref()
+                            .is_some_and(|draft| draft.editor == *editor && draft.text == text)
+                    });
+                    let result = self.prompt(id, text, attachments, Some(origin));
+                    if result.is_ok()
+                        && let Some(editor) = clear
+                    {
+                        let _ = self.set_draft(String::new(), editor);
+                    }
+                    result
+                }
+            }
             Command::Prompt {
                 text,
                 attachments,

@@ -96,6 +96,7 @@ struct ChatScreen: View {
                 // here, where it explains why the chat can't load.
                 VStack(spacing: 0) {
                     ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    if let store { OutboxPanel(store: store, online: false) }
                     ContentUnavailableView {
                         Label("Can't show this conversation", systemImage: "text.bubble")
                     } description: {
@@ -109,6 +110,7 @@ struct ChatScreen: View {
             } else {
                 VStack(spacing: 0) {
                     ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    if let store { OutboxPanel(store: store, online: false) }
                     ProgressView("Loading the chat…").frame(maxHeight: .infinity)
                 }
             }

@@ -349,6 +349,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
 impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn new(mut config: Config, outbox: rpc::Outbox, report: R) -> Self {
         let mut transcript = Transcript::new(config.agent.clone());
+        transcript.prompt_delivery_v1 = true;
         transcript.draft = Some(Draft::default());
         // The saved conversation keeps Sheprd's notes; the chat shows the
         // person's words only, and the notes say what not to tell again.

@@ -63,6 +63,10 @@ struct CatalogControls: View {
                 .padding(2)
                 .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
             }
+            CatalogSection(title: "On this phone", note: "Saved here until the computer accepts it.") {
+                OutboxRow(number: 1, text: "Label both trailheads.", pictures: 1, locked: false, edit: {}, remove: {})
+                OutboxRow(number: 2, text: "Shorten the labels.", pictures: 0, locked: true, edit: {}, remove: {})
+            }
             CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
                 NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})

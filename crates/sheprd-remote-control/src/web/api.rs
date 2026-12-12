@@ -377,6 +377,9 @@ pub(super) async fn command(
     // connection says where it typed, whatever the phone claims. Only
     // whether the person spoke comes from the phone.
     let command = match command {
+        Command::DeliverPrompt { .. } => {
+            return Err(ApiError::Invalid("use the delivery endpoint"));
+        }
         Command::Prompt {
             text,
             attachments,

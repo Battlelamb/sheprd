@@ -1,0 +1,286 @@
+package org.sheprd.remote.data
+
+import android.content.Context
+import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.security.KeyStore
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.encodeToJsonElement
+import org.sheprd.model.ChatCommand
+import org.sheprd.model.Cursor
+import org.sheprd.model.OptionCategory
+import org.sheprd.model.OptionKind
+import org.sheprd.model.PaneKey
+import org.sheprd.model.SheprdJson
+import org.sheprd.model.Transcript
+import org.sheprd.model.hints
+
+@Serializable
+internal data class DeliveryTarget(
+    val epoch: String,
+    val agent: String,
+    val model: String?,
+    @SerialName("auto_accept") val autoAccept: Boolean,
+    val seq: Long? = null,
+) {
+    val label get() = listOfNotNull(agent, model, if (autoAccept) "Auto-accept on" else "Auto-accept off").joinToString(" · ")
+
+    companion object {
+        fun of(chat: Transcript, cursor: Cursor) = DeliveryTarget(
+            cursor.epoch,
+            chat.agent,
+            chat.options.firstNotNullOfOrNull {
+                if (it.category == OptionCategory.MODEL) (it.kind as? OptionKind.Select)?.current else null
+            },
+            chat.autoAccept,
+        )
+    }
+}
+
+@Serializable
+internal data class PhonePrompt(
+    val key: PaneKey,
+    val pin: String,
+    val cursor: Cursor,
+    val target: DeliveryTarget,
+    val text: String,
+    val created: Long = System.currentTimeMillis(),
+    val id: String = UUID.randomUUID().toString(),
+    val slot: String = "",
+    val uncertain: Boolean = false,
+    val refusal: String? = null,
+) {
+    val age get() = System.currentTimeMillis() - created
+}
+
+internal data class SavedPrompt(val message: PhonePrompt, val pictures: List<ByteArray>) {
+    val size get() = message.text.toByteArray().size + pictures.sumOf { it.size }
+    val expired get() = message.age >= 7 * 86_400_000L
+    val id get() = message.id
+}
+
+internal fun List<SavedPrompt>.withinLimits(): Boolean =
+    size <= 50 && sumOf { it.size } <= 32 * 1024 * 1024 &&
+        groupingBy { it.message.key }.eachCount().all { it.value <= 10 } &&
+        all { it.message.text.toByteArray().size <= 262144 && it.pictures.size <= 4 &&
+            it.pictures.all { image -> image.size in 1..3_500_000 } }
+
+/** The picker grant may disappear on restart. Copy every picture or refuse the entire send. */
+internal suspend fun readPictures(context: Context, uris: List<Uri>): List<ByteArray> = withContext(Dispatchers.IO) {
+    require(uris.size <= 4)
+    uris.map { uri ->
+        requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+            val buffer = ByteArray(3_500_001)
+            var count = 0
+            while (count < buffer.size) {
+                val n = input.read(buffer, count, buffer.size - count)
+                if (n <= 0) break
+                count += n
+            }
+            require(count in 1..3_500_000)
+            buffer.copyOf(count)
+        }
+    }
+}
+
+/** One encrypted record per message. No picker URIs, auth tokens or upload handles on disk. */
+private class OutboxDisk(context: Context) {
+    private val dir = File(context.noBackupFilesDir, "phone-outbox")
+    private val alias = "sheprd-private-outbox-v1"
+    private val keys by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
+
+    private fun secret(): SecretKey = (keys.getKey(alias, null) as? SecretKey) ?: KeyGenerator
+        .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+            generateKey()
+        }
+
+    private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
+
+    fun read(): List<SavedPrompt> = dir.listFiles().orEmpty().filter { it.extension == "msg" }.sortedBy { it.name }.map { file ->
+        DataInputStream(AtomicFile(file).openRead()).use { input ->
+            val cipher = cipher()
+            val iv = ByteArray(12).also { input.readFully(it) }
+            cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, iv))
+            DataInputStream(cipher.doFinal(input.readBytes()).inputStream()).use { data ->
+                fun block(max: Int): ByteArray {
+                    val size = data.readInt()
+                    require(size in 1..max)
+                    return ByteArray(size).also { data.readFully(it) }
+                }
+                val message = SheprdJson.decodeFromString<PhonePrompt>(block(2_000_000).decodeToString())
+                val count = data.readInt()
+                require(count in 0..4)
+                SavedPrompt(message, List(count) { block(3_500_000) })
+            }
+        }
+    }
+
+    fun save(old: List<SavedPrompt>, rows: List<SavedPrompt>) {
+        // Slot is stable through edits and retries, unlike the attempt UUID.
+        dir.mkdirs()
+        for (row in rows) {
+            if (old.any { it === row }) continue
+            val file = AtomicFile(File(dir, row.message.slot + ".msg"))
+            val cipher = cipher().apply { init(Cipher.ENCRYPT_MODE, secret()) }
+            val bytes = java.io.ByteArrayOutputStream()
+            DataOutputStream(bytes).use { data ->
+                fun block(value: ByteArray) { data.writeInt(value.size); data.write(value) }
+                block(SheprdJson.encodeToString(row.message).encodeToByteArray())
+                data.writeInt(row.pictures.size)
+                row.pictures.forEach { block(it) }
+            }
+            val stream = file.startWrite()
+            try {
+                stream.write(cipher.iv)
+                stream.write(cipher.doFinal(bytes.toByteArray()))
+                file.finishWrite(stream)
+            } catch (failure: Exception) {
+                file.failWrite(stream)
+                throw failure
+            }
+        }
+        for (row in old) if (rows.none { it.message.slot == row.message.slot }) {
+            val file = File(dir, row.message.slot + ".msg")
+            AtomicFile(file).delete()
+            check(!file.exists())
+        }
+        if (rows.isEmpty() && old.isNotEmpty()) keys.deleteEntry(alias)
+    }
+}
+
+internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) {
+    private val disk = OutboxDisk(context)
+    private val lock = Mutex()
+    private var loaded = false
+    private val forgotten = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    val rows = MutableStateFlow<List<SavedPrompt>>(emptyList())
+    val progress = MutableStateFlow<Map<PaneKey, String>>(emptyMap())
+    val error = MutableStateFlow<String?>(null)
+
+    fun forget(device: String) {
+        forgotten.add(device)
+        scope.launch { load() }
+    }
+
+    suspend fun load() = change { it }
+
+    private suspend fun change(transform: (List<SavedPrompt>) -> List<SavedPrompt>): Boolean =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                try {
+                    if (!loaded) {
+                        rows.value = disk.read()
+                        loaded = true
+                    }
+                    val next = transform(rows.value).filterNot { it.expired || it.message.key.device in forgotten }
+                    if (!next.withinLimits()) {
+                        error.value = "Outbox full or message too large. Your draft was kept."
+                        return@withLock false
+                    }
+                    disk.save(rows.value, next)
+                    rows.value = next
+                    error.value = null
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    error.value = "Couldn’t access the private outbox. Unlock the phone or check free space."
+                    false
+                }
+            }
+        }
+
+    suspend fun enqueue(row: SavedPrompt) = row.message.key.device !in forgotten && change { old ->
+        val last = old.lastOrNull()?.message?.slot?.substringBefore('-')?.toLongOrNull() ?: 0L
+        old + row.copy(message = row.message.copy(slot = maxOf(last + 1, row.message.created).toString() + "-" + row.id))
+    } && row.message.key.device !in forgotten
+
+    suspend fun edit(row: SavedPrompt, remove: Boolean = false, duplicate: Boolean = false) {
+        if (progress.value.containsKey(row.message.key)) return
+        change { list ->
+            list.mapNotNull { old ->
+                when {
+                    old.id != row.id -> old
+                    remove -> null
+                    old.message.uncertain && !duplicate -> old
+                    else -> row.copy(message = row.message.copy(id = UUID.randomUUID().toString(), uncertain = false, refusal = null))
+                }
+            }
+        }
+    }
+
+    suspend fun deliver(fleet: FleetController, batch: List<SavedPrompt>, target: DeliveryTarget, checkOnly: Boolean = false, active: () -> Boolean = { true }) {
+        val key = batch.first().message.key
+        val before = progress.value
+        if (key in before || !progress.compareAndSet(before, before + (key to "Checking delivery…"))) return
+        try {
+            for (row in batch) {
+                val msg = row.message
+                fun first() = rows.value.firstOrNull { it.message.key == key && it.message.pin == msg.pin }?.id == row.id
+                if (!active() || !first() || row.expired || msg.uncertain != checkOnly || key.device in forgotten) return
+                val (client, bearer) = fleet.sessionFor(key.device)
+                if (client.fingerprint.hex != msg.pin) return
+                val command = if (checkOnly) null else {
+                    if (target.epoch != msg.target.epoch) return
+                    val ids = row.pictures.mapIndexed { index, bytes ->
+                        progress.update { it + (key to "Uploading picture ${index + 1} of ${row.pictures.size}…") }
+                        client.uploadChatImage(bytes, key.pane, bearer)
+                    }
+                    progress.update { it + (key to "Sending to ${target.agent}…") }
+                    if (!change { list -> list.map {
+                        if (it.id == msg.id) it.copy(message = it.message.copy(uncertain = true, target = target)) else it
+                    } } || !first() || key.device in forgotten) return
+                    ChatCommand.Prompt(msg.text, ids, fleet.settings.value.shortcuts.hints())
+                }
+                if (!active()) return
+                val reply = client.delivery(key.pane, msg.id, bearer, SheprdJson.encodeToJsonElement(target), command)
+                when (reply.status) {
+                    "accepted" -> if (!change { rows -> rows.filterNot { it.id == msg.id } }) return
+                    "rejected", "full", "unsupported", "gone" -> {
+                        change { rows -> rows.map {
+                            if (it.id != msg.id) it else it.copy(message = it.message.copy(
+                                id = UUID.randomUUID().toString(), uncertain = false, refusal = reply.reason ?: reply.status,
+                            ))
+                        } }
+                        return
+                    }
+                    else -> {
+                        error.value = "No confirmed receipt. Check the chat before sending another copy."
+                        return
+                    }
+                }
+                if (checkOnly) return
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error.value = "Connection interrupted. Check delivery before retrying."
+        } finally {
+            progress.update { it - key }
+        }
+    }
+}

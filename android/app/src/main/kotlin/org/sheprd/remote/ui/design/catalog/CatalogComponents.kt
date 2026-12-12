@@ -371,6 +371,10 @@ internal fun ControlsPage() {
             }
         }
     }
+    CatalogSection("On this phone") {
+        org.sheprd.remote.ui.chat.OutboxRow(1, "Label both trailheads.", 1, false, {}, {})
+        org.sheprd.remote.ui.chat.OutboxRow(2, "Shorten the labels.", 0, true, {}, {})
+    }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
         NextStepSuggestions(

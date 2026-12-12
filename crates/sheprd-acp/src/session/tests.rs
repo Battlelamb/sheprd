@@ -21,6 +21,7 @@ mod checkpoint;
 mod commands;
 mod component;
 mod continued;
+mod delivery;
 mod delta_snapshot;
 mod drafts;
 mod find;

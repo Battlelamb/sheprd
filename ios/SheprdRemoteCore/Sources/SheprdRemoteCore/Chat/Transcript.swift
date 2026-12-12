@@ -73,6 +73,7 @@ public struct Transcript: Codable, Hashable, Sendable {
     /// Pull requests the agent worked on, in the order first seen.
     public var pullRequests: [ChatPullRequest] = []
     public var queued: [Queued] = []
+    public var promptDelivery = false
     public var readOnly = false
     /// The service that owns the conversation, such as T3 Code, when it
     /// runs apart from the chat's pane; `nil` from programs that name none.
@@ -90,6 +91,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         case truncated, turn, usage, briefs
         case autoAccept = "auto_accept"
         case pullRequests = "pull_requests"
+        case promptDelivery = "prompt_delivery_v1"
         case readOnly = "read_only"
     }
 
@@ -111,6 +113,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         plan = try c.decodeIfPresent([PlanEntry].self, forKey: .plan) ?? []
         pullRequests = try c.decodeIfPresent([ChatPullRequest].self, forKey: .pullRequests) ?? []
         queued = try c.decodeIfPresent([Queued].self, forKey: .queued) ?? []
+        promptDelivery = try c.decodeIfPresent(Bool.self, forKey: .promptDelivery) ?? false
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
         service = try c.decodeIfPresent(ChatService.self, forKey: .service)
         session = try c.decodeIfPresent(SessionInfo.self, forKey: .session)

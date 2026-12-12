@@ -14,16 +14,618 @@ iframe{width:100%;border:1px solid var(--line);border-radius:12px;background:var
 .doc h2{margin:22px 0 8px}.doc h3{font-size:14px}
 @media (max-width:820px){body{grid-template-columns:1fr}aside{position:static;height:auto}}
 </style></head><body>
-<aside><b>Queue and CI review</b><div class="g">Overview</div><a href="#talk">What we discussed</a><a href="#fix">Corrections</a><a href="#files">Files</a><a href="#b0">Sources and numbers</a><div class="g">Briefings</div><a href="#b0">0 · North star, numbers and sources</a><a href="#b1">1 · What CI costs today</a><a href="#b2">2 · The train, the Mac minis, a smaller build</a><a href="#b3">3 · Everything in one plan</a><a href="#b4">4 · Plan + pods and locks</a><a href="#b5">5 · Adaptive queue + hot-file split</a><a href="#b6">6 · Suggested pods + GitButler, jj, Sapling, Mercurial</a><div class="g">Design</div><a href="#plan">docs/queue-plan.md</a></aside>
+<aside><b>Queue and CI review</b><div class="g">Overview</div><a href="#talk">What we discussed</a><a href="#fix">Corrections</a><a href="#files">Files</a><a href="#ideas">Every idea</a><a href="#data">Data appendix</a><a href="#b0">Sources and numbers</a><div class="g">Briefings</div><a href="#b0">0 · North star, numbers and sources</a><a href="#b1">1 · What CI costs today</a><a href="#b2">2 · The train, the Mac minis, a smaller build</a><a href="#b3">3 · Everything in one plan</a><a href="#b4">4 · Plan + pods and locks</a><a href="#b5">5 · Adaptive queue + hot-file split</a><a href="#b6">6 · Suggested pods + GitButler, jj, Sapling, Mercurial</a><div class="g">Design</div><a href="#plan">docs/queue-plan.md</a></aside>
 <main><div style="border:2px solid var(--c1);border-radius:14px;padding:14px 18px;margin:0 0 16px;background:var(--card)"><div style="font-size:12px;color:var(--ink2);text-transform:uppercase;letter-spacing:.05em">North star</div><div style="font-size:19px;font-weight:700;margin:2px 0 4px">Work faster and merge faster in a world of many agents, using less compute.</div><div style="font-size:13px;color:var(--ink2)">Baselines on Dec 11–12, 2026: <b>2.8 h</b> median from PR opened to merged · <b>26.8 min</b> per PR CI run, plus about 15 min waiting for a Linux ARM runner · <b>607 runner-min</b> per merged PR. Every number in these pages can be recomputed with <code>python3 docs/queue-briefings/data/analyze.py</code>; briefing 0 lists each one with its source.</div></div>
 <h1>Queue and CI: everything we discussed</h1><p class="sub">Dec 12, 2026. Seven HTML briefings (0 to 6), the design doc, and the corrections, in reading order. Each briefing is also saved alone in <code>docs/queue-briefings/</code>. The numbers come from Dec 11–12 GitHub Actions data and this computer; estimates are marked in each briefing.</p>
-<h2 id="talk">What we discussed</h2><div class="card"><ol class="tl"><li><b>Make CI faster with 30 worktrees: a local merge queue?</b><br><span>Batch PRs into one branch, run CI once, work out the culprit from conflicts, crate ownership and local bisection, send fixes back to each agent. Also: limit concurrent builds, per-crate tests before push, flake handling.</span></li><li><b>A way to skip CI on PRs, like a .ci_ignore?</b><br><span>Already there: every PR workflow skips draft PRs. Avoid <code>[skip ci]</code> (it leaks into main and release notes). The catch is landing a draft, handled by fast-forwarding.</span></li><li><b>Merge all PRs into one and send fixes back, rather than 30 PRs for 10 hours</b><br><span>A batch-first loop: a failing PR is dropped and the rest land; Linux failures come back within minutes from a local run.</span></li><li><b>Look at the last two days of CI: how PRs interconnect and what we'd save</b><br><span>1,644 runs, about 53k runner-minutes, 52% of PR CI runs cancelled, about 65% savings estimated (since measured exactly: 68,015 min, 53.5%, −61% modelled; see briefing 0). Half the mobile PRs also touch desktop code, so lanes share one train.</span></li><li><b>Quick checks on each PR, as an HTML briefing</b><br><span>Briefing 1. Lint checks already run in under a minute; a fast <code>cargo check</code> needs a warm runner.</span></li><li><b>Show the same diagrams with Luau, natively in the chat</b><br><span>A native <code>show</code> view with 7 tabs (not kept as HTML; briefing 1 holds the same data).</span></li><li><b>Be bolder</b><br><span>Your own machines as CI, land after Linux passes with macOS and Windows checking afterwards (72% of failures show on Linux), clippy is the step that fails most (corrected: tests fail most, 20 of 43 failed runs vs 11), <code>sheprd-gpui</code> is 58% of the Rust code. A native view: “The Sheprd train”.</span></li><li><b>No quick-check gate; split the hot files: yes; queue v2; groups → dev → main; use the 4 Mac minis; prebuilt crates</b><br><span>Briefing 2: grouping by shared files gives one group, the Mac mini farm, 60% of <code>target/</code> is incremental, ways to make the build smaller.</span></li><li><b>Local checks posted to the PR and rail, slow CI by failure rate, tests from the changes, a confidence score, one shared target dir, a queue view</b><br><span>Briefing 3: check slots instead of one shared <code>target/</code>, choosing tests by module, staging checks by how often they find failures, the score, mockups of the board and inbox.</span></li><li><b>Mix in <code>sheprd lock</code>: several agents in one worktree</b><br><span>Briefing 4: pods, with one PR per feature cut out by commit trailer.</span></li><li><b>Write the queue v2 design doc</b><br><span><code>docs/queue-plan.md</code>: the queue runs inside <code>sheprd-automate</code>, and the <code>main</code> stage runs on the Mac minis' existing Tart runners.</span></li><li><b>Make it adapt to load; save and combine every briefing; include the hot-file split</b><br><span>Briefing 5 and this page. Correction: <code>chat.rs</code> was not a real hot file.</span></li><li><b>Suggest pods automatically (one worktree, one tab per agent); learn from Mercurial, GitButler, Sapling and jj while keeping Git</b><br><span>Briefing 6: two of your current worktrees change 59 of the same files, likely the same work twice. Pod suggestions at launch and while agents work, merging worktrees into a pod, and ideas to borrow: hunk routing (GitButler), change IDs and an operation log with undo (jj), following rewrites (Sapling), phases and successor markers (Mercurial). jj stays an opt-in spike: it doesn't support Git worktrees.</span></li><li><b>Update the briefings: every source, meaningful data a reader can check, and the north star first</b><br><span>Briefing 0 and <code>data/</code>: every job of all 1,644 runs fetched, a script that recomputes every number, and each number's source. Runner time is 68,015 min measured (not ~53k); tests, not clippy, failed most; savings modelled at −61%. North star baselines: 2.8 h median to merge, 26.8 min per PR CI run, 607 runner-min per merged PR.</span></li></ol></div>
+<h2 id="talk">What we discussed</h2><div class="card"><ol class="tl"><li><b>Make CI faster with 30 worktrees: a local merge queue?</b><br><span>Batch PRs into one branch, run CI once, work out the culprit from conflicts, crate ownership and local bisection, send fixes back to each agent. Also: limit concurrent builds, per-crate tests before push, flake handling.</span></li><li><b>A way to skip CI on PRs, like a .ci_ignore?</b><br><span>Already there: every PR workflow skips draft PRs. Avoid <code>[skip ci]</code> (it leaks into main and release notes). The catch is landing a draft, handled by fast-forwarding.</span></li><li><b>Merge all PRs into one and send fixes back, rather than 30 PRs for 10 hours</b><br><span>A batch-first loop: a failing PR is dropped and the rest land; Linux failures come back within minutes from a local run.</span></li><li><b>Look at the last two days of CI: how PRs interconnect and what we'd save</b><br><span>1,644 runs, about 53k runner-minutes, 52% of PR CI runs cancelled, about 65% savings estimated (since measured exactly: 68,015 min, 53.5%, −61% modelled; see briefing 0). Half the mobile PRs also touch desktop code, so lanes share one train.</span></li><li><b>Quick checks on each PR, as an HTML briefing</b><br><span>Briefing 1. Lint checks already run in under a minute; a fast <code>cargo check</code> needs a warm runner.</span></li><li><b>Show the same diagrams with Luau, natively in the chat</b><br><span>A native <code>show</code> view with 7 tabs (not kept as HTML; briefing 1 holds the same data).</span></li><li><b>Be bolder</b><br><span>Your own machines as CI, land after Linux passes with macOS and Windows checking afterwards (72% of failures show on Linux), clippy is the step that fails most (corrected: tests fail most, 20 of 43 failed runs vs 11), <code>sheprd-gpui</code> is 58% of the Rust code. A native view: “The Sheprd train”.</span></li><li><b>No quick-check gate; split the hot files: yes; queue v2; groups → dev → main; use the 4 Mac minis; prebuilt crates</b><br><span>Briefing 2: grouping by shared files gives one group, the Mac mini farm, 60% of <code>target/</code> is incremental, ways to make the build smaller.</span></li><li><b>Local checks posted to the PR and rail, slow CI by failure rate, tests from the changes, a confidence score, one shared target dir, a queue view</b><br><span>Briefing 3: check slots instead of one shared <code>target/</code>, choosing tests by module, staging checks by how often they find failures, the score, mockups of the board and inbox.</span></li><li><b>Mix in <code>sheprd lock</code>: several agents in one worktree</b><br><span>Briefing 4: pods, with one PR per feature cut out by commit trailer.</span></li><li><b>Write the queue v2 design doc</b><br><span><code>docs/queue-plan.md</code>: the queue runs inside <code>sheprd-automate</code>, and the <code>main</code> stage runs on the Mac minis' existing Tart runners.</span></li><li><b>Make it adapt to load; save and combine every briefing; include the hot-file split</b><br><span>Briefing 5 and this page. Correction: <code>chat.rs</code> was not a real hot file.</span></li><li><b>Suggest pods automatically (one worktree, one tab per agent); learn from Mercurial, GitButler, Sapling and jj while keeping Git</b><br><span>Briefing 6: two of your current worktrees change 59 of the same files, likely the same work twice. Pod suggestions at launch and while agents work, merging worktrees into a pod, and ideas to borrow: hunk routing (GitButler), change IDs and an operation log with undo (jj), following rewrites (Sapling), phases and successor markers (Mercurial). jj stays an opt-in spike: it doesn't support Git worktrees.</span></li><li><b>Update the briefings: every source, meaningful data a reader can check, and the north star first</b><br><span>Briefing 0 and <code>data/</code>: every job of all 1,644 runs fetched, a script that recomputes every number, and each number's source. Runner time is 68,015 min measured (not ~53k); tests, not clippy, failed most; savings modelled at −61%. North star baselines: 2.8 h median to merge, 26.8 min per PR CI run, 607 runner-min per merged PR.</span></li><li><b>Detect pods across hosts, from a journal of everything happening (as in Traces); merge into one pod without losing agent session history</b><br><span>Briefing 6 and the plan: work events (worktrees, changed paths, locks, commits, queue results) join the replicated Traces journal; detection reads every connected host; Make a pod moves each chat with its session (Claude's per-folder session file is copied, Codex resumes by id, ACP agents use <code>session/load</code>).</span></li><li><b>Make Greptile 5/5 and fix every finding</b><br><span>Three plan fixes: the train setup lists the <code>ci.yml</code> job gates and both mobile workflows (publishing stays on <code>main</code>); pod checks build a separate checkout pinned to the candidate commit; statuses come from a queue GitHub App whose key agents cannot read, since agents hold the person's GitHub CLI token.</span></li><li><b>Put every data source and idea in the HTML, to brainstorm with other agents and people</b><br><span>The idea catalogue and data appendix below: each idea with its status, phase and briefing, including the rejected ones and why; the raw data files, the script's full output and source, and the data README.</span></li></ol></div>
 <h2 id="fix">Corrections since the early briefings</h2><div class="card"><table><tr><th>Earlier claim</th><th>Now</th></tr><tr><td>Runner time, cancellations, failure causes and savings (briefings 1–4)</td><td>Measured from every job: 68,015 runner-min (not ~53k), 53.5% of PR CI runs cancelled, 70% of failed runs also failed on Linux, tests (not clippy) failed most, −61% modelled. Briefing 0 lists every correction.</td></tr><tr><td><code>worktree_scripts/chat.rs</code> was the “hottest file” (briefings 1–4)</td><td>All 19 PRs that touched it carried the same one-line commit. No split is needed; the queue compares patch IDs so a shared commit is merged and blamed once.</td></tr><tr><td>“1 builder + 3 testers + an sccache on the LAN” for the Mac minis (briefings 2–4)</td><td>The minis already run CI in Tart VMs (2 macOS + 1 Ubuntu each) with warm <code>target/</code> dirs and pruning (<code>docs/self-hosted-runners.md</code>). The plan uses them as they are: the <code>main</code> stage runs <code>ci.yml</code> on a <code>train/main</code> branch.</td></tr><tr><td>Fixed group size and interval (briefings 1–4)</td><td>Groups now adapt: they're filled until the predicted pass chance falls to 50%, and cut according to idle slots, agents still working, machine load and how busy the runners are (briefing 5).</td></tr></table></div>
 <h2 id="files">Files</h2><div class="card"><table><tr><th>File</th><th>What it is</th></tr>
 <tr><td><code>docs/queue-plan.md</code></td><td>The design doc (rendered at the end of this page)</td></tr>
 <tr><td><a href="briefing-0-north-star-and-sources.html"><code>docs/queue-briefings/briefing-0-north-star-and-sources.html</code></a></td><td>0 · North star, numbers and sources</td></tr><tr><td><a href="briefing-1-ci-costs.html"><code>docs/queue-briefings/briefing-1-ci-costs.html</code></a></td><td>1 · What CI costs today</td></tr><tr><td><a href="briefing-2-train-and-farm.html"><code>docs/queue-briefings/briefing-2-train-and-farm.html</code></a></td><td>2 · The train, the Mac minis, a smaller build</td></tr><tr><td><a href="briefing-3-whole-plan.html"><code>docs/queue-briefings/briefing-3-whole-plan.html</code></a></td><td>3 · Everything in one plan</td></tr><tr><td><a href="briefing-4-pods.html"><code>docs/queue-briefings/briefing-4-pods.html</code></a></td><td>4 · Plan + pods and locks</td></tr><tr><td><a href="briefing-5-adaptive-queue.html"><code>docs/queue-briefings/briefing-5-adaptive-queue.html</code></a></td><td>5 · Adaptive queue + hot-file split</td></tr><tr><td><a href="briefing-6-pod-suggestions-and-vcs.html"><code>docs/queue-briefings/briefing-6-pod-suggestions-and-vcs.html</code></a></td><td>6 · Suggested pods + GitButler, jj, Sapling, Mercurial</td></tr>
 <tr><td><code>docs/queue-briefings/data/</code></td><td>The raw snapshot (runs, jobs, pull requests), <code>analyze.py</code> that recomputes every number, and a README defining each</td></tr>
 <tr><td><code>docs/queue-briefings/index.html</code></td><td>This page</td></tr></table></div>
+<h2 id="ideas">Every idea, with its status</h2><div class="card"><p style="margin-top:0">For brainstorming: each idea raised, where it stands, and the briefing or plan section with the detail. Rejected ideas keep their reason so nobody re-proposes them blind.</p><table><tr><th>Area</th><th>Idea</th><th>Status</th><th>Where</th></tr><tr><td>CI today</td><td>Draft PRs skip every workflow already; queue PRs stay drafts so GitHub runs no CI on them</td><td>adopted</td><td>1, plan: Decisions</td></tr><tr><td>CI today</td><td>A <code>.ci_ignore</code> file or <code>[skip ci]</code> to skip PR CI</td><td>rejected: drafts already do it; <code>[skip ci]</code> leaks into main and release notes</td><td>1</td></tr><tr><td>CI today</td><td>A quick (&lt;1 min) <code>cargo check</code> gate on every PR</td><td>rejected by the owner: rarely catches anything; run it locally. The cost is the full build and tests</td><td>1, 2</td></tr><tr><td>CI today</td><td>Stop cancelled runs wasting time: 53.5% of PR CI runs were cancelled, 29% of all runner time</td><td>motivates the queue</td><td>0, 1</td></tr><tr><td>Queue</td><td>Batch many agent PRs into one group branch, run CI once, send each agent what to fix</td><td>adopted</td><td>1, plan: The train</td></tr><tr><td>Queue</td><td>One PR per feature stays reviewable; groups are <code>--no-ff</code> merges of each PR</td><td>adopted</td><td>2, plan</td></tr><tr><td>Queue</td><td>Flow: PR → group (<code>train/&lt;tag&gt;-N</code>) → <code>dev</code> → <code>main</code></td><td>adopted</td><td>2, plan: Stages</td></tr><tr><td>Queue</td><td>Lanes by tag (mobile, desktop); half the mobile PRs touch desktop code, so lanes share one train</td><td>adopted as tags, one train</td><td>1, 5</td></tr><tr><td>Queue</td><td>Group by shared files</td><td>measured: gives one group of 29 PRs, so not enough alone</td><td>2</td></tr><tr><td>Queue</td><td>Adaptive group size: fill while the predicted pass chance stays ≥ 50%</td><td>adopted</td><td>5, plan: Adapting to load</td></tr><tr><td>Queue</td><td>Cut groups by idle slots, agents still working, machine load and runner queue</td><td>adopted</td><td>5</td></tr><tr><td>Queue</td><td>Build ahead on a likely-green group (pass chance ≥ 0.7)</td><td>adopted</td><td>5</td></tr><tr><td>Queue</td><td><code>hotfix</code> tag runs alone, ahead of the train</td><td>adopted</td><td>5</td></tr><tr><td>Queue</td><td><code>git patch-id</code> dedupe, so a commit carried by many PRs is merged and blamed once</td><td>adopted (from the <code>chat.rs</code> finding)</td><td>0, plan</td></tr><tr><td>Queue</td><td>Provenance in <code>refs/notes/queue</code>; successors recorded when rewritten</td><td>adopted</td><td>6, plan</td></tr><tr><td>Queue</td><td>Never rewrite past <code>dev</code> (Mercurial phases)</td><td>adopted</td><td>6, plan</td></tr><tr><td>Queue</td><td>Operation log with <code>queue undo</code> (jj)</td><td>adopted, phase 2</td><td>6, plan</td></tr><tr><td>Culprit</td><td>Find the culprit: conflicts, then crate/module ownership, then split the group locally</td><td>adopted</td><td>1, plan: Finding the culprit</td></tr><tr><td>Culprit</td><td>A fixer agent for the failing PR; the rest land</td><td>adopted</td><td>1, plan</td></tr><tr><td>Culprit</td><td>Revert a culprit merge on <code>dev</code> with its original subject</td><td>adopted</td><td>plan</td></tr><tr><td>Culprit</td><td>Flake quarantine and retry of known flaky tests first</td><td>adopted</td><td>1, plan</td></tr><tr><td>Checks</td><td>Local check slots: 2–3 persistent warm checkouts, each with its own <code>target/</code></td><td>adopted</td><td>3, plan</td></tr><tr><td>Checks</td><td>One shared <code>target/</code> for all worktrees</td><td>rejected: same artifact hashes across worktrees (a stale test binary ran this way), and Cargo’s build lock serialises them</td><td>3</td></tr><tr><td>Checks</td><td>Local results posted to the PR as statuses and to the chat rail</td><td>adopted; statuses from a queue GitHub App</td><td>3, plan</td></tr><tr><td>Checks</td><td>Tests chosen from the branch changes: nextest <code>rdeps()</code>, module-level inside <code>sheprd-gpui</code>, a nightly coverage map later</td><td>adopted</td><td>3, plan: Choosing tests</td></tr><tr><td>Checks</td><td>Stage slow CI by how often each check fails; Windows ARM and macOS all-features stay on <code>main</code> until 30 days of data</td><td>adopted</td><td>3, plan: Staging checks</td></tr><tr><td>Checks</td><td>Land after Linux passes; macOS and Windows check on <code>train/main</code> (70% of failed runs also failed on Linux)</td><td>adopted</td><td>2, plan</td></tr><tr><td>Checks</td><td>A confidence score in the rail: logistic, calibrated on real results; auto ≥ 0.88, ask from 0.70</td><td>adopted</td><td>3, plan</td></tr><tr><td>Hardware</td><td>Use the 4 M4 Pro Mac minis as they run today: Tart VMs (2 macOS + 1 Ubuntu each), warm targets, pruning</td><td>adopted</td><td>2, plan</td></tr><tr><td>Hardware</td><td>A Mac mini builder plus testers plus a LAN sccache</td><td>dropped: the minis already run CI; small disks</td><td>2 (corrected)</td></tr><tr><td>Hardware</td><td>This computer as the CI</td><td>partly: it runs check slots, bounded by <code>slots</code>, so it is not overloaded</td><td>2, 5</td></tr><tr><td>Build</td><td>Split hot registry files (<code>docs/cli.md</code>, mobile READMEs, <code>help.rs</code>) into one file per entry</td><td>adopted, phase 1</td><td>5, plan: Splitting the hot files</td></tr><tr><td>Build</td><td>Incremental off in CI, sccache, fewer feature builds, one test binary per crate</td><td>proposed, phase 4</td><td>1, 2</td></tr><tr><td>Build</td><td>Dynamic linking for test builds (Bevy-style dylib)</td><td>experiment, phase 4</td><td>2</td></tr><tr><td>Build</td><td>Split <code>sheprd-gpui</code> (58% of the Rust code) or ship prebuilt crates</td><td>proposed, phase 4; prebuilt is open</td><td>2</td></tr><tr><td>Pods</td><td>Several agents in one worktree with <code>sheprd lock</code>; one PR per feature cut by <code>Sheprd-Feature:</code> trailer</td><td>adopted, phase 3</td><td>4, plan</td></tr><tr><td>Pods</td><td>Pod checks in a separate checkout pinned to the candidate commit</td><td>adopted (Greptile finding)</td><td>4, plan</td></tr><tr><td>Pods</td><td>Suggest pods at launch and while agents work, from shared files, locks, tags, timing, prompts and files read</td><td>adopted</td><td>6, plan</td></tr><tr><td>Pods</td><td>Detection across every connected host, repo matched by root commit and remote</td><td>adopted</td><td>6, plan</td></tr><tr><td>Pods</td><td>A work journal of events in the replicated Traces database</td><td>adopted; Traces vs a sibling database is open</td><td>6, plan</td></tr><tr><td>Pods</td><td>Make a pod moves each chat with its full session history</td><td>adopted; whether a copied Claude session needs its <code>cwd</code> rewritten is open</td><td>6, plan</td></tr><tr><td>Pods</td><td>Follow: agents move to rewritten commits, keeping uncommitted work (Sapling)</td><td>adopted, phase 3</td><td>6</td></tr><tr><td>Pods</td><td>Hunk-level routing by lock owner (absorb), so two agents can share a file</td><td>phase 4</td><td>6</td></tr><tr><td>Pods</td><td><code>Sheprd-Change:</code> change ID trailer per commit (jj)</td><td>adopted, phase 2</td><td>6</td></tr><tr><td>VCS</td><td>jj as the default backend</td><td>rejected: no Git worktrees in a colocated repo; Sheprd stays a Git client</td><td>6</td></tr><tr><td>VCS</td><td>jj-backed pods, one jj workspace per agent with a megamerge</td><td>spike, phase 3</td><td>6</td></tr><tr><td>VCS</td><td>GitButler-style Claude Code hooks to route edits</td><td>ideas borrowed; Sheprd already has lock hooks</td><td>6</td></tr><tr><td>UI</td><td>A queue board and inbox in Sheprd, mostly automated, asking the person only for choices</td><td>adopted</td><td>3, plan: The person’s part</td></tr><tr><td>UI</td><td>The same diagrams drawn natively in the chat with Luau/Moonframe</td><td>done once in chat; not kept as a file</td><td>1</td></tr><tr><td>Safety</td><td>Never force-push <code>dev</code>/<code>main</code>; rulesets require the queue app’s statuses; forks keep today’s CI</td><td>adopted</td><td>plan: Safety and bounds</td></tr></table></div>
+<h2 id="data">Data appendix</h2><div class="card"><table><tr><th>File</th><th>Size</th><th>Contents</th></tr><tr><td><a href="data/runs.jsonl.gz"><code>data/runs.jsonl.gz</code></a></td><td class="n">43 KB</td><td>1,644 Actions runs, one JSON object per line</td></tr><tr><td><a href="data/jobs.jsonl.gz"><code>data/jobs.jsonl.gz</code></a></td><td class="n">158 KB</td><td>every job of every attempt (<code>filter=all</code>), with steps and runner labels</td></tr><tr><td><a href="data/prs.json.gz"><code>data/prs.json.gz</code></a></td><td class="n">50 KB</td><td>154 pull requests with changed files, trimmed fields</td></tr><tr><td><a href="data/analyze.py"><code>data/analyze.py</code></a></td><td class="n">22 KB</td><td>recomputes every number; <code>--json</code>, <code>--fetch</code></td></tr><tr><td><a href="data/README.md"><code>data/README.md</code></a></td><td class="n">3 KB</td><td>defines each number and the machine-specific commands</td></tr></table>
+<h3>Output of <code>python3 docs/queue-briefings/data/analyze.py</code></h3><pre>runs                                         1644
+                                             ↳ workflow runs created in 2026-12-11T00:00:00Z..2026-12-12T23:59:59Z, snapshot at 2026-12-12T21:38Z
+runner_minutes_total                         68015
+                                             ↳ sum over every job of every attempt of completed_at - started_at, skipped jobs excluded
+runner_minutes_self_hosted                   23508
+                                             ↳ jobs whose labels include self-hosted
+runner_minutes_hosted                        44506
+                                             ↳ every other job
+runner_minutes.pr_ci_cancelled               19452
+                                             ↳ runner minutes of the runs in this bucket
+runner_minutes.push_ci_nix                   14149
+                                             ↳ runner minutes of the runs in this bucket
+runner_minutes.pr_ci_finished                13226
+                                             ↳ runner minutes of the runs in this bucket
+runner_minutes.push_release_mobile           10349
+                                             ↳ runner minutes of the runs in this bucket
+runner_minutes.pr_mobile                     3458
+                                             ↳ runner minutes of the runs in this bucket
+runner_minutes.other                         3020
+                                             ↳ runner minutes of the runs in this bucket
+runner_minutes.merge_group                   2335
+                                             ↳ runner minutes of the runs in this bucket
+runner_minutes.pr_other                      2026
+                                             ↳ runner minutes of the runs in this bucket
+ci_pr_runs_by_conclusion                     {&quot;cancelled&quot;: 209, &quot;success&quot;: 158, &quot;failure&quot;: 24, &quot;skipped&quot;: 15, &quot;action_required&quot;: 1, &quot;null&quot;: 7}
+                                             ↳ CI workflow runs for pull_request events
+ci_pr_cancelled_share                        53.5
+                                             ↳ cancelled / (success + failure + cancelled), in %
+ci_pr_branches                               135
+                                             ↳ distinct head branches with a CI pull_request run
+ci_pr_pushed_commits                         404
+                                             ↳ distinct head SHAs across those branches
+ci_pr_pushes_per_branch                      3.0
+                                             ↳ pushed commits / branches
+ci_pr_job_medians                            {&quot;Windows check (windows-11-arm, default)&quot;: {&quot;n&quot;: 5, &quot;wait_median&quot;: 0.0, &quot;run_median&quot;: 44.2}, &quot;Windows package and installer&quot;: {&quot;n&quot;: 13, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 36.6}, &quot;Windows check (windows-2025, default)&quot;: {&quot;n&quot;: 48, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 28.0}, &quot;Windows check (windows-2025, all)&quot;: {&quot;n&quot;: 48, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 27.1}, &quot;Windows native GUI (windows-11-arm)&quot;: {&quot;n&quot;: 5, &quot;wait_median&quot;: 0.0, &quot;run_median&quot;: 26.2}, &quot;Windows check (windows-11-arm, all)&quot;: {&quot;n&quot;: 5, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 26.0}, &quot;Format, lint, and test (ubuntu-24.04-arm, all)&quot;: {&quot;n&quot;: 133, &quot;wait_median&quot;: 14.7, &quot;run_median&quot;: 19.0}, &quot;Format, lint, and test (ubuntu-24.04-arm, default)&quot;: {&quot;n&quot;: 133, &quot;wait_median&quot;: 15.6, &quot;run_median&quot;: 18.2}, &quot;Windows native GUI (windows-2025)&quot;: {&quot;n&quot;: 48, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 17.0}, &quot;Format, lint, and test (macos-15, all)&quot;: {&quot;n&quot;: 5, &quot;wait_median&quot;: 0.0, &quot;run_median&quot;: 16.8}, &quot;Format, lint, and test (macos-15, default)&quot;: {&quot;n&quot;: 134, &quot;wait_median&quot;: 0.0, &quot;run_median&quot;: 15.7}, &quot;Release (aarch64-apple-darwin)&quot;: {&quot;n&quot;: 29, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 12.3}, &quot;Release (x86_64-apple-darwin)&quot;: {&quot;n&quot;: 29, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 10.8}, &quot;Source and script checks&quot;: {&quot;n&quot;: 131, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 2.9}, &quot;Relay agent (ubuntu-24.04)&quot;: {&quot;n&quot;: 31, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 1.7}, &quot;Commit messages&quot;: {&quot;n&quot;: 188, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 0.4}, &quot;Website and docs&quot;: {&quot;n&quot;: 174, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 0.3}, &quot;Relay agent (macos-15)&quot;: {&quot;n&quot;: 26, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 0.3}, &quot;Workflow Security&quot;: {&quot;n&quot;: 188, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 0.3}, &quot;Relay agent (ubuntu-24.04-arm)&quot;: {&quot;n&quot;: 26, &quot;wait_median&quot;: 25.8, &quot;run_median&quot;: 0.2}, &quot;Format, lint, and test&quot;: {&quot;n&quot;: 188, &quot;wait_median&quot;: 0.1, &quot;run_median&quot;: 0.1}}
+                                             ↳ per job name over finished CI pull_request runs: median minutes waiting for a runner (created-&gt;started) and running
+ci_pr_run_wall_median                        26.8
+                                             ↳ median of updated_at - run_started_at over successful CI pull_request runs, minutes
+ci_failed_runs                               43
+                                             ↳ CI runs with conclusion failure (any event)
+ci_failed_runs_by_kind                       {&quot;also_on_linux&quot;: 30, &quot;non_linux_only&quot;: 8, &quot;infra_only&quot;: 5}
+                                             ↳ latest attempt; also_on_linux = an ubuntu job or a source/commit check failed; infra_only = every failed job failed in checkout or install
+ci_non_linux_failed_runs                     {&quot;macos&quot;: 6, &quot;windows&quot;: 3}
+                                             ↳ non_linux_only runs with a failed job on each platform (a run can count twice)
+ci_failed_runs_by_job_family                 {&quot;performance-budget&quot;: 1, &quot;macos-all-features&quot;: 4, &quot;windows-11-arm&quot;: 3}
+                                             ↳ failed runs where a windows-11-arm job, a macos-15 all-features job, or a performance-budget step failed
+ci_failed_runs_by_step                       {&quot;tests&quot;: 20, &quot;fmt&quot;: 4, &quot;clippy&quot;: 11, &quot;file_size&quot;: 2, &quot;checkout&quot;: 4}
+                                             ↳ failed runs with at least one failed step whose name contains Lint / Test / formatting / file sizes / checkout (a run can count in several)
+hours_open_to_merged_median                  2.8
+                                             ↳ median of mergedAt - createdAt over PRs merged in the window (north star: merge faster)
+hours_open_to_merged_p90                     19.5
+                                             ↳ 90th percentile of the same
+prs_in_snapshot                              154
+                                             ↳ pull requests updated since the window start
+prs_merged_in_window                         112
+                                             ↳ mergedAt within the window
+merge_batches_30min                          38
+                                             ↳ merges grouped greedily: a new batch starts when a merge comes over 30 min after the batch&#x27;s first
+merge_batches_60min                          24
+                                             ↳ merges grouped greedily: a new batch starts when a merge comes over 60 min after the batch&#x27;s first
+merge_batches_90min                          19
+                                             ↳ merges grouped greedily: a new batch starts when a merge comes over 90 min after the batch&#x27;s first
+pr_lanes                                     {&quot;mobile+desktop&quot;: 32, &quot;desktop&quot;: 40, &quot;mobile&quot;: 18, &quot;desktop+core&quot;: 34, &quot;core/infra&quot;: 15, &quot;mobile+core&quot;: 11, &quot;docs&quot;: 4}
+                                             ↳ areas each PR&#x27;s files touch (crates/&lt;name&gt;, ios, android, ...)
+concurrent_pr_pairs                          3711
+                                             ↳ pairs of PRs open at the same time
+concurrent_pairs_sharing_a_file              697
+                                             ↳ of those, pairs changing at least one same file
+hot_files                                    [{&quot;path&quot;: &quot;crates/sheprd-gpui/src/worktree_scripts/chat.rs&quot;, &quot;pairs&quot;: 161, &quot;prs&quot;: 19, &quot;same_change_in&quot;: 18}, {&quot;path&quot;: &quot;docs/cli.md&quot;, &quot;pairs&quot;: 141, &quot;prs&quot;: 26, &quot;same_change_in&quot;: 4}, {&quot;path&quot;: &quot;android/README.md&quot;, &quot;pairs&quot;: 85, &quot;prs&quot;: 21, &quot;same_change_in&quot;: 9}, {&quot;path&quot;: &quot;ios/README.md&quot;, &quot;pairs&quot;: 84, &quot;prs&quot;: 17, &quot;same_change_in&quot;: 6}, {&quot;path&quot;: &quot;crates/sheprd-remote-control/src/web.rs&quot;, &quot;pairs&quot;: 64, &quot;prs&quot;: 19, &quot;same_change_in&quot;: 3}, {&quot;path&quot;: &quot;docs/rich-chat.md&quot;, &quot;pairs&quot;: 58, &quot;prs&quot;: 20, &quot;same_change_in&quot;: 3}, {&quot;path&quot;: &quot;android/app/src/main/kotlin/org/sheprd/remote/net/RemoteClient.kt&quot;, &quot;pairs&quot;: 56, &quot;prs&quot;: 16, &quot;same_change_in&quot;: 4}, {&quot;path&quot;: &quot;android/app/src/main/kotlin/org/sheprd/remote/ui/workspaces/WorkspaceDetailScreen.kt&quot;, &quot;pairs&quot;: 55, &quot;prs&quot;: 13, &quot;same_change_in&quot;: 2}]
+                                             ↳ files most often shared by concurrent pairs; same_change_in = PRs whose +/- line counts on it are identical (a carried commit when it equals prs)
+open_prs                                     31
+                                             ↳ state OPEN in the snapshot
+open_pr_hub_modules                          16
+                                             ↳ modules changed by over 20% of open PRs, left out of the grouping
+open_pr_group_sizes                          [29, 1, 1]
+                                             ↳ connected groups of open PRs sharing a non-hub module (crates/X/src/Y, or a mobile folder)
+prs_touching_gpui_modules                    103
+                                             ↳ PRs changing a file under crates/sheprd-gpui/src/&lt;module&gt;/
+gpui_modules_per_pr_median                   3
+                                             ↳ median number of gpui modules those PRs change
+repository                                   null
+                                             ↳ skipped: run inside a clone that has 7b964ad3d
+model.full_matrix_run_minutes                339
+                                             ↳ mean runner minutes of the 13 successful CI push runs on main (every platform)
+model.before_minutes                         68015
+                                             ↳ all runner minutes in the window
+runner_minutes_per_merged_pr                 607
+                                             ↳ all runner minutes / 112 merged PRs (north star: less compute)
+model.replaced_minutes                       54646
+                                             ↳ pull request runs + CI/Nix pushes to main + merge queue: what the train replaces
+model.kept_minutes                           13369
+                                             ↳ releases, mobile and other pushes: unchanged
+model.after_minutes                          26267
+                                             ↳ 24 batches (one per hour of merging, for 112 merges) x 1.5 runs x full matrix + 2 nightly runs + kept
+model.saving_pct                             61.4
+                                             ↳ 1 - after / before; local check-slot compute on the developer&#x27;s computer is not counted
+model.group_size_at_13pct                    4
+                                             ↳ largest n with (1-p)^n &gt;= 0.5
+model.group_size_at_5pct                     13
+                                             ↳ largest n with (1-p)^n &gt;= 0.5
+model.group_size_at_2pct                     34
+                                             ↳ largest n with (1-p)^n &gt;= 0.5
+</pre>
+<details><summary><b>data/README.md</b></summary><div class="doc"><h2>Queue briefing data</h2>
+<p>The numbers in <code>docs/queue-plan.md</code> and the briefings in <code>docs/queue-briefings/</code> come from the files here, so anyone can check them.</p>
+<table><tr><th>File</th><th>What it holds</th></tr><tr><td><code>runs.jsonl.gz</code></td><td>Every GitHub Actions run of <code>sheprd-labs/sheprd</code> created from 2026-12-11T00:00Z until the snapshot at 2026-12-12T21:38Z: 1,644 runs, one JSON object per line (id, workflow name, event, branch, head SHA, status, conclusion, times, attempt, pull request numbers).</td></tr><tr><td><code>jobs.jsonl.gz</code></td><td>Every job of every attempt of those runs: name, conclusion, created/started/completed times, runner name and labels, and the names of failed steps. No logs.</td></tr><tr><td><code>prs.json.gz</code></td><td>The 154 pull requests updated since 2026-12-11, taken at the same time: number, title, state, draft flag, created and merged times, branch, and each changed file with its added and deleted line counts.</td></tr><tr><td><code>analyze.py</code></td><td>Recomputes every number from those files, and prints the rule behind each.</td></tr></table>
+<p>All of it is public metadata of a public repository, as the GitHub API returns it; nothing from a developer's computer is in these files.</p>
+<h3>Check the numbers</h3>
+<pre>python3 docs/queue-briefings/data/analyze.py
+python3 docs/queue-briefings/data/analyze.py --json numbers.json</pre>
+<p>It needs only Python 3.9 or later. The repository numbers (lines of Rust, test attributes) are read with <code>git show</code> at commit <code>7b964ad3d</code>, so run it inside a clone that has that commit. It takes about ten seconds.</p>
+<p>To take a fresh snapshot of the same window instead (needs the GitHub CLI, signed in, and about 1,700 API requests):</p>
+<pre>python3 docs/queue-briefings/data/analyze.py --fetch</pre>
+<p>GitHub keeps run and job metadata long after the logs expire, but a re-run or a deleted run changes the totals slightly.</p>
+<h3>How the main numbers are defined</h3>
+<ul><li><b>Runner minutes:</b> for every job of every attempt, `completed_at −</li></ul>
+<p>  started_at<code>, skipped jobs left out. Time spent waiting for a runner is not   included; it is reported separately as </code>created_at → started_at`.</p>
+<ul><li><b>Cancelled share:</b> cancelled CI runs on pull requests divided by</li></ul>
+<p>  cancelled + success + failure ones.</p>
+<ul><li><b>Failed on Linux too:</b> in the latest attempt of a failed CI run, an</li></ul>
+<p>  <code>ubuntu</code> job or the source or commit checks failed. <b>Infra only:</b> every   failed job failed in a checkout or install step.</p>
+<ul><li><b>Steps:</b> a failed run counts under "tests" when any failed step's name</li></ul>
+<p>  contains <code>Test</code>, under "clippy" when one contains <code>Lint</code>, and so on; a run   can count under several.</p>
+<ul><li><b>Shared files:</b> two pull requests that were open at the same time and</li></ul>
+<p>  changed at least one same file (<code>CHANGELOG.md</code> left out).</p>
+<ul><li><b>Groups of open pull requests:</b> open pull requests joined when they change</li></ul>
+<p>  the same module (<code>crates/X/src/Y</code>, or a mobile folder), leaving out modules   that more than 20% of them change.</p>
+<ul><li><b>Savings model:</b> the runs the queue replaces (pull request runs, CI and</li></ul>
+<p>  Nix pushes to <code>main</code>, the merge queue) become 24 groups × 1.5 runs × the   measured mean of a full-matrix run, plus one nightly run a day; releases   and other pushes stay. The two assumptions are named in the output.</p>
+<h3>Numbers measured on one computer</h3>
+<p>These depend on the machine and its worktrees, so they are not in the snapshot. To measure your own:</p>
+<pre># What a worktree&#x27;s target directory is made of
+du -sh target/debug/{incremental,deps,build}
+
+# Every Sheprd worktree&#x27;s target directories together
+du -sch ~/.herdr/worktrees/&lt;project&gt;/*/target
+
+# Files two worktrees both change (committed or not), the pod signal
+for w in $(sheprd worktree list --json | jq -r &#x27;.worktrees[].path&#x27;); do
+  { git -C &quot;$w&quot; diff --name-only origin/main...HEAD; git -C &quot;$w&quot; status --porcelain | cut -c4-; } |
+    sort -u | sed &quot;s|^|$w |&quot;
+done | sort -k2 | awk &#x27;{print $2}&#x27; | uniq -d</pre></div></details>
+<details><summary><b>data/analyze.py</b> (full source)</summary><pre>#!/usr/bin/env python3
+&quot;&quot;&quot;Recompute every number the queue briefings and docs/queue-plan.md cite.
+
+Reads the snapshots next to this file and prints each number with the rule
+that produced it; --json writes them all to a file. Nothing here touches the
+network unless --fetch is given, which downloads a fresh snapshot of the same
+window with the GitHub CLI (`gh`) instead.
+
+    python3 docs/queue-briefings/data/analyze.py
+    python3 docs/queue-briefings/data/analyze.py --json numbers.json
+    python3 docs/queue-briefings/data/analyze.py --fetch   # needs gh auth
+
+Repository numbers (lines of Rust, test attributes) are read from Git at
+REPO_COMMIT, so they hold whatever is checked out.
+&quot;&quot;&quot;
+
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime as dt
+import gzip
+import itertools
+import json
+import math
+import pathlib
+import re
+import statistics
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = &quot;sheprd-labs/sheprd&quot;
+# The Actions window, in UTC. The snapshot was taken at SNAPSHOT_AT, so runs
+# created later that day are missing from it.
+WINDOW = (&quot;2026-12-11T00:00:00Z&quot;, &quot;2026-12-12T23:59:59Z&quot;)
+SNAPSHOT_AT = &quot;2026-12-12T21:38Z&quot;
+# The main commit the repository numbers were taken at (this branch&#x27;s base).
+REPO_COMMIT = &quot;7b964ad3d&quot;
+
+TEST_ATTR = re.compile(r&quot;#\[(tokio::)?test|#\[gpui::test&quot;)
+
+
+def ts(value: str | None) -&gt; dt.datetime | None:
+    if not value:
+        return None
+    return dt.datetime.fromisoformat(value.replace(&quot;Z&quot;, &quot;+00:00&quot;))
+
+
+def minutes(start: str | None, end: str | None) -&gt; float:
+    a, b = ts(start), ts(end)
+    if not a or not b or b &lt; a:
+        return 0.0
+    return (b - a).total_seconds() / 60
+
+
+def load():
+    runs = [json.loads(line) for line in gzip.open(HERE / &quot;runs.jsonl.gz&quot;, &quot;rt&quot;)]
+    jobs = {}
+    for line in gzip.open(HERE / &quot;jobs.jsonl.gz&quot;, &quot;rt&quot;):
+        row = json.loads(line)
+        jobs[row[&quot;run_id&quot;]] = row[&quot;jobs&quot;] or []
+    prs = json.load(gzip.open(HERE / &quot;prs.json.gz&quot;, &quot;rt&quot;))
+    return runs, jobs, prs
+
+
+def fetch() -&gt; None:
+    &quot;&quot;&quot;Download the same window again (overwrites the snapshots).&quot;&quot;&quot;
+
+    def gh(path: str) -&gt; list:
+        out = subprocess.run(
+            [&quot;gh&quot;, &quot;api&quot;, &quot;--paginate&quot;, path, &quot;-q&quot;, &quot;.workflow_runs[]&quot;],
+            check=True, capture_output=True, text=True,
+        ).stdout
+        return [json.loads(x) for x in out.splitlines() if x.strip()]
+
+    start = ts(WINDOW[0])
+    end = ts(WINDOW[1])
+    runs, step = {}, dt.timedelta(hours=4)
+    while start &lt; end:
+        stop = min(start + step, end)
+        span = f&quot;{start:%Y-%m-%dT%H:%M:%SZ}..{stop:%Y-%m-%dT%H:%M:%SZ}&quot;
+        for r in gh(f&quot;repos/{REPO}/actions/runs?created={span}&amp;per_page=100&quot;):
+            runs[r[&quot;id&quot;]] = {
+                &quot;id&quot;: r[&quot;id&quot;], &quot;name&quot;: r[&quot;name&quot;], &quot;event&quot;: r[&quot;event&quot;],
+                &quot;head_branch&quot;: r[&quot;head_branch&quot;], &quot;head_sha&quot;: r[&quot;head_sha&quot;],
+                &quot;status&quot;: r[&quot;status&quot;], &quot;conclusion&quot;: r[&quot;conclusion&quot;],
+                &quot;created_at&quot;: r[&quot;created_at&quot;], &quot;updated_at&quot;: r[&quot;updated_at&quot;],
+                &quot;run_started_at&quot;: r[&quot;run_started_at&quot;],
+                &quot;run_attempt&quot;: r[&quot;run_attempt&quot;],
+                &quot;pull_requests&quot;: [p[&quot;number&quot;] for p in r[&quot;pull_requests&quot;]],
+            }
+        start = stop
+    with gzip.open(HERE / &quot;runs.jsonl.gz&quot;, &quot;wt&quot;) as f:
+        for r in sorted(runs.values(), key=lambda r: r[&quot;created_at&quot;]):
+            f.write(json.dumps(r, sort_keys=True) + &quot;\n&quot;)
+    with gzip.open(HERE / &quot;jobs.jsonl.gz&quot;, &quot;wt&quot;) as f:
+        for rid in runs:
+            out = subprocess.run(
+                [&quot;gh&quot;, &quot;api&quot;, &quot;--paginate&quot;,
+                 f&quot;repos/{REPO}/actions/runs/{rid}/jobs?filter=all&amp;per_page=100&quot;,
+                 &quot;-q&quot;, &quot;.jobs[]&quot;],
+                capture_output=True, text=True,
+            ).stdout
+            jobs = []
+            for line in out.splitlines():
+                jb = json.loads(line)
+                jobs.append({
+                    &quot;name&quot;: jb[&quot;name&quot;], &quot;conclusion&quot;: jb[&quot;conclusion&quot;],
+                    &quot;status&quot;: jb[&quot;status&quot;], &quot;created_at&quot;: jb.get(&quot;created_at&quot;),
+                    &quot;started_at&quot;: jb[&quot;started_at&quot;],
+                    &quot;completed_at&quot;: jb[&quot;completed_at&quot;],
+                    &quot;runner_name&quot;: jb.get(&quot;runner_name&quot;),
+                    &quot;labels&quot;: jb.get(&quot;labels&quot;), &quot;run_attempt&quot;: jb.get(&quot;run_attempt&quot;),
+                    &quot;failed_steps&quot;: [s[&quot;name&quot;] for s in jb.get(&quot;steps&quot;) or []
+                                     if s[&quot;conclusion&quot;] == &quot;failure&quot;],
+                })
+            f.write(json.dumps({&quot;run_id&quot;: rid, &quot;jobs&quot;: jobs}) + &quot;\n&quot;)
+    out = subprocess.run(
+        [&quot;gh&quot;, &quot;pr&quot;, &quot;list&quot;, &quot;-R&quot;, REPO, &quot;--state&quot;, &quot;all&quot;, &quot;--limit&quot;, &quot;300&quot;,
+         &quot;--search&quot;, f&quot;updated:&gt;={WINDOW[0][:10]}&quot;, &quot;--json&quot;,
+         &quot;number,title,state,isDraft,createdAt,mergedAt,headRefName,files&quot;],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    prs = [{**{k: p[k] for k in (&quot;number&quot;, &quot;title&quot;, &quot;state&quot;, &quot;isDraft&quot;,
+                                 &quot;createdAt&quot;, &quot;mergedAt&quot;, &quot;headRefName&quot;)},
+            &quot;files&quot;: [{k: f[k] for k in (&quot;path&quot;, &quot;additions&quot;, &quot;deletions&quot;)}
+                      for f in p[&quot;files&quot;]]} for p in json.loads(out)]
+    with gzip.open(HERE / &quot;prs.json.gz&quot;, &quot;wt&quot;) as f:
+        json.dump(prs, f)
+
+
+class Report:
+    def __init__(self) -&gt; None:
+        self.items: list[dict] = []
+
+    def add(self, key: str, value, rule: str) -&gt; None:
+        self.items.append({&quot;key&quot;: key, &quot;value&quot;: value, &quot;rule&quot;: rule})
+
+    def print(self) -&gt; None:
+        for item in self.items:
+            value = item[&quot;value&quot;]
+            if isinstance(value, float):
+                value = round(value, 1)
+            print(f&quot;{item[&#x27;key&#x27;]:&lt;44} {json.dumps(value)}&quot;)
+            print(f&quot;{&#x27;&#x27;:&lt;44} ↳ {item[&#x27;rule&#x27;]}&quot;)
+
+
+def is_linux(name: str) -&gt; bool:
+    return &quot;ubuntu&quot; in name or name.startswith((&quot;Source and script&quot;, &quot;Commit messages&quot;))
+
+
+def actions(report: Report, runs: list, jobs: dict) -&gt; None:
+    report.add(&quot;runs&quot;, len(runs),
+               f&quot;workflow runs created in {WINDOW[0]}..{WINDOW[1]}, snapshot at {SNAPSHOT_AT}&quot;)
+    def job_minutes(run):
+        return sum(minutes(j[&quot;started_at&quot;], j[&quot;completed_at&quot;])
+                   for j in jobs.get(run[&quot;id&quot;], []) if j[&quot;conclusion&quot;] != &quot;skipped&quot;)
+
+    total = sum(job_minutes(r) for r in runs)
+    report.add(&quot;runner_minutes_total&quot;, round(total),
+               &quot;sum over every job of every attempt of completed_at - started_at, skipped jobs excluded&quot;)
+    hosted = self_hosted = 0.0
+    for r in runs:
+        for j in jobs.get(r[&quot;id&quot;], []):
+            m = minutes(j[&quot;started_at&quot;], j[&quot;completed_at&quot;])
+            if &quot;self-hosted&quot; in (j.get(&quot;labels&quot;) or []):
+                self_hosted += m
+            else:
+                hosted += m
+    report.add(&quot;runner_minutes_self_hosted&quot;, round(self_hosted), &quot;jobs whose labels include self-hosted&quot;)
+    report.add(&quot;runner_minutes_hosted&quot;, round(hosted), &quot;every other job&quot;)
+
+    buckets = collections.Counter()
+    for r in runs:
+        name, event, concl = r[&quot;name&quot;], r[&quot;event&quot;], r[&quot;conclusion&quot;]
+        if event == &quot;pull_request&quot; and name == &quot;CI&quot;:
+            key = &quot;pr_ci_cancelled&quot; if concl == &quot;cancelled&quot; else &quot;pr_ci_finished&quot;
+        elif event == &quot;pull_request&quot; and name in (&quot;iOS&quot;, &quot;Android&quot;):
+            key = &quot;pr_mobile&quot;
+        elif event == &quot;pull_request&quot;:
+            key = &quot;pr_other&quot;
+        elif event == &quot;push&quot; and name in (&quot;CI&quot;, &quot;Nix&quot;):
+            key = &quot;push_ci_nix&quot;
+        elif event == &quot;merge_group&quot;:
+            key = &quot;merge_group&quot;
+        elif event == &quot;push&quot; and (name.startswith(&quot;Release&quot;) or name in (&quot;iOS&quot;, &quot;Android&quot;)):
+            key = &quot;push_release_mobile&quot;
+        else:
+            key = &quot;other&quot;
+        buckets[key] += job_minutes(r)
+    for key, value in sorted(buckets.items(), key=lambda kv: -kv[1]):
+        report.add(f&quot;runner_minutes.{key}&quot;, round(value), &quot;runner minutes of the runs in this bucket&quot;)
+
+    ci_pr = [r for r in runs if r[&quot;name&quot;] == &quot;CI&quot; and r[&quot;event&quot;] == &quot;pull_request&quot;]
+    concl = collections.Counter(r[&quot;conclusion&quot;] for r in ci_pr)
+    ran = [r for r in ci_pr if r[&quot;conclusion&quot;] in (&quot;success&quot;, &quot;failure&quot;, &quot;cancelled&quot;)]
+    report.add(&quot;ci_pr_runs_by_conclusion&quot;, dict(concl), &quot;CI workflow runs for pull_request events&quot;)
+    report.add(&quot;ci_pr_cancelled_share&quot;,
+               round(100 * concl[&quot;cancelled&quot;] / len(ran), 1),
+               &quot;cancelled / (success + failure + cancelled), in %&quot;)
+    shas = collections.defaultdict(set)
+    for r in ci_pr:
+        shas[r[&quot;head_branch&quot;]].add(r[&quot;head_sha&quot;])
+    pushes = sum(len(v) for v in shas.values())
+    report.add(&quot;ci_pr_branches&quot;, len(shas), &quot;distinct head branches with a CI pull_request run&quot;)
+    report.add(&quot;ci_pr_pushed_commits&quot;, pushes, &quot;distinct head SHAs across those branches&quot;)
+    report.add(&quot;ci_pr_pushes_per_branch&quot;, round(pushes / len(shas), 2), &quot;pushed commits / branches&quot;)
+
+    def job_stats(sel):
+        q = collections.defaultdict(list)
+        for r in sel:
+            for j in jobs.get(r[&quot;id&quot;], []):
+                if j[&quot;conclusion&quot;] in (&quot;success&quot;, &quot;failure&quot;) and j[&quot;started_at&quot;]:
+                    q[j[&quot;name&quot;]].append((minutes(j[&quot;created_at&quot;], j[&quot;started_at&quot;]),
+                                         minutes(j[&quot;started_at&quot;], j[&quot;completed_at&quot;])))
+        return {k: {&quot;n&quot;: len(v), &quot;wait_median&quot;: round(statistics.median(x[0] for x in v), 1),
+                    &quot;run_median&quot;: round(statistics.median(x[1] for x in v), 1)}
+                for k, v in sorted(q.items(), key=lambda kv: -statistics.median(x[1] for x in kv[1]))
+                if len(v) &gt;= 5}
+    report.add(&quot;ci_pr_job_medians&quot;, job_stats([r for r in ci_pr if r[&quot;conclusion&quot;] in (&quot;success&quot;, &quot;failure&quot;)]),
+               &quot;per job name over finished CI pull_request runs: median minutes waiting for a runner (created-&gt;started) and running&quot;)
+    report.add(&quot;ci_pr_run_wall_median&quot;,
+               round(statistics.median(minutes(r[&quot;run_started_at&quot;], r[&quot;updated_at&quot;])
+                                       for r in ci_pr if r[&quot;conclusion&quot;] == &quot;success&quot;), 1),
+               &quot;median of updated_at - run_started_at over successful CI pull_request runs, minutes&quot;)
+
+    failed = [r for r in runs if r[&quot;name&quot;] == &quot;CI&quot; and r[&quot;conclusion&quot;] == &quot;failure&quot;]
+    cls, steps, where = collections.Counter(), collections.Counter(), collections.Counter()
+    families = collections.Counter()
+    for r in failed:
+        latest = [j for j in jobs.get(r[&quot;id&quot;], []) if j.get(&quot;run_attempt&quot;) == r[&quot;run_attempt&quot;]]
+        bad = [j for j in latest if j[&quot;conclusion&quot;] == &quot;failure&quot; and j[&quot;name&quot;] != &quot;Format, lint, and test&quot;]
+        infra = all(any(&quot;checkout&quot; in s or &quot;Install&quot; in s for s in j[&quot;failed_steps&quot;]) for j in bad) if bad else False
+        if not bad:
+            cls[&quot;gate_only&quot;] += 1
+        elif infra:
+            cls[&quot;infra_only&quot;] += 1
+        elif any(is_linux(j[&quot;name&quot;]) for j in bad):
+            cls[&quot;also_on_linux&quot;] += 1
+        else:
+            cls[&quot;non_linux_only&quot;] += 1
+            where.update({&quot;macos&quot; if &quot;macos&quot; in j[&quot;name&quot;] else &quot;windows&quot; if &quot;Windows&quot; in j[&quot;name&quot;]
+                          else &quot;release&quot; if j[&quot;name&quot;].startswith(&quot;Release&quot;) else &quot;other&quot; for j in bad})
+        families.update({&quot;windows-11-arm&quot; for j in bad if &quot;windows-11-arm&quot; in j[&quot;name&quot;]}
+                        | {&quot;macos-all-features&quot; for j in bad if &quot;macos-15, all&quot; in j[&quot;name&quot;]}
+                        | {&quot;performance-budget&quot; for j in bad
+                           if any(&quot;performance budget&quot; in x for x in j[&quot;failed_steps&quot;])})
+        names = {s for j in bad for s in j[&quot;failed_steps&quot;]}
+        for label, pat in ((&quot;clippy&quot;, &quot;Lint&quot;), (&quot;tests&quot;, &quot;Test&quot;), (&quot;fmt&quot;, &quot;formatting&quot;),
+                           (&quot;file_size&quot;, &quot;file sizes&quot;), (&quot;checkout&quot;, &quot;checkout&quot;)):
+            if any(pat in s for s in names):
+                steps[label] += 1
+    report.add(&quot;ci_failed_runs&quot;, len(failed), &quot;CI runs with conclusion failure (any event)&quot;)
+    report.add(&quot;ci_failed_runs_by_kind&quot;, dict(cls),
+               &quot;latest attempt; also_on_linux = an ubuntu job or a source/commit check failed; infra_only = every failed job failed in checkout or install&quot;)
+    report.add(&quot;ci_non_linux_failed_runs&quot;, dict(where),
+               &quot;non_linux_only runs with a failed job on each platform (a run can count twice)&quot;)
+    report.add(&quot;ci_failed_runs_by_job_family&quot;, dict(families),
+               &quot;failed runs where a windows-11-arm job, a macos-15 all-features job, or a performance-budget step failed&quot;)
+    report.add(&quot;ci_failed_runs_by_step&quot;, dict(steps),
+               &quot;failed runs with at least one failed step whose name contains Lint / Test / formatting / file sizes / checkout (a run can count in several)&quot;)
+
+
+def pull_requests(report: Report, prs: list) -&gt; None:
+    window_start = WINDOW[0]
+    merged = sorted(ts(p[&quot;mergedAt&quot;]) for p in prs if p[&quot;mergedAt&quot;] and p[&quot;mergedAt&quot;] &gt;= window_start)
+    hours = sorted((ts(p[&quot;mergedAt&quot;]) - ts(p[&quot;createdAt&quot;])).total_seconds() / 3600
+                   for p in prs if p[&quot;mergedAt&quot;] and p[&quot;mergedAt&quot;] &gt;= window_start)
+    report.add(&quot;hours_open_to_merged_median&quot;, round(statistics.median(hours), 1),
+               &quot;median of mergedAt - createdAt over PRs merged in the window (north star: merge faster)&quot;)
+    report.add(&quot;hours_open_to_merged_p90&quot;, round(hours[int(len(hours) * 0.9)], 1), &quot;90th percentile of the same&quot;)
+    report.add(&quot;prs_in_snapshot&quot;, len(prs), &quot;pull requests updated since the window start&quot;)
+    report.add(&quot;prs_merged_in_window&quot;, len(merged), &quot;mergedAt within the window&quot;)
+    for gap in (30, 60, 90):
+        batches, last = 0, None
+        for m in merged:
+            if last is None or (m - last).total_seconds() &gt; gap * 60:
+                batches, last = batches + 1, m
+        report.add(f&quot;merge_batches_{gap}min&quot;, batches,
+                   f&quot;merges grouped greedily: a new batch starts when a merge comes over {gap} min after the batch&#x27;s first&quot;)
+
+    mobile = {&quot;ios&quot;, &quot;android&quot;, &quot;crates/sheprd-fleet-ffi&quot;}
+    desktop = {&quot;crates/sheprd-gpui&quot;, &quot;linux&quot;, &quot;macos&quot;, &quot;assets&quot;}
+    neutral = {&quot;docs&quot;, &quot;skills&quot;, &quot;website&quot;, &quot;site&quot;, &quot;design&quot;, &quot;(root)&quot;, &quot;.claude&quot;, &quot;.agents&quot;}
+
+    def area(path):
+        s = path.split(&quot;/&quot;)
+        if s[0] == &quot;crates&quot;:
+            return &quot;crates/&quot; + s[1]
+        return s[0] if len(s) &gt; 1 else &quot;(root)&quot;
+
+    lanes = collections.Counter()
+    for p in prs:
+        a = {area(f[&quot;path&quot;]) for f in p[&quot;files&quot;]}
+        m, d, core = bool(a &amp; mobile), bool(a &amp; desktop), a - mobile - desktop - neutral
+        lane = (&quot;mobile+desktop&quot; if m and d else &quot;mobile&quot; + (&quot;+core&quot; if core else &quot;&quot;) if m
+                else &quot;desktop&quot; + (&quot;+core&quot; if core else &quot;&quot;) if d else &quot;core/infra&quot; if core else &quot;docs&quot;)
+        lanes[lane] += 1
+    report.add(&quot;pr_lanes&quot;, dict(lanes), &quot;areas each PR&#x27;s files touch (crates/&lt;name&gt;, ios, android, ...)&quot;)
+
+    def span(p):
+        return ts(p[&quot;createdAt&quot;]), ts(p[&quot;mergedAt&quot;]) or dt.datetime(2100, 1, 1, tzinfo=dt.timezone.utc)
+
+    files = {p[&quot;number&quot;]: {f[&quot;path&quot;] for f in p[&quot;files&quot;]} for p in prs}
+    pairs = shared = 0
+    hot = collections.Counter()
+    for a, b in itertools.combinations(prs, 2):
+        (a0, a1), (b0, b1) = span(a), span(b)
+        if a0 &lt; b1 and b0 &lt; a1:
+            pairs += 1
+            common = files[a[&quot;number&quot;]] &amp; files[b[&quot;number&quot;]] - {&quot;CHANGELOG.md&quot;}
+            if common:
+                shared += 1
+                hot.update(common)
+    report.add(&quot;concurrent_pr_pairs&quot;, pairs, &quot;pairs of PRs open at the same time&quot;)
+    report.add(&quot;concurrent_pairs_sharing_a_file&quot;, shared, &quot;of those, pairs changing at least one same file&quot;)
+    sig = collections.defaultdict(collections.Counter)
+    for p in prs:
+        for f in p[&quot;files&quot;]:
+            sig[f[&quot;path&quot;]][(f[&quot;additions&quot;], f[&quot;deletions&quot;])] += 1
+    report.add(&quot;hot_files&quot;, [{&quot;path&quot;: path, &quot;pairs&quot;: n, &quot;prs&quot;: sum(sig[path].values()),
+                              &quot;same_change_in&quot;: max(sig[path].values())}
+                             for path, n in hot.most_common(8)],
+               &quot;files most often shared by concurrent pairs; same_change_in = PRs whose +/- line counts on it are identical (a carried commit when it equals prs)&quot;)
+
+    open_prs = [p for p in prs if p[&quot;state&quot;] == &quot;OPEN&quot;]
+
+    def units(p):
+        out = set()
+        for f in p[&quot;files&quot;]:
+            s = f[&quot;path&quot;].split(&quot;/&quot;)
+            if s[0] == &quot;crates&quot; and len(s) &gt; 3 and s[2] == &quot;src&quot;:
+                out.add(&quot;/&quot;.join(s[1:4]).removesuffix(&quot;.rs&quot;))
+            elif s[0] in (&quot;ios&quot;, &quot;android&quot;) and not s[-1].endswith(&quot;.md&quot;):
+                out.add(&quot;/&quot;.join(s[:min(len(s) - 1, 7)]))
+        return out
+
+    u = {p[&quot;number&quot;]: units(p) for p in open_prs}
+    count = collections.Counter(x for v in u.values() for x in v)
+    hubs = {x for x, c in count.items() if c &gt; len(open_prs) * 0.2}
+    parent = {n: n for n in u}
+
+    def find(n):
+        while parent[n] != n:
+            n = parent[n]
+        return n
+
+    for a, b in itertools.combinations(u, 2):
+        if (u[a] &amp; u[b]) - hubs:
+            parent[find(a)] = find(b)
+    groups = collections.Counter(find(n) for n in u)
+    report.add(&quot;open_prs&quot;, len(open_prs), &quot;state OPEN in the snapshot&quot;)
+    report.add(&quot;open_pr_hub_modules&quot;, len(hubs), &quot;modules changed by over 20% of open PRs, left out of the grouping&quot;)
+    report.add(&quot;open_pr_group_sizes&quot;, sorted(groups.values(), reverse=True),
+               &quot;connected groups of open PRs sharing a non-hub module (crates/X/src/Y, or a mobile folder)&quot;)
+
+    gpui = []
+    for p in prs:
+        mods = {f[&quot;path&quot;].split(&quot;/&quot;)[3].removesuffix(&quot;.rs&quot;) for f in p[&quot;files&quot;]
+                if f[&quot;path&quot;].startswith(&quot;crates/sheprd-gpui/src/&quot;) and len(f[&quot;path&quot;].split(&quot;/&quot;)) &gt; 4}
+        if mods:
+            gpui.append(len(mods))
+    report.add(&quot;prs_touching_gpui_modules&quot;, len(gpui), &quot;PRs changing a file under crates/sheprd-gpui/src/&lt;module&gt;/&quot;)
+    report.add(&quot;gpui_modules_per_pr_median&quot;, statistics.median(gpui), &quot;median number of gpui modules those PRs change&quot;)
+
+
+def repository(report: Report) -&gt; None:
+    try:
+        files = subprocess.run([&quot;git&quot;, &quot;ls-tree&quot;, &quot;-r&quot;, &quot;--name-only&quot;, REPO_COMMIT],
+                               check=True, capture_output=True, text=True).stdout.split()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        report.add(&quot;repository&quot;, None, f&quot;skipped: run inside a clone that has {REPO_COMMIT}&quot;)
+        return
+    rust = [f for f in files if f.startswith(&quot;crates/&quot;) and f.endswith(&quot;.rs&quot;)]
+    lines = collections.Counter()
+    tests = collections.Counter()
+    modules = collections.Counter()
+    for path in rust:
+        text = subprocess.run([&quot;git&quot;, &quot;show&quot;, f&quot;{REPO_COMMIT}:{path}&quot;],
+                              capture_output=True, text=True, errors=&quot;replace&quot;).stdout
+        crate = path.split(&quot;/&quot;)[1]
+        lines[crate] += text.count(&quot;\n&quot;)
+        n = len(TEST_ATTR.findall(text))
+        tests[crate] += n
+        parts = path.split(&quot;/&quot;)
+        if crate == &quot;sheprd-gpui&quot; and len(parts) &gt; 4 and parts[2] == &quot;src&quot;:
+            modules[parts[3].removesuffix(&quot;.rs&quot;)] += n
+    report.add(&quot;rust_lines_total&quot;, sum(lines.values()), f&quot;newlines in crates/**/*.rs at {REPO_COMMIT}&quot;)
+    report.add(&quot;rust_lines_sheprd_gpui&quot;, lines[&quot;sheprd-gpui&quot;], &quot;the same, crates/sheprd-gpui only&quot;)
+    report.add(&quot;test_attributes_total&quot;, sum(tests.values()), &quot;#[test], #[tokio::test], #[gpui::test] occurrences (grep-level count)&quot;)
+    report.add(&quot;test_attributes_sheprd_gpui&quot;, tests[&quot;sheprd-gpui&quot;], &quot;the same, crates/sheprd-gpui only&quot;)
+    report.add(&quot;gpui_module_tests_top&quot;, modules.most_common(9), &quot;test attributes per crates/sheprd-gpui/src/&lt;module&gt;/&quot;)
+
+
+def savings(report: Report, runs: list, jobs: dict) -&gt; None:
+    &quot;&quot;&quot;The savings model. Measured inputs come from the snapshot; the two
+    assumptions (runs per batch, one nightly run a day) are named.&quot;&quot;&quot;
+
+    def job_minutes(run):
+        return sum(minutes(j[&quot;started_at&quot;], j[&quot;completed_at&quot;])
+                   for j in jobs.get(run[&quot;id&quot;], []) if j[&quot;conclusion&quot;] != &quot;skipped&quot;)
+
+    full = [job_minutes(r) for r in runs
+            if r[&quot;name&quot;] == &quot;CI&quot; and r[&quot;event&quot;] == &quot;push&quot; and r[&quot;conclusion&quot;] == &quot;success&quot;]
+    full_matrix = statistics.mean(full)
+    report.add(&quot;model.full_matrix_run_minutes&quot;, round(full_matrix),
+               f&quot;mean runner minutes of the {len(full)} successful CI push runs on main (every platform)&quot;)
+    buckets = collections.Counter()
+    for r in runs:
+        pr = r[&quot;event&quot;] == &quot;pull_request&quot;
+        main_ci = r[&quot;event&quot;] == &quot;push&quot; and r[&quot;name&quot;] in (&quot;CI&quot;, &quot;Nix&quot;)
+        key = &quot;pr&quot; if pr else &quot;main_ci&quot; if main_ci else &quot;merge_group&quot; if r[&quot;event&quot;] == &quot;merge_group&quot; else &quot;kept&quot;
+        buckets[key] += job_minutes(r)
+    merged = 112
+    batches = 24
+    runs_per_batch = 1.5  # assumption: half the batches need a second run after dropping a culprit
+    nightly = 2  # assumption: one full run a night on main, two nights in the window
+    after_ci = batches * runs_per_batch * full_matrix + nightly * full_matrix
+    before = sum(buckets.values())
+    after = after_ci + buckets[&quot;kept&quot;]
+    report.add(&quot;model.before_minutes&quot;, round(before), &quot;all runner minutes in the window&quot;)
+    report.add(&quot;runner_minutes_per_merged_pr&quot;, round(before / merged),
+               f&quot;all runner minutes / {merged} merged PRs (north star: less compute)&quot;)
+    report.add(&quot;model.replaced_minutes&quot;, round(buckets[&quot;pr&quot;] + buckets[&quot;main_ci&quot;] + buckets[&quot;merge_group&quot;]),
+               &quot;pull request runs + CI/Nix pushes to main + merge queue: what the train replaces&quot;)
+    report.add(&quot;model.kept_minutes&quot;, round(buckets[&quot;kept&quot;]), &quot;releases, mobile and other pushes: unchanged&quot;)
+    report.add(&quot;model.after_minutes&quot;, round(after),
+               f&quot;{batches} batches (one per hour of merging, for {merged} merges) x {runs_per_batch} runs x full matrix + {nightly} nightly runs + kept&quot;)
+    report.add(&quot;model.saving_pct&quot;, round(100 * (1 - after / before), 1),
+               &quot;1 - after / before; local check-slot compute on the developer&#x27;s computer is not counted&quot;)
+    for p in (0.13, 0.05, 0.02):
+        report.add(f&quot;model.group_size_at_{int(p * 100)}pct&quot;, math.floor(math.log(0.5) / math.log(1 - p)),
+                   &quot;largest n with (1-p)^n &gt;= 0.5&quot;)
+
+
+def main() -&gt; int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(&quot;--json&quot;, metavar=&quot;FILE&quot;, help=&quot;also write every number to FILE&quot;)
+    parser.add_argument(&quot;--fetch&quot;, action=&quot;store_true&quot;, help=&quot;download a fresh snapshot first (needs gh)&quot;)
+    args = parser.parse_args()
+    if args.fetch:
+        fetch()
+    runs, jobs, prs = load()
+    report = Report()
+    actions(report, runs, jobs)
+    pull_requests(report, prs)
+    repository(report)
+    savings(report, runs, jobs)
+    report.print()
+    if args.json:
+        pathlib.Path(args.json).write_text(json.dumps(report.items, indent=1))
+    return 0
+
+
+if __name__ == &quot;__main__&quot;:
+    sys.exit(main())
+</pre></details></div>
 <section id="b0"><h2>0 · North star, numbers and sources <a class="file" href="briefing-0-north-star-and-sources.html">open alone</a></h2><iframe loading="lazy" srcdoc="&lt;!doctype html&gt;&lt;html lang=&quot;en&quot;&gt;&lt;head&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;title&gt;Briefing 0: north star, numbers and sources&lt;/title&gt;&lt;style&gt;
 :root{--bg:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--line:#e6e6e6;--c1:#257de0;--c4:#f2a600;--crit:#dc3c3d;--good:#008a17;--chip:#eef4fd}
 @media (prefers-color-scheme:dark){:root{--bg:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2c2c2c;--c1:#338ced;--c4:#d28e05;--crit:#eb6263;--good:#0aac23;--chip:#16263b}}
@@ -68,7 +670,7 @@ python3 docs/queue-briefings/data/analyze.py --fetch      # take a fresh snapsho
  &lt;tr&gt;&lt;td&gt;GitHub REST: &lt;code&gt;GET /repos/sheprd-labs/sheprd/actions/runs/&amp;#123;id&amp;#125;/jobs?filter=all&lt;/code&gt; → &lt;code&gt;data/jobs.jsonl.gz&lt;/code&gt;&lt;/td&gt;&lt;td&gt;runner minutes, waits, failed steps, self-hosted vs hosted&lt;/td&gt;&lt;/tr&gt;
  &lt;tr&gt;&lt;td&gt;&lt;code&gt;gh pr list --state all --search &quot;updated:&amp;gt;=2026-12-11&quot; --json …,files&lt;/code&gt; → &lt;code&gt;data/prs.json.gz&lt;/code&gt;&lt;/td&gt;&lt;td&gt;merges, lanes, shared files, groups&lt;/td&gt;&lt;/tr&gt;
  &lt;tr&gt;&lt;td&gt;&lt;code&gt;git show 7b964ad3d:crates/…&lt;/code&gt;&lt;/td&gt;&lt;td&gt;lines of Rust, test attributes&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;
- &lt;h3 style=&quot;font-size:13.5px&quot;&gt;Repository&lt;/h3&gt;&lt;table&gt;&lt;tr&gt;&lt;th&gt;Path or command&lt;/th&gt;&lt;th&gt;Used for&lt;/th&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/queue-plan.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;the design&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/self-hosted-runners.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;Mac mini Tart VMs, warm target/, pruning&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;.github/workflows/ci.yml&lt;/code&gt;&lt;/td&gt;&lt;td&gt;draft PRs skip every job (zizmor and commits gates), concurrency, matrix&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;.github/workflows/{android,ios,nix,supply-chain,updater,relay-image,push-relay-image}.yml&lt;/code&gt;&lt;/td&gt;&lt;td&gt;the same draft check&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;justfile&lt;/code&gt;&lt;/td&gt;&lt;td&gt;check-file-size, check-sorted, check-i18n, check-mobile-tokens, nextest&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;Cargo.toml&lt;/code&gt;&lt;/td&gt;&lt;td&gt;gpui and other git dependencies, profiles&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;crates/sheprd-automate&lt;/code&gt;&lt;/td&gt;&lt;td&gt;where the queue runs&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;sheprd lock --help&lt;/code&gt;&lt;/td&gt;&lt;td&gt;claims, deadlock detection, Git write coordination, agent hooks&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;sheprd worktree list --json&lt;/code&gt;&lt;/td&gt;&lt;td&gt;the worktrees the pod suggestion compares&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;
+ &lt;h3 style=&quot;font-size:13.5px&quot;&gt;Repository&lt;/h3&gt;&lt;table&gt;&lt;tr&gt;&lt;th&gt;Path or command&lt;/th&gt;&lt;th&gt;Used for&lt;/th&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/queue-plan.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;the design&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/self-hosted-runners.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;Mac mini Tart VMs, warm target/, pruning&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;.github/workflows/ci.yml&lt;/code&gt;&lt;/td&gt;&lt;td&gt;draft PRs skip every job (zizmor and commits gates), concurrency, matrix&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;.github/workflows/{android,ios,nix,supply-chain,updater,relay-image,push-relay-image}.yml&lt;/code&gt;&lt;/td&gt;&lt;td&gt;the same draft check&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;justfile&lt;/code&gt;&lt;/td&gt;&lt;td&gt;check-file-size, check-sorted, check-i18n, check-mobile-tokens, nextest&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;Cargo.toml&lt;/code&gt;&lt;/td&gt;&lt;td&gt;gpui and other git dependencies, profiles&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;crates/sheprd-automate&lt;/code&gt;&lt;/td&gt;&lt;td&gt;where the queue runs&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;sheprd lock --help&lt;/code&gt;&lt;/td&gt;&lt;td&gt;claims, deadlock detection, Git write coordination, agent hooks&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;sheprd worktree list --json&lt;/code&gt;&lt;/td&gt;&lt;td&gt;the worktrees the pod suggestion compares&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/traces.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;the replicated session journal the work journal extends: replica identity, ordered change journal, host replication&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/rich-chat.md#resuming-an-earlier-session&lt;/code&gt;&lt;/td&gt;&lt;td&gt;sheprd-acp --resume and session/load, used to move chats into a pod&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/teleport-sessions.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;what moving a session between hosts preserves today&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/threads-plan.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;threads that outlive one agent process&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/fleet-v2-plan.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;how hosts connect and sync, for cross-host pod detection&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;.github/workflows/ios.yml, android.yml&lt;/code&gt;&lt;/td&gt;&lt;td&gt;push triggers and the main-only publishing jobs the train must not run&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;docs/crate-map.md&lt;/code&gt;&lt;/td&gt;&lt;td&gt;crate ownership used to blame a failing group&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;code&gt;~/.claude/projects/&amp;lt;folder&amp;gt;/&amp;lt;session&amp;gt;.jsonl&lt;/code&gt;&lt;/td&gt;&lt;td&gt;Claude stores sessions per folder, so a moved chat needs its file copied&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;
  &lt;h3 style=&quot;font-size:13.5px&quot;&gt;Web&lt;/h3&gt;&lt;table&gt;&lt;tr&gt;&lt;th&gt;Source&lt;/th&gt;&lt;th&gt;Briefings&lt;/th&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://docs.gitbutler.com/ai-agents/parallel-agents&quot;&gt;GitButler: parallel agents&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://blog.gitbutler.com/automate-your-ai-workflows-with-claude-code-hooks&quot;&gt;GitButler blog: Claude Code hooks&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://blog.gitbutler.com/parallel-claude-code&quot;&gt;GitButler blog: parallel Claude Code&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://trigger.dev/blog/parallel-agents-gitbutler&quot;&gt;Trigger.dev: parallel agents with GitButler&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://docs.jj-vcs.dev/latest/technical/concurrency/&quot;&gt;jj: concurrency&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://docs.jj-vcs.dev/latest/working-copy/&quot;&gt;jj: working copy&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://docs.jj-vcs.dev/latest/git-compatibility/&quot;&gt;jj: Git compatibility&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://v5.chriskrycho.com/journal/jujutsu-megamerges-and-jj-absorb/&quot;&gt;Chris Krycho: Jujutsu megamerges and jj absorb&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://blog.ezyang.com/2026/03/parallel-agents-heart-sapling/&quot;&gt;ezyang: Parallel Agents ❤ Sapling&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://engineering.fb.com/2022/11/15/open-source/sapling-source-control-scalable/&quot;&gt;Meta: Sapling&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://engineering.fb.com/2025/10/16/developer-tools/branching-in-a-sapling-monorepo/&quot;&gt;Meta: Branching in a Sapling monorepo&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://www.mercurial-scm.org/wiki/ChangesetEvolution&quot;&gt;Mercurial: changeset evolution&lt;/a&gt;&lt;/td&gt;&lt;td&gt;6&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://bevy.org/learn/quick-start/getting-started/setup/#dynamic-linking&quot;&gt;Bevy: dynamic linking (fast compiles)&lt;/a&gt;&lt;/td&gt;&lt;td&gt;2–4&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://nexte.st/docs/ci-features/archiving/&quot;&gt;cargo-nextest: archiving and partitioning&lt;/a&gt;&lt;/td&gt;&lt;td&gt;2–4&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://nexte.st/docs/filtersets/&quot;&gt;cargo-nextest: filtersets (rdeps)&lt;/a&gt;&lt;/td&gt;&lt;td&gt;3–5&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://github.com/mozilla/sccache&quot;&gt;sccache&lt;/a&gt;&lt;/td&gt;&lt;td&gt;2–4&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://docs.github.com/en/rest/commits/statuses&quot;&gt;GitHub: commit statuses API&lt;/a&gt;&lt;/td&gt;&lt;td&gt;3, plan&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/skipping-workflow-runs&quot;&gt;GitHub: skipping workflow runs&lt;/a&gt;&lt;/td&gt;&lt;td&gt;1&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;&lt;a href=&quot;https://en.wikipedia.org/wiki/Group_testing&quot;&gt;Dorfman group testing (batch sizing background)&lt;/a&gt;&lt;/td&gt;&lt;td&gt;5&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;
 &lt;/div&gt;
 &lt;/div&gt;&lt;/body&gt;&lt;/html&gt;"></iframe></section><section id="b1"><h2>1 · What CI costs today <a class="file" href="briefing-1-ci-costs.html">open alone</a></h2><iframe loading="lazy" srcdoc="&lt;!doctype html&gt;

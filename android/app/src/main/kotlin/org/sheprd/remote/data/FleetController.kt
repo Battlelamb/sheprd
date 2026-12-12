@@ -71,6 +71,7 @@ import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
+import org.sheprd.model.hints
 import org.sheprd.model.SheprdJson
 import org.sheprd.model.TermAction
 import org.sheprd.model.TermPrompt
@@ -523,7 +524,7 @@ class FleetController(
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send commands."
         val error = runCatching {
             val (client, bearer) = sessionFor(key.device)
-            client.sendCommand(command, key.pane, bearer)
+            client.sendCommand(withShortcutHints(command), key.pane, bearer)
         }.getOrElse { it.message ?: "Command failed" }
         if (error == null) {
             when (command) {
@@ -534,6 +535,10 @@ class FleetController(
         }
         return error
     }
+
+    /** A prompt names the person's text shortcuts, so its agent can suggest one as the next message. */
+    private fun withShortcutHints(command: ChatCommand): ChatCommand =
+        if (command is ChatCommand.Prompt) command.copy(shortcuts = settings.value.shortcuts.hints()) else command
 
     /**
      * Asks the agent to end one activity; returns why it could not, or null.
@@ -559,7 +564,7 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(key.device)
             val ids = images.map { client.uploadChatImage(it, key.pane, bearer) }
-            client.sendCommand(ChatCommand.Prompt(text, ids), key.pane, bearer)
+            client.sendCommand(withShortcutHints(ChatCommand.Prompt(text, ids)), key.pane, bearer)
         }.getOrElse { it.message ?: "Could not send prompt" }
     }
 
@@ -794,13 +799,16 @@ class FleetController(
         }
     }
 
-    suspend fun createWorkspace(device: String, req: NewWorkspaceRequest): Result<PaneKey?> {
+    suspend fun createWorkspace(device: String, req: NewWorkspaceRequest): Result<PaneKey?> =
+        createWorkspaceResult(device, req).map { created -> created.pane?.let { PaneKey(device, it) } }
+
+    suspend fun createWorkspaceResult(device: String, req: NewWorkspaceRequest): Result<Created> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
             val (client, bearer) = sessionFor(device)
             val created = client.createWorkspace(req, bearer)
             if (req.opens != "shell") recordRecentAgent(req.agent)
-            created.pane?.let { PaneKey(device, it) }
+            created
         }
     }
 
@@ -824,7 +832,7 @@ class FleetController(
     suspend fun startCreation(
         device: String,
         req: NewWorkspaceRequest,
-        origin: String,
+        origin: String?,
         onMade: () -> Unit = {},
     ): Result<Boolean> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))

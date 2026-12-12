@@ -19,6 +19,7 @@ struct HomeTab: View {
     var body: some View {
         let unread = summary.unread
         chats
+        .safeAreaInset(edge: .top, spacing: 0) { ActiveAgentLabel() }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $inbox) { InboxList(request: $0, sort: sort, unreadOnly: unreadOnly) }
         .onAppear { window?.home = true }
@@ -54,9 +55,13 @@ struct HomeTab: View {
     /// among them, which the toolbar counts.
     static func sections(_ model: AppModel, sort: AgentSort, unreadOnly: Bool) -> ([AgentSort.Section<HomeRow>], [PaneKey]) {
         let listed = model.agentListFilter()
-        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) && $0.inboxFolder == .active }
+        let chats = model.fleet.chatItems.filter {
+            listed($0.computer, $0.workspace, $0.chat.labels) && $0.inboxFolder == .active
+        }
         // A terminal with nothing to open contributes neither a row nor a host.
-        let agents = model.fleet.agentTerminals.filter { listed($0.computer, $0.workspace) && $0.route != nil }
+        let agents = model.fleet.agentTerminals.filter {
+            listed($0.computer, $0.workspace, $0.agent?.labels) && $0.route != nil
+        }
         let unread = (chats.map(HomeRow.chat) + agents.map(HomeRow.agent))
             .compactMap(\.readTarget).filter(\.unread).map(\.key)
         let sections = HomeRow.sections(
@@ -84,7 +89,10 @@ struct HomeTab: View {
             .demoOffer(pairing: $pairing)
             .overlay {
                 // Unpaired computers' cards fill Home instead.
-                if !model.shownComputers.isEmpty, summary.listsNothing {
+                if let label = model.agentScopeStore.label, summary.sectionKeys.isEmpty {
+                    ContentUnavailableView("No matching agents", systemImage: "tag",
+                                           description: Text("No agents in this list have the label “\(label)”."))
+                } else if !model.shownComputers.isEmpty, summary.listsNothing {
                     ContentUnavailableView("No chats", systemImage: "bubble.left.and.text.bubble.right",
                                            description: Text("Chats and agents running in Sheprd on your computers appear here."))
                 }

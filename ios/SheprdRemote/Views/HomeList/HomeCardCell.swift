@@ -58,7 +58,7 @@ final class HomeCardCell: UITableViewCell {
     private let question = UILabel()
     private let opener = UIControl()
     private let problem = UILabel()
-    private var tags: [CALayer] = []
+    let labels = HomeLabelButtons()
     private var buttons: [CardPillButton] = []
     private var options: [PermissionOption] = []
     private var layout: HomeCardLayout?
@@ -117,18 +117,7 @@ final class HomeCardCell: UITableViewCell {
         problem.isHidden = state.problem == nil
         opener.accessibilityLabel = [item.chat.title, HomeCardLayout.subtitle(item), asked.title].joined(separator: ", ")
 
-        let labels = HomeCardLayout.tags(item)
-        while tags.count < labels.count {
-            let layer = makeStaticLayer()
-            layer.contentsScale = scale
-            contentView.layer.addSublayer(layer)
-            tags.append(layer)
-        }
-        for (index, layer) in tags.enumerated() {
-            layer.contentsScale = scale
-            layer.isHidden = index >= labels.count
-            if index < labels.count { layer.contents = HomeRowLayout.tag(labels[index], style).cgImage }
-        }
+        labels.show(HomeCardLayout.tags(item), in: contentView, style: style)
 
         options = asked.options
         let compact = HomeCardLayout.compact(asked)
@@ -164,7 +153,7 @@ final class HomeCardCell: UITableViewCell {
         question.frame = layout.question
         opener.frame = layout.opener
         problem.frame = layout.problem
-        for (layer, frame) in zip(tags, layout.tags) { layer.frame = frame }
+        labels.place(layout.tags)
         for (button, frame) in zip(buttons, layout.buttons) { button.frame = frame }
         CATransaction.commit()
     }

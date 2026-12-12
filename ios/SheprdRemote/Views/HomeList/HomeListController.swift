@@ -505,6 +505,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             let cell = table.dequeueReusableCell(withIdentifier: HomeCardCell.reuseID, for: indexPath)
             guard let card = cell as? HomeCardCell else { return cell }
             card.show(item, asked: asked, layout: layout, state: answering[id] ?? HomeCardState(), style: style)
+            card.labels.filter = { [weak self] in self?.model.agentScopeStore.toggleLabel($0) }
             card.open = { [weak self] in self?.actions.open(.chat(item.key, title: item.chat.title)) }
             card.answer = { [weak self] in self?.answer($0, to: asked, in: item, id: id) }
             card.reportsGeometry = { [weak self] in self?.reported($0) }
@@ -514,6 +515,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         guard let row = cell as? HomeRowCell else { return cell }
         row.reportsGeometry = { [weak self] in self?.reported($0) }
         row.act = { [weak self] in self?.act($0, on: content) }
+        row.labels.filter = { [weak self] in self?.model.agentScopeStore.toggleLabel($0) }
         row.show(content, style: style, last: unseparated.contains(id), now: .now)
         return row
     }

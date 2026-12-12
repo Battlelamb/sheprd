@@ -8,8 +8,8 @@ import UIKit
 /// Showing a row sets finished text and pictures (`HomeRowContent`) and
 /// places them at frames worked out once per row and width
 /// (`HomeRowLayout`): no Auto Layout, no text measured, and no picture
-/// drawn while scrolling. Only the text is in views; the status rail,
-/// pills, unread dot, chevron, and separator are bare layers showing cached
+/// drawn while scrolling. Labels are tappable. The status rail, PR badge,
+/// unread dot, chevron, and separator are bare layers showing cached
 /// bitmaps, which a cell going in and out of reuse does not have to tell
 /// about traits, visibility, or touches. The status line's glyph is one
 /// too, turned by Core Animation while the chat works. A row with a button
@@ -30,12 +30,11 @@ final class HomeRowCell: UITableViewCell {
         return layer
     }()
     private let glyph = HomeRowCell.layer()
-    private let dot = HomeRowCell.layer()
     private let draft = HomeRowCell.layer()
     private let pill = HomeRowCell.layer()
-    private let chevron = HomeRowCell.layer()
+    private let disclosure = HomeRowCell.layer()
     private let separator = HomeRowCell.layer()
-    private var tags: [CALayer] = []
+    let labels = HomeLabelButtons()
     private let title = UILabel()
     private let time = UILabel()
     private let status = UILabel()
@@ -55,7 +54,6 @@ final class HomeRowCell: UITableViewCell {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         rail.cornerRadius = HomeRowStyle.railWidth / 2
-        dot.cornerRadius = HomeRowStyle.dotSide / 2
         for label in [title, status, detail, place, host] {
             label.lineBreakMode = .byTruncatingTail
         }
@@ -65,7 +63,7 @@ final class HomeRowCell: UITableViewCell {
         status.textAlignment = .right
         host.textColor = .secondaryLabel
         let layer = contentView.layer
-        for sublayer in [rail, dashes, glyph, dot, draft, pill, chevron, separator] {
+        for sublayer in [rail, dashes, glyph, draft, pill, disclosure, separator] {
             layer.addSublayer(sublayer)
         }
         for label in [title, time, status, detail, place, host] {
@@ -106,7 +104,7 @@ final class HomeRowCell: UITableViewCell {
         let text = content.text(style)
         let traits = traitCollection
         let scale = traits.displayScale
-        for layer in [rail, dashes, glyph, dot, draft, pill, chevron, separator] + tags {
+        for layer in [rail, dashes, glyph, draft, pill, disclosure, separator] {
             layer.contentsScale = scale
         }
         let dashed = face.dashedRail && !style.differentiateWithoutColor
@@ -131,10 +129,12 @@ final class HomeRowCell: UITableViewCell {
             rail.contents = nil
             rail.backgroundColor = nil
         }
-        dot.backgroundColor = tintColor.resolvedColor(with: traits).cgColor
-        dot.isHidden = !face.unread
+        disclosure.contents = face.unread ? nil : style.chevronImage?.cgImage
+        disclosure.backgroundColor = face.unread ? tintColor.resolvedColor(with: traits).cgColor : nil
+        disclosure.cornerRadius = face.unread ? HomeRowStyle.dotSide / 2 : 0
         title.attributedText = text.title
         title.numberOfLines = style.titleLines
+        labels.show(face.tags, in: contentView, style: style)
         showLine(face.line, style: style, now: now)
         detail.attributedText = text.detail
         detail.numberOfLines = style.detailLines
@@ -154,17 +154,6 @@ final class HomeRowCell: UITableViewCell {
         time.isHidden = time.text == nil
         pill.contents = face.pill.map { HomeRowLayout.pill($0, style).cgImage } ?? nil
         pill.isHidden = face.pill == nil
-        while tags.count < face.tags.count {
-            let layer = Self.layer()
-            layer.contentsScale = scale
-            contentView.layer.addSublayer(layer)
-            tags.append(layer)
-        }
-        for (index, layer) in tags.enumerated() {
-            layer.isHidden = index >= face.tags.count
-            if index < face.tags.count { layer.contents = HomeRowLayout.tag(face.tags[index], style).cgImage }
-        }
-        chevron.contents = style.chevronImage?.cgImage
         separator.backgroundColor = UIColor.separator.resolvedColor(with: traits).cgColor
         accessibilityLabel = face.accessibility
         setNeedsLayout()
@@ -187,9 +176,10 @@ final class HomeRowCell: UITableViewCell {
     /// Draws the button as the row's chat has it: again once a restart was
     /// refused, after the tap turned it off.
     func showAction() {
+        var actions = labels.actions
+        defer { accessibilityCustomActions = actions.isEmpty ? nil : actions }
         guard let style, let action = content?.face.line?.action else {
             self.button?.isHidden = true
-            accessibilityCustomActions = nil
             return
         }
         let button = self.button ?? makeButton()
@@ -197,12 +187,12 @@ final class HomeRowCell: UITableViewCell {
         button.configure(title: action.title, prominent: false, compact: true, style: style)
         button.isEnabled = action.isEnabled
         // The row is one element to VoiceOver, so the button is its action.
-        accessibilityCustomActions = action.isEnabled
-            ? [UIAccessibilityCustomAction(name: action.title) { [weak self] _ in
+        if action.isEnabled {
+            actions.insert(UIAccessibilityCustomAction(name: action.title) { [weak self] _ in
                 self?.tapped()
                 return true
-            }]
-            : nil
+            }, at: 0)
+        }
     }
 
     private func makeButton() -> CardPillButton {
@@ -283,7 +273,6 @@ final class HomeRowCell: UITableViewCell {
         status.frame = layout.status
         alignGlyph()
         button?.frame = layout.button
-        dot.frame = layout.dot
         title.frame = layout.title
         draft.frame = layout.draft
         time.frame = layout.time
@@ -291,8 +280,8 @@ final class HomeRowCell: UITableViewCell {
         place.frame = layout.place
         host.frame = layout.host
         pill.frame = layout.pill
-        for (layer, frame) in zip(tags, layout.tags) { layer.frame = frame }
-        chevron.frame = layout.chevron
+        labels.place(layout.tags)
+        disclosure.frame = layout.accessory
         let hairline = 1 / max(traitCollection.displayScale, 1)
         separator.frame = CGRect(
             x: layout.separator, y: contentView.bounds.height - hairline,

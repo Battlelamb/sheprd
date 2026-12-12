@@ -318,8 +318,8 @@ final class Fleet {
         }
     }
 
-    func setDemoFavorite(_ favorite: Bool, for key: PaneKey) {
-        DemoFleet.setFavorite(favorite, for: key, in: &machines)
+    func updateDemo(_ change: (inout [Machine]) -> Void) {
+        if demo { change(&machines) }
     }
 
     /// Terminal tabs with an agent in them, listed beside the chats.

@@ -3,6 +3,7 @@ package org.sheprd.remote.ui.design
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -65,10 +67,13 @@ fun AnswerCard(
     onAnswerQuestion: suspend (List<String>) -> String? = { "This question cannot be answered here." },
     showsComputer: Boolean = true,
     fileFleet: org.sheprd.remote.data.FleetController? = null,
+    onManageLabels: (() -> Unit)? = null,
+    onFilterLabel: ((String) -> Unit)? = null,
 ) {
     val fileToken = question.question?.fileToken
     val file = remember(item.key, question.id, fileToken) { QuestionFileState() }
     val scope = rememberCoroutineScope()
+    var menuOpen by remember(item.key, question.id, fileToken) { mutableStateOf(false) }
     var sending by remember(item.key, question.id, fileToken) { mutableStateOf(false) }
     var problem by remember(item.key, question.id, fileToken) { mutableStateOf<String?>(null) }
     var chosenOptions by remember(item.key, question.id, fileToken) { mutableStateOf<Set<String>>(emptySet()) }
@@ -108,7 +113,11 @@ fun AnswerCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenChat),
+                    modifier = Modifier.fillMaxWidth().combinedClickable(
+                        onClick = onOpenChat,
+                        onLongClickLabel = "Manage labels",
+                        onLongClick = onManageLabels?.let { { menuOpen = true } },
+                    ),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Row(
@@ -131,12 +140,17 @@ fun AnswerCard(
                         )
                     }
                     PlaceText(parts = placeParts)
+                    if (onManageLabels != null) {
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            ManageLabelsItem { menuOpen = false; onManageLabels() }
+                        }
+                    }
                 }
 
             val tags = item.workspace.rowLabels(item.chat.labels)
             if (tags.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    tags.forEach { TagPill(it) }
+                    AgentTags(tags, onFilterLabel, onManageLabels)
                 }
             }
 

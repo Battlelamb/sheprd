@@ -185,6 +185,8 @@ pub(crate) struct PullRequest {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Chat {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) label_target: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) labels: Vec<String>,
     pub(crate) pane: String,
@@ -321,6 +323,8 @@ pub(crate) struct Pane {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct TerminalAgent {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) label_target: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) labels: Vec<String>,
     pub(crate) name: Option<String>,
@@ -528,11 +532,10 @@ fn chat(
         .and_then(|summary| summary.first_prompt.clone())
         .filter(|_| !row.named)
         .unwrap_or_else(|| row.title.clone());
+    let key = labels::chat_key(row.endpoint.as_str());
     Chat {
-        labels: labels
-            .get(&labels::chat_key(row.endpoint.as_str()))
-            .cloned()
-            .unwrap_or_default(),
+        label_target: labels::target_id(&key),
+        labels: labels.get(&key).cloned().unwrap_or_default(),
         pane: row.pane.clone(),
         tab: row.tab.clone(),
         title,
@@ -576,20 +579,21 @@ fn terminal(
                     }),
             })
             .collect(),
-        agent: terminal.agent.as_ref().map(|agent| TerminalAgent {
-            labels: labels
-                .get(&labels::terminal_key(agent))
-                .cloned()
-                .unwrap_or_default(),
-            name: agent.name.clone(),
-            status: agent.status,
-            favorite: favorites.contains(&agent.pane),
-            unread: unread.contains(&agent.pane),
-            pane: Some(agent.pane.clone()),
-            title: agent.title.clone(),
-            changed_ms: agent.changed_ms,
-            preview: None,
-            transcript: hub::observable(&agent.pane, agent.name.as_deref()),
+        agent: terminal.agent.as_ref().map(|agent| {
+            let key = labels::terminal_key(agent);
+            TerminalAgent {
+                label_target: labels::target_id(&key),
+                labels: labels.get(&key).cloned().unwrap_or_default(),
+                name: agent.name.clone(),
+                status: agent.status,
+                favorite: favorites.contains(&agent.pane),
+                unread: unread.contains(&agent.pane),
+                pane: Some(agent.pane.clone()),
+                title: agent.title.clone(),
+                changed_ms: agent.changed_ms,
+                preview: None,
+                transcript: hub::observable(&agent.pane, agent.name.as_deref()),
+            }
         }),
         convert: terminal.convert.as_ref().map(|(pane, agent)| ConvertOffer {
             agent: agent.name().to_owned(),

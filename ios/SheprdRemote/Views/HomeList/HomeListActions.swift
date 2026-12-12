@@ -52,7 +52,7 @@ extension HomeListController {
         let model = model
         let close = actions.close
         let select = actions.selectChat
-        return UIContextMenuConfiguration(identifier: content.id as NSString, previewProvider: nil) { _ in
+        return UIContextMenuConfiguration(identifier: content.id as NSString, previewProvider: nil) { [weak self] _ in
             var items: [UIMenuElement] = []
             if let select, let key = content.summarize {
                 items.append(UIAction(title: String(localized: "Select"), image: UIImage(systemName: "checkmark.circle")) { _ in select(key) })
@@ -65,6 +65,9 @@ extension HomeListController {
                     : UIAction(title: String(localized: "Mark as Unread"), image: UIImage(systemName: "envelope.badge")) { _ in
                         model.setRead(false, [read.key])
                     })
+                items.append(UIAction(title: String(localized: "Manage labels"), image: UIImage(systemName: "tag")) { [weak self] _ in
+                    self?.manageLabels(read.key, model: model)
+                })
             }
             if let favorite = content.favorite {
                 items.append(UIAction(

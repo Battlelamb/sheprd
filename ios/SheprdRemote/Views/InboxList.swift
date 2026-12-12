@@ -72,7 +72,7 @@ struct InboxList: View {
     private var sections: [AgentSort.Section<HomeRow>] {
         let listed = model.agentListFilter()
         let chats = model.fleet.chatItems.filter {
-            $0.inboxFolder == request.folder && listed($0.computer, $0.workspace)
+            $0.inboxFolder == request.folder && listed($0.computer, $0.workspace, $0.chat.labels)
                 && (request.folder != .active || !unreadOnly || $0.unread)
                 && (search.isEmpty || [$0.chat.title, $0.workspace.label, $0.computer.name].contains { $0.localizedCaseInsensitiveContains(search) })
         }

@@ -20,6 +20,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 - [Live workspace tabs](../docs/mobile-browser.md) let you watch a paired Mac’s page and request control. Phone previews remain separate.
 - **What it shows:** the chats and terminal tabs running in Sheprd on every
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
+- **Labels.** Tap a label to filter Home to agents with that exact label, ignoring case. This includes labels shared across a worktree. Tap the same label again or the filter’s × to clear it. To edit, long-press an agent and choose **Manage labels**. Add searches labels on the same computer and lets you create a new one. Tap a name to rename it, × to remove it, then Done to save both sections. Each accepts up to eight labels of 24 characters each.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
 - Open [Automations](../docs/automations.md#on-a-paired-phone) from a computer’s Workspaces menu or inside a workspace. Review runs, control scheduling and prepare scripts for approval on the computer.

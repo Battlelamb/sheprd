@@ -81,6 +81,7 @@ import org.sheprd.model.inboxFolder
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ComputerTags
 import org.sheprd.model.HomeRow
+import org.sheprd.model.matchesAgentLabel
 import org.sheprd.model.LibraryEntry
 import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
@@ -132,6 +133,8 @@ private data class RepoFilterChoice(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
+    agentLabel: String?,
+    onLabelChange: (String?) -> Unit,
     fleet: FleetController,
     activity: FragmentActivity?,
     scrollToTopTrigger: Int = 0,
@@ -146,6 +149,7 @@ fun HomeScreen(
     onSearch: (String) -> Unit,
     place: () -> String,
 ) {
+    val manageLabels = rememberLabelEditor(fleet)
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val nearbyComputers by fleet.nearby.computers.collectAsState()
@@ -166,6 +170,22 @@ fun HomeScreen(
         focusManager.clearFocus()
         query = ""
         searching = false
+    }
+    val labelBar = rememberLazyListState()
+    val filterLabel: (String) -> Unit = { name ->
+        onLabelChange(name.takeUnless { it.lowercase() == agentLabel?.lowercase() })
+    }
+    // A workspace can open Home with a label while a saved search is still active.
+    var shownLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(agentLabel) {
+        if (agentLabel != shownLabel) {
+            shownLabel = agentLabel
+            if (agentLabel != null) {
+                if (searching) closeSearch()
+                listState.requestScrollToItem(0)
+                labelBar.requestScrollToItem(0)
+            }
+        }
     }
     BackHandler(enabled = searching) { closeSearch() }
     LaunchedEffect(searching, query) { onSearch(if (searching) query.trim() else "") }
@@ -250,18 +270,18 @@ fun HomeScreen(
         }
     }
 
-    val scopedChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
+    val scopedChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, query, agentLabel) {
         state.chatItems.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
-                item.matchesSearch(query)
+                item.workspace.matchesAgentLabel(agentLabel, item.chat.labels) && item.matchesSearch(query)
         }
     }
     val filteredChats = scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE && (!settings.unreadOnly || it.unread) }
-    val filteredAgents = remember(state.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
+    val filteredAgents = remember(state.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query, agentLabel) {
         state.agentTerminals.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
                 (!settings.unreadOnly || item.unread) &&
-                item.matchesSearch(query)
+                item.workspace.matchesAgentLabel(agentLabel, item.agent?.labels) && item.matchesSearch(query)
         }
     }
 
@@ -282,7 +302,7 @@ fun HomeScreen(
         InboxList(fleet, request, groups, onOpenChat) { inbox = null }
     }
 
-    val hasActiveFilter = selectedTag != null || selectedDevice != null || selectedScope != null || settings.unreadOnly
+    val hasActiveFilter = agentLabel != null || selectedTag != null || selectedDevice != null || selectedScope != null || settings.unreadOnly
     val allCollapsed = sections.size > 1 && sections.all { "${settings.agentSort.name}/${it.id}" in collapsedSections }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -373,6 +393,7 @@ fun HomeScreen(
                                 leadingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showFilterMenu = false
+                                    onLabelChange(null)
                                     selectedTag = null
                                     selectedDevice = null
                                     selectedScope = null
@@ -543,9 +564,20 @@ fun HomeScreen(
                 if (showFilterChips) {
                     item(key = "home-filters", contentType = "filter_bar") {
                         LazyRow(
+                            state = labelBar,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         ) {
+                            if (agentLabel != null) {
+                                item(key = "chip-agent-label") {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = { onLabelChange(null) },
+                                        label = { Text(agentLabel, maxLines = 1) },
+                                        trailingIcon = { Icon(Icons.Default.Close, "Clear label filter", Modifier.size(14.dp)) },
+                                    )
+                                }
+                            }
                             if (state.demoMode) {
                                 item(key = "chip-demo") {
                                     FilterChip(
@@ -648,6 +680,7 @@ fun HomeScreen(
                                 askAgent,
                                 onShowAll = {
                                     query = ""
+                                    onLabelChange(null)
                                     selectedTag = null
                                     selectedDevice = null
                                     selectedScope = null
@@ -726,6 +759,8 @@ fun HomeScreen(
                                                     AnswerCard(
                                                         item = row.item,
                                                         question = question,
+                                                        onFilterLabel = filterLabel,
+                                                        onManageLabels = { manageLabels(row) },
                                                         activity = activity,
                                                         onOpenChat = { onOpenChat(row.item.key, row.item.chat.title) },
                                                         onAnswer = { opt ->
@@ -747,6 +782,8 @@ fun HomeScreen(
                                                     titleLines = RowLines.clamp(settings.titleLines),
                                                     detailLines = RowLines.clamp(settings.detailLines),
                                                     onClick = { onOpenChat(row.item.key, row.item.chat.title) },
+                                                    onFilterLabel = filterLabel,
+                                                    onManageLabels = { manageLabels(row) },
                                                     onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
                                                     onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
                                                     onSummarize = { fleet.summarizeChat(row.item.key) },
@@ -773,6 +810,8 @@ fun HomeScreen(
                                                     if (row.item.opensAsChat) onOpenChat(key, row.item.title)
                                                     else onOpenTerm(key, row.item.title)
                                                 },
+                                                onFilterLabel = filterLabel,
+                                                onManageLabels = favPane?.let { { manageLabels(row) } },
                                                 onToggleFavorite = favPane?.let { pane ->
                                                     { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
                                                 },

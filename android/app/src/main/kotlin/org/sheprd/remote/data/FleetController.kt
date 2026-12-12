@@ -54,6 +54,7 @@ import org.sheprd.model.Cursor
 import org.sheprd.model.CursorChange
 import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
+import org.sheprd.model.AgentLabels
 import org.sheprd.model.Home
 import org.sheprd.model.LinkAttempts
 import org.sheprd.model.LiveEvent
@@ -629,6 +630,21 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.convertToChat(offer, bearer)
+        }
+    }
+
+    suspend fun saveLabels(draft: AgentLabels): Result<Unit> = runCatching {
+        val edit = draft.edit ?: return@runCatching
+        val device = draft.key.device
+        if (DemoData.owns(device)) {
+            _state.update { st ->
+                st.copy(machines = st.machines.map { m ->
+                    if (m.computer.device == device) m.copy(home = m.home?.let(draft::applyTo)) else m
+                })
+            }
+        } else {
+            val (client, bearer) = sessionFor(device)
+            client.saveLabels(edit, bearer)
         }
     }
 

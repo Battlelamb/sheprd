@@ -394,6 +394,11 @@ internal fun ControlsPage() {
 
 @Composable
 internal fun SurfacesPage() {
+    CatalogSection("Pull request review") {
+        org.sheprd.remote.ui.design.ReviewDestination("nia", "lumen/hourglass #84", "b713e8a")
+        org.sheprd.remote.ui.design.ReviewThreadLabel("clock.ts · L42", resolved = false, outdated = false)
+        org.sheprd.remote.ui.design.ReviewThreadLabel("clock.ts · L19", resolved = true, outdated = true)
+    }
     CatalogSection("Needs-you card") {
         val asking = remember { CatalogSamples.askingChat() }
         val question = asking?.question

@@ -189,6 +189,8 @@ class GitHubClient(
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
 ) {
+    val reviews = HostedReviewApi(http)
+
     suspend fun fetchPullLists(token: String, host: String = "github.com"): PullRequestLists =
         withContext(Dispatchers.IO) {
             val query = """

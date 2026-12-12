@@ -25,7 +25,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -72,6 +72,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.sheprd.github.GitHubPullSummary
+import org.sheprd.github.hostedPull
+import org.sheprd.remote.ui.github.PrivateLogSheet
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChatItem
@@ -113,6 +116,7 @@ fun WorkspaceDetailScreen(
     onBack: () -> Unit,
     onOpenChat: (PaneKey, String) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
+    onOpenPull: (GitHubPullSummary) -> Unit,
     onOpenChanges: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
 ) {
@@ -224,7 +228,7 @@ fun WorkspaceDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 workspace.branch?.let { TagPill(it) }
                                 if (workspace.uncommitted == true) UncommittedMark()
-                                workspace.pullRequest?.let { pr ->
+                                workspace.pullRequest?.takeIf { workspace.hostedPull() == null }?.let { pr ->
                                     Box(modifier = Modifier.clickable { openWebLink(context, pr.url, settings.linkOpening) }) {
                                         PullRequestPill(pr)
                                     }
@@ -236,6 +240,14 @@ fun WorkspaceDetailScreen(
                                 trailingContent = { MachineStatusBadge(machine.presentedStatus) },
                                 modifier = Modifier.clickable { onOpenComputer(machine.computer.device) },
                             )
+                            workspace.hostedPull()?.let { pull ->
+                                ListItem(
+                                    headlineContent = { Text("Pull request #${pull.number}") },
+                                    supportingContent = { Text(pull.title.ifBlank { pull.tone.label }, maxLines = 2) },
+                                    trailingContent = { workspace.pullRequest?.let { PullRequestPill(it) } },
+                                    modifier = Modifier.clickable { onOpenPull(pull) },
+                                )
+                            }
                             if (workspace.branch != null) {
                                 ListItem(
                                     headlineContent = { Text("Review Changes") },
@@ -477,7 +489,10 @@ fun ChangesScreen(
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    var selectedJob by remember(key) { mutableStateOf<Long?>(null) }
+    selectedJob?.let { job ->
+        PrivateLogSheet(fleet, job, key = key, onClose = { selectedJob = null })
+    }
 
     var changeScope by rememberSaveable { mutableStateOf(ChangeScope.UNCOMMITTED) }
     var changes by remember { mutableStateOf<ChangeList?>(null) }
@@ -545,6 +560,9 @@ fun ChangesScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                workspace?.hostedPull()?.let { pr ->
+                    item { TextButton(onClick = { onOpenPull(pr) }) { Text("Open pull request #${pr.number}") } }
+                }
                 checks?.checks?.takeIf { it.isNotEmpty() }?.let { list ->
                     item { Text("Pull Request Checks", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
                     items(list) { check ->
@@ -569,12 +587,11 @@ fun ChangesScreen(
                                     Text(check.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(check.state.wire, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                if (check.failed && check.job != null && workspace?.chats?.isNotEmpty() == true) {
+                                if (check.failed && check.job != null) {
                                     IconButton(onClick = {
-                                        val pane = workspace.chats.first().pane
-                                        scope.launch { fleet.sendFailingCheckLog(key.device, key.workspace, check.job!!, pane) }
+                                        selectedJob = check.job
                                     }) {
-                                        Icon(Icons.Default.Send, contentDescription = "Send failing log to agent")
+                                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Preview failed check log")
                                     }
                                 }
                                 check.url?.let { url ->

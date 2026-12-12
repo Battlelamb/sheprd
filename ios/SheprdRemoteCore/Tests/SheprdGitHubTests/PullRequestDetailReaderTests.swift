@@ -62,6 +62,7 @@ struct PullRequestDetailReaderTests {
         transport.enqueue(try PullRequestFilesTests.page(2))
         let read = try #require(await reader().detail(target, source: source))
         #expect(read.detail.number == 42)
+        #expect(!read.phoneCredential)
         #expect(read.files?.files.count == 2)
         #expect(transport.requests.map { $0.url?.path() } == ["/graphql", "/repos/acme/app/pulls/42/files"])
     }

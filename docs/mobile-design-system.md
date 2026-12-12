@@ -182,6 +182,8 @@ the same change.
 | Settings rows | Navigation, toggle, choice (iOS trailing checkmark, Android leading radio), and info rows, with an icon tile. |
 | Buttons | Prominent (one per view), secondary, quiet, destructive, and `IconCircleButton` (36). Labels are verbs. |
 | `AnswerCard` | The needs-you card: answers a question or permission in place. |
+| `ReviewDestination` | GitHub account, repository, pull number and commit in a write confirmation. |
+| `ReviewThreadLabel` | Hosted file and line with the open, resolved and outdated states. |
 | `BannerCard` | Offers, notices, and tips: tinted card, icon tile, title, body, up to two actions. |
 | `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
 | `TabHeader`, `SearchPill` | Android: the one 48 row heading every tab. The pill (40) holds the search and, inside it, the list's sort, filter, or fold buttons; voice and the account follow. |

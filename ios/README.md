@@ -69,6 +69,13 @@ above the production releases, newest first. Tap **View all** for the
 full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
 when promoting a build.
 
+## Pull requests
+
+Open the native PR detail from a workspace or GitHub to review a specific
+commit, inspect checks, send a log privately, manage reviewers and merge.
+See [Pull requests on mobile](../docs/mobile-pull-requests.md) for confirmation,
+permissions, protected local drafts, offline patches and revision recovery.
+
 ## Build and test
 
 Requires Xcode 27 or later (App Store uploads need the iOS 27 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).

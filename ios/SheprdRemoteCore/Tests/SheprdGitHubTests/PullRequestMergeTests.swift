@@ -113,6 +113,22 @@ struct PullRequestMergeTests {
         #expect(transport.requests.isEmpty)
     }
 
+    @Test func changedBaseStopsTheWriteBeforeDispatch() async throws {
+        let response = try GitHubFixtures.response("pr_detail")
+        var shown = try PullRequestDetailAnswer.parse(response, now: GitHubFixtures.start)
+        shown.baseRef = "previous-base"
+        lenders.answer("mac", GitHubFixtures.answer("t1"))
+        transport.enqueue(response)
+        let target = PullRequestTarget(host: GitHubFixtures.host, owner: "acme", repo: "app", number: shown.number)
+        let result = await reader().merge(shown, method: .squash, host: target.host, asLogin: "ana", verifying: target, source: source)
+        guard case .failure(.refused) = result else {
+            Issue.record("A changed base must invalidate confirmation")
+            return
+        }
+        #expect(transport.requests.count == 1)
+        #expect(!String(decoding: transport.requests[0].httpBody ?? Data(), as: UTF8.self).contains("mergePullRequest"))
+    }
+
     @Test func aMergeReturnsTheNewState() async throws {
         lenders.answer("mac", GitHubFixtures.answer("t1"))
         transport.enqueue(try answer(["data": ["mergePullRequest": ["pullRequest": ["state": "MERGED"]]]]))

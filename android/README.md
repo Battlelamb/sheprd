@@ -10,6 +10,13 @@ above the production releases, newest first. Tap **View all** for the
 full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
 when promoting a build.
 
+## Pull requests
+
+Open the native PR detail from a workspace or GitHub to review a specific
+commit, inspect checks, send a log privately, manage reviewers and merge.
+See [Pull requests on mobile](../docs/mobile-pull-requests.md) for confirmation,
+permissions, protected local drafts, offline patches and revision recovery.
+
 ## Highlights (À la Android)
 
 - **Material 3 Expressive + Dynamic Color:** Adapts to the device wallpaper on Android 12+, supports Light / Dark / System appearance (terminals always stay dark), edge-to-edge drawing, and predictive back gestures.

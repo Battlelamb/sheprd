@@ -179,6 +179,11 @@ struct CatalogSurfaces: View {
 
     var body: some View {
         CatalogPageScroll {
+            CatalogSection(title: "Pull request review", note: "GitHub confirmation and thread states") {
+                ReviewDestination(account: "nia", target: "lumen/hourglass #84", head: "b713e8a")
+                ReviewThreadLabel(location: "clock.ts · L42", resolved: false, outdated: false)
+                ReviewThreadLabel(location: "clock.ts · L19", resolved: true, outdated: true)
+            }
             CatalogSection(title: "Needs you", note: "Answered in place. Allow once is red; Always asks for Face ID first.") {
                 if let asking = CatalogSamples.asking {
                     AnswerCard(item: asking.item, question: asking.question, open: {})

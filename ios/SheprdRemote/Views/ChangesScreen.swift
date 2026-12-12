@@ -470,7 +470,7 @@ struct DiffView: View {
     }
 }
 
-private struct DiffLineRow: View {
+struct DiffLineRow: View {
     var line: DiffLine
 
     var body: some View {

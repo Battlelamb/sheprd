@@ -174,7 +174,7 @@ struct CatalogSurfaces: View {
     )
 
     private static func sampleCard(_ design: some ShareCardDesign) -> CardPreviewPhase {
-        samples[design.demoResource].map { .ready($0) } ?? .failed("No sample card")
+        samples[design.demoResource].map { .ready($0, png: Data()) } ?? .failed("No sample card")
     }
 
     var body: some View {

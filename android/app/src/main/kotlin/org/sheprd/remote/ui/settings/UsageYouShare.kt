@@ -9,6 +9,7 @@ import androidx.annotation.RawRes
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.sheprd.fleetlog.FleetLogNative
 import org.sheprd.model.UsageCardJson
@@ -22,6 +23,9 @@ import org.sheprd.remote.data.loadUsageYouCard
 import org.sheprd.remote.data.postUsageYouCard
 import org.sheprd.remote.net.CardDesignNotDrawnException
 import org.sheprd.remote.net.RemoteStatusException
+import org.sheprd.remote.ui.components.copyLocalFile
+import org.sheprd.remote.ui.components.saveLocalFile
+import org.sheprd.remote.ui.design.CardImageAction
 import java.io.File
 
 private const val X_PACKAGE = "com.twitter.android"
@@ -51,6 +55,8 @@ private fun demoCard(design: YouCardDesign): Int = when (design) {
     YouCardDesign.RECEIPT -> R.raw.you_card_demo_receipt
     YouCardDesign.STORY -> R.raw.you_card_demo_story
     YouCardDesign.GRID -> R.raw.you_card_demo_grid
+    YouCardDesign.SQUARE -> R.raw.you_card_demo_square
+    YouCardDesign.REPLAY -> R.raw.you_card_demo_replay
 }
 
 /** Reads the bundled sample card for [design]. */
@@ -113,6 +119,10 @@ internal suspend fun fetchYouCard(
     design: YouCardDesign,
     summary: YouSummary,
 ): YouCardResult {
+    if (design == YouCardDesign.REPLAY || design == YouCardDesign.SQUARE) {
+        return localCard { UsageCardJson.localYou(design, summary) }
+            ?: YouCardResult.Failure(YouShareFailure.Failed("This build lacks the on-device renderer."))
+    }
     if (fleet.state.value.demoMode) return YouCardResult.Image(demoYouCard(context, design))
     localCard { UsageCardJson.localYou(design, summary) }?.let { return it }
     return when (val posted = postToFirst(targets) { fleet.postUsageYouCard(it, design, summary) }) {
@@ -143,13 +153,16 @@ internal suspend fun shareYouCard(
     range: YouRange,
     design: YouCardDesign,
     summary: YouSummary,
-): YouShareFailure? = shareCardImage(context, bytes, "sheprd-you-${range.wire}-${design.wire}.png", YouFormat.shareText(summary, range))
+): YouShareFailure? = shareCardImage(
+    context, bytes, "sheprd-you-${range.wire}-${design.wire}.png", YouFormat.shareText(summary, range),
+    preferX = design != YouCardDesign.SQUARE,
+)
 
 /**
  * Writes the card [bytes] to the shared cache folder as [fileName] and hands them, with the post
  * [text], to X when installed, otherwise to the system share sheet. Returns null once a target opened.
  */
-internal suspend fun shareCardImage(context: Context, bytes: ByteArray, fileName: String, text: String): YouShareFailure? {
+internal suspend fun shareCardImage(context: Context, bytes: ByteArray, fileName: String, text: String, preferX: Boolean = true): YouShareFailure? {
     val file = try {
         withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "shared").apply { mkdirs() }
@@ -160,15 +173,19 @@ internal suspend fun shareCardImage(context: Context, bytes: ByteArray, fileName
     } catch (e: Exception) {
         return YouShareFailure.Failed("Could not save the card: ${e.message ?: "storage error"}")
     }
+    return shareCardFile(context, file, text, "image/png", preferX = preferX)
+}
+
+private fun shareCardFile(context: Context, file: File, text: String, mime: String, preferX: Boolean = false): YouShareFailure.Failed? {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
     val send = Intent(Intent.ACTION_SEND).apply {
-        type = "image/png"
+        type = mime
         putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(Intent.EXTRA_TEXT, text)
         clipData = ClipData.newRawUri("", uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    if (isInstalled(context, X_PACKAGE)) {
+    if (preferX && isInstalled(context, X_PACKAGE)) {
         try {
             context.startActivity(Intent(send).setPackage(X_PACKAGE))
             return null
@@ -177,7 +194,7 @@ internal suspend fun shareCardImage(context: Context, bytes: ByteArray, fileName
         }
     }
     return try {
-        context.startActivity(Intent.createChooser(send, "Share on X"))
+        context.startActivity(Intent.createChooser(send, if (mime == "video/mp4") "Share Video" else "Share Image"))
         null
     } catch (e: ActivityNotFoundException) {
         YouShareFailure.Failed("No app can share the card")
@@ -189,4 +206,65 @@ private fun isInstalled(context: Context, packageName: String): Boolean = try {
     true
 } catch (_: PackageManager.NameNotFoundException) {
     false
+}
+
+/** Export the original PNG. A copied URI must stay readable after the sheet closes. */
+internal suspend fun exportCardImage(context: Context, bytes: ByteArray, name: String, action: CardImageAction): String =
+    withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "shared/cards").apply { mkdirs() }
+        val file = File.createTempFile("card-", ".png", dir)
+        var copied = false
+        try {
+            file.writeBytes(bytes)
+            when (action) {
+                CardImageAction.COPY -> {
+                    copyLocalFile(context, file, name)
+                    copied = true
+                    // Bound the clipboard cache without invalidating the latest item.
+                    dir.listFiles()?.filter { it != file && it.name.startsWith("card-") }
+                        ?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+                    "Image copied"
+                }
+                CardImageAction.SAVE -> "Saved to ${saveLocalFile(context, file, name)}/Sheprd"
+            }
+        } finally {
+            if (!copied) file.delete()
+        }
+    }
+
+/** Only encode on Save or Share. Keep shared URIs readable after the sheet closes. */
+internal suspend fun exportReplay(
+    context: Context,
+    summary: YouSummary,
+    range: YouRange,
+    save: Boolean,
+    progress: (String) -> Unit,
+): String? {
+    val dir = File(context.cacheDir, "shared/replays")
+    var file: File? = null
+    var shared = false
+    try {
+        val video = withContext(cardRenderer) {
+            dir.mkdirs()
+            val output = File.createTempFile("sheprd-${range.wire}-", ".mp4", dir)
+            file = output
+            ReplayEncoder.encode(output, frame = { index ->
+                ensureActive()
+                progress("Drawing Replay · ${index + 1} of ${ReplayEncoder.REVEAL + 1}")
+                val request = UsageCardJson.replayFrame(summary, index)
+                val png = UsageCardJson.png(FleetLogNative.call(request)) ?: error("Could not draw Replay.")
+                if (index == ReplayEncoder.REVEAL) progress("Finishing video…")
+                png
+            }, checkActive = { ensureActive() })
+            dir.listFiles()?.filter { it != output && it.extension == "mp4" }
+                ?.sortedByDescending { it.lastModified() }?.drop(3)?.forEach { it.delete() }
+            output
+        }
+        if (save) return "Saved to ${saveLocalFile(context, video, video.name)}/Sheprd"
+        shareCardFile(context, video, YouFormat.shareText(summary, range), "video/mp4")?.let { error(it.message) }
+        shared = true
+        return null
+    } finally {
+        if (!shared) file?.delete()
+    }
 }

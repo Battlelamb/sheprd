@@ -52,3 +52,31 @@ fn rejects_wrong_designs_and_overlong_series_before_drawing() {
         );
     }
 }
+
+#[test]
+fn replay_cover_matches_the_last_frame_and_cost_cards_stay_separate() {
+    let summary = json!({"range":"30d","totals":{"active_ms":5000,"agent_ms":12000}});
+    draw("you_card", "square", summary.clone(), (1080, 1080));
+    let cover = draw("you_card", "replay", summary.clone(), (720, 1280));
+    let request =
+        |frame| json!({"call":"you_card","design":"replay","frame":frame,"summary":summary});
+    assert_eq!(ok(&request(48))["png"], STANDARD.encode(&cover));
+    assert_ne!(ok(&request(24))["png"], STANDARD.encode(&cover));
+    assert_eq!(refused(&request(49))["kind"], "bounds");
+    for name in ["square", "replay"] {
+        assert_eq!(
+            refused(&json!({"call":"cost_card","design":name,"summary":{}}))["kind"],
+            "design"
+        );
+    }
+}
+
+#[test]
+fn replay_preview_is_small_and_requires_a_frame() {
+    let mut call = json!({"call":"you_card","design":"replay","thumbnail":true,"summary":{}});
+    assert_eq!(refused(&call)["kind"], "design");
+    call["frame"] = json!(8);
+    let bytes = STANDARD.decode(ok(&call)["png"].as_str().unwrap()).unwrap();
+    assert_eq!(&bytes[16..20], &144_u32.to_be_bytes());
+    assert_eq!(&bytes[20..24], &256_u32.to_be_bytes());
+}

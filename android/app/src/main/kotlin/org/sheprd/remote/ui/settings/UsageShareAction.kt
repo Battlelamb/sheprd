@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.settings
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.material.icons.Icons
@@ -19,13 +20,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.sheprd.model.UsageCardJson
 import org.sheprd.model.YouCardDesign
 import org.sheprd.model.YouRange
 import org.sheprd.remote.data.FleetController
@@ -34,6 +38,7 @@ import org.sheprd.remote.data.MachineState
 import org.sheprd.model.YouSummary
 import org.sheprd.remote.ui.design.CardDesignOption
 import org.sheprd.remote.ui.design.CardDesignPickerSheet
+import org.sheprd.remote.ui.design.CardImageAction
 import org.sheprd.remote.ui.design.CardPreview
 
 private const val PREFS = "sheprd_usage_share"
@@ -47,7 +52,7 @@ private fun saveDesign(context: Context, design: YouCardDesign) {
     context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(DESIGN_KEY, design.wire).apply()
 }
 
-private fun YouCardDesign.option() = CardDesignOption(wire, label, blurb, aspectRatio)
+internal fun YouCardDesign.option() = CardDesignOption(wire, label, blurb, aspectRatio, this == YouCardDesign.REPLAY)
 
 /**
  * The Usage top bar's Share on X button, on every tab: the cost card of what
@@ -97,8 +102,8 @@ internal sealed interface CardState {
 }
 
 /** Decodes a card at half size: plenty for a preview, a quarter of the memory. */
-internal suspend fun previewOf(bytes: ByteArray): ImageBitmap? = withContext(Dispatchers.Default) {
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })?.asImageBitmap()
+internal suspend fun previewOf(bytes: ByteArray, sampleSize: Int = 2): ImageBitmap? = withContext(Dispatchers.Default) {
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sampleSize })?.asImageBitmap()
 }
 
 /**
@@ -122,6 +127,15 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
     val cards = remember(device, range, devices) { mutableStateMapOf<YouCardDesign, CardState>() }
     var sharing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var videoProgress by remember { mutableStateOf<String?>(null) }
+    suspend fun replay(summary: YouSummary, save: Boolean): String? {
+        videoProgress = "Preparing Replay…"
+        return try {
+            exportReplay(context, summary, range, save) { videoProgress = it }
+        } finally {
+            videoProgress = null
+        }
+    }
 
     suspend fun read() {
         if (key == null) {
@@ -164,9 +178,30 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
         }.also { fetches[of] = it }
     }
 
+    // A single small preview pass. Keep the original cover in the cache for Copy Cover.
+    val replayReady = design == YouCardDesign.REPLAY && cards[design] is CardState.Ready
+    var animated by remember(replayReady) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(replayReady) {
+        val summary = snapshot ?: return@LaunchedEffect
+        if (!replayReady || !ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        try {
+            for (frame in 0 until ReplayEncoder.REVEAL step 2) {
+                if (sharing || videoProgress != null) break
+                val start = android.os.SystemClock.elapsedRealtime()
+                val next = localCard { UsageCardJson.replayFrame(summary, frame, thumbnail = true) }
+                if (next !is YouCardResult.Image) break
+                animated = previewOf(next.bytes, sampleSize = 1)
+                delay(125 - (android.os.SystemClock.elapsedRealtime() - start))
+            }
+        } finally {
+            animated = null
+        }
+    }
+
     val tooOld = (snapshot == null && entry?.tooOld == true) || cards.values.any { (it as? CardState.Failed)?.failure == YouShareFailure.TooOld }
     val empty = snapshot?.isEmpty == true
     val note = when {
+        videoProgress != null -> videoProgress
         tooOld -> "Update Sheprd on $computerName to share your usage."
         failure != null -> failure
         empty -> "No prompts on $computerName in the last ${range.label} to share."
@@ -180,10 +215,10 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
         onDismiss = onDismiss,
         options = YouCardDesign.entries.map { it.option() },
         selectedId = design.wire,
-        onSelect = { id -> YouCardDesign.of(id)?.let { design = it } },
+        onSelect = { id -> YouCardDesign.of(id)?.let { design = it; failure = null } },
         preview = { option ->
             when (val card = YouCardDesign.of(option.id)?.let { cards[it] }) {
-                is CardState.Ready -> CardPreview.Ready(card.image)
+                is CardState.Ready -> CardPreview.Ready(if (option.video) animated ?: card.image else card.image)
                 is CardState.Failed -> CardPreview.Unavailable(
                     when (val why = card.failure) {
                         YouShareFailure.TooOld -> "Update Sheprd on $computerName to draw this card."
@@ -197,6 +232,15 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
         onPreviewNeeded = { option ->
             val of = YouCardDesign.of(option.id)
             if (of != null && cards[of] == null) cardAsync(of)
+        },
+        onExport = { action ->
+            failure = null
+            if (design == YouCardDesign.REPLAY && action == CardImageAction.SAVE) {
+                checkNotNull(replay(checkNotNull(snapshot), save = true))
+            } else {
+                val image = cards[design] as? CardState.Ready ?: error("The card is still loading.")
+                exportCardImage(context, image.bytes, "sheprd-you-${range.wire}-${design.wire}.png", action)
+            }
         },
         onShare = {
             if (sharing) return@CardDesignPickerSheet
@@ -219,6 +263,11 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
                     }
                     when (val card = cardAsync(chosen).await()) {
                         is CardState.Ready -> {
+                            if (chosen == YouCardDesign.REPLAY) {
+                                replay(drawn, save = false)
+                                onDismiss()
+                                return@launch
+                            }
                             when (val why = shareYouCard(context, card.bytes, range, chosen, drawn)) {
                                 null -> onDismiss()
                                 YouShareFailure.TooOld, YouShareFailure.ClassicOnly -> Unit
@@ -232,6 +281,10 @@ private fun UsageShareSheet(fleet: FleetController, shown: YouScope, range: YouR
                         }
                         CardState.Loading -> Unit
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    failure = error.message ?: "Could not share the card."
                 } finally {
                     sharing = false
                 }

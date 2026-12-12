@@ -109,6 +109,9 @@ pub enum Call {
     },
     YouCard {
         design: String,
+        frame: Option<u8>,
+        #[serde(default)]
+        thumbnail: bool,
         summary: Box<habits::Summary>,
     },
     /// A chat's closed Mermaid or DOT fence (`language` is its info string)
@@ -260,10 +263,30 @@ fn handle(call: Call) -> Result<Value> {
             let bounded = summary.bounded().map_err(|_| Error::Bounds)?;
             json!({ "png": STANDARD.encode(usage::card::mobile_png(&bounded, design)?) })
         }
-        Call::YouCard { design, summary } => {
-            let design = habits::card::Design::parse(&design).ok_or(Error::Design)?;
+        Call::YouCard {
+            design,
+            frame,
+            thumbnail,
+            summary,
+        } => {
+            use habits::card::multiplier::{self, LAST_FRAME};
             let bounded = summary.bounded().map_err(|_| Error::Bounds)?;
-            json!({ "png": STANDARD.encode(habits::card::mobile_png(&bounded, design)?) })
+            if thumbnail && (design != "replay" || frame.is_none()) {
+                return Err(Error::Design);
+            }
+            let png = match (design.as_str(), frame) {
+                ("replay", None | Some(0..=LAST_FRAME)) => {
+                    multiplier::replay(&bounded, frame.unwrap_or(LAST_FRAME), thumbnail)?
+                }
+                ("replay", _) => return Err(Error::Bounds),
+                (_, Some(_)) => return Err(Error::Design),
+                ("square", None) => multiplier::square(&bounded)?,
+                (name, None) => {
+                    let design = habits::card::Design::parse(name).ok_or(Error::Design)?;
+                    habits::card::mobile_png(&bounded, design)?
+                }
+            };
+            json!({ "png": STANDARD.encode(png) })
         }
         Call::Diagram {
             language,

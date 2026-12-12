@@ -31,7 +31,13 @@ enum class CostCardDesign(val wire: String, val label: String, val blurb: String
 
 /** `POST /api/v2/usage/you/card`: draw [summary], as the phone shows it, in [design]. */
 @Serializable
-data class YouCardRequest(val design: String, val summary: YouSummary, val call: String? = null)
+data class YouCardRequest(
+    val design: String,
+    val summary: YouSummary,
+    val call: String? = null,
+    val frame: Int? = null,
+    val thumbnail: Boolean? = null,
+)
 
 /** `POST /api/v2/usage/activity/card`: draw [summary], as the phone shows it, in [design]. */
 @Serializable
@@ -52,6 +58,9 @@ object UsageCardJson {
     /** The local renderer accepts the same fields plus the fleet library call name. */
     fun localYou(design: YouCardDesign, summary: YouSummary): String =
         json.encodeToString(YouCardRequest.serializer(), YouCardRequest(design.wire, summary, "you_card"))
+
+    fun replayFrame(summary: YouSummary, frame: Int, thumbnail: Boolean = false): String =
+        json.encodeToString(YouCardRequest.serializer(), YouCardRequest(YouCardDesign.REPLAY.wire, summary, "you_card", frame, thumbnail))
 
     fun localCost(design: CostCardDesign, summary: UsageSummary): String =
         json.encodeToString(CostCardRequest.serializer(), CostCardRequest(design.wire, summary, "cost_card"))

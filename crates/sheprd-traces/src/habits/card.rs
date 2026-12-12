@@ -5,6 +5,8 @@
 //! prompt counts, never a project, model, or prompt.
 
 mod grid;
+#[cfg(feature = "mobile-card")]
+pub mod multiplier;
 mod receipt;
 mod story;
 mod svg;

@@ -55,7 +55,7 @@ final class ShareCardStore<Design: ShareCardDesign> {
                 phases[key] = .failed("The card could not be read.")
                 return
             }
-            phases[key] = .ready(image)
+            phases[key] = .ready(image, png: data)
             drawnFrom[key] = body
             readAt[key] = .now
             trim()

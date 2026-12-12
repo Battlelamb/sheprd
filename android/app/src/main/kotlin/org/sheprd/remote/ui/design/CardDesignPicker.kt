@@ -36,6 +36,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,10 +50,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** One look a share card comes in: its name, a short line, and its shape (width over height). */
 @Immutable
-data class CardDesignOption(val id: String, val name: String, val blurb: String, val aspectRatio: Float)
+data class CardDesignOption(val id: String, val name: String, val blurb: String, val aspectRatio: Float, val video: Boolean = false)
 
 /** What a design's preview shows: a placeholder while it loads, the card, or why there is none. */
 sealed interface CardPreview {
@@ -57,6 +64,11 @@ sealed interface CardPreview {
     class Ready(val image: ImageBitmap) : CardPreview
 
     data class Unavailable(val message: String) : CardPreview
+}
+
+enum class CardImageAction(val label: String, val progress: String) {
+    COPY("Copy Image", "Copying…"),
+    SAVE("Save Image", "Saving…"),
 }
 
 /** Show all designs together. Picking a thumbnail changes only the selection until Share is tapped. */
@@ -68,6 +80,7 @@ fun CardDesignPicker(
     preview: (CardDesignOption) -> CardPreview,
     onPreviewNeeded: (CardDesignOption) -> Unit,
     onShare: () -> Unit,
+    onExport: suspend (CardImageAction) -> String,
     modifier: Modifier = Modifier,
     shareLabel: String = "Share",
     shareEnabled: Boolean = true,
@@ -78,6 +91,14 @@ fun CardDesignPicker(
     noteIsWarning: Boolean = false,
 ) {
     if (options.isEmpty()) return
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf<CardImageAction?>(null) }
+    var result by remember(selectedId) { mutableStateOf<String?>(null) }
+    val busy = sharing || exporting != null
+    val selected = options.find { it.id == selectedId }
+    val ready = selected?.let(preview) is CardPreview.Ready
+    val compact = options.size > 4
+    val columns = if (compact) 3 else 2
     // Request the last selection first. The renderer queues the remaining thumbnails.
     LaunchedEffect(options) {
         options.firstOrNull { it.id == selectedId }?.let(onPreviewNeeded)
@@ -88,7 +109,7 @@ fun CardDesignPicker(
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
     ) {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
-            options.chunked(2).forEach { row ->
+            options.chunked(columns).forEach { row ->
                 Row(
                     Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l),
@@ -98,22 +119,60 @@ fun CardDesignPicker(
                             option = option,
                             preview = preview(option),
                             selected = option.id == selectedId,
-                            enabled = !sharing,
+                            enabled = !busy,
+                            compact = compact,
                             onClick = { onSelect(option.id) },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
-            if (sharing) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (compact && selected != null) {
+                Text((preview(selected) as? CardPreview.Unavailable)?.message ?: selected.blurb,
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+                CardImageAction.entries.forEach { action ->
+                    SheprdButton(
+                        text = when {
+                            exporting == action -> action.progress
+                            selected?.video == true && action == CardImageAction.SAVE -> "Save Video"
+                            selected?.video == true -> "Copy Cover"
+                            else -> action.label
+                        },
+                        role = ButtonRole.SECONDARY,
+                        enabled = ready && shareEnabled && !busy,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (exporting == null) {
+                                exporting = action
+                                result = null
+                                scope.launch {
+                                    try {
+                                        result = onExport(action)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (error: Exception) {
+                                        result = error.message ?: "Could not export the image."
+                                    } finally {
+                                        exporting = null
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            result?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
             SheprdButton(
-                text = if (sharing) "Preparing…" else shareLabel,
-                onClick = onShare,
+                text = if (sharing) "Preparing…" else if (selected?.video == true) "Share Video" else shareLabel,
+                onClick = { result = null; onShare() },
                 icon = Icons.Rounded.Share,
-                enabled = shareEnabled && !sharing,
+                enabled = shareEnabled && !busy,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (note != null) {
@@ -135,6 +194,7 @@ private fun CardDesignTile(
     preview: CardPreview,
     selected: Boolean,
     enabled: Boolean,
+    compact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
@@ -146,11 +206,11 @@ private fun CardDesignTile(
             .background(if (selected) colors.primary.copy(alpha = Tokens.Opacity.selected) else colors.surfaceContainerLow)
             .border(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
             .selectable(selected = selected, enabled = enabled, onClick = onClick, role = Role.RadioButton)
-            .padding(Tokens.Space.m),
+            .padding(if (compact) Tokens.Space.s else Tokens.Space.m),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
     ) {
         // The same preview area aligns the labels across portrait and landscape designs.
-        Box(Modifier.fillMaxWidth().aspectRatio(1.4f), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (compact) 0.88f else 1.4f), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
                     .aspectRatio(option.aspectRatio)
@@ -171,20 +231,20 @@ private fun CardDesignTile(
             }
         }
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.xs),
+            Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else Tokens.Space.xs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
         ) {
             Text(
                 option.name,
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleSmall,
+                style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,
             )
             if (selected) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(Tokens.Icon.sm), tint = colors.primary)
         }
-        Text(
+        if (!compact) Text(
             (preview as? CardPreview.Unavailable)?.message ?: option.blurb,
             style = MaterialTheme.typography.labelMedium,
             color = colors.onSurfaceVariant,
@@ -205,6 +265,7 @@ fun CardDesignPickerSheet(
     preview: (CardDesignOption) -> CardPreview,
     onPreviewNeeded: (CardDesignOption) -> Unit,
     onShare: () -> Unit,
+    onExport: suspend (CardImageAction) -> String,
     subtitle: String? = null,
     shareLabel: String = "Share",
     shareEnabled: Boolean = true,
@@ -226,6 +287,7 @@ fun CardDesignPickerSheet(
                 preview = preview,
                 onPreviewNeeded = onPreviewNeeded,
                 onShare = onShare,
+                onExport = onExport,
                 shareLabel = shareLabel,
                 shareEnabled = shareEnabled,
                 sharing = sharing,

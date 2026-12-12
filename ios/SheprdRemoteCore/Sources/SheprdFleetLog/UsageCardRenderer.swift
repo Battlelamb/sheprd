@@ -14,10 +14,16 @@ public actor UsageCardRenderer {
         try render(Request(call: "you_card", design: design.rawValue, summary: summary))
     }
 
+    public func replayFrame(_ summary: YouSummary, frame: Int, thumbnail: Bool = false) throws -> Data {
+        try render(Request(call: "you_card", design: YouCardDesign.replay.rawValue, summary: summary, frame: frame, thumbnail: thumbnail))
+    }
+
     private struct Request<Summary: Encodable>: Encodable {
         let call: String
         let design: String
         let summary: Summary
+        var frame: Int?
+        var thumbnail: Bool?
     }
 
     private struct Answer: Decodable {

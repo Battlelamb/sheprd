@@ -9,6 +9,7 @@ where RawValue == String, AllCases: RandomAccessCollection {
     /// The design an older computer draws whatever is asked.
     static var classic: Self { get }
     var title: String { get }
+    var isVideo: Bool { get }
     /// One short line on what the card shows.
     var blurb: String { get }
     /// The card's size in pixels, as the computer draws it.
@@ -19,6 +20,7 @@ where RawValue == String, AllCases: RandomAccessCollection {
 
 extension ShareCardDesign {
     public var id: String { rawValue }
+    public var isVideo: Bool { false }
 
     /// Width over height, for a placeholder while the card is read.
     public var aspectRatio: Double {

@@ -30,6 +30,7 @@ struct UsageScreen: View {
     }
 
     @Environment(AppModel.self) private var model
+    @State private var machineHistory = FleetLoadHistory(range: .month)
     @State private var tab: Tab = Self.launchTab
     @State private var range: UsageSummary.Range = .month
     /// The You page's range; it reaches a year, which Cost and Tokens don't.
@@ -60,6 +61,15 @@ struct UsageScreen: View {
         .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink {
+                    FleetUsageScreen(loadHistory: machineHistory, title: "Machines")
+                        .makesRoomForConnectionToast()
+                } label: {
+                    Label("Machines", systemImage: "desktopcomputer")
+                }
+                .accessibilityLabel("Machines")
+            }
             ToolbarItem(placement: .topBarTrailing) { shareButton }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

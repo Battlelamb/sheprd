@@ -129,6 +129,10 @@ internal fun UsageCostShareSheet(fleet: FleetController, range: UsageRange, show
             val of = CostCardDesign.of(option.id)
             if (of != null && cards[of] == null) cardAsync(of)
         },
+        onExport = { action ->
+            val image = cards[design] as? CardState.Ready ?: error("The card is still loading.")
+            exportCardImage(context, image.bytes, "sheprd-cost-${range.wire}-${design.wire}.png", action)
+        },
         onShare = {
             if (sharing) return@CardDesignPickerSheet
             sharing = true

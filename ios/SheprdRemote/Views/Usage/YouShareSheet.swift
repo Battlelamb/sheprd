@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 
@@ -38,6 +39,14 @@ struct YouShareSheet: View {
                     readingNote: "Reading your history…",
                     designKey: Self.designKey,
                     reload: { await read(force: true) },
+                    previewFrame: { [summary] index in
+                        guard let summary else { throw CancellationError() }
+                        return try await UsageCardRenderer.shared.replayFrame(summary, frame: index, thumbnail: true)
+                    },
+                    makeVideo: { [summary] progress in
+                        guard let summary else { throw CancellationError() }
+                        return try await ReplayEncoder.movie(summary, progress: progress)
+                    },
                     fetch: { [summary, demo] design in
                         guard let summary else { throw CancellationError() }
                         return try await UsageCardFetch.you(design, summary: summary, demo: demo)

@@ -25,7 +25,7 @@ use sheprd_chat_protocol::{
     continuation::{self, Fence},
     thread::{self, ThreadId},
 };
-use std::{collections::HashMap, fs, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 

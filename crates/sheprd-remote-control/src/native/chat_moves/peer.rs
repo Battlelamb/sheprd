@@ -361,7 +361,7 @@ async fn handle(
     })?;
     crate::desktop::files::write_private(&path, &data).map_err(|_| Error::Session)?;
     #[cfg(unix)]
-    fs::File::open(path.parent().ok_or(Error::Session)?)?.sync_all()?;
+    std::fs::File::open(path.parent().ok_or(Error::Session)?)?.sync_all()?;
     Ok(Answer::Ready(pane))
 }
 

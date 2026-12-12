@@ -505,7 +505,7 @@ pub(super) fn serve_parked(
 
 fn write_brief(caller: &Caller, prompt: String, cx: &mut App) -> brief_copy::Slot {
     let parent = callers_pane(caller).and_then(|key| {
-        let handle = super::window_for(caller, cx).ok()?;
+        let handle = window_for(caller, cx).ok()?;
         handle
             .read_with(cx, |view, _| {
                 let pane = view.chats.pane(&key)?;

@@ -7,7 +7,7 @@ fn feed() -> Feed {
     image::codecs::jpeg::JpegEncoder::new(&mut bytes)
         .encode_image(&image::RgbImage::new(32, 48))
         .unwrap();
-    feed.jpeg(bytes.into());
+    feed.jpeg(bytes.into(), (32, 48));
     feed
 }
 
@@ -57,7 +57,7 @@ fn fails_closed_before_frames_or_after_disconnect() {
         Err(Error::Unavailable)
     ));
     source.end();
-    source.jpeg(Arc::from([1, 2]));
+    source.jpeg(Arc::from([1, 2]), (32, 48));
     assert!(matches!(
         view.begin(|| Err(Error::NoHome)),
         Err(Error::Unavailable)
@@ -86,6 +86,29 @@ fn a_static_viewer_can_start_even_after_a_long_gap_between_paints() {
     view.0.borrow_mut().drawn = Some(std::time::Instant::now() - Duration::from_secs(10));
     let (writer, done) = view.begin(move || Ok(path)).unwrap();
     assert!(view.0.borrow().visible());
+    writer.stop();
+    assert!(done.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
+}
+
+#[test]
+fn stale_polled_previews_cannot_end_a_new_recording() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = Feed::default();
+    let view = Recorder::default();
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+        .encode_image(&image::RgbImage::new(32, 48))
+        .unwrap();
+    let jpeg: Arc<[u8]> = bytes.into();
+    source.polled(jpeg.clone(), (64, 96), false);
+    view.bind(Some(&source));
+    let path = folder.path().to_owned();
+    let (writer, done) = view.begin(move || Ok(path)).unwrap();
+    // If the outstanding preview reaches the worker this invalid JPEG fails it.
+    source.polled(Arc::from([0]), (64, 96), false);
+    assert!(source.needs_upgrade());
+    source.polled(jpeg, (64, 96), true);
+    assert!(!source.needs_upgrade());
     writer.stop();
     assert!(done.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
 }

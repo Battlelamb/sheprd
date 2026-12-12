@@ -330,7 +330,7 @@ fn record(
                     recorder,
                 )
             }
-            RecordViewer::Tab { id } => (viewer, view.tab_recorder(id.into(), cx)),
+            RecordViewer::Tab { id } => (viewer, view.tab_recorder(id.into(), action, cx)),
         };
         let Some(recorder) = recorder else {
             return Response::error(

@@ -408,8 +408,8 @@ impl SheprdWindow {
                 .flex_col()
                 .items_start()
                 .gap(px(4.))
-                .child(caption)
                 .child(screen)
+                .child(caption)
                 .child(dock)
                 .into_any_element(),
         )

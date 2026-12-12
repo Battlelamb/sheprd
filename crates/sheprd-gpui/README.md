@@ -4082,8 +4082,9 @@ can start, stop and check the recording.
 
 Keep the viewer visible. Pausing, closing, switching devices, losing the
 stream or leaving the viewer off screen ends the recording. A reconnect
-needs a new click. Recordings also finish after an hour or if the screen
-changes size after setup, for example when rotating a phone.
+needs a new click. Recordings also finish after an hour, before the MP4
+exceeds 4 GiB, or if the screen changes size after setup, for example when
+rotating a phone.
 
 The silent Motion JPEG MP4 contains the stream pixels without Sheprd controls.
 It can be large. Each changed frame is independently decodable. Timing follows

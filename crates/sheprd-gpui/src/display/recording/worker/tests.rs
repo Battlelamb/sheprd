@@ -6,7 +6,7 @@ fn frame(w: u32, h: u32) -> Frame {
     image::codecs::jpeg::JpegEncoder::new(&mut bytes)
         .encode_image(&image::RgbImage::new(w, h))
         .unwrap();
-    Frame::Jpeg(bytes.into())
+    Frame::Jpeg(bytes.into(), (w, h))
 }
 
 fn session() -> (Session, Receiver<Sample>) {
@@ -89,7 +89,8 @@ fn recording_keeps_sixty_hz_timing_idle_gaps_and_a_static_tail() {
 fn a_late_preview_packet_does_not_lock_in_its_size_or_stop_capture() {
     let folder = tempfile::tempdir().unwrap();
     let (session, rx) = session();
-    for (at, w, h) in [(2, 16, 32), (5, 32, 64), (8, 32, 64), (12, 64, 32)] {
+    let initial = Frame::Preview(frame(16, 32).jpeg().unwrap(), (32, 64));
+    for (at, w, h) in [(361, 32, 64), (370, 32, 64), (380, 64, 32)] {
         session
             .tx
             .lock()
@@ -100,7 +101,7 @@ fn a_late_preview_packet_does_not_lock_in_its_size_or_stop_capture() {
             .unwrap();
     }
     session.stop();
-    let path = write(folder.path(), frame(16, 32), &session, rx).unwrap();
+    let path = write(folder.path(), initial, &session, rx).unwrap();
     let bytes = std::fs::read(path).unwrap();
     assert_eq!(word(table(&bytes, b"mp4v"), 6), 32 << 16 | 64);
     assert_eq!(word(table(&bytes, b"stsz"), 2), 2);
@@ -121,8 +122,51 @@ fn idle_stream_saves_one_sample_and_failed_writes_leave_no_partial_file() {
     ));
     let (_, rx) = self::session();
     assert!(matches!(
-        write(folder.path(), Frame::Jpeg(Arc::from([])), &session, rx),
+        write(
+            folder.path(),
+            Frame::Jpeg(Arc::from([]), (32, 48)),
+            &session,
+            rx
+        ),
         Err(Error::Frame)
     ));
     assert_eq!(folder.path().read_dir().unwrap().count(), 1);
+}
+
+#[test]
+fn byte_limit_finalizes_the_last_complete_sample() {
+    let folder = tempfile::tempdir().unwrap();
+    let (session, rx) = session();
+    let first = frame(32, 48);
+    let len = first.clone().jpeg().unwrap().len() as u64;
+    for at in 1..=3 {
+        session
+            .tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send((at, first.clone()))
+            .unwrap();
+    }
+    // Leave the sender connected. The writer must stop by itself.
+    let path = write_limited(folder.path(), first, &session, rx, 3 * len - 1).unwrap();
+    assert!(!session.active());
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(word(table(&bytes, b"stsz"), 2), 2);
+    assert_eq!(
+        table(&bytes, b"moov").len() + 8 + 40 + 2 * len as usize,
+        bytes.len()
+    );
+}
+
+#[test]
+fn a_larger_native_screen_finishes_instead_of_replacing_the_clip() {
+    let folder = tempfile::tempdir().unwrap();
+    let (session, rx) = session();
+    session.send(frame(64, 96));
+    session.stop();
+    let path = write(folder.path(), frame(32, 48), &session, rx).unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(word(table(&bytes, b"mp4v"), 6), 32 << 16 | 48);
 }

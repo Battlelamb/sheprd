@@ -18,15 +18,28 @@ use std::{
 
 #[derive(Clone)]
 pub(super) enum Frame {
-    Jpeg(Arc<[u8]>),
+    // The source dimensions are independent of the encoded preview size.
+    Jpeg(Arc<[u8]>, (u32, u32)),
+    Preview(Arc<[u8]>, (u32, u32)),
     #[cfg(target_os = "linux")]
     Bgra(Arc<RenderImage>),
 }
 
 impl Frame {
+    fn screen(&self) -> (u32, u32) {
+        match self {
+            Self::Jpeg(_, size) | Self::Preview(_, size) => *size,
+            #[cfg(target_os = "linux")]
+            Self::Bgra(image) => {
+                let size = image.size(0);
+                (size.width.0 as u32, size.height.0 as u32)
+            }
+        }
+    }
+
     fn jpeg(self) -> Result<Arc<[u8]>, Error> {
         match self {
-            Self::Jpeg(bytes) => Ok(bytes),
+            Self::Jpeg(bytes, _) | Self::Preview(bytes, _) => Ok(bytes),
             #[cfg(target_os = "linux")]
             Self::Bgra(image) => {
                 let size = image.size(0);
@@ -74,7 +87,7 @@ impl Session {
         destination: impl FnOnce() -> Result<PathBuf, Error> + Send + 'static,
     ) -> Result<(Arc<Self>, Receiver<Outcome>), Error> {
         // A KVM framebuffer is much larger than a compressed stream frame.
-        let capacity = if matches!(initial, Frame::Jpeg(_)) {
+        let capacity = if matches!(initial, Frame::Jpeg(..) | Frame::Preview(..)) {
             4
         } else {
             1
@@ -129,14 +142,32 @@ fn ticks(elapsed: Duration) -> u32 {
     ((elapsed.as_micros() * 60 + 500_000) / 1_000_000).min(u128::from(MAX_SECONDS * 60)) as u32
 }
 
+// Even an hour of 60 Hz video has at most 216,000 samples. Reserve
+// 4 MiB for the header, fixed boxes and 12 bytes per sample in stts/stsz.
+const MEDIA_BUDGET: u64 = (4096 - 4) * 1024 * 1024;
+
 fn write(folder: &Path, initial: Frame, session: &Session, rx: Receiver<Sample>) -> Outcome {
+    write_limited(folder, initial, session, rx, MEDIA_BUDGET)
+}
+
+fn write_limited(
+    folder: &Path,
+    initial: Frame,
+    session: &Session,
+    rx: Receiver<Sample>,
+    budget: u64,
+) -> Outcome {
     std::fs::create_dir_all(folder)?;
     let mut temp = tempfile::Builder::new()
         .prefix(".sheprd-")
         .tempfile_in(folder)?;
     let mut movie = Movie::new(temp.as_file_mut())?;
+    let screen = initial.screen();
+    let polled = matches!(initial, Frame::Preview(..));
     let first = initial.jpeg()?;
     let mut size = jpeg_sof_dimensions(&first).ok_or(Error::Frame)?;
+    let mut upgrading = size != screen;
+    let mut remaining = budget.checked_sub(first.len() as u64).ok_or(Error::Frame)?;
     movie.push(0, &first)?;
     drop(first);
     let limit = Duration::from_secs(MAX_SECONDS.into());
@@ -144,14 +175,20 @@ fn write(folder: &Path, initial: Frame, session: &Session, rx: Receiver<Sample>)
         if at >= MAX_SECONDS * 60 {
             break;
         }
+        if frame.screen() != screen {
+            break;
+        }
         let bytes = frame.jpeg()?;
+        let Some(left) = remaining.checked_sub(bytes.len() as u64) else {
+            break;
+        };
+        remaining = left;
         let next = jpeg_sof_dimensions(&bytes).ok_or(Error::Frame)?;
-        // Reconfiguration can leave old preview packets in flight. Replace
-        // that provisional prefix on an early resolution upgrade, preserving
-        // the time origin. Finish on later resizes or rotation instead of
-        // mixing geometries in one track.
+        // Allow one resolution upgrade on the same physical screen. A
+        // polled preview stays provisional until the first recording reply,
+        // even when Eco polling and the capture take several seconds.
         if next != size {
-            if at > 5 * 60
+            if !upgrading
                 || next.0 <= size.0
                 || next.1 <= size.1
                 || next.0.cmp(&next.1) != size.0.cmp(&size.1)
@@ -164,7 +201,11 @@ fn write(folder: &Path, initial: Frame, session: &Session, rx: Receiver<Sample>)
             movie = Movie::new(temp.as_file_mut())?;
             movie.push(0, &bytes)?;
             size = next;
+            upgrading = false;
         } else {
+            if polled {
+                upgrading = false;
+            }
             movie.push(at, &bytes)?;
         }
     }

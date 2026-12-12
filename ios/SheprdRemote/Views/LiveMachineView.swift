@@ -87,7 +87,7 @@ final class LiveMachineStream {
     @ViewBuilder
     func recordingActions(for machine: Home.Machine) -> some View {
         Button {
-            recording.toggle()
+            self.recording.toggle()
         } label: {
             if recording.active {
                 Label("Stop recording", systemImage: "stop.circle.fill").foregroundStyle(.red)
@@ -99,7 +99,7 @@ final class LiveMachineStream {
         }
         .labelStyle(.iconOnly)
         .disabled(!recording.active && (!recording.ready || problem != nil || !machine.isRunning || pacer.mode == .paused))
-        .task { await recording.refresh() }
+        .task { await self.recording.refresh() }
         if !recording.saved.isEmpty {
             Menu {
                 ForEach(recording.saved, id: \.self) { url in
@@ -185,6 +185,9 @@ final class LiveMachineStream {
                 }
             }
             guard targetKey == expectedKey else { return nil }
+            // Record can pin the previous picture's profile while this request
+            // is in flight. Retry without advancing the hash or resizing the clip.
+            if let pinned = recording.request, pinned != params { return 0 }
             let elapsed = ContinuousClock.now - started
             let rttMs = UInt64(max(0, elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
             problem = nil
@@ -221,13 +224,8 @@ final class LiveMachineStream {
         settleBeforeSingleShot: Bool = false,
         fleet: Fleet
     ) async {
-        if pacer.mode == .onAction {
-            if settleBeforeSingleShot {
-                try? await Task.sleep(for: .milliseconds(220))
-                if Task.isCancelled { return }
-            }
-            _ = await fetchOnce(device: device, machineName: machineName, hostId: hostId, displayId: displayId, expanded: expanded, fleet: fleet)
-            return
+        if pacer.mode == .onAction && settleBeforeSingleShot {
+            try? await Task.sleep(for: .milliseconds(220))
         }
         while !Task.isCancelled {
             if pacer.mode == .paused {
@@ -243,6 +241,7 @@ final class LiveMachineStream {
             ) else {
                 return
             }
+            if delayMs == 0 { continue }
             if !pacer.mode.pollsPeriodically { return }
             try? await Task.sleep(for: .milliseconds(Int(delayMs)))
         }

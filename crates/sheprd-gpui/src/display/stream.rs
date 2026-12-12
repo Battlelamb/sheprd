@@ -862,7 +862,9 @@ fn publish_frame(
         seq: *seq,
         received_at: Instant::now(),
     });
-    shared.feed.jpeg(frame.jpeg.clone());
+    shared
+        .feed
+        .jpeg(frame.jpeg.clone(), (frame.width, frame.height));
     *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
     let _ = wake.try_send(());
     true

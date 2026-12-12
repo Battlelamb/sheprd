@@ -126,6 +126,7 @@ struct ChatMachineWatches(HashMap<String, Watch>);
 impl Global for ChatMachineWatches {}
 
 struct CaptureStep {
+    recording: bool,
     name: String,
     remote: Option<(Host, String, String)>,
     remote_id: Option<String>,
@@ -537,13 +538,18 @@ impl SheprdWindow {
                         watch.running = false;
                         return None;
                     }
-                    let (width, quality) = if watch.recorder.active() {
+                    let recording = watch.recorder.active();
+                    let (width, quality) = if recording {
                         (1920, 85)
                     } else {
                         watch.cadence.params(watch.tall)
                     };
                     let name = watch.machine.clone();
-                    let since = watch.hash.clone();
+                    let since = if recording && watch.polling.needs_upgrade() {
+                        None
+                    } else {
+                        watch.hash.clone()
+                    };
                     let tall = watch.tall;
                     let remote_id = watch.remote.as_ref().map(|(id, _)| id.clone());
                     let remote = watch
@@ -551,6 +557,7 @@ impl SheprdWindow {
                         .as_ref()
                         .and_then(|(endpoint, _)| view.resolve_remote_host(endpoint));
                     Some(CaptureStep {
+                        recording,
                         name,
                         remote,
                         remote_id,
@@ -561,6 +568,7 @@ impl SheprdWindow {
                     })
                 });
                 let Ok(Some(CaptureStep {
+                    recording,
                     name,
                     remote,
                     remote_id,
@@ -607,7 +615,7 @@ impl SheprdWindow {
                             watch.frame_size = (captured.width, captured.height);
                             if let Some(bytes) = captured.jpeg {
                                 watch.frame_bytes = bytes.len();
-                                watch.polling.jpeg(bytes);
+                                watch.polling.polled(bytes, watch.frame_size, recording);
                             }
                             let changed = decoded.is_some();
                             retired = decoded.and_then(|frame| watch.picture.show(frame));

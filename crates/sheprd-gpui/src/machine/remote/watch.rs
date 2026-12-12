@@ -86,7 +86,11 @@ impl Watch {
             } else {
                 self.width
             },
-            since: self.hash.clone(),
+            since: if self.recorder.active() && self.feed.needs_upgrade() {
+                None
+            } else {
+                self.hash.clone()
+            },
         }
     }
 
@@ -106,7 +110,7 @@ impl Watch {
                 self.hash = Some(fetched.hash);
                 self.screen = fetched.screen;
                 fetched.frame.and_then(|frame| {
-                    self.feed.jpeg(frame.jpeg);
+                    self.feed.polled(frame.jpeg, self.screen, fetched.full_size);
                     self.picture.show(frame.image)
                 })
             }
@@ -165,6 +169,7 @@ impl Inputs {
 
 /// A frame read and checked.
 pub(crate) struct Fetched {
+    full_size: bool,
     hash: String,
     screen: (u32, u32),
     frame: Option<Decoded>,
@@ -194,6 +199,13 @@ pub(crate) fn fetch(
     request: LendRequest,
     cancel: &AtomicBool,
 ) -> Result<Fetched, String> {
+    let full_size = matches!(
+        request,
+        LendRequest::Frame {
+            width: MAX_FRAME_WIDTH,
+            ..
+        }
+    );
     let call = LendCall {
         borrower: link::BORROWER.clone(),
         owner: OWNER.to_owned(),
@@ -212,6 +224,7 @@ pub(crate) fn fetch(
                 .transpose()
                 .map_err(|error| crate::i18n::Localize::localize(&error))?;
             Ok(Fetched {
+                full_size,
                 hash,
                 screen: (width, height),
                 frame,

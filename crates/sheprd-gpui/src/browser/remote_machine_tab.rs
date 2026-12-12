@@ -12,7 +12,10 @@ use crate::{
     teleport::Host,
 };
 use gpui::{prelude::*, *};
-use sheprd_control_protocol::protocol::tabs::{MachineButton, MachineModifier, TabOp};
+use sheprd_control_protocol::protocol::{
+    display::RecordAction,
+    tabs::{MachineButton, MachineModifier, TabOp},
+};
 use std::{collections::HashMap, time::Instant};
 
 /// Each remote machine tab's watcher, by tab.
@@ -67,9 +70,14 @@ impl SheprdWindow {
     pub(crate) fn tab_recorder(
         &self,
         id: TabId,
+        action: RecordAction,
         cx: &App,
     ) -> Option<crate::display::recording::Recorder> {
-        if !self.live_pages(cx).contains(&id) {
+        // Watches are app-global. Keep lookup scoped to this workspace even
+        // when polling the result of a tab that is no longer drawn.
+        if !self.browser_tab_ids(cx).contains(&id)
+            || (action == RecordAction::Start && !self.live_pages(cx).contains(&id))
+        {
             return None;
         }
         #[cfg(target_os = "linux")]

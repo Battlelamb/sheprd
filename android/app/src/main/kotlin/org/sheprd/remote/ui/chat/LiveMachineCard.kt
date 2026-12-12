@@ -479,7 +479,8 @@ private fun LiveMachineLoop(
             delay(220L)
         }
         while (isActive) {
-            val (width, quality) = state.recording.request ?: state.pacer.requestParams(expanded)
+            val params = state.recording.request ?: state.pacer.requestParams(expanded)
+            val (width, quality) = params
             val started = System.currentTimeMillis()
             val result = if (machine.displayId != null) {
                 fleet.loadDisplayFrame(device, machine.displayId!!, width, quality, state.lastHash)
@@ -488,6 +489,15 @@ private fun LiveMachineLoop(
             }
             if (!state.matchesTarget(device, machine)) break
             val rtt = (System.currentTimeMillis() - started).coerceAtLeast(0L)
+            val image = result.getOrNull() as? MachineFrameResult.Image
+            val decoded = image?.let {
+                withContext(Dispatchers.Default) { safeDecodeMachineBitmap(it.jpeg) }
+            }
+            // Record can pin the previous picture during fetch or decode. Retry
+            // without updating the hash so a static screen still gets captured.
+            if (!state.matchesTarget(device, machine)) break
+            val pinned = state.recording.request
+            if (pinned != null && params != pinned) continue
             val delayMs = result.fold(
                 onSuccess = { frame ->
                     state.problem = null
@@ -495,12 +505,9 @@ private fun LiveMachineLoop(
                     val changed = when (frame) {
                         is MachineFrameResult.Image -> {
                             state.lastBytes = frame.jpeg.size
-                            val decoded = withContext(Dispatchers.Default) {
-                                safeDecodeMachineBitmap(frame.jpeg)
-                            }
                             if (decoded != null) {
                                 state.bitmap = decoded
-                                state.recording.accept(frame.jpeg, decoded.width, decoded.height, width to quality)
+                                state.recording.accept(frame.jpeg, decoded.width, decoded.height, params)
                             } else {
                                 state.recording.stop()
                             }

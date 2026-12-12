@@ -33,14 +33,32 @@ impl Feed {
         if source.ended {
             return;
         }
-        if let Some(writer) = source.writer.upgrade() {
+        // A preview request already in flight when Record was clicked can
+        // update the viewer, but must never set the recording geometry.
+        if !matches!(frame, Frame::Preview(..))
+            && let Some(writer) = source.writer.upgrade()
+        {
             writer.send(frame.clone());
         }
         source.latest = Some(frame);
     }
 
-    pub(crate) fn jpeg(&self, frame: Arc<[u8]>) {
-        self.publish(Frame::Jpeg(frame));
+    pub(crate) fn jpeg(&self, frame: Arc<[u8]>, screen: (u32, u32)) {
+        self.publish(Frame::Jpeg(frame, screen));
+    }
+
+    pub(crate) fn polled(&self, frame: Arc<[u8]>, screen: (u32, u32), recording: bool) {
+        self.publish(if recording {
+            Frame::Jpeg(frame, screen)
+        } else {
+            Frame::Preview(frame, screen)
+        });
+    }
+
+    // Force the first full-size capture even if the screen has not changed.
+    pub(crate) fn needs_upgrade(&self) -> bool {
+        let source = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        matches!(source.latest, Some(Frame::Preview(..)))
     }
 
     #[cfg(target_os = "linux")]

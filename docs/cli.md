@@ -585,7 +585,8 @@ sheprd display screenshot android:emulator-5554 /tmp/android.jpg [--host HOST] [
   target until `status.state` is `saved` (read `status.path`) or `failed`
   (read `status.message`). The other states are `idle` and `recording`
   (with `status.seconds`). The viewer owns the last result. Keep it visible
-  while recording. See [recording a live screen](../crates/sheprd-gpui/README.md#recording-a-live-screen)
+  while recording. You can still stop or query a hidden VM tab in the same
+  workspace until you close the tab. See [recording a live screen](../crates/sheprd-gpui/README.md#recording-a-live-screen)
   for file locations, automatic stops and format limits.
 - `screenshot` captures one scaled JPEG frame and writes it to `PATH` on this
   computer.

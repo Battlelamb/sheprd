@@ -563,6 +563,28 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             return Response::Done;
         }
+        Request::BrowserLiveAsk => {
+            return Response::BrowserLiveAsk {
+                ask: state.changes.take_browser(control::ASK_WAIT),
+            };
+        }
+        Request::BrowserLiveAnswer { boot, id, answer } => {
+            if boot == state.hub.layout().boot {
+                state.changes.answer_browser(id, answer);
+            }
+            return Response::Done;
+        }
+        Request::DeviceLiveAsk => {
+            return Response::DeviceLiveAsk {
+                ask: state.changes.take_simulator(control::ASK_WAIT),
+            };
+        }
+        Request::DeviceLiveAnswer { boot, id, answer } => {
+            if boot == state.hub.layout().boot {
+                state.changes.answer_simulator(id, answer);
+            }
+            return Response::Done;
+        }
         Request::DisplayFrameAsks => {
             return Response::DisplayFrameAsks {
                 asks: state.display_frames.take(control::ASK_WAIT),

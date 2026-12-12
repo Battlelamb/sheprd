@@ -14,6 +14,18 @@ struct BrowserTabTests {
         #expect(workspace.browserTabs.isEmpty)
     }
 
+    @Test func liveRequiresTheDesktopCapability() throws {
+        let items = try workspace(#"""
+        ,"browsers":[
+          {"tab":"1","title":"Legacy","kind":"web","start":"/"},
+          {"tab":"2","title":"Live","kind":"web","live":true,"start":"/"}
+        ]
+        """#).browserTabs
+        #expect(items.first?.live == nil)
+        #expect(items.last?.live == true)
+        #expect(items.last?.served == true)
+    }
+
     @Test func decodesBrowserTabsInDesktopOrder() throws {
         let workspace = try workspace(#"""
         ,"browsers":[

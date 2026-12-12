@@ -142,6 +142,11 @@ impl Page {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_phone_control(&self, active: bool) {
+        self.router.set_phone_control(active);
+    }
+
     pub(crate) fn show(&self) {
         self.shown.set(true);
         self.set_visible(true);

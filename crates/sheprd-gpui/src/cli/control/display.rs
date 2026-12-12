@@ -4,6 +4,11 @@ use super::{Args, CliError};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DisplayCommand {
+    Device {
+        target: String,
+        pane: Option<String>,
+        mode: crate::control::protocol::display::DeviceMode,
+    },
     List {
         host: Option<String>,
     },
@@ -34,6 +39,22 @@ pub(super) fn display(args: &mut Args) -> Result<DisplayCommand, CliError> {
             let host = args.text_option("--host")?;
             args.finish()?;
             Ok(DisplayCommand::List { host })
+        }
+        Some("device") => {
+            use crate::control::protocol::display::DeviceMode;
+            let pane = args.text_option("--pane")?;
+            let mode = if args.flag("--detach") {
+                DeviceMode::Detach
+            } else if args.flag("--status") {
+                DeviceMode::Status
+            } else if let Some(input) = args.text_option("--input")? {
+                DeviceMode::Input(input)
+            } else {
+                DeviceMode::Attach
+            };
+            let target = args.required_text("TARGET")?;
+            args.finish()?;
+            Ok(DisplayCommand::Device { target, pane, mode })
         }
         Some("open") => {
             let pane = args.text_option("--pane")?;
@@ -76,5 +97,29 @@ pub(super) fn display(args: &mut Args) -> Result<DisplayCommand, CliError> {
             })
         }
         _ => Err(super::unknown("display", verb)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn device_never_combines_detach_and_input() {
+        let parse =
+            |words: &[&str]| display(&mut Args::new(words.iter().map(Into::into), "display"));
+        assert!(matches!(
+            parse(&["device", "android:emulator-5554", "--pane", "p", "--status"]),
+            Ok(DisplayCommand::Device { pane: Some(_), .. })
+        ));
+        assert!(
+            parse(&[
+                "device",
+                "android:emulator-5554",
+                "--input",
+                "{}",
+                "--detach"
+            ])
+            .is_err()
+        );
     }
 }

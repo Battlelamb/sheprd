@@ -13,6 +13,7 @@ fn finished_tab_operations_and_replies_round_trip() {
         opened_by: None,
         caller: false,
         mirror: false,
+        phone_controlled: false,
         panes: vec![TabPaneInfo {
             backend: Some("herdr-core".into()),
             id: "t2".into(),

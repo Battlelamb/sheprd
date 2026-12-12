@@ -4,7 +4,7 @@
 //! routes, so one rate limit and `Origin` policy covers every write.
 
 pub(crate) mod browser_page;
-mod browsers;
+pub(crate) mod browsers;
 pub(crate) mod changes;
 mod convert;
 mod create;

@@ -9,9 +9,11 @@
 
 use sheprd_chat_protocol::{read_frame, write_frame};
 pub mod app_update;
+pub mod browser_live;
 pub mod browser_tabs;
 pub mod changes;
 pub mod desktop;
+pub mod device_live;
 pub mod displays;
 pub mod edited;
 pub mod favorites;
@@ -247,6 +249,18 @@ pub enum Request {
     },
     /// Long-polls up to [`ASK_WAIT`] for phones' on-demand live display frame requests.
     DisplayFrameAsks,
+    BrowserLiveAsk,
+    BrowserLiveAnswer {
+        boot: String,
+        id: changes::AskId,
+        answer: browser_live::Answer,
+    },
+    DeviceLiveAsk,
+    DeviceLiveAnswer {
+        boot: String,
+        id: changes::AskId,
+        answer: device_live::Answer,
+    },
     /// Sheprd's answer to a phone's [`displays::DisplayFrameAsk`].
     DisplayFrameAnswer {
         id: changes::AskId,
@@ -640,6 +654,12 @@ pub enum Response {
         relay: String,
         static_share_max_secs: Option<u32>,
     },
+    BrowserLiveAsk {
+        ask: Option<Box<browser_live::Ask>>,
+    },
+    DeviceLiveAsk {
+        ask: Option<Box<device_live::Ask>>,
+    },
     DisplayFrameAsks {
         asks: Vec<displays::DisplayFrameAsk>,
     },
@@ -955,26 +975,8 @@ pub struct Device {
     pub hosts: Vec<hosts::HostLink>,
 }
 
-/// Serde's default for a switch that is on unless said otherwise.
-fn yes() -> bool {
-    true
-}
-
-/// Whether a switch is on, so it is left out; serde passes a reference.
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_yes(value: &bool) -> bool {
-    *value
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_no(value: &bool) -> bool {
-    !*value
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_zero(value: &usize) -> bool {
-    *value == 0
-}
+mod defaults;
+use defaults::{is_no, is_yes, is_zero, yes};
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

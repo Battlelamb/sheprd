@@ -202,6 +202,7 @@ fn browser_tabs_are_listed_in_their_workspace_for_the_same_boot() {
         page,
     };
     let tabs = BrowserTabs {
+        live: false,
         boot_id: "b".into(),
         tabs: vec![
             tab(

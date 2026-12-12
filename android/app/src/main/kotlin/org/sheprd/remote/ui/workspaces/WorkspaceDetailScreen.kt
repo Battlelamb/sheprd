@@ -146,6 +146,11 @@ fun WorkspaceDetailScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     val online = machine?.status == MachineLinkState.ONLINE
+    var watching by remember(key) { mutableStateOf<String?>(null) }
+    val liveTabs = workspace?.browsers.orEmpty().filter { it.live && it.kind == "web" }
+    watching?.let { tab ->
+        LiveBrowserDialog(fleet, key, liveTabs.find { it.tab == tab }, online) { watching = null }
+    }
     // On every connection, as agents can be installed or removed while it is away.
     LaunchedEffect(launcher, online) { if (online) launcher.follow() else launcher.disconnected() }
     suspend fun loadChangedCount() {
@@ -250,7 +255,7 @@ fun WorkspaceDetailScreen(
 
                 // Tabs section
                 item(key = "ws-tabs-hdr", contentType = "header") {
-                    val count = workspace.chats.size + workspace.terminals.size
+                    val count = workspace.chats.size + workspace.terminals.size + liveTabs.size
                     Text(
                         if (count == 1) "1 tab" else "$count tabs",
                         style = MaterialTheme.typography.labelLarge,
@@ -326,6 +331,14 @@ fun WorkspaceDetailScreen(
                             }
                         }
                     }
+                }
+
+                items(liveTabs, key = { "browser:${it.tab}" }) { tab ->
+                    ListItem(
+                        headlineContent = { Text(tab.title, maxLines = 1) },
+                        supportingContent = { Text("Watch live on ${machine.computer.name}") },
+                        modifier = Modifier.clickable { watching = tab.tab },
+                    )
                 }
 
                 // Start new tab launcher

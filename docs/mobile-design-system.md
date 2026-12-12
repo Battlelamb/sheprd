@@ -181,6 +181,8 @@ the same change.
 | `EdgeIndexStrip` | A long list's trailing edge, from 12 rows: a letter per section and a dot per row in its status color. A touch or drag jumps there; Android adds a bubble naming the section and row. |
 | Settings rows | Navigation, toggle, choice (iOS trailing checkmark, Android leading radio), and info rows, with an icon tile. |
 | Buttons | Prominent (one per view), secondary, quiet, destructive, and `IconCircleButton` (36). Labels are verbs. |
+| `DeviceCount` | Chat toolbar icon with the number of attached simulators and emulators. |
+| `BrowserControlBar` | Names who controls the shared browser tab or managed virtual device, with Take control or Hand back and a disabled state during handover. |
 | `AnswerCard` | The needs-you card: answers a question or permission in place. |
 | `BannerCard` | Offers, notices, and tips: tinted card, icon tile, title, body, up to two actions. |
 | `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |

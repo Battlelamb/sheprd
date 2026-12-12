@@ -4,6 +4,7 @@ extension Home {
     /// A browser tab the desktop has open in a workspace
     /// (`crates/sheprd-remote-control/src/native/model.rs`).
     public struct Browser: Codable, Hashable, Sendable, Identifiable {
+        public var live: Bool? = nil
         public var tab: String
         public var title: String
         public var kind: Kind

@@ -15,6 +15,7 @@ struct ChatScreen: View {
     @State private var observer: ChatScreenObserver
     @State private var showingSession = false
     @State private var showingPanel = false
+    @State private var showingDevices = false
     @State private var showingMachine = false
     @State private var expandedMachine = false
     @State private var machineStream = LiveMachineStream()
@@ -65,7 +66,7 @@ struct ChatScreen: View {
     /// The person sees the chat: its window is in front, unlocked, and no
     /// sheet covers it.
     private var inFront: Bool {
-        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !expandedMachine
+        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine
             && observer.activeQuestion == nil && window?.covered(model) != true
     }
 
@@ -154,6 +155,9 @@ struct ChatScreen: View {
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))
             }
+        }
+        .fullScreenCover(isPresented: $showingDevices) {
+            DeviceViewer(key: key).environment(model)
         }
         .fullScreenCover(isPresented: $expandedMachine) {
             if let machine = activeMachine {
@@ -267,8 +271,12 @@ struct ChatScreen: View {
     }
 
     /// How many buttons this chat has besides the three every chat keeps.
+    private var deviceCount: Int {
+        model.fleet.machines.first { $0.id == key.device }?.home?.simulators?.filter { $0.pane == key.pane }.count ?? 0
+    }
+
     private var extraButtons: Int {
-        [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil].count { $0 }
+        [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil, deviceCount > 0].count { $0 }
     }
 
     /// Whether the bar has room for every button and the workspace's name.
@@ -325,6 +333,12 @@ struct ChatScreen: View {
                     .fixedSize()
                     .accessibilityLabel("Open the terminal")
             }
+        }
+        if deviceCount > 0 {
+            Button { showingDevices = true } label: {
+                if inMenu { Label("Devices (\(deviceCount))", systemImage: "iphone.gen3") }
+                else { DeviceCount(count: deviceCount).modifier(BarButtonFrame()) }
+            }.accessibilityLabel("Devices in this chat, \(deviceCount)")
         }
         if let machine = activeMachine {
             if !inMenu {

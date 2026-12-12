@@ -328,6 +328,17 @@ private fun EdgeIndexExample() {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun ControlsPage() {
+    CatalogSection("Browser control") {
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, false) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(true, false) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, true) {}
+    }
+    CatalogSection("Device control") {
+        org.sheprd.remote.ui.chat.DeviceCount(2)
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, false, device = true) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(true, false, device = true) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, true, device = true) {}
+    }
     CatalogSection("Buttons") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             SheprdButton("Pair", onClick = {})

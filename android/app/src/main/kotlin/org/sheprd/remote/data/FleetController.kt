@@ -1011,6 +1011,18 @@ class FleetController(
         }.getOrNull()
     }
 
+    suspend fun browserAction(device: String, tab: String, request: org.sheprd.model.BrowserRequest): org.sheprd.model.BrowserReply {
+        check(!DemoData.owns(device))
+        val (client, bearer) = sessionFor(device)
+        return client.browserAction(tab, request, bearer)
+    }
+
+    suspend fun deviceAction(device: String, target: String, request: org.sheprd.model.DeviceRequest): org.sheprd.model.BrowserReply {
+        check(!DemoData.owns(device))
+        val (client, bearer) = sessionFor(device)
+        return client.deviceAction(target, request, bearer)
+    }
+
     suspend fun loadMachineFrame(device: String, name: String, hostId: String?, width: Int, quality: Int, since: String?): Result<MachineFrameResult> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {

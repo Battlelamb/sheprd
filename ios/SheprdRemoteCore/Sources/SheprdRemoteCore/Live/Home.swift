@@ -47,6 +47,7 @@ public struct Home: Codable, Hashable, Sendable {
     public var machines: [Machine]?
     /// Active remote host displays and ADB-connected Android devices; older computers leave it out.
     public var displays: [Display]?
+    public var simulators: [LiveDevice]?
     /// Secrets that commands run in chats there ask for, which no transcript
     /// shows; older computers leave them out.
     public var secrets: [Secret]?

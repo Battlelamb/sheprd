@@ -141,6 +141,14 @@ class RemoteClient(
     suspend fun getChat(pane: String, bearer: String): ChatSnapshot =
         send("GET", "/api/v2/chat/${seg(pane)}", bearer = bearer)
 
+    suspend fun browserAction(tab: String, request: org.sheprd.model.BrowserRequest, bearer: String): org.sheprd.model.BrowserReply =
+        send("POST", "/api/v2/browser/${seg(tab)}/live", bodyJson = SheprdJson.encodeToString(
+            org.sheprd.model.BrowserRequest.serializer(), request), bearer = bearer, timeoutSec = 5)
+
+    suspend fun deviceAction(target: String, request: org.sheprd.model.DeviceRequest, bearer: String): org.sheprd.model.BrowserReply =
+        send("POST", "/api/v2/simulators/${seg(target)}/live", bodyJson = SheprdJson.encodeToString(
+            org.sheprd.model.DeviceRequest.serializer(), request), bearer = bearer, timeoutSec = 7)
+
     suspend fun getMachineFrame(
         name: String,
         hostId: String?,

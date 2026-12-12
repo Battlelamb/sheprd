@@ -37,6 +37,7 @@ data class Home(
     val displays: List<Display> = emptyList(),
     /** Secrets that commands run in chats there ask for; older computers leave them out. */
     val secrets: List<Secret> = emptyList(),
+    val simulators: List<Simulator> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
 
@@ -143,6 +144,9 @@ data class Home(
     }
 
     @Serializable
+    data class Browser(val tab: String, val title: String, val kind: String, val url: String? = null, val live: Boolean = false)
+
+    @Serializable
     data class Workspace(
         val id: String,
         val label: String,
@@ -156,6 +160,7 @@ data class Home(
         val uncommitted: Boolean? = null,
         val chats: List<ChatRow> = emptyList(),
         val terminals: List<TerminalRow> = emptyList(),
+        val browsers: List<Browser> = emptyList(),
         val github: GitHubRepository? = null,
     ) {
         val merged: Boolean get() = pullRequest?.tone == PullRequest.Tone.MERGED

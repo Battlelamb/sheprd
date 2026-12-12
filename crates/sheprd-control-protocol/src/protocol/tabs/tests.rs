@@ -163,6 +163,7 @@ fn replies_round_trip() {
         opened_by: None,
         caller: false,
         mirror: false,
+        phone_controlled: false,
         panes: Vec::new(),
         close_finished: None,
     };

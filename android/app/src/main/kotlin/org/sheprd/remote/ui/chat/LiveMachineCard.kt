@@ -62,7 +62,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.sheprd.model.Home
@@ -443,6 +445,14 @@ private fun RecordingAction(state: LiveMachineViewerState, machine: Home.Machine
     }
 }
 
+// Changing speed or expanding replaces the polling effect. Both loaders use
+// runCatching, so cancellation can return as a failure to the outgoing viewer.
+internal suspend fun loadViewerFrame(load: suspend () -> Result<MachineFrameResult>): Result<MachineFrameResult> {
+    val result = load()
+    currentCoroutineContext().ensureActive()
+    return result
+}
+
 @Composable
 private fun LiveMachineLoop(
     fleet: FleetController,
@@ -482,10 +492,12 @@ private fun LiveMachineLoop(
             val params = state.recording.request ?: state.pacer.requestParams(expanded)
             val (width, quality) = params
             val started = System.currentTimeMillis()
-            val result = if (machine.displayId != null) {
-                fleet.loadDisplayFrame(device, machine.displayId!!, width, quality, state.lastHash)
-            } else {
-                fleet.loadMachineFrame(device, machine.name, machine.hostId, width, quality, state.lastHash)
+            val result = loadViewerFrame {
+                if (machine.displayId != null) {
+                    fleet.loadDisplayFrame(device, machine.displayId!!, width, quality, state.lastHash)
+                } else {
+                    fleet.loadMachineFrame(device, machine.name, machine.hostId, width, quality, state.lastHash)
+                }
             }
             if (!state.matchesTarget(device, machine)) break
             val rtt = (System.currentTimeMillis() - started).coerceAtLeast(0L)

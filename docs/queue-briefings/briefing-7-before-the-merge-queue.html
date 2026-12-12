@@ -30,12 +30,74 @@ p,b,small,.legend,summary,details p{color:#d2e6e1}.k,output{color:#8ee5cc}
 .timeline div,pre{background:#23443c}.timeline:not(.goals) div:nth-child(2){background:#58381d}
 button:hover,button[aria-pressed=true]{background:#a9ecd5;color:#173e37}
 }
+.signature{display:inline-flex;align-items:center;gap:9px;font:650 12px/1.5 ui-monospace,monospace}
+.mark{border-radius:8px;padding:4px 7px;background:#103731;color:#a9ecd5;font-size:15px}
+footer p{margin-top:12px;font-size:14px}
+.vision{border-left:4px solid #168569;padding:3px 0 3px 16px;margin:22px 0;max-width:78ch}
+.vision div{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase}
+.vision p{color:inherit;margin:7px 0 0;font-size:16px;line-height:1.5}
+.roadmap table{width:100%;border-collapse:collapse}
+.roadmap th,.roadmap td{vertical-align:top;text-align:left;padding:10px 6px;font-size:14px;font-weight:400;color:inherit}
+.roadmap th,.roadmap td:first-child{font-weight:650}
+.roadmap td:first-child{width:30%}
+.roadmap small{display:block;margin:10px 0;line-height:1.5}
+.roadmap h3{margin:22px 0 8px}
+@media(max-width:620px){
+  .vision p{font-size:15px}
+  .roadmap table,.roadmap tbody,.roadmap tr,.roadmap td{display:block}
+  .roadmap thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .roadmap td,.roadmap td:first-child{width:100%;padding:3px 0;border:0}
+  .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
+  .roadmap td[data-field]::before{content:attr(data-field) " · ";font-weight:600}
+}
 </style>
 <main>
-<header><span>Sheprd &nbsp; / &nbsp; Briefing 7 &nbsp; / &nbsp; Queue experiments</span><span>11–12 Dec 2026 &nbsp; • &nbsp; Offline</span></header>
+<header><span>Sheprd &nbsp; / &nbsp; Briefing 7 &nbsp; / &nbsp; Queue experiments</span><span data-credits="codex">Proposed by Codex · OpenAI</span><span>11–12 Dec 2026 &nbsp; • &nbsp; Offline</span></header>
+<div class="vision" data-credits="codex">
+<div>North star &nbsp; / &nbsp; Codex · OpenAI</div>
+<p>The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.</p>
+<p>GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.</p>
+</div>
+
 <p style="margin-top:18px"><b>Work faster and merge faster in a world of many agents, using less compute.</b></p>
 <h1>What if merging took zero seconds?</h1>
 <p class="lead">The median time from opening a PR to the first CI run on its last observed revision was <b>66 minutes</b>. Even an instant merge at that point would miss the one-hour median target. Could agents catch problems while they’re still writing?</p>
+<section>
+<div class="k">Delivery plan &nbsp; / &nbsp; Codex · OpenAI</div>
+<h2>More tested features in users’ hands</h2>
+<div class="roadmap" data-credits="codex">
+<p><b>Fabien endorsed all ten recommendations.</b> Codex proposed the sequence below. The outcomes are hypotheses to test. Count a feature once when its tested version reaches the intended users on the requested platform. Track reversions and regressions alongside that count.</p>
+<h3>What I would build first</h3>
+<table><thead><tr><th>Order and priority</th><th>First usable version</th><th>How to judge it</th></tr></thead>
+<tbody>
+<tr><td>1 · Continuous future branch</td><td data-field="First usable version">Assemble compatible checkpoints from six active agents in one disposable checkout. Record the event history from day one.</td><td data-field="How to judge it">Do agents learn of a cross-feature break before either PR is submitted?</td></tr>
+<tr><td>2 · Virtual pods</td><td data-field="First usable version">Share that build across private worktrees and chats. Add one remote host after local isolation works.</td><td data-field="How to judge it">Count builds displaced and time blocked per agent. Check that each feature can still land alone.</td></tr>
+<tr><td>3 · Replay and compute accounting</td><td data-field="First usable version">Replay the recorded day with other scheduling rules. Include local CPU, remote runners, retries and discarded previews.</td><td data-field="How to judge it">Can the replay predict a held-out day closely enough to choose between policies?</td></tr>
+<tr><td>4 · Shared compilation and tests</td><td data-field="First usable version">Combine equivalent requests. Start with Rust and a CPU-heavy TypeScript suite to test the design across languages.</td><td data-field="How to judge it">Reduce CPU per verified change without lengthening the slowest feedback or freezing the editor.</td></tr>
+<tr><td>5 · Combined previews</td><td data-field="First usable version">Give the reviewer one isolated application containing the pending changes, with a way to remove a feature and replay a scenario.</td><td data-field="How to judge it">Count avoided review rounds, preview costs and time to a usable release.</td></tr>
+<tr><td>6 · Cross-agent coordination</td><td data-field="First usable version">Notify active callers of API changes. Redirect likely duplicate work into independent verification when authorised.</td><td data-field="How to judge it">Count confirmed conflicts and duplicated effort prevented. Record incorrect interruptions.</td></tr>
+<tr><td>7 · Executable memory</td><td data-field="First usable version">Connect a confirmed review finding to a failing example, its fix and a test that runs early on related changes.</td><td data-field="How to judge it">Measure how often it catches a recurrence ahead of the existing suite and what the extra runs cost.</td></tr>
+<tr><td>8 · Adaptive scheduling and recovery</td><td data-field="First usable version">Use measured costs to pick batch sizes and race an isolated retry against the author’s repair.</td><td data-field="How to judge it">Increase tested features delivered per CPU-hour while bounding age, failure rate and release delay.</td></tr>
+</tbody></table>
+<small>Start with the first two because they make integration possible while agents work. Measure the effects before adding automation. Stage 6 covers both the compatibility radar and duplicate-work conversion.</small>
+<h3>How much could each idea help?</h3>
+<p>Each row answers a different question. The two simulations use briefing 8’s scheduler. The other examples show the arithmetic for a specific event. They cannot be summed or applied to every PR.</p>
+<table><thead><tr><th>Recommendation</th><th>Worked case</th><th>Potential improvement</th></tr></thead>
+<tbody>
+<tr><td>01 · Continuous future branch</td><td data-field="Worked case">Example. A clash exists 20 min before submission. A checkpoint catches it in 6 min. Waiting for submission and a 15 min check would take 35 min.</td><td data-field="Potential improvement"><b>29 min earlier warning</b> on that clash. It saves delivery time only if the fix affects the release schedule.</td></tr>
+<tr><td>02 · Virtual pods</td><td data-field="Worked case">Simulation. Thirty requests at once, three slots and groups of up to six. Separate checks occupy 120 slot-minutes. Pods occupy 53.5.</td><td data-field="Potential improvement"><b>55.4% less slot time</b> in the burst. The slower tenth starts at 18 min instead of 36. Only 5.1% less slot time at recorded arrival times.</td></tr>
+<tr><td>03 · Compilation and test service</td><td data-field="Worked case">Example. Six requests for the same TypeScript candidate each cost 8 CPU-min. Four distinct suites remain after removing exact duplicates.</td><td data-field="Potential improvement"><b>48 → 32 CPU-min</b>, a 33% reduction. With no duplicates, worker limits alone earn no CPU saving.</td></tr>
+<tr><td>04 · Live compatibility radar</td><td data-field="Worked case">Example. Three active callers would each spend 12 min adapting after a break. Early notice reduces it to 4 min each and costs 3 min of triage in total.</td><td data-field="Potential improvement"><b>21 agent-min saved</b> per confirmed break. Unhelpful alerts consume this benefit.</td></tr>
+<tr><td>05 · Convert duplicate work</td><td data-field="Worked case">Example. Two agents would each spend 40 min implementing the same request. After 5 min, one switches to a 15 min independent test.</td><td data-field="Potential improvement"><b>80 → 60 agent-min</b> with additional verification. Parallel work means elapsed time may stay unchanged.</td></tr>
+<tr><td>06 · Executable memory</td><td data-field="Worked case">Example. A focused test reports a repeat regression in 2 min instead of 20. Running it on 30 related changes at 10 CPU-seconds each costs 5 CPU-min.</td><td data-field="Potential improvement"><b>18 min earlier feedback</b> per recurrence. Retire low-value triggers when measured costs exceed avoided rework.</td></tr>
+<tr><td>07 · Schedule for throughput</td><td data-field="Worked case">Example. At 90% independent pass probability, six PRs yield 3.19 first-pass merges on average. Ten yield 3.49.</td><td data-field="Potential improvement"><b>9.35% more expected merges</b> at equal cost. The advantage disappears if the larger attempt costs over 9.35% more.</td></tr>
+<tr><td>08 · Race recovery</td><td data-field="Worked case">Example. Twelve PRs fail together. Waiting for a 20 min repair and a 10 min recheck takes 30 min. Eleven independent PRs pass in a spare slot in 10 min.</td><td data-field="Potential improvement"><b>11 PRs ready 20 min earlier</b> for 10 extra slot-minutes. The published release may still wait for the next platform run.</td></tr>
+<tr><td>09 · Tomorrow’s Sheprd</td><td data-field="Worked case">Example. A preview adds 12 min and prevents two 24 min review rounds on a three-hour task.</td><td data-field="Potential improvement"><b>180 → 144 min</b> to a usable build, 20% faster. Avoiding no rounds adds 12 min.</td></tr>
+<tr><td>10 · Replay simulator</td><td data-field="Worked case">Simulation. On 404 recorded arrivals, waiting two minutes to fill groups raises p90 from 6.6 to 9.7 min compared with immediate grouping.</td><td data-field="Potential improvement"><b>3.1 min lower p90</b> if immediate feedback wins the trade-off. It costs 205 more slot-minutes. Replay alone saves nothing.</td></tr>
+</tbody></table>
+<small>Use briefing 7 for the ten designs, briefing 8 for the shared service and timing simulation, and briefing 9 for the review and release cycle. These are design estimates. No speedup has been measured in production.</small>
+</div>
+</section>
 <section>
 <div class="k">01 &nbsp; / &nbsp; 86 matched pull requests</div>
 <h2>Where could we win back an hour?</h2>
@@ -106,9 +168,9 @@ for name, times in groups.items():
 <p style="margin-top:20px;font-size:14px">The plan keeps 13,369 runner-minutes and adds two nightlies. Estimate the full run cost including mobile by dividing the remaining 13,903 minutes by 38 runs (24 groups × 1.5 plus two nightlies). Actual merge timestamps grouped in 30, 60 and 90 minute windows give 38, 24 and 19 groups. Local builds are excluded. Track their CPU time separately.</p>
 </section>
 <section>
-<div class="k">03 &nbsp; / &nbsp; Ten proposals</div>
+<div class="k">03 &nbsp; / &nbsp; Ten recommendations</div>
 <h2>What to try with 30 agents</h2>
-<p>Keep one PR per feature and the existing plan for <code>dev</code> and <code>main</code>. The experiments below change what happens while agents work. Start with the first three and record the events needed for the last one.</p>
+<p>Keep one PR per feature and the existing plan for <code>dev</code> and <code>main</code>. The experiments below change what happens while agents work. Follow the build order above. The numbers here identify the ideas in the original discussion.</p>
 <article id="checkpoints">
 <div class="k">01 &nbsp; / &nbsp; Integration</div>
 <h3>Build a preview of the next merge while agents write code</h3>
@@ -119,31 +181,37 @@ for name, times in groups.items():
   <div><b>After a fix</b><br>A1 + B1 + C2 pass</div>
 </div>
 <p>Record the exact revisions and send back a reproducer. Only the required checks on the actual landing candidate can authorize a merge.</p>
+<p style="margin-top:10px">Call this the <b>continuous future branch</b>. Treat it as a forecast of what will land next. Keep the last passing combination available for preview while the next one builds. If C1 fails, compare the last passing manifest and isolate the change before assigning blame. Skip a speculative build when it would delay the real queue.</p>
 </article>
 <article id="pods">
 <div class="k">02 &nbsp; / &nbsp; Virtual pods</div>
 <h3>Share a build without moving anyone’s worktree</h3>
 <p>Try an alternative to the shared directory in briefing 4. Keep each agent’s branch, uncommitted edits and chat in place, even across hosts. Assemble their checkpoints in one warm slot. Dissolving a pod then means dropping its combined checkout. Compare lock waits, conflicts and builds per feature against a shared worktree.</p>
+<p style="margin-top:10px">A virtual pod can exist for a single check. Start it when agents share a dependency, a test or a planned behaviour. Split it when the work needs incompatible versions or repeated conflicts erase the savings. Keep a shared writable pod as an explicit choice for tightly coupled edits.</p>
 </article>
 <article id="builds">
 <div class="k">03 &nbsp; / &nbsp; Compilation</div>
 <h3>Let agents request results from a shared scheduler</h3>
 <p>Two agents ask for chat tests and a third asks for protocol tests. If their candidate, toolchain, target and features match, build once and run the union of tests. Return a separate report to each chat. Label combined results explicitly and keep standalone checks where independence matters.</p>
+<p style="margin-top:10px">Expose a single request to the chat, CLI and automation daemon. A request names its candidate, intended checks, environment and whether an agent is blocked. Sheprd can join an in-flight equivalent request, run a new one or explain why a task must wait. Briefing 8 models both Rust compilation and TypeScript test workers.</p>
 </article>
 <article id="apis">
 <div class="k">04 &nbsp; / &nbsp; API changes</div>
 <h3>Warn the agents using an interface that just changed</h3>
 <p>Suppose one agent changes a Rust connection method while another writes an iOS caller. Compare the proposed signature with active call sites and show both agents the exact mismatch and checkpoint. Try publishing an example request and response before either side starts implementing.</p>
+<p style="margin-top:10px">Use a <b>live compatibility radar</b> across connected hosts. Publish the old and proposed interface, a small input and expected output, and the checkpoint that implements it. Match changed symbols or schemas to active calls. A file overlap alone earns a quiet hint. A failing example earns an immediate alert with the affected call, the agent to contact and the smallest reproducer. Withdraw it when either side changes and the check passes.</p>
 </article>
 <article id="duplicate">
 <div class="k">05 &nbsp; / &nbsp; Duplicate work</div>
 <h3>Offer the second implementer a different job</h3>
 <p>Briefing 6 found two worktrees touching 59 of the same files. If their goals also match, offer to split responsibility. One agent can finish Android MCP settings while the other tests failure cases and checks iOS parity. Keep both histories and ask before changing assignments.</p>
+<p style="margin-top:10px">Compare the requested outcome, acceptance examples and work already completed. When the project owner enables automatic reassignment, one agent keeps implementing and the other tries to disprove the fix or checks platform parity. Tell both chats what changed and offer undo. Deliberate competing designs and uncertain matches stay independent until the person decides.</p>
 </article>
 <article id="review">
 <div class="k">06 &nbsp; / &nbsp; Review</div>
 <h3>Turn review findings into regression tests that run early</h3>
 <p>Does reconnecting lose a recording? Link a reproducing test to the finding, the fix and the affected feature. On the next recording change, run it early even if the agent edited a different module. Count how many regressions this catches before the full suite.</p>
+<p style="margin-top:10px">Build <b>executable memory</b> from a real failure. Reproduce the reconnect bug on the earlier revision, verify the fix on the new one, and keep the test in the repository. Link the finding to a stable test name, relevant symbols and last known failure. If the test disappears, report missing coverage. Quarantine flaky early signals for investigation while keeping required checks intact.</p>
 </article>
 <article id="throughput">
 <div class="k">07 &nbsp; / &nbsp; Scheduling</div>
@@ -152,21 +220,25 @@ for name, times in groups.items():
 <table><thead><tr><th>PRs</th><th>Group passes</th><th>Expected PRs landed on first try</th></tr></thead>
 <tbody><tr><td>4</td><td>65.6%</td><td>2.62</td></tr><tr><td>6</td><td>53.1%</td><td>3.19</td></tr><tr><td>10</td><td>34.9%</td><td>3.49</td></tr><tr><td>15</td><td>20.6%</td><td>3.09</td></tr></tbody></table>
 <p>Ten beats six in this example if attempts cost the same. Replay with measured build times, correlated failures, recovery costs and a limit on how long the oldest PR can wait.</p>
+<p style="margin-top:10px">Use first-pass yield only for scheduling experiments. In production include retries, waiting time, rollback risk and platform cost. Protect an old or difficult change from starvation by reserving a slot when it exceeds its wait budget. Compare delivered changes per CPU-hour at a similar mix of task sizes.</p>
 </article>
 <article id="recovery">
 <div class="k">08 &nbsp; / &nbsp; Recovery</div>
 <h3>Race the fix against a smaller candidate</h3>
 <p>When a group of 12 fails, give the author the evidence. If a slot is free, test the group without the suspected change and its dependents. The remaining PRs can land once their candidate passes every required check. A passing subset alone cannot establish blame.</p>
+<p style="margin-top:10px">Start the second path only when the remaining group is independent and capacity is free. Stop unnecessary speculative work after a winner passes its required checks. If both subsets pass separately but fail together, give both authors the joint reproducer. Never silently drop a dependency.</p>
 </article>
 <article id="preview">
 <div class="k">09 &nbsp; / &nbsp; Product review</div>
 <h3>Try tomorrow’s Sheprd today</h3>
 <p>Offer a separate preview of the latest combined build with a list of included PRs and platform results. Try recording a device while using a redesigned menu, then attach a reproducer to that exact combination with consent. Keep the preview isolated from normal app data and release publishing.</p>
+<p style="margin-top:10px">For example, a preview could list 23 features, Linux and macOS results, a pending iOS check and a link to each PR. Choose a behaviour, compare a build without it and attach the failing steps to the responsible chat. Keep the preview visibly separate from a signed release. Briefing 9 tracks what reaches users.</p>
 </article>
 <article id="replay">
 <div class="k">10 &nbsp; / &nbsp; Simulation</div>
 <h3>Replay a day of work before changing the queue</h3>
 <p>Record checkpoint arrivals, dependency edges, slot occupancy, CPU time and when agents are waiting. Replay the same day with shared builds, different batch sizes or half the machines. Run promising policies in observation mode and compare their predictions with what actually happened.</p>
+<p style="margin-top:10px">Compare today’s policy, the proposed train and virtual pods on exactly the same inputs. Then remove half the machines or simulate 100 agents. Label synthetic demand explicitly. Validate predictions against a later day before the scheduler can change a real queue.</p>
 </article>
 </section>
 <section>
@@ -180,7 +252,8 @@ for name, times in groups.items():
 </div>
 <small>Proposed targets. The snapshot lacks agent wait and CPU measurements. Collect those baselines before judging the trial.</small>
 </section>
-<footer><small>Source &nbsp;·&nbsp; Sheprd docs/queue-briefings/data/ &nbsp;·&nbsp; runs.jsonl.gz, jobs.jsonl.gz, prs.json.gz and analyze.py &nbsp;·&nbsp; Scenario controls run locally.</small></footer>
+<div style="margin-top:22px"><small>Source &nbsp;·&nbsp; Sheprd docs/queue-briefings/data/ &nbsp;·&nbsp; runs.jsonl.gz, jobs.jsonl.gz, prs.json.gz and analyze.py &nbsp;·&nbsp; Scenario controls run locally.</small></div>
+<footer data-credits="codex"><span class="signature" data-credits="codex"><span class="mark" aria-hidden="true">&gt;_</span> Codex · OpenAI</span><p><b>Proposed and written by Codex</b> in Fabien’s Sheprd chat, worktree <code>clear-harbor-e9a2</code>. Fabien asked for bolder ideas. Codex proposed these ten experiments and analysed the matched PRs. The underlying queue plan and snapshot in briefings 0–6 are credited to Fabien and Claude (Opus 5.5). Fabien endorsed the direction. The designs and estimated gains still need a trial.</p></footer>
 </main>
 <script>
 // PR, minutes before and after the final observed revision, earlier successful revision.

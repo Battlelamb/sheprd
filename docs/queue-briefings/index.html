@@ -2,7 +2,7 @@
 :root{--bg:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--line:#e6e6e6;--c1:#257de0;--chip:#eef4fd}
 @media (prefers-color-scheme:dark){:root{--bg:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2c2c2c;--c1:#338ced;--chip:#16263b}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:grid;grid-template-columns:230px 1fr}
-aside{position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid var(--line);padding:18px 12px;background:var(--card)}aside b{display:block;font-size:13px;margin:0 0 10px}
+aside{position:sticky;top:0;height:100vh;overflow-y:auto;overflow:auto;border-right:1px solid var(--line);padding:18px 12px;background:var(--card)}aside b{display:block;font-size:13px;margin:0 0 10px}
 aside a{display:block;color:var(--ink);text-decoration:none;font-size:12.5px;padding:5px 8px;border-radius:6px}aside a:hover{background:var(--chip)}aside .g{color:var(--ink2);font-size:11px;text-transform:uppercase;letter-spacing:.04em;margin:12px 8px 4px}
 main{padding:22px 26px 60px;max-width:1080px;min-width:0;overflow-wrap:anywhere}.card{overflow-x:auto}h1{font-size:24px;margin:0 0 4px}h2{font-size:17px;margin:30px 0 10px;display:flex;align-items:baseline;gap:10px}
 .file{font-size:12px;font-weight:400;color:var(--c1)}.sub{color:var(--ink2);margin:0 0 14px}
@@ -13,30 +13,101 @@ code{font:12px ui-monospace,monospace;background:var(--chip);padding:1px 4px;bor
 iframe{width:100%;border:1px solid var(--line);border-radius:12px;background:var(--bg);height:900px}
 .doc h2{margin:22px 0 8px}.doc h3{font-size:14px}
 @media (max-width:820px){body{grid-template-columns:1fr}aside{position:static;height:auto}main{padding:14px 10px 40px}.file{flex-shrink:0}}
+.vision{border-left:4px solid #168569;padding:3px 0 3px 16px;margin:22px 0;max-width:78ch}
+.vision div{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase}
+.vision p{color:inherit;margin:7px 0 0;font-size:16px;line-height:1.5}
+.roadmap table{width:100%;border-collapse:collapse}
+.roadmap th,.roadmap td{vertical-align:top;text-align:left;padding:10px 6px;font-size:14px;font-weight:400;color:inherit}
+.roadmap th,.roadmap td:first-child{font-weight:650}
+.roadmap td:first-child{width:30%}
+.roadmap small{display:block;margin:10px 0;line-height:1.5}
+.roadmap h3{margin:22px 0 8px}
+@media(max-width:620px){
+  .vision p{font-size:15px}
+  .roadmap table,.roadmap tbody,.roadmap tr,.roadmap td{display:block}
+  .roadmap thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .roadmap td,.roadmap td:first-child{width:100%;padding:3px 0;border:0}
+  .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
+  .roadmap td[data-field]::before{content:attr(data-field) " · ";font-weight:600}
+}
 </style></head><body>
-<aside><b>Queue and CI review</b><div class="g">Overview</div><a href="#talk">What we discussed</a><a href="#fix">Corrections</a><a href="#files">Files</a><a href="#ideas">Every idea</a><a href="#data">Data appendix</a><a href="#b0">Sources and numbers</a><div class="g">Briefings</div><a href="#b0">0 · North star, numbers and sources</a><a href="#b1">1 · What CI costs today</a><a href="#b2">2 · The train, the Mac minis, a smaller build</a><a href="#b3">3 · Everything in one plan</a><a href="#b4">4 · Plan + pods and locks</a><a href="#b5">5 · Adaptive queue + hot-file split</a><a href="#b6">6 · Suggested pods + GitButler, jj, Sapling, Mercurial</a><a href="#b7">7 · Before the merge queue</a><div class="g">Design</div><a href="#plan">docs/queue-plan.md</a></aside>
-<main><div style="border:2px solid var(--c1);border-radius:14px;padding:14px 18px;margin:0 0 16px;background:var(--card)"><div style="font-size:12px;color:var(--ink2);text-transform:uppercase;letter-spacing:.05em">North star</div><div style="font-size:19px;font-weight:700;margin:2px 0 4px">Work faster and merge faster in a world of many agents, using less compute.</div><div style="font-size:13px;color:var(--ink2)">Baselines on Dec 11–12, 2026: <b>2.8 h</b> median from PR opened to merged · <b>26.8 min</b> per successful PR CI run, with about 15 min of queueing observed separately for Linux ARM jobs · <b>607 runner-min</b> per merged PR. Briefing 0 lists the baseline sources. Run <code>python3 docs/queue-briefings/data/analyze.py</code> for the snapshot totals. Briefing 7 includes its own calculation for the matched PRs.</div></div>
-<h1>Queue and CI: everything we discussed</h1><p class="sub">Dec 12, 2026. Eight HTML briefings (0 to 7), the design doc, and the corrections, in reading order. Each briefing is also saved alone in <code>docs/queue-briefings/</code>. The numbers come from Dec 11–12 GitHub Actions data and this computer; estimates are marked in each briefing.</p>
-<h2 id="talk">What we discussed</h2><div class="card"><ol class="tl"><li><b>Make CI faster with 30 worktrees: a local merge queue?</b><br><span>Batch PRs into one branch, run CI once, work out the culprit from conflicts, crate ownership and local bisection, send fixes back to each agent. Also: limit concurrent builds, per-crate tests before push, flake handling.</span></li><li><b>A way to skip CI on PRs, like a .ci_ignore?</b><br><span>Already there: every PR workflow skips draft PRs. Avoid <code>[skip ci]</code> (it leaks into main and release notes). The catch is landing a draft, handled by fast-forwarding.</span></li><li><b>Merge all PRs into one and send fixes back, rather than 30 PRs for 10 hours</b><br><span>A batch-first loop: a failing PR is dropped and the rest land; Linux failures come back within minutes from a local run.</span></li><li><b>Look at the last two days of CI: how PRs interconnect and what we'd save</b><br><span>1,644 runs, about 53k runner-minutes, 52% of PR CI runs cancelled, about 65% savings estimated (since measured exactly: 68,015 min, 53.5%, −60% modelled; see briefing 0). Half the mobile PRs also touch desktop code, so lanes share one train.</span></li><li><b>Quick checks on each PR, as an HTML briefing</b><br><span>Briefing 1. Lint checks already run in under a minute; a fast <code>cargo check</code> needs a warm runner.</span></li><li><b>Show the same diagrams with Luau, natively in the chat</b><br><span>A native <code>show</code> view with 7 tabs (not kept as HTML; briefing 1 holds the same data).</span></li><li><b>Be bolder</b><br><span>Your own machines as CI, land after Linux passes with macOS and Windows checking afterwards (72% of failures show on Linux), clippy is the step that fails most (corrected: tests fail most, 20 of 43 failed runs vs 11), <code>sheprd-gpui</code> is 58% of the Rust code. A native view: “The Sheprd train”.</span></li><li><b>No quick-check gate; split the hot files: yes; queue v2; groups → dev → main; use the 4 Mac minis; prebuilt crates</b><br><span>Briefing 2: grouping by shared files gives one group, the Mac mini farm, 60% of <code>target/</code> is incremental, ways to make the build smaller.</span></li><li><b>Local checks posted to the PR and rail, slow CI by failure rate, tests from the changes, a confidence score, one shared target dir, a queue view</b><br><span>Briefing 3: check slots instead of one shared <code>target/</code>, choosing tests by module, staging checks by how often they find failures, the score, mockups of the board and inbox.</span></li><li><b>Mix in <code>sheprd lock</code>: several agents in one worktree</b><br><span>Briefing 4: pods, with one PR per feature cut out by commit trailer.</span></li><li><b>Write the queue v2 design doc</b><br><span><code>docs/queue-plan.md</code>: the queue runs inside <code>sheprd-automate</code>, and the <code>main</code> stage runs on the Mac minis' existing Tart runners.</span></li><li><b>Make it adapt to load; save and combine every briefing; include the hot-file split</b><br><span>Briefing 5 and this page. Correction: <code>chat.rs</code> was not a real hot file.</span></li><li><b>Suggest pods automatically (one worktree, one tab per agent); learn from Mercurial, GitButler, Sapling and jj while keeping Git</b><br><span>Briefing 6: two of your current worktrees change 59 of the same files, likely the same work twice. Pod suggestions at launch and while agents work, merging worktrees into a pod, and ideas to borrow: hunk routing (GitButler), change IDs and an operation log with undo (jj), following rewrites (Sapling), phases and successor markers (Mercurial). jj stays an opt-in spike: it doesn't support Git worktrees.</span></li><li><b>Update the briefings: every source, meaningful data a reader can check, and the north star first</b><br><span>Briefing 0 and <code>data/</code>: every job of all 1,644 runs fetched, a script that recomputes the baseline and queue model, and each number's source. Runner time is 68,015 min measured (not ~53k); tests, not clippy, failed most; savings modelled at −60%. North star baselines: 2.8 h median to merge, 26.8 min per PR CI run, 607 runner-min per merged PR.</span></li><li><b>Detect pods across hosts, from a journal of everything happening (as in Traces); merge into one pod without losing agent session history</b><br><span>Briefing 6 and the plan: work events (worktrees, changed paths, locks, commits, queue results) join the replicated Traces journal; detection reads every connected host; Make a pod moves each chat with its session (Claude's per-folder session file is copied, Codex resumes by id, ACP agents use <code>session/load</code>).</span></li><li><b>Make Greptile 5/5 and fix every finding</b><br><span>Three plan fixes: the train setup lists the <code>ci.yml</code> job gates and both mobile workflows (publishing stays on <code>main</code>); pod checks build a separate checkout pinned to the candidate commit; statuses come from a queue GitHub App whose key agents cannot read, since agents hold the person's GitHub CLI token.</span></li><li><b>Put every data source and idea in the HTML, to brainstorm with other agents and people</b><br><span>The idea catalogue and data appendix below: each idea with its status, phase and briefing, including the rejected ones and why; the raw data files, the script's full output and source, and the data README.</span></li><li><b>What if merging took zero seconds?</b><br><span><a href="#b7">Briefing 7</a> models earlier feedback for 86 matched PRs and the compute budget for all 112 merges. Ten proposals explore how agents could share work before they reach the queue.</span></li></ol></div><p data-credits="clear-harbor" style="font-size:12px;opacity:.8;margin:6px 2px 0">Fabien's requests, each answered by Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>, unless an entry names another agent.</p>
+<aside><b>Queue and CI review</b><div class="g">Overview</div><a href="#roadmap">Build order and gains</a><a href="#talk">What we discussed</a><a href="#fix">Corrections</a><a href="#files">Files</a><a href="#ideas">Every idea</a><a href="#data">Data appendix</a><a href="#b0">Sources and numbers</a><div class="g">Briefings</div><a href="#b0">0 · North star, numbers and sources</a><a href="#b1">1 · What CI costs today</a><a href="#b2">2 · The train, the Mac minis, a smaller build</a><a href="#b3">3 · Everything in one plan</a><a href="#b4">4 · Plan + pods and locks</a><a href="#b5">5 · Adaptive queue + hot-file split</a><a href="#b6">6 · Suggested pods + GitButler, jj, Sapling, Mercurial</a><a href="#b7">7 · Before the merge queue · Codex</a><a href="#b8">8 · Virtual pods · Codex</a><a href="#b9">9 · Review the running app · Codex</a><div class="g">Design</div><a href="#plan">docs/queue-plan.md</a></aside>
+<main><div class="vision" data-credits="codex">
+<div>North star &nbsp; / &nbsp; Codex · OpenAI</div>
+<p>The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.</p>
+<p>GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.</p>
+</div>
+<div style="border:2px solid var(--c1);border-radius:14px;padding:14px 18px;margin:0 0 16px;background:var(--card)"><div style="font-size:12px;color:var(--ink2);text-transform:uppercase;letter-spacing:.05em">Delivery goals</div><div style="font-size:19px;font-weight:700;margin:2px 0 4px">Work faster and merge faster in a world of many agents, using less compute.</div><div style="font-size:13px;color:var(--ink2)">Baselines on Dec 11–12, 2026: <b>2.8 h</b> median from PR opened to merged · <b>26.8 min</b> per successful PR CI run, with about 15 min of queueing observed separately for Linux ARM jobs · <b>607 runner-min</b> per merged PR. Briefing 0 lists the baseline sources. Run <code>python3 docs/queue-briefings/data/analyze.py</code> for the snapshot totals. Briefings 7–9 include reproducible calculations and interactive scenarios.</div></div>
+<h1>Queue and CI: everything we discussed</h1><p class="sub">Dec 12, 2026. Ten HTML briefings (0 to 9), the design doc, and the corrections, in reading order. Each briefing is also saved alone in <code>docs/queue-briefings/</code>. The numbers come from Dec 11–12 GitHub Actions data and this computer; estimates are marked in each briefing.</p>
+<p class="sub"><a href="#b9">Briefing 9 · Weekly delivery</a> shows when faster checks help, when release capacity limits delivery, and where 4,918 desktop beta runner-minutes went.</p>
+<h2 id="roadmap">More tested features in users’ hands · Codex</h2>
+<div class="card"><div class="roadmap" data-credits="codex">
+<p><b>Fabien endorsed all ten recommendations.</b> Codex proposed the sequence below. The outcomes are hypotheses to test. Count a feature once when its tested version reaches the intended users on the requested platform. Track reversions and regressions alongside that count.</p>
+<h3>What I would build first</h3>
+<table><thead><tr><th>Order and priority</th><th>First usable version</th><th>How to judge it</th></tr></thead>
+<tbody>
+<tr><td>1 · Continuous future branch</td><td data-field="First usable version">Assemble compatible checkpoints from six active agents in one disposable checkout. Record the event history from day one.</td><td data-field="How to judge it">Do agents learn of a cross-feature break before either PR is submitted?</td></tr>
+<tr><td>2 · Virtual pods</td><td data-field="First usable version">Share that build across private worktrees and chats. Add one remote host after local isolation works.</td><td data-field="How to judge it">Count builds displaced and time blocked per agent. Check that each feature can still land alone.</td></tr>
+<tr><td>3 · Replay and compute accounting</td><td data-field="First usable version">Replay the recorded day with other scheduling rules. Include local CPU, remote runners, retries and discarded previews.</td><td data-field="How to judge it">Can the replay predict a held-out day closely enough to choose between policies?</td></tr>
+<tr><td>4 · Shared compilation and tests</td><td data-field="First usable version">Combine equivalent requests. Start with Rust and a CPU-heavy TypeScript suite to test the design across languages.</td><td data-field="How to judge it">Reduce CPU per verified change without lengthening the slowest feedback or freezing the editor.</td></tr>
+<tr><td>5 · Combined previews</td><td data-field="First usable version">Give the reviewer one isolated application containing the pending changes, with a way to remove a feature and replay a scenario.</td><td data-field="How to judge it">Count avoided review rounds, preview costs and time to a usable release.</td></tr>
+<tr><td>6 · Cross-agent coordination</td><td data-field="First usable version">Notify active callers of API changes. Redirect likely duplicate work into independent verification when authorised.</td><td data-field="How to judge it">Count confirmed conflicts and duplicated effort prevented. Record incorrect interruptions.</td></tr>
+<tr><td>7 · Executable memory</td><td data-field="First usable version">Connect a confirmed review finding to a failing example, its fix and a test that runs early on related changes.</td><td data-field="How to judge it">Measure how often it catches a recurrence ahead of the existing suite and what the extra runs cost.</td></tr>
+<tr><td>8 · Adaptive scheduling and recovery</td><td data-field="First usable version">Use measured costs to pick batch sizes and race an isolated retry against the author’s repair.</td><td data-field="How to judge it">Increase tested features delivered per CPU-hour while bounding age, failure rate and release delay.</td></tr>
+</tbody></table>
+<small>Start with the first two because they make integration possible while agents work. Measure the effects before adding automation. Stage 6 covers both the compatibility radar and duplicate-work conversion.</small>
+<h3>How much could each idea help?</h3>
+<p>Each row answers a different question. The two simulations use briefing 8’s scheduler. The other examples show the arithmetic for a specific event. They cannot be summed or applied to every PR.</p>
+<table><thead><tr><th>Recommendation</th><th>Worked case</th><th>Potential improvement</th></tr></thead>
+<tbody>
+<tr><td>01 · Continuous future branch</td><td data-field="Worked case">Example. A clash exists 20 min before submission. A checkpoint catches it in 6 min. Waiting for submission and a 15 min check would take 35 min.</td><td data-field="Potential improvement"><b>29 min earlier warning</b> on that clash. It saves delivery time only if the fix affects the release schedule.</td></tr>
+<tr><td>02 · Virtual pods</td><td data-field="Worked case">Simulation. Thirty requests at once, three slots and groups of up to six. Separate checks occupy 120 slot-minutes. Pods occupy 53.5.</td><td data-field="Potential improvement"><b>55.4% less slot time</b> in the burst. The slower tenth starts at 18 min instead of 36. Only 5.1% less slot time at recorded arrival times.</td></tr>
+<tr><td>03 · Compilation and test service</td><td data-field="Worked case">Example. Six requests for the same TypeScript candidate each cost 8 CPU-min. Four distinct suites remain after removing exact duplicates.</td><td data-field="Potential improvement"><b>48 → 32 CPU-min</b>, a 33% reduction. With no duplicates, worker limits alone earn no CPU saving.</td></tr>
+<tr><td>04 · Live compatibility radar</td><td data-field="Worked case">Example. Three active callers would each spend 12 min adapting after a break. Early notice reduces it to 4 min each and costs 3 min of triage in total.</td><td data-field="Potential improvement"><b>21 agent-min saved</b> per confirmed break. Unhelpful alerts consume this benefit.</td></tr>
+<tr><td>05 · Convert duplicate work</td><td data-field="Worked case">Example. Two agents would each spend 40 min implementing the same request. After 5 min, one switches to a 15 min independent test.</td><td data-field="Potential improvement"><b>80 → 60 agent-min</b> with additional verification. Parallel work means elapsed time may stay unchanged.</td></tr>
+<tr><td>06 · Executable memory</td><td data-field="Worked case">Example. A focused test reports a repeat regression in 2 min instead of 20. Running it on 30 related changes at 10 CPU-seconds each costs 5 CPU-min.</td><td data-field="Potential improvement"><b>18 min earlier feedback</b> per recurrence. Retire low-value triggers when measured costs exceed avoided rework.</td></tr>
+<tr><td>07 · Schedule for throughput</td><td data-field="Worked case">Example. At 90% independent pass probability, six PRs yield 3.19 first-pass merges on average. Ten yield 3.49.</td><td data-field="Potential improvement"><b>9.35% more expected merges</b> at equal cost. The advantage disappears if the larger attempt costs over 9.35% more.</td></tr>
+<tr><td>08 · Race recovery</td><td data-field="Worked case">Example. Twelve PRs fail together. Waiting for a 20 min repair and a 10 min recheck takes 30 min. Eleven independent PRs pass in a spare slot in 10 min.</td><td data-field="Potential improvement"><b>11 PRs ready 20 min earlier</b> for 10 extra slot-minutes. The published release may still wait for the next platform run.</td></tr>
+<tr><td>09 · Tomorrow’s Sheprd</td><td data-field="Worked case">Example. A preview adds 12 min and prevents two 24 min review rounds on a three-hour task.</td><td data-field="Potential improvement"><b>180 → 144 min</b> to a usable build, 20% faster. Avoiding no rounds adds 12 min.</td></tr>
+<tr><td>10 · Replay simulator</td><td data-field="Worked case">Simulation. On 404 recorded arrivals, waiting two minutes to fill groups raises p90 from 6.6 to 9.7 min compared with immediate grouping.</td><td data-field="Potential improvement"><b>3.1 min lower p90</b> if immediate feedback wins the trade-off. It costs 205 more slot-minutes. Replay alone saves nothing.</td></tr>
+</tbody></table>
+<small>Use briefing 7 for the ten designs, briefing 8 for the shared service and timing simulation, and briefing 9 for the review and release cycle. These are design estimates. No speedup has been measured in production.</small>
+</div>
+</div>
+<h2 id="talk">What we discussed</h2><div class="card"><ol class="tl"><li><b>Make CI faster with 30 worktrees: a local merge queue?</b><br><span>Batch PRs into one branch, run CI once, work out the culprit from conflicts, crate ownership and local bisection, send fixes back to each agent. Also: limit concurrent builds, per-crate tests before push, flake handling.</span></li><li><b>A way to skip CI on PRs, like a .ci_ignore?</b><br><span>Already there: every PR workflow skips draft PRs. Avoid <code>[skip ci]</code> (it leaks into main and release notes). The catch is landing a draft, handled by fast-forwarding.</span></li><li><b>Merge all PRs into one and send fixes back, rather than 30 PRs for 10 hours</b><br><span>A batch-first loop: a failing PR is dropped and the rest land; Linux failures come back within minutes from a local run.</span></li><li><b>Look at the last two days of CI: how PRs interconnect and what we'd save</b><br><span>1,644 runs, about 53k runner-minutes, 52% of PR CI runs cancelled, about 65% savings estimated (since measured exactly: 68,015 min, 53.5%, −60% modelled; see briefing 0). Half the mobile PRs also touch desktop code, so lanes share one train.</span></li><li><b>Quick checks on each PR, as an HTML briefing</b><br><span>Briefing 1. Lint checks already run in under a minute; a fast <code>cargo check</code> needs a warm runner.</span></li><li><b>Show the same diagrams with Luau, natively in the chat</b><br><span>A native <code>show</code> view with 7 tabs (not kept as HTML; briefing 1 holds the same data).</span></li><li><b>Be bolder</b><br><span>Your own machines as CI, land after Linux passes with macOS and Windows checking afterwards (72% of failures show on Linux), clippy is the step that fails most (corrected: tests fail most, 20 of 43 failed runs vs 11), <code>sheprd-gpui</code> is 58% of the Rust code. A native view: “The Sheprd train”.</span></li><li><b>No quick-check gate; split the hot files: yes; queue v2; groups → dev → main; use the 4 Mac minis; prebuilt crates</b><br><span>Briefing 2: grouping by shared files gives one group, the Mac mini farm, 60% of <code>target/</code> is incremental, ways to make the build smaller.</span></li><li><b>Local checks posted to the PR and rail, slow CI by failure rate, tests from the changes, a confidence score, one shared target dir, a queue view</b><br><span>Briefing 3: check slots instead of one shared <code>target/</code>, choosing tests by module, staging checks by how often they find failures, the score, mockups of the board and inbox.</span></li><li><b>Mix in <code>sheprd lock</code>: several agents in one worktree</b><br><span>Briefing 4: pods, with one PR per feature cut out by commit trailer.</span></li><li><b>Write the queue v2 design doc</b><br><span><code>docs/queue-plan.md</code>: the queue runs inside <code>sheprd-automate</code>, and the <code>main</code> stage runs on the Mac minis' existing Tart runners.</span></li><li><b>Make it adapt to load; save and combine every briefing; include the hot-file split</b><br><span>Briefing 5 and this page. Correction: <code>chat.rs</code> was not a real hot file.</span></li><li><b>Suggest pods automatically (one worktree, one tab per agent); learn from Mercurial, GitButler, Sapling and jj while keeping Git</b><br><span>Briefing 6: two of your current worktrees change 59 of the same files, likely the same work twice. Pod suggestions at launch and while agents work, merging worktrees into a pod, and ideas to borrow: hunk routing (GitButler), change IDs and an operation log with undo (jj), following rewrites (Sapling), phases and successor markers (Mercurial). jj stays an opt-in spike: it doesn't support Git worktrees.</span></li><li><b>Update the briefings: every source, meaningful data a reader can check, and the north star first</b><br><span>Briefing 0 and <code>data/</code>: every job of all 1,644 runs fetched, a script that recomputes the baseline and queue model, and each number's source. Runner time is 68,015 min measured (not ~53k); tests, not clippy, failed most; savings modelled at −60%. North star baselines: 2.8 h median to merge, 26.8 min per PR CI run, 607 runner-min per merged PR.</span></li><li><b>Detect pods across hosts, from a journal of everything happening (as in Traces); merge into one pod without losing agent session history</b><br><span>Briefing 6 and the plan: work events (worktrees, changed paths, locks, commits, queue results) join the replicated Traces journal; detection reads every connected host; Make a pod moves each chat with its session (Claude's per-folder session file is copied, Codex resumes by id, ACP agents use <code>session/load</code>).</span></li><li><b>Make Greptile 5/5 and fix every finding</b><br><span>Three plan fixes: the train setup lists the <code>ci.yml</code> job gates and both mobile workflows (publishing stays on <code>main</code>); pod checks build a separate checkout pinned to the candidate commit; statuses come from a queue GitHub App whose key agents cannot read, since agents hold the person's GitHub CLI token.</span></li><li><b>Put every data source and idea in the HTML, to brainstorm with other agents and people</b><br><span>The idea catalogue and data appendix below: each idea with its status, phase and briefing, including the rejected ones and why; the raw data files, the script's full output and source, and the data README.</span></li><li><b>What if merging took zero seconds?</b><br><span><a href="#b7">Briefing 7</a> by Codex models earlier feedback for 86 matched PRs and the compute budget for all 112 merges. Ten proposals explore how agents could share work before they reach the queue.</span></li><li><b>How much compilation can virtual pods share?</b><br><span><a href="#b8">Briefing 8</a> by Codex replays 404 revision arrivals, compares a 30-agent burst and walks through a two-feature failure.</span></li>
+<li><b>What if we reviewed the running app first?</b><br><span><a href="#b9">Briefing 9</a> by Codex lets you try a product decision and estimate how earlier decisions and background landing affect 86 PR timelines.</span></li><li><b>Which improvements will deliver more tested features to users?</b><br><span>Fabien endorsed the ten ideas in briefing 7 and the build order. Codex added a per-idea estimate, a CPU budget for TypeScript tests in briefing 8 and evidence from desktop beta workflows in briefing 9.</span></li></ol></div><p data-credits="clear-harbor" style="font-size:12px;opacity:.8;margin:6px 2px 0">Fabien's requests, each answered by Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>, unless an entry names another agent.</p>
 <h2 id="fix">Corrections since the early briefings</h2><div class="card"><table><tr><th>Earlier claim</th><th>Now</th></tr><tr><td>Runner time, cancellations, failure causes and savings (briefings 1–4)</td><td>Measured from every job: 68,015 runner-min (not ~53k), 53.5% of PR CI runs cancelled, 70% of failed runs also failed on Linux, tests (not clippy) failed most, −60% modelled. Briefing 0 lists every correction.</td></tr><tr><td><code>worktree_scripts/chat.rs</code> was the “hottest file” (briefings 1–4)</td><td>All 19 PRs that touched it carried the same one-line commit. No split is needed; the queue compares patch IDs so a shared commit is merged and blamed once.</td></tr><tr><td>“1 builder + 3 testers + an sccache on the LAN” for the Mac minis (briefings 2–4)</td><td>The minis already run CI in Tart VMs (2 macOS + 1 Ubuntu each) with warm <code>target/</code> dirs and pruning (<code>docs/self-hosted-runners.md</code>). The plan uses them as they are: the <code>main</code> stage runs <code>ci.yml</code> on a <code>train/main</code> branch.</td></tr><tr><td>Fixed group size and interval (briefings 1–4)</td><td>Groups now adapt: they're filled until the predicted pass chance falls to 50%, and cut according to idle slots, agents still working, machine load and how busy the runners are (briefing 5).</td></tr></table></div><p data-credits="clear-harbor" style="font-size:12px;opacity:.8;margin:6px 2px 0">Corrections found and made by Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>, after Fabien asked for numbers anyone can check.</p>
 <h2 id="files">Files</h2><div class="card"><table><tr><th>File</th><th>What it is</th></tr>
 <tr><td><code>docs/queue-plan.md</code></td><td>The design doc (rendered at the end of this page)</td></tr>
 <tr><td><a href="briefing-0-north-star-and-sources.html"><code>docs/queue-briefings/briefing-0-north-star-and-sources.html</code></a></td><td>0 · North star, numbers and sources</td></tr><tr><td><a href="briefing-1-ci-costs.html"><code>docs/queue-briefings/briefing-1-ci-costs.html</code></a></td><td>1 · What CI costs today</td></tr><tr><td><a href="briefing-2-train-and-farm.html"><code>docs/queue-briefings/briefing-2-train-and-farm.html</code></a></td><td>2 · The train, the Mac minis, a smaller build</td></tr><tr><td><a href="briefing-3-whole-plan.html"><code>docs/queue-briefings/briefing-3-whole-plan.html</code></a></td><td>3 · Everything in one plan</td></tr><tr><td><a href="briefing-4-pods.html"><code>docs/queue-briefings/briefing-4-pods.html</code></a></td><td>4 · Plan + pods and locks</td></tr><tr><td><a href="briefing-5-adaptive-queue.html"><code>docs/queue-briefings/briefing-5-adaptive-queue.html</code></a></td><td>5 · Adaptive queue + hot-file split</td></tr><tr><td><a href="briefing-6-pod-suggestions-and-vcs.html"><code>docs/queue-briefings/briefing-6-pod-suggestions-and-vcs.html</code></a></td><td>6 · Suggested pods + GitButler, jj, Sapling, Mercurial</td></tr>
-<tr><td><a href="briefing-7-before-the-merge-queue.html"><code>docs/queue-briefings/briefing-7-before-the-merge-queue.html</code></a></td><td>7 · Before the merge queue</td></tr>
-<tr><td><code>docs/queue-briefings/data/</code></td><td>The raw snapshot (runs, jobs, pull requests), <code>analyze.py</code> that recomputes every number, and a README defining each</td></tr>
+<tr><td><a href="briefing-7-before-the-merge-queue.html"><code>docs/queue-briefings/briefing-7-before-the-merge-queue.html</code></a></td><td>7 · Before the merge queue · Codex</td></tr>
+<tr><td><a href="briefing-8-virtual-pods.html"><code>docs/queue-briefings/briefing-8-virtual-pods.html</code></a></td><td>8 · Virtual pods and continuous integration · Codex</td></tr>
+<tr><td><a href="briefing-9-review-the-running-app.html"><code>docs/queue-briefings/briefing-9-review-the-running-app.html</code></a></td><td>9 · Review the running app first · Codex</td></tr>
+<tr><td><code>docs/queue-briefings/data/</code></td><td>The raw snapshot (runs, jobs, pull requests), <code>analyze.py</code> for the baseline and queue model, and a README defining each</td></tr>
 <tr><td><code>docs/queue-briefings/index.html</code></td><td>This page</td></tr></table></div>
 <h2 id="ideas">Every idea, with its status</h2><div class="card"><p style="margin-top:0">For brainstorming: each idea raised, where it stands, and the briefing or plan section with the detail. Rejected ideas keep their reason so nobody re-proposes them blind.</p><table><tr><th>Area</th><th>Idea</th><th>Status</th><th>Where</th></tr><tr><td>CI today</td><td>Draft PRs skip every workflow already; queue PRs stay drafts so GitHub runs no CI on them</td><td>adopted</td><td>1, plan: Decisions<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude found</small></td></tr><tr><td>CI today</td><td>A <code>.ci_ignore</code> file or <code>[skip ci]</code> to skip PR CI</td><td>rejected: drafts already do it; <code>[skip ci]</code> leaks into main and release notes</td><td>1<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien; rejected by Claude</small></td></tr><tr><td>CI today</td><td>A quick (&lt;1 min) <code>cargo check</code> gate on every PR</td><td>rejected by the owner: rarely catches anything; run it locally. The cost is the full build and tests</td><td>1, 2<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien proposed and rejected</small></td></tr><tr><td>CI today</td><td>Stop cancelled runs wasting time: 53.5% of PR CI runs were cancelled, 29% of all runner time</td><td>motivates the queue</td><td>0, 1<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Queue</td><td>Batch many agent PRs into one group branch, run CI once, send each agent what to fix</td><td>adopted</td><td>1, plan: The train<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Queue</td><td>One PR per feature stays reviewable; groups are <code>--no-ff</code> merges of each PR</td><td>adopted</td><td>2, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Queue</td><td>Flow: PR → group (<code>train/&lt;tag&gt;-N</code>) → <code>dev</code> → <code>main</code></td><td>adopted</td><td>2, plan: Stages<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Queue</td><td>Lanes by tag (mobile, desktop); half the mobile PRs touch desktop code, so lanes share one train</td><td>adopted as tags, one train</td><td>1, 5<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Queue</td><td>Group by shared files</td><td>measured: gives one group of 29 PRs, so not enough alone</td><td>2<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Queue</td><td>Adaptive group size: fill while the predicted pass chance stays ≥ 50%</td><td>adopted</td><td>5, plan: Adapting to load<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude designed</small></td></tr><tr><td>Queue</td><td>Cut groups by idle slots, agents still working, machine load and runner queue</td><td>adopted</td><td>5<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude designed</small></td></tr><tr><td>Queue</td><td>Build ahead on a likely-green group (pass chance ≥ 0.7)</td><td>adopted</td><td>5<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Queue</td><td><code>hotfix</code> tag runs alone, ahead of the train</td><td>adopted</td><td>5<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Queue</td><td><code>git patch-id</code> dedupe, so a commit carried by many PRs is merged and blamed once</td><td>adopted (from the <code>chat.rs</code> finding)</td><td>0, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Queue</td><td>Provenance in <code>refs/notes/queue</code>; successors recorded when rewritten</td><td>adopted</td><td>6, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Queue</td><td>Never rewrite past <code>dev</code> (Mercurial phases)</td><td>adopted</td><td>6, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude (from Mercurial)</small></td></tr><tr><td>Queue</td><td>Operation log with <code>queue undo</code> (jj)</td><td>adopted, phase 2</td><td>6, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude (from jj)</small></td></tr><tr><td>Culprit</td><td>Find the culprit: conflicts, then crate/module ownership, then split the group locally</td><td>adopted</td><td>1, plan: Finding the culprit<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Culprit</td><td>A fixer agent for the failing PR; the rest land</td><td>adopted</td><td>1, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Culprit</td><td>Revert a culprit merge on <code>dev</code> with its original subject</td><td>adopted</td><td>plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Culprit</td><td>Flake quarantine and retry of known flaky tests first</td><td>adopted</td><td>1, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Checks</td><td>Local check slots: 2–3 persistent warm checkouts, each with its own <code>target/</code></td><td>adopted</td><td>3, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Checks</td><td>One shared <code>target/</code> for all worktrees</td><td>rejected: same artifact hashes across worktrees (a stale test binary ran this way), and Cargo’s build lock serialises them</td><td>3<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude rejected</small></td></tr><tr><td>Checks</td><td>Local results posted to the PR as statuses and to the chat rail</td><td>adopted; statuses from a queue GitHub App</td><td>3, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Checks</td><td>Tests chosen from the branch changes: nextest <code>rdeps()</code>, module-level inside <code>sheprd-gpui</code>, a nightly coverage map later</td><td>adopted</td><td>3, plan: Choosing tests<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude designed</small></td></tr><tr><td>Checks</td><td>Stage slow CI by how often each check fails; Windows ARM and macOS all-features stay on <code>main</code> until 30 days of data</td><td>adopted</td><td>3, plan: Staging checks<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Checks</td><td>Land after Linux passes; macOS and Windows check on <code>train/main</code> (70% of failed runs also failed on Linux)</td><td>adopted</td><td>2, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Checks</td><td>A confidence score in the rail: logistic, calibrated on real results; auto ≥ 0.88, ask from 0.70</td><td>adopted</td><td>3, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude designed</small></td></tr><tr><td>Hardware</td><td>Use the 4 M4 Pro Mac minis as they run today: Tart VMs (2 macOS + 1 Ubuntu each), warm targets, pruning</td><td>adopted</td><td>2, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude designed</small></td></tr><tr><td>Hardware</td><td>A Mac mini builder plus testers plus a LAN sccache</td><td>dropped: the minis already run CI; small disks</td><td>2 (corrected)<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude (dropped)</small></td></tr><tr><td>Hardware</td><td>This computer as the CI</td><td>partly: it runs check slots, bounded by <code>slots</code>, so it is not overloaded</td><td>2, 5<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude; Fabien flagged the overload</small></td></tr><tr><td>Build</td><td>Split hot registry files (<code>docs/cli.md</code>, mobile READMEs, <code>help.rs</code>) into one file per entry</td><td>adopted, phase 1</td><td>5, plan: Splitting the hot files<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude; approved by Fabien</small></td></tr><tr><td>Build</td><td>Incremental off in CI, sccache, fewer feature builds, one test binary per crate</td><td>proposed, phase 4</td><td>1, 2<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>Build</td><td>Dynamic linking for test builds (Bevy-style dylib)</td><td>experiment, phase 4</td><td>2<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude designed</small></td></tr><tr><td>Build</td><td>Split <code>sheprd-gpui</code> (58% of the Rust code) or ship prebuilt crates</td><td>proposed, phase 4; prebuilt is open</td><td>2<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Pods</td><td>Several agents in one worktree with <code>sheprd lock</code>; one PR per feature cut by <code>Sheprd-Feature:</code> trailer</td><td>adopted, phase 3</td><td>4, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien asked; Claude designed</small></td></tr><tr><td>Pods</td><td>Pod checks in a separate checkout pinned to the candidate commit</td><td>adopted (Greptile finding)</td><td>4, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Greptile review</small></td></tr><tr><td>Pods</td><td>Suggest pods at launch and while agents work, from shared files, locks, tags, timing, prompts and files read</td><td>adopted</td><td>6, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Pods</td><td>Detection across every connected host, repo matched by root commit and remote</td><td>adopted</td><td>6, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Pods</td><td>A work journal of events in the replicated Traces database</td><td>adopted; Traces vs a sibling database is open</td><td>6, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Pods</td><td>Make a pod moves each chat with its full session history</td><td>adopted; whether a copied Claude session needs its <code>cwd</code> rewritten is open</td><td>6, plan<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Pods</td><td>Follow: agents move to rewritten commits, keeping uncommitted work (Sapling)</td><td>adopted, phase 3</td><td>6<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude (from Sapling)</small></td></tr><tr><td>Pods</td><td>Hunk-level routing by lock owner (absorb), so two agents can share a file</td><td>phase 4</td><td>6<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude (from GitButler)</small></td></tr><tr><td>Pods</td><td><code>Sheprd-Change:</code> change ID trailer per commit (jj)</td><td>adopted, phase 2</td><td>6<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude (from jj)</small></td></tr><tr><td>VCS</td><td>jj as the default backend</td><td>rejected: no Git worktrees in a colocated repo; Sheprd stays a Git client</td><td>6<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>VCS</td><td>jj-backed pods, one jj workspace per agent with a megamerge</td><td>spike, phase 3</td><td>6<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude</small></td></tr><tr><td>VCS</td><td>GitButler-style Claude Code hooks to route edits</td><td>ideas borrowed; Sheprd already has lock hooks</td><td>6<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude (from GitButler)</small></td></tr><tr><td>UI</td><td>A queue board and inbox in Sheprd, mostly automated, asking the person only for choices</td><td>adopted</td><td>3, plan: The person’s part<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>UI</td><td>The same diagrams drawn natively in the chat with Luau/Moonframe</td><td>done once in chat; not kept as a file</td><td>1<br><small data-credits="clear-harbor" style="opacity:.75">idea: Fabien</small></td></tr><tr><td>Safety</td><td>Never force-push <code>dev</code>/<code>main</code>; rulesets require the queue app’s statuses; forks keep today’s CI</td><td>adopted</td><td>plan: Safety and bounds<br><small data-credits="clear-harbor" style="opacity:.75">idea: Claude; app statuses from a Greptile review</small></td></tr>
-<tr><td>Integration</td><td>Combine stable checkpoints in a disposable checkout while agents work</td><td>proposed</td><td><a href="#b7">7 · 01</a></td></tr>
-<tr><td>Pods</td><td>Virtual pods share an integration build while keeping separate worktrees and chats</td><td>proposed</td><td><a href="#b7">7 · 02</a></td></tr>
-<tr><td>Build</td><td>Combine compatible build requests and return results to individual agents</td><td>proposed</td><td><a href="#b7">7 · 03</a></td></tr>
-<tr><td>Coordination</td><td>Warn active callers when another agent changes an API</td><td>proposed</td><td><a href="#b7">7 · 04</a></td></tr>
-<tr><td>Coordination</td><td>Offer to split duplicate work into implementation and independent testing</td><td>proposed</td><td><a href="#b7">7 · 05</a></td></tr>
-<tr><td>Checks</td><td>Run regression tests linked to past review findings early</td><td>proposed</td><td><a href="#b7">7 · 06</a></td></tr>
-<tr><td>Queue</td><td>Compare batch sizes by features landed per minute of compute</td><td>proposed</td><td><a href="#b7">7 · 07</a></td></tr>
-<tr><td>Recovery</td><td>Test a smaller candidate while the author fixes a failure</td><td>proposed</td><td><a href="#b7">7 · 08</a></td></tr>
-<tr><td>Review</td><td>Try a separate preview of the combined application before merging</td><td>proposed</td><td><a href="#b7">7 · 09</a></td></tr>
-<tr><td>Simulation</td><td>Replay a day of recorded events to compare scheduling policies</td><td>proposed</td><td><a href="#b7">7 · 10</a></td></tr>
-</table></div><p data-credits="clear-harbor" style="font-size:12px;opacity:.8;margin:6px 2px 0">Rows linking to briefings 0–6 or the plan were written by Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>, and each says whose idea it was. Rows linking to briefing 7 come from that briefing, written by another agent.</p>
+<tr><td>Integration</td><td>Combine stable checkpoints in a disposable checkout while agents work</td><td>endorsed · design</td><td><a href="#b7">7 · 01</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Pods</td><td>Virtual pods share an integration build while keeping separate worktrees and chats</td><td>endorsed · design</td><td><a href="#b7">7 · 02</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Build</td><td>Combine compatible build requests and return results to individual agents</td><td>endorsed · design</td><td><a href="#b7">7 · 03</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Coordination</td><td>Warn active callers when another agent changes an API</td><td>endorsed · design</td><td><a href="#b7">7 · 04</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Coordination</td><td>Offer to split duplicate work into implementation and independent testing</td><td>endorsed · design</td><td><a href="#b7">7 · 05</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Checks</td><td>Run regression tests linked to past review findings early</td><td>endorsed · design</td><td><a href="#b7">7 · 06</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Queue</td><td>Compare batch sizes by features landed per minute of compute</td><td>endorsed · design</td><td><a href="#b7">7 · 07</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Recovery</td><td>Test a smaller candidate while the author fixes a failure</td><td>endorsed · design</td><td><a href="#b7">7 · 08</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Review</td><td>Try a separate preview of the combined application before merging</td><td>endorsed · design</td><td><a href="#b7">7 · 09</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Simulation</td><td>Replay a day of recorded events to compare scheduling policies</td><td>endorsed · design</td><td><a href="#b7">7 · 10</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Pods</td><td>Pin a disposable integration tree and return a separate receipt for each offered checkpoint</td><td>proposed</td><td><a href="#b8">8</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Scheduling</td><td>Combine waiting requests immediately and replay arrivals to price the cost of waiting</td><td>proposed</td><td><a href="#b8">8</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Recovery</td><td>Isolate incompatible pairs and charge diagnostic probes to the pod</td><td>proposed</td><td><a href="#b8">8</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Compute</td><td>Give speculative checks a spare slot and measure the checks they actually replace</td><td>proposed</td><td><a href="#b8">8</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Workflow</td><td>Start with a failing demonstration and turn the chosen behaviour into an acceptance example</td><td>proposed</td><td><a href="#b9">9</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Agents</td><td>Limit competing implementations to the unresolved choice and budget their comparison</td><td>proposed</td><td><a href="#b9">9</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Preview</td><td>Remove one feature and its dependents to compare two pinned builds</td><td>proposed</td><td><a href="#b9">9</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Review</td><td>Remember accepted scenarios and surface changed evidence at the next decision</td><td>proposed</td><td><a href="#b9">9</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Measurement</td><td>Track prompt to usable build and test the workflow on matched tasks</td><td>proposed</td><td><a href="#b9">9</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+<tr><td>Tests</td><td>Budget CPU across projects and combine equivalent TypeScript test runs</td><td>endorsed · design</td><td><a href="#b8">8 · 04</a><br><small data-credits="codex">Fabien and Codex</small></td></tr>
+<tr><td>Delivery</td><td>Follow a feature through publication to availability and check for known failed gates before spending on packaging</td><td>proposed</td><td><a href="#b9">9 · 05</a><br><small data-credits="codex">Proposed by Codex · OpenAI</small></td></tr>
+</table></div><p data-credits="clear-harbor" style="font-size:12px;opacity:.8;margin:6px 2px 0">Rows linking to briefings 0–6 or the plan were written by Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>, and each says whose idea it was. Codex (OpenAI) proposed and wrote the entries for briefings 7–9.</p>
 <h2 id="data">Data appendix</h2><div class="card"><table><tr><th>File</th><th>Size</th><th>Contents</th></tr><tr><td><a href="data/runs.jsonl.gz"><code>data/runs.jsonl.gz</code></a></td><td class="n">43 KB</td><td>1,644 Actions runs, one JSON object per line</td></tr><tr><td><a href="data/jobs.jsonl.gz"><code>data/jobs.jsonl.gz</code></a></td><td class="n">158 KB</td><td>every job of every attempt (<code>filter=all</code>), with steps and runner labels</td></tr><tr><td><a href="data/prs.json.gz"><code>data/prs.json.gz</code></a></td><td class="n">99 KB</td><td>154 pull requests with changed files, trimmed fields</td></tr><tr><td><a href="data/analyze.py"><code>data/analyze.py</code></a></td><td class="n">25 KB</td><td>recomputes the baseline and queue model; <code>--json</code>, <code>--fetch</code></td></tr><tr><td><a href="data/README.md"><code>data/README.md</code></a></td><td class="n">4 KB</td><td>defines each number and the machine-specific commands</td></tr></table>
 <h3>Output of <code>python3 docs/queue-briefings/data/analyze.py</code></h3><pre>runs                                         1644
                                              ↳ workflow runs created in 2026-12-11T00:00:00Z..2026-12-12T23:59:59Z, snapshot at 2026-12-12T21:38Z
@@ -1779,7 +1850,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
 &lt;footer data-credits=&quot;clear-harbor&quot; style=&quot;max-width:960px;margin:20px auto 28px;padding:10px 14px;border-top:2px solid #257de0;font:12.5px/1.5 system-ui,sans-serif;color:inherit;opacity:.85&quot;&gt;&lt;b&gt;Who had these ideas.&lt;/b&gt; &lt;b&gt;Fabien asked for:&lt;/b&gt; automatic pod suggestions with one tab per agent; learning from Mercurial, GitButler, Sapling, Meta and jj while keeping Git; detection across hosts; a journal like Traces; merging into a pod without losing session history. &lt;b&gt;Proposed by&lt;/b&gt; Claude (Opus 5.5), Sheprd chat in worktree &lt;code&gt;clear-harbor-e9a2&lt;/code&gt;: the detection signals; the live finding of two worktrees sharing 59 files; the work events and their privacy limits; how each agent&#x27;s session moves (Claude&#x27;s per-folder file, Codex by id, ACP &lt;code&gt;session/load&lt;/code&gt;); change IDs, the operation log, follow, phases and hunk routing borrowed from the other tools; the jj verdict. Ideas added later by other agents carry their own footers.&lt;/footer&gt;
 &lt;/body&gt;&lt;/html&gt;
 "></iframe></section>
-<section id="b7"><h2>7 · Before the merge queue <a class="file" href="briefing-7-before-the-merge-queue.html">open alone</a></h2><iframe loading="lazy" title="7 · Before the merge queue" srcdoc="&lt;!doctype html&gt;
+<section id="b7"><h2>7 · Before the merge queue · Codex <a class="file" href="briefing-7-before-the-merge-queue.html">open alone</a></h2><iframe loading="lazy" title="7 · Before the merge queue" srcdoc="&lt;!doctype html&gt;
 &lt;html lang=&quot;en&quot;&gt;&lt;meta charset=&quot;utf-8&quot;&gt;&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1&quot;&gt;
 &lt;title&gt;Briefing 7 · Before the merge queue&lt;/title&gt;
 &lt;style&gt;
@@ -1811,12 +1882,74 @@ p,b,small,.legend,summary,details p{color:#d2e6e1}.k,output{color:#8ee5cc}
 .timeline div,pre{background:#23443c}.timeline:not(.goals) div:nth-child(2){background:#58381d}
 button:hover,button[aria-pressed=true]{background:#a9ecd5;color:#173e37}
 }
+.signature{display:inline-flex;align-items:center;gap:9px;font:650 12px/1.5 ui-monospace,monospace}
+.mark{border-radius:8px;padding:4px 7px;background:#103731;color:#a9ecd5;font-size:15px}
+footer p{margin-top:12px;font-size:14px}
+.vision{border-left:4px solid #168569;padding:3px 0 3px 16px;margin:22px 0;max-width:78ch}
+.vision div{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase}
+.vision p{color:inherit;margin:7px 0 0;font-size:16px;line-height:1.5}
+.roadmap table{width:100%;border-collapse:collapse}
+.roadmap th,.roadmap td{vertical-align:top;text-align:left;padding:10px 6px;font-size:14px;font-weight:400;color:inherit}
+.roadmap th,.roadmap td:first-child{font-weight:650}
+.roadmap td:first-child{width:30%}
+.roadmap small{display:block;margin:10px 0;line-height:1.5}
+.roadmap h3{margin:22px 0 8px}
+@media(max-width:620px){
+  .vision p{font-size:15px}
+  .roadmap table,.roadmap tbody,.roadmap tr,.roadmap td{display:block}
+  .roadmap thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .roadmap td,.roadmap td:first-child{width:100%;padding:3px 0;border:0}
+  .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
+  .roadmap td[data-field]::before{content:attr(data-field) &quot; · &quot;;font-weight:600}
+}
 &lt;/style&gt;
 &lt;main&gt;
-&lt;header&gt;&lt;span&gt;Sheprd &amp;nbsp; / &amp;nbsp; Briefing 7 &amp;nbsp; / &amp;nbsp; Queue experiments&lt;/span&gt;&lt;span&gt;11–12 Dec 2026 &amp;nbsp; • &amp;nbsp; Offline&lt;/span&gt;&lt;/header&gt;
+&lt;header&gt;&lt;span&gt;Sheprd &amp;nbsp; / &amp;nbsp; Briefing 7 &amp;nbsp; / &amp;nbsp; Queue experiments&lt;/span&gt;&lt;span data-credits=&quot;codex&quot;&gt;Proposed by Codex · OpenAI&lt;/span&gt;&lt;span&gt;11–12 Dec 2026 &amp;nbsp; • &amp;nbsp; Offline&lt;/span&gt;&lt;/header&gt;
+&lt;div class=&quot;vision&quot; data-credits=&quot;codex&quot;&gt;
+&lt;div&gt;North star &amp;nbsp; / &amp;nbsp; Codex · OpenAI&lt;/div&gt;
+&lt;p&gt;The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.&lt;/p&gt;
+&lt;p&gt;GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.&lt;/p&gt;
+&lt;/div&gt;
+
 &lt;p style=&quot;margin-top:18px&quot;&gt;&lt;b&gt;Work faster and merge faster in a world of many agents, using less compute.&lt;/b&gt;&lt;/p&gt;
 &lt;h1&gt;What if merging took zero seconds?&lt;/h1&gt;
 &lt;p class=&quot;lead&quot;&gt;The median time from opening a PR to the first CI run on its last observed revision was &lt;b&gt;66 minutes&lt;/b&gt;. Even an instant merge at that point would miss the one-hour median target. Could agents catch problems while they’re still writing?&lt;/p&gt;
+&lt;section&gt;
+&lt;div class=&quot;k&quot;&gt;Delivery plan &amp;nbsp; / &amp;nbsp; Codex · OpenAI&lt;/div&gt;
+&lt;h2&gt;More tested features in users’ hands&lt;/h2&gt;
+&lt;div class=&quot;roadmap&quot; data-credits=&quot;codex&quot;&gt;
+&lt;p&gt;&lt;b&gt;Fabien endorsed all ten recommendations.&lt;/b&gt; Codex proposed the sequence below. The outcomes are hypotheses to test. Count a feature once when its tested version reaches the intended users on the requested platform. Track reversions and regressions alongside that count.&lt;/p&gt;
+&lt;h3&gt;What I would build first&lt;/h3&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Order and priority&lt;/th&gt;&lt;th&gt;First usable version&lt;/th&gt;&lt;th&gt;How to judge it&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td&gt;1 · Continuous future branch&lt;/td&gt;&lt;td data-field=&quot;First usable version&quot;&gt;Assemble compatible checkpoints from six active agents in one disposable checkout. Record the event history from day one.&lt;/td&gt;&lt;td data-field=&quot;How to judge it&quot;&gt;Do agents learn of a cross-feature break before either PR is submitted?&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;2 · Virtual pods&lt;/td&gt;&lt;td data-field=&quot;First usable version&quot;&gt;Share that build across private worktrees and chats. Add one remote host after local isolation works.&lt;/td&gt;&lt;td data-field=&quot;How to judge it&quot;&gt;Count builds displaced and time blocked per agent. Check that each feature can still land alone.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;3 · Replay and compute accounting&lt;/td&gt;&lt;td data-field=&quot;First usable version&quot;&gt;Replay the recorded day with other scheduling rules. Include local CPU, remote runners, retries and discarded previews.&lt;/td&gt;&lt;td data-field=&quot;How to judge it&quot;&gt;Can the replay predict a held-out day closely enough to choose between policies?&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;4 · Shared compilation and tests&lt;/td&gt;&lt;td data-field=&quot;First usable version&quot;&gt;Combine equivalent requests. Start with Rust and a CPU-heavy TypeScript suite to test the design across languages.&lt;/td&gt;&lt;td data-field=&quot;How to judge it&quot;&gt;Reduce CPU per verified change without lengthening the slowest feedback or freezing the editor.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;5 · Combined previews&lt;/td&gt;&lt;td data-field=&quot;First usable version&quot;&gt;Give the reviewer one isolated application containing the pending changes, with a way to remove a feature and replay a scenario.&lt;/td&gt;&lt;td data-field=&quot;How to judge it&quot;&gt;Count avoided review rounds, preview costs and time to a usable release.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;6 · Cross-agent coordination&lt;/td&gt;&lt;td data-field=&quot;First usable version&quot;&gt;Notify active callers of API changes. Redirect likely duplicate work into independent verification when authorised.&lt;/td&gt;&lt;td data-field=&quot;How to judge it&quot;&gt;Count confirmed conflicts and duplicated effort prevented. Record incorrect interruptions.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;7 · Executable memory&lt;/td&gt;&lt;td data-field=&quot;First usable version&quot;&gt;Connect a confirmed review finding to a failing example, its fix and a test that runs early on related changes.&lt;/td&gt;&lt;td data-field=&quot;How to judge it&quot;&gt;Measure how often it catches a recurrence ahead of the existing suite and what the extra runs cost.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;8 · Adaptive scheduling and recovery&lt;/td&gt;&lt;td data-field=&quot;First usable version&quot;&gt;Use measured costs to pick batch sizes and race an isolated retry against the author’s repair.&lt;/td&gt;&lt;td data-field=&quot;How to judge it&quot;&gt;Increase tested features delivered per CPU-hour while bounding age, failure rate and release delay.&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;
+&lt;small&gt;Start with the first two because they make integration possible while agents work. Measure the effects before adding automation. Stage 6 covers both the compatibility radar and duplicate-work conversion.&lt;/small&gt;
+&lt;h3&gt;How much could each idea help?&lt;/h3&gt;
+&lt;p&gt;Each row answers a different question. The two simulations use briefing 8’s scheduler. The other examples show the arithmetic for a specific event. They cannot be summed or applied to every PR.&lt;/p&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Recommendation&lt;/th&gt;&lt;th&gt;Worked case&lt;/th&gt;&lt;th&gt;Potential improvement&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td&gt;01 · Continuous future branch&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Example. A clash exists 20 min before submission. A checkpoint catches it in 6 min. Waiting for submission and a 15 min check would take 35 min.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;29 min earlier warning&lt;/b&gt; on that clash. It saves delivery time only if the fix affects the release schedule.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;02 · Virtual pods&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Simulation. Thirty requests at once, three slots and groups of up to six. Separate checks occupy 120 slot-minutes. Pods occupy 53.5.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;55.4% less slot time&lt;/b&gt; in the burst. The slower tenth starts at 18 min instead of 36. Only 5.1% less slot time at recorded arrival times.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;03 · Compilation and test service&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Example. Six requests for the same TypeScript candidate each cost 8 CPU-min. Four distinct suites remain after removing exact duplicates.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;48 → 32 CPU-min&lt;/b&gt;, a 33% reduction. With no duplicates, worker limits alone earn no CPU saving.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;04 · Live compatibility radar&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Example. Three active callers would each spend 12 min adapting after a break. Early notice reduces it to 4 min each and costs 3 min of triage in total.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;21 agent-min saved&lt;/b&gt; per confirmed break. Unhelpful alerts consume this benefit.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;05 · Convert duplicate work&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Example. Two agents would each spend 40 min implementing the same request. After 5 min, one switches to a 15 min independent test.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;80 → 60 agent-min&lt;/b&gt; with additional verification. Parallel work means elapsed time may stay unchanged.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;06 · Executable memory&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Example. A focused test reports a repeat regression in 2 min instead of 20. Running it on 30 related changes at 10 CPU-seconds each costs 5 CPU-min.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;18 min earlier feedback&lt;/b&gt; per recurrence. Retire low-value triggers when measured costs exceed avoided rework.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;07 · Schedule for throughput&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Example. At 90% independent pass probability, six PRs yield 3.19 first-pass merges on average. Ten yield 3.49.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;9.35% more expected merges&lt;/b&gt; at equal cost. The advantage disappears if the larger attempt costs over 9.35% more.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;08 · Race recovery&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Example. Twelve PRs fail together. Waiting for a 20 min repair and a 10 min recheck takes 30 min. Eleven independent PRs pass in a spare slot in 10 min.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;11 PRs ready 20 min earlier&lt;/b&gt; for 10 extra slot-minutes. The published release may still wait for the next platform run.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;09 · Tomorrow’s Sheprd&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Example. A preview adds 12 min and prevents two 24 min review rounds on a three-hour task.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;180 → 144 min&lt;/b&gt; to a usable build, 20% faster. Avoiding no rounds adds 12 min.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;10 · Replay simulator&lt;/td&gt;&lt;td data-field=&quot;Worked case&quot;&gt;Simulation. On 404 recorded arrivals, waiting two minutes to fill groups raises p90 from 6.6 to 9.7 min compared with immediate grouping.&lt;/td&gt;&lt;td data-field=&quot;Potential improvement&quot;&gt;&lt;b&gt;3.1 min lower p90&lt;/b&gt; if immediate feedback wins the trade-off. It costs 205 more slot-minutes. Replay alone saves nothing.&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;
+&lt;small&gt;Use briefing 7 for the ten designs, briefing 8 for the shared service and timing simulation, and briefing 9 for the review and release cycle. These are design estimates. No speedup has been measured in production.&lt;/small&gt;
+&lt;/div&gt;
+&lt;/section&gt;
 &lt;section&gt;
 &lt;div class=&quot;k&quot;&gt;01 &amp;nbsp; / &amp;nbsp; 86 matched pull requests&lt;/div&gt;
 &lt;h2&gt;Where could we win back an hour?&lt;/h2&gt;
@@ -1887,9 +2020,9 @@ for name, times in groups.items():
 &lt;p style=&quot;margin-top:20px;font-size:14px&quot;&gt;The plan keeps 13,369 runner-minutes and adds two nightlies. Estimate the full run cost including mobile by dividing the remaining 13,903 minutes by 38 runs (24 groups × 1.5 plus two nightlies). Actual merge timestamps grouped in 30, 60 and 90 minute windows give 38, 24 and 19 groups. Local builds are excluded. Track their CPU time separately.&lt;/p&gt;
 &lt;/section&gt;
 &lt;section&gt;
-&lt;div class=&quot;k&quot;&gt;03 &amp;nbsp; / &amp;nbsp; Ten proposals&lt;/div&gt;
+&lt;div class=&quot;k&quot;&gt;03 &amp;nbsp; / &amp;nbsp; Ten recommendations&lt;/div&gt;
 &lt;h2&gt;What to try with 30 agents&lt;/h2&gt;
-&lt;p&gt;Keep one PR per feature and the existing plan for &lt;code&gt;dev&lt;/code&gt; and &lt;code&gt;main&lt;/code&gt;. The experiments below change what happens while agents work. Start with the first three and record the events needed for the last one.&lt;/p&gt;
+&lt;p&gt;Keep one PR per feature and the existing plan for &lt;code&gt;dev&lt;/code&gt; and &lt;code&gt;main&lt;/code&gt;. The experiments below change what happens while agents work. Follow the build order above. The numbers here identify the ideas in the original discussion.&lt;/p&gt;
 &lt;article id=&quot;checkpoints&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;01 &amp;nbsp; / &amp;nbsp; Integration&lt;/div&gt;
 &lt;h3&gt;Build a preview of the next merge while agents write code&lt;/h3&gt;
@@ -1900,31 +2033,37 @@ for name, times in groups.items():
   &lt;div&gt;&lt;b&gt;After a fix&lt;/b&gt;&lt;br&gt;A1 + B1 + C2 pass&lt;/div&gt;
 &lt;/div&gt;
 &lt;p&gt;Record the exact revisions and send back a reproducer. Only the required checks on the actual landing candidate can authorize a merge.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;Call this the &lt;b&gt;continuous future branch&lt;/b&gt;. Treat it as a forecast of what will land next. Keep the last passing combination available for preview while the next one builds. If C1 fails, compare the last passing manifest and isolate the change before assigning blame. Skip a speculative build when it would delay the real queue.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;pods&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;02 &amp;nbsp; / &amp;nbsp; Virtual pods&lt;/div&gt;
 &lt;h3&gt;Share a build without moving anyone’s worktree&lt;/h3&gt;
 &lt;p&gt;Try an alternative to the shared directory in briefing 4. Keep each agent’s branch, uncommitted edits and chat in place, even across hosts. Assemble their checkpoints in one warm slot. Dissolving a pod then means dropping its combined checkout. Compare lock waits, conflicts and builds per feature against a shared worktree.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;A virtual pod can exist for a single check. Start it when agents share a dependency, a test or a planned behaviour. Split it when the work needs incompatible versions or repeated conflicts erase the savings. Keep a shared writable pod as an explicit choice for tightly coupled edits.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;builds&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;03 &amp;nbsp; / &amp;nbsp; Compilation&lt;/div&gt;
 &lt;h3&gt;Let agents request results from a shared scheduler&lt;/h3&gt;
 &lt;p&gt;Two agents ask for chat tests and a third asks for protocol tests. If their candidate, toolchain, target and features match, build once and run the union of tests. Return a separate report to each chat. Label combined results explicitly and keep standalone checks where independence matters.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;Expose a single request to the chat, CLI and automation daemon. A request names its candidate, intended checks, environment and whether an agent is blocked. Sheprd can join an in-flight equivalent request, run a new one or explain why a task must wait. Briefing 8 models both Rust compilation and TypeScript test workers.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;apis&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;04 &amp;nbsp; / &amp;nbsp; API changes&lt;/div&gt;
 &lt;h3&gt;Warn the agents using an interface that just changed&lt;/h3&gt;
 &lt;p&gt;Suppose one agent changes a Rust connection method while another writes an iOS caller. Compare the proposed signature with active call sites and show both agents the exact mismatch and checkpoint. Try publishing an example request and response before either side starts implementing.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;Use a &lt;b&gt;live compatibility radar&lt;/b&gt; across connected hosts. Publish the old and proposed interface, a small input and expected output, and the checkpoint that implements it. Match changed symbols or schemas to active calls. A file overlap alone earns a quiet hint. A failing example earns an immediate alert with the affected call, the agent to contact and the smallest reproducer. Withdraw it when either side changes and the check passes.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;duplicate&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;05 &amp;nbsp; / &amp;nbsp; Duplicate work&lt;/div&gt;
 &lt;h3&gt;Offer the second implementer a different job&lt;/h3&gt;
 &lt;p&gt;Briefing 6 found two worktrees touching 59 of the same files. If their goals also match, offer to split responsibility. One agent can finish Android MCP settings while the other tests failure cases and checks iOS parity. Keep both histories and ask before changing assignments.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;Compare the requested outcome, acceptance examples and work already completed. When the project owner enables automatic reassignment, one agent keeps implementing and the other tries to disprove the fix or checks platform parity. Tell both chats what changed and offer undo. Deliberate competing designs and uncertain matches stay independent until the person decides.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;review&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;06 &amp;nbsp; / &amp;nbsp; Review&lt;/div&gt;
 &lt;h3&gt;Turn review findings into regression tests that run early&lt;/h3&gt;
 &lt;p&gt;Does reconnecting lose a recording? Link a reproducing test to the finding, the fix and the affected feature. On the next recording change, run it early even if the agent edited a different module. Count how many regressions this catches before the full suite.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;Build &lt;b&gt;executable memory&lt;/b&gt; from a real failure. Reproduce the reconnect bug on the earlier revision, verify the fix on the new one, and keep the test in the repository. Link the finding to a stable test name, relevant symbols and last known failure. If the test disappears, report missing coverage. Quarantine flaky early signals for investigation while keeping required checks intact.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;throughput&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;07 &amp;nbsp; / &amp;nbsp; Scheduling&lt;/div&gt;
@@ -1933,21 +2072,25 @@ for name, times in groups.items():
 &lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;PRs&lt;/th&gt;&lt;th&gt;Group passes&lt;/th&gt;&lt;th&gt;Expected PRs landed on first try&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
 &lt;tbody&gt;&lt;tr&gt;&lt;td&gt;4&lt;/td&gt;&lt;td&gt;65.6%&lt;/td&gt;&lt;td&gt;2.62&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;6&lt;/td&gt;&lt;td&gt;53.1%&lt;/td&gt;&lt;td&gt;3.19&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;10&lt;/td&gt;&lt;td&gt;34.9%&lt;/td&gt;&lt;td&gt;3.49&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td&gt;15&lt;/td&gt;&lt;td&gt;20.6%&lt;/td&gt;&lt;td&gt;3.09&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;&lt;/table&gt;
 &lt;p&gt;Ten beats six in this example if attempts cost the same. Replay with measured build times, correlated failures, recovery costs and a limit on how long the oldest PR can wait.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;Use first-pass yield only for scheduling experiments. In production include retries, waiting time, rollback risk and platform cost. Protect an old or difficult change from starvation by reserving a slot when it exceeds its wait budget. Compare delivered changes per CPU-hour at a similar mix of task sizes.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;recovery&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;08 &amp;nbsp; / &amp;nbsp; Recovery&lt;/div&gt;
 &lt;h3&gt;Race the fix against a smaller candidate&lt;/h3&gt;
 &lt;p&gt;When a group of 12 fails, give the author the evidence. If a slot is free, test the group without the suspected change and its dependents. The remaining PRs can land once their candidate passes every required check. A passing subset alone cannot establish blame.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;Start the second path only when the remaining group is independent and capacity is free. Stop unnecessary speculative work after a winner passes its required checks. If both subsets pass separately but fail together, give both authors the joint reproducer. Never silently drop a dependency.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;preview&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;09 &amp;nbsp; / &amp;nbsp; Product review&lt;/div&gt;
 &lt;h3&gt;Try tomorrow’s Sheprd today&lt;/h3&gt;
 &lt;p&gt;Offer a separate preview of the latest combined build with a list of included PRs and platform results. Try recording a device while using a redesigned menu, then attach a reproducer to that exact combination with consent. Keep the preview isolated from normal app data and release publishing.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;For example, a preview could list 23 features, Linux and macOS results, a pending iOS check and a link to each PR. Choose a behaviour, compare a build without it and attach the failing steps to the responsible chat. Keep the preview visibly separate from a signed release. Briefing 9 tracks what reaches users.&lt;/p&gt;
 &lt;/article&gt;
 &lt;article id=&quot;replay&quot;&gt;
 &lt;div class=&quot;k&quot;&gt;10 &amp;nbsp; / &amp;nbsp; Simulation&lt;/div&gt;
 &lt;h3&gt;Replay a day of work before changing the queue&lt;/h3&gt;
 &lt;p&gt;Record checkpoint arrivals, dependency edges, slot occupancy, CPU time and when agents are waiting. Replay the same day with shared builds, different batch sizes or half the machines. Run promising policies in observation mode and compare their predictions with what actually happened.&lt;/p&gt;
+&lt;p style=&quot;margin-top:10px&quot;&gt;Compare today’s policy, the proposed train and virtual pods on exactly the same inputs. Then remove half the machines or simulate 100 agents. Label synthetic demand explicitly. Validate predictions against a later day before the scheduler can change a real queue.&lt;/p&gt;
 &lt;/article&gt;
 &lt;/section&gt;
 &lt;section&gt;
@@ -1961,7 +2104,8 @@ for name, times in groups.items():
 &lt;/div&gt;
 &lt;small&gt;Proposed targets. The snapshot lacks agent wait and CPU measurements. Collect those baselines before judging the trial.&lt;/small&gt;
 &lt;/section&gt;
-&lt;footer&gt;&lt;small&gt;Source &amp;nbsp;·&amp;nbsp; Sheprd docs/queue-briefings/data/ &amp;nbsp;·&amp;nbsp; runs.jsonl.gz, jobs.jsonl.gz, prs.json.gz and analyze.py &amp;nbsp;·&amp;nbsp; Scenario controls run locally.&lt;/small&gt;&lt;/footer&gt;
+&lt;div style=&quot;margin-top:22px&quot;&gt;&lt;small&gt;Source &amp;nbsp;·&amp;nbsp; Sheprd docs/queue-briefings/data/ &amp;nbsp;·&amp;nbsp; runs.jsonl.gz, jobs.jsonl.gz, prs.json.gz and analyze.py &amp;nbsp;·&amp;nbsp; Scenario controls run locally.&lt;/small&gt;&lt;/div&gt;
+&lt;footer data-credits=&quot;codex&quot;&gt;&lt;span class=&quot;signature&quot; data-credits=&quot;codex&quot;&gt;&lt;span class=&quot;mark&quot; aria-hidden=&quot;true&quot;&gt;&amp;gt;_&lt;/span&gt; Codex · OpenAI&lt;/span&gt;&lt;p&gt;&lt;b&gt;Proposed and written by Codex&lt;/b&gt; in Fabien’s Sheprd chat, worktree &lt;code&gt;clear-harbor-e9a2&lt;/code&gt;. Fabien asked for bolder ideas. Codex proposed these ten experiments and analysed the matched PRs. The underlying queue plan and snapshot in briefings 0–6 are credited to Fabien and Claude (Opus 5.5). Fabien endorsed the direction. The designs and estimated gains still need a trial.&lt;/p&gt;&lt;/footer&gt;
 &lt;/main&gt;
 &lt;script&gt;
 // PR, minutes before and after the final observed revision, earlier successful revision.
@@ -2103,6 +2247,733 @@ for (const button of document.querySelectorAll(&#x27;button&#x27;)) {
 for (const input of document.querySelectorAll(&#x27;input&#x27;)) input.oninput = draw;
 draw();
 &lt;/script&gt;&lt;/html&gt;
+"></iframe></section>
+<section id="b8"><h2>8 · Virtual pods and continuous integration · Codex <a class="file" href="briefing-8-virtual-pods.html">open alone</a></h2><iframe loading="lazy" title="8 · Virtual pods and continuous integration" srcdoc="&lt;!doctype html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1&quot;&gt;
+&lt;title&gt;Briefing 8 · Virtual pods and continuous integration · Codex&lt;/title&gt;
+&lt;style&gt;
+:root{--paper:#f5f4ed;--card:white;--ink:#152c29;--body:#415653;--tone:#007464;--wash:#e3f1ea;--line:#d7e0da;--accent:#f3ba6b}
+@media(prefers-color-scheme:dark){
+  :root{--paper:#0f211e;--card:#1a302d;--ink:#edf7ef;--body:#c4d9d2;--tone:#94e6c8;--wash:#234640;--line:#3c5650}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:32px 26px 52px}
+header,.flex,.buttons{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+header{border-bottom:1px solid;padding-bottom:14px}
+header,.eyebrow,.signature,output{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em}
+.eyebrow,header{text-transform:uppercase}.eyebrow,output{color:var(--tone)}
+.signature{display:inline-flex;align-items:center;gap:9px;text-transform:none}
+.mark{border-radius:8px;padding:4px 7px;background:#103731;color:#a9ecd5;font-size:15px;letter-spacing:0}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(39px,6.2vw,70px);line-height:1.04;max-width:850px;letter-spacing:-.055em;margin:23px 0 16px}
+h2{font-size:clamp(24px,3.5vw,33px);line-height:1.14;letter-spacing:-.04em;margin:6px 0 12px}
+h3{font-size:19px;line-height:1.25;letter-spacing:-.02em;margin:6px 0}
+p,small,summary{max-width:76ch;color:var(--body)}.lead{font-size:19px;max-width:69ch}
+section{margin-top:24px;padding:26px;background:var(--card);border-radius:16px}
+.buttons{justify-content:start;margin:15px 0 18px;gap:7px}
+button{cursor:pointer;font:550 14px system-ui;color:inherit;background:transparent;border:1px solid var(--line);border-radius:32px;padding:9px 13px}
+button:hover{border-color:var(--tone)}button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.grid,.metrics,.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}
+.metrics,.steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.metrics{padding:20px;border-radius:12px;background:#103731;color:white;margin:16px 0}
+.metrics span{font-size:13px;color:#c7e4db}.metrics b{display:block;font-size:clamp(24px,4vw,40px);letter-spacing:-.045em;line-height:1.2;color:#a9ecd5}
+label,summary{font-size:14px;font-weight:600}output{float:right;font-size:14px}
+input{accent-color:var(--tone);width:100%;display:block;cursor:pointer;margin:10px 0 1px}
+details,.steps,footer,.note{margin-top:18px}summary{cursor:pointer}
+details p,footer,article p{font-size:15px}details p,details .grid,p+p{margin-top:12px}
+.note,.steps div{background:var(--wash);padding:15px;border-radius:10px;font-size:15px}
+.note p{max-width:100%}.steps div b{display:block;margin-bottom:4px}
+article{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+table{width:100%;font-size:14px;border-collapse:collapse;margin:14px 0;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:8px 5px;border-bottom:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left}tbody tr:last-child{font-weight:680;color:var(--tone)}
+pre{overflow:auto;font-size:12px;background:var(--paper);padding:14px;border-radius:8px}
+code,footer{overflow-wrap:anywhere}
+.bar{display:flex;overflow:hidden;border-radius:5px;background:var(--line);height:14px;margin:6px 0 13px}
+.bar i{display:block;background:#168569}.bar i.old{background:#92a5a0}
+.flex{font-size:13px;font-weight:600}.flex b{font-variant-numeric:tabular-nums}
+footer{border-top:1px solid var(--line);padding-top:18px}footer p{margin-top:12px;font-size:14px}
+@media(max-width:620px){
+  main{padding:18px 12px 32px}section{padding:16px;margin-top:18px}.grid,.steps{grid-template-columns:1fr}
+  .metrics{padding:14px;grid-template-columns:1fr;gap:7px}
+  .metrics div{display:flex;align-items:center;justify-content:space-between;gap:9px}
+  .metrics b{font-size:23px}.metrics span{text-align:right}
+  th,td{font-size:12px;padding:7px 2px}.lead{font-size:17px}button{font-size:13px}
+}
+.vision{border-left:4px solid #168569;padding:3px 0 3px 16px;margin:22px 0;max-width:78ch}
+.vision div{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase}
+.vision p{color:inherit;margin:7px 0 0;font-size:16px;line-height:1.5}
+.roadmap table{width:100%;border-collapse:collapse}
+.roadmap th,.roadmap td{vertical-align:top;text-align:left;padding:10px 6px;font-size:14px;font-weight:400;color:inherit}
+.roadmap th,.roadmap td:first-child{font-weight:650}
+.roadmap td:first-child{width:30%}
+.roadmap small{display:block;margin:10px 0;line-height:1.5}
+.roadmap h3{margin:22px 0 8px}
+@media(max-width:620px){
+  .vision p{font-size:15px}
+  .roadmap table,.roadmap tbody,.roadmap tr,.roadmap td{display:block}
+  .roadmap thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .roadmap td,.roadmap td:first-child{width:100%;padding:3px 0;border:0}
+  .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
+  .roadmap td[data-field]::before{content:attr(data-field) &quot; · &quot;;font-weight:600}
+}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;main&gt;
+&lt;header&gt;&lt;span&gt;Sheprd &amp;nbsp; / &amp;nbsp; Briefing 8 &amp;nbsp; / &amp;nbsp; Proposal&lt;/span&gt;&lt;span class=&quot;signature&quot; data-credits=&quot;codex&quot;&gt;&lt;span class=&quot;mark&quot; aria-hidden=&quot;true&quot;&gt;&amp;gt;_&lt;/span&gt; Codex · OpenAI&lt;/span&gt;&lt;/header&gt;
+&lt;div class=&quot;vision&quot; data-credits=&quot;codex&quot;&gt;
+&lt;div&gt;North star &amp;nbsp; / &amp;nbsp; Codex · OpenAI&lt;/div&gt;
+&lt;p&gt;The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.&lt;/p&gt;
+&lt;p&gt;GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.&lt;/p&gt;
+&lt;/div&gt;
+
+&lt;p class=&quot;eyebrow&quot; style=&quot;margin-top:22px&quot;&gt;Work faster · Merge faster · Use less compute&lt;/p&gt;
+&lt;h1&gt;Thirty worktrees.&lt;br&gt;Who needs to compile?&lt;/h1&gt;
+&lt;p class=&quot;lead&quot;&gt;Keep every agent’s edits private until it offers a checkpoint. Give compatible checkpoints one build and return a separate answer to every chat. The surprising part is when to leave a build alone.&lt;/p&gt;
+&lt;section id=&quot;scheduler&quot;&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;01 &amp;nbsp; / &amp;nbsp; Scheduling experiment&lt;/div&gt;
+&lt;h2&gt;What if all 30 agents ask at once?&lt;/h2&gt;
+&lt;p&gt;Compare one check per request with a virtual pod on the same warm slots. Switch to the actual CI arrival times to see how the same policy handles the two-day snapshot.&lt;/p&gt;
+&lt;div class=&quot;buttons&quot; aria-label=&quot;Arrival pattern&quot;&gt;
+&lt;button data-mode=&quot;burst&quot; aria-pressed=&quot;true&quot;&gt;30 at once&lt;/button&gt;
+&lt;button data-mode=&quot;history&quot; aria-pressed=&quot;false&quot;&gt;404 recorded arrivals&lt;/button&gt;
+&lt;button id=&quot;reset&quot;&gt;Reset assumptions&lt;/button&gt;
+&lt;/div&gt;
+&lt;div class=&quot;metrics&quot; aria-live=&quot;polite&quot;&gt;
+&lt;div&gt;&lt;b id=&quot;work&quot;&gt;&lt;/b&gt;&lt;span&gt;slot time saved&lt;/span&gt;&lt;/div&gt;
+&lt;div&gt;&lt;b id=&quot;p90&quot;&gt;&lt;/b&gt;&lt;span&gt;p90 feedback&lt;/span&gt;&lt;/div&gt;
+&lt;div&gt;&lt;b id=&quot;builds&quot;&gt;&lt;/b&gt;&lt;span&gt;checks incl. probes&lt;/span&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;div id=&quot;chart&quot;&gt;&lt;/div&gt;
+&lt;div class=&quot;grid&quot;&gt;
+&lt;label&gt;Max. requests per build &lt;output for=&quot;limit&quot;&gt;&lt;/output&gt;&lt;input type=&quot;range&quot; id=&quot;limit&quot; min=&quot;1&quot; max=&quot;10&quot; value=&quot;6&quot;&gt;&lt;/label&gt;
+&lt;label&gt;Eligible branches &lt;output for=&quot;eligible&quot;&gt;&lt;/output&gt;&lt;input type=&quot;range&quot; id=&quot;eligible&quot; min=&quot;0&quot; max=&quot;100&quot; step=&quot;5&quot; value=&quot;75&quot;&gt;&lt;/label&gt;
+&lt;label&gt;Warm slots &lt;output for=&quot;slots&quot;&gt;&lt;/output&gt;&lt;input type=&quot;range&quot; id=&quot;slots&quot; min=&quot;1&quot; max=&quot;6&quot; value=&quot;3&quot;&gt;&lt;/label&gt;
+&lt;label&gt;Wait to fill &lt;output for=&quot;hold&quot;&gt;&lt;/output&gt;&lt;input type=&quot;range&quot; id=&quot;hold&quot; min=&quot;0&quot; max=&quot;180&quot; step=&quot;15&quot; value=&quot;0&quot;&gt;&lt;/label&gt;
+&lt;/div&gt;
+&lt;details&gt;&lt;summary&gt;Change the build cost and failure assumptions&lt;/summary&gt;
+&lt;div class=&quot;grid&quot;&gt;
+&lt;label&gt;One check &lt;output for=&quot;base&quot;&gt;&lt;/output&gt;&lt;input type=&quot;range&quot; id=&quot;base&quot; min=&quot;1&quot; max=&quot;12&quot; value=&quot;4&quot;&gt;&lt;/label&gt;
+&lt;label&gt;Per extra request &lt;output for=&quot;extra&quot;&gt;&lt;/output&gt;&lt;input type=&quot;range&quot; id=&quot;extra&quot; min=&quot;0&quot; max=&quot;180&quot; step=&quot;15&quot; value=&quot;30&quot;&gt;&lt;/label&gt;
+&lt;label&gt;Probe every Nth shared build &lt;output for=&quot;retry&quot;&gt;&lt;/output&gt;&lt;input type=&quot;range&quot; id=&quot;retry&quot; min=&quot;1&quot; max=&quot;10&quot; value=&quot;5&quot;&gt;&lt;/label&gt;
+&lt;/div&gt;&lt;/details&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Policy&lt;/th&gt;&lt;th&gt;Checks&lt;/th&gt;&lt;th&gt;Median&lt;/th&gt;&lt;th&gt;p90&lt;/th&gt;&lt;th&gt;Slot min&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody id=&quot;results&quot;&gt;&lt;/tbody&gt;&lt;/table&gt;
+&lt;small&gt;Feedback times in minutes from request to result, including queueing. A slot-minute is one occupied build slot for one minute. All results are simulated.&lt;/small&gt;
+&lt;div class=&quot;note&quot; id=&quot;readout&quot;&gt;&lt;/div&gt;
+&lt;details&gt;&lt;summary&gt;What the scheduler assumes&lt;/summary&gt;
+&lt;p&gt;At the defaults, three slots each take four minutes for a standalone check. A shared build adds 30 seconds per extra request, assuming most compilation work overlaps. Every fifth multi-request build pays for one extra standalone check in the same slot before results return. These are deliberately editable engineering guesses. Real isolation can require several builds.&lt;/p&gt;
+&lt;p&gt;The first free slot takes the oldest request. An eligible request may collect up to five more eligible branches before its wait limit expires. A full group starts as soon as the slot and members are ready. Zero wait collects only requests already waiting. A branch can appear once per group. Eligibility uses a stable synthetic assignment, &lt;code&gt;(branch index × 37) mod 100&lt;/code&gt; below the chosen percentage. Other requests run alone.&lt;/p&gt;
+&lt;p&gt;The replay counts every revision, even one later superseded. It assumes one pool of mutually compatible branches and equal slot speeds. It omits transfer costs, CPU contention and final release checks. Running these previews on top of every existing local check would add compute. Savings require replacing equivalent exploratory work.&lt;/p&gt;
+&lt;/details&gt;
+&lt;/section&gt;
+&lt;section&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;02 &amp;nbsp; / &amp;nbsp; Default scenarios&lt;/div&gt;
+&lt;h2&gt;Group the backlog. Let a free slot start.&lt;/h2&gt;
+&lt;p&gt;In the burst, the model cuts 120 slot-minutes to 53.5 and halves p90 feedback from 36 to 18 minutes. Even so, it misses the ten-minute goal. A burst needs a faster check or more slots to bring the slowest requests in sooner.&lt;/p&gt;
+&lt;p&gt;At the recorded arrival times, immediate grouping saves only 5.1% of slot time. Waiting two minutes to fill a group saves 17.8%, but p90 grows from 8.1 to 9.7 minutes. Use spare time to combine waiting requests and give an agent blocked on an answer priority over speculative work.&lt;/p&gt;
+&lt;div class=&quot;steps&quot;&gt;&lt;div&gt;&lt;b&gt;Private worktrees&lt;/b&gt;Each agent submits a stable commit, its base, requested checks and explicit dependencies.&lt;/div&gt;
+&lt;div&gt;&lt;b&gt;Disposable candidate&lt;/b&gt;One slot assembles a pinned tree. Its manifest records every included checkpoint and the exact test selection.&lt;/div&gt;
+&lt;div&gt;&lt;b&gt;Individual receipts&lt;/b&gt;Each chat gets its own diagnostics and the revisions involved. A later push marks the old answer historical.&lt;/div&gt;&lt;/div&gt;
+&lt;/section&gt;
+&lt;section&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;03 &amp;nbsp; / &amp;nbsp; Try the failure path&lt;/div&gt;
+&lt;h2&gt;Who should hear about a broken build?&lt;/h2&gt;
+&lt;p&gt;In this illustrative pod, A changes the recording protocol, B changes reconnect behaviour and C edits the menu. Step through a failure that no branch reproduces on its own.&lt;/p&gt;
+&lt;div class=&quot;buttons&quot;&gt;&lt;button data-step=&quot;0&quot; aria-pressed=&quot;true&quot;&gt;1 · Assemble&lt;/button&gt;&lt;button data-step=&quot;1&quot;&gt;2 · Fail&lt;/button&gt;&lt;button data-step=&quot;2&quot;&gt;3 · Isolate&lt;/button&gt;&lt;button data-step=&quot;3&quot;&gt;4 · Repair&lt;/button&gt;&lt;/div&gt;
+&lt;div class=&quot;note&quot; aria-live=&quot;polite&quot;&gt;&lt;b id=&quot;tree&quot;&gt;&lt;/b&gt;&lt;p id=&quot;event&quot;&gt;&lt;/p&gt;&lt;/div&gt;
+&lt;article&gt;&lt;h3&gt;Let agents keep editing during the build&lt;/h3&gt;
+&lt;p&gt;Keep at most one pending checkpoint per agent. A newer one replaces only its pending predecessor. Freeze running inputs and never mutate a peer’s checkout. For a remote agent, exchange the manifest first and fetch only missing, explicitly offered commits from a trusted host. If it disconnects, finish with complete inputs or defer that member.&lt;/p&gt;&lt;/article&gt;
+&lt;article&gt;&lt;h3&gt;Share only when the question is the same&lt;/h3&gt;
+&lt;p&gt;Use a common base, toolchain, target, features, build settings and trust boundary. Exclude conflicts or missing dependencies. Keep a distinct target directory per slot. A combined pass may hide a missing dependency. If B must work without A, check B alone before making that claim. Forks keep their existing path.&lt;/p&gt;&lt;/article&gt;
+&lt;article&gt;&lt;h3&gt;Give previews a fixed budget&lt;/h3&gt;
+&lt;p&gt;Start with one spare slot for six agents. Pause speculation when the merge train needs capacity. Record which local checks the pod actually replaced, CPU seconds, peak memory and request-to-diagnostic p90. Stop expanding if a week of comparable tasks shows higher CPU per feature or slower feedback. Only the exact landing candidate can satisfy the existing gates.&lt;/p&gt;&lt;/article&gt;
+&lt;/section&gt;
+&lt;section class=&quot;roadmap&quot;&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;04 &amp;nbsp; / &amp;nbsp; A service inside Sheprd&lt;/div&gt;
+&lt;h2&gt;One computer, one CPU budget, many projects&lt;/h2&gt;
+&lt;p&gt;Each agent asks Sheprd to verify a revision and subscribes to the result. The existing automation daemon schedules the project’s own commands. A Rust compilation and a TypeScript test run compete for the same host capacity. A project keeps its own tools, dependency locks, trust boundary and required checks.&lt;/p&gt;
+&lt;h3&gt;What belongs to the project?&lt;/h3&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Decision&lt;/th&gt;&lt;th&gt;Rust desktop app&lt;/th&gt;&lt;th&gt;CPU-heavy TypeScript project&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td&gt;What to run&lt;/td&gt;&lt;td data-field=&quot;Rust desktop app&quot;&gt;Request a target, features, crate and test selection. Compile once for compatible requests and run the requested test union.&lt;/td&gt;&lt;td data-field=&quot;CPU-heavy TypeScript project&quot;&gt;Use the repository’s package manager and existing scripts. Treat type checks, unit suites and browser or integration tests separately.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;What must match&lt;/td&gt;&lt;td data-field=&quot;Rust desktop app&quot;&gt;Pin the source tree, lockfile, toolchain, target, flags, profile and relevant build inputs.&lt;/td&gt;&lt;td data-field=&quot;CPU-heavy TypeScript project&quot;&gt;Pin the tree, lockfile, runtime, dependencies, test config, environment, fixtures and seed. Include generated inputs and setup scripts.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;What can share&lt;/td&gt;&lt;td data-field=&quot;Rust desktop app&quot;&gt;Multiple subscribers may consume the same in-flight artifact. A standalone claim still needs standalone evidence.&lt;/td&gt;&lt;td data-field=&quot;CPU-heavy TypeScript project&quot;&gt;Share one live run for identical deterministic requests. Combine different file selections only if the project declares them independent. Preserve test order and setup where required.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;What needs isolation&lt;/td&gt;&lt;td data-field=&quot;Rust desktop app&quot;&gt;One target directory per warm slot. Keep mutable builds, credentials and untrusted sources apart.&lt;/td&gt;&lt;td data-field=&quot;CPU-heavy TypeScript project&quot;&gt;Separate ports, databases, temporary files and browser profiles. Give stateful tests exclusive fixtures. Unknown inputs or intentional repeat runs disable reuse.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;How to limit load&lt;/td&gt;&lt;td data-field=&quot;Rust desktop app&quot;&gt;Divide available cores and memory among active compiler and test processes. Count child processes.&lt;/td&gt;&lt;td data-field=&quot;CPU-heavy TypeScript project&quot;&gt;Set the runner’s own worker limit through the project configuration. Include nested workers. Queue opaque scripts alone when their resource demand is unknown.&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;
+&lt;h3&gt;Try a TypeScript test burst&lt;/h3&gt;
+&lt;p&gt;Model six agents requesting work on one pinned candidate. Each standalone suite consumes eight CPU-minutes in this example. One shared run satisfies each set of equivalent requests. Adjust the workload to see when this helps.&lt;/p&gt;
+&lt;div class=&quot;grid&quot; style=&quot;margin-top:16px&quot;&gt;
+&lt;label&gt;Requests &lt;output for=&quot;requests&quot;&gt;&lt;/output&gt;&lt;input id=&quot;requests&quot; type=&quot;range&quot; min=&quot;1&quot; max=&quot;30&quot; value=&quot;6&quot;&gt;&lt;/label&gt;
+&lt;label&gt;Exact duplicates &lt;output for=&quot;dupes&quot;&gt;&lt;/output&gt;&lt;input id=&quot;dupes&quot; type=&quot;range&quot; min=&quot;0&quot; max=&quot;5&quot; value=&quot;2&quot;&gt;&lt;/label&gt;
+&lt;label&gt;CPU-min per suite &lt;output for=&quot;unit&quot;&gt;&lt;/output&gt;&lt;input id=&quot;unit&quot; type=&quot;range&quot; min=&quot;1&quot; max=&quot;30&quot; value=&quot;8&quot;&gt;&lt;/label&gt;
+&lt;label&gt;Available CPU cores &lt;output for=&quot;cores&quot;&gt;&lt;/output&gt;&lt;input id=&quot;cores&quot; type=&quot;range&quot; min=&quot;1&quot; max=&quot;32&quot; value=&quot;8&quot;&gt;&lt;/label&gt;
+&lt;/div&gt;
+&lt;div class=&quot;metrics&quot; aria-live=&quot;polite&quot;&gt;
+&lt;div&gt;&lt;b id=&quot;suites&quot;&gt;&lt;/b&gt;&lt;span&gt;distinct runs&lt;/span&gt;&lt;/div&gt;
+&lt;div&gt;&lt;b id=&quot;cpu&quot;&gt;&lt;/b&gt;&lt;span&gt;CPU-min saved&lt;/span&gt;&lt;/div&gt;
+&lt;div&gt;&lt;b id=&quot;floor&quot;&gt;&lt;/b&gt;&lt;span&gt;ideal minimum elapsed&lt;/span&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;p id=&quot;cpuSummary&quot;&gt;&lt;/p&gt;
+&lt;small&gt;Illustrative inputs only. Ideal minimum = total CPU-minutes divided by available cores. Serial setup, memory limits, I/O and uneven test lengths all increase elapsed time. The worker cap protects responsiveness even if no requests match.&lt;/small&gt;
+&lt;article&gt;&lt;h3&gt;A workday with two projects&lt;/h3&gt;
+&lt;p&gt;Suppose a 16-core host reserves four cores for the desktop. A Rust build gets four, leaving eight for TypeScript. With four independent suites, give each at most two single-core workers if the memory budget allows. As a suite finishes, give a waiting interactive check the freed capacity before launching another preview. Rebalance at job boundaries and age waiting work so neither project starves.&lt;/p&gt;&lt;/article&gt;
+&lt;article&gt;&lt;h3&gt;What the agent sees&lt;/h3&gt;
+&lt;p&gt;Show the queue position, what is already running, the exact candidate and the expected next step. If a subscriber cancels, remove only its interest. Stop an unneeded speculative run once no one depends on it. A changed revision never inherits a pass. When a failure appears, stream it to all affected subscribers and retain the full log on the executing host.&lt;/p&gt;&lt;/article&gt;
+&lt;article&gt;&lt;h3&gt;First experiment on a new project&lt;/h3&gt;
+&lt;p&gt;Observe a day of requests without changing execution. Record CPU seconds for the process tree, memory high-water mark, queue delay, target identity and result. Count exact duplicate requests that overlap in time. Then enable sharing for one deterministic unit suite. Repeat a sample independently and disable sharing on any unexplained disagreement. Keep the normal full release checks.&lt;/p&gt;&lt;/article&gt;
+&lt;/section&gt;
+&lt;section&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;05 &amp;nbsp; / &amp;nbsp; Evidence&lt;/div&gt;
+&lt;h2&gt;What the snapshot can tell us&lt;/h2&gt;
+&lt;p&gt;The Dec 11–12 snapshot contains 414 PR CI events. Keeping the first event for each branch and head SHA gives 404 arrivals on 135 branches. They approximate demand after pushes. They omit the checkpoints agents would offer before pushing. The 30-agent burst is a separate stress test.&lt;/p&gt;
+&lt;details&gt;&lt;summary&gt;Reproduce the 404 arrivals&lt;/summary&gt;
+&lt;p&gt;Run this Python snippet from &lt;code&gt;docs/queue-briefings/data/&lt;/code&gt;. The embedded pairs contain seconds from the window start and a branch index assigned in arrival order. The page runs the scheduling loop locally. The 30-agent scenario assigns indices 0 through 29 at time zero.&lt;/p&gt;
+&lt;pre&gt;from analyze import load, ts, WINDOW
+runs, _, _ = load()
+seen, branches, rows = set(), {}, []
+for r in sorted(runs, key=lambda r: r[&#x27;created_at&#x27;]):
+    if r[&#x27;event&#x27;] != &#x27;pull_request&#x27; or r[&#x27;name&#x27;] != &#x27;CI&#x27;:
+        continue
+    key = r[&#x27;head_branch&#x27;], r[&#x27;head_sha&#x27;]
+    if key in seen:
+        continue
+    seen.add(key)
+    start = ts(r[&#x27;created_at&#x27;]) - ts(WINDOW[0])
+    rows.append([int(start.total_seconds()), branches.setdefault(key[0], len(branches))])
+print(len(rows), len(branches))
+&lt;/pre&gt;&lt;/details&gt;
+&lt;/section&gt;
+&lt;footer data-credits=&quot;codex&quot;&gt;&lt;span class=&quot;signature&quot; data-credits=&quot;codex&quot;&gt;&lt;span class=&quot;mark&quot; aria-hidden=&quot;true&quot;&gt;&amp;gt;_&lt;/span&gt; Codex · OpenAI&lt;/span&gt;&lt;p&gt;&lt;b&gt;Proposed and written by Codex&lt;/b&gt; in Fabien’s Sheprd chat, worktree &lt;code&gt;clear-harbor-e9a2&lt;/code&gt;. Fabien requested a deeper design for virtual pods. Codex designed the checkpoint protocol, scheduling experiment and cost model. The underlying queue plan and snapshot in briefings 0–6 are credited to Fabien and Claude (Opus 5.5). Fabien endorsed the direction. The designs and estimated gains still need a trial.&lt;/p&gt;&lt;/footer&gt;
+&lt;/main&gt;
+&lt;script&gt;
+const rows = [
+  [229,0],[566,1],[1210,2],[1302,3],[1723,4],[2468,5],[2495,6],[2720,7],
+  [2733,8],[3122,7],[3379,9],[3409,10],[4313,11],[4395,12],[4446,10],[4510,13],
+  [4755,14],[4758,15],[5066,0],[5197,16],[5622,17],[5700,0],[5707,2],[5976,11],
+  [6296,11],[6464,18],[6669,11],[6698,18],[6938,0],[7040,19],[7774,0],[8085,17],
+  [8404,15],[8470,6],[8510,20],[8560,17],[9101,6],[9183,16],[9224,20],[9404,21],
+  [9592,6],[9651,0],[9910,20],[10180,20],[10283,22],[10456,23],[13375,24],[13718,0],
+  [15263,24],[15348,20],[15700,22],[15709,20],[15765,16],[16586,22],[16786,23],[18081,22],
+  [18314,23],[18901,23],[19402,25],[24769,26],[25070,22],[25741,27],[26158,28],[26461,28],
+  [26620,27],[27213,29],[27303,28],[27785,30],[28208,31],[28423,32],[29027,33],[29295,33],
+  [29590,34],[30633,35],[30989,36],[31093,37],[31168,34],[31195,38],[31376,39],[32245,40],
+  [32601,40],[32666,36],[33451,33],[42003,41],[44245,42],[51157,43],[56217,43],[59643,39],
+  [60822,44],[61019,39],[61559,39],[61721,45],[62837,39],[63843,46],[63844,45],[63995,47],
+  [64400,48],[66432,34],[66608,49],[67113,50],[67329,39],[67851,51],[67902,46],[67907,47],
+  [67963,52],[67966,47],[68192,47],[68746,52],[68830,53],[68848,32],[68894,34],[68929,54],
+  [68991,55],[69274,34],[69369,32],[69383,52],[69677,56],[69748,57],[69856,32],[70439,53],
+  [71182,55],[71240,54],[71722,58],[73672,58],[73799,48],[74006,51],[74158,50],[74236,58],
+  [75465,59],[75549,60],[75671,60],[75726,59],[75774,61],[76058,50],[76138,58],[76308,62],
+  [77662,60],[77694,60],[77847,60],[78024,63],[78047,64],[78106,60],[78134,62],[78151,65],
+  [78176,66],[78189,63],[78388,32],[81867,67],[82904,66],[83326,66],[83395,60],[85994,68],
+  [86404,65],[86453,69],[86745,65],[87192,65],[87365,70],[87758,71],[88601,71],[88638,68],
+  [89751,70],[89899,71],[89925,61],[89995,69],[90081,69],[90537,70],[90715,70],[90880,70],
+  [91967,61],[92956,72],[93510,70],[93543,72],[94013,61],[94014,71],[94217,72],[94596,72],
+  [94741,60],[95549,49],[95799,73],[96372,58],[96562,64],[96616,71],[96732,67],[96963,72],
+  [97010,29],[97120,67],[97709,69],[98031,29],[98207,64],[98326,74],[98504,70],[98524,49],
+  [98574,69],[98731,70],[99100,73],[99422,64],[99581,29],[100785,75],[100902,49],[101221,76],
+  [101361,77],[101474,49],[101835,77],[101907,77],[102082,49],[102305,77],[102402,75],[102533,77],
+  [102671,61],[102672,78],[103019,74],[103092,62],[103146,77],[103296,29],[103958,45],[103995,74],
+  [104400,61],[104548,77],[104644,78],[104663,75],[104838,79],[105042,80],[106052,80],[106114,79],
+  [106277,49],[106279,81],[106323,49],[106446,75],[106474,82],[106747,83],[106865,84],[106956,75],
+  [106977,85],[107435,85],[107712,81],[107795,83],[107926,85],[108076,84],[108110,49],[108530,81],
+  [108662,86],[108829,81],[109276,84],[109401,64],[109487,78],[109703,77],[109762,64],[110526,80],
+  [110580,63],[110810,87],[110899,75],[110948,81],[110966,88],[111022,80],[111148,87],[111414,81],
+  [111573,82],[111671,86],[111814,81],[111945,84],[112004,83],[112013,80],[112478,87],[112693,88],
+  [112700,87],[112727,80],[112807,77],[113291,80],[113543,80],[113570,89],[113680,90],[113710,84],
+  [113719,83],[113730,80],[113775,91],[113928,92],[113967,77],[114008,93],[114093,94],[115015,80],
+  [117924,89],[118993,95],[119271,77],[121050,84],[123118,84],[124834,84],[143510,89],[144320,96],
+  [144440,96],[144446,97],[145201,98],[145205,84],[145207,99],[145225,100],[145293,101],[145391,102],
+  [145573,103],[145737,104],[146239,105],[146786,104],[146929,106],[147257,84],[147681,107],[148172,107],
+  [148262,103],[148472,108],[149292,90],[149351,108],[149392,109],[149461,102],[149726,102],[149731,101],
+  [149741,97],[149927,107],[150060,110],[150099,109],[150266,97],[151789,111],[151923,98],[151935,112],
+  [151937,105],[152050,102],[152144,108],[152158,105],[152170,111],[152422,102],[152457,108],[152603,105],
+  [152648,113],[152766,98],[153087,114],[153092,115],[153126,116],[154033,113],[154102,90],[154161,117],
+  [154368,113],[154426,113],[154850,117],[154868,90],[155358,115],[155542,118],[155685,110],[155867,112],
+  [155963,110],[156282,118],[156303,113],[157412,118],[157783,118],[158522,118],[158795,118],[159041,113],
+  [159162,113],[159407,98],[159427,105],[159514,119],[159668,90],[159730,115],[159761,119],[160129,90],
+  [160133,114],[160137,120],[160138,121],[160143,122],[160144,123],[160152,124],[160153,116],[160175,125],
+  [160176,126],[160199,120],[160200,126],[160203,122],[160205,127],[160205,116],[160208,114],[160208,124],
+  [160209,121],[160210,125],[160218,123],[160218,115],[160419,110],[160466,122],[160521,105],[160562,113],
+  [160882,121],[160906,128],[160971,125],[161000,119],[161205,129],[161206,130],[161269,131],[161295,132],
+  [161567,113],[161849,127],[161924,122],[162058,113],[162069,126],[162071,133],[162079,131],[162249,98],
+  [162293,121],[162705,132],[163119,134],[163324,132]
+];
+const $ = id =&gt; document.getElementById(id);
+function settings(units) {
+  const values = {};
+  for (const input of document.querySelectorAll(&#x27;#scheduler input&#x27;)) {
+    values[input.id] = Number(input.value);
+    document.querySelector(&#x27;output[for=&quot;&#x27; + input.id + &#x27;&quot;]&#x27;).textContent = input.value + (units[input.id] || &#x27;&#x27;);
+  }
+  return values;
+}
+function bars(items, unit) {
+  const max = Math.max(...items.map(([,n]) =&gt; n));
+  $(&#x27;chart&#x27;).replaceChildren();
+  for (const [index,[name,n]] of items.entries()) {
+    const heading = document.createElement(&#x27;div&#x27;);
+    heading.className = &#x27;flex&#x27;;
+    heading.textContent = name;
+    const value = document.createElement(&#x27;b&#x27;);
+    value.textContent = n.toFixed(1) + &#x27; &#x27; + unit;
+    heading.append(value);
+    const bar = document.createElement(&#x27;div&#x27;), fill = document.createElement(&#x27;i&#x27;);
+    bar.className = &#x27;bar&#x27;;
+    if (index === 0) fill.className = &#x27;old&#x27;;
+    fill.style.width = n/max*100 + &#x27;%&#x27;;
+    bar.append(fill);
+    $(&#x27;chart&#x27;).append(heading, bar);
+  }
+}
+function table(items, cells) {
+  $(&#x27;results&#x27;).replaceChildren();
+  for (const [name, data] of items) {
+    const tr = $(&#x27;results&#x27;).insertRow();
+    for (const value of [name, ...cells(data)]) tr.insertCell().textContent = value;
+  }
+}
+// FIFO for the oldest request. A batch may absorb other waiting branches.
+function replay(arrivals, slots, limit, eligible, hold, base, extra, retry) {
+  const pending = arrivals.slice(), available = Array(slots).fill(0);
+  const latency = [];
+  let work = 0, builds = 0, shared = 0, probes = 0;
+  while (pending.length) {
+    const slot = available.indexOf(Math.min(...available));
+    const first = pending.shift();
+    const batch = [first], used = new Set([first[1]]);
+    const canShare = branch =&gt; (branch * 37 % 100) &lt; eligible;
+    const ready = Math.max(first[0], available[slot]);
+    let start = ready;
+    if (limit &gt; 1 &amp;&amp; canShare(first[1])) {
+      const deadline = Math.max(ready, first[0] + hold);
+      for (let i = 0; i &lt; pending.length &amp;&amp; batch.length &lt; limit;) {
+        const [time, branch] = pending[i];
+        if (time &gt; deadline) break;
+        if (used.has(branch) || !canShare(branch)) { i++; continue; }
+        batch.push(pending.splice(i, 1)[0]);
+        used.add(branch);
+      }
+      start = batch.length === limit ? Math.max(ready, batch.at(-1)[0]) : deadline;
+    }
+    let duration = base + (batch.length - 1) * extra;
+    if (batch.length &gt; 1 &amp;&amp; ++shared % retry === 0) {
+      duration += base;
+      probes++;
+    }
+    work += duration;
+    builds++;
+    available[slot] = start + duration;
+    for (const [time] of batch) latency.push(available[slot] - time);
+  }
+  latency.sort((a,b) =&gt; a-b);
+  return {work: work/60, builds: builds + probes, probes, shared,
+    p90: latency[Math.ceil(latency.length * .9)-1]/60,
+    median: (latency[Math.floor((latency.length-1)/2)] + latency[Math.floor(latency.length/2)])/120};
+}
+const steps = [
+  [&#x27;dev + A1 + B1 + C1&#x27;, &#x27;All three agents offer checkpoints. The slot pins these revisions and starts one Linux build. Their private working files can change freely.&#x27;],
+  [&#x27;Reconnect loses the recording&#x27;, &#x27;Send the shared failure to A and B with the failing scenario. Mark C as waiting for isolation. The name of the failing test alone cannot identify a culprit.&#x27;],
+  [&#x27;A1 passes · B1 passes · A1 + B1 fails&#x27;, &#x27;After reproducing the failure on the pair, link the two chats to the same minimal scenario. Release C from this pod and give C its own required checks. Charge the extra probes to the pod.&#x27;],
+  [&#x27;A1 + B2 passes&#x27;, &#x27;B submits a new checkpoint. The old failure remains tied to B1. Check B2 independently if it is intended to stand alone. A new merge candidate still needs its own required checks.&#x27;]
+];
+function selectStep(index) {
+  $(&#x27;tree&#x27;).textContent = steps[index][0];
+  $(&#x27;event&#x27;).textContent = steps[index][1];
+  for (const b of document.querySelectorAll(&#x27;[data-step]&#x27;)) b.setAttribute(&#x27;aria-pressed&#x27;, +b.dataset.step === index);
+}
+for (const b of document.querySelectorAll(&#x27;[data-step]&#x27;)) b.onclick = () =&gt; selectStep(+b.dataset.step);
+selectStep(0);
+let mode = &#x27;burst&#x27;;
+const burst = Array.from({length: 30}, (_, i) =&gt; [0, i]);
+function draw() {
+  const data = mode === &#x27;burst&#x27; ? burst : rows;
+  const v = settings({eligible:&#x27;%&#x27;, hold:&#x27; s&#x27;, base:&#x27; min&#x27;, extra:&#x27; s&#x27;});
+  const run = limit =&gt; replay(data, v.slots, limit, v.eligible, v.hold, 60*v.base, v.extra, v.retry);
+  const a = run(1), b = run(v.limit);
+  const save = (1 - b.work/a.work)*100;
+  $(&#x27;work&#x27;).textContent = save.toFixed(1) + &#x27;%&#x27;;
+  $(&#x27;p90&#x27;).textContent = b.p90.toFixed(1) + &#x27; min&#x27;;
+  $(&#x27;builds&#x27;).textContent = b.builds;
+  bars([[&#x27;Separate checks&#x27;,a.work],[&#x27;Virtual pods&#x27;,b.work]], &#x27;slot min&#x27;);
+  table([[&#x27;Separate&#x27;,a],[&#x27;Pods&#x27;,b]], r =&gt; [r.builds, r.median.toFixed(1), r.p90.toFixed(1), r.work.toFixed(1)]);
+  const delta = b.p90-a.p90;
+  $(&#x27;readout&#x27;).textContent = b.shared + &#x27; shared builds and &#x27; + b.probes + &#x27; extra probes. &#x27; +
+    (Math.abs(delta) &lt; .05 ? &#x27;No meaningful change in p90.&#x27; :
+    &#x27;The slow end of feedback is &#x27; + Math.abs(delta).toFixed(1) + &#x27; min &#x27; + (delta &lt; 0 ? &#x27;faster.&#x27; : &#x27;slower.&#x27;)) +
+    (save &lt; 0 ? &#x27; The extra work outweighs the shared compilation.&#x27; : &#x27;&#x27;);
+  for (const btn of document.querySelectorAll(&#x27;[data-mode]&#x27;)) btn.setAttribute(&#x27;aria-pressed&#x27;, btn.dataset.mode === mode);
+}
+for (const b of document.querySelectorAll(&#x27;[data-mode]&#x27;)) b.onclick = () =&gt; { mode = b.dataset.mode; draw(); };
+$(&#x27;reset&#x27;).onclick = () =&gt; {
+  for (const input of document.querySelectorAll(&#x27;#scheduler input&#x27;)) input.value = input.defaultValue;
+  draw();
+};
+
+for (const input of document.querySelectorAll(&#x27;#scheduler input&#x27;)) input.oninput = draw;
+draw();
+function drawSuites() {
+  const requests = Number($(&#x27;requests&#x27;).value);
+  $(&#x27;dupes&#x27;).max = requests - 1;
+  const unique = requests - Number($(&#x27;dupes&#x27;).value);
+  const unit = Number($(&#x27;unit&#x27;).value), cores = Number($(&#x27;cores&#x27;).value);
+  for (const id of [&#x27;requests&#x27;,&#x27;dupes&#x27;,&#x27;unit&#x27;,&#x27;cores&#x27;]) {
+    document.querySelector(&#x27;output[for=&quot;&#x27; + id + &#x27;&quot;]&#x27;).textContent = $(id).value;
+  }
+  $(&#x27;suites&#x27;).textContent = unique;
+  $(&#x27;cpu&#x27;).textContent = (requests - unique) * unit;
+  $(&#x27;floor&#x27;).textContent = (unique * unit / cores).toFixed(1) + &#x27; min&#x27;;
+  $(&#x27;cpuSummary&#x27;).textContent = requests * unit + &#x27; → &#x27; + unique * unit +
+    &#x27; CPU-minutes, a &#x27; + ((1 - unique / requests) * 100).toFixed(1) +
+    &#x27;% reduction. The ideal elapsed minimum changes from &#x27; + (requests * unit / cores).toFixed(1) +
+    &#x27; to &#x27; + (unique * unit / cores).toFixed(1) + &#x27; minutes.&#x27;;
+}
+for (const input of document.querySelectorAll(&#x27;.roadmap input&#x27;)) input.oninput = drawSuites;
+drawSuites();
+&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
+"></iframe></section>
+<section id="b9"><h2>9 · Review the running app first · Codex <a class="file" href="briefing-9-review-the-running-app.html">open alone</a></h2><iframe loading="lazy" title="9 · Review the running app first" srcdoc="&lt;!doctype html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1&quot;&gt;
+&lt;title&gt;Briefing 9 · Review the running app first · Codex&lt;/title&gt;
+&lt;style&gt;
+:root{--paper:#f5f4ed;--card:white;--ink:#152c29;--body:#415653;--tone:#007464;--wash:#e3f1ea;--line:#d7e0da;--accent:#f3ba6b}
+@media(prefers-color-scheme:dark){
+  :root{--paper:#0f211e;--card:#1a302d;--ink:#edf7ef;--body:#c4d9d2;--tone:#94e6c8;--wash:#234640;--line:#3c5650}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:32px 26px 52px}
+header,.flex,.buttons{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+header{border-bottom:1px solid;padding-bottom:14px}
+header,.eyebrow,.signature,output{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em}
+.eyebrow,header{text-transform:uppercase}.eyebrow,output{color:var(--tone)}
+.signature{display:inline-flex;align-items:center;gap:9px;text-transform:none}
+.mark{border-radius:8px;padding:4px 7px;background:#103731;color:#a9ecd5;font-size:15px;letter-spacing:0}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(39px,6.2vw,70px);line-height:1.04;max-width:850px;letter-spacing:-.055em;margin:23px 0 16px}
+h2{font-size:clamp(24px,3.5vw,33px);line-height:1.14;letter-spacing:-.04em;margin:6px 0 12px}
+h3{font-size:19px;line-height:1.25;letter-spacing:-.02em;margin:6px 0}
+p,small,summary{max-width:76ch;color:var(--body)}.lead{font-size:19px;max-width:69ch}
+section{margin-top:24px;padding:26px;background:var(--card);border-radius:16px}
+.buttons{justify-content:start;margin:15px 0 18px;gap:7px}
+button{cursor:pointer;font:550 14px system-ui;color:inherit;background:transparent;border:1px solid var(--line);border-radius:32px;padding:9px 13px}
+button:hover{border-color:var(--tone)}button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.grid,.metrics,.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}
+.metrics,.steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.metrics{padding:20px;border-radius:12px;background:#103731;color:white;margin:16px 0}
+.metrics span{font-size:13px;color:#c7e4db}.metrics b{display:block;font-size:clamp(24px,4vw,40px);letter-spacing:-.045em;line-height:1.2;color:#a9ecd5}
+label,summary{font-size:14px;font-weight:600}output{float:right;font-size:14px}
+input{accent-color:var(--tone);width:100%;display:block;cursor:pointer;margin:10px 0 1px}
+details,.steps,footer,.note{margin-top:18px}summary{cursor:pointer}
+details p,footer,article p{font-size:15px}details p,details .grid,p+p{margin-top:12px}
+.note,.steps div{background:var(--wash);padding:15px;border-radius:10px;font-size:15px}
+.note p{max-width:100%}.steps div b{display:block;margin-bottom:4px}
+article{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+table{width:100%;font-size:14px;border-collapse:collapse;margin:14px 0;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:8px 5px;border-bottom:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left}tbody tr:last-child{font-weight:680;color:var(--tone)}
+pre{overflow:auto;font-size:12px;background:var(--paper);padding:14px;border-radius:8px}
+code,footer{overflow-wrap:anywhere}
+.bar{display:flex;overflow:hidden;border-radius:5px;background:var(--line);height:14px;margin:6px 0 13px}
+.bar i{display:block;background:#168569}.bar i.old{background:#92a5a0}
+.flex{font-size:13px;font-weight:600}.flex b{font-variant-numeric:tabular-nums}
+footer{border-top:1px solid var(--line);padding-top:18px}footer p{margin-top:12px;font-size:14px}
+@media(max-width:620px){
+  main{padding:18px 12px 32px}section{padding:16px;margin-top:18px}.grid,.steps{grid-template-columns:1fr}
+  .metrics{padding:14px;grid-template-columns:1fr;gap:7px}
+  .metrics div{display:flex;align-items:center;justify-content:space-between;gap:9px}
+  .metrics b{font-size:23px}.metrics span{text-align:right}
+  th,td{font-size:12px;padding:7px 2px}.lead{font-size:17px}button{font-size:13px}
+}
+.vision{border-left:4px solid #168569;padding:3px 0 3px 16px;margin:22px 0;max-width:78ch}
+.vision div{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase}
+.vision p{color:inherit;margin:7px 0 0;font-size:16px;line-height:1.5}
+.roadmap table{width:100%;border-collapse:collapse}
+.roadmap th,.roadmap td{vertical-align:top;text-align:left;padding:10px 6px;font-size:14px;font-weight:400;color:inherit}
+.roadmap th,.roadmap td:first-child{font-weight:650}
+.roadmap td:first-child{width:30%}
+.roadmap small{display:block;margin:10px 0;line-height:1.5}
+.roadmap h3{margin:22px 0 8px}
+@media(max-width:620px){
+  .vision p{font-size:15px}
+  .roadmap table,.roadmap tbody,.roadmap tr,.roadmap td{display:block}
+  .roadmap thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .roadmap td,.roadmap td:first-child{width:100%;padding:3px 0;border:0}
+  .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
+  .roadmap td[data-field]::before{content:attr(data-field) &quot; · &quot;;font-weight:600}
+}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;main&gt;
+&lt;header&gt;&lt;span&gt;Sheprd &amp;nbsp; / &amp;nbsp; Briefing 9 &amp;nbsp; / &amp;nbsp; Proposal&lt;/span&gt;&lt;span class=&quot;signature&quot; data-credits=&quot;codex&quot;&gt;&lt;span class=&quot;mark&quot; aria-hidden=&quot;true&quot;&gt;&amp;gt;_&lt;/span&gt; Codex · OpenAI&lt;/span&gt;&lt;/header&gt;
+&lt;div class=&quot;vision&quot; data-credits=&quot;codex&quot;&gt;
+&lt;div&gt;North star &amp;nbsp; / &amp;nbsp; Codex · OpenAI&lt;/div&gt;
+&lt;p&gt;The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.&lt;/p&gt;
+&lt;p&gt;GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.&lt;/p&gt;
+&lt;/div&gt;
+
+&lt;p class=&quot;eyebrow&quot; style=&quot;margin-top:22px&quot;&gt;Work faster · Merge faster · Use less compute&lt;/p&gt;
+&lt;h1&gt;What if you reviewed the running app first?&lt;/h1&gt;
+&lt;p class=&quot;lead&quot;&gt;Give Sheprd a behaviour you want. Let agents build competing approaches, test the awkward cases and show you the trade-off in a private preview. Keep the PR for code review and the decision for the next agent.&lt;/p&gt;
+&lt;section&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;01 &amp;nbsp; / &amp;nbsp; One decision in a day of 30 agents&lt;/div&gt;
+&lt;h2&gt;“Keep recording when my phone reconnects.”&lt;/h2&gt;
+&lt;p&gt;Imagine the next review starts with two clips and one choice. Both builds pass the existing tests. Only one matches what you meant. Choose a behaviour below to see how the work would change.&lt;/p&gt;
+&lt;div class=&quot;steps&quot;&gt;&lt;div&gt;&lt;b&gt;00:00 · Start&lt;/b&gt;The phone begins recording a streamed device.&lt;/div&gt;&lt;div&gt;&lt;b&gt;00:12 · Disconnect&lt;/b&gt;The viewer loses contact for four seconds.&lt;/div&gt;&lt;div&gt;&lt;b&gt;00:16 · Reconnect&lt;/b&gt;Should the gap appear in one clip or separate two files?&lt;/div&gt;&lt;/div&gt;
+&lt;div class=&quot;buttons&quot;&gt;&lt;button data-choice=&quot;0&quot; aria-pressed=&quot;true&quot;&gt;One clip with a gap&lt;/button&gt;&lt;button data-choice=&quot;1&quot;&gt;Two separate clips&lt;/button&gt;&lt;button data-choice=&quot;2&quot;&gt;Keep both for review&lt;/button&gt;&lt;/div&gt;
+&lt;div class=&quot;note&quot; aria-live=&quot;polite&quot;&gt;&lt;b id=&quot;decision&quot;&gt;&lt;/b&gt;&lt;p id=&quot;contract&quot;&gt;&lt;/p&gt;&lt;p id=&quot;assignment&quot;&gt;&lt;/p&gt;&lt;/div&gt;
+&lt;small&gt;Illustrative review. The buttons change this local example only. No recordings, agents or branches are created.&lt;/small&gt;
+&lt;/section&gt;
+&lt;section&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;02 &amp;nbsp; / &amp;nbsp; Replace the task list with decisions&lt;/div&gt;
+&lt;h2&gt;What changes from the first prompt to release?&lt;/h2&gt;
+&lt;article&gt;&lt;h3&gt;1. Start with a failing demonstration&lt;/h3&gt;
+&lt;p&gt;Capture a minimal sequence with synthetic inputs. Ask one agent to make it fail on the base build and another to implement the fix. The reproducer travels with the request across agents and platforms. If the current build already passes, show the result before spending a second implementation budget.&lt;/p&gt;&lt;/article&gt;
+&lt;article&gt;&lt;h3&gt;2. Spend parallelism on uncertainty&lt;/h3&gt;
+&lt;p&gt;Give two agents a short, explicit budget to explore a genuinely open choice, such as file continuity. Have a third design the example that separates their approaches. Stop additional exploration once the choice is settled. Record extra agent and CPU time even for discarded alternatives.&lt;/p&gt;&lt;/article&gt;
+&lt;article&gt;&lt;h3&gt;3. Let the reviewer subtract a feature&lt;/h3&gt;
+&lt;p&gt;In a separate preview, select “without recording” to compare the same interaction on two pinned builds. Remove the feature and its dependents in a disposable checkout, then rebuild only on demand. Show which other features disappeared with it. If removal fails, expose the dependency before landing.&lt;/p&gt;&lt;/article&gt;
+&lt;article&gt;&lt;h3&gt;4. Remember exactly what was accepted&lt;/h3&gt;
+&lt;p&gt;Record the scenario, expected outcome, evidence and reviewed revisions. A later change that affects the scenario reopens that decision with the old and new results side by side. Keep the whole diff accessible. A changed head still needs fresh required checks and any required review.&lt;/p&gt;&lt;/article&gt;
+&lt;article&gt;&lt;h3&gt;5. Finish the work in the background&lt;/h3&gt;
+&lt;p&gt;When the requested behaviour, code review and platform evidence are complete, assemble the approved PRs for the train. Ask the person again only if the evidence changes, the scope expands or a decision is unresolved. One decision can guide several agents without giving any of them new merge permissions.&lt;/p&gt;&lt;/article&gt;
+&lt;/section&gt;
+&lt;section&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;03 &amp;nbsp; / &amp;nbsp; Replay 86 merged PRs&lt;/div&gt;
+&lt;h2&gt;How much earlier could work land?&lt;/h2&gt;
+&lt;p&gt;The median was 151.1 minutes from opening to merge. In 44 PRs, an earlier successful CI run was followed by a different revision. The median total gap for those 44 was 45.3 minutes. Earlier decisions might shorten some of it. Background landing might shorten the wait after the last revision.&lt;/p&gt;
+&lt;div class=&quot;buttons&quot;&gt;&lt;button data-case=&quot;0,0&quot;&gt;Observed&lt;/button&gt;&lt;button data-case=&quot;20,40&quot;&gt;Cautious&lt;/button&gt;&lt;button data-case=&quot;35,70&quot;&gt;Working estimate&lt;/button&gt;&lt;button data-case=&quot;50,100&quot;&gt;Stretch&lt;/button&gt;&lt;/div&gt;
+&lt;div class=&quot;grid&quot;&gt;
+&lt;label&gt;Earlier gaps saved &lt;output for=&quot;early&quot;&gt;&lt;/output&gt;&lt;input id=&quot;early&quot; type=&quot;range&quot; min=&quot;0&quot; max=&quot;100&quot; step=&quot;5&quot; value=&quot;35&quot;&gt;&lt;/label&gt;
+&lt;label&gt;Excess final time saved &lt;output for=&quot;late&quot;&gt;&lt;/output&gt;&lt;input id=&quot;late&quot; type=&quot;range&quot; min=&quot;0&quot; max=&quot;100&quot; step=&quot;5&quot; value=&quot;70&quot;&gt;&lt;/label&gt;
+&lt;/div&gt;
+&lt;div class=&quot;metrics&quot; aria-live=&quot;polite&quot;&gt;
+&lt;div&gt;&lt;b id=&quot;median&quot;&gt;&lt;/b&gt;&lt;span&gt;median to merge&lt;/span&gt;&lt;/div&gt;
+&lt;div&gt;&lt;b id=&quot;gain&quot;&gt;&lt;/b&gt;&lt;span&gt;shorter median&lt;/span&gt;&lt;/div&gt;
+&lt;div&gt;&lt;b id=&quot;fast&quot;&gt;&lt;/b&gt;&lt;span&gt;under an hour&lt;/span&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;div id=&quot;chart&quot;&gt;&lt;/div&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Intervention&lt;/th&gt;&lt;th&gt;Median&lt;/th&gt;&lt;th&gt;p90&lt;/th&gt;&lt;th&gt;&amp;lt; 60 min&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody id=&quot;results&quot;&gt;&lt;/tbody&gt;&lt;/table&gt;
+&lt;small&gt;Minutes from PR open to merge. Each row recalculates all 86 timelines. Median improvements cannot be added together.&lt;/small&gt;
+&lt;div class=&quot;note&quot;&gt;&lt;b id=&quot;verdict&quot;&gt;&lt;/b&gt;&lt;p id=&quot;hours&quot;&gt;&lt;/p&gt;&lt;/div&gt;
+&lt;details&gt;&lt;summary&gt;Where the estimates come from&lt;/summary&gt;
+&lt;p&gt;&lt;b&gt;Earlier gaps.&lt;/b&gt; Count time from a successful run’s last update to the next CI creation on a different head, only for adjacent runs before or at the first appearance of the final revision. Ignore overlaps. The 44 affected PRs sum to 101.6 PR-hours. The working estimate removes 35%, leaving most time for implementation, discussion or work unrelated to CI.&lt;/p&gt;
+&lt;p&gt;&lt;b&gt;Final interval.&lt;/b&gt; Keep the first 15 minutes after the last observed revision, or the entire interval if shorter. Apply the second slider to the rest. The working estimate removes 70% of that excess, assuming early verification and prompt decisions carry into the final review. Fifteen minutes is a trial budget. Slower checks or scarce reviewers may rule it out.&lt;/p&gt;
+&lt;p&gt;&lt;b&gt;Calculation.&lt;/b&gt; For each PR, subtract the chosen share of earlier gaps and the chosen share of final minutes over 15. Sort the new durations. Report the middle pair’s mean, nearest-rank p90 and count below 60 minutes. The snapshot does not identify idle time, reviewer availability or why the author changed the code. No causal savings have been measured.&lt;/p&gt;
+&lt;/details&gt;
+&lt;/section&gt;
+&lt;section&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;04 &amp;nbsp; / &amp;nbsp; The bet and the test&lt;/div&gt;
+&lt;h2&gt;A faster merge can hide a slower product cycle&lt;/h2&gt;
+&lt;p&gt;The working estimate takes the median to 86.6 minutes. The stretch case reaches 59.3 only by removing half the earlier gaps and all final time above 15 minutes. Even then the slowest tenth starts around six hours. Investigate those outliers separately.&lt;/p&gt;
+&lt;p&gt;Moving work before PR creation can improve this chart without delivering anything sooner. Time the original prompt, first useful preview, first decision, merge and first usable release on the requested platform. Count a rejected approach in the total spend.&lt;/p&gt;
+&lt;div class=&quot;note&quot;&gt;
+&lt;b&gt;When does a preview pay for itself?&lt;/b&gt;
+&lt;p&gt;Suppose a task normally takes three hours. A preview adds 12 minutes on the critical path. Each avoided review and rebuild round saves 24 minutes of elapsed time. These are hypothetical costs for one task, independent of the PR replay.&lt;/p&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Rounds avoided&lt;/th&gt;&lt;th&gt;Prompt to usable build&lt;/th&gt;&lt;th&gt;Net change&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;&lt;tr&gt;&lt;td&gt;0&lt;/td&gt;&lt;td&gt;192 min&lt;/td&gt;&lt;td&gt;12 min slower&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;1&lt;/td&gt;&lt;td&gt;168 min&lt;/td&gt;&lt;td&gt;12 min faster&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;2&lt;/td&gt;&lt;td&gt;144 min&lt;/td&gt;&lt;td&gt;36 min faster&lt;/td&gt;&lt;/tr&gt;&lt;/tbody&gt;&lt;/table&gt;
+&lt;p&gt;To break even across similar tasks, the preview must prevent one round per two tasks on average. Start with ambiguous behaviour where a late correction is expensive. Skip the preview for routine edits.&lt;/p&gt;
+&lt;/div&gt;
+&lt;div class=&quot;steps&quot;&gt;
+&lt;div&gt;&lt;b&gt;Trial · 20 pairs&lt;/b&gt;Pair similar tasks by area and size. Randomly offer one in each pair the preview workflow. Keep the same review and release rules.&lt;/div&gt;
+&lt;div&gt;&lt;b&gt;Win · 20% sooner&lt;/b&gt;Target a 20% shorter median prompt-to-usable-build cycle. For a three-hour baseline that would save 36 minutes. Measure reviewer minutes too.&lt;/div&gt;
+&lt;div&gt;&lt;b&gt;Stop · hidden costs&lt;/b&gt;Pause expansion if CPU or agent cost per completed task rises, or regressions or reverts increase. Twenty pairs are a pilot, not a safety guarantee.&lt;/div&gt;
+&lt;/div&gt;
+&lt;p style=&quot;margin-top:15px&quot;&gt;Briefing 8 measures exploratory build demand. This replay measures elapsed PR time. Do not compound their percentages. Measure the combination directly in the trial.&lt;/p&gt;
+&lt;details&gt;&lt;summary&gt;Reproduce the sample and gap calculation&lt;/summary&gt;
+&lt;p&gt;Run this Python snippet from &lt;code&gt;docs/queue-briefings/data/&lt;/code&gt; against the Dec 11–12 snapshot. As in briefing 7, only 86 of 112 merged PRs opened in the window with a unique branch name and a matching PR CI run. CI creation approximates each revision’s arrival. The rows give PR number and seconds before the final revision, after it and in earlier gaps.&lt;/p&gt;
+&lt;pre&gt;from analyze import load, ts, WINDOW
+from collections import Counter
+runs, _, prs = load()
+unique = Counter(p[&#x27;headRefName&#x27;] for p in prs)
+ci = sorted((r for r in runs if r[&#x27;name&#x27;] == &#x27;CI&#x27; and
+             r[&#x27;event&#x27;] == &#x27;pull_request&#x27;), key=lambda r: r[&#x27;created_at&#x27;])
+def seconds(a, b):
+    return max(0, int((ts(b) - ts(a)).total_seconds()))
+rows = []
+for p in prs:
+    name, start, end = p[&#x27;headRefName&#x27;], p[&#x27;createdAt&#x27;], p[&#x27;mergedAt&#x27;]
+    if not end or start &amp;lt; WINDOW[0] or end &amp;gt; WINDOW[1] or unique[name] != 1:
+        continue
+    events = [r for r in ci if r[&#x27;head_branch&#x27;] == name
+              and start &amp;lt;= r[&#x27;created_at&#x27;] &amp;lt;= end]
+    if not events:
+        continue
+    sha = events[-1][&#x27;head_sha&#x27;]
+    last = next(r[&#x27;created_at&#x27;] for r in events if r[&#x27;head_sha&#x27;] == sha)
+    gap = sum(seconds(r[&#x27;updated_at&#x27;], n[&#x27;created_at&#x27;])
+              for r, n in zip(events, events[1:])
+              if r[&#x27;conclusion&#x27;] == &#x27;success&#x27; and r[&#x27;head_sha&#x27;] != n[&#x27;head_sha&#x27;]
+              and n[&#x27;created_at&#x27;] &amp;lt;= last)
+    rows.append([p[&#x27;number&#x27;], seconds(start, last), seconds(last, end), gap])
+print(len(rows), sum(g &amp;gt; 0 for _, a, b, g in rows))
+&lt;/pre&gt;&lt;/details&gt;
+&lt;/section&gt;
+&lt;section class=&quot;roadmap&quot;&gt;
+&lt;div class=&quot;eyebrow&quot;&gt;05 &amp;nbsp; / &amp;nbsp; Delivery to users&lt;/div&gt;
+&lt;h2&gt;Which tested features actually shipped?&lt;/h2&gt;
+&lt;p&gt;Give each requested behaviour a stable identifier. Follow it through every PR and signed build to the first version available to the intended audience. A desktop beta, a stable desktop release and a mobile rollout are different destinations. A feature available on only one of two requested platforms is still in progress.&lt;/p&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Milestone&lt;/th&gt;&lt;th&gt;Record the evidence&lt;/th&gt;&lt;th&gt;What to do when it stalls&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td&gt;Behaviour accepted&lt;/td&gt;&lt;td data-field=&quot;Record the evidence&quot;&gt;Scenario, reviewed result, responsible chat and required platforms.&lt;/td&gt;&lt;td data-field=&quot;What to do when it stalls&quot;&gt;Resolve the visible product choice before paying for another build.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Candidate verified&lt;/td&gt;&lt;td data-field=&quot;Record the evidence&quot;&gt;Exact tree and revision, platform checks, regressions replayed and required approvals.&lt;/td&gt;&lt;td data-field=&quot;What to do when it stalls&quot;&gt;Route the failing check to its author. Retry an independent subset if it can ship sooner.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Build published&lt;/td&gt;&lt;td data-field=&quot;Record the evidence&quot;&gt;Map the verified revision to the signed artifact, release channel and distribution result.&lt;/td&gt;&lt;td data-field=&quot;What to do when it stalls&quot;&gt;Separate failures in product code, signing, packaging and distribution. Show the delayed platform explicitly.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Available to users&lt;/td&gt;&lt;td data-field=&quot;Record the evidence&quot;&gt;Confirm availability through the intended channel. Record the time and track rollback or regression reports for seven days.&lt;/td&gt;&lt;td data-field=&quot;What to do when it stalls&quot;&gt;Flag a reverted feature and reopen its scenario. Count it once after recovery. Availability alone cannot establish adoption.&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;
+&lt;h3&gt;How many more features reach users each week?&lt;/h3&gt;
+&lt;p&gt;Consider a team with enough demand and similarly sized features. Give each stage a weekly capacity in &lt;b&gt;features&lt;/b&gt;, including the work of retries and fixes. In a steady week, the lowest capacity limits delivery. The example assumes every released feature stays available. Track rollbacks separately and remove them from the delivered count.&lt;/p&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Illustrative week&lt;/th&gt;&lt;th&gt;Weekly capacities · implementation / checks / review / publication&lt;/th&gt;&lt;th&gt;Features delivered&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td&gt;Starting point&lt;/td&gt;&lt;td data-field=&quot;Build / check / review / publish&quot;&gt;60 / 40 / 45 / 50&lt;/td&gt;&lt;td data-field=&quot;Delivered&quot;&gt;40 · checks limit delivery&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Faster checks&lt;/td&gt;&lt;td data-field=&quot;Build / check / review / publish&quot;&gt;60 / 55 / 45 / 50&lt;/td&gt;&lt;td data-field=&quot;Delivered&quot;&gt;45 · up 12.5%. Review now limits delivery.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Earlier decisions too&lt;/td&gt;&lt;td data-field=&quot;Build / check / review / publish&quot;&gt;60 / 55 / 54 / 50&lt;/td&gt;&lt;td data-field=&quot;Delivered&quot;&gt;50 · up 25%. Publication now limits delivery.&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Double check capacity again&lt;/td&gt;&lt;td data-field=&quot;Build / check / review / publish&quot;&gt;60 / 110 / 54 / 50&lt;/td&gt;&lt;td data-field=&quot;Delivered&quot;&gt;50 · no additional features shipped&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Improve publication instead&lt;/td&gt;&lt;td data-field=&quot;Build / check / review / publish&quot;&gt;60 / 55 / 54 / 55&lt;/td&gt;&lt;td data-field=&quot;Delivered&quot;&gt;54 · up 35% from the starting point&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;
+&lt;p&gt;The weekly capacities are hypothetical. The PR snapshot cannot establish them. Each week, compare the age and size of the queues in front of these stages. If tested features are waiting for distribution, investigate packaging failures and release cadence before adding a compiler slot. Measure capacity separately for each channel. One release can carry many features.&lt;/p&gt;
+&lt;h3&gt;A cost the PR model leaves untouched&lt;/h3&gt;
+&lt;p&gt;In the snapshot, 68 desktop beta workflow runs started or queued on pushes to main. Of 16 failed runs, 14 had a failed CI gate. Linux, macOS, Windows and Nix jobs on those 14 consumed &lt;b&gt;4,918 runner-minutes&lt;/b&gt;. Other failures overlapped. This is an opportunity to investigate, not a measure of recoverable waste.&lt;/p&gt;
+&lt;table&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Scenario&lt;/th&gt;&lt;th&gt;Assumption&lt;/th&gt;&lt;th&gt;Gross savings in this window&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;&lt;td&gt;Limited&lt;/td&gt;&lt;td data-field=&quot;Assumption&quot;&gt;Prevent 10% of those platform minutes&lt;/td&gt;&lt;td data-field=&quot;Gross savings in this window&quot;&gt;492 runner-min&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Working case&lt;/td&gt;&lt;td data-field=&quot;Assumption&quot;&gt;Prevent 25%&lt;/td&gt;&lt;td data-field=&quot;Gross savings in this window&quot;&gt;1,229 runner-min&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Optimistic&lt;/td&gt;&lt;td data-field=&quot;Assumption&quot;&gt;Prevent 50%&lt;/td&gt;&lt;td data-field=&quot;Gross savings in this window&quot;&gt;2,459 runner-min&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;
+&lt;p&gt;Before scheduling expensive packaging, check whether this exact revision has already failed a required gate. If evidence is pending, keep useful parallel work moving. Test the rule in observation mode first. Record when a failure was knowable, how much work remained and whether a retry later succeeded. Deduct the cost of extra checks and reruns. Never skip signing, required CI or publication approvals.&lt;/p&gt;
+&lt;p&gt;Track median and p90 time from prompt to availability, tested features delivered per week and total CPU-hours per delivered feature. Report outstanding work by age alongside the completed set so slow changes cannot disappear. Compare release delays and regressions before calling a faster queue a win.&lt;/p&gt;
+&lt;details&gt;&lt;summary&gt;Reproduce the desktop beta figures&lt;/summary&gt;
+&lt;p&gt;Use Python in &lt;code&gt;docs/queue-briefings/data/&lt;/code&gt; with the Dec 11–12 snapshot. Count every non-skipped matching platform job on the selected runs. Manual releases are excluded. The 68 outcomes include 48 cancellations, one success, one skipped run and two unresolved runs alongside the 16 failures.&lt;/p&gt;
+&lt;pre&gt;from analyze import load, minutes
+runs, jobs, _ = load()
+beta = [r for r in runs if r[&#x27;name&#x27;].startswith(&#x27;Release beta &#x27;)
+        and r[&#x27;event&#x27;] == &#x27;push&#x27; and r[&#x27;head_branch&#x27;] == &#x27;main&#x27;]
+failed = [r for r in beta if r[&#x27;conclusion&#x27;] == &#x27;failure&#x27;]
+blocked = [r for r in failed if any(j[&#x27;name&#x27;] == &#x27;ci-gate&#x27; and
+           j[&#x27;conclusion&#x27;] == &#x27;failure&#x27; for j in jobs[r[&#x27;id&#x27;]])]
+platforms = (&#x27;Linux (&#x27;, &#x27;macos-build (&#x27;, &#x27;Windows (&#x27;, &#x27;nix /&#x27;)
+cost = sum(minutes(j[&#x27;started_at&#x27;], j[&#x27;completed_at&#x27;])
+           for r in blocked for j in jobs[r[&#x27;id&#x27;]]
+           if j[&#x27;conclusion&#x27;] != &#x27;skipped&#x27; and j[&#x27;name&#x27;].startswith(platforms))
+print(len(beta), len(failed), len(blocked), round(cost))
+print([round(cost * f) for f in (0.1, 0.25, 0.5)])&lt;/pre&gt;
+&lt;/details&gt;
+&lt;/section&gt;
+&lt;footer data-credits=&quot;codex&quot;&gt;&lt;span class=&quot;signature&quot; data-credits=&quot;codex&quot;&gt;&lt;span class=&quot;mark&quot; aria-hidden=&quot;true&quot;&gt;&amp;gt;_&lt;/span&gt; Codex · OpenAI&lt;/span&gt;&lt;p&gt;&lt;b&gt;Proposed and written by Codex&lt;/b&gt; in Fabien’s Sheprd chat, worktree &lt;code&gt;clear-harbor-e9a2&lt;/code&gt;. Fabien asked for a broader rethink of the development cycle. Codex proposed the preview workflow, decision example and timing model. The underlying queue plan and snapshot in briefings 0–6 are credited to Fabien and Claude (Opus 5.5). Fabien endorsed the direction. The designs and estimated gains still need a trial.&lt;/p&gt;&lt;/footer&gt;
+&lt;/main&gt;
+&lt;script&gt;
+const rows = [
+  [2325,813,2168,774],[2324,3,718,0],[2311,692,611,418],[2306,3935,5056,0],[2304,384,822,182],[2302,711,10903,0],[2301,3988,6174,0],[2300,2249,4357,0],
+  [2299,4,3782,0],[2297,1053,1268,992],[2296,2693,1448,0],[2295,7034,3583,1081],[2294,4441,3904,3022],[2293,3,975,0],[2292,3,2822,0],[2289,5886,6943,3744],
+  [2288,124,1870,0],[2287,3,1190,0],[2286,77,4519,0],[2285,3,2906,0],[2284,3,1147,0],[2283,3,843,0],[2282,46452,3083,32321],[2281,29943,5570,425],
+  [2280,1730,570,0],[2279,1893,586,0],[2278,3012,6125,772],[2277,952,3452,0],[2276,40395,4037,18447],[2275,6975,7098,100],[2273,5538,31555,0],[2272,9976,6102,0],
+  [2271,1279,1501,1224],[2270,6818,2808,1306],[2268,10117,629,1782],[2267,5673,4940,1714],[2266,23224,3160,1664],[2265,3304,2959,2416],[2264,4010,3814,854],[2263,11448,967,0],
+  [2262,8861,4999,2173],[2261,11370,3291,2049],[2260,12125,3428,0],[2259,2647,2425,1961],[2258,15256,4045,14294],[2257,5154,3047,0],[2256,9045,2160,0],[2255,31719,33745,6147],
+  [2254,32559,7960,7980],[2251,19196,3124,13912],[2250,265,3479,0],[2249,29859,5634,22146],[2248,24655,6139,24391],[2247,4,2822,0],[2245,2195,4030,0],[2244,2315,3948,0],
+  [2243,1614,7602,0],[2242,1423,2492,0],[2241,6159,15874,0],[2240,8949,13866,5602],[2239,41507,2383,40972],[2238,9403,16103,8308],[2237,4201,32789,3999],[2236,4062,5835,3367],
+  [2235,42241,42,42140],[2234,4,525,0],[2233,5064,8721,4020],[2231,359,5206,0],[2230,35957,1601,30371],[2229,39688,1534,39420],[2228,49969,4430,6406],[2227,4,9600,0],
+  [2226,76086,4181,0],[2225,1148,548,1011],[2224,1163,344,809],[2223,4,669,0],[2222,3,7069,0],[2220,1891,1943,325],[2219,8448,6164,419],[2218,14790,15,5674],
+  [2216,2942,4512,0],[2215,2360,6362,0],[2214,1040,3174,0],[2213,4,4840,0],[2212,4501,892,4452],[2211,13492,940,0]
+];
+const $ = id =&gt; document.getElementById(id);
+function settings(units) {
+  const values = {};
+  for (const input of document.querySelectorAll(&#x27;input&#x27;)) {
+    values[input.id] = Number(input.value);
+    document.querySelector(&#x27;output[for=&quot;&#x27; + input.id + &#x27;&quot;]&#x27;).textContent = input.value + (units[input.id] || &#x27;&#x27;);
+  }
+  return values;
+}
+function bars(items, unit) {
+  const max = Math.max(...items.map(([,n]) =&gt; n));
+  $(&#x27;chart&#x27;).replaceChildren();
+  for (const [index,[name,n]] of items.entries()) {
+    const heading = document.createElement(&#x27;div&#x27;);
+    heading.className = &#x27;flex&#x27;;
+    heading.textContent = name;
+    const value = document.createElement(&#x27;b&#x27;);
+    value.textContent = n.toFixed(1) + &#x27; &#x27; + unit;
+    heading.append(value);
+    const bar = document.createElement(&#x27;div&#x27;), fill = document.createElement(&#x27;i&#x27;);
+    bar.className = &#x27;bar&#x27;;
+    if (index === 0) fill.className = &#x27;old&#x27;;
+    fill.style.width = n/max*100 + &#x27;%&#x27;;
+    bar.append(fill);
+    $(&#x27;chart&#x27;).append(heading, bar);
+  }
+}
+function table(items, cells) {
+  $(&#x27;results&#x27;).replaceChildren();
+  for (const [name, data] of items) {
+    const tr = $(&#x27;results&#x27;).insertRow();
+    for (const value of [name, ...cells(data)]) tr.insertCell().textContent = value;
+  }
+}
+function replay(rows, early, late) {
+  const times = rows.map(([id, before, tail, gap]) =&gt; {
+    const saved = gap * early/100 + Math.max(0, tail - 900) * late/100;
+    return {id, time: (before + tail - saved)/60, saved: saved/60};
+  }).sort((a,b) =&gt; a.time - b.time);
+  const mid = (times.length - 1)/2;
+  return {median: (times[Math.floor(mid)].time + times[Math.ceil(mid)].time)/2,
+    p90: times[Math.ceil(times.length*.9)-1].time,
+    fast: times.filter(r =&gt; r.time &lt; 60).length,
+    hours: times.reduce((sum, r) =&gt; sum + r.saved, 0)/60};
+}
+const options = [
+  [&#x27;One file preserves elapsed time&#x27;, &#x27;Acceptance example · After the four-second outage, the same file continues. The timeline identifies the gap without inventing frames.&#x27;, &#x27;The recording agent owns continuity. A second agent tests duration and playback across the gap. Reopen the choice if the target format cannot preserve it.&#x27;],
+  [&#x27;Two files preserve only captured footage&#x27;, &#x27;Acceptance example · The first clip ends at disconnect. A second, distinct clip begins after reconnect. Both play independently.&#x27;, &#x27;The recording agent owns file boundaries. The mobile agent shows both clips in order. A third agent checks that a reconnect never overwrites the first clip.&#x27;],
+  [&#x27;The choice stays open&#x27;, &#x27;Keep both candidates isolated. Compare total duration, recovery after a second drop and what an editor sees when importing the result.&#x27;, &#x27;Spend a limited comparison budget. Keep unrelated features moving and hold this decision until the reviewer chooses.&#x27;]
+];
+function choose(index) {
+  const [decision, contract, assignment] = options[index];
+  $(&#x27;decision&#x27;).textContent = decision;
+  $(&#x27;contract&#x27;).textContent = contract;
+  $(&#x27;assignment&#x27;).textContent = assignment;
+  for (const b of document.querySelectorAll(&#x27;[data-choice]&#x27;)) b.setAttribute(&#x27;aria-pressed&#x27;, +b.dataset.choice === index);
+}
+for (const b of document.querySelectorAll(&#x27;[data-choice]&#x27;)) b.onclick = () =&gt; choose(+b.dataset.choice);
+choose(0);
+function draw() {
+  const {early, late} = settings({early:&#x27;%&#x27;, late:&#x27;%&#x27;});
+  const a = replay(rows, 0, 0), b = replay(rows, early, late);
+  $(&#x27;median&#x27;).textContent = b.median.toFixed(1) + &#x27; min&#x27;;
+  $(&#x27;gain&#x27;).textContent = ((1-b.median/a.median)*100).toFixed(1) + &#x27;%&#x27;;
+  $(&#x27;fast&#x27;).textContent = b.fast + &#x27; / &#x27; + rows.length;
+  bars([[&#x27;Observed&#x27;, a.median], [&#x27;Selected scenario&#x27;, b.median]], &#x27;min&#x27;);
+  table([[&#x27;Observed&#x27;,a], [&#x27;Earlier only&#x27;,replay(rows,early,0)],
+    [&#x27;Final only&#x27;,replay(rows,0,late)], [&#x27;Both&#x27;,b]], r =&gt; [r.median.toFixed(1),r.p90.toFixed(1),r.fast]);
+  $(&#x27;verdict&#x27;).textContent = &#x27;The median is &#x27; + Math.abs(60-b.median).toFixed(1) +
+    &#x27; min &#x27; + (b.median &lt; 60 ? &#x27;below&#x27; : &#x27;above&#x27;) + &#x27; the one-hour target.&#x27;;
+  $(&#x27;hours&#x27;).textContent = &#x27;Across all PRs the scenario removes &#x27; + b.hours.toFixed(1) +
+    &#x27; PR-hours. Many PRs overlap, so this total cannot be treated as human hours or CPU savings.&#x27;;
+  for (const btn of document.querySelectorAll(&#x27;[data-case]&#x27;)) btn.setAttribute(&#x27;aria-pressed&#x27;, btn.dataset.case === [early,late].join(&#x27;,&#x27;));
+}
+for (const b of document.querySelectorAll(&#x27;[data-case]&#x27;)) b.onclick = () =&gt; {
+  const [early, late] = b.dataset.case.split(&#x27;,&#x27;);
+  $(&#x27;early&#x27;).value = early;
+  $(&#x27;late&#x27;).value = late;
+  draw();
+};
+
+for (const input of document.querySelectorAll(&#x27;input&#x27;)) input.oninput = draw;
+draw();
+&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;
 "></iframe></section>
 <h2 id="plan">Design doc: docs/queue-plan.md</h2><div class="card doc"><h2>Plan: the queue, a local merge train for many agents</h2>
 <p><b>Design only; nothing here is built.</b></p>
@@ -2277,12 +3148,13 @@ next: push a fix to this branch; the queue checks it again</pre>
 <table><tr><th>Section</th><th>Fabien asked for</th><th>Claude proposed</th></tr><tr><td>The train, Stages</td><td>Merging many agent PRs into one CI run and sending fixes back; PR → group → <code>dev</code> → <code>main</code>; tags for mobile and desktop</td><td>Landing after Linux, with every platform on <code>train/main</code>; <code>--no-ff</code> groups; provenance notes; never rewriting past <code>dev</code></td></tr><tr><td>Adapting to load</td><td>A queue that adapts to how many PRs and agents are building</td><td>Filling groups to a 50% pass chance; cutting by slots, agents and load; build-ahead; <code>hotfix</code></td></tr><tr><td>Check slots, Choosing tests</td><td>Local checks on the PR and rail; tests from the changes; one shared <code>target/</code> (asked)</td><td>Check slots instead of a shared <code>target/</code>; <code>rdeps()</code> and module selection; a queue GitHub App for statuses (after a Greptile finding)</td></tr><tr><td>Staging checks</td><td>Slow CI chosen by how often it fails</td><td>The staging table and keeping Windows ARM and macOS all-features on <code>main</code> until 30 days of data</td></tr><tr><td>Confidence score</td><td>A merge-confidence score in the rail</td><td>The logistic model and the 0.88 / 0.70 thresholds</td></tr><tr><td>Finding the culprit</td><td>Each agent learns what to fix</td><td>Conflicts, then crate ownership, then splitting the group; the fixer agent; reverting on <code>dev</code>; flake retries; <code>git patch-id</code> dedupe</td></tr><tr><td>Splitting the hot files</td><td>Approved the split</td><td>Which files, and one file per entry</td></tr><tr><td>Pods, Suggesting pods</td><td>Several agents per worktree with <code>sheprd lock</code>; automatic suggestions with one tab per agent; detection across hosts; a journal like Traces; merging without losing session history</td><td>Feature trailers and one PR per feature; the signals; the work events; moving each agent's session; pinned pod check slots (after a Greptile finding)</td></tr><tr><td>Ideas from other version control systems</td><td>Learning from Mercurial, GitButler, Sapling, Meta and jj while keeping Git</td><td>Change IDs, the operation log with undo, follow, phases, hunk routing; jj as an opt-in spike only</td></tr><tr><td>Why, North star</td><td>The north star; every source; checkable numbers</td><td>The data snapshot, <code>analyze.py</code>, the savings model</td></tr><tr><td>Hardware</td><td>Using the four Mac minis; splitting crates or prebuilt libraries</td><td>Using the minis' existing Tart runners as they are; build-shrinking steps</td></tr></table></div>
 </main>
 <script>
-const briefing = document.querySelector('#b7 iframe');
-briefing.addEventListener('load', () => {
-  const content = briefing.contentDocument.body;
-  new ResizeObserver(() => {
-    briefing.style.height = (content.offsetHeight + 4) + 'px';
-  }).observe(content);
+document.querySelectorAll('#b7 iframe, #b8 iframe, #b9 iframe').forEach(briefing => {
+  briefing.addEventListener('load', () => {
+    const content = briefing.contentDocument.body;
+    new ResizeObserver(() => {
+      briefing.style.height = (content.offsetHeight + 4) + 'px';
+    }).observe(content);
+  });
 });
-document.querySelectorAll('section:not(#b7) iframe').forEach(f=>f.addEventListener('load',()=>{try{const d=f.contentDocument;const fit=()=>f.style.height=(d.documentElement.scrollHeight+20)+'px';fit();setTimeout(fit,300)}catch(e){}}));</script>
+document.querySelectorAll('section:not(#b7, #b8, #b9) iframe').forEach(f=>f.addEventListener('load',()=>{try{const d=f.contentDocument;const fit=()=>f.style.height=(d.documentElement.scrollHeight+20)+'px';fit();setTimeout(fit,300)}catch(e){}}));</script>
 </body></html>

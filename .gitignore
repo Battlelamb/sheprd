@@ -35,3 +35,5 @@ __pycache__/
 /website/site/docs/
 /website/site/ios-changelog.json
 /website/site/android-changelog.json
+/website/site/ios-changelog.json.signed
+/website/site/android-changelog.json.signed

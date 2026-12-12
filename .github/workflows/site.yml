@@ -149,7 +149,7 @@ jobs:
     # Runs when signing fails too: an unsigned deploy beats a stale site, and
     # clients still take the list through relays.json.asc.
     if: ${{ !cancelled() && (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') }}
-    needs: sign-relays
+    needs: [sign-relays, changelogs]
     runs-on: ubuntu-24.04
     environment: website
     timeout-minutes: 10
@@ -175,6 +175,9 @@ jobs:
         with:
           name: relays-signature
           path: website/site
+      - name: Preserve verified release history when generation or signing failed
+        if: needs.sign-relays.result != 'success' || needs.changelogs.result != 'success'
+        run: python3 -B website/tools/preserve_changelogs.py
       - name: Deploy production site without a Netlify build
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}

@@ -33,8 +33,9 @@ To deploy by hand, run `just site-deploy` from a clean checkout of a commit on
 `origin/main`. It does what the workflow's `deploy` job does: generates the
 docs in a throwaway venv, then runs the command above against the sheprd.org
 project. Never run that `netlify deploy` alone: without the generated
-`site/docs/`, production loses <https://sheprd.org/docs/>. The recipe needs a full clone with tags, an authenticated `gh` CLI for
-reading iOS workflow runs, and the `netlify` CLI, logged in with `netlify login` or given `NETLIFY_AUTH_TOKEN`
+`site/docs/`, production loses <https://sheprd.org/docs/>. The recipe needs OpenSSL 3 on PATH to verify both signed
+mobile feeds from production and the `netlify` CLI, logged in with
+`netlify login` or given `NETLIFY_AUTH_TOKEN`
 (`NETLIFY_SITE_ID` overrides the project). `--dry-run` does everything but the
 upload; `--allow-unpublished` deploys a dirty tree or a commit not on
 `origin/main`.
@@ -51,7 +52,10 @@ If `sign-relays` fails, for instance when the `relays` environment lacks
 `RELAYS_SIGNING_KEY`, the workflow still deploys the site, without
 `relays.json.sig`, and the run stays red. Clients then take the list through
 the committed `relays.json.asc`; fix the job and rerun the workflow to publish
-the signature.
+the signature. Manual deploys and CI deploys where feed generation or signing
+failed reuse the current production changelogs. If either signed file cannot
+be downloaded and verified, the deploy stops before upload. Run the website
+workflow to publish fresh signed notes.
 
 `herdrui/` is the separate Cloudflare Worker for herdrui.dev, and is not
 published by Netlify; see [`herdrui/README.md`](herdrui/README.md).

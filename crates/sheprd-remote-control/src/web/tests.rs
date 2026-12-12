@@ -73,6 +73,8 @@ mod usage;
 #[cfg(unix)]
 mod vault;
 mod workspace;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod worktree_files;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
 

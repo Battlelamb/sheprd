@@ -5,6 +5,7 @@ import SwiftUI
 
 /// Buttons, search and filters, the composer's parts, and the next step.
 struct CatalogControls: View {
+    @State private var range: ClosedRange<Int>? = 7...10
     @State private var query = ""
     @State private var filters: Set<String> = ["Unread"]
     @State private var view = "Pull requests"
@@ -13,6 +14,15 @@ struct CatalogControls: View {
 
     var body: some View {
         CatalogPageScroll {
+            CatalogSection(title: "Context tray", note: "Inspect an excerpt or preview the whole message.") {
+                ContextTray(items: [DraftContext(device: "sample", workspace: "demo", destinationEpoch: "example",
+                                                kind: .file, label: "tides.ts", origin: "Studio", first: 7, last: 10)]) { _ in }
+            }
+            CatalogSection(title: "Files", note: "Worktree navigation, line selection and editing.") {
+                FileBreadcrumb(path: "src/stations") { _ in }
+                SourceSelection(count: 20, selection: $range)
+                EditorKeys { _ in }
+            }
             CatalogSection(title: "Buttons", note: "One prominent action per view. Labels are verbs.") {
                 PillFlow(spacing: Tokens.Space.m) {
                     Button("Pair") {}.buttonKind(.prominent)

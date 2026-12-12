@@ -317,6 +317,12 @@ impl Chat {
         (state.transcript.clone(), state.cursor)
     }
 
+    /// A phone can check a reference without downloading another chat's transcript.
+    pub(crate) fn connected_cursor(&self) -> Option<Cursor> {
+        let state = lock(&self.state);
+        state.cursor.filter(|_| state.connected)
+    }
+
     /// Reads the transcript in place, for work that must not copy it.
     pub(crate) fn read<R>(&self, read: impl FnOnce(&Transcript) -> R) -> R {
         read(&lock(&self.state).transcript)
@@ -362,6 +368,15 @@ impl Chat {
         &self,
         command: Command,
     ) -> Result<Option<sheprd_chat_protocol::Rejection>> {
+        self.command_for_epoch(command, None).await
+    }
+
+    /// Bind a mobile context prompt to the writer of the checked chat.
+    pub(crate) async fn command_for_epoch(
+        &self,
+        command: Command,
+        epoch: Option<&str>,
+    ) -> Result<Option<sheprd_chat_protocol::Rejection>> {
         if relays_guest(&command) {
             return Ok(Some(sheprd_chat_protocol::Rejection::Unsupported));
         }
@@ -370,6 +385,13 @@ impl Chat {
         {
             let writer = lock(&self.writer);
             let writer = writer.as_ref().ok_or(Error::ChatUnavailable)?;
+            if let Some(expected) = epoch
+                && self
+                    .connected_cursor()
+                    .is_none_or(|c| c.epoch.to_string() != expected)
+            {
+                return Err(Error::ChatUnavailable);
+            }
             let mut acks = lock(&self.acks);
             if acks.len() >= MAX_COMMANDS {
                 return Err(Error::Busy);

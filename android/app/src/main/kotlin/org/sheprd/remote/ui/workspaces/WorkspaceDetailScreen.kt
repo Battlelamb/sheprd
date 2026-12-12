@@ -114,6 +114,7 @@ fun WorkspaceDetailScreen(
     onOpenChat: (PaneKey, String) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenChanges: (WorkspaceKey) -> Unit,
+    onOpenFiles: (org.sheprd.remote.ui.DetailRoute.Files) -> Unit,
     onOpenComputer: (String) -> Unit,
 ) {
     // Scope observation strictly to this workspace so unrelated HomeEvent updates across the
@@ -243,6 +244,7 @@ fun WorkspaceDetailScreen(
                                     leadingContent = { Icon(Icons.Default.Difference, contentDescription = null) },
                                     modifier = Modifier.clickable { onOpenChanges(key) },
                                 )
+                                FilesEntry(fleet, key, workspace.branch, online, onOpenFiles)
                             }
                         }
                     }
@@ -735,7 +737,7 @@ fun ComputerDetailScreen(
             }
             item {
                 Button(
-                    onClick = { fleet.forgetComputer(pc); onBack() },
+                    onClick = { org.sheprd.remote.ui.chat.ChatDrafts.forgetContext(pc.device); fleet.forgetComputer(pc); onBack() },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Forget ${pc.name}") }

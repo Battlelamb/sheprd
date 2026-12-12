@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -73,6 +75,8 @@ fun ComposerBar(
     actionEnabled: Boolean = true,
     focusRequester: FocusRequester = remember { FocusRequester() },
     pictures: (@Composable () -> Unit)? = null,
+    selection: TextFieldValue? = null,
+    onSelection: (TextFieldValue) -> Unit = {},
     attach: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -91,9 +95,15 @@ fun ComposerBar(
             }
             Row(verticalAlignment = Alignment.Bottom) {
                 attach()
+                var local by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+                val field = (selection ?: local).takeIf { it.text == value } ?: TextFieldValue(value, TextRange(value.length))
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
+                    value = field,
+                    onValueChange = { next ->
+                        local = next
+                        onSelection(next)
+                        if (next.text != value) onValueChange(next.text)
+                    },
                     textStyle = style,
                     maxLines = 6,
                     cursorBrush = SolidColor(colors.primary),

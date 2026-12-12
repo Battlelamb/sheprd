@@ -578,13 +578,13 @@ final class Fleet {
     /// Sends a command to a chat; answers a reason to show when it failed
     /// or the chat refused it. Until the chat shows it, `chat(_:for:)`
     /// draws it as done; a prompt has its own outgoing row instead.
-    func send(_ command: ChatCommand, to key: PaneKey) async -> String? {
+    func send(_ command: ChatCommand, to key: PaneKey, contextEpoch: String? = nil) async -> String? {
         let tracked: PendingCommand.ID? = command.isTracked ? pending.start(command, to: key) : nil
         let failure: String?
         do {
-            await waitWhileConnecting(key.device)
+            if contextEpoch == nil { await waitWhileConnecting(key.device) }
             failure = try await call(key.device) { client, token in
-                try await client.command(command, pane: key.pane, bearer: token)
+                try await client.command(command, pane: key.pane, bearer: token, contextEpoch: contextEpoch)
             }
         } catch {
             failure = error.localizedDescription

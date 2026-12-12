@@ -33,6 +33,7 @@ struct WorkspaceScreen: View {
     #if DEBUG
     /// `-openChanges` has opened the changes.
     @State private var openedChanges = false
+    @State private var fileAccess: CheckoutFiles?
     #endif
     /// The repository's worktrees are open, for the simulator loop.
     @State private var showsWorktrees = false
@@ -99,6 +100,13 @@ struct WorkspaceScreen: View {
                     RouteLink(.changes(key)) {
                         WorkspaceRowLabel(showsDisclosure: opener == nil) {
                             ChangesRow(count: changedFiles, uncommitted: workspace.uncommitted ?? false)
+                        }
+                    }
+                    if let fileAccess, fileAccess.branch == workspace.branch {
+                        NavigationLink {
+                            FilesScreen(files: fileAccess).makesRoomForConnectionToast()
+                        } label: {
+                            WorkspaceRowLabel { Label("Files", systemImage: "folder") }
                         }
                     }
                 }
@@ -240,6 +248,11 @@ struct WorkspaceScreen: View {
         // Keyed on the whole status, so a link that comes back at another
         // address loads again: a phone waking from sleep still shows the
         // address it had, and the first try there fails.
+        .task(id: FilesLoad(status: machine.status, branch: workspace.branch)) {
+            guard isOnline(machine) else { return }
+            let access = await model.fleet.fileAccess(key, branch: workspace.branch)
+            if !Task.isCancelled { fileAccess = access }
+        }
         .task(id: machine.status) {
             guard isOnline(machine) else { return }
             while agents.isEmpty, !Task.isCancelled {
@@ -837,4 +850,10 @@ private struct TerminalRowLabel: View {
         let name = URL(fileURLWithPath: path).lastPathComponent
         return path.isEmpty || name.isEmpty || name == "/" ? String(localized: "Terminal") : name
     }
+}
+
+
+private struct FilesLoad: Equatable {
+    let status: LinkStatus
+    let branch: String?
 }

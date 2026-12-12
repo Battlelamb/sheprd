@@ -139,6 +139,7 @@ sheprd-relay-directory = { path = "crates/sheprd-relay-directory" }
 sheprd-remote-control         = { default-features = false, path = "crates/sheprd-remote-control" }
 sheprd-rex            = { path = "crates/sheprd-rex" }
 sheprd-session        = { path = "crates/sheprd-session" }
+sheprd-share-viewer   = { path = "crates/sheprd-share-viewer" }
 sheprd-t3             = { path = "crates/sheprd-t3" }
 sheprd-terminal       = { path = "crates/sheprd-terminal" }
 sheprd-tmux           = { path = "crates/sheprd-tmux" }

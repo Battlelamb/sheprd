@@ -245,6 +245,8 @@ struct IPadRoot: View {
                             .transition(.opacity)
                     }
                 }
+                // The usual notice host is clipped with the sidebar.
+                .creationNoticesAbove(when: !sidebarShown)
         }
     }
 

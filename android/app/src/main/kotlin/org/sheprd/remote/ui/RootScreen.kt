@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.AgentScreen
 import org.sheprd.model.Created
 import org.sheprd.model.PaneKey
+import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
 import org.sheprd.remote.data.CreationOutcome
@@ -240,7 +241,11 @@ fun RootScreen(
         nav.newWorkspaceTarget != null || nav.newProjectDevice != null
     fun openCreation(item: PendingCreation, created: Created) {
         fleet.creations.dismiss(item.id)
-        val pane = created.pane ?: return
+        val pane = created.pane
+        if (pane == null) {
+            created.workspace?.let { nav.push(DetailRoute.Workspace(WorkspaceKey(item.device, it))) }
+            return
+        }
         val key = PaneKey(item.device, pane)
         nav.push(if (item.request.opens == "shell") DetailRoute.Term(key, item.name) else DetailRoute.Chat(key, item.name))
     }
@@ -248,7 +253,7 @@ fun RootScreen(
         creations.forEach { item ->
             val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
             if (item.offered) return@forEach
-            if (item.origin == nav.place && !sheetShown()) {
+            if (item.shouldOpen(nav.place, sheetShown())) {
                 openCreation(item, ready.created)
             } else {
                 fleet.creations.offer(item.id, ready.created)
@@ -630,7 +635,6 @@ fun RootScreen(
             initialFolder = folder,
             origin = nav.place,
             onDismiss = { nav.newWorkspaceTarget = null },
-            onCreated = { pane -> if (pane != null) nav.push(DetailRoute.Chat(pane, "New Chat")) },
         )
     }
 

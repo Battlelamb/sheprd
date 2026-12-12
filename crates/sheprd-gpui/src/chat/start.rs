@@ -290,7 +290,7 @@ impl SheprdWindow {
     /// Looks for the program once, off the UI thread, and checks whether it
     /// accepts `--choose` and a brief before publishing it so no early start
     /// omits the one or gives the other to a program that refuses it.
-    pub(super) fn locate_chat_program(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn locate_chat_program(&mut self, cx: &mut Context<Self>) {
         if self.chats.program != Program::Unknown {
             return;
         }

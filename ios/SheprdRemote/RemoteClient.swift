@@ -483,10 +483,6 @@ final class RemoteClient: Sendable {
         try await send("PUT", "/api/v2/tags", body: tags, bearer: bearer)
     }
 
-    func saveLabels(_ edit: LabelEdit, bearer: String) async throws {
-        let _: EmptyAnswer = try await send("POST", "/api/v2/labels", body: edit, bearer: bearer)
-    }
-
     // MARK: Favorites
 
     /// Stars or unstars the agent in `pane`; the computer's homes mark it.
@@ -897,7 +893,7 @@ final class RemoteClient: Sendable {
         }
     }
 
-    private struct EmptyAnswer: Decodable {}
+    struct EmptyAnswer: Decodable {}
     private struct NoBody: Encodable {}
 
     func send<Answer: Decodable>(

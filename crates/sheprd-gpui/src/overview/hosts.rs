@@ -104,8 +104,51 @@ impl SheprdWindow {
                     })),
             );
 
-        for device in &devices {
+        // Hosts out of reach fold into one pill, unless the page shows one
+        // of them alone.
+        let offline = |device: &&Device| {
+            matches!(device.link, Link::Offline) && chosen != Some(device.id.as_str())
+        };
+        let folded = devices.iter().filter(offline).count();
+        let unfolded = self.overview.offline_open || folded < 2;
+        for device in devices.iter().filter(|device| unfolded || !offline(device)) {
             strip = strip.child(self.host_pill(look, device, chosen, cx));
+        }
+        if folded >= 2 {
+            let open = self.overview.offline_open;
+            strip = strip.child(
+                div()
+                    .id("overview-hosts-offline")
+                    .debug_selector(|| "overview-hosts-offline".into())
+                    .h(px(PILL_HEIGHT))
+                    .px(px(7.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(corners::SMALL))
+                    .cursor_pointer()
+                    .text_color(rgb(theme.muted))
+                    .hover(|style| style.bg(rgb(theme.active)))
+                    .child(if open {
+                        fl!("overview-hosts-offline-hide")
+                    } else {
+                        fl!("overview-hosts-offline", count = folded)
+                    })
+                    .child(crate::icons::icon(
+                        if open {
+                            "icons/chevron-down.svg"
+                        } else {
+                            "icons/chevron-right.svg"
+                        },
+                        9.,
+                        theme.muted,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.overview.offline_open = !this.overview.offline_open;
+                        cx.notify();
+                    })),
+            );
         }
 
         let popover =
@@ -171,13 +214,10 @@ impl SheprdWindow {
             (theme.active, theme.background)
         };
 
+        // A busy host's load shows as a small CPU bar, its numbers in the
+        // host's card; a host out of reach says so.
         let metric = match device.link {
-            Link::Online => match (cpu, memory) {
-                (Some(cpu), Some(mem)) => Some(format!("{cpu:.0}% · {mem:.0}%")),
-                (Some(cpu), None) => Some(format!("{cpu:.0}%")),
-                (None, Some(mem)) => Some(format!("{mem:.0}%")),
-                (None, None) => None,
-            },
+            Link::Online => None,
             Link::Connecting => Some(fl!("overview-connecting")),
             Link::Offline | Link::Disabled => Some(fl!("overview-not-connected")),
         };
@@ -188,6 +228,27 @@ impl SheprdWindow {
         } else {
             theme.muted
         };
+        let cpu_bar = cpu.filter(|_| !offline).map(|cpu| {
+            let fill = system_load::severity(cpu, CPU_WARN, theme, theme.ink(theme.palette[2]));
+            div()
+                .debug_selector({
+                    let selector = format!("overview-host-cpu-{}", device.id);
+                    move || selector.clone()
+                })
+                .w(px(24.))
+                .h(px(4.))
+                .flex_none()
+                .rounded_full()
+                .overflow_hidden()
+                .bg(rgb(theme.active))
+                .child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .w(relative(cpu.clamp(0., 100.) / 100.))
+                        .bg(rgb(fill)),
+                )
+        });
 
         let total = device.tally.total();
         let endpoint = device.id.clone();
@@ -220,9 +281,8 @@ impl SheprdWindow {
             .hover(|style| style.border_color(rgb(theme.muted)))
             .child(look.link(device.link))
             .child(div().whitespace_nowrap().child(device.label.clone()))
-            .when(total > 0, |pill| {
-                pill.child(look.mono(format!("({total})")))
-            })
+            .when(total > 0, |pill| pill.child(look.mono(total.to_string())))
+            .children(cpu_bar)
             .when_some(metric, |pill, text| {
                 pill.child(look.mono(text).text_color(rgb(metric_color)))
             })

@@ -60,6 +60,9 @@ error-vcs-git-failed = { $kind ->
 }
 error-vcs-git-no-checkout = No local checkout is focused.
 error-vcs-git-nothing-to-commit = Nothing to commit: the checkout has no changes.
+error-vcs-git-not-checkout = This folder is not in a Git checkout.
+# $branch is the branch name the workspace was listed on.
+error-vcs-git-other-branch = This workspace is no longer on { $branch }.
 # $kind is the step that failed. $operation is its English description,
 # shown for a step not listed here.
 error-vcs-git-process = { $kind ->

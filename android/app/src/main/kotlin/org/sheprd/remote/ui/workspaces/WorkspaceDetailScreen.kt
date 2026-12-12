@@ -471,6 +471,7 @@ fun ChangesScreen(
     fleet: FleetController,
     key: WorkspaceKey,
     onBack: () -> Unit,
+    onOpenPull: (org.sheprd.github.GitHubPullSummary) -> Unit,
     onOpenFile: (path: String, scope: ChangeScope) -> Unit,
 ) {
     val state by fleet.state.collectAsState()
@@ -486,6 +487,18 @@ fun ChangesScreen(
 
     val workspace = state.machines.firstOrNull { it.computer.device == key.device }
         ?.home?.workspaces?.firstOrNull { it.id == key.workspace }
+
+    val computer = state.machines.firstOrNull { it.computer.device == key.device }
+    val gitScope = rememberCoroutineScope()
+    val git = remember(key, fleet) {
+        WorkspaceGit(key, fleet, gitScope, context.getSharedPreferences("git-pending", 0))
+    }
+    LaunchedEffect(key, computer?.status, changeScope) {
+        if (changeScope == ChangeScope.UNCOMMITTED) git.refresh()
+    }
+    GitSheets(git)
+    val hasGit = changeScope == ChangeScope.UNCOMMITTED &&
+        (git.status != null || git.pending != null || git.busy || git.notice.isNotEmpty())
 
     LaunchedEffect(key, changeScope) {
         loading = true
@@ -514,9 +527,9 @@ fun ChangesScreen(
             }
         }
 
-        if (loading) {
+        if (loading && !hasGit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        } else if (error != null) {
+        } else if (error != null && !hasGit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyStateView(
                     title = "Couldn't load changes",
@@ -574,6 +587,10 @@ fun ChangesScreen(
                     }
                 }
 
+                if (hasGit) {
+                    gitChanges(git, workspace?.worktree?.label ?: workspace?.label ?: key.workspace, computer?.computer?.name.orEmpty(), onOpenPull)
+                    if (git.status != null) return@LazyColumn
+                }
                 val files = changes?.files.orEmpty()
                 if (files.isEmpty()) {
                     item(key = "changes-empty") {

@@ -9,13 +9,12 @@ private enum Loading<Value> {
     case failed(String)
 }
 
-/// A workspace's whole change, read-only: its files for either base, and
-/// its pull request's checks. Sheprd reads the checkout; this only shows
-/// what it sends. The one thing it sends back is a prompt, after asking.
+/// Legacy comparison and checks stay available independently of the host Git capability.
 struct ChangesScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
     let key: WorkspaceKey
+    @State private var git = WorkspaceGit()
     @State private var scope = ChangeScope.uncommitted
     @State private var files = Loading<ChangeList>.waiting
     @State private var readChecks: PullRequestChecks?
@@ -117,7 +116,11 @@ struct ChangesScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            filesSection
+            if scope == .uncommitted && (git.status != nil || git.pending != nil || !git.notice.isEmpty || git.busy) {
+                GitChanges(key: key, label: workspace?.worktree?.label ?? workspace?.label ?? key.workspace,
+                           computer: machine?.computer.name ?? "", git: git)
+            }
+            if scope == .branch || git.status == nil { filesSection }
         }
         .navigationTitle("Changes")
         .navigationBarTitleDisplayMode(.inline)
@@ -126,7 +129,10 @@ struct ChangesScreen: View {
         // sheet that the app's own link browsing cannot open over.
         .browsesLinks(othersToSystem: true)
         .refreshable { await reload() }
-        .task(id: Reading(scope: scope, status: machine?.status)) { await loadFiles() }
+        .task(id: Reading(scope: scope, status: machine?.status)) {
+            if scope == .uncommitted { await git.refresh(model.fleet, key) }
+            await loadFiles()
+        }
         .task(id: ChecksReading(status: machine?.status, number: workspace?.pullRequest?.number,
                                branch: workspace?.branch, cwd: workspace?.cwd,
                                github: workspace?.github, lenders: lenderKeys,
@@ -162,6 +168,7 @@ struct ChangesScreen: View {
     #endif
 
     private func reload() async {
+        await git.refresh(model.fleet, key)
         async let files: Void = loadFiles()
         async let checks: Void = loadChecks()
         _ = await (files, checks)

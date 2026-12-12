@@ -122,6 +122,7 @@ pub(crate) fn state_lending(
         fingerprint: authority.fingerprint().to_owned(),
         fleet: None,
         github: Default::default(),
+        github_publish: false,
         authority: Some(authority),
         hub,
         lending,

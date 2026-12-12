@@ -44,6 +44,8 @@ pub struct Options {
     /// GitHub Enterprise Server hosts besides those `gh` is signed in to,
     /// whose remotes a phone is told are on GitHub.
     pub github_hosts: Vec<String>,
+    /// Permit paired devices to publish via this host's GitHub.com CLI account.
+    pub github_publish: bool,
     /// The Herdr daemon's client socket, as Sheprd resolved it; `None`
     /// discovers it from this process's environment. A service manager's
     /// environment may lack the shell's `XDG_CONFIG_HOME`.
@@ -327,6 +329,8 @@ Options:
   --chat-dir DIR           Where chat sockets live (default: discovered)
   --github-cli             Read PRs/checks/logs using this host's gh sign-in;
                            permits paired phones to read accessible repositories
+  --github-publish         Allow paired phones to push and open GitHub.com PRs
+                           with this computer’s gh account (off by default)
   --github-host HOST       Count HOST as a GitHub Enterprise Server host for
                            phones, besides those gh is signed in to; repeatable
   --wsl-catalog FILE       The saved WSL distributions (default: discovered)
@@ -538,6 +542,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     let (mut core_socket, mut core_session) = (None, None);
     let mut bonjour = true;
     let mut github_cli = false;
+    let mut github_publish = false;
     let mut github_hosts = Vec::new();
     let mut push_relay = true;
     let mut web_share = false;
@@ -647,6 +652,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
             }
             "--no-bonjour" => bonjour = false,
             "--github-cli" => github_cli = true,
+            "--github-publish" => github_publish = true,
             // Service definitions written while it was off by default.
             "--push-relay" => push_relay = true,
             "--no-push-relay" => push_relay = false,
@@ -711,6 +717,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         exit_with_parent,
         github_cli,
         github_hosts,
+        github_publish,
         herdr_socket,
         live_activities,
         name: computer,

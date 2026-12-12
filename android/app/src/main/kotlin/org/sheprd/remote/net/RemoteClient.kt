@@ -456,6 +456,11 @@ class RemoteClient(
         sendUnit("POST", "/api/v2/workspaces/${seg(workspace)}/remove-worktree$suffix", "{}", bearer, timeoutSec = 80)
     }
 
+    suspend fun git(workspace: String, request: org.sheprd.model.GitRequest, bearer: String): org.sheprd.model.GitReply =
+        send("POST", "/api/v2/workspaces/${seg(workspace)}/changes/git",
+            bodyJson = SheprdJson.encodeToString(org.sheprd.model.GitRequest.serializer(), request),
+            bearer = bearer, timeoutSec = if (request.action.writes) 210 else 50)
+
     suspend fun changes(workspace: String, scope: ChangeScope, bearer: String): ChangeList =
         send("GET", "/api/v2/workspaces/${seg(workspace)}/changes?scope=${scope.wire}", bearer = bearer, timeoutSec = 30)
 
@@ -715,7 +720,9 @@ class RemoteClient(
             "GET", "DELETE" -> builder.method(method, null)
             else -> builder.method(method, (bodyJson ?: "{}").toRequestBody("application/json".toMediaType()))
         }
-        val callClient = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
+        val callClient = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).apply {
+            if (path.endsWith("/changes/git")) retryOnConnectionFailure(false)
+        }.build()
         val call = callClient.newCall(builder.build())
         return suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { call.cancel() }

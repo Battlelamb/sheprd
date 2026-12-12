@@ -62,7 +62,11 @@ impl Localize for git::Error {
                 details = details.as_str()
             ),
             Self::NoCheckout => fl!("error-vcs-git-no-checkout"),
+            Self::NotCheckout => fl!("error-vcs-git-not-checkout"),
             Self::NothingToCommit => fl!("error-vcs-git-nothing-to-commit"),
+            Self::OtherBranch { branch } => {
+                fl!("error-vcs-git-other-branch", branch = branch.as_str())
+            }
             Self::Process { operation, .. } => fl!(
                 "error-vcs-git-process",
                 kind = match *operation {

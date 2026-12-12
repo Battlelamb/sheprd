@@ -12944,6 +12944,7 @@ dependencies = [
  "sheprd-traces",
  "sheprd-tunnel",
  "sheprd-usage",
+ "sheprd-vcs",
  "socket2",
  "sysinfo 0.39.6",
  "tempfile",

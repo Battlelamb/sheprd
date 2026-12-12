@@ -125,6 +125,7 @@ pub(crate) struct State {
     /// The fleet, when its key could be read or made.
     pub(crate) fleet: Option<Arc<crate::fleet::Fleet>>,
     pub(crate) github: crate::native::changes::github::Reader,
+    pub(crate) github_publish: bool,
     pub(crate) hub: Arc<Hub>,
     /// Lending this computer's GitHub sign-ins to phones, and which
     /// repository each workspace is on.
@@ -467,6 +468,11 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/v2/vault/requests", get(vault::requests))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
+        .route(
+            "/api/v2/workspaces/{workspace}/changes/git",
+            post(crate::native::changes::mobile_git::handle)
+                .layer(DefaultBodyLimit::max(128 * 1024)),
+        )
         .route(
             "/api/v2/workspaces/{workspace}/changes",
             get(crate::native::changes::files),

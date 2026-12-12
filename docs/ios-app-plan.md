@@ -542,7 +542,9 @@ app learns the pane it should open:
   A prompt over 256 KiB, an unknown agent, a folder not offered, or an
   invalid branch is answered 400 before anything is created.
 
-A workspace's changes and its pull request's checks are read-only. Sheprd
+The original comparison and checks endpoints remain read-only. See
+[Git from Changes](mobile-git.md) for the optional guarded workflow.
+Sheprd
 works them out while it is open and lists the workspace; otherwise (Sheprd
 closed, a Herdr 2 workspace it does not list, or any workspace on a host)
 the daemon asks Git in the workspace's listed folder itself

@@ -1,5 +1,8 @@
 # Sheprd for iOS
 
+[Git from Changes](../docs/mobile-git.md) covers staged commits, publishing, permissions and recovery.
+
+
 Sheprd is the display name on iPhone, iPad, Apple Watch, widgets, and the share
 sheet. The Xcode targets and Swift modules use `SheprdRemote*`.
 

@@ -57,6 +57,8 @@ error-vcs-git-failed = { $kind ->
 }
 error-vcs-git-no-checkout = 포커스된 로컬 체크아웃이 없습니다.
 error-vcs-git-nothing-to-commit = 커밋할 것이 없습니다. 체크아웃에 변경 사항이 없습니다.
+error-vcs-git-not-checkout = 이 폴더는 Git 체크아웃에 있지 않습니다.
+error-vcs-git-other-branch = 이 작업 공간은 더 이상 { $branch } 브랜치에 있지 않습니다.
 error-vcs-git-process = { $kind ->
     [start-worker] Git 작업자를 시작하지 못했습니다.
    *[other] 작업을 하지 못했습니다: { $operation }.

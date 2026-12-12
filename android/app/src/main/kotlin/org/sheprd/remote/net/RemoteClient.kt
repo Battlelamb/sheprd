@@ -139,6 +139,15 @@ class RemoteClient(
         return wsClient.newWebSocket(req, InflatingListener(listener))
     }
 
+    suspend fun automations(bearer: String, script: String?): org.sheprd.model.AutomationInventory =
+        send("GET", "/api/v2/automations" + (script?.let { "?script=" + q(it) } ?: ""), bearer = bearer, timeoutSec = 35)
+
+    suspend fun automationRun(bearer: String, id: Long): org.sheprd.model.AutomationRecord =
+        send("GET", "/api/v2/automations/runs/$id", bearer = bearer)
+
+    suspend fun automationAction(bearer: String, body: String): org.sheprd.model.AutomationAnswer =
+        send("POST", "/api/v2/automations/actions", bodyJson = body, bearer = bearer, timeoutSec = 35)
+
     suspend fun getHome(bearer: String): Home = send("GET", "/api/v2/home", bearer = bearer)
 
     suspend fun getChat(pane: String, bearer: String): ChatSnapshot =

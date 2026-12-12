@@ -12931,6 +12931,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sheprd-apns",
+ "sheprd-automation",
  "sheprd-backend",
  "sheprd-chat-protocol",
  "sheprd-client",

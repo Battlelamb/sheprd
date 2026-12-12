@@ -351,8 +351,14 @@ impl Hub {
         if address.is_empty() {
             return None;
         }
-        let core_key = self
-            .core
+        let core_key = self.core_pane_for_address(address)?;
+        chats
+            .get(&core_key)
+            .map(|(endpoint, chat)| (endpoint.clone(), chat.clone()))
+    }
+
+    pub(crate) fn core_pane_for_address(&self, address: &str) -> Option<String> {
+        self.core
             .as_deref()
             .and_then(|core| core.pane_id_for_address(address))
             .or_else(|| {
@@ -360,10 +366,7 @@ impl Hub {
                     .boot
                     .strip_prefix("core:")
                     .map(|boot| crate::control::favorites::core_pane(boot, address))
-            })?;
-        chats
-            .get(&core_key)
-            .map(|(endpoint, chat)| (endpoint.clone(), chat.clone()))
+            })
     }
 
     pub(crate) async fn command(&self, pane: &str, command: Command) -> Result<Option<Rejection>> {
@@ -682,7 +685,7 @@ fn locate_program() -> Option<PathBuf> {
 }
 
 /// The first runnable `program` where [`program_dirs`] looks.
-fn locate(program: &str) -> Option<PathBuf> {
+pub(crate) fn locate(program: &str) -> Option<PathBuf> {
     locate_on(program, std::env::var_os("PATH").as_deref())
 }
 

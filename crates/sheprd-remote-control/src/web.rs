@@ -388,6 +388,18 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/github/token", get(crate::native::github::token))
         .route("/api/v2/files/{key}", get(shared_files::download))
         .route("/api/v2/files/{key}/install", get(shared_files::install))
+        .route(
+            "/api/v2/automations",
+            get(crate::native::automations::inventory),
+        )
+        .route(
+            "/api/v2/automations/runs/{id}",
+            get(crate::native::automations::detail),
+        )
+        .route(
+            "/api/v2/automations/actions",
+            post(crate::native::automations::action).layer(DefaultBodyLimit::max(384 * 1024)),
+        )
         .route("/api/v2/home", get(crate::native::get_home))
         .route(
             "/api/v2/machines/{name}/frame",

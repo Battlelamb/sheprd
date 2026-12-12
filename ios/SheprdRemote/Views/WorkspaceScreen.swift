@@ -102,6 +102,17 @@ struct WorkspaceScreen: View {
                         }
                     }
                 }
+                NavigationLink {
+                    AutomationScreen(device: key.device, workspace: key.workspace)
+                } label: {
+                    WorkspaceRowLabel {
+                        HStack(spacing: Tokens.Space.l) {
+                            Image(systemName: "bolt").font(.system(size: Tokens.Icon.sm, weight: .semibold))
+                                .frame(width: 28, height: 28).background(.fill.secondary, in: .rect(cornerRadius: 28 * 0.28))
+                            Text("Automations")
+                        }
+                    }
+                }
             }
             .navigationLinkIndicatorVisibility(.hidden)
             Section {

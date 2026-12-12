@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -113,6 +114,7 @@ fun WorkspaceDetailScreen(
     onBack: () -> Unit,
     onOpenChat: (PaneKey, String) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
+    onOpenAutomations: (WorkspaceKey) -> Unit,
     onOpenChanges: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
 ) {
@@ -235,6 +237,11 @@ fun WorkspaceDetailScreen(
                                 leadingContent = { Icon(Icons.Default.Computer, contentDescription = null) },
                                 trailingContent = { MachineStatusBadge(machine.presentedStatus) },
                                 modifier = Modifier.clickable { onOpenComputer(machine.computer.device) },
+                            )
+                            ListItem(
+                                headlineContent = { Text("Automations") },
+                                leadingContent = { Icon(Icons.Default.Bolt, contentDescription = null) },
+                                modifier = Modifier.clickable { onOpenAutomations(key) },
                             )
                             if (workspace.branch != null) {
                                 ListItem(

@@ -30,6 +30,23 @@ sealed class DetailRoute {
     @Serializable @SerialName("workspace")
     data class Workspace(val key: WorkspaceKey) : DetailRoute()
 
+    @Serializable @SerialName("automations")
+    data class Automations(
+        val device: String,
+        val workspace: String? = null,
+        val script: String? = null,
+        val run: Long? = null,
+        val editing: Boolean = false,
+        val repo: String? = null,
+    ) : DetailRoute() {
+        // Keep the draft while visiting the author chat. Never put its text
+        // or the host's script in saved instance state.
+        @kotlinx.serialization.Transient
+        internal var returningDraft: org.sheprd.model.AutomationDraft? = null
+        @kotlinx.serialization.Transient
+        internal var authorPane: PaneKey? = null
+    }
+
     @Serializable @SerialName("changes")
     data class Changes(val key: WorkspaceKey) : DetailRoute()
 

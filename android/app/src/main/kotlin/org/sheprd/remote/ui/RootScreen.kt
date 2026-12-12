@@ -396,6 +396,7 @@ fun RootScreen(
             onOpenChat = { k, t -> open(DetailRoute.Chat(k, t)) },
             onOpenTerm = { k, t -> open(DetailRoute.Term(k, t)) },
             onOpenWorkspace = { k -> open(DetailRoute.Workspace(k)) },
+            onOpenAutomations = { open(DetailRoute.Automations(it)) },
             onOpenComputer = { d -> open(DetailRoute.Computer(d)) },
             onOpenPullRequest = { pr -> open(DetailRoute.PullRequest(pr)) },
             onOpenIssue = { issue -> open(DetailRoute.Issue(issue)) },

@@ -24,6 +24,7 @@ private final class IndexedWorkspacesDataSource: UITableViewDiffableDataSource<S
 final class WorkspacesListController: UIViewController, UITableViewDelegate {
     struct Actions {
         var openWorkspace: (WorkspaceKey) -> Void = { _ in }
+        var openAutomations: (String) -> Void = { _ in }
         var openDetails: (String) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
         var pairAgain: () -> Void = {}
@@ -358,6 +359,9 @@ final class WorkspacesListController: UIViewController, UITableViewDelegate {
                 self?.model.creating = .project(device: data.device)
             })
         }
+        topItems.append(UIAction(title: "Automations", image: UIImage(systemName: "bolt")) { [weak self] _ in
+            self?.actions.openAutomations(data.device)
+        })
         let presenceState: UIMenuElement.State = data.computer.presence ? .on : .off
         topItems.append(UIAction(
             title: "Hold Alerts at the Desk",

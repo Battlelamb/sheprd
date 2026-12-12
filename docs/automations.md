@@ -15,6 +15,68 @@ automations (`[sidebar] automations = false`). Sheprd then leaves the
 section off the activity bar and neither reads nor starts any host's daemon;
 daemons already running keep running their approved scripts.
 
+## On a paired phone
+
+In **Workspaces**, open a computer’s menu and choose **Automations**.
+The same row inside a workspace starts with its project selected when
+the computer can match it to a registered checkout. Choose another project,
+**Personal**, or **All projects** on that computer. The phone shows the
+host’s next firing in your local time alongside the schedule and its zone.
+The computer owns the clock, caps, approvals and run records.
+
+| Workspace before | Workspace with Automations | Project and recent outcomes |
+| --- | --- | --- |
+| ![Existing workspace](images/mobile-automations/before.png) | ![Workspace entry](images/mobile-automations/after.png) | ![Automations on Studio](images/mobile-automations/list.png) |
+
+These iPhone simulator examples use a synthetic workspace and script reports.
+The Android app has the same actions in its workspace and computer menus.
+
+- Open a script for its triggers, host plan and last 50 runs. Tap a run for
+  step outcomes and the last 200 lines or 16 KiB per step, whichever fits.
+  Output is filtered for known secrets and control characters. Treat scripts,
+  plans and logs as sensitive. An agent link requires a matching live pane
+  and workspace on that computer.
+- **Run now** asks you to confirm the computer, script, trigger and plan.
+  Select one open workspace for a space trigger. A trigger without inputs
+  runs its full action. Use desktop for other inputs, ambiguous checkouts,
+  or scripts that depend on worktree setup commands. Pause and disable affect
+  future firings. Stopping the current run does not undo completed steps.
+- **New automation** builds a notification or agent task from the form.
+  Choose manual, a time and days, an interval, five-field cron, commit or
+  push. PR events in the form send notifications for PRs with agents.
+  Leave the time zone blank for computer time or enter an IANA zone for
+  clock and cron schedules. Review agent permissions, costs and the number
+  of matching spaces, especially when reusing a chat.
+- **Draft with an agent** starts a separate chat in the workspace you choose
+  after you confirm sending your description. It can spend tokens. Copy the
+  Luau reply into the editor. Review the full host-generated plan and source,
+  then save to a registered repository. An unchanged phone template reopens
+  in the form. Custom scripts open as Luau so you can edit their triggers
+  without dropping other steps. Pending, invalid, personal and running scripts
+  need desktop editing. Each save adds a unique revision comment and requires
+  fresh approval on the computer. Saving alone cannot start the script.
+
+### Phone API and recovery
+
+The paired device reads `GET /api/v2/automations` (optionally with
+`?script=<id>`) and `GET /api/v2/automations/runs/<id>`. These project
+`sheprd-automate status`, `runs` and `runs show` JSON. The authenticated
+`POST /api/v2/automations/actions` accepts an intent UUID and a typed request
+for run-now, stop, pause, resume, enable, disable, check or save. Check uses
+the same Luau planner as `sheprd-automate check`. Save rechecks the approved
+base revision, destination, proposed bytes and plan. Mobile drafts are
+limited to 64 KiB, plans to 128 KiB. There is no mobile approval, repository
+registration, global pause or cap change.
+
+Use an updated computer with the automation tools installed. Demo mode
+and the sidebar opt-out block these calls. Offline summaries can be stale.
+No writes are queued on the phone. If the connection drops while submitting,
+refresh history or inspect the file on the computer before trying again.
+A submission acknowledges a request, not a completed run. The computer keeps
+up to 4,096 device-scoped receipts for seven days. Repeating the same intent
+returns its recorded result or an uncertain outcome without resubmitting.
+A new confirmation is a new intent.
+
 ## A script
 
 Scripts live in `.herdr/automations/NAME.luau` in a repository, or in

@@ -5,6 +5,8 @@
 pub(crate) enum Menu {
     /// The agents the chat may still switch to.
     Agent,
+    HomeHosts,
+    HomeModes,
     /// The agent's older list of session modes.
     Modes,
     /// The choices of one setting, by id.

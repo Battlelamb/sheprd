@@ -26,7 +26,6 @@ on:
       - 'crates/sheprd-traces/src/**/card*'
       - 'crates/sheprd-traces/src/**/card/**'
       - 'assets/card-fonts/**'
-      - 'ios/SheprdRemote/Fonts/FiraCode-*.ttf'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
       # What runs a chat's Luau components, and the cases they are tested on.
@@ -48,7 +47,6 @@ on:
       - 'crates/sheprd-traces/src/**/card*'
       - 'crates/sheprd-traces/src/**/card/**'
       - 'assets/card-fonts/**'
-      - 'ios/SheprdRemote/Fonts/FiraCode-*.ttf'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
       - 'design/components/**'

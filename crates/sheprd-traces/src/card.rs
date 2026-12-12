@@ -145,8 +145,8 @@ pub(crate) fn mobile_png(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, Error> 
         let faces: &[&[u8]] = &[
             include_bytes!("../../../assets/card-fonts/NotoSans-Regular.latin-subset.ttf"),
             include_bytes!("../../../assets/card-fonts/NotoSans-Bold.latin-subset.ttf"),
-            include_bytes!("../../../ios/SheprdRemote/Fonts/FiraCode-Regular.ttf"),
-            include_bytes!("../../../ios/SheprdRemote/Fonts/FiraCode-Bold.ttf"),
+            include_bytes!("../../../assets/card-fonts/FiraCode-Regular.ttf"),
+            include_bytes!("../../../assets/card-fonts/FiraCode-Bold.ttf"),
         ];
         for face in faces {
             db.load_font_data(face.to_vec());

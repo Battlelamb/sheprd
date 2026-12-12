@@ -44,6 +44,10 @@ targets:
       # Bundled as is, folders kept: Luau/pull-requests/main.luau.
       - path: Luau
         type: folder
+      - path: ../assets/card-fonts/FiraCode-Regular.ttf
+        buildPhase: resources
+      - path: ../assets/card-fonts/FiraCode-Bold.ttf
+        buildPhase: resources
       - path: ../assets/card-fonts/notices/UsageCardFonts.txt
         buildPhase: resources
       # What runs a chat's Luau components, shared with Android.

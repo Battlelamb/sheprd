@@ -37,6 +37,34 @@
     }
   }
 
+  function expired(pill) {
+    return pill.dataset.expires !== undefined && Date.now() / 1000 >= Number(pill.dataset.expires);
+  }
+
+  function expire(pill) {
+    const label = pill.querySelector(".rich-button-label");
+    pill.className = "rich-button rich-button-expired";
+    pill.disabled = true;
+    pill.title = "This link has expired";
+    pill.replaceChildren(el("span", "rich-button-label", label ? label.textContent : ""));
+    delete pill.dataset.expires;
+  }
+
+  // One check for every button still on the page that has yet to expire,
+  // so a reply redrawn or removed leaves nothing behind.
+  let expiryTimer = null;
+  function watchExpiry() {
+    if (expiryTimer !== null) return;
+    expiryTimer = setInterval(() => {
+      const waiting = document.querySelectorAll(".rich-button[data-expires]");
+      for (const pill of waiting) if (expired(pill)) expire(pill);
+      if (!document.querySelector(".rich-button[data-expires]")) {
+        clearInterval(expiryTimer);
+        expiryTimer = null;
+      }
+    }, 1000);
+  }
+
   function buttons(block) {
     const row = el("div", "rich-buttons");
     block.buttons.forEach((button, index) => {
@@ -50,23 +78,14 @@
       pill.append(hint);
       // A link past its expiry draws muted and does nothing, as in the apps,
       // including while the page stays open past it.
-      const expired = () => button.expires != null && Date.now() / 1000 >= button.expires;
-      const expire = () => {
-        pill.className = "rich-button rich-button-expired";
-        pill.disabled = true;
-        pill.title = "This link has expired";
-        pill.replaceChildren(el("span", "rich-button-label", button.label));
-      };
       pill.addEventListener("click", () => {
-        if (expired()) expire();
+        if (expired(pill)) expire(pill);
         else copyText(button.url, pill, hint);
       });
-      if (expired()) {
-        expire();
-      } else if (button.expires != null) {
-        const wait = button.expires * 1000 - Date.now();
-        // Timers past about 24 days fire at once; the click checks those.
-        if (wait < 2 ** 31 - 1) setTimeout(expire, wait);
+      if (button.expires != null) {
+        pill.dataset.expires = String(button.expires);
+        if (expired(pill)) expire(pill);
+        else watchExpiry();
       }
       row.append(pill);
     });

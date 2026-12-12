@@ -6,11 +6,13 @@ error-vcs-demo-host = 데모의 호스트에서는 Git이 실행되지 않습니
 
 error-vcs-checkpoint-branch = 이 체크포인트는 다른 브랜치에서 만들었습니다. 복원하려면 그 브랜치를 체크아웃하세요.
 error-vcs-checkpoint-busy = merge, rebase, cherry-pick, revert가 진행 중입니다. 먼저 마치거나 중단하세요.
+error-vcs-checkpoint-claimed = 이 체크아웃에서 다른 Git 변경이 진행 중입니다. 끝난 뒤 다시 시도하세요.
 error-vcs-checkpoint-checkout = 호스트에서 이 브랜치의 체크아웃을 찾지 못했습니다.
 error-vcs-checkpoint-missing = 이 체크포인트가 더 이상 없습니다.
 error-vcs-checkpoint-output = 체크포인트 출력을 이해하지 못했습니다.
 error-vcs-checkpoint-script = 체크포인트 Git 명령이 실패했습니다
 error-vcs-checkpoint-thread = 체크포인트 작업자를 시작하지 못했습니다
+error-vcs-checkpoint-unclaimable = 이 호스트에는 Perl도 flock도 없어 복원 중 다른 Git 변경을 막을 수 없습니다.
 error-vcs-checkpoint-unborn = 이 체크아웃에는 아직 커밋이 없어서 체크포인트도 없습니다.
 error-vcs-checkpoint-worker = 체크포인트 작업자가 멈췄습니다.
 

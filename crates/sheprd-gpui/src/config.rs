@@ -124,7 +124,7 @@ pub use padding::Padding;
 pub(crate) use padding::{Axis, MAX_PADDING, Side, Sides};
 pub use power::{Power, StillMotion};
 pub use remote::RemoteConfig;
-pub(crate) use scrollbar::ScrollbarWidth;
+pub(crate) use scrollbar::{ScrollbarGrabWidth, ScrollbarWidth};
 use serde::Deserialize;
 pub use sheprd_backend::TerminalBackend;
 pub use sheprd_orchestrator::azure::Config as AzureDevOpsConfig;
@@ -306,6 +306,7 @@ pub struct Config {
     /// server) whose findings the chat's right pane shows.
     #[cfg(feature = "reviews")]
     pub reviews: ReviewsConfig,
+    pub(crate) scrollbar_grab_width: ScrollbarGrabWidth,
     pub(crate) scrollbar_width: ScrollbarWidth,
     pub show_agents: bool,
     /// The "Agents" title row above the agents list, which also holds the sort
@@ -542,6 +543,7 @@ impl Default for Config {
             remove_merged_worktrees: false,
             #[cfg(feature = "reviews")]
             reviews: ReviewsConfig::default(),
+            scrollbar_grab_width: ScrollbarGrabWidth::default(),
             scrollbar_width: ScrollbarWidth::default(),
             show_agents: true,
             show_agents_header: true,
@@ -906,6 +908,7 @@ impl Config {
             .or(settings.show_system_load)
             .unwrap_or(true);
         config.remove_merged_worktrees = settings.remove_merged_worktrees.unwrap_or(false);
+        config.scrollbar_grab_width = settings.scrollbar_grab_width;
         config.scrollbar_width = settings.scrollbar_width;
         config.show_agents = settings.show_agents.unwrap_or(true);
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);

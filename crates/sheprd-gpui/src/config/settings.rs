@@ -65,6 +65,7 @@ pub(super) struct Settings {
     pub(super) remove_merged_worktrees: Option<bool>,
     #[cfg(feature = "reviews")]
     pub(super) reviews: Option<ReviewsConfig>,
+    pub(super) scrollbar_grab_width: ScrollbarGrabWidth,
     pub(super) scrollbar_width: ScrollbarWidth,
     pub(super) show_agents: Option<bool>,
     pub(super) show_agents_header: Option<bool>,

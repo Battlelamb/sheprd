@@ -9,9 +9,8 @@ use gpui::{prelude::*, *};
 use grip::Across;
 pub(crate) use grip::{Grip, GripHold, THICKNESS as GRIP_THICKNESS};
 
-/// How wide the grabbable edge is, laid over the panel's border: wide
-/// enough to find without aiming, as a scrollbar's band is.
-pub(crate) const HANDLE: f32 = crate::scrollbar::EDGE;
+/// The panel's resize strip is independent of the scrollbar grab width.
+pub(crate) const HANDLE: f32 = 16.;
 /// The share of the surrounding space a panel may take.
 const MAX_SHARE: f32 = 0.6;
 /// A stored width beyond this is not a real panel.

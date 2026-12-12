@@ -160,7 +160,6 @@ impl SheprdWindow {
                 self.theme.muted,
                 grip,
             )
-            .debug_selector(|| "chat-scroll-track".into())
             .into_any_element()
         });
         std::iter::once(keep_current(chat.list.clone(), column, drawn).into_any_element())

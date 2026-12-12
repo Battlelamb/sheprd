@@ -44,7 +44,7 @@ fn overflowing_panes_show_a_thumb_that_drags_them(cx: &mut TestAppContext) {
             area.right()
         };
         // Grabbable across the whole band, though it draws slimmer.
-        assert_eq!(thumb.size.width, px(crate::scrollbar::EDGE), "{pane}");
+        assert_eq!(thumb.size.width, px(16.), "{pane}");
         assert!(
             (thumb.right() - expected_right).abs() <= px(1.),
             "{pane} is aligned: thumb={thumb:?}, area={area:?}, expected_right={expected_right:?}"

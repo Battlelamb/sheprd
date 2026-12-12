@@ -26,6 +26,7 @@ mod jump;
 mod layout;
 mod live_screen;
 mod loading;
+mod long_form;
 mod luau;
 mod machine;
 mod next_steps;
@@ -41,7 +42,7 @@ pub(crate) mod rail;
 mod resume;
 mod rich;
 pub(crate) mod running;
-mod scrollbar;
+pub(super) mod scrollbar;
 pub(crate) mod selection;
 mod sent;
 mod settings;
@@ -116,6 +117,11 @@ impl SheprdWindow {
     /// The configured reading width, or the entire available conversation
     /// area, less a host's ruler on either side.
     pub(super) fn chat_column(&self, content: impl IntoElement) -> Div {
+        self.chat_column_filling(content, false)
+    }
+
+    /// [`Self::chat_column`], filling the height it is given when `fill`.
+    fn chat_column_filling(&self, content: impl IntoElement, fill: bool) -> Div {
         let width = self.config.chat.max_width;
         let ruler = self.chat_ruler().then_some(px(super::turns::MIN_GUTTER));
         div()
@@ -123,12 +129,14 @@ impl SheprdWindow {
             .flex()
             .justify_center()
             .when_some(ruler, Styled::px)
+            .when(fill, |column| column.flex_1().min_h_0())
             .child(
                 div()
                     .debug_selector(|| "chat-reading-column".into())
                     .w_full()
                     .min_w_0()
                     .when(width != 0, |column| column.max_w(px(f32::from(width))))
+                    .when(fill, |column| column.flex().flex_col())
                     .child(content),
             )
     }
@@ -337,10 +345,12 @@ impl SheprdWindow {
         let pane_id = chat.target.pane_id.clone();
         chat.text_geometry.begin_frame();
         chat.prepared.visuals.begin_frame();
+        let long_form = chat.long_form.open && chat.input() == ChatInput::Composer;
         let home = chat.shows_home();
+        let listed = !(chat.session.synced() && chat.session.transcript().entries.is_empty());
         let entries = if home {
             self.chat_home_heading().into_any_element()
-        } else if chat.session.synced() && chat.session.transcript().entries.is_empty() {
+        } else if !listed {
             self.render_chat_empty(chat).into_any_element()
         } else {
             let pane_id = pane_id.clone();
@@ -477,6 +487,7 @@ impl SheprdWindow {
                     )
                     .child(
                         div()
+                            .relative()
                             .flex_1()
                             .min_w_0()
                             .flex()
@@ -487,6 +498,9 @@ impl SheprdWindow {
                                     .flex_col()
                                     .flex_1()
                                     .min_h_0()
+                                    // The long-form editor leaves the latest
+                                    // lines of the conversation in view.
+                                    .when(long_form, |view| view.flex_none().h(relative(0.22)))
                                     .when_some(chat.text_focus.as_ref(), |view, focus| {
                                         view.track_focus(focus)
                                     })
@@ -533,10 +547,12 @@ impl SheprdWindow {
                                     .map(|content| self.chat_column(content)),
                             )
                             .when(chat.input() != ChatInput::Terminal, |view| {
+                                let composer = self.render_chat_composer(chat, cx);
                                 view.pb(self.backend_label_height())
-                                    .child(self.chat_column(self.render_chat_composer(chat, cx)))
+                                    .child(self.chat_column_filling(composer, long_form))
                                     .when(home, |view| view.child(self.chat_home_footer(chat, cx)))
-                            }),
+                            })
+                            .children(self.chat_scrollbar(chat, listed, cx)),
                     )
                     .children(self.render_chat_rail(chat, bounds, cx)),
             )

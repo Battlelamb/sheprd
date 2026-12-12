@@ -30,6 +30,7 @@ fn submit(
     connect(view, peer, cx);
     Arc::make_mut(view.live.snapshot.as_mut().unwrap()).workspaces = snapshot(7).workspaces;
     view.open_workspace_menu("w3", Default::default(), window, cx);
+    view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
     view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
     view.menu.input = Some(DialogInput::new(branch.into()));
     view.submit_workspace_dialog(window, cx);

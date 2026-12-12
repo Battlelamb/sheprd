@@ -7,6 +7,7 @@ struct BranchList: View {
     @Environment(\.dismiss) private var dismiss
     let branches: [String]
     @Binding var selection: String?
+    var bases: [NewSources.Base] = []
     @State private var query = ""
 
     var body: some View {
@@ -14,6 +15,9 @@ struct BranchList: View {
         List(shown, id: \.self) { branch in
             PickRow(selected: branch == selection) {
                 Label(branch, systemImage: "arrow.triangle.branch").font(.body.monospaced()).lineLimit(1)
+                if let tip = bases.first(where: { $0.name == branch }) {
+                    Text(String(tip.commit.prefix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
+                }
             } pick: {
                 selection = branch
                 dismiss()
@@ -28,7 +32,7 @@ struct BranchList: View {
             }
         }
         .searchable(text: $query, prompt: "Branches")
-        .navigationTitle("Branch")
+        .navigationTitle(bases.isEmpty ? "Branch" : "Base")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

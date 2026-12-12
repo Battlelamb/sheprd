@@ -42,7 +42,7 @@ internal fun CardDesignPickerSample() {
     var sharing by remember { mutableStateOf(false) }
     SheetMock("Share on X") {
         CardDesignPicker(
-            options = YouCardDesign.entries.map { CardDesignOption(it.wire, it.label, it.blurb, it.aspectRatio) },
+            options = YouCardDesign.entries.map { it.option() },
             selectedId = selected,
             onSelect = { selected = it },
             preview = { previews[it.id] ?: CardPreview.Loading },
@@ -62,6 +62,7 @@ internal fun CardDesignPickerSample() {
                     previews[option.id] = image?.let { CardPreview.Ready(it) } ?: CardPreview.Unavailable("The card could not be read")
                 }
             },
+            onExport = { "Sample image" },
             onShare = {
                 sharing = true
                 scope.launch {
@@ -77,7 +78,7 @@ internal fun CardDesignPickerSample() {
 }
 
 /**
- * The cost card picker with the bundled sample cost cards (Classic and Receipt), as the Cost and
+ * The cost card picker with the four bundled sample cost cards, as the Cost and
  * Tokens tabs share them; Share shows its progress for a moment.
  */
 @Composable
@@ -105,6 +106,7 @@ internal fun CostCardPickerSample() {
                     previews[option.id] = image?.let { CardPreview.Ready(it) } ?: CardPreview.Unavailable("The card could not be read")
                 }
             },
+            onExport = { "Sample image" },
             onShare = {
                 sharing = true
                 scope.launch {

@@ -11,7 +11,7 @@ use sheprd_chat_protocol::{
     },
 };
 
-use crate::sharing::{Content, Error, Result};
+use crate::sharing::{Content, Error, Result, redact};
 
 const MAX_ENTRIES: usize = 256;
 const MAX_TEXT: usize = 16 * 1024;
@@ -395,7 +395,7 @@ fn filter(kind: &EntryKind, content: Content) -> Option<EntryKind> {
             })
         }
         EntryKind::Agent { text: body } => Some(EntryKind::Agent {
-            text: text(body, MAX_TEXT),
+            text: text(&redact::private_fields(body), MAX_TEXT),
         }),
         EntryKind::Tool(tool) if content.tools => {
             let mut remaining = MAX_TEXT;

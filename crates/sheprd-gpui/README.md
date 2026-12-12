@@ -959,6 +959,22 @@ together; invalid edits keep the last valid settings and show a load error.
 Reload waits while a theme preview/save is active. The manual GUI config reload
 action remains available; daemon config reload is separate.
 
+To adjust vertical scrollbars, put either or both of these config-only
+settings above the first table in `config-gpui.local.toml`. Values are whole
+numbers in logical pixels.
+
+```toml
+scrollbar_width = 6        # Resting width, 2–12
+scrollbar_grab_width = 24  # Hover and drag area, 8–48 (default 16)
+```
+
+The thumb defaults to 6 pixels and doubles in width on hover or drag, up to
+12 pixels. Increase `scrollbar_grab_width` to make it easier to catch without
+changing its appearance. The grab area always covers at least the expanded
+thumb and its 2-pixel outer margin. This applies to chat, orchestrator,
+review and Settings. Terminal scrollbars keep a one-column grab area to
+preserve text selection. Update notes display only the resting thumb.
+
 Settings opens a separate, reusable native window with **Appearance, Fonts,
 Indicators, Sound, Notifications, Integrations, Plugins, Code, and General** in
 a sidebar. General lists every optional `[features]` flag with a switch and a
@@ -2641,8 +2657,10 @@ process details or agent sessions, which is why Teleport uses the CLI.
 ## Where A New Worktree Opens
 
 In **New worktree**, **Backend** shows the selection for this checkout. Choose
-**Herdr 1**, **Herdr 2**, **tmux** (in tmux-enabled builds), or **T3 Code**
-before creating it. For T3 Code, pair once on the destination host with
+**Herdr**, **T3 Code**, or **tmux** when available on the destination host.
+Sheprd remembers the last choice and defaults to Herdr. Herdr uses Herdr 2
+when available. A muted note explains when Sheprd falls back to Herdr 1.
+For T3 Code, pair once on the destination host with
 `sheprd-t3 pair --token-file ~/.sheprd-t3-token`. Sheprd starts a T3 thread
 in the new checkout and opens it as a chat. The dialog choice applies to this
 creation and leaves the terminal preference in Settings intact.

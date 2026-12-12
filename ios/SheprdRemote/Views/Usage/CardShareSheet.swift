@@ -1,5 +1,6 @@
 import SheprdRemoteCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What a share card draws, once its summary is read: the summary's JSON,
 /// which names the card, and the post's text.
@@ -37,6 +38,11 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
     /// Reads the summary again.
     let reload: () async -> Void
     let fetch: ShareCardStore<Design>.Fetch
+    typealias MakeVideo = @MainActor (@MainActor @Sendable (String) -> Void) async throws -> URL
+    let makeVideo: MakeVideo?
+    let previewFrame: (@MainActor (Int) async throws -> Data)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var animated: UIImage?
 
     @Environment(\.dismiss) private var dismiss
     /// The design last shared, picked first next time.
@@ -45,7 +51,9 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
     @State private var anchor = ShareAnchor()
     /// Share was tapped before the summary or the card was read.
     @State private var waiting = false
-    @State private var error: String?
+    @State private var saving = false
+    @State private var videoTask: Task<Void, Never>?
+    @State private var feedback: String?
 
     init(
         store: ShareCardStore<Design>,
@@ -56,6 +64,8 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
         readingNote: String,
         designKey: String,
         reload: @escaping () async -> Void,
+        previewFrame: (@MainActor (Int) async throws -> Data)? = nil,
+        makeVideo: MakeVideo? = nil,
         fetch: @escaping ShareCardStore<Design>.Fetch
     ) {
         self.store = store
@@ -65,21 +75,34 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
         self.summaryFailure = summaryFailure
         self.readingNote = readingNote
         self.reload = reload
+        self.makeVideo = makeVideo
+        self.previewFrame = previewFrame
         self.fetch = fetch
         _stored = AppStorage(wrappedValue: Design.preferred.rawValue, designKey)
     }
 
     var body: some View {
         NavigationStack {
-            CardDesignPicker(
-                selection: $selection,
-                phase: { store.phase(key($0), body: content?.body) },
-                load: load,
-                preparing: waiting,
-                note: note,
-                share: share
-            )
-            .padding(.vertical, Tokens.Space.l)
+            ScrollView {
+                CardDesignPicker(
+                    selection: $selection,
+                    phase: { design in
+                        let phase = store.phase(key(design), body: content?.body)
+                        if design.isVideo, design == selection, let animated, case let .ready(_, png) = phase {
+                            return .ready(animated, png: png)
+                        }
+                        return phase
+                    },
+                    preparing: waiting,
+                    note: note,
+                    copyImage: copyImage,
+                    saveImage: saveImage,
+                    saving: saving,
+                    share: share
+                )
+                .padding(.vertical, Tokens.Space.l)
+            }
+            .scrollBounceBehavior(.basedOnSize)
             .background(ShareAnchorView(anchor: anchor))
             .navigationTitle("Share on X")
             .navigationBarTitleDisplayMode(.inline)
@@ -92,15 +115,40 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .onAppear { selection = Design.stored(stored) }
-        // Once the summary is read, the picked card is read of it.
-        .task(id: content?.body) { load(selection) }
+        .onDisappear { videoTask?.cancel() }
+        .onChange(of: selection) {
+            animated = nil
+            feedback = nil
+        }
+        .onChange(of: reduceMotion) { animated = nil }
+        // The summary can arrive after the grid appears. Render the last pick
+        // first, then each remaining thumbnail from the same snapshot.
+        .task(id: content?.body) {
+            guard let content else { return }
+            let first = selection
+            await store.load(key(first), body: content.body, fetch: fetch)
+            for design in Design.allCases where design != first {
+                guard !Task.isCancelled else { return }
+                await store.load(key(design), body: content.body, fetch: fetch)
+            }
+        }
+        .task(id: selection.isVideo && ready && !reduceMotion) {
+            guard selection.isVideo, ready, !reduceMotion, let previewFrame else { return }
+            defer { if !Task.isCancelled { animated = nil } }
+            for index in stride(from: 0, to: 48, by: 2) {
+                let deadline = ContinuousClock.now.advanced(by: .milliseconds(125))
+                guard !saving, !waiting, let data = try? await previewFrame(index), !Task.isCancelled else { return }
+                animated = UIImage(data: data)
+                try? await Task.sleep(until: deadline, clock: .continuous)
+            }
+        }
         .onChange(of: ready) { _, ready in
             if ready, waiting { present() }
         }
         .onChange(of: failure) { _, failure in
             if waiting, let failure {
                 waiting = false
-                error = failure
+                feedback = failure
             }
         }
         .onChange(of: reading) { _, reading in
@@ -112,14 +160,9 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
         ShareCardStore<Design>.Key(source: source, design: design)
     }
 
-    private func load(_ design: Design) {
-        guard let content else { return }
-        Task { await store.load(key(design), body: content.body, fetch: fetch) }
-    }
-
     /// The line over the button: an error, else what is still read.
     private var note: String? {
-        if let error { return error }
+        if let feedback { return feedback }
         if content == nil, let summaryFailure { return summaryFailure }
         if waiting, content == nil { return readingNote }
         return nil
@@ -153,11 +196,72 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
             return
         }
         waiting = false
-        error = failure ?? "Could not prepare the card. Try again."
+        feedback = failure ?? "Could not prepare the card. Try again."
+    }
+
+    private var selectedPNG: Data? {
+        guard case let .ready(_, png) = store.phase(key(selection), body: content?.body) else { return nil }
+        return png
+    }
+
+    private func copyImage() {
+        guard let png = selectedPNG else { return }
+        UIPasteboard.general.setData(png, forPasteboardType: UTType.png.identifier)
+        feedback = "Image copied"
+    }
+
+    private func saveImage() {
+        if selection.isVideo {
+            exportVideo(save: true)
+            return
+        }
+        guard !saving, let png = selectedPNG else { return }
+        saving = true
+        feedback = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await LibrarySaver.saveImageToPhotos(png)
+                feedback = "Saved to Photos"
+            } catch {
+                feedback = error.localizedDescription
+            }
+        }
+    }
+
+    private func exportVideo(save: Bool) {
+        guard !saving, let makeVideo, let content else { return }
+        saving = true
+        feedback = "Preparing Replay…"
+        videoTask = Task {
+            defer {
+                saving = false
+                videoTask = nil
+            }
+            do {
+                let url = try await makeVideo { feedback = $0 }
+                var handedOff = false
+                defer { if !handedOff { try? FileManager.default.removeItem(at: url) } }
+                try Task.checkCancellation()
+                if save {
+                    feedback = "Saving to Photos…"
+                    try await LibrarySaver.saveToPhotos(url, video: true)
+                    feedback = "Saved to Photos"
+                } else {
+                    feedback = nil
+                    anchor.present(items: [url, content.text], temporaryFile: url) { dismiss() }
+                    handedOff = true
+                }
+            } catch is CancellationError {
+                feedback = nil
+            } catch {
+                feedback = error.localizedDescription
+            }
+        }
     }
 
     private func share() {
-        error = nil
+        feedback = nil
         stored = selection.rawValue
         if ready {
             present()
@@ -179,6 +283,10 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
     private func present() {
         waiting = false
         guard let content, let image = store.phase(key(selection), body: content.body).image else { return }
+        if selection.isVideo {
+            exportVideo(save: false)
+            return
+        }
         anchor.present(items: [ShareCardItem(image: image), content.text]) {
             dismiss()
         }

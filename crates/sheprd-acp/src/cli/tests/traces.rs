@@ -107,26 +107,27 @@ fn traces_commands_and_their_options() {
         parse(args(&["traces", "credit", "--range", "7d"])),
         Err(Error::UnknownOption("--range".into()))
     );
+    for design in sheprd_traces::usage::card::Design::ALL {
+        assert_eq!(
+            parse(args(&[
+                "traces",
+                "usage",
+                "--card",
+                "/tmp/cost.png",
+                "--design",
+                design.as_str()
+            ])),
+            Ok(Parsed::Traces(Command::Usage {
+                range: sheprd_traces::usage::summary::Range::Month,
+                host: None,
+                card: Some("/tmp/cost.png".into()),
+                design,
+                json: false,
+            }))
+        );
+    }
     assert_eq!(
-        parse(args(&[
-            "traces",
-            "usage",
-            "--card",
-            "/tmp/cost.png",
-            "--design",
-            "receipt"
-        ])),
-        Ok(Parsed::Traces(Command::Usage {
-            range: sheprd_traces::usage::summary::Range::Month,
-            host: None,
-            card: Some("/tmp/cost.png".into()),
-            design: sheprd_traces::usage::card::Design::Receipt,
-            json: false,
-        }))
-    );
-    // The cost card has no story design.
-    assert_eq!(
-        parse(args(&["traces", "usage", "--design", "story"])),
+        parse(args(&["traces", "usage", "--design", "poster"])),
         Err(Error::MissingValue("--design"))
     );
     assert_eq!(

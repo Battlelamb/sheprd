@@ -46,6 +46,12 @@ targets:
       # Bundled as is, folders kept: Luau/pull-requests/main.luau.
       - path: Luau
         type: folder
+      - path: ../assets/card-fonts/FiraCode-Regular.ttf
+        buildPhase: resources
+      - path: ../assets/card-fonts/FiraCode-Bold.ttf
+        buildPhase: resources
+      - path: ../assets/card-fonts/notices/UsageCardFonts.txt
+        buildPhase: resources
       # What runs a chat's Luau components, shared with Android.
       - path: ../design/components/kit.luau
         buildPhase: resources
@@ -102,7 +108,7 @@ targets:
         NSCameraUsageDescription: Sheprd reads the pairing QR code Sheprd shows on your computer, and takes photos you send to a chat.
         NSFaceIDUsageDescription: Sheprd asks for Face ID before a chat allows every tool call without asking, and before it opens a secret in your vault.
         NSMicrophoneUsageDescription: Sheprd listens while you dictate a prompt or talk to it, transcribing it on your phone.
-        NSPhotoLibraryAddUsageDescription: Sheprd saves pictures and videos from your chats to Photos when you ask.
+        NSPhotoLibraryAddUsageDescription: Sheprd saves usage cards, pictures and videos to Photos when you ask.
         NSSpeechRecognitionUsageDescription: Sheprd transcribes your dictated prompts and spoken commands on your phone.
         NSLocalNetworkUsageDescription: Sheprd talks to Sheprd on your computers over your local network.
         NSBonjourServices: [_herdr-remote._tcp]

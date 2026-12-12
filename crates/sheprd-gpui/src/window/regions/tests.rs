@@ -9,6 +9,7 @@ use sheprd_client::protocol::{
 };
 use std::sync::Arc;
 
+mod scrollbar;
 mod slides;
 
 fn rect(x: u16, y: u16, width: u16, height: u16) -> SurfaceRect {
@@ -66,6 +67,7 @@ fn look() -> Look {
         font_size: 14.,
         cell_width: 8.5,
         cell_height: 17.,
+        scrollbar_width: Default::default(),
         theme: crate::config::Theme::default(),
         ground: Default::default(),
     }

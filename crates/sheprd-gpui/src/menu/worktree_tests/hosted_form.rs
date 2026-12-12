@@ -27,6 +27,12 @@ fn a_layout_drawn_form_edits_the_windows_dialog(cx: &mut gpui::TestAppContext) {
         });
     });
     let published = state(cx);
+    let backends = published["backends"].as_array().unwrap();
+    assert_eq!(backends[0]["label"], "Herdr");
+    assert_eq!(backends[0]["key"], "herdr-core");
+    assert_eq!(backends[0]["on"], true);
+    assert!(!backends.iter().any(|row| row["key"] == "herdr"));
+    assert!(published["backend_hint"].is_null());
     assert_eq!(published["branch"]["value"], "worktree/login-work");
     assert_eq!(published["tabs"].as_array().unwrap().len(), 5);
     assert_eq!(

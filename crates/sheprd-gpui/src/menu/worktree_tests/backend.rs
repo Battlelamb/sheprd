@@ -8,17 +8,25 @@ fn worktree_backend_clicks_are_scoped_to_the_dialog(cx: &mut gpui::TestAppContex
     cx.update(|_, cx| view.update(cx, |view, _| view.config.features.acp_chats = true));
     open_dialog(&view, cx, false, Tab::New);
     let selected = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).worktree_backend());
-    assert_eq!(selected(cx), Backend::HERDR);
+    assert_eq!(selected(cx), Backend::CORE);
+    let mut expected = vec![Backend::CORE, Backend::T3];
+    if cfg!(feature = "tmux") {
+        expected.push(Backend::TMUX);
+    }
+    cx.update(|_, cx| assert!(view.read(cx).dialog_backends().eq(expected)));
+    assert!(cx.debug_bounds("worktree-backend-Herdr").is_some());
+    assert!(cx.debug_bounds("worktree-backend-Herdr 1").is_none());
+    assert!(cx.debug_bounds("worktree-backend-Herdr 2").is_none());
+    assert!(cx.debug_bounds("worktree-backend-hint").is_none());
     // A build without tmux does not show the choice at all.
     assert_eq!(
         cx.debug_bounds("worktree-backend-tmux").is_some(),
         cfg!(feature = "tmux")
     );
     for (choice, selector) in [
-        (Backend::CORE, "worktree-backend-Herdr 2"),
         (Backend::T3, "worktree-backend-T3 Code"),
         (Backend::TMUX, "worktree-backend-tmux"),
-        (Backend::HERDR, "worktree-backend-Herdr 1"),
+        (Backend::CORE, "worktree-backend-Herdr"),
     ] {
         if choice == Backend::TMUX && !cfg!(feature = "tmux") {
             continue;
@@ -28,10 +36,10 @@ fn worktree_backend_clicks_are_scoped_to_the_dialog(cx: &mut gpui::TestAppContex
         draw(cx);
         assert_eq!(selected(cx), choice);
     }
-    let core = cx.debug_bounds("worktree-backend-Herdr 2").unwrap();
-    cx.simulate_click(core.center(), gpui::Modifiers::none());
+    let t3 = cx.debug_bounds("worktree-backend-T3 Code").unwrap();
+    cx.simulate_click(t3.center(), gpui::Modifiers::none());
     open_dialog(&view, cx, false, Tab::New);
-    assert_eq!(selected(cx), Backend::HERDR);
+    assert_eq!(selected(cx), Backend::CORE);
 }
 
 #[gpui::test]
@@ -62,22 +70,36 @@ fn the_backend_last_created_on_is_offered_next_time(cx: &mut gpui::TestAppContex
     let submit = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| view.update(cx, |view, cx| view.submit_workspace_dialog(window, cx)))
     };
-    // Herdr 1's request cannot be sent without a connection, so nothing was
-    // created and nothing is remembered.
+    // Old preferences for Herdr 1 upgrade automatically on a capable host.
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.menu.worktree.as_mut().unwrap().last_backend = Some(Backend::HERDR);
+        });
+    });
+    assert_eq!(selected(cx), Backend::CORE);
+    // Simulate the same selection on a Herdr 1-only host.
+    let original = cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            std::mem::replace(
+                &mut view.core_terminals.hub,
+                crate::core_terminals::Hub::without_core_for_test(),
+            )
+        })
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("worktree-backend-hint").is_some());
     assert_eq!(selected(cx), Backend::HERDR);
     submit(cx);
     assert!(cx.update(|_, cx| view.read(cx).menu.error.is_some()));
     assert_eq!(remembered(cx), None);
-    // Picking a backend alone remembers nothing either.
-    let core = cx.debug_bounds("worktree-backend-Herdr 2").unwrap();
-    cx.simulate_click(core.center(), gpui::Modifiers::none());
-    assert_eq!(selected(cx), Backend::CORE);
-    assert_eq!(remembered(cx), None);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.core_terminals.hub = original;
+            view.config.features.acp_chats = true;
+        })
+    });
     open_dialog(&view, cx, false, Tab::New);
-    assert_eq!(selected(cx), Backend::HERDR);
-    // Creating on Herdr 2 does, and the next dialog offers it first.
-    let core = cx.debug_bounds("worktree-backend-Herdr 2").unwrap();
-    cx.simulate_click(core.center(), gpui::Modifiers::none());
+    assert_eq!(selected(cx), Backend::CORE);
     submit(cx);
     cx.update(|_, cx| {
         let view = view.read(cx);
@@ -88,9 +110,10 @@ fn the_backend_last_created_on_is_offered_next_time(cx: &mut gpui::TestAppContex
     open_dialog(&view, cx, false, Tab::New);
     assert_eq!(selected(cx), Backend::CORE);
     // A choice in the dialog still wins over the remembered one.
-    let herdr = cx.debug_bounds("worktree-backend-Herdr 1").unwrap();
-    cx.simulate_click(herdr.center(), gpui::Modifiers::none());
-    assert_eq!(selected(cx), Backend::HERDR);
+    let t3 = cx.debug_bounds("worktree-backend-T3 Code").unwrap();
+    cx.simulate_click(t3.center(), gpui::Modifiers::none());
+    assert_eq!(selected(cx), Backend::T3);
+    assert_eq!(remembered(cx), Some(Backend::CORE));
 }
 
 #[gpui::test]
@@ -101,9 +124,10 @@ fn a_remembered_backend_the_host_cannot_run_falls_back(cx: &mut gpui::TestAppCon
         crate::worktree_landing::Remembered::record_backend(Backend::T3, cx);
         view.update(cx, |view, _| view.config.features.acp_chats = false);
     });
-    // T3 Code needs chats, so the dialog offers this workspace's default.
+    // T3 Code needs chats, so the dialog defaults to Herdr.
     open_dialog(&view, cx, false, Tab::New);
-    assert_eq!(selected(cx), Backend::HERDR);
+    assert_eq!(selected(cx), Backend::CORE);
+    assert!(cx.debug_bounds("worktree-backend-T3 Code").is_none());
     cx.update(|_, cx| view.update(cx, |view, _| view.config.features.acp_chats = true));
     open_dialog(&view, cx, false, Tab::New);
     assert_eq!(selected(cx), Backend::T3);

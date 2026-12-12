@@ -64,7 +64,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import org.sheprd.github.GitHubTextSanitizer
+import org.sheprd.model.NewSources
+import org.sheprd.model.RecentWorkspace
+import org.sheprd.model.WorktreeBackend
+import org.sheprd.remote.ui.workspaces.BackendSegments
+import org.sheprd.remote.ui.workspaces.WorkspaceMenu
 import org.sheprd.model.ChatStart
 import org.sheprd.model.Home
 import org.sheprd.model.NewChatRequest
@@ -123,8 +131,23 @@ class ShareTargetActivity : FragmentActivity() {
             var userPickedThought by rememberSaveable { mutableStateOf(false) }
             var userPickedMode by rememberSaveable { mutableStateOf(false) }
             var autoAccept by rememberSaveable { mutableStateOf(prefs.getBoolean("autoAccept", false)) }
-            var branch by rememberSaveable { mutableStateOf(NewWorkspaceRequest.proposedBranch()) }
+            val proposal = rememberSaveable { NewWorkspaceRequest.proposedBranch() }
+            var editedBranch by rememberSaveable { mutableStateOf<String?>(null) }
             var title by rememberSaveable { mutableStateOf("") }
+            val slug = GitHubTextSanitizer.slug(title)
+            val branch = editedBranch ?: if (slug.isEmpty()) proposal else "worktree/$slug"
+            var recent by remember { mutableStateOf(app.fleet.recentWorkspace()) }
+            var preference by rememberSaveable { mutableStateOf<String?>(null) }
+            val preferred = preference ?: recent?.workspace?.backend
+            val backend = options?.backend(preferred)
+            val terminals = options?.shareTerminals(backend, loadingImages || images.isNotEmpty()).orEmpty()
+            var selectedTerminal by rememberSaveable { mutableStateOf<String?>(null) }
+            val terminal = selectedTerminal?.takeIf { it in terminals }
+            val createNew = mode == AndroidShareMode.WORKTREE && worktreeMode == AndroidWorktreeMode.CREATE_NEW
+            val usesProvider = !createNew || (backend != WorktreeBackend.T3 && terminal == null)
+            var bases by remember(selectedDevice, projectPath) { mutableStateOf(emptyList<NewSources.Base>()) }
+            var baseName by rememberSaveable(selectedDevice, projectPath) { mutableStateOf<String?>(null) }
+            val base = bases.firstOrNull { it.name == baseName } ?: bases.firstOrNull()
             var selectedChatId by rememberSaveable { mutableStateOf("") }
 
             var sending by remember { mutableStateOf(false) }
@@ -133,6 +156,16 @@ class ShareTargetActivity : FragmentActivity() {
             var unlocked by remember(settings.requireBiometricLock) { mutableStateOf(!settings.requireBiometricLock) }
             var lockMessage by remember { mutableStateOf<String?>(null) }
             val lifecycleOwner = LocalLifecycleOwner.current
+
+            LaunchedEffect(unlocked, createNew, selectedDevice, projectPath, options) {
+                if (!unlocked || !createNew || backend == null || projectPath.isBlank() || bases.isNotEmpty()) {
+                    return@LaunchedEffect
+                }
+                if (projectPath !in options?.folders.orEmpty()) delay(350)
+                val read = app.fleet.newSources(selectedDevice, projectPath.trim())
+                ensureActive()
+                bases = read?.bases.orEmpty()
+            }
 
             LaunchedEffect(initialUris, unlocked) {
                 if (!unlocked || imagesLoaded) return@LaunchedEffect
@@ -224,6 +257,7 @@ class ShareTargetActivity : FragmentActivity() {
                             .firstOrNull { it.computer.device == targetDevice }
                             ?.home
                         app.fleet.fetchHome(targetDevice).onSuccess { home ->
+                            recent = RecentWorkspace.latest(recent, listOf(targetDevice to home))
                             val currentLiveHome = app.fleet.state.value.machines
                                 .firstOrNull { it.computer.device == targetDevice }
                                 ?.home
@@ -327,8 +361,8 @@ class ShareTargetActivity : FragmentActivity() {
                 }
                 val selectedChat = fleetState.chatItems.firstOrNull { it.id == selectedChatId }
                 val canSend = !sending && !loadingImages && hasContent && when (mode) {
-                    AndroidShareMode.WORKTREE -> selectedDevice.isNotEmpty() && selectedAgent.isNotBlank() && when (worktreeMode) {
-                        AndroidWorktreeMode.CREATE_NEW -> projectPath.isNotBlank() && plausibleBranch(branch)
+                    AndroidShareMode.WORKTREE -> selectedDevice.isNotEmpty() && (!usesProvider || selectedAgent.isNotBlank()) && when (worktreeMode) {
+                        AndroidWorktreeMode.CREATE_NEW -> options != null && projectPath.isNotBlank() && NewWorkspaceRequest.plausibleBranch(branch)
                         AndroidWorktreeMode.CHOOSE_EXISTING -> effectiveWorkspaceId.isNotEmpty()
                     }
                     AndroidShareMode.EXISTING_CHAT -> selectedChat != null
@@ -416,15 +450,26 @@ class ShareTargetActivity : FragmentActivity() {
                                                                 val req = NewWorkspaceRequest(
                                                                     cwd = projectPath.trim(),
                                                                     branch = branch.trim(),
-                                                                    agent = selectedAgent.trim(),
+                                                                    agent = selectedAgent.trim().ifBlank { "codex" },
                                                                     prompt = prompt.trim(),
-                                                                    start = start,
+                                                                    start = start.takeIf { usesProvider },
+                                                                    backend = backend?.wire,
+                                                                    base = base?.commit,
+                                                                    opens = if (terminal != null) "shell" else null,
+                                                                    terminal = terminal,
                                                                     title = title.trim().ifEmpty { null },
                                                                 )
+                                                                val device = selectedDevice
                                                                 app.fleet.startWorktreeFromShare(
-                                                                    selectedDevice,
+                                                                    device,
                                                                     req,
                                                                     jpegs,
+                                                                    onMade = {
+                                                                        app.fleet.rememberWorkspace(RecentWorkspace.fromRequest(
+                                                                            device, req, selectedMachine?.home,
+                                                                            RecentWorkspace.START_NEW_BRANCH, preferred,
+                                                                        ))
+                                                                    },
                                                                     onStep = { step ->
                                                                         statusMessage = when (step) {
                                                                             "fetching" -> "Fetching branch…"
@@ -590,8 +635,32 @@ class ShareTargetActivity : FragmentActivity() {
                                     },
                                     autoAccept = autoAccept,
                                     onAutoAcceptChange = { autoAccept = it },
+                                    usesProvider = usesProvider,
+                                    newWorktreeOptions = {
+                                        if (backend != null) {
+                                            BackendSegments(options?.offeredBackends.orEmpty(), backend, !sending) {
+                                                preference = it.wire
+                                            }
+                                            if (terminals.isNotEmpty()) {
+                                                val label: (String?) -> String = { id ->
+                                                    if (id == null) "Chat" else "Terminal · $id"
+                                                }
+                                                WorkspaceMenu("Open in", label(terminal), listOf(null) + terminals,
+                                                    !sending, label) {
+                                                    preference = backend.wire
+                                                    selectedTerminal = it
+                                                }
+                                            }
+                                        } else if (options != null) {
+                                            Text("Update Sheprd on this computer to choose a backend.",
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        if (base != null) {
+                                            WorkspaceMenu("Base", base.label, bases, !sending, { it.label }) { baseName = it.name }
+                                        }
+                                    },
                                     branch = branch,
-                                    onBranchChange = { branch = it },
+                                    onBranchChange = { editedBranch = NewWorkspaceRequest.branchText(it) },
                                     title = title,
                                     onTitleChange = { title = it },
                                     enabled = !sending,
@@ -654,10 +723,5 @@ class ShareTargetActivity : FragmentActivity() {
             list.orEmpty()
         }
         else -> emptyList()
-    }
-
-    private fun plausibleBranch(name: String): Boolean {
-        val trimmed = name.trim()
-        return trimmed.isNotEmpty() && !trimmed.contains(' ') && !trimmed.contains("..") && !trimmed.startsWith('-')
     }
 }

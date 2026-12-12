@@ -147,6 +147,7 @@ impl Render for SheprdWindow {
             font_size: self.config.terminal.size,
             cell_width,
             cell_height,
+            scrollbar_width: crate::scrollbar::width(cx),
             theme: self.terminal_theme().clone(),
             ground,
         };

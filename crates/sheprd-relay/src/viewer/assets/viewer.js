@@ -1,5 +1,9 @@
 (() => {
   let fragment = location.hash.slice(1);
+  // The link Sheprd opens to continue the conversation. Kept only while it
+  // can still work: the worker takes `fragment` once joined, and this copy
+  // is dropped as soon as the link is revoked, expires, or the page goes.
+  let continueLink = "";
   // A link with a card names it after /share/; the viewer lives beside it.
   const landing = location.origin + location.pathname.replace(/[^/]*$/, "");
   history.replaceState(null, "", location.pathname);
@@ -988,6 +992,11 @@
       byId("join").textContent = isStatic ? "Open snapshot" : "Join session";
       byId("join-chips").hidden = name !== "join";
       byId("join-mode-chip").textContent = isStatic ? "Static snapshot" : "Live updates";
+      if (!["join", "connecting", "live", "snapshot", "reconnecting", "ended"].includes(name)) {
+        continueLink = "";
+      }
+      byId("continue").hidden = !continueLink;
+      if (!continueLink) byId("continue-note").hidden = true;
 
       const hasTranscript = rendered.size > 0;
       const showTranscript =
@@ -1478,12 +1487,36 @@
       fragment = "";
     };
 
+    // Opens Sheprd with this link. A browser without Sheprd stays on the
+    // page, so after a moment it says where to get it; leaving the page
+    // (Sheprd or the browser's prompt taking focus) cancels that.
+    let continueTimer = null;
+    function continueInSheprd() {
+      if (!continueLink) return;
+      byId("continue-note").hidden = true;
+      clearTimeout(continueTimer);
+      const left = () => clearTimeout(continueTimer);
+      addEventListener("blur", left, { once: true });
+      continueTimer = setTimeout(() => {
+        removeEventListener("blur", left);
+        if (continueLink && document.visibilityState === "visible" && document.hasFocus()) {
+          byId("continue-note").hidden = false;
+        }
+      }, 1500);
+      location.href = `sheprd://share?link=${encodeURIComponent(continueLink)}`;
+    }
+    byId("continue").onclick = continueInSheprd;
+    byId("continue-note-close").onclick = () => {
+      byId("continue-note").hidden = true;
+    };
+
     function invitation() {
       stopWorker();
       clearTimers();
       expiryMs = null;
       createdMs = null;
       isStatic = looksStatic(fragment);
+      continueLink = fragment && fragment.length + landing.length < 8192 ? `${landing}#${fragment}` : "";
       byId("expiry").textContent = isStatic ? "Available after opening" : "Available after joining";
       byId("expiry-exact").hidden = true;
       state(fragment && fragment.length + landing.length < 8192 ? "join" : "invalid");

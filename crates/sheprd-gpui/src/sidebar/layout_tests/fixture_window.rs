@@ -39,6 +39,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         hosted_menu_bar_seen: Default::default(),
         hosts_popover: false,
         suggestions: Default::default(),
+        chat_button_expiry: Default::default(),
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chat_rail_order: Vec::new(),

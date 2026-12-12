@@ -62,6 +62,8 @@ pub(crate) struct Session {
     acks: VecDeque<(CommandId, Option<Rejection>)>,
     /// The agent the program greeted with, until a transcript names one.
     agent: String,
+    /// Turn ends and model or thinking level changes, for the credit ledger.
+    credit: crate::usage::ledger::Boundary,
     /// The last change applied, or `None` when the next connection must
     /// start from a snapshot.
     cursor: Option<Cursor>,
@@ -454,6 +456,14 @@ impl Session {
     /// Applies one message, returning whether anything shown changed. An
     /// error ends the connection; the session keeps what it had.
     pub(crate) fn receive(&mut self, message: ServerMessage) -> Result<bool> {
+        let changed = self.apply(message)?;
+        if changed {
+            let _ = self.credit.observe(&self.transcript);
+        }
+        Ok(changed)
+    }
+
+    fn apply(&mut self, message: ServerMessage) -> Result<bool> {
         match message {
             ServerMessage::Welcome { agent, version, .. } => {
                 if version != VERSION {

@@ -226,8 +226,8 @@ opened a network socket.
 | `machine image [list]` | The images machines can start from. Exits 4 when there are none |
 | `machine image save MACHINE IMAGE` | Keep a shut down machine as an image. Exits 6 while it runs or is suspended |
 | `machine image delete IMAGE` | Add a notice to review deletion in Settings; the user confirms there. Machines made from it stay |
-| `machine setup [NAME]` | Opens a background machine tab with its setup guide docked beside it: sign in, install Sheprd Agent, allow its two permissions, and save an image, each checked by Sheprd before the next. A machine made from an image opens with it already |
-| `machine agent NAME` | Whether Sheprd Agent answers inside the running machine: its screen size in pixels and whether macOS lets it post input and take screenshots (see [Working inside a virtual Mac](#working-inside-a-virtual-mac)). Exits 1 when it does not answer |
+| `machine setup [NAME]` | Open a background VM tab with the setup guide on the right. It tracks automatic desktop setup on Linux and guides sign-in, agent installation and permissions on macOS |
+| `machine agent NAME` | Whether Sheprd Agent answers inside the running machine: its screen size in pixels and available capabilities, including input and screenshots (see [Linux VMs](#working-inside-a-linux-vm) and [virtual Macs](#working-inside-a-virtual-mac)). Exits 1 when it does not answer |
 | `machine exec NAME [--timeout S] [--cwd DIR] -- COMMAND...` | Run a command as the machine's logged-in user and print its output, as `cloud exec` does |
 | `machine screenshot NAME PATH` | Write a PNG of the machine's screen to PATH |
 | `machine click NAME X Y [--right] [--double]` | Click at a point of the machine's screen, in the screenshot's pixels |
@@ -490,6 +490,42 @@ The change applies live; `config get focus_follows_mouse` reads it back.
 An unnamed tab shows its number. To show its agent's terminal title instead,
 run `sheprd config set tab_labels.agent_title true`.
 
+### Working inside a Linux VM
+
+On a Linux KVM host, `sheprd machine new dev --os linux` creates an Ubuntu
+VM. Open it with `sheprd machine open dev`. The first boot resizes the disk
+and reboots. The guide on the right explains the text console and waits
+for Sheprd Agent to confirm the desktop is ready. Closing it leaves setup
+running. Reopen it with `sheprd machine setup dev` or **Set up for agents**
+in Virtual Machines settings. Once the desktop has reported ready, the
+guide stays closed on future starts.
+
+Leave the VM running with internet access for a few minutes while
+it installs Sway, XWayland, GNOME Web and the guest tools. The browser opens
+automatically. Click **Web** or **Terminal** in the top panel to launch
+either app, or press **Super+B** or **Super+Enter** inside the VM.
+
+Sheprd Agent starts with the Wayland session. Check for `desktop_ready` in
+`sheprd machine agent dev --json`. To open a page without waiting for the
+browser to exit, then inspect it once loaded, run
+
+```sh
+sheprd machine exec dev -- systemd-run --user --collect epiphany-browser https://example.com/
+sheprd machine screenshot dev /tmp/dev.png
+```
+
+Use `machine click`, `machine type` and `machine key` on the guest screen.
+The KVM tab maps the pointer to the visible guest image and uses the
+desktop’s own cursor. New KVM guests use Pixman to render Sway. If an
+older VM leaves stale blocks when windows move, add
+`export WLR_RENDERER=pixman` before `exec sway` in the guest’s
+`~/.bash_profile`. Save your work and restart the guest to apply it.
+
+If an older VM stops at a shell after reboot, check
+`sudo systemctl status sheprd-provision` inside the VM. If the installer
+was skipped or failed, run `sudo systemctl restart sheprd-provision`.
+On success it replaces the console login with the graphical session.
+
 ### Working inside a virtual Mac
 
 `machine list --json` includes `capacity: {"in_use": 2, "limit": 2, "available": 0, "others": 0}`
@@ -612,7 +648,7 @@ sheprd machine key test-1 cmd+s
 | `remote restart` | Restart the daemon from the binary beside the app, as after a rebuild or update; phones reconnect on their own. Exits 6 while the service is already changing |
 | `remote revoke DEVICE` | Ask in the window to revoke a paired device, named by its ID from `remote devices` or its name (a name two devices share is refused); the user confirms there |
 | `remote shares` | Active read-only shared sessions and uploaded static snapshots on this computer (share ID, pane, mode or history scope, tool flag, link-preview card, live grants/viewers when live, and relay; never link secrets). Exits 4 when there are none |
-| `remote share [--pane ID]` | Open the **Share this session** dialog in Sheprd for `ID` (default: the caller's or open chat pane), where the owner chooses live sharing or an encrypted static snapshot, previews guest-visible content, picks the link-preview card (none, activity, or transcript), sets the expiry up to the relay's maximum, and confirms creating, stopping, or deleting a read-only link |
+| `remote share [--pane ID]` | Open the **Share this session** dialog in Sheprd for `ID` (default: the caller's or open chat pane), where the owner chooses live sharing or an encrypted static snapshot, previews guest-visible content, picks the link-preview card (transcript by default, or activity), sets the expiry up to the relay's maximum, and confirms creating, stopping, or deleting a read-only link |
 
 Remote control is turned on in Settings > Remote control, or with
 `config set remote.enabled true`; the app then installs the `sheprd-remote-control`
@@ -1104,6 +1140,7 @@ browsers, and notification clicks invoke this directly.
 | `sheprd://device?id=ID` | Show the device `host list` names `ID` |
 | `sheprd://notification?tag=TAG` | Open the pane of a notification this app posted |
 | `sheprd://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
+| `sheprd://share?link=SHARE_URL` | Open **Continue a shared session** for the shared session or snapshot at `SHARE_URL` (percent-encoded, with its `#` secret), as a guest page's **Continue in Sheprd** button links it: Sheprd reads the conversation through `sheprd-remote-control share-open`, and the guest picks a folder and an agent; the new chat gets the conversation as a file named in a draft, and nothing is sent until the guest sends it |
 
 A link is untrusted input, checked by the command and again by the app: only
 those shapes, each parameter once, bounded lengths, no control characters, and

@@ -3896,11 +3896,11 @@ agent hidden and the keyboard with someone else.
 
 #### Explainer Kit
 
-Local pages can load a small kit the app serves at `/.herdr/kit.css` and
-`/.herdr/kit.js`, for interactive explainers and UI mockups: segmented
+Local pages can load a small kit the app serves at `/.sheprd/kit.css` and
+`/.sheprd/kit.js`, for interactive explainers and UI mockups: segmented
 controls, a row of steps with their status, the selected step's detail, an
 outcome, placeholders, and mockup variants with **Pick** buttons that call
-`sheprd.send`. `/.herdr/theme.css` carries the window's theme colors, so the
+`sheprd.send`. `/.sheprd/theme.css` carries the window's theme colors, so the
 page matches the app and follows a theme change on its next load. Dotted
 paths are never read from the page's folder, so these cannot hide a file of
 the page's own. Opened elsewhere, the kit falls back to its own light and

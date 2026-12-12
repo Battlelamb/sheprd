@@ -72,6 +72,7 @@ struct NewWorkspaceSheet: View {
 
     /// The workspace's name; empty, the computer names it.
     @State private var title = ""
+    @AppStorage("createWorkspaceInBackground") private var createInBackground = false
     @State private var opens = NewWorkspaceRequest.Opens.chat
     @State private var agent = ""
     @State private var prompt = ""
@@ -102,9 +103,9 @@ struct NewWorkspaceSheet: View {
             Form {
                 computerSection
                 projectSection
-                if sourcesKnown && backend != .t3 {
-                    Section("Opens in") {
-                        Picker("Opens in", selection: $opens.animation()) {
+                Section("Starts with") {
+                    if sourcesKnown && backend != .t3 {
+                        Picker("Starts with", selection: $opens.animation()) {
                             Text("Chat").tag(NewWorkspaceRequest.Opens.chat)
                             Text("Terminal").tag(NewWorkspaceRequest.Opens.shell)
                         }
@@ -123,6 +124,7 @@ struct NewWorkspaceSheet: View {
                                 .lineLimit(1...5)
                         }
                     }
+                    Toggle("Create in background", isOn: $createInBackground)
                 }
                 if landing == .chat && backend != .t3 {
                     Section("Agent") {
@@ -141,7 +143,7 @@ struct NewWorkspaceSheet: View {
             // chat's composer for the first prompt, as the chat will be.
             .safeAreaInset(edge: .bottom) {
                 if let creatingSince {
-                    CreatingBar(since: creatingSince, kind: start, uploading: uploading)
+                    CreatingBar(since: creatingSince, kind: start, uploading: uploading, background: createInBackground)
                 } else if landing == .chat {
                     FirstPromptComposer(
                         prompt: $prompt, pictures: $pictures, ready: ready, create: create
@@ -444,6 +446,7 @@ struct NewWorkspaceSheet: View {
 
     private func create() {
         guard ready, !creating, let device, let folder else { return }
+        let openAutomatically = !createInBackground
         let chatTitle = backend == .t3 ? "T3 Code" : landing == .shell ? (terminalAgent ?? "Terminal")
             : options?.agents.first { $0.id == agent }?.name ?? "Chat"
         let sessionApplies = (backend == nil || backend == .herdr) && preset?.device == device && preset?.folder == folder
@@ -482,24 +485,26 @@ struct NewWorkspaceSheet: View {
                 let request = withPictures
                 // The computer accepts it at once and the toast follows it;
                 // one too old for that is waited for here.
-                if try await model.startCreation(request, device: device, tabTitle: chatTitle, choices: choices, pictures: jpegs) {
+                if try await model.startCreation(
+                    request, device: device, tabTitle: chatTitle, choices: choices,
+                    pictures: jpegs, openAutomatically: openAutomatically
+                ) {
                     dismiss()
                     return
                 }
                 let created = try await model.fleet.call(device) { client, token in
                     try await client.createWorkspace(request, bearer: token)
                 }
-                model.remember(choices, asked: asked)
+                // Older computers return the result directly. Give it the
+                // same routing, prompt recovery and Open action as a polled job.
+                let item = PendingCreation(
+                    device: device, remote: "", request: request, pictures: jpegs, tabTitle: chatTitle,
+                    started: asked, navigations: model.navigations, openAutomatically: openAutomatically,
+                    choices: choices, step: .done
+                )
+                model.creations.append(item)
                 dismiss()
-                if request.opens == .shell {
-                    model.checkTerminalPrompt(request, created: created)
-                    if let pane = created.pane {
-                        model.pendingRoute = .term(PaneKey(device: device, pane: pane), title: request.title ?? chatTitle)
-                    }
-                    return
-                }
-                model.recentAgent = request.agent
-                model.opened(created, prompt: request.prompt, pictures: jpegs, start: request.start, device: device, title: chatTitle)
+                model.finishCreation(item.id, created)
             } catch {
                 problem = error.localizedDescription
             }
@@ -532,6 +537,7 @@ private struct CreatingBar: View {
     let kind: WorkspaceStart.Kind
     /// Pictures still uploading, which come before the computer's steps.
     var uploading = 0
+    let background: Bool
 
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
@@ -539,7 +545,8 @@ private struct CreatingBar: View {
                 ProgressView()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(step)
-                    Text("\(Int(max(0, context.date.timeIntervalSince(since)))) s · Opens once its computer is done")
+                    let seconds = Int(max(0, context.date.timeIntervalSince(since)))
+                    Text(background ? "\(seconds) s · Creating in background" : "\(seconds) s · Opens once its computer is done")
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }

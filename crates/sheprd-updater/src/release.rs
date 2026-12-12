@@ -536,7 +536,6 @@ fn newest_release(mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>) -> Resu
 /// version order, or there are as many as the notes can show.
 fn history(
     current: (u64, u64),
-    channel: UpdateChannel,
     mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>,
 ) -> Result<Vec<Release>> {
     let mut releases = Vec::new();
@@ -548,12 +547,13 @@ fn history(
                     .published()
                     .is_some_and(|version| version.0 < current.0)
             });
-        releases.extend(listing.into_iter().filter(|release| {
-            release.published().is_some()
-                // A stable installation never included a prerelease, so its notes
-                // are not part of what this user is being offered.
-                && (channel == UpdateChannel::Beta || !release.prerelease)
-        }));
+        // Every target already includes its preceding betas. Only production
+        // releases need separate headings in the compact dialog.
+        releases.extend(
+            listing
+                .into_iter()
+                .filter(|release| !release.prerelease && release.published().is_some()),
+        );
         // One more than shown, so the notes can say that some were left out.
         if complete || releases.len() > MAX_GROUPED_RELEASES {
             break;
@@ -569,7 +569,7 @@ fn parse_history(bytes: &[u8]) -> Result<Vec<Release>> {
     serde_json::from_slice(bytes).map_err(Error::ReleaseJson)
 }
 
-/// The notes for every release between the installed version and the target,
+/// The notes for production releases between the installed version and the target,
 /// newest first, each under its own heading: what a user several versions
 /// behind is actually getting, rather than only the newest release's notes.
 ///
@@ -762,7 +762,7 @@ fn check_with(
     // The grouped history is a nicety, so a listing that cannot be read — a
     // rate limit, a network blip, a body we did not expect — must never fail the
     // update: fall back to the target release's own notes.
-    let notes = history(current, channel, &mut fetch)
+    let notes = history(current, &mut fetch)
         .ok()
         .and_then(|releases| {
             history_notes(releases, current, &release.version, release.body.as_deref())

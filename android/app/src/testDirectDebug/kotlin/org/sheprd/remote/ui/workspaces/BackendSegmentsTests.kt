@@ -37,14 +37,18 @@ class BackendSegmentsTests {
                 BackendSegments(host.offeredBackends, selected, enabled) { preference = it.wire }
             }
         }
-        compose.onNodeWithText("Herdr 2").assertIsSelected()
+        compose.onNodeWithText("Herdr").assertIsSelected()
         compose.onNodeWithText("Herdr 1").assertDoesNotExist()
         compose.onNodeWithText("tmux").assertIsDisplayed().performClick().assertIsSelected()
-        compose.onNodeWithText("Herdr 2").assertIsNotSelected()
+        compose.onNodeWithText("Herdr").assertIsNotSelected()
         compose.runOnIdle { host = NewOptions(backends = listOf("herdr", "herdr-core")) }
         compose.onNodeWithText("tmux").assertDoesNotExist()
-        compose.onNodeWithText("Herdr 2").assertIsSelected()
+        compose.onNodeWithText("Herdr").assertIsSelected()
+        compose.onNodeWithText("herdr-core", substring = true).assertDoesNotExist()
+        compose.runOnIdle { host = NewOptions(backends = listOf("herdr")) }
+        compose.onNodeWithText("Herdr").assertIsSelected()
+        compose.onNodeWithText("herdr-core", substring = true).assertIsDisplayed()
         compose.runOnIdle { enabled = false }
-        compose.onNodeWithText("Herdr 1").assertIsNotEnabled()
+        compose.onNodeWithText("Herdr").assertIsNotEnabled()
     }
 }

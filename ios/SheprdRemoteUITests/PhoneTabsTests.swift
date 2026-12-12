@@ -17,15 +17,17 @@ final class PhoneTabsTests: XCTestCase {
         create.tap()
 
         let segments = app.segmentedControls.buttons
-        let core = segments["Herdr 2"]
-        XCTAssertTrue(core.waitForExistence(timeout: 5))
-        for label in ["Herdr 1", "tmux", "T3 Code"] {
+        let herdr = segments["Herdr"]
+        XCTAssertTrue(herdr.waitForExistence(timeout: 5))
+        XCTAssertFalse(segments["Herdr 1"].exists)
+        XCTAssertFalse(segments["Herdr 2"].exists)
+        for label in ["tmux", "T3 Code"] {
             XCTAssertTrue(segments[label].isHittable, label)
         }
         segments["tmux"].tap()
         XCTAssertTrue(segments["tmux"].isSelected)
-        core.tap()
-        XCTAssertTrue(core.isSelected)
+        herdr.tap()
+        XCTAssertTrue(herdr.isSelected)
         XCTAssertFalse(segments["tmux"].isSelected)
     }
 

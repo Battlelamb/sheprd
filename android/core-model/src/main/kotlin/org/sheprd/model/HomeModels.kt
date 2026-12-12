@@ -462,7 +462,7 @@ data class ChatStart(
 )
 
 enum class WorktreeBackend(val wire: String, val label: String) {
-    HERDR("herdr", "Herdr 1"), CORE("herdr-core", "Herdr 2"), T3("t3code", "T3 Code"), TMUX("tmux", "tmux"),
+    HERDR("herdr", "Herdr"), CORE("herdr-core", "Herdr"), T3("t3code", "T3 Code"), TMUX("tmux", "tmux"),
 }
 
 @Serializable
@@ -475,13 +475,18 @@ data class NewOptions(
     val backends: List<String> = emptyList(),
     val terminals: List<String> = emptyList(),
 ) {
-    val offeredBackends get() = WorktreeBackend.entries.filter { it.wire in backends }
+    // One Herdr segment, with the actual wire value the host should launch.
+    val offeredBackends: List<WorktreeBackend>
+        get() {
+            val hasCore = WorktreeBackend.CORE.wire in backends
+            return WorktreeBackend.entries.filter {
+                it.wire in backends && !(it == WorktreeBackend.HERDR && hasCore)
+            }
+        }
 
     fun backend(preferred: String?): WorktreeBackend? {
         val offered = offeredBackends
-        return offered.firstOrNull { it.wire == preferred }
-            ?: WorktreeBackend.CORE.takeIf { it in offered }
-            ?: offered.firstOrNull()
+        return offered.firstOrNull { it.wire == preferred } ?: offered.firstOrNull()
     }
 
     /** Only a Herdr 2 terminal can take shared text. Pictures always need a chat. */

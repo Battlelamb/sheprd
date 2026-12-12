@@ -212,7 +212,9 @@ struct NewWorkspaceSheet: View {
         } header: {
             Text("Computer")
         } footer: {
-            if options != nil, backend == nil {
+            if let hint = backend?.availabilityHint {
+                Text(hint)
+            } else if options != nil, backend == nil {
                 Text("Update Sheprd on this computer to choose a backend.")
             }
             if automatic, let load = model.fleet.machines.first(where: { $0.id == device })?.home?.load {

@@ -10,11 +10,16 @@ class WorkspaceBackendTests {
     fun backendSegmentsFollowTheDestinationInDisplayOrder() {
         val options = NewOptions(backends = listOf("tmux", "herdr-core", "future", "herdr", "tmux", "t3code"))
         assertEquals(
-            listOf(WorktreeBackend.HERDR, WorktreeBackend.CORE, WorktreeBackend.T3, WorktreeBackend.TMUX),
+            listOf(WorktreeBackend.CORE, WorktreeBackend.T3, WorktreeBackend.TMUX),
             options.offeredBackends,
         )
         assertEquals(WorktreeBackend.CORE, options.backend(null))
-        assertEquals(WorktreeBackend.HERDR, options.backend("herdr"))
+        assertEquals(listOf("Herdr", "T3 Code", "tmux"), options.offeredBackends.map { it.label })
+        assertEquals(WorktreeBackend.CORE, options.backend("herdr"))
+        val legacy = NewOptions(backends = listOf("tmux", "herdr"))
+        assertEquals(listOf(WorktreeBackend.HERDR, WorktreeBackend.TMUX), legacy.offeredBackends)
+        assertEquals(WorktreeBackend.HERDR, legacy.backend("herdr-core"))
+        assertEquals("Herdr", legacy.backend(null)?.label)
         val other = NewOptions(backends = listOf("tmux", "t3code"))
         assertEquals(listOf(WorktreeBackend.T3, WorktreeBackend.TMUX), other.offeredBackends)
         assertEquals(WorktreeBackend.T3, other.backend("herdr"))

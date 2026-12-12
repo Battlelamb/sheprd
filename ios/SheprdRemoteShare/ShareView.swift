@@ -166,6 +166,9 @@ struct ShareView: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                        if let hint = backend.availabilityHint {
+                            Text(hint).font(.footnote).foregroundStyle(.secondary)
+                        }
                         if !model.terminals.isEmpty {
                             Picker("Open in", selection: Binding(
                                 get: { model.terminal },

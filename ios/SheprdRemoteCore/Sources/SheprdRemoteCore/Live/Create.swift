@@ -6,11 +6,14 @@ public enum WorktreeBackend: String, CaseIterable, Codable, Sendable, Hashable {
 
     public var label: String {
         switch self {
-        case .herdr: "Herdr 1"
-        case .core: "Herdr 2"
+        case .herdr, .core: "Herdr"
         case .tmux: "tmux"
         case .t3: "T3 Code"
         }
+    }
+
+    public var availabilityHint: String? {
+        self == .herdr ? "Herdr 2 is unavailable. Install herdr-core on this computer." : nil
     }
 }
 
@@ -32,14 +35,19 @@ public struct NewOptions: Codable, Hashable, Sendable {
     public var terminals: [String]?
 
     public var offeredBackends: [WorktreeBackend] {
-        WorktreeBackend.allCases.filter { backends?.contains($0.rawValue) == true }
+        guard let backends else { return [] }
+        // One Herdr segment, with the actual wire value the host should launch.
+        let hasCore = backends.contains(WorktreeBackend.core.rawValue)
+        return WorktreeBackend.allCases.filter {
+            backends.contains($0.rawValue) && !($0 == .herdr && hasCore)
+        }
     }
 
     /// Older computers route work themselves. Never send a choice they ignore.
     public func backend(preferring last: String?) -> WorktreeBackend? {
         let offered = offeredBackends
         if let last, let found = offered.first(where: { $0.rawValue == last }) { return found }
-        return offered.contains(.core) ? .core : offered.first
+        return offered.first
     }
 
     /// A share must deliver its contents. Only Herdr 2 accepts a first

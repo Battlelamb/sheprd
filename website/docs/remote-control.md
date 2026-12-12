@@ -25,9 +25,9 @@ From the phone you can:
 
 ## New Workspace on mobile
 
-On iPhone, iPad and Android, **New Workspace** shows only the backends available on the chosen computer, in the order **Herdr 1**, **Herdr 2**, **T3 Code**, **tmux**. It remembers the last backend used to create a workspace from a paired mobile app. With no saved choice, or if that backend is unavailable, it selects **Herdr 2** when available. Otherwise it selects the first available backend. This leaves the desktop’s terminal setting unchanged. Older computers choose the backend themselves.
+On iPhone, iPad and Android, **New Workspace** shows only the backends available on the chosen computer, in the order **Herdr**, **T3 Code**, **tmux**. It remembers the last mobile choice and defaults to the first available option. **Herdr** always uses Herdr 2 when available, even if you previously used Herdr 1. If only Herdr 1 is available, the form suggests installing `herdr-core` on that computer. This leaves the desktop’s terminal setting unchanged. Older computers choose the backend themselves.
 
-Choose **Herdr 1**, **Herdr 2** or **tmux** to open a chat, a shell or an installed terminal agent. On Herdr 2 you can give a terminal agent a first text prompt. Sheprd waits for the agent to report that it is idle before sending it. **T3 Code** opens its own chat and appears on computers [paired with T3 Code](worktrees.md). Choose a base for a new branch to start at the commit shown. Editing the title updates the proposed branch until you edit the branch yourself.
+Choose **Herdr** or **tmux** to open a chat, a shell or an installed terminal agent. On Herdr 2 you can give a terminal agent a first text prompt. Sheprd waits for the agent to report that it is idle before sending it. **T3 Code** opens its own chat and appears on computers [paired with T3 Code](worktrees.md). Choose a base for a new branch to start at the commit shown. Editing the title updates the proposed branch until you edit the branch yourself.
 
 ### Share to Sheprd
 

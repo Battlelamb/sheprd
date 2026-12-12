@@ -7,9 +7,17 @@ import Testing
     @Test func backendSegmentsFollowTheDestinationInDisplayOrder() {
         var options = NewOptions(agents: [], recent: [], roots: [])
         options.backends = ["tmux", "herdr-core", "future", "herdr", "tmux", "t3code"]
-        #expect(options.offeredBackends == [.herdr, .core, .t3, .tmux])
+        #expect(options.offeredBackends == [.core, .t3, .tmux])
         #expect(options.backend(preferring: nil) == .core)
-        #expect(options.backend(preferring: "herdr") == .herdr)
+        #expect(options.offeredBackends.map(\.label) == ["Herdr", "T3 Code", "tmux"])
+        #expect(options.backend(preferring: "herdr") == .core)
+        #expect(options.backend(preferring: "herdr")?.availabilityHint == nil)
+        options.backends = ["tmux", "herdr"]
+        #expect(options.offeredBackends == [.herdr, .tmux])
+        #expect(options.backend(preferring: "herdr-core") == .herdr)
+        #expect(options.backend(preferring: nil)?.label == "Herdr")
+        #expect(options.backend(preferring: nil)?.availabilityHint?.contains("herdr-core") == true)
+        #expect(options.backend(preferring: "tmux")?.availabilityHint == nil)
         options.backends = ["tmux", "t3code"]
         #expect(options.offeredBackends == [.t3, .tmux])
         #expect(options.backend(preferring: "herdr") == .t3)

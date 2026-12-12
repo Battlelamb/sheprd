@@ -14,6 +14,11 @@ fn naming(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> bool {
 fn the_dialog_opens_on_the_branch(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
+        })
+    });
     open_dialog(&view, cx, false, Tab::New);
     assert!(!naming(&view, cx));
     assert!(!cx.update(|window, cx| view.read(cx).worktree_search_focused(window, cx)));

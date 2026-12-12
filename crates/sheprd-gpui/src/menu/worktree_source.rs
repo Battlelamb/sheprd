@@ -148,6 +148,7 @@ pub(super) struct Branches {
 pub(crate) struct WorktreeSource {
     pub(super) tab: Tab,
     pub(crate) backend: Option<super::worktree_backend::Backend>,
+    pub(super) backend_probe: Option<super::worktree_backend::installed::Probe>,
     /// The backend the last worktree was created on from this dialog, read
     /// as it opened: offered first where the host can run it.
     pub(super) last_backend: Option<super::worktree_backend::Backend>,
@@ -410,6 +411,7 @@ impl SheprdWindow {
         self.menu.worktree = Some(WorktreeSource {
             tab: Tab::New,
             backend: None,
+            backend_probe: None,
             last_backend: crate::worktree_landing::Remembered::backend(cx),
             search,
             name,
@@ -432,6 +434,7 @@ impl SheprdWindow {
         // opened; GitHub waits for its tab or the first search. Without a
         // GitHub account the listing starts now: a GitLab project lists its
         // issues without one, and its tab can only open once that is known.
+        self.probe_worktree_backends(cx);
         self.list_checkouts(cx);
         self.list_branches(cx);
         self.list_worktree_bases(cx);
@@ -831,6 +834,7 @@ impl SheprdWindow {
     /// Drain the listing worker: report what it found, and queue the creation a
     /// finished branch fetch was preparing for.
     pub(crate) fn poll_worktree_source(&mut self, cx: &mut Context<Self>) {
+        self.probe_worktree_backends(cx);
         let Some(source) = &mut self.menu.worktree else {
             return;
         };

@@ -18,6 +18,17 @@ final class WorkspaceCreationTests: XCTestCase {
         try JSONDecoder().decode(Created.self, from: Data(json.utf8))
     }
 
+    func testIssueLaunchKeepsCheckingAfterTheUsualTimeout() throws {
+        var item = creation()
+        XCTAssertEqual(AppModel.creationPoll(for: item, misses: 119), .milliseconds(500))
+        XCTAssertNil(AppModel.creationPoll(for: item, misses: 120))
+        item.issue = IssueRoute(host: try XCTUnwrap(GitHubHost("github.com")), owner: "luma", repo: "atlas", number: 42, url: nil)
+        XCTAssertEqual(AppModel.creationPoll(for: item, misses: 120), .seconds(5))
+        item.closed = true
+        XCTAssertEqual(AppModel.creationPoll(for: item, misses: 500), .seconds(5))
+        XCTAssertEqual(AppModel.creationPoll(for: item, misses: 0), .milliseconds(500))
+    }
+
     func testClosedIssueCreationSavesOnlyAnUnsentDraftWithoutOpening() throws {
         let model = AppModel()
         let issue = IssueRoute(host: try XCTUnwrap(GitHubHost("github.com")), owner: "luma", repo: "atlas", number: 42, url: nil)

@@ -645,6 +645,7 @@ final class AppModel {
 
     func forget(_ computer: Computer) {
         privateRelays.forget(computer)
+        creations.removeAll { $0.device == computer.device && $0.issue != nil }
         computers.removeAll { $0.device == computer.device }
         save()
         if ownRecentWorkspace?.device == computer.device { ownRecentWorkspace = nil }

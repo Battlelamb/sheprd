@@ -62,10 +62,13 @@ struct PendingCreation: Identifiable, Equatable {
 }
 
 extension AppModel {
-    /// How often a creation is checked on.
-    static let creationPoll: Duration = .milliseconds(500)
-    /// Checks in a row that may go unanswered before the toast gives up.
-    static let creationMisses = 120
+    /// A disconnected issue launch can still finish. Keep checking its
+    /// original status URL at a lower rate, even with its toast hidden.
+    static func creationPoll(for item: PendingCreation, misses: Int) -> Duration? {
+        if misses < 120 { return .milliseconds(500) }
+        return item.issue == nil ? nil : .seconds(5)
+    }
+
     /// How long a made workspace the person moved away from stays offered.
     static let creationReadyFor: Duration = .seconds(30)
 
@@ -192,7 +195,16 @@ extension AppModel {
     private func follow(_ id: PendingCreation.ID) async {
         var misses = 0
         while let item = creations.first(where: { $0.id == id }), item.outcome == nil {
-            try? await Task.sleep(for: Self.creationPoll)
+            guard let delay = Self.creationPoll(for: item, misses: misses) else {
+                update(id) {
+                    $0.outcome = .failed("The computer stopped answering. Look for the workspace in Workspaces once it is back.")
+                }
+                return
+            }
+            do {
+                try await Task.sleep(for: delay)
+            } catch { return }
+            guard creations.contains(where: { $0.id == id }) else { return }
             let status: CreationStatus
             do {
                 status = try await fleet.call(item.device) { client, token in
@@ -206,12 +218,7 @@ extension AppModel {
                 return
             } catch {
                 misses += 1
-                let lost = misses >= Self.creationMisses
-                update(id) {
-                    $0.waiting = true
-                    if lost { $0.outcome = .failed("The computer stopped answering. Look for the workspace in Workspaces once it is back.") }
-                }
-                if lost { return }
+                update(id) { $0.waiting = true }
                 continue
             }
             if status.step == .done, let created = status.created {

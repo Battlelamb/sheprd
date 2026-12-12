@@ -90,7 +90,10 @@ shape of this reference. Existing folder and branch checks still decide
 what may be created. The host does not fetch the issue or authorize GitHub
 operations. It keys progress by `t` followed by the request ID. After a
 lost acknowledgement, the phone polls `GET /api/v2/creations/{id}` without
-repeating the launch. Only the requesting device can read the result.
+repeating the launch. After 120 unanswered checks, both phones check every
+five seconds until the host responds. Hiding progress keeps these checks
+running. Forgetting the computer stops them. Only the requesting device
+can read the result.
 The in-memory tracker rejects duplicates while retained, removes completed
 entries after ten minutes on subsequent launches and can evict older results
 at capacity. Restarting the host loses that history.

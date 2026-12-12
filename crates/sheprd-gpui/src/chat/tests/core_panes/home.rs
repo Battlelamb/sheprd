@@ -23,7 +23,33 @@ fn home_holds_the_draft_until_the_new_chat_accepts_it(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-home-progress").is_some());
     let (mut dest, _) = program.accept();
     send(&mut dest, &welcome());
-    send(&mut dest, &snapshot(cursor(2, 0), vec![]));
+    // Older destination programs can publish Idle before the final
+    // permission change. Neither send nor discard the launch at that point.
+    let mut initial = snapshot(cursor(2, 0), vec![]);
+    if let ServerMessage::Snapshot { transcript, .. } = &mut initial {
+        transcript.auto_accept = true;
+    }
+    send(&mut dest, &initial);
+    wait_until(|| {
+        overlay::poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane(&key(&id("t1")))
+                .is_some_and(|pane| pane.session.transcript().auto_accept)
+        })
+    });
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.pane(SOURCE).unwrap();
+        assert!(pane.error.is_none());
+        assert_eq!(
+            view.home_launch_status(pane),
+            Some(crate::i18n::fl!("chat-home-starting", agent = "Claude"))
+        );
+    });
+    send(
+        &mut dest,
+        &change(Change::AutoAccept { on: false }, cursor(2, 1)),
+    );
     for rejected in [Some(sheprd_chat_protocol::Rejection::NotReady), None] {
         wait_until(|| {
             overlay::poll(&view, &program, cx);

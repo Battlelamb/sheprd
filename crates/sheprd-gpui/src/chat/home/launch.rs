@@ -7,6 +7,7 @@ use crate::{
     dispatch::{self, Dispatched, Then},
     i18n::{Localize, fl},
     menu::{KeptAnswer, KeptCreated, KeptNotMade},
+    worktree_scripts::ChatSetup,
 };
 use gpui::{AppContext as _, Context, Window};
 use sheprd_chat_protocol::{
@@ -28,6 +29,7 @@ struct Source {
 enum Step {
     Creating(KeptAnswer),
     Dispatching(Box<dispatch::Job>),
+    Preparing(Option<ChatSetup>),
     Starting(EndpointId),
     Uploading(
         EndpointId,
@@ -45,6 +47,7 @@ pub(super) struct Job {
     prompt: Option<String>,
     step: Step,
     started: Instant,
+    mismatch: bool,
     created: Option<KeptCreated>,
     workspace: Option<String>,
     answer: KeptAnswer,
@@ -59,6 +62,7 @@ impl Job {
         match &self.step {
             Step::Creating(_) => fl!("chat-home-creating"),
             Step::Dispatching(job) => job.status(),
+            Step::Preparing(_) => fl!("chat-home-setup"),
             Step::Starting(_) => fl!("chat-home-starting", agent = self.agent.display_name()),
             Step::Uploading(..) => fl!("chat-files-copying"),
             Step::Sending(..) => fl!("chat-home-sending"),
@@ -83,21 +87,13 @@ impl Job {
                         path = path
                     ),
                 })?;
-                let started = view.start_chat_in_existing_workspace_with_settings(
-                    &self.host,
-                    &self.target,
-                    &created.workspace,
-                    self.agent,
-                    self.carry.as_ref(),
-                    false,
-                    cx,
+                self.step = Step::Preparing(
+                    answer
+                        .take_setup()
+                        .map(|launch| ChatSetup::new(launch, &created.workspace)),
                 );
                 self.workspace = Some(created.workspace.clone());
                 self.created = Some(created);
-                let (_, endpoint) = started
-                    .map_err(|error| error.to_string())?
-                    .ok_or_else(unavailable)?;
-                self.step = Step::Starting(endpoint);
             }
             Step::Dispatching(job) => {
                 let (changed, result) = job.poll();
@@ -118,30 +114,46 @@ impl Job {
                 if endpoint_id != self.host {
                     return Err(unavailable());
                 }
-                let (workspace, endpoint) = view
-                    .new_kept_chat_workspace_with_settings(
+                let scope = view
+                    .worktree_host_scope(&self.host, &self.target)
+                    .ok_or_else(unavailable)?;
+                let workspace = view
+                    .keep_workspace_in(&scope, label.as_deref(), Some(Path::new(&path)), cx)
+                    .ok_or_else(unavailable)?;
+                dispatch::History::update(cx, |history| history.record(&job.repo, &endpoint_id));
+                let setup = if let Some(checkout) = checkout {
+                    let launch = view
+                        .dispatched_setup(endpoint_id, job.repo.clone(), checkout, false)
+                        .ok_or_else(unavailable)?;
+                    Some(ChatSetup::new(launch, &workspace))
+                } else {
+                    None
+                };
+                self.workspace = Some(workspace);
+                self.step = Step::Preparing(setup);
+            }
+            Step::Preparing(setup) => {
+                let scope = view
+                    .worktree_host_scope(&self.host, &self.target)
+                    .ok_or_else(unavailable)?;
+                if let Some(setup) = setup
+                    && !setup.ready(view, &scope, &self.target, cx)?
+                {
+                    return Ok(());
+                }
+                let workspace = self.workspace.as_deref().ok_or_else(unavailable)?;
+                let (_, endpoint) = view
+                    .start_chat_in_existing_workspace_with_settings(
                         &self.host,
                         &self.target,
+                        workspace,
                         self.agent,
-                        label.as_deref(),
-                        path.into(),
                         self.carry.as_ref(),
                         false,
                         cx,
                     )
                     .map_err(|error| error.to_string())?
                     .ok_or_else(unavailable)?;
-                dispatch::History::update(cx, |history| history.record(&job.repo, &endpoint_id));
-                self.workspace = Some(workspace.clone());
-                if let Some(checkout) = checkout {
-                    view.queue_dispatched_setup(
-                        endpoint_id,
-                        job.repo.clone(),
-                        checkout,
-                        workspace,
-                        false,
-                    );
-                }
                 self.step = Step::Starting(endpoint);
             }
             _ => return Ok(()),
@@ -158,7 +170,11 @@ impl Job {
         cx: &mut Context<SheprdWindow>,
     ) -> Result<Option<String>, String> {
         if self.started.elapsed() >= Duration::from_secs(115) {
-            return Err(fl!("chat-home-timeout"));
+            return Err(if self.mismatch {
+                fl!("chat-home-mode-mismatch")
+            } else {
+                fl!("chat-home-timeout")
+            });
         }
         let scope = view
             .worktree_host_scope(&self.host, &self.target)
@@ -192,6 +208,11 @@ impl Job {
             return Ok(None);
         }
         let transcript = pane.session.transcript();
+        // Never apply a remembered default over an explicit source choice,
+        // even while the destination still reports Starting.
+        if self.carry.is_some() {
+            pane.mode_settled = Some(transcript.agent.clone());
+        }
         match &transcript.status {
             Status::Idle => {}
             Status::Failed { message, .. }
@@ -220,8 +241,6 @@ impl Job {
             return Err(unavailable());
         }
         if let Some(carry) = &self.carry {
-            // A remembered mode must not override the source's explicit choice.
-            pane.mode_settled = Some(transcript.agent.clone());
             let current = Settings::of(self.agent, transcript);
             let mode = transcript.option(sheprd_chat_protocol::OptionCategory::Mode);
             let expected = self
@@ -237,9 +256,13 @@ impl Job {
                 || current.mode != carry.mode
                 || current.auto_accept != carry.auto_accept
             {
-                return Err(fl!("chat-home-mode-mismatch"));
+                // Older remote ACP programs publish Idle before the last
+                // settings reply. Never send under different permissions.
+                self.mismatch = true;
+                return Ok(None);
             }
         }
+        self.mismatch = false;
         let files = self
             .source
             .as_ref()
@@ -383,6 +406,14 @@ impl Job {
     }
 }
 
+impl super::Cache {
+    pub(in crate::chat) fn carrying(&self, endpoint: &EndpointId) -> bool {
+        self.jobs.iter().any(|job| job.carry.is_some() && matches!(
+            &job.step, Step::Starting(id) | Step::Uploading(id, _) | Step::Sending(id, _) if id == endpoint
+        ))
+    }
+}
+
 impl SheprdWindow {
     pub(in crate::chat) fn home_launch_status(&self, chat: &ChatPane) -> Option<String> {
         self.chats
@@ -487,10 +518,6 @@ impl SheprdWindow {
         };
         let id = self.home_workspace(pane).ok_or_else(unavailable)?;
         let project = self.home_project(pane).ok_or_else(unavailable)?;
-        let base = project.branch.as_ref().map_or_else(
-            || "HEAD".to_owned(),
-            |branch| format!("refs/heads/{branch}"),
-        );
         let mut job = if let Some((host, target)) = pane.place.host.clone() {
             if !self
                 .dispatch_candidates(&project.label, cx)
@@ -511,23 +538,27 @@ impl SheprdWindow {
                 )
                 .ok_or_else(unavailable)?;
             let destination = self.destination_of(&host, true).ok_or_else(unavailable)?;
-            let then = if pane.place.worktree {
-                Then::KeptWorktree {
-                    base,
-                    branch: crate::worktree::proposed_branch(),
-                    label: None,
-                }
+            let dispatch = if pane.place.worktree {
+                dispatch::Job::from_checkout(
+                    origin,
+                    destination,
+                    self.pane_folder(key).ok_or_else(unavailable)?,
+                )
             } else {
-                Then::KeptWorkspace { label: None }
+                dispatch::Job::on_host(origin, destination, Then::KeptWorkspace { label: None })
             };
             Job::new(
                 host,
                 target,
                 agent,
                 Some(text.to_owned()),
-                Step::Dispatching(Box::new(dispatch::Job::on_host(origin, destination, then))),
+                Step::Dispatching(Box::new(dispatch)),
             )
         } else {
+            let base = project.branch.as_ref().map_or_else(
+                || "HEAD".to_owned(),
+                |branch| format!("refs/heads/{branch}"),
+            );
             self.local_chat_worktree(&id, None, Some(&base), agent, Some(text.to_owned()), cx)?
         };
         job.source = Some(source);
@@ -616,6 +647,7 @@ impl Job {
             prompt,
             step,
             started: Instant::now(),
+            mismatch: false,
             created: None,
             workspace: None,
             answer: Default::default(),

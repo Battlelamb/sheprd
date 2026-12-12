@@ -38,6 +38,7 @@ pub(crate) enum NotMade {
 pub(crate) struct Answer {
     result: Rc<RefCell<Option<Result<Created, NotMade>>>>,
     for_chat: bool,
+    setup: Rc<RefCell<Option<crate::worktree_scripts::Launch>>>,
 }
 
 impl Answer {
@@ -47,6 +48,10 @@ impl Answer {
             for_chat: true,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn take_setup(&self) -> Option<crate::worktree_scripts::Launch> {
+        self.setup.borrow_mut().take()
     }
 
     /// How the creation ended, once it has; taken, so it is told once.
@@ -70,6 +75,10 @@ pub(in crate::menu) struct Asked {
 impl Asked {
     pub(super) fn for_chat(&self) -> bool {
         self.answer.for_chat
+    }
+
+    pub(super) fn hand_off_setup(&self, launch: crate::worktree_scripts::Launch) {
+        *self.answer.setup.borrow_mut() = Some(launch);
     }
 
     pub(in crate::menu) fn for_branch(answer: Answer, branch: String) -> Self {

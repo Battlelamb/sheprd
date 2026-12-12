@@ -582,7 +582,11 @@ impl SheprdWindow {
                     path: path.clone(),
                     root: None,
                 });
-                self.queue_kept_setup(*setup);
+                if let Some(chat) = landing.answer.as_ref().filter(|asked| asked.for_chat()) {
+                    chat.hand_off_setup(*setup);
+                } else {
+                    self.queue_kept_setup(*setup);
+                }
             }
             if let Some(repo) = &landing.repo {
                 let endpoint = &landing.endpoint;

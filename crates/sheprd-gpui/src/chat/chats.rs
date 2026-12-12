@@ -874,7 +874,10 @@ impl Chats {
             let Some(cursor) = pane.session.since() else {
                 continue;
             };
-            if !self.auto_accepted.insert(cursor.epoch) || pane.session.transcript().auto_accept {
+            if !self.auto_accepted.insert(cursor.epoch)
+                || pane.session.transcript().auto_accept
+                || self.home.carrying(&pane.target.endpoint)
+            {
                 continue;
             }
             pane.error = pane

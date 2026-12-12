@@ -21,6 +21,7 @@ struct WorkspaceScreen: View {
     @State private var opened: Route?
     /// Files changed and not committed; `nil` until Sheprd says.
     @State private var changedFiles: Int?
+    @State private var fileAccess: CheckoutFiles?
     @State private var renaming = false
     @State private var newName = ""
     /// Why the last rename failed, shown apart from a tab that did not start.
@@ -33,7 +34,6 @@ struct WorkspaceScreen: View {
     #if DEBUG
     /// `-openChanges` has opened the changes.
     @State private var openedChanges = false
-    @State private var fileAccess: CheckoutFiles?
     #endif
     /// The repository's worktrees are open, for the simulator loop.
     @State private var showsWorktrees = false

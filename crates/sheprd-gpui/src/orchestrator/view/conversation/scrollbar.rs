@@ -5,14 +5,6 @@ use super::OrchestratorView;
 use crate::browser::Thumb;
 use gpui::{prelude::*, *};
 
-/// The painted thumb's width and margin, as a pane draws it.
-const WIDTH: f32 = 4.;
-const INSET: f32 = 1.;
-/// How wide the thumb can be grabbed, wider than it draws.
-const GRIP: f32 = 8.;
-/// How opaque the thumb draws over the muted color, as a pane's does.
-const ALPHA: u32 = 0xc0;
-
 /// What the conversation's thumb drags.
 #[derive(Clone, Copy, Debug)]
 struct ConversationThumb;
@@ -73,30 +65,12 @@ impl OrchestratorView {
         list: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let color = rgba((self.look.theme.muted << 8) | ALPHA);
         let state = self.conversation.list();
         let drawn = thumb(&state).map(|(thumb, _, _)| thumb);
         let grip = drawn.map(|thumb| {
-            div()
+            let grip = div()
                 .id("orchestrator-conversation-thumb")
                 .debug_selector(|| "orchestrator-conversation-thumb".into())
-                .absolute()
-                .right_0()
-                .top(px(thumb.left))
-                .w(px(GRIP))
-                .h(px(thumb.width))
-                // The wheel still scrolls the conversation over the thumb.
-                .block_mouse_except_scroll()
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right(px(INSET))
-                        .w(px(WIDTH))
-                        .rounded_full()
-                        .bg(color),
-                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -104,7 +78,16 @@ impl OrchestratorView {
                         this.grab_conversation_thumb(event.position.y);
                     }),
                 )
-                .on_drag(ConversationThumb, |_, _, _, cx| cx.new(|_| EmptyView))
+                .on_drag(ConversationThumb, |_, _, _, cx| cx.new(|_| EmptyView));
+            crate::scrollbar::vertical(
+                "orchestrator-conversation",
+                0.,
+                None,
+                0.,
+                thumb,
+                self.look.theme.muted,
+                grip,
+            )
         });
         div()
             .id("orchestrator-conversation-scroll-area")

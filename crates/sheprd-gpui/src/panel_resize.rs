@@ -6,10 +6,11 @@ mod grip;
 
 use gpui::{prelude::*, *};
 
+use grip::Across;
 pub(crate) use grip::{Grip, GripHold, THICKNESS as GRIP_THICKNESS};
 
-/// How wide the grabbable edge is, laid over the panel's border.
-const HANDLE: f32 = 6.;
+/// The panel's resize strip is independent of the scrollbar grab width.
+pub(crate) const HANDLE: f32 = 16.;
 /// The share of the surrounding space a panel may take.
 const MAX_SHARE: f32 = 0.6;
 /// A stored width beyond this is not a real panel.
@@ -148,15 +149,13 @@ pub(crate) fn handle(
     drag: PanelDrag,
     reset: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Grip {
-    let handle = grip(id, drag, reset);
     // Inside the panel's edge: a panel that slides open clips its overflow.
-    Grip::new(
-        Axis::Horizontal,
-        match side {
-            Side::Right => handle.left_0(),
-            Side::Left => handle.right_0(),
-        },
-    )
+    // The line lights the border itself, at the band's outer side.
+    let (handle, across) = match side {
+        Side::Right => (grip(id, drag, 0., reset).left_0(), Across::Start),
+        Side::Left => (grip(id, drag, HANDLE, reset).right_0(), Across::End),
+    };
+    Grip::new(Axis::Horizontal, handle).line(across)
 }
 
 /// A line to drag at `x` within its `relative()` container, such as the one
@@ -169,15 +168,32 @@ pub(crate) fn divider(
 ) -> Grip {
     Grip::new(
         Axis::Horizontal,
-        grip(id, drag, reset).left(x - px(HANDLE / 2.)),
+        grip(id, drag, HANDLE / 2., reset).left(x - px(HANDLE / 2.)),
     )
+    .line(Across::Middle)
+}
+
+/// How far from the edge's line, across its band, the pointer took hold of
+/// the edge being dragged.
+#[derive(Default)]
+struct Grab(Pixels);
+
+impl Global for Grab {}
+
+/// Where the edge a drag holds is: the pointer's x less where on the band it
+/// took hold, so the edge stays under the pointer rather than jumping to it
+/// however far into the wide band the press landed.
+pub(crate) fn edge_x(event: &DragMoveEvent<PanelDrag>, cx: &App) -> Pixels {
+    let grab = cx.try_global::<Grab>().map_or(px(0.), |grab| grab.0);
+    event.event.position.x - grab
 }
 
 /// The grabbable strip both share: the sidebar's cursor, a drag of `drag`,
-/// and `reset` on a double-click.
+/// and `reset` on a double-click. The edge's line runs `line` across it.
 fn grip(
     id: &'static str,
     drag: PanelDrag,
+    line: f32,
     reset: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     div()
@@ -190,11 +206,20 @@ fn grip(
         .cursor(CursorStyle::ResizeLeftRight)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             cx.stop_propagation();
+            // Where it was pressed, until the drag starts and knows the band.
+            cx.set_global(Grab(event.position.x));
             if event.click_count == 2 {
                 reset(event, window, cx);
             }
         })
-        .on_drag(drag, |_, _, _, cx| cx.new(|_| EmptyView))
+        .on_drag(drag, move |_, offset, window, cx| {
+            // The drag starts once the pointer has moved off the press, and
+            // `offset` is from the band to the pointer there.
+            let band = window.mouse_position().x - offset.x;
+            let pressed = cx.try_global::<Grab>().map_or(band, |grab| grab.0);
+            cx.set_global(Grab(pressed - band - px(line)));
+            cx.new(|_| EmptyView)
+        })
 }
 
 impl crate::SheprdWindow {
@@ -263,7 +288,7 @@ impl crate::SheprdWindow {
                 cx.listener(move |this, event: &DragMoveEvent<PanelDrag>, _, cx| {
                     if *event.drag(cx) == drag
                         && this.window_panel(drag).is_some_and(|(width, side)| {
-                            width.drag(side, event.bounds, event.event.position.x)
+                            width.drag(side, event.bounds, edge_x(event, cx))
                         })
                     {
                         cx.notify();

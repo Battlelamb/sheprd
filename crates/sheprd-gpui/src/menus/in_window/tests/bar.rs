@@ -46,16 +46,12 @@ fn bar_uses_every_shared_heading_and_stays_with_sidebar_hidden(cx: &mut TestAppC
         cx.notify();
     });
     draw(cx);
-    for selector in [
-        "application-menu-Sheprd",
-        "application-menu-File",
-        "application-menu-Edit",
-        "application-menu-View",
-        "application-menu-Terminal",
-        "application-menu-Window",
-    ] {
-        assert!(cx.debug_bounds(selector).is_some());
-    }
+    view.read_with(cx, |view, _| {
+        let buttons = view.menu.application_bar.buttons.borrow();
+        assert_eq!(buttons.len(), crate::menus::menus(&view.config).len());
+        assert!(buttons.iter().all(|button| button.size.width > px(0.)));
+    });
+    assert!(cx.debug_bounds("application-menu-Help").is_some());
     let button = cx.debug_bounds("application-menu-File").unwrap();
     cx.simulate_click(button.center(), Modifiers::none());
     draw(cx);
@@ -82,11 +78,15 @@ fn compact_menu_and_long_lists_fit_a_narrow_short_window(cx: &mut TestAppContext
     draw(cx);
     cx.simulate_keystrokes("end");
     draw(cx);
-    let panel = cx.debug_bounds("application-menu-panel").unwrap();
+    let panel = cx.debug_bounds("application-menu-panel-1").unwrap();
     let last = cx.debug_bounds("application-item-Reconnect").unwrap();
     assert!(panel.contains(&last.center()));
     assert!(panel.left() >= px(0.) && panel.right() <= px(360.));
     assert!(panel.top() >= px(0.) && panel.bottom() <= px(300.));
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("application-menu-panel-1").is_none());
+    assert!(cx.debug_bounds("application-item-Terminal").is_some());
     cx.simulate_keystrokes("escape");
     assert!(view.read_with(cx, |view, _| view.menu.page.is_none()));
 }

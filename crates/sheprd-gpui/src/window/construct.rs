@@ -131,6 +131,9 @@ impl SheprdWindow {
                 // Checkouts removed while another app was in front.
                 this.recheck_removed_closed_projects(cx);
             } else {
+                if this.menu.application.is_some() {
+                    this.dismiss_menu(window, cx);
+                }
                 this.shift_taps.cancel();
                 this.recent_panes.finish();
                 this.disarm_prefix();

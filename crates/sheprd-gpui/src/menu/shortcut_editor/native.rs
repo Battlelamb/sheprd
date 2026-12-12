@@ -30,8 +30,10 @@ pub(crate) async fn verify(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp
                 "editor lost focus"
             );
             ensure!(
-                editor.input.read(cx).text() == "ctrl-shift-t",
-                "wrong Linux default"
+                // The field includes Herdr's prefix chord after the primary binding.
+                editor.input.read(cx).text() == "ctrl-shift-t prefix-c",
+                "wrong Linux defaults: {:?}",
+                editor.input.read(cx).text()
             );
             ensure!(
                 matches!(view.menu.cover.get(), crate::menu::Cover::All),

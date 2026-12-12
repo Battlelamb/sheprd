@@ -17,6 +17,7 @@ pub(crate) mod backdrop;
 mod bitmap_fonts;
 mod boat;
 mod boxd;
+mod catalog;
 pub(crate) mod chat;
 mod cjk_fonts;
 mod cloud;
@@ -86,6 +87,7 @@ pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use automations::AutomationsConfig;
 pub use backdrop::{Backdrop, Material};
+pub(crate) use catalog::Setting;
 pub use chat::{
     ChatAgents, ChatLauncher, ChatLayoutMode, ChatRailMode, ComponentLook, HtmlRender, PiProgram,
 };
@@ -97,7 +99,9 @@ use daemon::{Daemon, daemon_settings};
 use devices::MAX_DEVICES;
 pub(crate) use devices::{DeviceSettings, KeybindingSource};
 pub use edge_light::EdgeLight;
-pub(crate) use edit::{Layer, parse_value};
+#[cfg(test)]
+use edit::Layer;
+pub(crate) use edit::parse_value;
 pub(crate) use error::{Error, ThemeParseError};
 pub use features::{Feature, Features};
 use files::write_config;

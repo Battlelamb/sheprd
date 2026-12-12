@@ -238,3 +238,25 @@ public enum BrowserInput {
         start != 0 && start == current && !inFlight && !queued
     }
 }
+
+/// A pinch invalidates the entire overlapping drag, even when one finger
+/// lifts first. Both viewers reset this when SwiftUI cancels the recognizers.
+public struct LiveFrameTouch: Sendable {
+    public private(set) var frame: UInt64?
+    private var pinched = false
+
+    public init() {}
+
+    public mutating func begin(_ stamp: UInt64) {
+        if !pinched && frame == nil { frame = stamp }
+    }
+
+    public mutating func magnify() {
+        frame = nil
+        pinched = true
+    }
+
+    public mutating func reset() {
+        self = Self()
+    }
+}

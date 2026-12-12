@@ -48,7 +48,9 @@ struct DeviceViewer: View {
     @State private var typing = false
     @State private var editingFrame: UInt64 = 0
     @State private var draft = ""
-    @State private var gestureFrame: UInt64?
+    @State private var touch = LiveFrameTouch()
+    @GestureState private var dragging = false
+    @GestureState private var magnifying = false
 
     private var machine: Fleet.Machine? { model.fleet.machines.first { $0.id == key.device } }
     private var host: String { machine?.computer.name ?? "Computer" }
@@ -178,12 +180,11 @@ struct DeviceViewer: View {
                 Image(uiImage: image).resizable().frame(width: size.width, height: size.height)
                     .contentShape(Rectangle())
                     .simultaneousGesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in
-                            if gestureFrame == nil { gestureFrame = control && !busy ? frame : 0 }
-                        }
+                        .updating($dragging) { _, active, _ in active = true }
+                        .onChanged { _ in touch.begin(control && !busy ? frame : 0) }
                         .onEnded { event in
-                            defer { gestureFrame = nil }
-                            guard control, gestureFrame == frame, !busy,
+                            defer { if !magnifying { touch.reset() } }
+                            guard control, touch.frame == frame, !busy,
                                   let action = DeviceAction.gesture(from: event.startLocation, to: event.location, size: size),
                                   zoom == 1 || action.kind == "tap" else { return }
                             submit(action)
@@ -192,8 +193,16 @@ struct DeviceViewer: View {
             }
             .scrollDisabled(zoom == 1)
             .simultaneousGesture(MagnifyGesture()
-                .onChanged { _ in gestureFrame = 0 }
-                .onEnded { zoom = min(3, max(1, zoom * $0.magnification)); gestureFrame = nil })
+                .updating($magnifying) { _, active, _ in active = true }
+                .onChanged { _ in touch.magnify() }
+                .onEnded {
+                    zoom = min(3, max(1, zoom * $0.magnification))
+                    if !dragging { touch.reset() }
+                })
+            // GestureState resets even when a recognizer never gets onEnded.
+            .onChange(of: dragging || magnifying) { _, active in
+                if !active { touch.reset() }
+            }
         }
     }
 
@@ -217,7 +226,7 @@ struct DeviceViewer: View {
         sending = false
         typing = false
         draft = ""
-        gestureFrame = nil
+        touch.reset()
         zoom = 1
         status = reason
     }

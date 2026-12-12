@@ -77,7 +77,9 @@ struct LiveBrowserScreen: View {
     @State private var draft = ""
     @State private var zoom = 1.0
     @State private var sending = false
-    @State private var gestureFrame: UInt64?
+    @State private var touch = LiveFrameTouch()
+    @GestureState private var dragging = false
+    @GestureState private var magnifying = false
 
     private var machine: Fleet.Machine? { model.fleet.machines.first { $0.id == key.device } }
     private var workspace: Home.Workspace? { machine?.home?.workspaces.first { $0.id == key.workspace } }
@@ -213,12 +215,11 @@ struct LiveBrowserScreen: View {
                 Image(uiImage: image).resizable().frame(width: w, height: h)
                     .contentShape(Rectangle())
                     .simultaneousGesture(DragGesture(minimumDistance: 0)
-                        .onChanged { _ in
-                            if gestureFrame == nil { gestureFrame = control && !busy ? frame : 0 }
-                        }
+                        .updating($dragging) { _, active, _ in active = true }
+                        .onChanged { _ in touch.begin(control && !busy ? frame : 0) }
                         .onEnded { event in
-                            defer { gestureFrame = nil }
-                            guard control, let start = gestureFrame, w > 0, h > 0, fit > 0 else { return }
+                            defer { if !magnifying { touch.reset() } }
+                            guard control, let start = touch.frame, w > 0, h > 0, fit > 0 else { return }
                             let point = event.startLocation
                             if hypot(event.translation.width, event.translation.height) < 12 {
                                 guard point.x >= 0, point.y >= 0, point.x < w, point.y < h else { return }
@@ -234,8 +235,16 @@ struct LiveBrowserScreen: View {
                     .frame(minWidth: box.size.width, minHeight: box.size.height)
             }
             .simultaneousGesture(MagnifyGesture()
-                .onChanged { _ in gestureFrame = 0 }
-                .onEnded { zoom = min(3, max(1, zoom * $0.magnification)) })
+                .updating($magnifying) { _, active, _ in active = true }
+                .onChanged { _ in touch.magnify() }
+                .onEnded {
+                    zoom = min(3, max(1, zoom * $0.magnification))
+                    if !dragging { touch.reset() }
+                })
+            // GestureState resets even when a recognizer never gets onEnded.
+            .onChange(of: dragging || magnifying) { _, active in
+                if !active { touch.reset() }
+            }
         }
     }
 
@@ -264,7 +273,7 @@ struct LiveBrowserScreen: View {
         dialog = nil
         draft = ""
         zoom = 1
-        gestureFrame = nil
+        touch.reset()
         status = reason
     }
 
@@ -340,7 +349,7 @@ struct LiveBrowserScreen: View {
                 let ticks = (answer.state == "waiting" || answer.state == "dialog") ? 25 : frame == 0 ? 4 : (control ? 7 : 12) + repeats * 3
                 for _ in 0..<ticks where pending == nil { try await Task.sleep(for: .milliseconds(20)) }
                 // Give a drag time to finish without starving the heartbeat.
-                for _ in 0..<40 where gestureFrame != nil && pending == nil {
+                for _ in 0..<40 where dragging && touch.frame != nil && pending == nil {
                     try await Task.sleep(for: .milliseconds(20))
                 }
             }

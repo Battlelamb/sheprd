@@ -3,6 +3,24 @@ import Testing
 @testable import SheprdRemoteCore
 
 struct BrowserTabTests {
+    @Test func aPinchOrCancelledDragCannotPoisonTheNextTouch() {
+        var touch = LiveFrameTouch()
+        touch.begin(7)
+        touch.begin(8)
+        #expect(touch.frame == 7)
+        touch.magnify()
+        touch.begin(9) // one finger still down
+        #expect(touch.frame == nil)
+        touch.reset() // both recognizers inactive, including cancellation
+        touch.begin(10)
+        #expect(touch.frame == 10)
+        touch.reset()
+        touch.magnify() // no drag update or drag end
+        touch.reset()
+        touch.begin(11)
+        #expect(touch.frame == 11)
+    }
+
     @Test func browserInputRequiresTheFrameAtTouchDownAndAnIdlePoller() {
         #expect(BrowserInput.accepts(7, current: 7, inFlight: false, queued: false))
         #expect(!BrowserInput.accepts(7, current: 7, inFlight: true, queued: false))

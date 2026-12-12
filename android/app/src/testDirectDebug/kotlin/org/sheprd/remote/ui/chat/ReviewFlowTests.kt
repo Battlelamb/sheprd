@@ -26,7 +26,7 @@ class ReviewFlowTests {
     @get:Rule val rules = compose.declared()
     private val pane = PaneKey("studio", "review")
     private val session = ReviewSession(pane, "one")
-    private val chat = ChatViewState(pane, Transcript(agent = "Codex"), Cursor("one", 4))
+    private val chat = ChatViewState(pane, Transcript(agent = "Codex"), Cursor("one", 4), connected = true)
     private val file = FileDiff("src/upload/retry.ts", lines = listOf(
         DiffLine(DiffLine.Kind.REMOVED, old = 42, text = "throw err"),
         DiffLine(DiffLine.Kind.ADDED, new = 42, text = "catch (err) {"),
@@ -65,7 +65,9 @@ class ReviewFlowTests {
         compose.setContent { Surface {} }
         val calls = mutableListOf<ChatCommand>()
         compose.runOnIdle {
-            session.send(chat, upload = { if (it.first().toInt() == 2) error("Offline") else "one" }) { _, cmd -> calls.add(cmd); null }
+            session.send(chat, outboxClear = { true }, checkDestination = {}, upload = {
+                if (it.first().toInt() == 2) error("Offline") else "one"
+            }) { _, cmd, _ -> calls.add(cmd); null }
         }
         compose.waitForIdle()
         assertTrue(calls.isEmpty())
@@ -73,19 +75,55 @@ class ReviewFlowTests {
         assertTrue(session.error.orEmpty().contains("Offline"))
         var latest = chat
         compose.runOnIdle {
-            session.send(chat, current = { latest }, upload = {
+            session.send(chat, outboxClear = { true }, checkDestination = {}, current = { latest }, upload = {
                 latest = chat.copy(cursor = Cursor("changed", 1))
                 "obsolete"
-            }) { _, cmd -> calls.add(cmd); null }
+            }) { _, cmd, _ -> calls.add(cmd); null }
         }
         compose.waitForIdle()
         assertTrue(calls.isEmpty())
         assertEquals(notes, session.comments)
         compose.runOnIdle {
-            session.send(chat, upload = { "id-" + it.first() }) { _, cmd -> calls.add(cmd); null }
+            session.send(chat, outboxClear = { true }, checkDestination = {}, upload = { "id-" + it.first() }) { _, cmd, _ -> calls.add(cmd); null }
         }
         compose.waitForIdle()
         assertEquals(listOf("id-1", "id-2"), (calls.single() as ChatCommand.Prompt).attachments)
+        assertTrue(session.comments.isEmpty())
+    }
+
+    @Test fun reviewCannotPassAnEarlierPromptOrLoseItsEpoch() {
+        val note = requireNotNull(ReviewComment.select(file, "Turn 4", 1, 1))
+            .copy(text = "Keep me", images = listOf(byteArrayOf(1)))
+        session.comments = listOf(note)
+        compose.setContent { Surface {} }
+        var uploads = 0
+        var clear = false
+        var sent: String? = null
+        fun send(blockDuringUpload: Boolean) {
+            compose.runOnIdle {
+                session.send(chat, upload = {
+                    uploads++
+                    if (blockDuringUpload) clear = false
+                    "image"
+                }, outboxClear = { clear }, checkDestination = {}) { _, _, epoch ->
+                    sent = epoch
+                    null
+                }
+            }
+            compose.waitForIdle()
+        }
+        send(false)
+        assertEquals(0, uploads)
+        assertNull(sent)
+        assertEquals(listOf(note), session.comments)
+        clear = true
+        send(true)
+        assertEquals(1, uploads)
+        assertNull(sent)
+        assertEquals(listOf(note), session.comments)
+        clear = true
+        send(false)
+        assertEquals("one", sent)
         assertTrue(session.comments.isEmpty())
     }
 
@@ -136,7 +174,7 @@ class ReviewFlowTests {
                 SheprdTheme(appearance = AppAppearance.DARK) {
                     Surface {
                         ReviewPreview(session, "Retry failed uploads", "Codex", "upload-retry") {
-                            session.send(chat) { key, command -> calls.add(key to command); reply.await() }
+                            session.send(chat, outboxClear = { true }, checkDestination = {}) { key, command, _ -> calls.add(key to command); reply.await() }
                         }
                     }
                 }
@@ -145,7 +183,7 @@ class ReviewFlowTests {
             compose.onNodeWithText("Send to this chat").performClick()
             compose.runOnIdle {
                 assertTrue(session.sending)
-                session.send(chat) { _, _ -> error("duplicate") }
+                session.send(chat, outboxClear = { true }, checkDestination = {}) { _, _, _ -> error("duplicate") }
                 reply.complete("Offline")
             }
             compose.waitForIdle()
@@ -155,9 +193,9 @@ class ReviewFlowTests {
             val prompt = (calls.single().second as ChatCommand.Prompt).text
             assertTrue(prompt.contains(a.text) && prompt.contains(b.text) && !prompt.contains(draft))
             compose.runOnIdle {
-                session.send(chat.copy(cursor = Cursor("two", 1))) { _, _ -> error("wrong conversation") }
+                session.send(chat.copy(cursor = Cursor("two", 1)), outboxClear = { true }, checkDestination = {}) { _, _, _ -> error("wrong conversation") }
                 assertFalse(session.sending)
-                session.send(chat) { _, _ -> null }
+                session.send(chat, outboxClear = { true }, checkDestination = {}) { _, _, _ -> null }
             }
             compose.waitForIdle()
             assertTrue(session.comments.isEmpty())

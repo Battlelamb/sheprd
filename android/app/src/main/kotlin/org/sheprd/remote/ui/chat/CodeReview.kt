@@ -137,11 +137,13 @@ internal class ReviewSession(val pane: PaneKey, val epoch: String?) : ViewModel(
         chat: ChatViewState,
         current: () -> ChatViewState = { chat },
         upload: suspend (ByteArray) -> String = { error("Image upload unavailable") },
-        submit: suspend (PaneKey, ChatCommand) -> String?,
+        outboxClear: suspend () -> Boolean,
+        checkDestination: suspend () -> Unit,
+        submit: suspend (PaneKey, ChatCommand, String) -> String?,
     ) {
         if (sending) return
         val text = ReviewComment.prompt(comments) ?: return
-        if (!canWrite(current())) {
+        if (epoch.isNullOrBlank() || !canWrite(current()) || !current().connected) {
             error = "The chat changed. Reopen the review."
             return
         }
@@ -151,12 +153,20 @@ internal class ReviewSession(val pane: PaneKey, val epoch: String?) : ViewModel(
         error = null
         viewModelScope.launch {
             try {
+                suspend fun ready(): Boolean {
+                    if (!outboxClear()) {
+                        error = "Check the outbox and send earlier messages before sending this review."
+                        return false
+                    }
+                    val latest = current()
+                    if (canWrite(latest) && latest.connected) return true
+                    error = "Reconnect to the original chat before sending this review."
+                    return false
+                }
+                if (!ready()) return@launch
                 val ids = mutableListOf<String>()
                 for ((index, bytes) in images.withIndex()) {
-                    if (!canWrite(current())) {
-                        error = "The chat changed. Reopen the review."
-                        return@launch
-                    }
+                    if (index > 0 && !ready()) return@launch
                     delivery = "Uploading image ${index + 1} of ${images.size}…"
                     try {
                         ids.add(upload(bytes))
@@ -167,16 +177,19 @@ internal class ReviewSession(val pane: PaneKey, val epoch: String?) : ViewModel(
                         return@launch
                     }
                 }
-                if (!canWrite(current())) {
-                    error = "The chat changed. Reopen the review."
-                    return@launch
-                }
+                delivery = "Checking destination…"
+                checkDestination()
+                if (!ready()) return@launch
                 delivery = "Sending review…"
-                error = submit(pane, ChatCommand.Prompt(text, ids))
+                error = submit(pane, ChatCommand.Prompt(text, ids), epoch)
                 if (error == null) {
                     comments = emptyList()
                     closeReview()
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "Check the destination and try again."
             } finally {
                 sending = false
             }
@@ -187,7 +200,7 @@ internal class ReviewSession(val pane: PaneKey, val epoch: String?) : ViewModel(
 @Composable
 internal fun rememberReview(
     fleet: FleetController, chat: ChatViewState, workspace: Home.Workspace?, title: String,
-    onOpenPull: (org.sheprd.github.GitHubPullSummary) -> Unit, current: () -> ChatViewState,
+    contextScope: ContextScope?, onOpenPull: (org.sheprd.github.GitHubPullSummary) -> Unit, current: () -> ChatViewState,
 ): ReviewSession? {
     val transcript = chat.transcript ?: return null
     if (workspace == null || transcript.readOnly) return null
@@ -215,11 +228,22 @@ internal fun rememberReview(
                 if (session.path != null) Surface(Modifier.fillMaxSize()) { ReviewDiff(session) { session.canWrite(current()) } }
                 if (session.preview) Surface(Modifier.fillMaxSize()) {
                     ReviewPreview(session, title, transcript.agent, workspace.label) {
+                        val owner = contextScope?.owner
+                        if (contextScope == null || owner == null || owner.key != pane ||
+                            contextScope.epoch != session.epoch || contextScope.key != key) {
+                            session.error = "Reconnect to the original workspace and chat."
+                            return@ReviewPreview
+                        }
+                        val pin = owner.computer.fingerprint.hex
                         session.send(chat, current, upload = { bytes ->
                             if (DemoData.owns(pane.device)) error("Demo mode")
                             val (client, bearer) = fleet.sessionFor(pane.device)
                             client.uploadChatImage(bytes, pane.pane, bearer)
-                        }, submit = fleet::sendChatCommand)
+                        }, outboxClear = {
+                            fleet.outbox.canSendContext(pane, pin) && fleet.state.value.machines.any {
+                                it.computer.device == pane.device && it.computer.fingerprint.hex == pin
+                            }
+                        }, checkDestination = contextScope::checkDestination, submit = fleet::sendChatCommand)
                     }
                 }
             }

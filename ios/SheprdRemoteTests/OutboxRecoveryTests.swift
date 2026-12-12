@@ -37,6 +37,34 @@ final class OutboxRecoveryTests: XCTestCase {
                            text: "Never replay this", pictures: [Data([1, 2])], uncertain: uncertain)
     }
 
+    func testReviewDispatchRequiresTheOriginalLiveChatAndAnEmptyOutbox() async throws {
+        let f = try fixture()
+        let box = PhoneOutbox(disk: f.disk)
+        await box.load()
+        let pending = try prompt()
+        let pane = pending.key
+        let store = ChatStore(key: pane, sample: Transcript(agent: "Agent"))
+        let observer = ChatScreenObserver(key: pane, fallbackTitle: "Chat")
+        @MainActor func review() -> ReviewSession {
+            ReviewSession(store: store, draft: TurnReviewDraft(), observer: observer, workspace: "w", selected: 1)
+        }
+        XCTAssertThrowsError(try review().dispatchEpoch(outbox: box, pin: pending.fingerprint))
+        let original = Cursor(epoch: UUID(), seq: 3)
+        store.apply(.chatResumed(pane: pane.pane, cursor: original, connected: true))
+        let session = review()
+        XCTAssertEqual(try session.dispatchEpoch(outbox: box, pin: pending.fingerprint),
+                       original.epoch.uuidString.lowercased())
+        store.markStale()
+        XCTAssertThrowsError(try session.dispatchEpoch(outbox: box, pin: pending.fingerprint))
+        store.apply(.chatResumed(pane: pane.pane, cursor: Cursor(epoch: UUID(), seq: 1), connected: true))
+        XCTAssertThrowsError(try session.dispatchEpoch(outbox: box, pin: pending.fingerprint))
+        let next = review()
+        XCTAssertNoThrow(try next.dispatchEpoch(outbox: box, pin: pending.fingerprint))
+        let saved = await box.enqueue(pending)
+        XCTAssertTrue(saved)
+        XCTAssertThrowsError(try next.dispatchEpoch(outbox: box, pin: pending.fingerprint))
+    }
+
     func testContextCannotOvertakeRestoredMessagesInTheSameChat() async throws {
         let f = try fixture()
         let pending = try prompt()

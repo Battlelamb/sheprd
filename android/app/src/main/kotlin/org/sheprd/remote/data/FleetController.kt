@@ -523,11 +523,11 @@ class FleetController(
         activeLinks[key.device]?.send(LiveRequest.TermScroll(key.pane, lines))
     }
 
-    suspend fun sendChatCommand(key: PaneKey, command: ChatCommand): String? {
+    suspend fun sendChatCommand(key: PaneKey, command: ChatCommand, contextEpoch: String? = null): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send commands."
         val error = runCatching {
             val (client, bearer) = sessionFor(key.device)
-            client.sendCommand(withShortcutHints(command), key.pane, bearer)
+            client.sendCommand(withShortcutHints(command), key.pane, bearer, contextEpoch)
         }.getOrElse { it.message ?: "Command failed" }
         if (error == null) {
             when (command) {

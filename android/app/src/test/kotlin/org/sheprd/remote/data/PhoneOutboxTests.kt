@@ -1,6 +1,9 @@
 package org.sheprd.remote.data
 
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 import org.sheprd.model.Cursor
@@ -14,6 +17,13 @@ class PhoneOutboxTests {
         PaneKey("phone", "pane"), "pin", Cursor("epoch", 3),
         DeliveryTarget("epoch", "Agent", null, false), "same",
     )
+
+    @Test fun freshMessagesAlwaysPersistTheirOriginalAgeAndIdentity() {
+        val prompt = message()
+        val record = SheprdJson.encodeToJsonElement(prompt).jsonObject
+        assertEquals(prompt.created.toString(), record.getValue("created").jsonPrimitive.content)
+        assertEquals(prompt.id, record.getValue("id").jsonPrimitive.content)
+    }
 
     @Test fun restoreKeepsUncertainHeadAndIdenticalMessagesDistinct() {
         val first = message().copy(uncertain = true)

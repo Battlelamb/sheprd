@@ -24,6 +24,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -60,6 +62,7 @@ internal data class DeliveryTarget(
     }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 internal data class PhonePrompt(
     val key: PaneKey,
@@ -67,8 +70,10 @@ internal data class PhonePrompt(
     val cursor: Cursor,
     val target: DeliveryTarget,
     val text: String,
-    val created: Long = System.currentTimeMillis(),
-    val id: String = UUID.randomUUID().toString(),
+    // Encoding may happen in the same millisecond as construction. Omitting
+    // a dynamic default would reset message age or identity on recovery.
+    @EncodeDefault val created: Long = System.currentTimeMillis(),
+    @EncodeDefault val id: String = UUID.randomUUID().toString(),
     val slot: String = "",
     val uncertain: Boolean = false,
     val refusal: String? = null,

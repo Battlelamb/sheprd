@@ -275,7 +275,11 @@ send no prompt. After a lost acknowledgement, check the chat before retrying.
 
 **Send to this chat**
 sends up to 32 comments in one prompt (128 KiB total) to the originating
-pane. Anyone with access to the chat can see the resulting message,
+chat session. Send or remove earlier messages in this chat’s
+[phone outbox](mobile-outbox.md) first. The phone checks the outbox again
+after uploading pictures and confirms that the computer still has the
+original chat. The host checks the same session when dispatching the prompt.
+Anyone with access to the chat can see the resulting message,
 including guests in a shared chat. The composer keeps its text and pictures. Keep
 comments on failure and clear them on acceptance. Pending reviews are
 in memory and can be lost on closing the chat or restarting the app.

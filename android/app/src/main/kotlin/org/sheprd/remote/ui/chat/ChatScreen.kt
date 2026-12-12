@@ -204,7 +204,9 @@ fun ChatScreen(
     val favoriteKey = item?.key ?: terminal?.let { t -> t.agent?.pane?.let { PaneKey(t.computer.device, it) } }
     val isFavorite = item?.favorite ?: terminal?.favorite ?: false
     val transcript = chatState.transcript
-    val review = rememberReview(fleet, chatState, workspace, title, onOpenPullRequest) { chatFlow.value }
+    val contextScope = item?.takeIf { transcript?.readOnly == false && !fleet.state.value.demoMode }
+        ?.let { ContextScope(fleet, it, chatState.cursor?.epoch.orEmpty()) }
+    val review = rememberReview(fleet, chatState, workspace, title, contextScope, onOpenPullRequest) { chatFlow.value }
     var queuedEdit by remember(key) { mutableStateOf<MessageEdit?>(null) }
     queuedEdit?.let { edit ->
         if (!edit.folded) HostMessageEditor(fleet, key, chatState, edit) { queuedEdit = null }
@@ -303,8 +305,6 @@ fun ChatScreen(
 
     val picker = remember(key) { DraftPicker(key) }
     val contexts = ChatDrafts[key].context
-    val contextScope = item?.takeIf { transcript?.readOnly == false && !fleet.state.value.demoMode }
-        ?.let { ContextScope(fleet, it, chatState.cursor?.epoch.orEmpty()) }
 
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
     fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, typed: Boolean = false, onSent: () -> Unit) {

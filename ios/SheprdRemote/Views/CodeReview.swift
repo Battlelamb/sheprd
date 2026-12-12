@@ -24,6 +24,18 @@ final class ReviewSession: Identifiable {
     var canWrite: Bool {
         store.key == pane && store.cursor?.epoch == epoch && store.transcript?.readOnly == false
     }
+    /// Recheck after every suspension before dispatch. The host checks this
+    /// same epoch under the lock protecting its chat writer.
+    func dispatchEpoch(outbox: PhoneOutbox, pin: Fingerprint) throws -> String {
+        guard let epoch, canWrite, store.connected, !store.stale, !store.diverged else {
+            throw ContextIssue("Reconnect to the original chat before sending this review.")
+        }
+        guard outbox.canSendContext(pane, pin) else {
+            throw ContextIssue("Check the outbox and send earlier messages before sending this review.")
+        }
+        return epoch.uuidString.lowercased()
+    }
+
     var delivery = "Sending review…"
     let epoch: UUID?
     let title: String
@@ -296,34 +308,46 @@ private struct ReviewPreview: View {
 
     private func send() {
         guard !session.sending, let text = ReviewComment.prompt(session.comments) else { return }
-        guard session.canWrite else {
-            session.error = "This chat changed or became read-only. Reopen the review."
+        let fleet = model.fleet
+        let pane = session.pane
+        guard let pin = fleet.machines.first(where: { $0.id == pane.device })?.computer.fingerprint else {
+            session.error = "Reconnect to the original computer."
             return
         }
         let images = session.comments.flatMap(\.images)
         session.sending = true
-        session.delivery = "Sending review…"
+        session.delivery = "Checking review…"
         session.error = nil
         Task {
             defer { session.sending = false }
-            let pane = session.pane
+            @MainActor func checkedEpoch() throws -> String {
+                guard let machine = fleet.machines.first(where: { $0.id == pane.device }),
+                      machine.computer.fingerprint == pin, case .online = machine.status else {
+                    throw ContextIssue("Reconnect to the original computer.")
+                }
+                return try session.dispatchEpoch(outbox: fleet.outbox, pin: pin)
+            }
             var ids: [String] = []
+            let epoch: String
             do {
+                epoch = try checkedEpoch()
                 for (index, jpeg) in images.enumerated() {
-                    guard session.canWrite else { session.error = "The chat changed. Reopen the review."; return }
+                    if index > 0 { _ = try checkedEpoch() }
                     session.delivery = "Uploading image \(index + 1) of \(images.count)…"
-                    let id = try await model.fleet.call(pane.device) { client, token in
+                    let id = try await fleet.call(pane.device) { client, token in
                         try await client.upload(jpeg, pane: pane.pane, bearer: token)
                     }
                     ids.append(id)
                 }
+                session.delivery = "Checking destination…"
+                try await fleet.checkDestination(pane, workspace: session.key.workspace, epoch: epoch)
+                _ = try checkedEpoch()
             } catch {
-                session.error = "Image \(ids.count + 1) failed to upload. \(error.localizedDescription)"
+                session.error = error.localizedDescription
                 return
             }
-            guard session.canWrite else { session.error = "The chat changed. Reopen the review."; return }
             session.delivery = "Sending review…"
-            if let error = await model.fleet.send(.prompt(text: text, attachments: ids), to: pane) {
+            if let error = await fleet.send(.prompt(text: text, attachments: ids), to: pane, contextEpoch: epoch) {
                 session.error = error
             } else {
                 session.comments.removeAll()

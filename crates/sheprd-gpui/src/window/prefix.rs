@@ -52,21 +52,6 @@ impl SheprdWindow {
                 // still see the key as GPUI named it.
                 let named = super::function_keys::named(&event.keystroke, this.key_press);
                 let keystroke = named.as_ref().unwrap_or(&event.keystroke);
-                // F10 belongs to the whole window, including chat fields and
-                // host regions outside the main view's dispatch path.
-                if crate::menus::IN_WINDOW
-                    && keystroke.key == "f10"
-                    && keystroke.modifiers == gpui::Modifiers::default()
-                    && !this.prefix_armed
-                    && !this.resize_mode
-                    && this.menu.page.is_none()
-                {
-                    let compact = this.menu.application_bar.compact();
-                    this.open_application_menu((!compact).then_some(0), window, cx);
-                    cx.stop_propagation();
-                    window.prevent_default();
-                    return;
-                }
                 let restored = shifted_keys::restore(keystroke, this.key_press, this.key_layout);
                 let typed = Typed::new(keystroke, restored);
                 this.prefix_keystroke(&typed, window, cx);
@@ -94,6 +79,7 @@ impl SheprdWindow {
             typed.find_unheld(|keystroke| self.bound(keystroke, false), held)
         };
         if !armed {
+            let key = typed.keystroke();
             match bound {
                 Some(Bound::Prefix) => {
                     self.prefix_armed = true;
@@ -103,6 +89,19 @@ impl SheprdWindow {
                 Some(Bound::Custom(id, action)) => {
                     cx.stop_propagation();
                     self.invoke_custom_command(&id, action, cx);
+                }
+                // Unbound F10 opens the menu even in hosted fields. Prefixes
+                // and custom commands above, pane keys and GPUI bindings win.
+                None if crate::menus::IN_WINDOW
+                    && key.key == "f10"
+                    && key.modifiers == gpui::Modifiers::default()
+                    && self.menu.page.is_none()
+                    && !self.keymap().holds_directly(key) =>
+                {
+                    let compact = self.menu.application_bar.compact();
+                    self.open_application_menu((!compact).then_some(0), window, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
                 }
                 Some(Bound::Chord(_)) | None => {}
             }

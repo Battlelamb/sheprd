@@ -5622,7 +5622,7 @@ bar, then back to the terminal; **Shift+F6** (Focus Previous Region) goes the
 other way. Inside a region, Tab and Shift+Tab move between its controls and
 wrap, the arrows also move in the sidebar, Enter or Space uses the control, and
 Escape returns to the terminal. The focused control has an accent ring.
-**F10** opens the menu bar. Both region commands can be rebound in Keyboard
+By default, **F10** opens the menu bar. Both region commands can be rebound in Keyboard
 Shortcuts (Cmd+F6 and Cmd+Shift+F6 on macOS). A region's controls are tab
 stops only while it holds the keyboard, so clicking a chrome button never pulls
 typing away from the terminal.
@@ -5828,8 +5828,9 @@ Drag the empty bar to move the window. Its background also supports the
 title bar's double-click and right-click behavior.
 
 Hover or click a submenu to open it beside its parent. Each level scrolls
-independently. **F10** opens the menus even with the bar hidden. Use Up and
-Down to select, Right to enter a submenu, Left to return, and Enter to
+independently. **F10** opens the menus even with the bar hidden, unless you
+use F10 as a prefix or assign it to another shortcut. Use Up and Down to
+select, Right to enter a submenu, Left to return, and Enter to
 activate. At the top level Left and Right switch headings when they aren't
 entering a submenu. Escape closes one level, and F10 dismisses the whole
 menu. Dismissal restores the previous input focus. The menu shows current

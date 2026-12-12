@@ -47,6 +47,7 @@ mod settings;
 mod shortcuts;
 pub(super) mod sign_in;
 mod spoken;
+mod suggestions;
 mod summary;
 mod text;
 mod tool_pane;

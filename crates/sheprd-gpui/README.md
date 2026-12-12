@@ -4007,6 +4007,8 @@ model, thinking level, and mode; the gear lists the rest, such as toggles.
 Each finished turn leaves a line with its duration and tokens, and an agent
 message copies with the button under it. In the prompt box `/` completes the
 agent's commands (Tab or a click takes one) and Up recalls earlier prompts.
+Type [`/suggestions`](../../docs/rich-chat.md#suggested-next-message) to search
+the agent's previous suggestions and put one back in the prompt box.
 
 If a focused Herdr 1 pane stays in the TUI, open **Window > Logs** and search
 on the Mac displaying the TUI for `Focused pane chat attachment`. The record

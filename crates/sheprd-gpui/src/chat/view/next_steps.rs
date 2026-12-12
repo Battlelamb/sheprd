@@ -5,7 +5,7 @@
 //! naming a text shortcut shows its title and sends its text.
 
 use super::super::{
-    chats::ChatPane,
+    chats::{ChatPane, Menu},
     next_steps::{Chip, chips, offer},
 };
 use crate::i18n::fl;
@@ -20,6 +20,9 @@ impl SheprdWindow {
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        if matches!(chat.menu, Some(Menu::Suggestions(_))) {
+            return None;
+        }
         let empty = chat
             .composer
             .as_ref()
@@ -179,7 +182,7 @@ impl SheprdWindow {
     }
 
     /// Puts `text` in the composer and focuses it, to edit before sending.
-    fn edit_chat_next_step(
+    pub(super) fn edit_chat_next_step(
         &mut self,
         pane_id: &str,
         text: &str,

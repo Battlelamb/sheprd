@@ -198,12 +198,13 @@ impl SheprdWindow {
                     matches!(&option.kind, OptionKind::Select { choices, .. }
                         if choices.len() > SEARCHABLE)
                 }),
-            Menu::Shortcuts | Menu::Resume => true,
+            Menu::Shortcuts | Menu::Resume | Menu::Suggestions(_) => true,
             Menu::Agent | Menu::Modes | Menu::Settings | Menu::Automations => false,
         };
         let was_shortcuts = pane.menu == Some(Menu::Shortcuts);
         let shortcuts = opening && menu == Menu::Shortcuts;
         let resume = menu == Menu::Resume;
+        let suggestions = matches!(menu, Menu::Suggestions(_));
         // The shortcuts' popover keeps its field while it fades out.
         let keep_search = !opening && menu == Menu::Shortcuts;
         pane.menu = opening.then_some(menu);
@@ -216,6 +217,8 @@ impl SheprdWindow {
                 input.set_appearance(font, theme, cx);
                 if shortcuts {
                     input.set_placeholder_with(|| fl!("chat-shortcuts-search"), cx);
+                } else if suggestions {
+                    input.set_placeholder_with(|| fl!("chat-suggestions-search"), cx);
                 } else if resume {
                     input.set_placeholder_with(|| fl!("chat-resume-search"), cx);
                 } else {
@@ -263,12 +266,12 @@ impl SheprdWindow {
         let Some(menu) = pane.menu.clone() else {
             return;
         };
-        // The `/resume` the picker took out of the composer as it opened.
+        // The slash command the picker cleared as it opened.
         let emptied = pane
             .composer
             .as_ref()
             .is_some_and(|input| input.read(cx).text().is_empty());
-        if menu == Menu::Resume && emptied {
+        if matches!(menu, Menu::Resume | Menu::Suggestions(_)) && emptied {
             return;
         }
         // Staging shortcuts into the composer keeps the shortcuts popover open
@@ -663,8 +666,10 @@ impl SheprdWindow {
         let mut rows: Vec<AnyElement> = Vec::new();
         match menu {
             Menu::Agent => rows.extend(self.chat_agent_rows(chat, row, cx)),
-            // Drawn by `render_chat_shortcuts`, which animates it.
-            Menu::Shortcuts | Menu::Automations | Menu::Resume => return div().into_any_element(),
+            // These have their own popovers over the composer.
+            Menu::Shortcuts | Menu::Automations | Menu::Resume | Menu::Suggestions(_) => {
+                return div().into_any_element();
+            }
             Menu::Modes => {
                 let Some(modes) = &transcript.modes else {
                     return div().into_any_element();

@@ -68,6 +68,7 @@ pub(crate) enum Menu {
     Automations,
     /// Earlier sessions of the chat's project, from `/resume`.
     Resume,
+    Suggestions(std::rc::Rc<[super::next_steps::Suggestion]>),
 }
 
 pub(crate) struct ChatPane {

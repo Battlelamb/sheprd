@@ -1141,6 +1141,14 @@ list row's excerpt, and a push's text. The rule for a line
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
 
+On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
+suggestions from this chat's loaded messages, newest replies first. They
+remain available after you pick or dismiss a chip. **Sent** means the next
+prompt matched the suggestion exactly. Search by label, then click a row or
+press Enter for the first match to put it in the composer. You can edit it
+before sending. Escape closes the picker. The [command line](cli.md) lists
+the same suggestions with `sheprd chat suggestions`.
+
 A client that shows the suggestions sets `suggests` in each prompt's origin,
 and only then does the agent's note ask for the lines ([What the agent is
 told](#what-the-agent-is-told)). A finished turn's push carries this turn's

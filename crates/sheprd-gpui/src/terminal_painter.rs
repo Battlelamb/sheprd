@@ -138,7 +138,7 @@ pub(crate) struct TerminalPainter {
     images: ImageCache,
     /// The track of the pane scrollbar the pointer is over or holds, whose
     /// thumb draws wide, as every scrollbar's does near the pointer.
-    pub(crate) hot_scrollbar: Option<Bounds<Pixels>>,
+    pub(crate) hot_scrollbar: Option<SurfaceRect>,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
@@ -687,17 +687,16 @@ impl TerminalPainter {
                     }
                 }
                 // A scrollbar paints with the cells at its top, so one paint owns it.
-                for bar in panes
-                    .iter()
-                    .filter(|pane| {
-                        pane.scrollbar_rect
-                            .is_some_and(|rect| covers(area, rect.x, rect.y))
-                    })
-                    .filter_map(|pane| Scrollbar::new(pane, cell_width, self.cell_height))
-                {
+                for pane in panes {
+                    let Some(rect) = pane.scrollbar_rect.filter(|r| covers(area, r.x, r.y)) else {
+                        continue;
+                    };
+                    let Some(bar) = Scrollbar::new(pane, cell_width, self.cell_height) else {
+                        continue;
+                    };
                     // At rest it keeps to the scrollbar's column; near the
                     // pointer it widens over the text beside it.
-                    let (width, alpha) = match self.hot_scrollbar == Some(bar.track) {
+                    let (width, alpha) = match self.hot_scrollbar == Some(rect) {
                         true => (scrollbar::HOVER, scrollbar::HOVER_ALPHA),
                         false => (
                             (f32::from(bar.track.size.width) - 2. * SCROLLBAR_INSET)

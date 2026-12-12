@@ -120,6 +120,34 @@ fn the_pane_thumb_widens_under_the_pointer(cx: &mut gpui::TestAppContext) {
             assert!(hot(view).is_some(), "over the track");
             view.hover_scrollbar(mouse_position(view, 20.5, 4.5), cx);
             assert_eq!(hot(view), None, "over the text");
+
+            let outside = mouse_position(view, 20.5, 12.);
+            assert!(view.scrollbar_mouse_down(
+                &MouseDownEvent {
+                    position: mouse_position(view, 38.5, 22.5),
+                    button: MouseButton::Left,
+                    ..Default::default()
+                },
+                cx,
+            ));
+            assert!(view.scrollbar_mouse_move(
+                &MouseMoveEvent {
+                    position: outside,
+                    pressed_button: Some(MouseButton::Left),
+                    ..Default::default()
+                },
+                cx,
+            ));
+            assert!(hot(view).is_some(), "held away from the track");
+            assert!(view.scrollbar_mouse_up(
+                &MouseUpEvent {
+                    position: outside,
+                    button: MouseButton::Left,
+                    ..Default::default()
+                },
+                cx,
+            ));
+            assert_eq!(hot(view), None, "release needs no further movement");
         });
     });
 }

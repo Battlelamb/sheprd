@@ -386,7 +386,6 @@ impl Render for SheprdWindow {
                                                     event.modifiers,
                                                     cx,
                                                 );
-                                                this.hover_scrollbar(event.position, cx);
                                                 if this.scrollbar_mouse_move(event, cx)
                                                     || this.split_mouse_move(event, cx)
                                                     || this.terminal_mouse_move(event, cx)

@@ -561,8 +561,11 @@ impl SheprdWindow {
             .and_then(|surface| {
                 surface.panes.iter().find_map(|pane| {
                     let bar = Scrollbar::new(pane, self.cell_width, cell_height)?;
-                    let holds = held.is_some_and(|drag| drag.pane == pane.pane_id);
-                    (holds || bar.track.contains(&local)).then_some(bar.track)
+                    let hot = match held {
+                        Some(drag) => drag.pane == pane.pane_id,
+                        None => bar.track.contains(&local),
+                    };
+                    pane.scrollbar_rect.filter(|_| hot)
                 })
             });
         let mut painter = self.painter.borrow_mut();
@@ -610,6 +613,7 @@ impl SheprdWindow {
             held: true,
             want: None,
         });
+        self.hover_scrollbar(event.position, cx);
         self.drag_scrollbar(event.position, cx);
         cx.stop_propagation();
         true
@@ -620,15 +624,18 @@ impl SheprdWindow {
         event: &MouseMoveEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(drag) = self.scrollbar_drag.as_mut().filter(|drag| drag.held) else {
-            return false;
-        };
-        if event.pressed_button != Some(MouseButton::Left) {
+        // A move without the button can be the first sign of a missed release.
+        if let Some(drag) = &mut self.scrollbar_drag
+            && event.pressed_button != Some(MouseButton::Left)
+        {
             drag.held = false;
-            return false;
         }
-        self.drag_scrollbar(event.position, cx);
-        true
+        self.hover_scrollbar(event.position, cx);
+        let held = self.scrollbar_drag.as_ref().is_some_and(|drag| drag.held);
+        if held {
+            self.drag_scrollbar(event.position, cx);
+        }
+        held
     }
 
     pub(crate) fn scrollbar_mouse_up(
@@ -644,6 +651,7 @@ impl SheprdWindow {
             return false;
         };
         drag.held = false;
+        self.hover_scrollbar(event.position, cx);
         self.flush_scrollbar(cx);
         true
     }

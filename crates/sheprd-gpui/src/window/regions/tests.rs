@@ -9,6 +9,7 @@ use sheprd_client::protocol::{
 };
 use std::sync::Arc;
 
+mod scrollbar;
 mod slides;
 
 fn rect(x: u16, y: u16, width: u16, height: u16) -> SurfaceRect {

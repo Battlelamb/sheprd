@@ -38,6 +38,7 @@ struct Region {
     surface: Arc<PaneSurfaceFrame>,
     area: Vec<Span>,
     highlights: Vec<Highlight>,
+    hot_scrollbar: Option<SurfaceRect>,
     look: Look,
     slide: Option<Sliding>,
 }
@@ -80,6 +81,7 @@ impl Region {
             _ => false,
         };
         slide
+            && self.hot_scrollbar == next.hot_scrollbar
             && self.area == next.area
             && self.highlights == next.highlights
             && self.look == next.look
@@ -372,6 +374,7 @@ impl SheprdWindow {
             return Vec::new();
         };
         let mut previous = std::mem::take(&mut self.regions);
+        let hot_scrollbar = self.painter.borrow().hot_scrollbar;
         // A chat view covers its pane's cells and paints its own background,
         // so they are not painted under it: on macOS a page in the chat
         // shows from beneath the window's drawing, and cells would cover it.
@@ -403,6 +406,9 @@ impl SheprdWindow {
                 owner,
                 surface: surface.clone(),
                 highlights: terminal_painter::clip(highlights, &area),
+                // Only the region owning the track's first cell paints the thumb.
+                hot_scrollbar: hot_scrollbar
+                    .filter(|rect| terminal_painter::covers(&area, rect.x, rect.y)),
                 area,
                 look: look.clone(),
                 slide,

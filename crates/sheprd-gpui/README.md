@@ -959,6 +959,13 @@ together; invalid edits keep the last valid settings and show a load error.
 Reload waits while a theme preview/save is active. The manual GUI config reload
 action remains available; daemon config reload is separate.
 
+To change the width of vertical scrollbars, put `scrollbar_width = 8` above
+the first table in `config-gpui.local.toml`. This config-only setting accepts
+whole numbers from 2 to 12 logical pixels and defaults to 6. Interactive
+thumbs double in width on hover or drag, up to 12 pixels. The grab area
+stays the same. Terminal thumbs fit within one column at rest, and update
+notes always use the resting width.
+
 Settings opens a separate, reusable native window with **Appearance, Fonts,
 Indicators, Sound, Notifications, Integrations, Plugins, Code, and General** in
 a sidebar. General lists every optional `[features]` flag with a switch and a

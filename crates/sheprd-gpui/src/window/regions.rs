@@ -28,6 +28,7 @@ pub(super) struct Look {
     pub(super) font_size: f32,
     pub(super) cell_width: f32,
     pub(super) cell_height: f32,
+    pub(super) scrollbar_width: crate::config::ScrollbarWidth,
     pub(super) theme: Theme,
     pub(super) ground: terminal_painter::Ground,
 }

@@ -119,7 +119,7 @@ fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
     let (view, _peer, cx) = setup(cx);
     let _chat = opened(&view, 40, cx);
     let pill = |cx: &mut VisualTestContext| cx.debug_bounds("chat-scroll-w1:p1-pill").unwrap();
-    assert_eq!(pill(cx).size.width, px(crate::scrollbar::REST));
+    assert_eq!(pill(cx).size.width, px(6.));
     // Anywhere along the edge's band, not only on the thumb.
     let track = cx.debug_bounds("chat-scroll-track").unwrap();
     let thumb = cx.debug_bounds("chat-thumb").unwrap();
@@ -129,17 +129,17 @@ fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
     redraw(&view, cx);
-    assert_eq!(pill(cx).size.width, px(crate::scrollbar::HOVER));
+    assert_eq!(pill(cx).size.width, px(12.));
     // The grip blocks the track beneath it, but the thumb stays wide.
     let from = thumb.center();
     cx.simulate_mouse_move(from, None, Modifiers::none());
     redraw(&view, cx);
-    assert_eq!(pill(cx).size.width, px(crate::scrollbar::HOVER));
+    assert_eq!(pill(cx).size.width, px(12.));
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     let outside = point(track.left() - px(80.), from.y);
     cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::none());
     redraw(&view, cx);
-    assert_eq!(pill(cx).size.width, px(crate::scrollbar::HOVER));
+    assert_eq!(pill(cx).size.width, px(12.));
     cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
     // Away from the edge, it slims back down.
     cx.simulate_mouse_move(
@@ -148,5 +148,37 @@ fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
     redraw(&view, cx);
-    assert_eq!(pill(cx).size.width, px(crate::scrollbar::REST));
+    assert_eq!(pill(cx).size.width, px(6.));
+}
+
+#[gpui::test]
+fn changing_scrollbar_width_keeps_the_grab_area(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = setup(cx);
+    let _chat = opened(&view, 40, cx);
+    let pill = |cx: &mut VisualTestContext| cx.debug_bounds("chat-scroll-w1:p1-pill").unwrap();
+    let thumb = cx.debug_bounds("chat-thumb").unwrap();
+    let configure = |width: u8, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            let mut config = view.config.clone();
+            config.scrollbar_width = toml::Value::Integer(i64::from(width)).try_into().unwrap();
+            let theme = view.theme.clone();
+            view.load_gui_config_with(move || Ok((config, theme)), cx);
+        });
+        cx.run_until_parked();
+    };
+    configure(4, cx);
+    assert_eq!(pill(cx).size.width, px(4.));
+    cx.simulate_mouse_move(thumb.center(), None, Modifiers::none());
+    redraw(&view, cx);
+    assert_eq!(pill(cx).size.width, px(8.));
+    configure(10, cx);
+    assert_eq!(pill(cx).size.width, px(12.));
+    cx.simulate_mouse_move(
+        point(thumb.left() - px(40.), thumb.top()),
+        None,
+        Modifiers::none(),
+    );
+    redraw(&view, cx);
+    assert_eq!(pill(cx).size.width, px(10.));
+    assert_eq!(cx.debug_bounds("chat-thumb").unwrap(), thumb);
 }

@@ -67,6 +67,7 @@ fn look() -> Look {
         font_size: 14.,
         cell_width: 8.5,
         cell_height: 17.,
+        scrollbar_width: Default::default(),
         theme: crate::config::Theme::default(),
         ground: Default::default(),
     }

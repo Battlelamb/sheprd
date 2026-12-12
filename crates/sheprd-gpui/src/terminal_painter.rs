@@ -686,6 +686,7 @@ impl TerminalPainter {
                         counts.decorations += 1;
                     }
                 }
+                let scrollbar_width = scrollbar::width(cx);
                 // A scrollbar paints with the cells at its top, so one paint owns it.
                 for pane in panes {
                     let Some(rect) = pane.scrollbar_rect.filter(|r| covers(area, r.x, r.y)) else {
@@ -697,10 +698,10 @@ impl TerminalPainter {
                     // At rest it keeps to the scrollbar's column; near the
                     // pointer it widens over the text beside it.
                     let (width, alpha) = match self.hot_scrollbar == Some(rect) {
-                        true => (scrollbar::HOVER, scrollbar::HOVER_ALPHA),
+                        true => (scrollbar_width.hover(), scrollbar::HOVER_ALPHA),
                         false => (
                             (f32::from(bar.track.size.width) - 2. * SCROLLBAR_INSET)
-                                .clamp(2., scrollbar::REST),
+                                .clamp(2., scrollbar_width.rest()),
                             scrollbar::ALPHA,
                         ),
                     };

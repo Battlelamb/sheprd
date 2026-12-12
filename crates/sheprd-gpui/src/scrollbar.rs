@@ -6,9 +6,13 @@
 use crate::{browser::Thumb, direction::Logical, panel_resize::GripHold};
 use gpui::{prelude::*, *};
 
-/// The thumb's width at rest, and while the pointer is near or holds it.
-pub(crate) const REST: f32 = 6.;
-pub(crate) const HOVER: f32 = 12.;
+/// The app publishes its validated appearance at startup and on config reload.
+pub(crate) fn width(cx: &App) -> crate::config::ScrollbarWidth {
+    cx.try_global::<crate::app::InitialAppearance>()
+        .map(|appearance| appearance.config.scrollbar_width)
+        .unwrap_or_default()
+}
+
 /// How wide the band along the edge is that widens the thumb, and how wide
 /// the thumb can be grabbed.
 pub(crate) const EDGE: f32 = 16.;
@@ -72,16 +76,17 @@ impl RenderOnce for ScrollGrip {
         let Self { band, muted, grip } = self;
         let hold = GripHold::keyed(SharedString::from(format!("{band}-hold")), window, cx);
         let pressed = hold.pressed(cx);
+        let width = width(cx);
         let wide = |s: StyleRefinement| {
-            s.ps(px(EDGE - INSET - HOVER))
+            s.ps(px(EDGE - INSET - width.hover()))
                 .opacity(HOVER_ALPHA as f32 / 255.)
         };
         let grip = hold.listen(0, grip).pe(px(INSET));
         let grip = if pressed {
-            grip.ps(px(EDGE - INSET - HOVER))
+            grip.ps(px(EDGE - INSET - width.hover()))
                 .opacity(HELD_ALPHA as f32 / 255.)
         } else {
-            grip.ps(px(EDGE - INSET - REST))
+            grip.ps(px(EDGE - INSET - width.rest()))
                 .opacity(ALPHA as f32 / 255.)
                 .group_hover(band.clone(), wide)
                 .hover(wide)

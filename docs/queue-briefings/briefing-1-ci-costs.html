@@ -30,7 +30,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums}code{font:12px ui-monosp
 .btns button:first-child{background:var(--s1);color:#fff}
 ol{margin:0;padding-left:20px}ol li{margin-bottom:6px}
 @media (max-width:700px){.tiles,.tiers{grid-template-columns:1fr 1fr}.bars{grid-template-columns:140px 1fr 56px}}
-</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:9px 14px;border:2px solid #257de0;border-radius:10px;font:13.5px/1.45 system-ui,sans-serif"><b>North star:</b> work faster and merge faster in a world of many agents, using less compute. Every number here can be checked with <code>docs/queue-briefings/data/analyze.py</code>; see briefing 0 for each number&#39;s source.</div><div style="max-width:960px;margin:8px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif"><b>Corrected after checking every job:</b><ul style="margin:4px 0 0;padding-left:18px"><li>Runner time is now measured from every job (68,015 min), not estimated from 44 sampled runs (~53k).</li><li>Cancelled PR runs used 19,452 min, not ~13.6k; 53.5% of PR CI runs were cancelled, not 52%.</li><li>Job medians now cover every finished PR run, not 6; the savings are modelled at −61% with a measured 339 runner-min full-matrix run, not −65%.</li><li><code>worktree_scripts/chat.rs</code> was not a real hot file: 18 of its 19 PRs made the identical change.</li></ul></div><div class="wrap">
+</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:9px 14px;border:2px solid #257de0;border-radius:10px;font:13.5px/1.45 system-ui,sans-serif"><b>North star:</b> work faster and merge faster in a world of many agents, using less compute. Every number here can be checked with <code>docs/queue-briefings/data/analyze.py</code>; see briefing 0 for each number&#39;s source.</div><div style="max-width:960px;margin:8px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif"><b>Corrected after checking every job:</b><ul style="margin:4px 0 0;padding-left:18px"><li>Runner time is now measured from every job (68,015 min), not estimated from 44 sampled runs (~53k).</li><li>Cancelled PR runs used 19,452 min, not ~13.6k; 53.5% of PR CI runs were cancelled, not 52%.</li><li>Job medians now cover every finished PR run, not 6; the savings are modelled at −60% with a measured 339 runner-min full-matrix run plus the iOS and Android checks, not −65%.</li><li><code>worktree_scripts/chat.rs</code> was not a real hot file: 18 of its 19 PRs made the identical change.</li></ul></div><div class="wrap">
 
 <h1>CI briefing: a local merge queue for many agents</h1>
 <p class="sub">From sheprd-labs/sheprd Actions data for Dec 11–12, 2026: 1,644 workflow runs, 154 PRs, 112 merged. Runner time is measured from every job of every run (updated after the first version, which sampled 44 runs and estimated ~53k min).</p>
@@ -39,7 +39,7 @@ ol{margin:0;padding-left:20px}ol li{margin-bottom:6px}
  <div class="tile"><b>~1,130 h</b><span>runner time in 2 days (68,015 min, every job measured)</span></div>
  <div class="tile"><b style="color:var(--crit)">53.5%</b><span>of PR CI runs cancelled by a newer push (209 of 391)</span></div>
  <div class="tile"><b>3.0</b><span>pushes per PR branch on average (404 commits, 135 branches)</span></div>
- <div class="tile"><b style="color:var(--good)">−61%</b><span>modelled runner time with the queue (see the savings table)</span></div>
+ <div class="tile"><b style="color:var(--good)">−60%</b><span>modelled runner time with the queue (see the savings table)</span></div>
 </div>
 
 <div class="card">
@@ -108,10 +108,10 @@ ol{margin:0;padding-left:20px}ol li{margin-bottom:6px}
  <h2>Modelled savings</h2>
  <table>
   <tr><th></th><th>Measured (2 days)</th><th>With the queue (model)</th></tr>
-  <tr><td>PR runs, CI/Nix pushes to main, merge queue</td><td class="n">54,646 min</td><td class="n">12,220 min <span class="note">(24 groups × 1.5 runs × 339.4 min, the measured mean of a full-matrix run)</span></td></tr>
-  <tr><td>Nightly full run on main</td><td class="n">—</td><td class="n">679 min <span class="note">(2 × 339.4)</span></td></tr>
+  <tr><td>PR runs, CI/Nix pushes to main, merge queue</td><td class="n">54,646 min</td><td class="n">13,170 min <span class="note">(24 groups × 1.5 runs × 365.8 min: the measured mean of a full-matrix CI run, 339.4, plus iOS 12.1 and Android 14.3, which every train runs)</span></td></tr>
+  <tr><td>Nightly full run on main</td><td class="n">—</td><td class="n">732 min <span class="note">(2 × 365.8)</span></td></tr>
   <tr><td>Releases, mobile and other pushes</td><td class="n">13,369 min</td><td class="n">13,369 min <span class="note">(unchanged)</span></td></tr>
-  <tr><td><b>Total</b></td><td class="n"><b>68,015 min</b></td><td class="n"><b>26,267 min (−61%)</b></td></tr>
+  <tr><td><b>Total</b></td><td class="n"><b>68,015 min</b></td><td class="n"><b>27,272 min (−60%)</b></td></tr>
  </table>
  <p class="note">Assumptions: 24 groups (one per hour that had merges) and 1.5 runs per group. Local check-slot compute on the developer's computer isn't counted. Recompute with <code>docs/queue-briefings/data/analyze.py</code> (the <code>model.*</code> lines). A single PR may not land sooner: what improves is how many PRs land per hour, agents no longer watching CI, and Linux failures coming back in minutes.</p>
 </div>

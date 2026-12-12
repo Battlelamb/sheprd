@@ -20,9 +20,11 @@ import argparse
 import collections
 import datetime as dt
 import gzip
+import hashlib
 import itertools
 import json
 import math
+import os
 import pathlib
 import re
 import statistics
@@ -64,23 +66,47 @@ def load():
     return runs, jobs, prs
 
 
+def patch_digest(patch: str | None) -> str | None:
+    """A hash of a file's added and removed lines, ignoring hunk positions,
+    so the same change made on different bases hashes the same."""
+    if patch is None:
+        return None
+    body = [x for x in patch.splitlines() if x[:1] in "+-"]
+    return hashlib.sha256("\n".join(body).encode()).hexdigest()[:16]
+
+
+def api(path: str, query: str) -> list:
+    """Every item of a paginated GitHub API call; raises if any page fails."""
+    out = subprocess.run(["gh", "api", "--paginate", path, "-q", query],
+                         check=True, capture_output=True, text=True).stdout
+    return [json.loads(x) for x in out.splitlines() if x.strip()]
+
+
+def write_atomically(files: dict) -> None:
+    """Write every snapshot to a temporary file first and replace the old
+    ones only once all of them are complete."""
+    tmp = {name: HERE / f".{name}.tmp" for name in files}
+    try:
+        for name, lines in files.items():
+            with gzip.open(tmp[name], "wt") as f:
+                f.writelines(lines)
+        for name in files:
+            os.replace(tmp[name], HERE / name)
+    finally:
+        for path in tmp.values():
+            path.unlink(missing_ok=True)
+
+
 def fetch() -> None:
-    """Download the same window again (overwrites the snapshots)."""
-
-    def gh(path: str) -> list:
-        out = subprocess.run(
-            ["gh", "api", "--paginate", path, "-q", ".workflow_runs[]"],
-            check=True, capture_output=True, text=True,
-        ).stdout
-        return [json.loads(x) for x in out.splitlines() if x.strip()]
-
+    """Download the same window again. Any failed request stops the fetch
+    and leaves the existing snapshots untouched."""
     start = ts(WINDOW[0])
     end = ts(WINDOW[1])
     runs, step = {}, dt.timedelta(hours=4)
     while start < end:
         stop = min(start + step, end)
         span = f"{start:%Y-%m-%dT%H:%M:%SZ}..{stop:%Y-%m-%dT%H:%M:%SZ}"
-        for r in gh(f"repos/{REPO}/actions/runs?created={span}&per_page=100"):
+        for r in api(f"repos/{REPO}/actions/runs?created={span}&per_page=100", ".workflow_runs[]"):
             runs[r["id"]] = {
                 "id": r["id"], "name": r["name"], "event": r["event"],
                 "head_branch": r["head_branch"], "head_sha": r["head_sha"],
@@ -91,43 +117,52 @@ def fetch() -> None:
                 "pull_requests": [p["number"] for p in r["pull_requests"]],
             }
         start = stop
-    with gzip.open(HERE / "runs.jsonl.gz", "wt") as f:
-        for r in sorted(runs.values(), key=lambda r: r["created_at"]):
-            f.write(json.dumps(r, sort_keys=True) + "\n")
-    with gzip.open(HERE / "jobs.jsonl.gz", "wt") as f:
-        for rid in runs:
-            out = subprocess.run(
-                ["gh", "api", "--paginate",
-                 f"repos/{REPO}/actions/runs/{rid}/jobs?filter=all&per_page=100",
-                 "-q", ".jobs[]"],
-                capture_output=True, text=True,
-            ).stdout
-            jobs = []
-            for line in out.splitlines():
-                jb = json.loads(line)
-                jobs.append({
-                    "name": jb["name"], "conclusion": jb["conclusion"],
-                    "status": jb["status"], "created_at": jb.get("created_at"),
-                    "started_at": jb["started_at"],
-                    "completed_at": jb["completed_at"],
-                    "runner_name": jb.get("runner_name"),
-                    "labels": jb.get("labels"), "run_attempt": jb.get("run_attempt"),
-                    "failed_steps": [s["name"] for s in jb.get("steps") or []
-                                     if s["conclusion"] == "failure"],
-                })
-            f.write(json.dumps({"run_id": rid, "jobs": jobs}) + "\n")
+    run_lines = [json.dumps(r, sort_keys=True) + "\n"
+                 for r in sorted(runs.values(), key=lambda r: r["created_at"])]
+    job_lines = []
+    for rid in runs:
+        jobs = [{
+            "name": jb["name"], "conclusion": jb["conclusion"],
+            "status": jb["status"], "created_at": jb.get("created_at"),
+            "started_at": jb["started_at"], "completed_at": jb["completed_at"],
+            "runner_name": jb.get("runner_name"),
+            "labels": jb.get("labels"), "run_attempt": jb.get("run_attempt"),
+            "failed_steps": [s["name"] for s in jb.get("steps") or []
+                             if s["conclusion"] == "failure"],
+        } for jb in api(f"repos/{REPO}/actions/runs/{rid}/jobs?filter=all&per_page=100", ".jobs[]")]
+        job_lines.append(json.dumps({"run_id": rid, "jobs": jobs}) + "\n")
+    # PRs active in the window: created before it ends, updated after it starts.
+    # Later activity can still move updatedAt, so analysis bounds merges itself.
     out = subprocess.run(
         ["gh", "pr", "list", "-R", REPO, "--state", "all", "--limit", "300",
-         "--search", f"updated:>={WINDOW[0][:10]}", "--json",
-         "number,title,state,isDraft,createdAt,mergedAt,headRefName,files"],
+         "--search", f"created:<={WINDOW[1][:10]} updated:>={WINDOW[0][:10]}", "--json",
+         "number,title,state,isDraft,createdAt,mergedAt,headRefName"],
         check=True, capture_output=True, text=True,
     ).stdout
     prs = [{**{k: p[k] for k in ("number", "title", "state", "isDraft",
                                  "createdAt", "mergedAt", "headRefName")},
-            "files": [{k: f[k] for k in ("path", "additions", "deletions")}
-                      for f in p["files"]]} for p in json.loads(out)]
-    with gzip.open(HERE / "prs.json.gz", "wt") as f:
-        json.dump(prs, f)
+            "files": [{"path": f["filename"], "additions": f["additions"],
+                       "deletions": f["deletions"], "patch": patch_digest(f.get("patch"))}
+                      for f in api(f"repos/{REPO}/pulls/{p['number']}/files?per_page=100", ".[]")]}
+           for p in json.loads(out)]
+    write_atomically({"runs.jsonl.gz": run_lines, "jobs.jsonl.gz": job_lines,
+                      "prs.json.gz": [json.dumps(prs)]})
+
+
+def add_patches() -> None:
+    """Add patch digests to the existing PR snapshot without changing
+    anything else in it (used once for the Dec 12 snapshot)."""
+    prs = json.load(gzip.open(HERE / "prs.json.gz", "rt"))
+    for p in prs:
+        digests = {f["filename"]: patch_digest(f.get("patch"))
+                   for f in api(f"repos/{REPO}/pulls/{p['number']}/files?per_page=100", ".[]")}
+        for f in p["files"]:
+            f["patch"] = digests.get(f["path"])
+    write_atomically({"prs.json.gz": [json.dumps(prs)]})
+
+
+def is_linux(name: str) -> bool:
+    return "ubuntu" in name or name.startswith(("Source and script", "Commit messages"))
 
 
 class Report:
@@ -136,6 +171,9 @@ class Report:
 
     def add(self, key: str, value, rule: str) -> None:
         self.items.append({"key": key, "value": value, "rule": rule})
+
+    def value(self, key: str):
+        return next(item["value"] for item in self.items if item["key"] == key)
 
     def print(self) -> None:
         for item in self.items:
@@ -263,15 +301,18 @@ def actions(report: Report, runs: list, jobs: dict) -> None:
 
 
 def pull_requests(report: Report, prs: list) -> None:
-    window_start = WINDOW[0]
-    merged = sorted(ts(p["mergedAt"]) for p in prs if p["mergedAt"] and p["mergedAt"] >= window_start)
+    def in_window(p):
+        return p["mergedAt"] and WINDOW[0] <= p["mergedAt"] <= WINDOW[1]
+
+    prs = [p for p in prs if p["createdAt"] <= WINDOW[1]]
+    merged = sorted(ts(p["mergedAt"]) for p in prs if in_window(p))
     hours = sorted((ts(p["mergedAt"]) - ts(p["createdAt"])).total_seconds() / 3600
-                   for p in prs if p["mergedAt"] and p["mergedAt"] >= window_start)
+                   for p in prs if in_window(p))
     report.add("hours_open_to_merged_median", round(statistics.median(hours), 1),
                "median of mergedAt - createdAt over PRs merged in the window (north star: merge faster)")
     report.add("hours_open_to_merged_p90", round(hours[int(len(hours) * 0.9)], 1), "90th percentile of the same")
-    report.add("prs_in_snapshot", len(prs), "pull requests updated since the window start")
-    report.add("prs_merged_in_window", len(merged), "mergedAt within the window")
+    report.add("prs_in_snapshot", len(prs), "pull requests created before the window ends and updated after it starts")
+    report.add("prs_merged_in_window", len(merged), "mergedAt within the window (later merges are not counted)")
     for gap in (30, 60, 90):
         batches, last = 0, None
         for m in merged:
@@ -300,7 +341,7 @@ def pull_requests(report: Report, prs: list) -> None:
     report.add("pr_lanes", dict(lanes), "areas each PR's files touch (crates/<name>, ios, android, ...)")
 
     def span(p):
-        return ts(p["createdAt"]), ts(p["mergedAt"]) or dt.datetime(2100, 1, 1, tzinfo=dt.timezone.utc)
+        return ts(p["createdAt"]), min(ts(p["mergedAt"]) or ts(WINDOW[1]), ts(WINDOW[1]))
 
     files = {p["number"]: {f["path"] for f in p["files"]} for p in prs}
     pairs = shared = 0
@@ -318,11 +359,11 @@ def pull_requests(report: Report, prs: list) -> None:
     sig = collections.defaultdict(collections.Counter)
     for p in prs:
         for f in p["files"]:
-            sig[f["path"]][(f["additions"], f["deletions"])] += 1
+            sig[f["path"]][f.get("patch") or ("lines", f["additions"], f["deletions"])] += 1
     report.add("hot_files", [{"path": path, "pairs": n, "prs": sum(sig[path].values()),
                               "same_change_in": max(sig[path].values())}
                              for path, n in hot.most_common(8)],
-               "files most often shared by concurrent pairs; same_change_in = PRs whose +/- line counts on it are identical (a carried commit when it equals prs)")
+               "files most often shared by concurrent pairs; same_change_in = most PRs whose patch to it is identical (same added and removed lines, by patch_digest), so a carried commit when it is close to prs")
 
     open_prs = [p for p in prs if p["state"] == "OPEN"]
 
@@ -412,11 +453,19 @@ def savings(report: Report, runs: list, jobs: dict) -> None:
         main_ci = r["event"] == "push" and r["name"] in ("CI", "Nix")
         key = "pr" if pr else "main_ci" if main_ci else "merge_group" if r["event"] == "merge_group" else "kept"
         buckets[key] += job_minutes(r)
-    merged = 112
-    batches = 24
+    merged = report.value("prs_merged_in_window")
+    batches = report.value("merge_batches_60min")
+    mobile = {}
+    for name in ("iOS", "Android"):
+        done = [job_minutes(r) for r in runs if r["name"] == name and r["conclusion"] == "success"
+                and r["event"] in ("pull_request", "push")]
+        mobile[name] = statistics.mean(done) if done else 0.0
+    report.add("model.mobile_run_minutes", {k: round(v, 1) for k, v in mobile.items()},
+               "mean runner minutes of successful iOS and Android runs (pull request or push); each train runs both")
     runs_per_batch = 1.5  # assumption: half the batches need a second run after dropping a culprit
     nightly = 2  # assumption: one full run a night on main, two nights in the window
-    after_ci = batches * runs_per_batch * full_matrix + nightly * full_matrix
+    per_train = full_matrix + sum(mobile.values())
+    after_ci = (batches * runs_per_batch + nightly) * per_train
     before = sum(buckets.values())
     after = after_ci + buckets["kept"]
     report.add("model.before_minutes", round(before), "all runner minutes in the window")
@@ -426,7 +475,7 @@ def savings(report: Report, runs: list, jobs: dict) -> None:
                "pull request runs + CI/Nix pushes to main + merge queue: what the train replaces")
     report.add("model.kept_minutes", round(buckets["kept"]), "releases, mobile and other pushes: unchanged")
     report.add("model.after_minutes", round(after),
-               f"{batches} batches (one per hour of merging, for {merged} merges) x {runs_per_batch} runs x full matrix + {nightly} nightly runs + kept")
+               f"({batches} batches x {runs_per_batch} runs + {nightly} nightly runs) x (full CI matrix + iOS + Android) + kept; batches = merge_batches_60min")
     report.add("model.saving_pct", round(100 * (1 - after / before), 1),
                "1 - after / before; local check-slot compute on the developer's computer is not counted")
     for p in (0.13, 0.05, 0.02):
@@ -438,9 +487,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", metavar="FILE", help="also write every number to FILE")
     parser.add_argument("--fetch", action="store_true", help="download a fresh snapshot first (needs gh)")
+    parser.add_argument("--add-patches", action="store_true", help="add patch digests to the existing PR snapshot (needs gh)")
     args = parser.parse_args()
     if args.fetch:
         fetch()
+    elif args.add_patches:
+        add_patches()
     runs, jobs, prs = load()
     report = Report()
     actions(report, runs, jobs)

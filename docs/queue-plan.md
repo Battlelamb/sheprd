@@ -55,9 +55,10 @@ So most of the cost is building the same code again and again, and testing
 every push on every platform. Most failures show up on Linux.
 
 The model in `analyze.py` (24 groups for the 112 merges, 1.5 runs per
-group, the measured 339 runner-minutes of a full-matrix run, one nightly run
-a day; releases unchanged) brings the window from 68,015 to 26,267
-runner-minutes, 61% less, or 235 per merged pull request. Compute in the
+group, one nightly run a day; each run costs the measured 339 runner-minutes
+of a full-matrix CI run plus 26 for the iOS and Android checks every train
+needs; releases unchanged) brings the window from 68,015 to 27,272
+runner-minutes, 60% less, or 243 per merged pull request. Compute in the
 local check slots is not counted.
 
 ## Goals

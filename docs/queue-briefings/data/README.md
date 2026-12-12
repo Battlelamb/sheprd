@@ -7,7 +7,7 @@ come from the files here, so anyone can check them.
 | --- | --- |
 | `runs.jsonl.gz` | Every GitHub Actions run of `sheprd-labs/sheprd` created from 2026-12-11T00:00Z until the snapshot at 2026-12-12T21:38Z: 1,644 runs, one JSON object per line (id, workflow name, event, branch, head SHA, status, conclusion, times, attempt, pull request numbers). |
 | `jobs.jsonl.gz` | Every job of every attempt of those runs: name, conclusion, created/started/completed times, runner name and labels, and the names of failed steps. No logs. |
-| `prs.json.gz` | The 154 pull requests updated since 2026-12-11, taken at the same time: number, title, state, draft flag, created and merged times, branch, and each changed file with its added and deleted line counts. |
+| `prs.json.gz` | The 154 pull requests created before the window ended and updated since 2026-12-11, taken at the same time: number, title, state, draft flag, created and merged times, branch, and each changed file with its added and deleted line counts and a `patch` digest (a hash of its added and removed lines, ignoring hunk positions; `null` for binary or very large files). Merges after the window are not counted. |
 | `analyze.py` | Recomputes every number from those files, and prints the rule behind each. |
 
 All of it is public metadata of a public repository, as the GitHub API
@@ -30,6 +30,10 @@ signed in, and about 1,700 API requests):
 ```sh
 python3 docs/queue-briefings/data/analyze.py --fetch
 ```
+
+Any failed request stops the fetch, and the snapshots are replaced only
+once every file has downloaded. `--add-patches` adds the patch digests to an
+existing PR snapshot without changing anything else in it.
 
 GitHub keeps run and job metadata long after the logs expire, but a re-run
 or a deleted run changes the totals slightly.

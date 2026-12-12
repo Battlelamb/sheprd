@@ -213,7 +213,7 @@ pub(super) async fn deliver(
                     attachments,
                     origin: TypedFrom::prompt(origin, claimed.as_ref(), &device.0),
                 };
-                match chat.command_with_id(command, prompt).await {
+                match chat.command_with_id(command, prompt, None).await {
                     Ok(None) => Outcome::Accepted { command },
                     Ok(Some(reason)) => Outcome::Rejected { reason },
                     Err(_) => Outcome::Unknown,

@@ -23,7 +23,7 @@ struct Composer: View {
     let key: PaneKey
     let store: ChatStore
     let transcript: Transcript
-    @Bindable var reviewDraft: ReviewDraft
+    @Bindable var reviewDraft: TurnReviewDraft
     var destination = Destination.chat
     /// The chat's plan credit: the line under the field and a model
     /// suggested for the draft.
@@ -622,6 +622,11 @@ struct Composer: View {
     private func sendContext() {
         guard checking == nil else { return }
         guard let scope = contextScope else { problem = "Reconnect to this chat before sending."; return }
+        func checkQueue() throws {
+            guard online, model.fleet.outbox.canSendContext(key, scope.owner.computer.fingerprint) else {
+                throw ContextIssue("Reconnect and clear this chat’s outbox before sending context.")
+            }
+        }
         let sent = contexts
         let words = draft
         let photos = pictures
@@ -631,6 +636,7 @@ struct Composer: View {
         Task {
             defer { checking = nil }
             do {
+                try checkQueue()
                 try DraftContext.check(sent, device: key.device, epoch: scope.epoch)
                 guard message.utf8.count <= 256 * 1024 else { throw ContextIssue("Message exceeds 256 KiB.") }
                 var ids: [String] = []
@@ -648,6 +654,7 @@ struct Composer: View {
                       draft == words, pictures.map(\.id) == photos.map(\.id), store.transcript?.readOnly == false else {
                     throw ContextIssue("Draft or chat changed. Review before sending.")
                 }
+                try checkQueue()
                 checking = "Sending message"
                 let outgoing = store.sending(message, uploads: [])
                 let failure = await model.fleet.send(.prompt(text: message, attachments: ids, shortcuts: model.shortcuts.hints), to: key, contextEpoch: scope.epoch)

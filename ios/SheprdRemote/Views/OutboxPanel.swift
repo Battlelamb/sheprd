@@ -29,6 +29,54 @@ struct OutboxRow: View {
     }
 }
 
+/// The encrypted file covers all pairings. This must work even when
+/// there is no readable message to show in the chat or computer list.
+struct OutboxRecovery: View {
+    let box: PhoneOutbox
+    @State private var confirming: OutboxDisk.Unreadable?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            if let problem = box.problem {
+                Text(problem).font(.footnote).foregroundStyle(Tokens.StatusInk.blocked)
+            }
+            if busy {
+                ProgressView("Checking saved messages…")
+            } else {
+                HStack {
+                    Button("Retry reading") { recover() }.buttonKind(.secondary)
+                    if let unreadable = box.unreadable {
+                        Button("Discard…", role: .destructive) { confirming = unreadable }
+                            .buttonKind(.quiet)
+                    }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            if !busy { recover() }
+        }
+        .alert("Discard saved messages on this phone?", isPresented: Binding(
+            get: { confirming != nil }, set: { if !$0 { confirming = nil } }
+        ), presenting: confirming) { failure in
+            Button("Discard saved messages", role: .destructive) { recover(discarding: failure) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This permanently removes all saved messages and photos in this phone’s unreadable outbox, across all computers. Delivery may be unknown. Check your chats first. Discarding cannot cancel messages already received.")
+        }
+    }
+
+    private func recover(discarding failure: OutboxDisk.Unreadable? = nil) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            if let failure { await box.discardUnreadable(failure) }
+            else { await box.load() }
+        }
+    }
+}
+
 struct OutboxPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
@@ -89,7 +137,9 @@ struct OutboxPanel: View {
                     .padding(Tokens.Space.l)
                     .background(.quaternary, in: .rect(cornerRadius: Tokens.Radius.md))
                 }
-                if let problem = box.problem {
+                if !box.loaded, box.problem != nil, !LockState.shared.hidesNames {
+                    OutboxRecovery(box: box)
+                } else if let problem = box.problem {
                     Text(problem).font(.footnote).foregroundStyle(.red)
                 }
             }

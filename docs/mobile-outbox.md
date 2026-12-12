@@ -66,6 +66,13 @@ and secrets never participate in offline delivery or automatic replay.
 
 - Manual sends and retries can restart a restartable agent or wait while
   it starts. Automatic resume still requires the original idle session.
+- On iOS, the encrypted outbox holds messages and photos for all paired
+  computers in one file. If it cannot be read, unlock your phone and use
+  **Retry reading** in chat or on the computer page. Temporary file and
+  Keychain access errors only offer retry. **Discard…** requires confirmation
+  and rechecks the same unreadable file. It removes all local outbox copies
+  across computers. Check your chats first because delivery may be unknown
+  and discarding cannot cancel messages already received.
 - On Android, a damaged record stays on this phone while readable messages
   remain available. Automatic delivery pauses because the unreadable record
   could belong to any chat. Use **Retry reading** after unlocking the phone.

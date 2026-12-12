@@ -4,7 +4,7 @@ import Observation
 import SheprdRemoteCore
 import UIKit
 
-struct PhonePrompt: Codable, Identifiable, Sendable {
+struct PhonePrompt: Codable, Identifiable, Equatable, Sendable {
     struct Target: Codable, Equatable, Sendable {
         let epoch: UUID
         let agent: String
@@ -77,11 +77,33 @@ struct PhonePrompt: Codable, Identifiable, Sendable {
 }
 
 /// No app group, backup, shared draft, library entry or cached upload id.
-private actor OutboxDisk {
-    private let account = "private-prompt-outbox-v1"
+actor OutboxDisk {
+    private static let account = "private-prompt-outbox-v1"
+    private let directory: URL
+    private let readKey: @Sendable () throws -> Data?
+    private let writeKey: @Sendable (Data?) throws -> Void
+
+    init() {
+        directory = URL.applicationSupportDirectory.appending(path: "PhoneOutbox", directoryHint: .isDirectory)
+        readKey = { try Keychain.read(Self.account, group: nil) }
+        writeKey = { data in
+            if let data {
+                try Keychain.write(data, account: Self.account, group: nil)
+            } else {
+                try Keychain.delete(Self.account, group: nil)
+            }
+        }
+    }
+
+    init(directory: URL, readKey: @escaping @Sendable () throws -> Data?,
+         writeKey: @escaping @Sendable (Data?) throws -> Void) {
+        self.directory = directory
+        self.readKey = readKey
+        self.writeKey = writeKey
+    }
 
     private func file() throws -> URL {
-        var folder = URL.applicationSupportDirectory.appending(path: "PhoneOutbox", directoryHint: .isDirectory)
+        var folder = directory
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -89,31 +111,70 @@ private actor OutboxDisk {
         return folder.appending(path: "messages")
     }
 
-    private func secret(create: Bool) throws -> SymmetricKey {
-        if let data = try Keychain.read(account, group: nil) { return SymmetricKey(data: data) }
-        guard create else { throw CocoaError(.fileReadNoPermission) }
+    private func secret() throws -> SymmetricKey {
+        if let data = try readKey() { return SymmetricKey(data: data) }
         let key = SymmetricKey(size: .bits256)
-        try Keychain.write(key.withUnsafeBytes { Data($0) }, account: account, group: nil)
+        try writeKey(key.withUnsafeBytes { Data($0) })
         return key
     }
 
-    func read() throws -> [PhonePrompt] {
+    /// An in-memory confirmation applies only to this version of this file.
+    struct Unreadable: Error, Equatable {
+        fileprivate let inode: UInt64
+        fileprivate let digest: SHA256.Digest
+        fileprivate let missingKey: Bool
+    }
+
+    private func inode(_ url: URL) throws -> UInt64 {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard let number = attributes[.systemFileNumber] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
+        return number.uint64Value
+    }
+
+    func read(discarding confirmed: Unreadable? = nil) throws -> [PhonePrompt] {
         let url = try file()
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        let box = try AES.GCM.SealedBox(combined: Data(contentsOf: url))
-        let data = try AES.GCM.open(box, using: secret(create: false))
-        return try PropertyListDecoder().decode([PhonePrompt].self, from: data)
+        let original: UInt64
+        do {
+            original = try inode(url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
+        // Protected file and Keychain access failures are retryable. Never
+        // mistake them for an empty outbox or generate a new key on read.
+        let encrypted = try Data(contentsOf: url)
+        let key = try readKey()
+        if let key {
+            do {
+                let box = try AES.GCM.SealedBox(combined: encrypted)
+                let data = try AES.GCM.open(box, using: SymmetricKey(data: key))
+                return try PropertyListDecoder().decode([PhonePrompt].self, from: data)
+            } catch CryptoKitError.authenticationFailure, CryptoKitError.incorrectParameterSize,
+                    CryptoKitError.incorrectKeySize {
+                // Invalid sealed box, key or authentication tag.
+            } catch is DecodingError {
+                // Authenticated bytes that cannot be decoded as this outbox.
+            }
+        }
+        let failure = Unreadable(inode: original, digest: SHA256.hash(data: encrypted), missingKey: key == nil)
+        guard confirmed == failure else { throw failure }
+        // Keychain access can take time. Check for in-place recovery as
+        // well as atomic replacement before removing this exact version.
+        guard try Data(contentsOf: url, options: .mappedIfSafe) == encrypted,
+              try inode(url) == original else { throw CocoaError(.fileReadUnknown) }
+        try FileManager.default.removeItem(at: url)
+        try writeKey(nil)
+        return []
     }
 
     func save(_ rows: [PhonePrompt]) throws {
         let url = try file()
         if rows.isEmpty {
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-            try Keychain.delete(account, group: nil)
+            try writeKey(nil)
             return
         }
         let data = try PropertyListEncoder().encode(rows)
-        guard let encrypted = try AES.GCM.seal(data, using: secret(create: true)).combined else {
+        guard let encrypted = try AES.GCM.seal(data, using: secret()).combined else {
             throw CocoaError(.fileWriteUnknown)
         }
         try encrypted.write(to: url, options: [.atomic, .completeFileProtection])
@@ -122,7 +183,11 @@ private actor OutboxDisk {
 
 @MainActor @Observable
 final class PhoneOutbox {
-    private let disk = OutboxDisk()
+    private let disk: OutboxDisk
+    private(set) var unreadable: OutboxDisk.Unreadable?
+
+    init(disk: OutboxDisk = OutboxDisk()) { self.disk = disk }
+
     private var rows: [PhonePrompt] = []
     private(set) var loaded = false
     private(set) var progress: [PaneKey: String] = [:]
@@ -141,6 +206,10 @@ final class PhoneOutbox {
         return rows.filter { $0.key == key && $0.fingerprint == pin && !$0.expired }
     }
 
+    func canSendContext(_ key: PaneKey, _ pin: Fingerprint) -> Bool {
+        loaded && unreadable == nil && !forgotten.contains(key.device) && items(key, pin).isEmpty
+    }
+
     func destinations(_ computer: Computer) -> [PaneKey] {
         guard !forgotten.contains(computer.device) else { return [] }
         return Set(rows.filter { $0.key.device == computer.device && $0.fingerprint == computer.fingerprint && !$0.expired }
@@ -152,6 +221,10 @@ final class PhoneOutbox {
         _ = await change { _ in }
     }
 
+    func discardUnreadable(_ confirmed: OutboxDisk.Unreadable) async {
+        _ = await change(discarding: confirmed) { _ in }
+    }
+
     func forget(_ device: String) {
         forgotten.insert(device)
         Task { _ = await change { $0.removeAll { $0.key.device == device } } }
@@ -159,12 +232,22 @@ final class PhoneOutbox {
 
     // Serialize read-modify-write, including the suspension while saving.
     // Other chats can still upload or wait for their receipts concurrently.
-    private func change(_ edit: @escaping @MainActor (inout [PhonePrompt]) -> Void) async -> Bool {
+    private func change(
+        discarding confirmed: OutboxDisk.Unreadable? = nil,
+        _ edit: @escaping @MainActor (inout [PhonePrompt]) -> Void
+    ) async -> Bool {
         let previous = tail
         let write = Task { @MainActor in
             _ = await previous?.value
             do {
-                if !loaded { rows = try await disk.read(); loaded = true }
+                // An enqueue or retry ahead of the confirmation may already
+                // have restored this file and saved more messages.
+                if let confirmed, loaded || unreadable != confirmed { return false }
+                if !loaded {
+                    rows = try await disk.read(discarding: confirmed)
+                    unreadable = nil
+                    loaded = true
+                }
                 var copy = rows
                 edit(&copy)
                 copy.removeAll { $0.expired || forgotten.contains($0.key.device) }
@@ -172,11 +255,16 @@ final class PhoneOutbox {
                     problem = "Outbox full or picture too large. Your draft was kept."
                     return false
                 }
-                if !rows.isEmpty || !copy.isEmpty { try await disk.save(copy) }
+                if copy != rows { try await disk.save(copy) }
                 rows = copy
                 problem = nil
                 return true
+            } catch let failure as OutboxDisk.Unreadable {
+                unreadable = failure
+                problem = "Can’t read saved messages on this phone. Delivery may be unknown."
+                return false
             } catch {
+                unreadable = nil
                 problem = "Couldn’t access the private outbox. Unlock the phone or check free space."
                 return false
             }

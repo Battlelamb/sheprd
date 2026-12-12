@@ -406,13 +406,15 @@ impl Chat {
         if relays_guest(&command) {
             return Ok(Some(sheprd_chat_protocol::Rejection::Unsupported));
         }
-        self.command_with_id(CommandId::random(), command).await
+        self.command_with_id(CommandId::random(), command, epoch)
+            .await
     }
 
     pub(crate) async fn command_with_id(
         &self,
         id: CommandId,
         command: Command,
+        epoch: Option<&str>,
     ) -> Result<Option<sheprd_chat_protocol::Rejection>> {
         let (sender, receiver) = oneshot::channel();
         {

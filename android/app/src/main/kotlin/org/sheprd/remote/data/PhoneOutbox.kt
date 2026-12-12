@@ -254,6 +254,11 @@ internal class PhoneOutbox(private val disk: OutboxDisk, private val scope: Coro
 
     suspend fun load() = change { it }
 
+    suspend fun canSendContext(key: PaneKey, pin: String): Boolean = lock.withLock {
+        loaded && damaged.value.isEmpty() && key.device !in forgotten &&
+            rows.value.none { it.message.key == key && it.message.pin == pin && !it.expired }
+    }
+
     suspend fun recover(discard: Set<File> = emptySet()) = change(reload = true, discard = discard) { it }
 
     private suspend fun change(

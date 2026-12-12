@@ -315,6 +315,8 @@ fun ChatScreen(
         scope.launch {
             val err = if (meta.pin == null && !fleet.state.value.demoMode) {
                 "Wait for the paired computer."
+            } else if (includeContext && !online) {
+                "Reconnect to this chat before sending context."
             } else if (includeContext) {
                 sendWithContext(context, picker, contextScope, text, uris, contexts)
             } else if (transcript?.readOnly == true) {

@@ -972,6 +972,7 @@ fn continuation_rechecks_the_active_turn_and_revision_on_the_writer() {
     pending.queued.push(Queued {
         id: CommandId::random(),
         text: "later".into(),
+        edit_token: None,
         guest: None,
         held: true,
         steered: false,

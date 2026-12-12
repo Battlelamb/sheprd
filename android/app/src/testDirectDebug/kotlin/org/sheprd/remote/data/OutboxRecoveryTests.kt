@@ -33,6 +33,16 @@ class OutboxRecoveryTests {
         listOf(byteArrayOf(4, 5, 6)),
     )
 
+    @Test fun contextCannotOvertakeRestoredMessagesInTheSameChat() = runBlocking {
+        val pending = row("a", "1", uncertain = true)
+        disk().save(emptyList(), listOf(pending))
+        val box = PhoneOutbox(disk(), this)
+        assertFalse(box.canSendContext(pending.message.key, "pin"))
+        assertTrue(box.load())
+        assertFalse(box.canSendContext(pending.message.key, "pin"))
+        assertTrue(box.canSendContext(PaneKey("a", "other"), "pin"))
+    }
+
     @Test fun corruptRecordDoesNotBlockOtherChatsOrGetSilentlyDiscarded() = runBlocking {
         val healthy = row("a", "1")
         disk().save(emptyList(), listOf(healthy, row("b", "2", uncertain = true)))

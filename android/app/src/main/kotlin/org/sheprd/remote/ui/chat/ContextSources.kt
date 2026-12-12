@@ -149,8 +149,14 @@ internal suspend fun sendWithContext(
     words: String, uris: List<android.net.Uri>, items: List<DraftContext>,
 ): String? {
     if (scope == null) return "Reconnect to this chat before sending."
+    suspend fun checkQueue() {
+        require(scope.fleet.outbox.canSendContext(picker.key, scope.owner.computer.fingerprint.hex)) {
+            "Check the outbox and send earlier messages before sending context."
+        }
+    }
     picker.progress = "Preparing message"
     return try {
+        checkQueue()
         val message = DraftContext.message(words, items)
         require(message.toByteArray().size <= 256 * 1024) { "Message exceeds 256 KiB." }
         val images = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -171,6 +177,7 @@ internal suspend fun sendWithContext(
         if (images.isNotEmpty()) picker.progress = "Uploading pictures"
         scope.fleet.uploadAndPrompt(picker.key, message, images, scope.epoch) {
             scope.verify(items) { picker.progress = it }
+            checkQueue()
             val draft = ChatDrafts[picker.key]
             require(draft.text == words && draft.images == uris) { "Draft changed. Review before sending." }
         }

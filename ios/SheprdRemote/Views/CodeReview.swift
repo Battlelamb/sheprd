@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// Per window. Another window on the same pane must never receive this append.
 @MainActor @Observable
-final class ReviewDraft {
+final class TurnReviewDraft {
     var text = ""
     var photos = 0
     var busy = false
@@ -20,7 +20,7 @@ final class ReviewSession: Identifiable {
     let key: WorkspaceKey
     let pane: PaneKey
     let store: ChatStore
-    let draft: ReviewDraft
+    let draft: TurnReviewDraft
     var canWrite: Bool {
         store.key == pane && store.cursor?.epoch == epoch && store.transcript?.readOnly == false
     }
@@ -39,7 +39,7 @@ final class ReviewSession: Identifiable {
     var presented = false
     var preview = false
 
-    init(store: ChatStore, draft: ReviewDraft, observer: ChatScreenObserver, workspace: String, selected: EntryId) {
+    init(store: ChatStore, draft: TurnReviewDraft, observer: ChatScreenObserver, workspace: String, selected: EntryId) {
         self.store = store
         self.draft = draft
         key = WorkspaceKey(device: store.key.device, workspace: workspace)

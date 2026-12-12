@@ -35,6 +35,7 @@ fn isolated_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
             let _: () = msg_send![&*config, setAllowAccessingClosedShadowRoots: true];
             msg_send![WKContentWorld::class(), worldWithConfiguration: &*config]
         } else {
+            // i18n: data
             WKContentWorld::worldWithName(&NSString::from_str("Sheprd.LiveBrowser"), mtm)
         }
     }

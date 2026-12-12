@@ -8,6 +8,7 @@ struct ComputerScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     let device: String
     @State private var forgetting: Computer?
     @State private var agentsController = ComputerAgentsController()
@@ -43,7 +44,12 @@ struct ComputerScreen: View {
                 .listRowBackground(Color.clear)
             }
             ComputerTagsSection(computer: computer)
-                .task { await model.fleet.outbox.load() }
+                .task(id: phase) {
+                    if phase == .active { await model.fleet.outbox.load() }
+                }
+            if !model.fleet.outbox.loaded, model.fleet.outbox.problem != nil, !LockState.shared.hidesNames {
+                Section("On this phone") { OutboxRecovery(box: model.fleet.outbox) }
+            }
             let pending = model.fleet.outbox.destinations(computer)
             if !pending.isEmpty, !LockState.shared.hidesNames {
                 Section("On this phone") {

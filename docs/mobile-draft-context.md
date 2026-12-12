@@ -10,6 +10,8 @@ In a writable agent chat, use **+ → Files**, **Chat**, **Pull request** or **T
 
 ## Changes and failures
 
+Messages with context require a live connection. Send or remove earlier messages in this chat’s [phone outbox](mobile-outbox.md) first. If the phone cannot read its outbox, recover it before trying again. Your draft and selections stay in the composer.
+
 Before sending, the phone checks the attached file revisions, chat epochs, PR heads and destination. A file revision covers the exact document, including any changes outside the selected range. A stale quote stays visible alongside current lines where available. Reopen the file and select again, or remove the item. If the checkout moved, remove the old item and start from Files again. Review a new PR head before replacing it. Reselect a changed chat. If the computer is offline or an older version cannot verify the chat, reconnect or update it. Nothing is automatically retried. After a lost acknowledgement check the conversation before sending again.
 
 File and GitHub checks are point-in-time reads. The prompt contains the frozen selection even if the host changes after validation or while queued. The destination epoch is checked again when the host dispatches the prompt.

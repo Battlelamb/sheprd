@@ -464,6 +464,12 @@ class ShareTargetActivity : FragmentActivity() {
                                                                     device,
                                                                     req,
                                                                     jpegs,
+                                                                    onMade = {
+                                                                        app.fleet.rememberWorkspace(RecentWorkspace.fromRequest(
+                                                                            device, req, selectedMachine?.home,
+                                                                            RecentWorkspace.START_NEW_BRANCH, preferred,
+                                                                        ))
+                                                                    },
                                                                     onStep = { step ->
                                                                         statusMessage = when (step) {
                                                                             "fetching" -> "Fetching branch…"
@@ -475,13 +481,7 @@ class ShareTargetActivity : FragmentActivity() {
                                                                         }
                                                                     },
                                                                 )
-                                                                    .onSuccess {
-                                                                        app.fleet.rememberWorkspace(RecentWorkspace.fromRequest(
-                                                                            device, req, selectedMachine?.home,
-                                                                            RecentWorkspace.START_NEW_BRANCH, preferred,
-                                                                        ))
-                                                                        finish()
-                                                                    }
+                                                                    .onSuccess { finish() }
                                                                     .onFailure {
                                                                         error = it.message ?: "Failed to start worktree"
                                                                         statusMessage = null

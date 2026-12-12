@@ -61,6 +61,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,7 +82,6 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.AgentChoice
 import org.sheprd.github.GitHubTextSanitizer
 import org.sheprd.github.WorktreeItem
-import org.sheprd.github.worktreeItems
 import org.sheprd.model.NewOptions
 import org.sheprd.model.NewSources
 import org.sheprd.model.WorktreeBackend
@@ -216,8 +217,6 @@ fun NewWorkspaceSheet(
     var local by remember(selectedDevice, folder) { mutableStateOf<String?>(null) }
     var checkout by remember(selectedDevice, folder) { mutableStateOf<NewSources.Checkout?>(null) }
     var item by remember(selectedDevice, folder, startMode) { mutableStateOf<WorktreeItem?>(null) }
-    var items by remember(selectedDevice, folder, startMode) { mutableStateOf<List<WorktreeItem>?>(null) }
-    var listingError by remember(selectedDevice, folder, startMode) { mutableStateOf<String?>(null) }
     var title by remember { mutableStateOf("") }
     var editedBranch by remember { mutableStateOf<String?>(null) }
     var preference by remember { mutableStateOf(recent?.workspace?.backend) }
@@ -247,20 +246,6 @@ fun NewWorkspaceSheet(
             add(WorkspaceStartMode.PULL)
             add(WorkspaceStartMode.ISSUE)
         }
-    }
-    LaunchedEffect(selectedDevice, folder, repo, startMode) {
-        if (repo == null || startMode !in listOf(WorkspaceStartMode.PULL, WorkspaceStartMode.ISSUE)) return@LaunchedEffect
-        val pulls = startMode == WorkspaceStartMode.PULL
-        val result = runCatching {
-            val token = fleet.githubAuth.resolveToken("github.com", state.machines)
-            if (token.isBlank()) {
-                listingError = "Sign in to GitHub to see this repository."
-                return@LaunchedEffect
-            }
-            fleet.github.worktreeItems(token, repo, pulls)
-        }
-        ensureActive()
-        result.onSuccess { items = it }.onFailure { listingError = "Could not load items from GitHub." }
     }
     val proposedBranch = remember { NewWorkspaceRequest.proposedBranch() }
     val slug = GitHubTextSanitizer.slug(title)
@@ -644,12 +629,13 @@ fun NewWorkspaceSheet(
                                     WorkspaceStartMode.CHECKOUT ->
                                         WorkspaceMenu("Worktree", checkout?.let { it.branch ?: it.path } ?: "Choose",
                                             sources?.checkouts.orEmpty(), !busy, { it.branch ?: it.path }) { checkout = it }
-                                    WorkspaceStartMode.PULL, WorkspaceStartMode.ISSUE -> when {
-                                        listingError != null -> Text(listingError.orEmpty())
-                                        items == null -> CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                                        items.isNullOrEmpty() -> Text("No open items")
-                                        else -> WorkspaceMenu(startMode.label, item?.label ?: "Choose",
-                                            items.orEmpty(), !busy, { it.label }) { item = it }
+                                    WorkspaceStartMode.PULL, WorkspaceStartMode.ISSUE -> if (repo != null) {
+                                        key(selectedDevice, folder, repo, startMode) {
+                                            WorktreeItemMenu(startMode.label, item, !busy,
+                                                load = { fleet.worktreeItems(repo, startMode == WorkspaceStartMode.PULL) },
+                                                select = { item = it },
+                                            )
+                                        }
                                     }
                                     else -> Unit
                                 }
@@ -791,6 +777,31 @@ internal fun BackendSegments(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun WorktreeItemMenu(
+    label: String, selected: WorktreeItem?, enabled: Boolean,
+    load: suspend () -> List<WorktreeItem>?, select: (WorktreeItem) -> Unit,
+) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var result by remember(attempt) { mutableStateOf<Result<List<WorktreeItem>?>?>(null) }
+    LaunchedEffect(attempt) {
+        val loaded = runCatching { load() }
+        ensureActive()
+        result = loaded
+    }
+    val items = result?.getOrNull()
+    when {
+        result == null -> CircularProgressIndicator(modifier = Modifier.size(20.dp))
+        items == null -> {
+            Text(if (result?.isFailure == true) "Could not load items from GitHub."
+                else "Sign in to GitHub to see this repository.")
+            TextButton(onClick = { attempt++ }, enabled = enabled) { Text("Retry") }
+        }
+        items.isEmpty() -> Text("No open items")
+        else -> WorkspaceMenu(label, selected?.label ?: "Choose", items, enabled, { it.label }, select)
     }
 }
 

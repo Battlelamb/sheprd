@@ -35,6 +35,7 @@ mod glide;
 mod harnesses;
 mod link;
 mod list;
+mod long_form;
 pub(crate) mod main_ci;
 pub(crate) mod modes;
 pub(crate) mod next_steps;

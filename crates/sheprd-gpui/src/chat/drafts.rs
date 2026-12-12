@@ -279,6 +279,12 @@ impl Drafts {
         .detach();
     }
 
+    /// Whether a draft typed waits to be written to disk.
+    pub(crate) fn pending(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|drafts| drafts.writer.is_some() && (drafts.save_pending || drafts.dirty))
+    }
+
     /// The places holding a draft, shared until one comes or goes.
     pub(crate) fn current(cx: &App) -> Arc<Marks> {
         cx.try_global::<Self>()

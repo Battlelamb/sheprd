@@ -1,0 +1,138 @@
+//! The composer grows into a long-form Markdown editor: its button beside
+//! the microphone opens it over most of the chat, Enter starts a new line,
+//! the toolbar writes Markdown around the selection, Preview renders the
+//! draft, Command-Enter sends and folds it, and Escape folds it back with
+//! the text kept.
+
+use super::{
+    overlay::{attach_with, open, poll},
+    *,
+};
+use gpui::{Modifiers, TestAppContext};
+use sheprd_chat_protocol::Command;
+use sheprd_client::ConnectTarget;
+
+fn idle() -> ServerMessage {
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Hi.")];
+    ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    }
+}
+
+fn prompt_text(stream: &mut Peer) -> String {
+    match read(stream) {
+        Some(ClientMessage::Command {
+            command: Command::Prompt { text, .. },
+            ..
+        }) => text,
+        other => panic!("a prompt, got {other:?}"),
+    }
+}
+
+fn composer_text(
+    view: &gpui::Entity<crate::SheprdWindow>,
+    cx: &mut gpui::VisualTestContext,
+) -> String {
+    view.read_with(cx, |view, cx| {
+        let pane = view.chats.panes().next().unwrap();
+        pane.composer.as_ref().unwrap().read(cx).text().to_owned()
+    })
+}
+
+fn click(id: &'static str, cx: &mut gpui::VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("{id} is drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::default());
+}
+
+fn send_key() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd-enter"
+    } else {
+        "ctrl-enter"
+    }
+}
+
+#[gpui::test]
+fn the_expand_button_grows_the_composer_over_the_chat(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+    // Beside the microphone, on the send button's row.
+    let button = cx.debug_bounds("chat-long-form").unwrap();
+    let send = cx.debug_bounds("chat-send").unwrap();
+    assert!((button.center().y - send.center().y).abs() < gpui::px(2.));
+    assert!(button.origin.x < send.origin.x);
+    assert!(cx.debug_bounds("chat-long-form-write").is_none());
+
+    cx.simulate_input("first");
+    click("chat-long-form", cx);
+    poll(&view, &program, cx);
+    let chat = cx.debug_bounds("chat-view").unwrap();
+    let editor = cx.debug_bounds("chat-long-form-editor").unwrap();
+    assert!(
+        editor.size.height > chat.size.height * 0.5,
+        "the editor takes most of the pane: {editor:?} in {chat:?}"
+    );
+    let field = cx.debug_bounds("chat-long-form-field").unwrap();
+    let typed = cx.debug_bounds("chat-field").unwrap();
+    assert!(
+        typed.size.height > field.size.height * 0.9,
+        "the field fills the editor"
+    );
+
+    // Enter starts a new line rather than sending.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("second");
+    assert_eq!(composer_text(&view, cx), "first\nsecond");
+
+    // Escape folds it back and keeps the draft.
+    cx.simulate_keystrokes("escape");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-write").is_none());
+    assert_eq!(composer_text(&view, cx), "first\nsecond");
+
+    // Command-Enter sends from the editor and folds it.
+    click("chat-long-form", cx);
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes(send_key());
+    assert_eq!(prompt_text(&mut stream), "first\nsecond");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-write").is_none());
+    assert_eq!(composer_text(&view, cx), "");
+}
+
+#[gpui::test]
+fn the_toolbar_writes_markdown_and_preview_renders_it(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+    click("chat-long-form", cx);
+    poll(&view, &program, cx);
+    cx.simulate_input("plan");
+    click("chat-long-form-heading", cx);
+    assert_eq!(composer_text(&view, cx), "## plan");
+    cx.simulate_keystrokes("enter");
+    click("chat-long-form-bold", cx);
+    cx.simulate_input("loud");
+    assert_eq!(composer_text(&view, cx), "## plan\n**loud**");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-words").is_some());
+
+    click("chat-long-form-preview", cx);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-rendered").is_some());
+    assert!(cx.debug_bounds("chat-long-form-field").is_none());
+    click("chat-long-form-write", cx);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-field").is_some());
+    // The keyboard is back in the field, the caret where it was.
+    cx.simulate_input("er");
+    assert_eq!(composer_text(&view, cx), "## plan\n**louder**");
+}

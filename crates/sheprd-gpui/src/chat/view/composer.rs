@@ -295,6 +295,7 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .gap(px(4.))
+            .child(self.render_chat_long_form_button(chat, cx))
             .when(transcript.status.accepts_prompts(), |row| {
                 row.child(self.render_chat_voice_button(chat, cx))
             })
@@ -349,10 +350,17 @@ impl SheprdWindow {
                         .child(fl!("chat-status-commands"))
                 }),
         };
-        let card = layout_for(self.config.chat.layout).composer(parts, &self.chat_look());
+        let long_form = chat.long_form.open;
+        let card = if long_form {
+            self.render_chat_long_form(chat, parts, cx)
+        } else {
+            layout_for(self.config.chat.layout).composer(parts, &self.chat_look())
+        };
         div()
             .relative()
             .flex_none()
+            // The long-form editor takes the height the transcript gives up.
+            .when(long_form, |composer| composer.flex_1().min_h_0())
             .flex()
             .flex_col()
             .gap(px(6.))

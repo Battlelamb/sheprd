@@ -10,6 +10,7 @@ mod history;
 mod input;
 mod launcher;
 mod media;
+mod menu;
 mod origin_pull;
 mod remeasure;
 mod retry;
@@ -21,6 +22,7 @@ pub(crate) use connect::connect;
 pub(in crate::chat) use history::HISTORY_PAGE_LIMIT;
 pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
+pub(crate) use menu::Menu;
 pub(crate) use room::{RowPreview, Seen};
 #[cfg(test)]
 pub(in crate::chat) use schedule::{MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE};
@@ -51,25 +53,6 @@ pub(crate) const LOCAL_LOADING_GRACE: Duration = Duration::from_millis(100);
 pub(crate) type Connect<'a> =
     dyn FnMut(&Target, Option<Cursor>, Vec<ClientMessage>) -> Result<Link> + 'a;
 
-/// The menu open over a chat's header.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Menu {
-    /// The agents the chat may still switch to.
-    Agent,
-    /// The agent's older list of session modes.
-    Modes,
-    /// The choices of one setting, by id.
-    Setting(String),
-    /// Every setting the header has no button for.
-    Settings,
-    /// The person's text shortcuts, from the composer's button.
-    Shortcuts,
-    /// The automations that can run on this chat's pull request.
-    Automations,
-    /// Earlier sessions of the chat's project, from `/resume`.
-    Resume,
-}
-
 pub(crate) struct ChatPane {
     /// Whether each prompt shows what was sent to the agent ahead of it.
     pub(crate) as_sent: bool,
@@ -90,6 +73,8 @@ pub(crate) struct ChatPane {
     /// The agent message whose `::next` suggestions the person put away.
     pub(crate) next_dismissed: Option<EntryId>,
     pub(crate) composer: Option<Entity<MultilineInput>>,
+    /// The composer grown into a long-form Markdown editor.
+    pub(crate) long_form: super::long_form::LongForm,
     /// When the current connection was started, and the snapshots applied
     /// by then, until it is live: what the log times attaching by.
     dialed: Option<(Instant, u64)>,
@@ -304,6 +289,7 @@ impl ChatPane {
             completion: 0,
             next_dismissed: None,
             composer: None,
+            long_form: Default::default(),
             composer_typed: None,
             dialed: None,
             draft_seen: None,

@@ -86,7 +86,7 @@ fn recording_keeps_sixty_hz_timing_idle_gaps_and_a_static_tail() {
 }
 
 #[test]
-fn a_late_preview_packet_does_not_lock_in_its_size_or_stop_capture() {
+fn eco_upgrade_after_six_seconds_still_starts_at_full_size() {
     let folder = tempfile::tempdir().unwrap();
     let (session, rx) = session();
     let initial = Frame::Preview(frame(16, 32).jpeg().unwrap(), (32, 64));
@@ -169,4 +169,52 @@ fn a_larger_native_screen_finishes_instead_of_replacing_the_clip() {
     let path = write(folder.path(), frame(32, 48), &session, rx).unwrap();
     let bytes = std::fs::read(path).unwrap();
     assert_eq!(word(table(&bytes, b"mp4v"), 6), 32 << 16 | 48);
+}
+
+#[test]
+fn outstanding_preview_sizes_do_not_end_a_stream_before_its_recording_profile() {
+    let folder = tempfile::tempdir().unwrap();
+    let (session, rx) = session();
+    // Use a thin image to keep the real recording bound cheap to exercise.
+    let target = stream_spec().width;
+    let streamed = |width| Frame::Jpeg(frame(width, width / 32).jpeg().unwrap(), (4096, 128));
+    for (at, width) in [(1, 480), (2, 1280), (3, target), (5, target)] {
+        session
+            .tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send((at, streamed(width)))
+            .unwrap();
+    }
+    session.stop();
+    let path = write(folder.path(), streamed(960), &session, rx).unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(
+        word(table(&bytes, b"mp4v"), 6),
+        target << 16 | (target / 32)
+    );
+    assert_eq!(word(table(&bytes, b"stsz"), 2), 2);
+}
+
+#[test]
+fn native_preview_can_have_a_compact_frame_in_flight() {
+    let folder = tempfile::tempdir().unwrap();
+    let (session, rx) = session();
+    let smaller = Frame::Jpeg(frame(16, 32).jpeg().unwrap(), (32, 64));
+    for sample in [(1, smaller), (2, frame(32, 64))] {
+        session
+            .tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send(sample)
+            .unwrap();
+    }
+    session.stop();
+    let path = write(folder.path(), frame(32, 64), &session, rx).unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(word(table(&bytes, b"stsz"), 2), 2);
 }

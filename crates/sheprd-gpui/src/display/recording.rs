@@ -167,7 +167,7 @@ impl Recorder {
 
     pub(crate) fn spec(&self, preview: StreamSpec) -> StreamSpec {
         if self.active() {
-            StreamSpec::new(2560, 85, 60)
+            worker::stream_spec()
         } else {
             preview
         }

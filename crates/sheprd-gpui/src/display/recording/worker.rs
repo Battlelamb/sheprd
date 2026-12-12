@@ -6,7 +6,7 @@ use super::{
 };
 #[cfg(target_os = "linux")]
 use gpui::RenderImage;
-use sheprd_chat_protocol::screen::jpeg_sof_dimensions;
+use sheprd_chat_protocol::screen::{StreamSpec, jpeg_sof_dimensions};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -15,6 +15,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+pub(super) fn stream_spec() -> StreamSpec {
+    StreamSpec::new(2560, 85, 60)
+}
 
 #[derive(Clone)]
 pub(super) enum Frame {
@@ -43,10 +47,15 @@ impl Frame {
             #[cfg(target_os = "linux")]
             Self::Bgra(image) => {
                 let size = image.size(0);
-                let mut rgb =
-                    Vec::with_capacity(size.width.0 as usize * size.height.0 as usize * 3);
-                for pixel in image.as_bytes(0).ok_or(Error::Frame)?.chunks_exact(4) {
-                    rgb.extend([pixel[2], pixel[1], pixel[0]]);
+                let (pixels, tail) = image.as_bytes(0).ok_or(Error::Frame)?.as_chunks::<4>();
+                if !tail.is_empty()
+                    || pixels.len() != size.width.0 as usize * size.height.0 as usize
+                {
+                    return Err(Error::Frame);
+                }
+                let mut rgb = Vec::with_capacity(pixels.len() * 3);
+                for &[blue, green, red, _] in pixels {
+                    rgb.extend([red, green, blue]);
                 }
                 let mut bytes = Vec::new();
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90).encode(
@@ -166,7 +175,9 @@ fn write_limited(
     let polled = matches!(initial, Frame::Preview(..));
     let first = initial.jpeg()?;
     let mut size = jpeg_sof_dimensions(&first).ok_or(Error::Frame)?;
-    let mut upgrading = size != screen;
+    let target = stream_spec().width.min(screen.0.max(screen.1));
+    // The cached frame predates Record, even if it already has the target size.
+    let mut upgrading = true;
     let mut remaining = budget.checked_sub(first.len() as u64).ok_or(Error::Frame)?;
     movie.push(0, &first)?;
     drop(first);
@@ -184,16 +195,16 @@ fn write_limited(
         };
         remaining = left;
         let next = jpeg_sof_dimensions(&bytes).ok_or(Error::Frame)?;
-        // Allow one resolution upgrade on the same physical screen. A
-        // polled preview stays provisional until the first recording reply,
-        // even when Eco polling and the capture take several seconds.
+        // A stream can pass through several outstanding preview profiles
+        // before reaching the recording bound. Polled sources instead
+        // identify the first recording response explicitly, even in Eco.
         if next != size {
-            if !upgrading
-                || next.0 <= size.0
-                || next.1 <= size.1
-                || next.0.cmp(&next.1) != size.0.cmp(&size.1)
-            {
+            if !upgrading || next.0.cmp(&next.1) != size.0.cmp(&size.1) {
                 break;
+            }
+            if !polled && next.0.max(next.1) <= size.0.max(size.1) {
+                // A pending compact/Eco request can also arrive out of order.
+                continue;
             }
             drop(movie);
             temp.as_file_mut().set_len(0)?;
@@ -201,13 +212,10 @@ fn write_limited(
             movie = Movie::new(temp.as_file_mut())?;
             movie.push(0, &bytes)?;
             size = next;
-            upgrading = false;
         } else {
-            if polled {
-                upgrading = false;
-            }
             movie.push(at, &bytes)?;
         }
+        upgrading = !polled && size.0.max(size.1) < target;
     }
     session.stop();
     movie.finish(session.end.get().copied().unwrap_or(1), size)?;

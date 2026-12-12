@@ -315,7 +315,10 @@ pub fn dispatch(
         | Command::RemoveWorktreeRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
-        Command::LoadHistory { .. } | Command::LoadMedia { .. } | Command::LoadOutline { .. } => {
+        Command::SyncHandoff { .. }
+        | Command::LoadHistory { .. }
+        | Command::LoadMedia { .. }
+        | Command::LoadOutline { .. } => {
             return Err(Rejection::Unsupported);
         }
     };

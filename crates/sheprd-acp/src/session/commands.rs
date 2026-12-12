@@ -74,6 +74,13 @@ impl<R: FnMut(Update)> Session<R> {
                 sheprd_chat_protocol::ServerMessage::Ack { id, rejected },
             );
         }
+        if let Command::SyncHandoff { thread, locked } = command {
+            let result = self.sync_handoff(thread, locked);
+            return self.ack(conn, id, result.err());
+        }
+        if self.transcript.read_only {
+            return self.ack(conn, id, Some(Rejection::NotReady));
+        }
         match self.guest_command(conn, id, &command) {
             Some(Some(rejected)) => return self.ack(conn, id, Some(rejected)),
             // The person decides; the outcome is acknowledged then.
@@ -160,6 +167,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
             Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
+            Command::SyncHandoff { .. } => Err(Rejection::Unsupported),
             // Answered above.
             Command::LoadHistory { .. }
             | Command::LoadMedia { .. }
@@ -170,6 +178,46 @@ impl<R: FnMut(Update)> Session<R> {
         self.ack(conn, id, rejected);
     }
 
+    fn sync_handoff(
+        &mut self,
+        id: sheprd_chat_protocol::thread::ThreadId,
+        locked: bool,
+    ) -> Result<(), Rejection> {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        if self.transcript.thread.as_ref().map(|t| t.id) != Some(id) {
+            return Err(Rejection::NotReady);
+        }
+        let keep = self.keep.as_ref().ok_or(Rejection::NotReady)?;
+        let fence = continuation::read(&keep.dir, id).map_err(|_| Rejection::NotReady)?;
+        if locked
+            != matches!(
+                fence,
+                Some(Fence::Preparing { .. } | Fence::Moved { .. } | Fence::Receiving { .. })
+            )
+        {
+            return Err(Rejection::NotReady);
+        }
+        if let Some(Fence::Preparing { last, .. }) = fence {
+            if !continuation::idle(&self.transcript)
+                || self.transcript.last_entry_id() != Some(last)
+                || !self.ready
+                || self.carrying()
+                || self.turn.is_some()
+            {
+                return Err(Rejection::NotReady);
+            }
+            self.keep_entries();
+            if self.keep.is_none() {
+                return Err(Rejection::NotReady);
+            }
+        }
+        if self.transcript.read_only != locked {
+            self.transcript.read_only = locked;
+            self.replace_snapshot();
+        }
+        Ok(())
+    }
+
     pub(super) fn prompt(
         &mut self,
         id: CommandId,
@@ -177,6 +225,9 @@ impl<R: FnMut(Update)> Session<R> {
         attachments: Vec<Attachment>,
         origin: Option<Origin>,
     ) -> Result<(), Rejection> {
+        if self.transcript.read_only {
+            return Err(Rejection::NotReady);
+        }
         if text.trim().is_empty() && attachments.is_empty() {
             return Err(Rejection::EmptyPrompt);
         }
@@ -389,11 +440,15 @@ impl<R: FnMut(Update)> Session<R> {
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let request = wire::PromptRequest::new(session.clone(), blocks);
         if self.request("session/prompt", &request, Pending::Prompt) {
-            // Only a prompt the agent received names the chat and starts
-            // the conversation a later agent is handed.
+            // Queueing starts the local record. Only the agent's response
+            // can retire the durable copy of an incoming handoff.
+            let handed_over = handoff.is_some();
             self.thread.prompted(&shown, guest.as_ref(), handoff);
             self.record_turn_settings(&session);
             self.keep_started(&shown);
+            if handed_over {
+                self.keep_entries();
+            }
             (self.report)(Update::Prompt(shown));
             self.turn = Some(self.next_request);
             self.watchdog.start(std::time::Instant::now());

@@ -69,10 +69,24 @@ impl Source {
         cwd: &str,
         place: Option<Place<'_>>,
     ) -> Result<String> {
+        self.start_conversation(agent, launcher, cwd, place, None)
+    }
+
+    pub(in crate::hub) fn start_conversation(
+        &self,
+        agent: Agent,
+        launcher: &Launcher,
+        cwd: &str,
+        place: Option<Place<'_>>,
+        incoming: Option<sheprd_chat_protocol::thread::ThreadId>,
+    ) -> Result<String> {
         let endpoint = EndpointId::random().to_string();
         let mut labels = place_labels(place);
         labels.insert(TOKEN, endpoint.as_str());
-        let argv = launcher.argv(agent);
+        let mut argv = launcher.argv(agent);
+        if let Some(id) = incoming {
+            argv.splice(1..1, ["--thread".to_owned(), id.to_string()]);
+        }
         self.run(&Run {
             argv: &argv,
             cwd: Some(cwd).filter(|cwd| !cwd.is_empty()),

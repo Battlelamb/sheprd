@@ -139,6 +139,9 @@ class RemoteClient(
         return wsClient.newWebSocket(req, InflatingListener(listener))
     }
 
+    internal suspend fun moveChat(req: MoveRequest, bearer: String): MoveReply =
+        send("POST", "/api/v2/chat-moves", SheprdJson.encodeToString(MoveRequest.serializer(), req), bearer, 90)
+
     suspend fun getHome(bearer: String): Home = send("GET", "/api/v2/home", bearer = bearer)
 
     suspend fun getChat(pane: String, bearer: String): ChatSnapshot =

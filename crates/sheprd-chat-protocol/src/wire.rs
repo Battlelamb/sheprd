@@ -140,6 +140,11 @@ pub enum Command {
         attachments: Vec<Attachment>,
         origin: Origin,
     },
+    /// Reconcile the host's private handoff decision on the session writer.
+    SyncHandoff {
+        thread: crate::thread::ThreadId,
+        locked: bool,
+    },
     /// Sends a prompt now, or queues it behind the running turn.
     Prompt {
         text: String,

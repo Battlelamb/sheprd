@@ -189,6 +189,11 @@ A client that falls behind is disconnected rather than buffered without bound;
 it reconnects with its cursor and gets the changes it missed, or a snapshot when
 they are no longer kept.
 
+The optional `SyncHandoff` command asks the ACP writer to reread its private
+[move decision](../../docs/chat-continuation.md). The command cannot supply a
+decision or transcript. A successful change replaces the snapshot with a new
+epoch and the existing `read_only` flag.
+
 ## Discovery
 
 The program reports a Herdr pane metadata token named `TOKEN` whose value is

@@ -542,16 +542,21 @@ struct ChatDocument: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 authOverlay
-                Composer(
-                    key: key,
-                    store: store,
-                    transcript: composerTranscript, reviewDraft: reviewDraft,
+                if composerTranscript.readOnly && terminal == nil && key.pane.hasPrefix("core:") {
+                    MoveNotice(key: key, store: store)
+                } else {
+                    Composer(
+                        key: key,
+                        store: store,
+                        transcript: composerTranscript,
+                        reviewDraft: reviewDraft,
                     destination: terminal == nil ? .chat : .terminal,
-                    credit: observer.credit,
-                    problem: $problem
-                )
-                .frame(maxWidth: Self.readableWidth + 40)
-                .frame(maxWidth: .infinity)
+                        credit: observer.credit,
+                        problem: $problem
+                    )
+                    .frame(maxWidth: Self.readableWidth + 40)
+                    .frame(maxWidth: .infinity)
+                }
             }
             .animation(.snappy, value: observer.isWorking)
             // The bar is drawn over the chat's own scrim, so it gets its own.

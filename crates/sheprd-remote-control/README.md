@@ -16,6 +16,10 @@ without Herdr 1 (below).
 paired requests, operation receipts and the separate `--github-publish`
 permission. Enabling GitHub CLI reads alone never enables publishing.
 
+## Single-chat moves
+
+[Continue on another computer](../../docs/chat-continuation.md) describes the authenticated chat move API, fleet transfer, limits and recovery.
+
 ## Herdr 1 sessions
 
 With the optional `tmux` feature, the service also discovers managed local

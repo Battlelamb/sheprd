@@ -89,6 +89,10 @@ conflicts and limits.
 Use **+** in a chat or type `@` or `#` to collect
 [draft context](../docs/mobile-draft-context.md) before sending.
 
+## Continue on another computer
+
+In Session, [review and move an idle chat](../docs/chat-continuation.md) to another authorized fleet computer.
+
 ## Build and test
 
 Requires Xcode 27 or later (App Store uploads need the iOS 27 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).

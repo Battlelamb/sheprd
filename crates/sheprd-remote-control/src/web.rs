@@ -119,6 +119,8 @@ pub(crate) struct State {
     pub(crate) authority: Option<Authority>,
     /// Phones' questions about workspaces, waiting for Sheprd.
     pub(crate) changes: crate::native::changes::Mailbox,
+    /// Expiring target grants and source jobs for reviewed chat moves.
+    pub(crate) chat_moves: crate::native::chat_moves::Jobs,
     /// New workspaces phones asked for in the background.
     pub(crate) creations: crate::native::Creations,
     pub(crate) computer: String,
@@ -443,6 +445,10 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/hosts/{host}/pair", post(hosts::pair))
         .route("/api/v2/favorites", post(favorites::post))
         .route("/api/v2/read", post(read::post))
+        .route(
+            "/api/v2/chat-moves",
+            post(crate::native::chat_moves::request),
+        )
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
         .route("/api/v2/library", get(library::list))

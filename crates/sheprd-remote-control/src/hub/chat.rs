@@ -27,10 +27,11 @@ use std::{
 };
 use tokio::sync::{broadcast, oneshot};
 
-/// The attach revision the daemon reads. Phones decode entries strictly,
-/// so the threads revision (5: handoff entries) waits until they draw them;
-/// until then the chat program sends its handoffs as notices.
-const PHONE_REVISION: u32 = 4;
+mod continuation;
+
+/// Revision 5 includes threads. The host retains them privately and adapts
+/// handoff entries and thread changes for revision 4 phones.
+const PHONE_REVISION: u32 = 5;
 
 /// How long connecting waits for a free pipe instance on Windows.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -119,6 +120,7 @@ pub(crate) use sheprd_chat_protocol::excerpt::one_line as excerpt;
 
 #[derive(Default)]
 struct State {
+    thread: Option<sheprd_chat_protocol::thread::Thread>,
     cursor: Option<Cursor>,
     transcript: Transcript,
     connected: bool,
@@ -531,13 +533,17 @@ impl Chat {
                 self.set_connected(true, all);
                 true
             }
-            ServerMessage::Snapshot { cursor, transcript } => {
-                let transcript = Arc::new(*transcript);
-                {
+            ServerMessage::Snapshot {
+                cursor,
+                mut transcript,
+            } => {
+                let transcript = {
                     let mut state = lock(&self.state);
+                    state.phone_snapshot(&mut transcript);
                     state.confirm(cursor);
                     state.transcript = Transcript::clone(&transcript);
-                }
+                    Arc::new(*transcript)
+                };
                 self.publish(Event::Reset { transcript, cursor }, all);
                 true
             }
@@ -566,18 +572,21 @@ impl Chat {
                 true
             }
             ServerMessage::Change { change, cursor } => {
-                let change = Arc::new(change);
-                {
+                let change = {
                     let mut state = lock(&self.state);
-                    if state.cursor.is_none_or(|known| known.epoch != cursor.epoch)
-                        || state.transcript.apply(&change).is_err()
-                    {
+                    if state.cursor.is_none_or(|known| known.epoch != cursor.epoch) {
+                        state.cursor = None;
+                        return false;
+                    }
+                    let change = state.phone_change(change);
+                    if state.transcript.apply(&change).is_err() {
                         // Start over from a snapshot.
                         state.cursor = None;
                         return false;
                     }
                     state.confirm(cursor);
-                }
+                    Arc::new(change)
+                };
                 self.publish(Event::Change { change, cursor }, all);
                 true
             }

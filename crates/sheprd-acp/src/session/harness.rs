@@ -289,6 +289,29 @@ impl<R: FnMut(Update)> Session<R> {
         self.switch(agent, vec![agent], true);
     }
 
+    pub(super) fn replace_snapshot(&mut self) {
+        // A new epoch: no client's cursor or logged change applies to the
+        // new transcript, so every client replaces what it holds.
+        let cursor = Cursor::new_epoch();
+        self.epoch = cursor.epoch;
+        self.seq = cursor.seq;
+        self.entry_seqs.clear();
+        self.log.clear();
+        self.log_bytes = 0;
+        let snapshot = ServerMessage::Snapshot {
+            cursor,
+            transcript: Box::new(self.transcript.clone()),
+        };
+        let before = self.remote_clients();
+        self.subscribers
+            .retain(|subscriber| subscriber.outbox.try_send(snapshot.clone()).is_ok());
+        if self.remote_clients() != before {
+            self.emit(Change::Clients {
+                count: self.remote_clients(),
+            });
+        }
+    }
+
     /// Hands the conversation to `agent`; `restart` when it is the one
     /// that held it, started again after it exited.
     fn switch(&mut self, agent: Agent, available: Vec<Agent>, restart: bool) {
@@ -397,26 +420,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.config.settings = None;
         }
 
-        // A new epoch: no client's cursor or logged change applies to the
-        // new transcript, so every client replaces what it holds.
-        let cursor = Cursor::new_epoch();
-        self.epoch = cursor.epoch;
-        self.seq = cursor.seq;
-        self.entry_seqs.clear();
-        self.log.clear();
-        self.log_bytes = 0;
-        let snapshot = ServerMessage::Snapshot {
-            cursor,
-            transcript: Box::new(self.transcript.clone()),
-        };
-        let before = self.remote_clients();
-        self.subscribers
-            .retain(|subscriber| subscriber.outbox.try_send(snapshot.clone()).is_ok());
-        if self.remote_clients() != before {
-            self.emit(Change::Clients {
-                count: self.remote_clients(),
-            });
-        }
+        self.replace_snapshot();
         self.thread_changed();
         if restart {
             let notice = self.projector.notice(

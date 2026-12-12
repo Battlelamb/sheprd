@@ -2,6 +2,10 @@
 
 **Design only; nothing here is built.**
 
+Start with the [implementation plan](queue-implementation.md) for the
+proposed PR sequence, virtual pods, shared test service and rollout gates.
+This document preserves the original merge train design.
+
 **North star: work faster and merge faster in a world of many agents,
 using less compute.** Every part of this plan is judged on three measures:
 

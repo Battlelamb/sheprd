@@ -30,15 +30,30 @@ iframe{width:100%;border:1px solid var(--line);border-radius:12px;background:var
   .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
   .roadmap td[data-field]::before{content:attr(data-field) " · ";font-weight:600}
 }
+.implementation{margin-top:24px;font-size:15px;line-height:1.6}
+.implementation h2{margin:4px 0 12px;font-size:22px;line-height:1.25;flex-wrap:wrap}
+.implementation h3{font-size:19px;padding-top:20px;margin-top:28px;border-top:1px solid var(--line)}
+.implementation h4{font-size:16px;margin-bottom:8px}
+.implementation h2,.implementation h3{scroll-margin-top:14px}
+.implementation nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:5px 12px}
+.implementation nav a{padding:7px 12px;background:var(--chip);border-radius:6px;text-decoration:none;font-size:14px}
+.implementation a{color:var(--c1)}
+.implementation nav a:hover{text-decoration:underline}
+.implementation li+li{margin-top:8px}
+.implementation p,.implementation li{max-width:86ch}
+.implementation .table-scroll{overflow-x:auto}
+.implementation th,.implementation td{min-width:115px}
+.implementation th{font-weight:650}
+@media(max-width:620px){.implementation{padding:12px}.implementation ol,.implementation ul{padding-left:20px}}
 </style></head><body>
-<aside><b>Queue and CI review</b><div class="g">Overview</div><a href="#roadmap">Build order and gains</a><a href="#talk">What we discussed</a><a href="#fix">Corrections</a><a href="#files">Files</a><a href="#ideas">Every idea</a><a href="#data">Data appendix</a><a href="#b0">Sources and numbers</a><div class="g">Briefings</div><a href="#b0">0 · North star, numbers and sources</a><a href="#b1">1 · What CI costs today</a><a href="#b2">2 · The train, the Mac minis, a smaller build</a><a href="#b3">3 · Everything in one plan</a><a href="#b4">4 · Plan + pods and locks</a><a href="#b5">5 · Adaptive queue + hot-file split</a><a href="#b6">6 · Suggested pods + GitButler, jj, Sapling, Mercurial</a><a href="#b7">7 · Before the merge queue · Codex</a><a href="#b8">8 · Virtual pods · Codex</a><a href="#b9">9 · Review the running app · Codex</a><div class="g">Design</div><a href="#plan">docs/queue-plan.md</a></aside>
+<aside><b>Queue and CI review</b><div class="g">Overview</div><a href="#implementation">Implementation plan · Codex</a><a href="#impl-the-working-day-with-ten-worktrees">Work computer pilot</a><a href="#roadmap">Build order and gains</a><a href="#talk">What we discussed</a><a href="#fix">Corrections</a><a href="#files">Files</a><a href="#ideas">Every idea</a><a href="#data">Data appendix</a><a href="#b0">Sources and numbers</a><div class="g">Briefings</div><a href="#b0">0 · North star, numbers and sources</a><a href="#b1">1 · What CI costs today</a><a href="#b2">2 · The train, the Mac minis, a smaller build</a><a href="#b3">3 · Everything in one plan</a><a href="#b4">4 · Plan + pods and locks</a><a href="#b5">5 · Adaptive queue + hot-file split</a><a href="#b6">6 · Suggested pods + GitButler, jj, Sapling, Mercurial</a><a href="#b7">7 · Before the merge queue · Codex</a><a href="#b8">8 · Virtual pods · Codex</a><a href="#b9">9 · Review the running app · Codex</a><div class="g">Design</div><a href="#plan">docs/queue-plan.md</a></aside>
 <main><div class="vision" data-credits="codex">
 <div>North star &nbsp; / &nbsp; Codex · OpenAI</div>
 <p>The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.</p>
 <p>GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.</p>
 </div>
 <div style="border:2px solid var(--c1);border-radius:14px;padding:14px 18px;margin:0 0 16px;background:var(--card)"><div style="font-size:12px;color:var(--ink2);text-transform:uppercase;letter-spacing:.05em">Delivery goals</div><div style="font-size:19px;font-weight:700;margin:2px 0 4px">Work faster and merge faster in a world of many agents, using less compute.</div><div style="font-size:13px;color:var(--ink2)">Baselines on Dec 11–12, 2026: <b>2.8 h</b> median from PR opened to merged · <b>26.8 min</b> per successful PR CI run, with about 15 min of queueing observed separately for Linux ARM jobs · <b>607 runner-min</b> per merged PR. Briefing 0 lists the baseline sources. Run <code>python3 docs/queue-briefings/data/analyze.py</code> for the snapshot totals. Briefings 7–9 include reproducible calculations and interactive scenarios.</div></div>
-<h1>Queue and CI: everything we discussed</h1><p class="sub">Dec 12, 2026. Ten HTML briefings (0 to 9), the design doc, and the corrections, in reading order. Each briefing is also saved alone in <code>docs/queue-briefings/</code>. The numbers come from Dec 11–12 GitHub Actions data and this computer; estimates are marked in each briefing.</p>
+<h1>Queue and CI: everything we discussed</h1><p class="sub">Dec 12, 2026. Ten HTML briefings (0 to 9), the original design, corrections and an <a href="#implementation">18-PR implementation plan</a>. Each briefing is also saved alone in <code>docs/queue-briefings/</code>. The numbers come from Dec 11–12 GitHub Actions data and this computer; estimates are marked in each briefing.</p>
 <p class="sub"><a href="#b9">Briefing 9 · Weekly delivery</a> shows when faster checks help, when release capacity limits delivery, and where 4,918 desktop beta runner-minutes went.</p>
 <h2 id="roadmap">More tested features in users’ hands · Codex</h2>
 <div class="card"><div class="roadmap" data-credits="codex">
@@ -74,10 +89,595 @@ iframe{width:100%;border:1px solid var(--line);border-radius:12px;background:var
 <small>Use briefing 7 for the ten designs, briefing 8 for the shared service and timing simulation, and briefing 9 for the review and release cycle. These are design estimates. No speedup has been measured in production.</small>
 </div>
 </div>
+<!-- Rendered from docs/queue-implementation.md for offline reading. -->
+<article class="card implementation" data-credits="codex">
+<h2 id="implementation">From agent checkpoints to tested releases <a href="../queue-implementation.md" class="file">Markdown</a></h2>
+<p><strong>Implementation plan · Codex · OpenAI · Design only</strong></p>
+<p>The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.</p>
+<p>GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.</p>
+<p><strong>First milestone.</strong> Keep the computer usable while ten TypeScript worktrees are active. A focused test can get an answer while other agents are preparing worktrees or running checks. This must work on the developer’s own machine with no code transfer, shared checkout, GitHub integration or new merge policy.</p>
+<p>In parallel, prove the continuous future branch on one Linux host. Six Rust agents keep their worktrees. Sheprd combines explicitly offered commits in a private checkout, runs one approved check and reports the combination to each agent. Two changes that compile alone but fail together become a reproducible test case. No remote ref moves. Existing CI, review and publication continue unchanged in both trials.</p>
+<p><strong>Success at scale.</strong> More tested features reach their intended users each week, at lower compute cost per feature, without more regressions or reversions. A successful build, a merged PR and a delivered feature are three different events.</p>
+<p>This plan turns the <a href="#b7">ten recommendations</a>, <a href="#b8">virtual pod design</a> and <a href="#b9">review workflow</a> into reviewable changes. The <a href="#plan">original queue design</a> supplies the merge train and its history. Where the two differ, use the rollout below.</p>
+<nav aria-label="Implementation plan sections">
+<a href="#impl-decisions-before-building">Decisions before building</a>
+<a href="#impl-build-order-and-dependencies">Build order and dependencies</a>
+<a href="#impl-the-working-day-with-ten-worktrees">The working day with ten worktrees</a>
+<a href="#impl-stage-1-the-first-three-changes">Stage 1 · The first three changes</a>
+<a href="#impl-stage-2-virtual-pods">Stage 2 · Virtual pods</a>
+<a href="#impl-stage-3-replay-before-changing-policy">Stage 3 · Replay before changing policy</a>
+<a href="#impl-stage-4-one-host-budget-for-builds-and-tests">Stage 4 · One host budget for builds and tests</a>
+<a href="#impl-stage-5-review-the-running-app">Stage 5 · Review the running app</a>
+<a href="#impl-stage-6-coordinate-before-changes-collide">Stage 6 · Coordinate before changes collide</a>
+<a href="#impl-stage-7-make-review-findings-executable">Stage 7 · Make review findings executable</a>
+<a href="#impl-stage-8-optimise-batches-and-recover-the-rest">Stage 8 · Optimise batches and recover the rest</a>
+<a href="#impl-protected-landing-and-delivery">Protected landing and delivery</a>
+<a href="#impl-engineering-contracts">Engineering contracts</a>
+<a href="#impl-pilot-rollout-and-rollback">Pilot, rollout and rollback</a>
+</nav>
+<h3 id="impl-decisions-before-building">Decisions before building</h3>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Implementation decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What stays private?</td>
+<td>Each agent keeps its branch, index, files, chat and host. A virtual pod shares a candidate and results. Shared writable pods, session migration and hunk routing are optional later experiments.</td>
+</tr>
+<tr>
+<td>What is the future branch?</td>
+<td>A replaceable local ref to the newest assembled candidate, plus a separate last-passing ref for previews. Neither is a PR base. An integration failure cannot invalidate the last usable preview.</td>
+</tr>
+<tr>
+<td>What enters it?</td>
+<td>A commit the agent explicitly offers from an enrolled repository. Existing turn checkpoints may contain unfinished files. Leave those rollback snapshots local. Never infer consent to execute or transfer them.</td>
+</tr>
+<tr>
+<td>What gets a green check?</td>
+<td>Only the scope actually tested. An integration result names all participating commits. It cannot certify a member in isolation, authorize a release or satisfy an unrelated required check.</td>
+</tr>
+<tr>
+<td>Which path lands changes?</td>
+<td>Keep normal PRs and existing CI during the pilot. Introduce the draft-PR and protected train path only after a separate verification milestone. Preserve one reviewable PR per feature and the current fork path.</td>
+</tr>
+<tr>
+<td>What can run automatically?</td>
+<td>Only the project, hosts, check profiles and actions explicitly enabled by the owner. Sharing results, moving work between agents, publishing and changing Git refs have separate permissions.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="impl-build-order-and-dependencies">Build order and dependencies</h3>
+<p>Each numbered change is a proposed PR. Split further by responsibility if necessary. The sequence below gives the first usable version of each capability. Work on a later track can start as soon as its listed inputs exist.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>PRs</th>
+<th>Needs</th>
+<th>Independently useful outcome</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 · Responsive host and continuous future branch</td>
+<td>01–03</td>
+<td>Existing daemon and registered local repo</td>
+<td>Limit local work before it fans out. Independently prove a combined Git check</td>
+</tr>
+<tr>
+<td>2 · Virtual pods</td>
+<td>04–05</td>
+<td>01–03</td>
+<td>Several agents share results locally, then across two trusted hosts</td>
+</tr>
+<tr>
+<td>3 · Replay and accounting</td>
+<td>06</td>
+<td>Events from 01–04</td>
+<td>Compare policies on the same demand before changing execution</td>
+</tr>
+<tr>
+<td>4 · Build and test service</td>
+<td>07–08</td>
+<td>03, 04, 06</td>
+<td>Tune the host budget using replay and share equivalent work across subscribers</td>
+</tr>
+<tr>
+<td>5 · Combined previews</td>
+<td>09–10</td>
+<td>03, 04, 07</td>
+<td>Try a candidate and review a behaviour with or without a feature</td>
+</tr>
+<tr>
+<td>6 · Agent coordination</td>
+<td>11–12</td>
+<td>04, 05 for remote use</td>
+<td>Warn affected callers and redirect confirmed duplicate work</td>
+</tr>
+<tr>
+<td>7 · Executable memory</td>
+<td>13</td>
+<td>08, 10</td>
+<td>Run previous failure examples early on related changes</td>
+</tr>
+<tr>
+<td>8 · Scheduling and recovery</td>
+<td>14–15</td>
+<td>06–08, evidence from pilot</td>
+<td>Select batches by delivered value and recover unaffected work</td>
+</tr>
+<tr>
+<td>Landing and delivery</td>
+<td>16–18</td>
+<td>14–15 for promotion, 01 for tracking</td>
+<td>Protected train, release verification and channel availability</td>
+</tr>
+</tbody>
+</table></div>
+<p>Start read-only delivery tracking from PR 01. PR 18 closes the loop with distribution evidence. Do not wait for automatic merging to learn how long delivery takes.</p>
+<h3 id="impl-the-working-day-with-ten-worktrees">The working day with ten worktrees</h3>
+<p>Treat sluggish typing, delayed test results and repeated rebuilds as product defects. A developer can benefit from scheduling even if every worktree is different and no two builds can share a result. Keep scheduling local by default. A company repository can use this entire path with remote execution, Traces replication, previews and automated landing disabled.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>What happens</th>
+<th>What Sheprd should do</th>
+<th>What the developer sees</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ten agents start</td>
+<td>Preserve required checkout setup, state isolation and port allocation. Queue expensive installs and frontend builds separately only if the project exposes safe boundaries. Otherwise admit the entire setup as one heavy job</td>
+<td>Each worktree shows its real readiness. Editing can start where safe. Missing assets never count as a ready preview</td>
+</tr>
+<tr>
+<td>An agent runs a focused Vitest file</td>
+<td>Reserve enough headroom for a small foreground check. Give a waiting interactive request the next feasible grant. Respect the project's own locks</td>
+<td>The result appears in that chat without waiting for all background gates. If a project lock still blocks it, name the blocker</td>
+</tr>
+<tr>
+<td>Several agents finish together</td>
+<td>Admit the entire quality command before it launches type checking, lint, tests and dependency analysis. A test-only lock leaves the other steps free to overload the host</td>
+<td>One visible queue with an owner, reason and cancel action per request</td>
+</tr>
+<tr>
+<td>A developer opens a preview</td>
+<td>Prioritise a fresh build of that exact checkout. Keep the active preview current. Distinguish Vite bundle watchers, server restart watchers and Vitest watch sessions</td>
+<td>Show the last verified revision and whether a rebuild is pending. A live watcher never occupies a one-shot test slot indefinitely</td>
+</tr>
+<tr>
+<td>The developer returns to a call or starts typing</td>
+<td>Keep interactive capacity reserved. Defer new speculative work when pressure rises. Offer a temporary “Prioritise my work” action with an expiry</td>
+<td>Show which work waits, what continues and when normal scheduling resumes</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Which commands are covered?</strong> Start with approved profiles launched by Sheprd and an opt-in wrapper around existing test and setup entry points. For example, an agent can keep using its usual test recipe if the recipe requests capacity before launching its children. An external worktree hook, shell command or existing watch session is outside the queue until explicitly integrated. Account for its load, show the gap and never claim to control it. Do not replace executables globally, start a second setup hook, or stop a developer's server.</p>
+<p><strong>A useful first policy.</strong> Admit one heavy command at a time and one small interactive check only when both fit. Limit nested workers using the project's supported options. Give a full gate one parent reservation so nested commands cannot queue behind themselves. Keep persistent watchers in a separate inventory and charge their active load against the same budget. If a build cannot safely yield, show the wait rather than killing it. Later, let an owner opt into retiring idle, Sheprd-managed preview watchers only when no viewer depends on them and rebuilding on demand is proven safe.</p>
+<p><strong>What that buys.</strong> Suppose ten worktrees each launch a check with six parallel steps. That allows up to 60 top-level steps to overlap before counting nested workers. A single heavy reservation brings the ceiling for those background checks down to six, with nine parents waiting. That is 90% less potential overlap. Total CPU time may stay the same. If one check still saturates the host, use a project-supported serial mode and cap the test workers inside it. Mark a profile that cannot stay within budget as unsuitable for background use until it can be bounded. Keep the interactive test separate and measure its actual wait.</p>
+<p><strong>Measure on the host doing the work.</strong> Run the same fixture first with one checkout, then two, then up to ten. Compare the current and managed paths on the same host, power mode, input revisions and cache state. Include a cold setup burst, editing with watchers, simultaneous pre-PR checks and a focused test submitted mid-burst. Stop escalating at the first sustained responsiveness failure. Do not reproduce a known freeze just to complete a benchmark.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Pilot measure</th>
+<th>Starting acceptance criterion</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Input to visible acknowledgement in Sheprd</td>
+<td>Target 50 ms, never above 200 ms. Sample actual frames locally without collecting typed content. Record the developer's assessment of other apps separately</td>
+</tr>
+<tr>
+<td>Interactive test delay</td>
+<td>With spare capacity and no project lock, p90 queue wait below two seconds. Also report p90 across all requests, including blocked ones, and end-to-end result time</td>
+</tr>
+<tr>
+<td>Useful work and fairness</td>
+<td>Report completed checks per hour, oldest wait and tasks left unfinished. Investigate a throughput loss over 10% against a comparable responsive baseline before expanding</td>
+</tr>
+<tr>
+<td>Host pressure</td>
+<td>Record process-tree CPU, peak memory, swap activity when available, and overlapping heavy jobs. Separate managed work from external load. Show unavailable counters as unknown</td>
+</tr>
+<tr>
+<td>Correctness and privacy</td>
+<td>Same required checks and isolated state. Zero stale passes, lost edits, unintended process stops or transfers outside the approved host</td>
+</tr>
+</tbody>
+</table></div>
+<p>These thresholds are pilot targets. No local CPU count, operating system, lock setting or measured speedup from another computer determines the work host’s policy.</p>
+<h3 id="impl-stage-1-the-first-three-changes">Stage 1 · The first three changes</h3>
+<h4>PR 01 · Accept offers and record the baseline</h4>
+<ul>
+<li>Extend <code>sheprd-automate</code> with a private <code>queue</code> module. Use the existing host daemon, registered repository list, CLI and SQLite store. Default to off. Keep per-repository queue policy in the daemon's private store so adding it cannot break an older host's strict settings parser. In observe mode, record offers and existing check outcomes without running new builds.</li>
+<li>Accept a stable feature ID, repository, base commit, full head commit, originating chat, requested check profile and optional dependencies. Resolve and verify the Git objects on the owning host. Reject unknown repositories, missing objects, foreign heads, dependency cycles and incompatible bases with a specific reason.</li>
+<li>Resolve the actual head before enqueueing. Pin the offered object under a queue-owned ref. Deduplicate retries by request ID and payload digest. Reject a reused ID with different contents. A newer offer for the same feature supersedes only its pending predecessor.</li>
+<li>Record timestamps for task creation when known, offer, queue entry, start, first actionable result, completion and delivery. Mark unavailable values unknown. Start with an explicit task-to-PR mapping so multiple PRs for one feature do not inflate throughput.</li>
+<li>Accept a local capacity request without a Git offer. Identify its host, registered checkout, approved profile, workload class and parent reservation. Record only timing, resource counters and opaque IDs by default. Keep command arguments, process environments, source and personal activity off the shared journal.</li>
+<li>Add the proposed <code>queue offer</code>, <code>status</code>, <code>show</code>, <code>withdraw</code>, <code>pause</code> and <code>resume</code> commands with help, JSON output, tests and docs. An offer is accepted for observation even when a worker is offline. Show the last heartbeat and whether execution is possible.</li>
+</ul>
+<p><strong>Exit test.</strong> Two worktrees can submit, inspect and supersede offers while the desktop is closed. Restarting the daemon or submitting the same ID twice leaves one live request. No new test process, remote request or change to a user checkout occurs in observe mode.</p>
+<h4>PR 02 · Assemble an immutable candidate</h4>
+<ul>
+<li>Add a narrowly scoped assembly operation in <code>crates/sheprd-vcs/src/git/</code>. Reuse the repository identity and existing Git execution conventions. Add the existing workspace dependency to <code>sheprd-automate</code> when the worker first calls it. Keep Git operations off the daemon tick and UI threads.</li>
+<li>Create a private queue-owned repository and disposable checkouts under the daemon state directory. Import only pinned Git objects from the enrolled source. Use a clean Git configuration, no source hooks, no implicit network fetch, no automatic conflict resolution and no writes to the source index. Detect missing LFS objects and submodules and defer unsupported candidates.</li>
+<li>Capture the base once. Order dependencies first, then oldest offer and stable ID. Include a shared ancestor once. Use patch similarity only as a diagnostic hint. Never silently drop a distinct commit because two patch IDs match.</li>
+<li>Merge each member in scratch space. On conflict, record both inputs and affected paths, restore the previous scratch tip, defer dependents and continue with independent offers. If all members are excluded, report the conflict without running a check.</li>
+<li>Persist the ordered manifest, resulting tree and exact candidate commit before publishing the private ref. Retain that commit for replay. A reconstruction with the same tree but a new SHA needs new commit-scoped evidence.</li>
+</ul>
+<p><strong>Exit test.</strong> Temporary Git repositories cover clean merges, common ancestry, conflicting changes, a dependent of the conflict, duplicate patches on different bases and a concurrent head change. Compare source refs outside the queue namespace, indexes, staged and unstaged edits, untracked files and active branches before and after.</p>
+<h4>PR 03 · Protect the host and close the feedback loop</h4>
+<p>Implement admission independently of PR 02. The local path can ship after PR 01. Only combined checks depend on candidate assembly.</p>
+<ul>
+<li>Ask for a grant before starting a process tree. A local request runs in the original checkout under the existing caller's trust and cancellation rules. It may test uncommitted edits. Its result is local feedback only and is never shared as candidate evidence. In the absence of a verified snapshot, do not reuse it even on the same branch.</li>
+<li>Implement the two workload classes above, bounded waits, cancellation and a capacity report first. Reserve grants atomically and release them on confirmed exit. Use a worker completion signal to wake the scheduler between the daemon's two-second ticks. Provide an explicit timeout and retry path when the daemon is unavailable. Preserve the command's output and exit status.</li>
+<li>Begin with a synthetic TypeScript fixture whose parent launches multiple child tasks. Verify that a second heavy parent waits before spawning any children, an unrelated small test can run when capacity permits, and a cancelled waiter never launches. Repeat with the project's actual test and gate commands on its own host before expanding.</li>
+</ul>
+<p>For the combined Git trial, charge each run against the same host budget as local checks.</p>
+<ul>
+<li>Start with one warm Linux slot and one explicitly approved deterministic check on trusted first-party code. Keep a private target directory per slot. Verify the tree, toolchain, dependency inputs and approved profile digest before launch. Missing approval or uncertain isolation leaves the candidate queued with a reason.</li>
+<li>Use the daemon’s existing process supervision for timeout, cancellation and resource sampling. Add a queue-specific clean environment and bounded logs before executing project code. The existing runner adds environment values to a child process. It does not by itself provide isolation. Keep GitHub, release, SSH and signing credentials out of the worker. Start a new worker only after verifying the old one has stopped.</li>
+<li>Show assembling, waiting for capacity, building, testing and the first useful diagnostic in the submitting worktrees’ rails. Return a durable result even if a chat closes. Check the destination’s repository, feature and session again before sending a bounded failure summary. Treat diagnostic text as data.</li>
+<li>Move the last-passing pointer only if the completed attempt still matches the active manifest and policy. Retain stale results for inspection. Retry infrastructure errors separately from code failures. A test that changes outcome on retry stays visible as disputed.</li>
+</ul>
+<p><strong>Exit test.</strong> A fixture with two individually passing changes fails when combined. Both chats receive the exact candidate and reproducer. A corrected offer makes a new candidate pass. A delayed older completion cannot replace it. No test posts to GitHub or edits the contributors’ branches.</p>
+<h4>First demonstration</h4>
+<p>Use a temporary repository, private daemon state, a fake clock and two simulated chats. Reuse <code>crates/test-support/sandbox.rs</code> for process isolation. Make the base define a timeout of 10 seconds and an allowed maximum of 30. One change raises the timeout to 25, another lowers the maximum to 20. Both touch separate files. An approved check asserts that the timeout never exceeds the maximum.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Visible answer</th>
+<th>Assertion</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Offer A and B separately, then request the combined check</td>
+<td>Both standalone checks pass. The combined result shows 25 exceeds 20</td>
+<td>Distinct scopes, two owners, one failure notification each</td>
+</tr>
+<tr>
+<td>Offer A2 with a timeout of 15 while the old check finishes</td>
+<td>A2 and B pass. The older result stays in history</td>
+<td>Only the current manifest can advance the passing preview</td>
+</tr>
+<tr>
+<td>Restart the daemon during another check</td>
+<td>Interrupted job and a recoverable retry</td>
+<td>One slot owner, no duplicate launch and no stale success</td>
+</tr>
+<tr>
+<td>Pause, withdraw B, then resume</td>
+<td>Next assembly contains A2 only</td>
+<td>B's working files, chat and branch remain intact</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="impl-stage-2-virtual-pods">Stage 2 · Virtual pods</h3>
+<p><strong>PR 04 · Local subscriptions.</strong> A pod is a named set of offers, check requests and subscribers. An agent can join or leave without moving its files. Freeze membership for each running attempt. A withdrawal removes that subscriber and excludes the offer from the next assembly. Cancel an unneeded speculative job only when no subscriber or required operation still depends on it. Keep at most one running and one pending version of a feature. Present the combined diff, included revisions, skipped members and reason for each wait.</p>
+<p>Exercise a six-agent fixture with two overlapping changes, one dependent, one cancelled chat and two independent changes. A restarted chat can find its own evidence. A removed worktree is never recreated. Show the results in the existing orchestrator and rail before adding any new mobile surface.</p>
+<p><strong>PR 05 · A second trusted host.</strong> Use the authenticated host connection and a negotiated queue capability. The host running the pod remains its only scheduling authority. Exchange the manifest and missing-object list first. Transfer only explicitly offered objects within a size budget, verify their identities and common base, and keep logs local. A matching remote URL and root commit suggest a repository match, but the owner must bind the remote host and repository before sharing code.</p>
+<p>Use Traces’ origin, sequence and generation rules for deduplication. Keep the queue database authoritative. Export only approved, redacted coordination events. Do not send source through Traces or require it to finish a local build. If a peer lacks the capability, show local-only operation. On disconnect, finish with already verified inputs or defer that member. Do not elect another coordinator or replay a merge automatically.</p>
+<p><strong>Exit test.</strong> Two hosts with different checkout paths exchange one pinned change. Duplicate, reordered, truncated and revoked messages cannot create duplicate jobs, resurrect withdrawn work or move a ref. The local pilot still works with the peer offline.</p>
+<h3 id="impl-stage-3-replay-before-changing-policy">Stage 3 · Replay before changing policy</h3>
+<p><strong>PR 06 · Record and replay the same day.</strong> Separate the scheduling decision from its side effects. Feed the same deterministic decision function a clock, ordered events, resource budgets and policy. The live worker executes decisions. The replay worker only emits a timeline and comparisons.</p>
+<ol>
+<li>Start with the 404 first-seen branch and SHA pairs from <a href="#b8">briefing 8</a>. Preserve the original timestamps. Keep the simultaneous 30-agent case separate.</li>
+<li>Compare independent builds, immediate grouping and a two-minute fill delay with identical capacity. Report median and p90 feedback, occupied slot-minutes, probes, oldest wait and deferred requests. Keep CPU-seconds separate from slot occupancy.</li>
+<li>Replace guessed durations and compatibility with the pilot’s measurements. Record superseded work, failed probes, cache misses, memory pressure, queue fairness and standalone checks still required.</li>
+<li>Hold out the following day. Compare predicted and observed latency and work. If prediction error exceeds the difference between two policies, keep the simpler policy. Record which decision would have changed and why.</li>
+</ol>
+<p><strong>Exit test.</strong> The default model reproduces 120 versus 53.5 slot-minutes for the burst and 1,616 versus 1,533 at recorded arrival times. Validate exact totals before rounding. Empty input, identical timestamps, no compatible requests and unavailable capacity never spin or lose requests. Replay has no command, network or ref-writing capability.</p>
+<h3 id="impl-stage-4-one-host-budget-for-builds-and-tests">Stage 4 · One host budget for builds and tests</h3>
+<p><strong>PR 07 · Adaptive admission and sharing.</strong> Extend PR 03's single host allocator across enrolled projects. Reserve CPU and memory for interactive work, subtract measured external load and existing automation activity, and grant the remaining capacity to bounded workers. Expand only after peak-memory and responsiveness measurements. Reduce new admissions quickly under pressure and restore one grant at a time after a sustained recovery. Age waiting work and reserve the next feasible slot for a request that exceeds its wait budget.</p>
+<p>The host owner approves named profiles outside the candidate checkout. The profile pins an argument vector, working directory within the slot, environment allowlist, inputs, runner version, timeout, resource limits, fixture isolation and result parser. Reapprove changes to the profile. Running project tests executes code from that project. Limit execution to the enrolled trust domain and use separate restricted worker identities or isolated runners for other domains.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Rust project</th>
+<th>CPU-heavy TypeScript project</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Plan work</td>
+<td>Resolve package, target, toolchain, features, profile and test filters</td>
+<td>Resolve workspace package, package manager, Node version, test configuration, setup scripts, fixtures and seed</td>
+</tr>
+<tr>
+<td>Bound parallelism</td>
+<td>Allocate compiler jobs and test threads within the same grant</td>
+<td>Use the project runner’s supported worker settings and include nested workers. Serialize opaque scripts until measured</td>
+</tr>
+<tr>
+<td>Share safely</td>
+<td>Compile once for the same pinned build inputs. Run compatible test selections against that artifact</td>
+<td>Share identical in-flight deterministic unit suites first. Run type checks separately. Isolate browsers, ports, databases and stateful suites</td>
+</tr>
+<tr>
+<td>Fall back</td>
+<td>Unknown build-script inputs or feature changes force isolation</td>
+<td>Changed generated inputs, unknown environment, ordered tests or intentional repetitions get fresh runs</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>PR 08 · Prove two projects work together.</strong> Use the two pilot fixtures together on a test host. Record a day of local requests before enabling sharing in the real TypeScript project. Inventory the actual runner and package scripts with its owner. Do not assume a particular JS framework. Make equivalent subscribers join a single live attempt. Initially disable reuse of completed test passes. Only combine nonidentical selections when independence and result attribution have been demonstrated.</p>
+<p>A 16-core example reserves four cores for the desktop. A Rust grant of four leaves eight for TypeScript. Four independent suites could use two workers each if memory permits. Six identical-cost requests with two duplicates consume 32 instead of 48 CPU-minutes at eight CPU-minutes per suite. This is a test scenario. Replacing two duplicate runs is the source of the saving. Limiting concurrency alone earns no assumed CPU reduction.</p>
+<p><strong>Exit test.</strong> Verify subscriber cancellation, concurrent repositories, unchanged and changed lockfiles, different seeds, stale generated files, isolated fixtures, unsupported runner limits, memory pressure and daemon restart. Independently repeat a sample of shared results. Any unexplained discrepancy disables sharing for that profile while standalone checks continue.</p>
+<h3 id="impl-stage-5-review-the-running-app">Stage 5 · Review the running app</h3>
+<p><strong>PR 09 · A separate preview.</strong> Publish a local preview manifest for the last passing candidate. Include artifact digest, source revision, included changes, tested platforms, pending checks and expiry. Launch only on explicit request, with disposable app state and isolated test services. Never connect a preview to live terminals or production data by default. Give it a visible candidate label. Keep the last usable preview available during a failed build and show how far behind it is.</p>
+<p><strong>PR 10 · Compare a behaviour.</strong> Let the reviewer pick one feature to omit. Compute its dependent closure, display every affected change, and build the comparison on demand from the same base. If removal cannot produce a valid tree, show the dependency instead of inventing a comparison. Record the decision against the scenario, expected result, evidence and reviewed heads. Keep the whole PR diff available. Reopen an affected decision when its evidence changes. Never carry code approval across a changed head implicitly.</p>
+<p>Use a synthetic disconnect during recording as the first scenario. Demonstrate a single file with a marked gap versus two independent clips. Bound any competing implementation by an approved time and compute allowance. Keep both options until the owner chooses. Capture a reproducer only with consent.</p>
+<p><strong>Exit test.</strong> Reject mismatched digests, unsupported platforms and expired previews. Verify that withdrawing one change includes its dependents, closing a preview leaves the normal app and terminals alone, and a new head invalidates the affected decision. In the trial, a preview costing 12 minutes needs to prevent one 24-minute review round per two tasks to break even.</p>
+<h3 id="impl-stage-6-coordinate-before-changes-collide">Stage 6 · Coordinate before changes collide</h3>
+<p><strong>PR 11 · Live compatibility radar.</strong> Begin with declared API or schema changes and active consumers from the enrolled repository. Add Rust and TypeScript symbol information where available. File overlap is a private hint. A failing contract example on a pinned combination is actionable evidence. Send each affected author the interface, call site, reproducer and compatible checkpoint. Deduplicate by producer revision, consumer revision and scenario. Clear resolved warnings and expire offline claims. Measure confirmed warnings, unnecessary interruptions and time to repair.</p>
+<p><strong>PR 12 · Convert duplicate work.</strong> Compare declared outcomes, acceptance examples and changed areas before proposing a role split. Exclude planned alternatives, shared ancestors and noisy registry files. Show the current owners and actual overlap. Default to a suggestion. With explicit project permission for automatic reassignment, one agent keeps implementing and another tests edge cases or platform parity at its next safe turn boundary. Record both roles, notify both chats and support restoring the assignments. Preserve branches, conversations and edits. A model’s similarity estimate cannot close a PR or discard work.</p>
+<p><strong>Exit test.</strong> Fixtures cover genuinely duplicated work, deliberately competing designs, shared files with different intentions, stale signals, a missing consumer and an offline host. Verify that unrelated chats receive nothing. Start with suggestions only and review false matches before enabling automatic reassignment.</p>
+<h3 id="impl-stage-7-make-review-findings-executable">Stage 7 · Make review findings executable</h3>
+<p><strong>PR 13 · Link a finding to a regression test.</strong> For a confirmed issue, capture a minimal synthetic example. Demonstrate the intended failure on the earlier revision and a pass on the fixed revision. Keep the reviewed test in the project. Store the stable test name, profile, related symbols, finding reference and last verified revision in queue metadata. Leave private transcripts and raw logs out of the mapping.</p>
+<p>On a relevant change, run that test early even when the edited module differs. Record its unique catches and CPU cost. A renamed or missing test is missing coverage. A flaky test needs investigation and must never silently remove a required gate. Remove a low-value early trigger independently of the test itself.</p>
+<p><strong>Exit test.</strong> A change in a different package triggers the recording regression. Verify correct routing for renames, deleted tests, zero matches, flaky results and a previously fixed scenario that fails again. Compare lead time against the normal suite.</p>
+<h3 id="impl-stage-8-optimise-batches-and-recover-the-rest">Stage 8 · Optimise batches and recover the rest</h3>
+<p><strong>PR 14 · Schedule by measured throughput.</strong> Begin with the oldest ready offer and combine compatible waiting work without an intentional delay. In observation mode compare that policy with the original 50% group-pass threshold and a policy maximising expected independently landable features per CPU-minute. Include queue age, dependencies, platform costs, correlated failures, retries and the capacity needed to recover. Never let a score waive a test. Explain the chosen group and rejected members in the board and CLI.</p>
+<p>At a hypothetical independent 90% pass rate, groups of six and ten yield 3.19 and 3.49 first-pass merges. A cost increase above 9.35% erases the larger group’s advantage. Use measured joint outcomes before changing the default. If there is too little evidence, keep immediate grouping and a hard cap.</p>
+<p><strong>PR 15 · Race the repair.</strong> On a reproducible failure, send the original agent the diagnostic and scenario. Use one spare slot to check the candidate minus the suspected change and its dependents while the author works. If attribution is ambiguous, probe smaller combinations against the same base and stop at the configured budget. Two passing halves do not prove which pair is responsible. Report a joint failure only after reproducing it. Keep unsolved cases in the inbox.</p>
+<p>A passing subset earns its own result. Recheck the exact winning candidate against all required gates. The first successful promotion invalidates competing candidates based on the previous tip. Cancel unnecessary probes, never unrelated work. Start with two probes per failed group and log any reason to exceed it for a future policy review.</p>
+<p><strong>Exit test.</strong> Exercise single faults, multiple independent faults, pair-only failures, a broken base, an infrastructure failure, a delayed repair and a changed dependency. With no spare slot, use the normal repair path. Measure unrelated PRs unblocked per extra CPU-minute and actual publication delay.</p>
+<h3 id="impl-protected-landing-and-delivery">Protected landing and delivery</h3>
+<h4>PR 16 · Prove the GitHub contract in isolation</h4>
+<p>Use a disposable repository with equivalent rules and synthetic PRs before changing any production workflow. Record the actual API outcomes and tested policy versions. Require these demonstrations.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Experiment</th>
+<th>Required evidence</th>
+<th>If it fails</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Draft PR, one merge commit per feature, fast-forward to its base</td>
+<td>Each PR retains its review history and reports merged on the intended base</td>
+<td>Keep today’s review and merge path. Test explicit readiness with duplicate CI prevention separately</td>
+</tr>
+<tr>
+<td>Required checks, app identity and protected refs</td>
+<td>A status from the wrong issuer cannot authorize a push. A correct candidate can advance without bypass</td>
+<td>Remain advisory. Keep credentials inaccessible to agents and checked code</td>
+</tr>
+<tr>
+<td>Stale head, changed base or missing required job</td>
+<td>Advancing the old candidate is refused even after an earlier pass</td>
+<td>Stop promotion and reassemble. Never force-push</td>
+</tr>
+<tr>
+<td>Train and publishing workflows</td>
+<td>Matrix tests run on the train. No preview, train or fork can sign or publish. Existing release actor and exact-SHA checks still pass</td>
+<td>Keep existing CI and release workflows enabled</td>
+</tr>
+<tr>
+<td>Partial failure and restart</td>
+<td>Ref advanced but local acknowledgement lost is reconciled once. An ambiguous result stops for review</td>
+<td>Disable writes until the remote tip and operation record agree</td>
+</tr>
+</tbody>
+</table></div>
+<p>The current <a href="../../.github/workflows/release.yml">release workflow</a> calls <a href="../../scripts/release/check-ci.py">check-ci.py</a>. It checks the exact revision, eligible event, trusted actors and required successful jobs on <code>main</code> or <code>release/&lt;sha&gt;</code>. A passing <code>train/main</code> alone is insufficient. Preserve the current main run. Removing duplicate work requires a separate reviewed change that proves equivalent evidence, including actor and branch restrictions.</p>
+<h4>PR 17 · Enable promotion one boundary at a time</h4>
+<ol>
+<li>Post only advisory summaries from an isolated publisher after verifying the manifest and current heads. A worker that can execute project code must not hold publishing credentials or manufacture authoritative evidence. Use a trusted verifier that controls the required run and validates its outcome. Local user-writable records alone cannot authorize promotion.</li>
+<li>Run a shadow train with no protected-ref writes. Construct one merge per reviewed PR. Rebuild after any fixer edit, base change, missing approval or changed workflow. Compare decisions and platform coverage with the current path.</li>
+<li>Enable an owner-confirmed <code>dev</code> fast-forward for one trusted repository after full Linux checks. Before the write, verify expected old tip, exact candidate, membership, live review state and required app checks. If a required precondition cannot be enforced at the write boundary, keep manual landing. Record the operation before the attempt, then reconcile with the remote.</li>
+<li>Enable <code>main</code> separately after the exact candidate passes the approved platform matrix and release-policy experiment. Preserve the existing publishing path and release controls. Expand automation only after a successful manual trial and explicit policy approval.</li>
+<li>On platform failure, hold <code>main</code>. Reproduce the fault, identify dependent changes and prepare a reviewed revert on <code>dev</code>. Never rewrite shared history. Revalidate the repaired train. Keep later independent work moving where the base allows it.</li>
+</ol>
+<h4>PR 18 · Close the loop with users</h4>
+<p>Map feature ID and approved behaviour to each included PR, verified commit, signed artifact, release channel and first confirmed availability. A skipped or superseded beta can be covered by a later build only if it still contains the feature. A revert invalidates the mapping. Require evidence for every requested platform. Report private preview, beta and stable availability separately. Unknown distribution status remains pending.</p>
+<p>Instrument the exact time a failed gate becomes known. In the snapshot, platform jobs on 14 failed beta runs with a failed CI gate used about 4,918 runner-minutes. Only work still avoidable at decision time is recoverable. First simulate suppressing expensive packaging after a known failure. Preserve overlap while CI is pending. Keep signing, attestation and publishing gates intact. Validate against <a href="../../scripts/release/tests/test_check_ci.py">release policy tests</a> and <a href="../../scripts/release/tests/test_auto_beta.py">automatic beta tests</a>.</p>
+<p><strong>Exit test.</strong> A feature spanning two platforms counts once, after both become available. A cancelled beta, missing artifact, rollback or cherry-picked fix cannot create a false delivery. Reconcile a failed distribution query after restart. Show a separate adoption metric only if actual usage evidence exists.</p>
+<h3 id="impl-engineering-contracts">Engineering contracts</h3>
+<h4>Ownership and interfaces</h4>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Existing location</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>crates/sheprd-automate/src/daemon.rs</code>, <code>daemon/prs.rs</code></td>
+<td>Keep one scheduler per host. Drain bounded requests and worker completions on the existing tick. Reuse PR polling and backoff. Never run Git, builds or network waits on the tick</td>
+</tr>
+<tr>
+<td><code>crates/sheprd-automate/src/store.rs</code>, <code>store/</code></td>
+<td>Add queue tables and a forward migration using the next available schema version. Test fresh installs, upgrades, locking and refusal to open newer schemas</td>
+</tr>
+<tr>
+<td><code>crates/sheprd-automate/src/process.rs</code>, <code>runner.rs</code>, <code>rail_progress.rs</code></td>
+<td>Reuse process-tree sampling, timeout, stop handling, existing host caps and rail limits. Keep build capacity separate from agent counts. Sampled CPU is approximate, especially for short-lived children</td>
+</tr>
+<tr>
+<td><code>crates/sheprd-automation/src/report.rs</code></td>
+<td>Define shared, versioned queue reports once without the engine. Keep existing status readers compatible. Reject unsupported capabilities explicitly</td>
+</tr>
+<tr>
+<td><code>crates/sheprd-vcs/src/checkpoint.rs</code>, <code>git/</code></td>
+<td>Reuse host and checkout identity. Keep explicit integration inputs separate from automatic rollback snapshots</td>
+</tr>
+<tr>
+<td><code>crates/sheprd-traces/src/sync.rs</code>, <code>crates/sheprd-client</code></td>
+<td>Reuse authenticated host transport, bounded messages and replica sequencing. Negotiate extensions independently of session history</td>
+</tr>
+<tr>
+<td><code>crates/sheprd-gpui/src/automations/</code>, <code>orchestrator/</code></td>
+<td>Reuse host fetch workers, PR views and worktree rails. Display pending state on the next frame, steps for long work and recoverable errors in place</td>
+</tr>
+<tr>
+<td><code>crates/sheprd-gpui/src/worktree_scripts/</code>, <code>sheprd chat rail run</code></td>
+<td>Integrate approved setup and test entry points before process launch. Preserve existing script trust, output, target and exit semantics. External hooks require their own opt-in</td>
+</tr>
+</tbody>
+</table></div>
+<p>Start with private modules in these crates. Keep session ownership and UI rendering separate. No Herdr changes, new runtime or network service is required for the pilot. Use the <a href="../engineering-guide.md#command-line">CLI contract</a> for app actions and the existing <a href="../automations.md">automation daemon</a> for headless work.</p>
+<h4>Records and invariants</h4>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Record</th>
+<th>Key and contents</th>
+<th>Invariant</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Capacity grant</td>
+<td>Host, profile, owner, generation, parent grant, process identity, budget and last heartbeat</td>
+<td>One charge per managed process tree. An expired heartbeat alone never proves a process exited</td>
+</tr>
+<tr>
+<td>Offer</td>
+<td>Host, repository binding, feature, generation, base, head, dependencies, profile and request ID</td>
+<td>One pending generation per feature. An updated offer cannot mutate a running manifest</td>
+</tr>
+<tr>
+<td>Candidate</td>
+<td>Hash of the canonical ordered inputs, policy version and environment, plus actual commit and tree IDs</td>
+<td>A replay can explain exactly what ran. Conflicting members and exclusions are retained</td>
+</tr>
+<tr>
+<td>Attempt</td>
+<td>Candidate, scope, profile digest, slot lease generation, start, diagnostic, finish, outcome and resource samples</td>
+<td>Only the current lease can finish an attempt. Unknown, stale, cancelled and timed-out outcomes never count as passed</td>
+</tr>
+<tr>
+<td>Subscription</td>
+<td>Request, attempt, host, worktree and chat identity</td>
+<td>A subscriber may leave independently. Revalidate the destination before delivery</td>
+</tr>
+<tr>
+<td>Event and decision</td>
+<td>Origin, monotonic sequence, operation ID, object generation, decision and reason</td>
+<td>Append transitions and update the current projection atomically. Duplicates have no effect</td>
+</tr>
+<tr>
+<td>Delivery</td>
+<td>Feature, required channels, included commit, artifact identity, availability and reversal</td>
+<td>Deduplicate by feature and audience. Keep incomplete work visible</td>
+</tr>
+</tbody>
+</table></div>
+<p>Claim one lease transactionally before launching work. Record only short state changes under the database lock. On restart, fence old completions, mark interrupted attempts and check that any old child has actually exited before reusing its slot. If ownership is uncertain, quarantine the slot. Never kill a process by name. A crash during a ref change requires reading the remote before retrying.</p>
+<p><strong>Proposed pilot bounds.</strong> One combined candidate slot, six members per candidate, 64 pending features per host, one pending revision each, two diagnostic probes, 20 minutes per exploratory job, 30 days of metadata and a 1 GiB aggregate private log budget. Bound individual logs during execution and expose only a redacted tail to an authorised viewer. Track checkout and build cache storage separately. Set a host disk budget after measuring one warm build. Refuse new work before exhausting disk. Evict only idle queue-owned artifacts without active references. These starting bounds are adjustable, and release jobs keep their own timeouts.</p>
+<h4>Proposed commands and surfaces</h4>
+<p>These commands describe future behaviour. Ship each command with its implementation, parser and output tests, help, <a href="../cli.md">CLI documentation</a> and <a href="../automations.md">automation guide</a>. Use <code>sheprd-automate queue</code> for host operations. The app’s own controls also need the matching typed control request, handler, <code>--window</code> and <code>--json</code> support, and managed agent help. No command skips a required confirmation.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>First PR</th>
+<th>Proposed suffix after <code>sheprd-automate queue</code></th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>01</td>
+<td><code>mode --repo PATH off</code> or <code>observe</code>, <code>offer --repo PATH --feature ID --base SHA --head SHA --profile NAME --request-id ID</code>, <code>status</code>, <code>show ID</code>, <code>withdraw ID</code>, <code>pause</code>, <code>resume</code></td>
+<td>Durable offer receipt, observed state and bounded history. Pausing stops new execution</td>
+</tr>
+<tr>
+<td>03</td>
+<td><code>profile approve NAME --hash DIGEST</code>, <code>mode --repo PATH pilot</code>, <code>run --profile NAME</code>, <code>capacity</code>, <code>cancel REQUEST</code>, <code>check ID</code></td>
+<td>Managed local command or candidate check, visible grants, cancellation and refusal reasons</td>
+</tr>
+<tr>
+<td>04–05</td>
+<td><code>pod create</code>, <code>pod join</code>, <code>pod leave</code></td>
+<td>Membership and subscription changes with explicit targets</td>
+</tr>
+<tr>
+<td>06–08</td>
+<td><code>replay --since TIME --policy NAME</code>, <code>profile show NAME</code></td>
+<td>Comparable timelines and effective profile</td>
+</tr>
+<tr>
+<td>09–13</td>
+<td><code>preview show ID</code>, <code>compare ID --without FEATURE</code>, <code>alerts</code>, <code>decide ID CHOICE</code>, <code>regressions FEATURE</code></td>
+<td>Preview evidence, decisions and linked tests. Launch and reassignment respect owner policy</td>
+</tr>
+<tr>
+<td>14–18</td>
+<td><code>submit PR</code>, <code>train show ID</code>, <code>log</code>, <code>delivery FEATURE</code></td>
+<td>Explicit landing intent, exact gates, operation history and release status</td>
+</tr>
+</tbody>
+</table></div>
+<p>Make every report available as bounded, versioned JSON. Return stable opaque IDs, state, reason, timestamps and a continuation cursor where needed. Include an explicit scope of standalone, combined or landing. Preserve typed errors and sources internally. Never embed raw logs, private prompts or credentials in shared reports.</p>
+<h3 id="impl-pilot-rollout-and-rollback">Pilot, rollout and rollback</h3>
+<p>Keep rollout switches independent. One host can observe a repository while another runs an approved pilot. A pilot has no write access to remote refs. Enable advisory publishing, promotion to each branch and release tracking separately. On downgrade, pause intake and drain active leases before changing binaries. Preserve the database and private refs until the new version has reconciled them.</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Checkpoint</th>
+<th>Proceed when</th>
+<th>Fallback</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Local observation</td>
+<td>One day of representative offers and baseline timing, including rejected and abandoned work</td>
+<td>Disable collection. Leave normal testing unchanged</td>
+</tr>
+<tr>
+<td>Ten-worktree TypeScript pilot</td>
+<td>The working-day criteria pass on the actual host with no integration branch required</td>
+<td>Return to observation. Preserve project locks and any running user services</td>
+</tr>
+<tr>
+<td>One local pod</td>
+<td>Three-PR fixture passes, then six real agents complete a day with correct routing, no source mutations and no stale passes</td>
+<td>Pause speculative checks, keep the receipts, run standalone</td>
+</tr>
+<tr>
+<td>Shared checks</td>
+<td>A week of comparable work shows lower CPU per completed task without worse p90 feedback. Investigate any unexplained disagreement</td>
+<td>Disable the specific profile or host. Keep isolated execution</td>
+</tr>
+<tr>
+<td>Product review</td>
+<td>Twenty matched pairs, randomly assigning one of each pair to previews, show a useful direction on prompt-to-usable-build time and reviewer effort</td>
+<td>Restrict previews to costly decisions. A small pilot cannot establish safety</td>
+</tr>
+<tr>
+<td>Protected train</td>
+<td>Disposable-repo tests pass, shadow decisions reconcile, owner confirms the first promotion and the current release path still works</td>
+<td>Disable writes before restoring normal PR triggers. Check every in-flight PR has a working CI path</td>
+</tr>
+<tr>
+<td>Wider use</td>
+<td>More delivered features per comparable week with no increase in reversions, regressions or total CPU per delivered feature</td>
+<td>Revert the last policy change, preserve evidence and inspect the new bottleneck</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Measure every Friday.</strong> Count unique features available to the requested audience, separately by channel and task size. Track median and p90 prompt-to-availability, oldest unfinished work by stage, reviewer minutes, agent wait, CPU-hours per feature, runner-minutes and seven-day regressions. Show missing telemetry and incomplete follow-up explicitly. Reconcile reversions and count a recovered feature once. Never add overlapping PR-hours to human or CPU savings.</p>
+<p>Use the <a href="data/README.md">snapshot and definitions</a> for historical context. The 151.1-minute median applies to 86 matched PRs. The 86.6-minute replay is a scenario, not a delivery forecast. The first product target is 20% lower median prompt-to-usable-build time. Also test p90 actionable Linux failure below ten minutes and agent build wait below 5%. Treat the 50% CPU reduction as a stretch goal. A faster queue that leaves a publication backlog has not met the delivery goal.</p>
+<p><strong>Stop conditions.</strong> Immediately disable affected automation on a false pass, leaked private data, unauthorized action, incorrect host routing or a write outside queue-owned storage. Preserve diagnostic metadata, revoke affected capabilities and reconcile outstanding operations. Never delete user worktrees, rewrite shared history or stop unrelated daemons. Resume only after a regression test reproduces the fault and the relevant exit test passes.</p>
+</article>
 <h2 id="talk">What we discussed</h2><div class="card"><ol class="tl"><li><b>Make CI faster with 30 worktrees: a local merge queue?</b><br><span>Batch PRs into one branch, run CI once, work out the culprit from conflicts, crate ownership and local bisection, send fixes back to each agent. Also: limit concurrent builds, per-crate tests before push, flake handling.</span></li><li><b>A way to skip CI on PRs, like a .ci_ignore?</b><br><span>Already there: every PR workflow skips draft PRs. Avoid <code>[skip ci]</code> (it leaks into main and release notes). The catch is landing a draft, handled by fast-forwarding.</span></li><li><b>Merge all PRs into one and send fixes back, rather than 30 PRs for 10 hours</b><br><span>A batch-first loop: a failing PR is dropped and the rest land; Linux failures come back within minutes from a local run.</span></li><li><b>Look at the last two days of CI: how PRs interconnect and what we'd save</b><br><span>1,644 runs, about 53k runner-minutes, 52% of PR CI runs cancelled, about 65% savings estimated (since measured exactly: 68,015 min, 53.5%, −60% modelled; see briefing 0). Half the mobile PRs also touch desktop code, so lanes share one train.</span></li><li><b>Quick checks on each PR, as an HTML briefing</b><br><span>Briefing 1. Lint checks already run in under a minute; a fast <code>cargo check</code> needs a warm runner.</span></li><li><b>Show the same diagrams with Luau, natively in the chat</b><br><span>A native <code>show</code> view with 7 tabs (not kept as HTML; briefing 1 holds the same data).</span></li><li><b>Be bolder</b><br><span>Your own machines as CI, land after Linux passes with macOS and Windows checking afterwards (72% of failures show on Linux), clippy is the step that fails most (corrected: tests fail most, 20 of 43 failed runs vs 11), <code>sheprd-gpui</code> is 58% of the Rust code. A native view: “The Sheprd train”.</span></li><li><b>No quick-check gate; split the hot files: yes; queue v2; groups → dev → main; use the 4 Mac minis; prebuilt crates</b><br><span>Briefing 2: grouping by shared files gives one group, the Mac mini farm, 60% of <code>target/</code> is incremental, ways to make the build smaller.</span></li><li><b>Local checks posted to the PR and rail, slow CI by failure rate, tests from the changes, a confidence score, one shared target dir, a queue view</b><br><span>Briefing 3: check slots instead of one shared <code>target/</code>, choosing tests by module, staging checks by how often they find failures, the score, mockups of the board and inbox.</span></li><li><b>Mix in <code>sheprd lock</code>: several agents in one worktree</b><br><span>Briefing 4: pods, with one PR per feature cut out by commit trailer.</span></li><li><b>Write the queue v2 design doc</b><br><span><code>docs/queue-plan.md</code>: the queue runs inside <code>sheprd-automate</code>, and the <code>main</code> stage runs on the Mac minis' existing Tart runners.</span></li><li><b>Make it adapt to load; save and combine every briefing; include the hot-file split</b><br><span>Briefing 5 and this page. Correction: <code>chat.rs</code> was not a real hot file.</span></li><li><b>Suggest pods automatically (one worktree, one tab per agent); learn from Mercurial, GitButler, Sapling and jj while keeping Git</b><br><span>Briefing 6: two of your current worktrees change 59 of the same files, likely the same work twice. Pod suggestions at launch and while agents work, merging worktrees into a pod, and ideas to borrow: hunk routing (GitButler), change IDs and an operation log with undo (jj), following rewrites (Sapling), phases and successor markers (Mercurial). jj stays an opt-in spike: it doesn't support Git worktrees.</span></li><li><b>Update the briefings: every source, meaningful data a reader can check, and the north star first</b><br><span>Briefing 0 and <code>data/</code>: every job of all 1,644 runs fetched, a script that recomputes the baseline and queue model, and each number's source. Runner time is 68,015 min measured (not ~53k); tests, not clippy, failed most; savings modelled at −60%. North star baselines: 2.8 h median to merge, 26.8 min per PR CI run, 607 runner-min per merged PR.</span></li><li><b>Detect pods across hosts, from a journal of everything happening (as in Traces); merge into one pod without losing agent session history</b><br><span>Briefing 6 and the plan: work events (worktrees, changed paths, locks, commits, queue results) join the replicated Traces journal; detection reads every connected host; Make a pod moves each chat with its session (Claude's per-folder session file is copied, Codex resumes by id, ACP agents use <code>session/load</code>).</span></li><li><b>Make Greptile 5/5 and fix every finding</b><br><span>Three plan fixes: the train setup lists the <code>ci.yml</code> job gates and both mobile workflows (publishing stays on <code>main</code>); pod checks build a separate checkout pinned to the candidate commit; statuses come from a queue GitHub App whose key agents cannot read, since agents hold the person's GitHub CLI token.</span></li><li><b>Put every data source and idea in the HTML, to brainstorm with other agents and people</b><br><span>The idea catalogue and data appendix below: each idea with its status, phase and briefing, including the rejected ones and why; the raw data files, the script's full output and source, and the data README.</span></li><li><b>What if merging took zero seconds?</b><br><span><a href="#b7">Briefing 7</a> by Codex models earlier feedback for 86 matched PRs and the compute budget for all 112 merges. Ten proposals explore how agents could share work before they reach the queue.</span></li><li><b>How much compilation can virtual pods share?</b><br><span><a href="#b8">Briefing 8</a> by Codex replays 404 revision arrivals, compares a 30-agent burst and walks through a two-feature failure.</span></li>
 <li><b>What if we reviewed the running app first?</b><br><span><a href="#b9">Briefing 9</a> by Codex lets you try a product decision and estimate how earlier decisions and background landing affect 86 PR timelines.</span></li><li><b>Which improvements will deliver more tested features to users?</b><br><span>Fabien endorsed the ten ideas in briefing 7 and the build order. Codex added a per-idea estimate, a CPU budget for TypeScript tests in briefing 8 and evidence from desktop beta workflows in briefing 9.</span></li></ol></div><p data-credits="clear-harbor" style="font-size:12px;opacity:.8;margin:6px 2px 0">Fabien's requests, each answered by Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>, unless an entry names another agent.</p>
 <h2 id="fix">Corrections since the early briefings</h2><div class="card"><table><tr><th>Earlier claim</th><th>Now</th></tr><tr><td>Runner time, cancellations, failure causes and savings (briefings 1–4)</td><td>Measured from every job: 68,015 runner-min (not ~53k), 53.5% of PR CI runs cancelled, 70% of failed runs also failed on Linux, tests (not clippy) failed most, −60% modelled. Briefing 0 lists every correction.</td></tr><tr><td><code>worktree_scripts/chat.rs</code> was the “hottest file” (briefings 1–4)</td><td>All 19 PRs that touched it carried the same one-line commit. No split is needed; the queue compares patch IDs so a shared commit is merged and blamed once.</td></tr><tr><td>“1 builder + 3 testers + an sccache on the LAN” for the Mac minis (briefings 2–4)</td><td>The minis already run CI in Tart VMs (2 macOS + 1 Ubuntu each) with warm <code>target/</code> dirs and pruning (<code>docs/self-hosted-runners.md</code>). The plan uses them as they are: the <code>main</code> stage runs <code>ci.yml</code> on a <code>train/main</code> branch.</td></tr><tr><td>Fixed group size and interval (briefings 1–4)</td><td>Groups now adapt: they're filled until the predicted pass chance falls to 50%, and cut according to idle slots, agents still working, machine load and how busy the runners are (briefing 5).</td></tr></table></div><p data-credits="clear-harbor" style="font-size:12px;opacity:.8;margin:6px 2px 0">Corrections found and made by Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>, after Fabien asked for numbers anyone can check.</p>
 <h2 id="files">Files</h2><div class="card"><table><tr><th>File</th><th>What it is</th></tr>
+<tr><td><a href="../queue-implementation.md"><code>docs/queue-implementation.md</code></a></td><td><a href="#implementation">Implementation sequence, exit tests and rollout gates</a> · Codex</td></tr>
 <tr><td><code>docs/queue-plan.md</code></td><td>The design doc (rendered at the end of this page)</td></tr>
 <tr><td><a href="briefing-0-north-star-and-sources.html"><code>docs/queue-briefings/briefing-0-north-star-and-sources.html</code></a></td><td>0 · North star, numbers and sources</td></tr><tr><td><a href="briefing-1-ci-costs.html"><code>docs/queue-briefings/briefing-1-ci-costs.html</code></a></td><td>1 · What CI costs today</td></tr><tr><td><a href="briefing-2-train-and-farm.html"><code>docs/queue-briefings/briefing-2-train-and-farm.html</code></a></td><td>2 · The train, the Mac minis, a smaller build</td></tr><tr><td><a href="briefing-3-whole-plan.html"><code>docs/queue-briefings/briefing-3-whole-plan.html</code></a></td><td>3 · Everything in one plan</td></tr><tr><td><a href="briefing-4-pods.html"><code>docs/queue-briefings/briefing-4-pods.html</code></a></td><td>4 · Plan + pods and locks</td></tr><tr><td><a href="briefing-5-adaptive-queue.html"><code>docs/queue-briefings/briefing-5-adaptive-queue.html</code></a></td><td>5 · Adaptive queue + hot-file split</td></tr><tr><td><a href="briefing-6-pod-suggestions-and-vcs.html"><code>docs/queue-briefings/briefing-6-pod-suggestions-and-vcs.html</code></a></td><td>6 · Suggested pods + GitButler, jj, Sapling, Mercurial</td></tr>
 <tr><td><a href="briefing-7-before-the-merge-queue.html"><code>docs/queue-briefings/briefing-7-before-the-merge-queue.html</code></a></td><td>7 · Before the merge queue · Codex</td></tr>
@@ -2977,6 +3577,7 @@ draw();
 "></iframe></section>
 <h2 id="plan">Design doc: docs/queue-plan.md</h2><div class="card doc"><h2>Plan: the queue, a local merge train for many agents</h2>
 <p><b>Design only; nothing here is built.</b></p>
+<p>Start with the <a href="#implementation">implementation plan</a> for the proposed PR sequence, virtual pods, shared test service and rollout gates. This document preserves the original merge train design.</p>
 <p><b>North star: work faster and merge faster in a world of many agents, using less compute.</b> Every part of this plan is judged on three measures:</p>
 <table><tr><th>Measure</th><th>Baseline, Dec 11–12, 2026</th><th>Proposed target</th></tr><tr><td>Merge faster: pull request opened → merged</td><td>2.8 h median, 19.5 h p90</td><td>under 1 h median</td></tr><tr><td>Work faster: an agent learns its change is broken</td><td>26.8 min median CI run, plus about 15 min waiting for a Linux ARM runner</td><td>Linux failures back in under 10 min</td></tr><tr><td>Less compute: runner minutes per merged pull request</td><td>607</td><td>under 250</td></tr></table>
 <p>The queue lands the work of many agents at once with one build and one full test run per group, keeps one pull request per feature for review, and sends failures back to the agent that caused them. It runs mostly unattended, and asks the person only for decisions it cannot make.</p>

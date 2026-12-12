@@ -49,7 +49,9 @@ import org.sheprd.model.Queued
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun QueuedPromptRow(queued: Queued, onSendNow: () -> Unit, onRemove: () -> Unit) {
+internal fun QueuedPromptRow(
+    queued: Queued, onSendNow: () -> Unit, onRemove: () -> Unit, onEdit: (() -> Unit)? = null,
+) {
     val accent = MaterialTheme.colorScheme.primary
     val shape = MaterialTheme.shapes.large
     Column(
@@ -102,6 +104,9 @@ internal fun QueuedPromptRow(queued: Queued, onSendNow: () -> Unit, onRemove: ()
             )
             if (!queued.steered) {
                 val compact = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                if (onEdit != null && queued.editToken != null) {
+                    OutlinedButton(onClick = onEdit, contentPadding = compact) { Text("Edit") }
+                }
                 OutlinedButton(
                     onClick = onRemove,
                     contentPadding = compact,

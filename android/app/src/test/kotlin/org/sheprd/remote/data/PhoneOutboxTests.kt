@@ -42,6 +42,29 @@ class PhoneOutboxTests {
         }
     }
 
+    @Test fun editRetainsSlotAndProtectsUncertainAttempts() {
+        val original = SavedPrompt(message().copy(slot = "first"), listOf(byteArrayOf(1)))
+        val updated = original.revised("edited", listOf(byteArrayOf(2)))
+        assertEquals("first", updated.message.slot)
+        assertNotEquals(original.id, updated.id)
+        assertEquals("same", original.message.text)
+        assertArrayEquals(byteArrayOf(1), original.pictures.single())
+        assertArrayEquals(byteArrayOf(2), updated.pictures.single())
+        val locked = original.copy(message = original.message.copy(uncertain = true))
+        assertSame(locked, locked.revised("changed", emptyList()))
+    }
+
+    @Test fun capabilitiesDefaultOffAndCommandsNameUploadsOnly() {
+        val old = SheprdJson.decodeFromString<org.sheprd.model.Queued>("""{"id":"a","text":"hello"}""")
+        assertNull(old.editToken)
+        val asked = SheprdJson.decodeFromString<org.sheprd.model.AskedQuestion>("""{"text":"which?"}""")
+        assertNull(asked.fileToken)
+        val edit = org.sheprd.model.ChatCommand.EditQueued("a", "r", "test", listOf(1), listOf("img"))
+        assertEquals("""{"command":"edit_queued","id":"a","edit_token":"r","text":"test","keep":[1],"attachments":[{"path":"img"}]}""", edit.toJsonObject().toString())
+        val answer = org.sheprd.model.ChatCommand.AnswerWithFile(5, "q", "", "doc")
+        assertEquals("""{"command":"answer_with_file","permission":5,"file_token":"q","text":"","attachment":{"path":"doc"}}""", answer.toJsonObject().toString())
+    }
+
     @Test fun limitsApplyPerConversationAndAcrossComputers() {
         val item = SavedPrompt(message(), emptyList())
         val one = List(10) { item }

@@ -601,6 +601,9 @@ pub struct Mode {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Queued {
+    /// Present on editable rows only. Rotated by the session on every edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_token: Option<CommandId>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     /// Who wrote it, for a guest's prompt the person allowed (revision 6).

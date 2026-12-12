@@ -249,6 +249,14 @@ class RemoteClient(
         bearer = bearer,
     )
 
+    suspend fun uploadAnswerFile(
+        pane: String, permission: Long, token: String, name: String, bytes: ByteArray, bearer: String,
+    ): String {
+        @Serializable data class Answer(val id: String)
+        val path = "/api/chat/${seg(pane)}/questions/$permission/${seg(token)}/file?name=${seg(name)}"
+        return sendBinary<Answer>("POST", path, bytes, bearer, timeoutSec = 60).id
+    }
+
     suspend fun uploadChatImage(bytes: ByteArray, pane: String, bearer: String): String {
         @Serializable data class Answer(val id: String)
         return sendBinary<Answer>("POST", "/api/chat/${seg(pane)}/upload", bytes, bearer, timeoutSec = 60).id
@@ -776,12 +784,26 @@ class RemoteClient(
         val url = (origin + path).toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid URL: $origin$path")
         val builder = Request.Builder().url(url)
         if (bearer != null) builder.header("Authorization", "Bearer $bearer")
-        when (method) {
-            "GET", "DELETE" -> builder.method(method, null)
-            else -> builder.method(method, (bodyJson ?: "{}").toRequestBody("application/json".toMediaType()))
+        val transport = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS)
+        val sensitive = path.endsWith("/command") || "/deliveries/" in path ||
+            "/auth/" in path || "/vault/" in path
+        when {
+            method == "GET" || method == "DELETE" -> builder.method(method, null)
+            !sensitive -> builder.method(method, (bodyJson ?: "{}").toRequestBody("application/json".toMediaType()))
+            else -> {
+                // Commands include approvals, credentials and custom answers. Even a
+                // retryable HTTP response must not cause another submission.
+                val bytes = (bodyJson ?: "{}").toByteArray()
+                transport.retryOnConnectionFailure(false).followRedirects(false)
+                builder.method(method, object : okhttp3.RequestBody() {
+                    override fun isOneShot() = true
+                    override fun contentType() = "application/json".toMediaType()
+                    override fun contentLength() = bytes.size.toLong()
+                    override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
+                })
+            }
         }
-        val callClient = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
-        val call = callClient.newCall(builder.build())
+        val call = transport.build().newCall(builder.build())
         return suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(

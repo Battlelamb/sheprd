@@ -94,3 +94,49 @@ fn only_the_submitted_draft_is_retired() {
         assert_eq!(h.transcript().draft.as_ref().unwrap().text, expected);
     }
 }
+
+#[test]
+fn mobile_edit_preserves_held_order_and_rejects_stale_or_invalid_edits() {
+    let mut h = ready();
+    prompt(&mut h, 0, "working");
+    let prompt = delivery(&h);
+    let id = h.command(0, prompt.clone());
+    let next = h.command(0, prompt);
+    h.command(0, Command::Cancel);
+    let token = h.transcript().queued[0].edit_token.unwrap();
+    let edit = |edit_token, keep| Command::EditQueued {
+        id,
+        edit_token,
+        text: "edited".into(),
+        keep,
+        attachments: vec![],
+    };
+    h.command(0, edit(token, vec![0]));
+    assert_eq!(
+        h.session.handled.back().unwrap().1,
+        Some(Rejection::UnknownFile)
+    );
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut update = edit(token, vec![]);
+    if let Command::EditQueued { attachments, .. } = &mut update {
+        attachments.push(sheprd_chat_protocol::Attachment {
+            path: file.path().display().to_string(),
+        });
+    }
+    h.command(0, update);
+    let rows = &h.transcript().queued;
+    assert_eq!((rows[0].id, rows[1].id), (id, next));
+    assert!(rows[0].held && rows[1].held);
+    assert_eq!(rows[0].text, "edited");
+    assert_eq!(rows[0].attachments.len(), 1);
+    let current = rows[0].edit_token.unwrap();
+    assert_ne!(token, current);
+    h.command(0, edit(token, vec![]));
+    assert_eq!(
+        h.session.handled.back().unwrap().1,
+        Some(Rejection::UnknownQueued)
+    );
+    assert_eq!(h.transcript().queued[0].attachments.len(), 1);
+    h.command(0, edit(current, vec![]));
+    assert!(h.transcript().queued[0].attachments.is_empty());
+}

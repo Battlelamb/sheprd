@@ -65,6 +65,18 @@ async fn delivery_only_accepts_prompts_and_receipts_are_private_to_the_pairing()
         send(&state, submit(body.clone())).await.0,
         StatusCode::BAD_REQUEST
     );
+    for action in [
+        json!({"command":"edit_queued","id":Uuid::new_v4(),"edit_token":Uuid::new_v4(),
+            "text":"edit","keep":[],"attachments":[]}),
+        json!({"command":"answer_with_file","permission":4,"file_token":Uuid::new_v4(),
+            "text":"reply","attachment":{"path":"file"}}),
+    ] {
+        body["prompt"] = action;
+        assert_eq!(
+            send(&state, submit(body.clone())).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
     body["prompt"] = json!({"command": "prompt", "text": "hello"});
     let (status, _, reply) = send(&state, submit(body.clone())).await;
     assert_eq!(status, StatusCode::OK, "{reply}");

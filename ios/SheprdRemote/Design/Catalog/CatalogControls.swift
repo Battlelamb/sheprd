@@ -9,6 +9,7 @@ struct CatalogControls: View {
     @State private var filters: Set<String> = ["Unread"]
     @State private var view = "Pull requests"
     @State private var draft = ""
+    @State private var editing: QueueEdit?
     @State private var focused = false
 
     var body: some View {
@@ -66,6 +67,14 @@ struct CatalogControls: View {
             CatalogSection(title: "On this phone", note: "Saved here until the computer accepts it.") {
                 OutboxRow(number: 1, text: "Label both trailheads.", pictures: 1, locked: false, edit: {}, remove: {})
                 OutboxRow(number: 2, text: "Shorten the labels.", pictures: 0, locked: true, edit: {}, remove: {})
+            }
+            CatalogSection(title: "Queue edits and question files", note: "Only for supported chats.") {
+                let row = Queued(text: "Label both trailheads.", editToken: UUID())
+                QueuedRow(queued: row, sendNow: {}, remove: {}, edit: { editing = QueueEdit(queued: row) })
+                    .sheet(item: $editing) { MessageEditor(sample: $0) }
+                QuestionFileRow(name: "survey.csv", status: "Ready on computer") {}
+                QuestionFileRow(name: "map.csv", status: "Uploading…") {}
+                QuestionFileRow(name: "notes.txt", status: "Not uploaded") {}
             }
             CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})

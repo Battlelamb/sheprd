@@ -302,6 +302,10 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/chat/{pane}/command", post(api::command))
         .route(
+            "/api/chat/{pane}/questions/{permission}/{token}/file",
+            post(api::answer_file).layer(DefaultBodyLimit::max(uploads::MAX_FILE)),
+        )
+        .route(
             "/api/chat/{pane}/upload",
             post(api::upload).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
         )

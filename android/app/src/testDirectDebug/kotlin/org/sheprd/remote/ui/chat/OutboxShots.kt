@@ -13,8 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +39,62 @@ import org.sheprd.remote.ui.theme.SheprdTheme
 class OutboxShots {
     private val compose = composeRule()
     @get:Rule val rules = compose.declared()
+
+    @Test
+    fun editingAndFileRemovalLeaveTheCurrentDraftAndSteeringAlone() {
+        var edits = 0
+        var sends = 0
+        var removes = 0
+        var removedFile = false
+        val row = org.sheprd.model.Queued("a", "Label both trailheads.", editToken = "one")
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(Tokens.Space.xl)) {
+                    QueuedPromptRow(row, { sends++ }, { removes++ }, { edits++ })
+                    QueuedPromptRow(row.copy(id = "b", editToken = null), {}, {})
+                    QueuedPromptRow(row.copy(id = "c", steered = true), {}, {}, { edits++ })
+                    org.sheprd.remote.ui.design.QuestionFileRow("survey.csv", false, true, true) { removedFile = true }
+                    ComposerBar("A separate draft", {}, "Message Claude", action = ComposerAction.SEND,
+                        onAction = {}, attach = { ComposerButton(Icons.Rounded.Add, "Attach", onClick = {}) })
+                }
+            }
+        }
+        compose.shoot("android-queue-edit")
+        compose.onNodeWithText("Edit").performClick()
+        assertEquals(1, edits)
+        assertEquals(0, sends)
+        assertEquals(0, removes)
+        compose.onAllNodesWithText("Remove")[2].performClick()
+        assertEquals(true, removedFile)
+        assertEquals(0, removes)
+        val copy = MessageEdit(row.text, emptyList(), row)
+        assertEquals(true, copy.matches(row))
+        assertEquals(false, copy.matches(row.copy(steered = true)))
+        assertEquals(false, copy.matches(row.copy(editToken = "new")))
+        assertEquals(false, copy.matches(null))
+        compose.onNodeWithText("A separate draft").assertExists()
+    }
+
+    @Test
+    fun aStaleEditKeepsItsWorkingCopyWithoutSending() {
+        val row = org.sheprd.model.Queued("item", "Old message", editToken = "r1")
+        val edit = MessageEdit(row.text, emptyList(), row)
+        var changed by mutableStateOf(false)
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                MessageEditor(edit, close = { error("Unexpected dismissal") }, conflict = changed) {
+                    error("Must not send")
+                }
+            }
+        }
+        compose.onNodeWithText("Old message").performTextReplacement("Working copy")
+        changed = true
+        compose.onNodeWithText("Save").assertDoesNotExist()
+        compose.onNodeWithText("Keep for review").performClick()
+        assertEquals(true, edit.folded)
+        assertEquals("Working copy", edit.text)
+        assertEquals("Old message", row.text)
+    }
 
     @Test
     fun savedRowsStaySeparateFromTheComposer() {

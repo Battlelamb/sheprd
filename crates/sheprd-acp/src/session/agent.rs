@@ -560,11 +560,21 @@ impl<R: FnMut(Update)> Session<R> {
             }
         };
         let call_id = request.tool_call.tool_call_id.0.to_string();
-        let question = request
+        let mut question = request
             .meta
             .as_ref()
             .and_then(|meta| meta.get(crate::harness::out::QUESTION))
             .and_then(|question| serde_json::from_value::<Question>(question.clone()).ok());
+        if let Some(q) = &mut question {
+            // A bridge can opt into file answers, but cannot choose or reuse a token.
+            q.file_token = request
+                .meta
+                .as_ref()
+                .is_some_and(|m| {
+                    m.get(crate::harness::out::QUESTION_FILES) == Some(&Value::Bool(true))
+                })
+                .then(sheprd_chat_protocol::CommandId::random);
+        }
         let fields = request.tool_call.fields;
         let title = fields.title.clone();
         let tool = self.projector.tool(&self.transcript, &call_id, |tool| {

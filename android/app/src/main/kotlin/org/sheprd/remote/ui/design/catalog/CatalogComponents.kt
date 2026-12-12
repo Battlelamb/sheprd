@@ -375,6 +375,17 @@ internal fun ControlsPage() {
         org.sheprd.remote.ui.chat.OutboxRow(1, "Label both trailheads.", 1, false, {}, {})
         org.sheprd.remote.ui.chat.OutboxRow(2, "Shorten the labels.", 0, true, {}, {})
     }
+    CatalogSection("Queue edits and question files") {
+        var editing by remember { mutableStateOf<org.sheprd.remote.ui.chat.MessageEdit?>(null) }
+        val row = org.sheprd.model.Queued("sample", "Label both trailheads.", editToken = "revision")
+        org.sheprd.remote.ui.chat.QueuedPromptRow(row, {}, {}, {
+            editing = org.sheprd.remote.ui.chat.MessageEdit(row.text, emptyList(), row)
+        })
+        editing?.let { org.sheprd.remote.ui.chat.MessageEditor(it, { editing = null }) { null } }
+        org.sheprd.remote.ui.design.QuestionFileRow("survey.csv", false, true, true) {}
+        org.sheprd.remote.ui.design.QuestionFileRow("map.csv", true, false, false) {}
+        org.sheprd.remote.ui.design.QuestionFileRow("notes.txt", false, false, true) {}
+    }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
         NextStepSuggestions(

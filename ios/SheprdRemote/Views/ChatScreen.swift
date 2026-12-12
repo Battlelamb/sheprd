@@ -188,7 +188,7 @@ struct ChatScreen: View {
             }
         }
         .sheet(item: question) { permission in
-            QuestionSheet(key: key, permission: permission)
+            QuestionSheet(key: key, permission: permission).id(permission.question?.fileToken)
                 .environment(model)
         }
         .onAppear {
@@ -430,6 +430,8 @@ struct ChatDocument: View {
     @Binding var expandedMachine: Bool
     let machineStream: LiveMachineStream
     @State private var problem: String?
+    @State private var editing: QueueEdit?
+    @State private var retained: QueueEdit?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
     /// Scroll chrome published by `ChatTableController` only when a flag flips.
@@ -456,6 +458,15 @@ struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
+        .sheet(item: $editing) { edit in
+            MessageEditor(edit: edit, store: store, fleet: model.fleet) { retained = edit }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let retained {
+                Button("Review unsent edit · This chat only") { editing = retained; self.retained = nil }
+                    .buttonKind(.secondary)
+            }
+        }
         .onChange(of: filter.promptsOnly) { _, now in
             chrome.showTopBars()
             if now {
@@ -576,6 +587,10 @@ struct ChatDocument: View {
             },
             loadEarlier: { shownTurns += 10 },
             sendNow: { sendNow($0) },
+            editQueued: { row in
+                if retained != nil { problem = "Review or discard your unsent edit first." }
+                else { editing = QueueEdit(queued: row) }
+            },
             unqueue: { unqueue($0) },
             sendChatReply: { text in
                 if terminal != nil {

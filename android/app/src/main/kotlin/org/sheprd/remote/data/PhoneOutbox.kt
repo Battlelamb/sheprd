@@ -80,6 +80,11 @@ internal data class SavedPrompt(val message: PhonePrompt, val pictures: List<Byt
     val expired get() = message.age >= 7 * 86_400_000L
     val id get() = message.id
 
+    fun revised(text: String, photos: List<ByteArray>, duplicate: Boolean = false): SavedPrompt {
+        if (message.uncertain && !duplicate) return this
+        return SavedPrompt(message.copy(text = text, id = UUID.randomUUID().toString(), uncertain = false, refusal = null), photos)
+    }
+
     fun mayResume(chat: Transcript, live: Cursor, offlineMillis: Long): Boolean =
         offlineMillis in 0L..30_000L && message.age in 0L..30_000L &&
             !message.uncertain && message.refusal == null && pictures.isEmpty() &&
@@ -188,6 +193,13 @@ internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) 
     val rows = MutableStateFlow<List<SavedPrompt>>(emptyList())
     val progress = MutableStateFlow<Map<PaneKey, String>>(emptyMap())
     val error = MutableStateFlow<String?>(null)
+    val uploading = MutableStateFlow<Set<PaneKey>>(emptySet())
+
+    fun stopUpload(key: PaneKey) {
+        if (key !in uploading.value) return
+        uploading.update { it - key }
+        progress.update { if (key in it) it + (key to "Stopping send…") else it }
+    }
 
     fun forget(device: String) {
         forgotten.add(device)
@@ -227,18 +239,19 @@ internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) 
         old + row.copy(message = row.message.copy(slot = maxOf(last + 1, row.message.created).toString() + "-" + row.id))
     } && row.message.key.device !in forgotten
 
-    suspend fun edit(row: SavedPrompt, remove: Boolean = false, duplicate: Boolean = false) {
-        if (progress.value.containsKey(row.message.key)) return
-        change { list ->
+    suspend fun edit(row: SavedPrompt, remove: Boolean = false, duplicate: Boolean = false): Boolean {
+        if (progress.value.containsKey(row.message.key) || row.expired) return false
+        var applied = false
+        return change { list ->
             list.mapNotNull { old ->
                 when {
                     old.id != row.id -> old
-                    remove -> null
+                    remove -> { applied = true; null }
                     old.message.uncertain && !duplicate -> old
-                    else -> row.copy(message = row.message.copy(id = UUID.randomUUID().toString(), uncertain = false, refusal = null))
+                    else -> old.revised(row.message.text, row.pictures, duplicate).also { applied = it !== old }
                 }
             }
-        }
+        } && applied && row.message.key.device !in forgotten
     }
 
     suspend fun deliver(
@@ -262,8 +275,12 @@ internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) 
                 val command = if (checkOnly) null else {
                     if (target.epoch != msg.target.epoch) return
                     val ids = row.pictures.mapIndexed { index, bytes ->
+                        uploading.update { it + key }
                         progress.update { it + (key to "Uploading picture ${index + 1} of ${row.pictures.size}…") }
-                        client.uploadChatImage(bytes, key.pane, bearer)
+                        val upload = client.uploadChatImage(bytes, key.pane, bearer)
+                        if (key !in uploading.value || !active()) return
+                        uploading.update { it - key }
+                        upload
                     }
                     progress.update { it + (key to "Sending to ${target.agent}…") }
                     if (!change { list -> list.map {
@@ -294,8 +311,11 @@ internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) 
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            error.value = "Connection interrupted. Check delivery before retrying."
+            error.value = if (rows.value.firstOrNull { it.message.key == key }?.message?.uncertain == true)
+                "Connection interrupted. Check delivery before retrying."
+            else "Upload interrupted. Review the saved message and try again."
         } finally {
+            uploading.update { it - key }
             progress.update { it - key }
         }
     }

@@ -211,6 +211,10 @@ fun ChatScreen(
     val favoriteKey = item?.key ?: terminal?.let { t -> t.agent?.pane?.let { PaneKey(t.computer.device, it) } }
     val isFavorite = item?.favorite ?: terminal?.favorite ?: false
     val transcript = chatState.transcript
+    var queuedEdit by remember(key) { mutableStateOf<MessageEdit?>(null) }
+    queuedEdit?.let { edit ->
+        if (!edit.folded) HostMessageEditor(fleet, key, chatState, edit) { queuedEdit = null }
+    }
 
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
@@ -725,6 +729,7 @@ fun ChatScreen(
                                         activity = activity,
                                         onOpenChat = {},
                                         onAnswer = { opt -> fleet.sendChatCommand(key, ChatCommand.Answer(perm.id, opt.id)) },
+                                        fileFleet = fleet,
                                         onAnswerQuestion = { answers -> fleet.sendChatCommand(key, ChatCommand.AnswerQuestion(perm.id, answers)) },
                                     )
                                 }
@@ -739,6 +744,9 @@ fun ChatScreen(
                             items(transcript.queued, key = { "queued:${it.id}" }, contentType = { "queued" }) { q ->
                                 QueuedPromptRow(
                                     queued = q,
+                                    onEdit = if (online && !transcript.readOnly && queuedEdit == null && meta.pin != null) {
+                                        { queuedEdit = MessageEdit(q.text, emptyList(), q, meta.pin) }
+                                    } else null,
                                     onSendNow = { scope.launch { fleet.sendChatCommand(key, ChatCommand.SendNow(q.id)) } },
                                     onRemove = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Unqueue(q.id)) } },
                                 )
@@ -805,6 +813,11 @@ fun ChatScreen(
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     if (meta.pin != null) {
                         OutboxPanel(fleet, key, waiting, chatState, online, meta.hostName ?: meta.computerName, recent)
+                    }
+                    queuedEdit?.takeIf { it.folded }?.let { edit ->
+                        androidx.compose.material3.TextButton(onClick = { edit.folded = false }) {
+                            Text("Review unsent edit · This chat only")
+                        }
                     }
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
                     val shownNext = nextStep?.takeUnless { sending }

@@ -186,6 +186,8 @@ pub(crate) const MANUAL: &str = "herdr.manual";
 /// choices: the whole `sheprd_chat_protocol::Question`, for clients that
 /// show it and answer it in their own words or with several choices.
 pub(crate) const QUESTION: &str = "herdr.question";
+/// Opt in when the bridge accepts a local path in a custom answer.
+pub(crate) const QUESTION_FILES: &str = "herdr.questionFiles";
 
 /// The option a session selects to answer such a question, and the
 /// `_meta` key of that outcome holding the answers, a list of strings.

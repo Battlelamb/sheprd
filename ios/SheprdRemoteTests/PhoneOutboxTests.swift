@@ -65,6 +65,39 @@ final class PhoneOutboxTests: XCTestCase {
         XCTAssertFalse(resumes())
     }
 
+    func testLocalEditCreatesFreshAttemptAndKeepsDraftAndOriginal() throws {
+        var item = try message()
+        item.draftEditor = UUID()
+        let changed = try XCTUnwrap(item.revised(text: "edited", pictures: [Data([3])]))
+        XCTAssertNotEqual(item.id, changed.id)
+        XCTAssertEqual(item.pictures, [Data([1, 2])])
+        XCTAssertEqual(changed.pictures, [Data([3])])
+        XCTAssertNil(changed.draftEditor)
+        XCTAssertEqual(changed.created, item.created)
+        XCTAssertEqual(changed.target, item.target)
+        item.uncertain = true
+        XCTAssertNil(item.revised(text: "blocked", pictures: []))
+    }
+
+    @MainActor
+    func testQueuedEditKeepsItsCopyOnlyForTheOriginalRevision() async {
+        let original = Queued(text: "Original", held: true, editToken: UUID())
+        let edit = QueueEdit(queued: original)
+        edit.text = "Separate edit"
+        XCTAssertTrue(edit.matches([original]))
+        var live = original
+        live.steered = true
+        XCTAssertFalse(edit.matches([live]))
+        live.steered = false
+        live.editToken = UUID()
+        XCTAssertFalse(edit.matches([live]))
+        XCTAssertFalse(edit.matches([]))
+        XCTAssertEqual(edit.text, "Separate edit")
+        XCTAssertEqual(original.text, "Original")
+        let legacy = Queued(text: "Older host")
+        XCTAssertFalse(QueueEdit(queued: legacy).matches([legacy]))
+    }
+
     func testOutboxLimitsAndExpiry() throws {
         var item = try message()
         XCTAssertTrue(PhonePrompt.valid(Array(repeating: item, count: 10)))

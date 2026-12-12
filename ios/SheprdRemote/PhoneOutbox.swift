@@ -55,6 +55,18 @@ struct PhonePrompt: Codable, Identifiable, Sendable {
             chat.status == .idle && chat.queued.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
     }
 
+    func revised(text: String, pictures: [Data], duplicate: Bool = false) -> Self? {
+        guard !uncertain || duplicate else { return nil }
+        var result = self
+        result.id = UUID()
+        result.text = text
+        result.pictures = pictures
+        result.draftEditor = nil
+        result.uncertain = false
+        result.refusal = nil
+        return result
+    }
+
     static func valid(_ rows: [Self]) -> Bool {
         rows.count <= 50 && rows.reduce(0) { $0 + $1.size } <= 32 * 1024 * 1024 &&
             Dictionary(grouping: rows, by: \.key).values.allSatisfy { $0.count <= 10 } &&
@@ -114,6 +126,12 @@ final class PhoneOutbox {
     private var rows: [PhonePrompt] = []
     private(set) var loaded = false
     private(set) var progress: [PaneKey: String] = [:]
+    // An upload alone has not submitted a prompt. Stop before the durable
+    // uncertain marker, even if the transfer already reached the computer.
+    private(set) var uploading: Set<PaneKey> = []
+    func stopUpload(_ key: PaneKey) {
+        if uploading.remove(key) != nil { progress[key] = "Stopping send…" }
+    }
     var problem: String?
     @ObservationIgnored private var tail: Task<Bool, Never>?
     private var forgotten: Set<String> = []
@@ -173,18 +191,21 @@ final class PhoneOutbox {
         return result && !forgotten.contains(row.key.device)
     }
 
-    func update(_ item: PhonePrompt, remove: Bool = false, duplicate: Bool = false) async {
-        guard progress[item.key] == nil else { return }
-        _ = await change { rows in
+    @discardableResult
+    func update(_ item: PhonePrompt, remove: Bool = false, duplicate: Bool = false) async -> Bool {
+        guard progress[item.key] == nil, !item.expired else { return false }
+        var applied = false
+        let saved = await change { rows in
             guard let i = rows.firstIndex(where: { $0.id == item.id }) else { return }
-            if remove { rows.remove(at: i); return }
-            guard !rows[i].uncertain || duplicate else { return }
-            rows[i] = item
-            rows[i].uncertain = false
-            rows[i].draftEditor = nil
-            rows[i].refusal = nil
-            rows[i].id = UUID()
+            if remove {
+                rows.remove(at: i)
+            } else {
+                guard let revised = rows[i].revised(text: item.text, pictures: item.pictures, duplicate: duplicate) else { return }
+                rows[i] = revised
+            }
+            applied = true
         }
+        return saved && applied && !forgotten.contains(item.key.device)
     }
 
     struct Answer: Decodable, Sendable {
@@ -202,7 +223,7 @@ final class PhoneOutbox {
         let key = store.key
         guard progress[key] == nil else { return }
         progress[key] = "Checking delivery…"
-        defer { progress[key] = nil }
+        defer { uploading.remove(key); progress[key] = nil }
         for row in batch {
             guard !Task.isCancelled, !LockState.shared.hidesNames, UIApplication.shared.applicationState == .active,
                   items(key, row.fingerprint).first?.id == row.id, !row.expired,
@@ -221,11 +242,15 @@ final class PhoneOutbox {
                           PhonePrompt.Target(chat, cursor) == target else { return }
                     var ids: [String] = []
                     for picture in row.pictures {
+                        uploading.insert(key)
                         progress[key] = "Uploading picture \(ids.count + 1) of \(row.pictures.count)…"
                         let id: String = try await fleet.call(key.device) { client, token in
                             guard client.fingerprint == row.fingerprint else { throw CancellationError() }
                             return try await client.upload(picture, pane: key.pane, bearer: token) { _ in }
                         }
+                        guard uploading.remove(key) != nil, !Task.isCancelled,
+                              !LockState.shared.hidesNames, UIApplication.shared.applicationState == .active,
+                              items(key, row.fingerprint).first?.id == row.id else { return }
                         ids.append(id)
                     }
                     progress[key] = "Sending to \(target.agent)…"
@@ -260,7 +285,9 @@ final class PhoneOutbox {
                     return
                 }
             } catch {
-                problem = "Connection interrupted. Check delivery before retrying."
+                problem = items(key, row.fingerprint).first?.uncertain == true
+                    ? "Connection interrupted. Check delivery before retrying."
+                    : "Upload interrupted. Review the saved message and try again."
                 return
             }
             if check { return }

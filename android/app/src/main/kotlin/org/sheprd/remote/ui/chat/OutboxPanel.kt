@@ -14,8 +14,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,6 +87,7 @@ internal fun OutboxPanel(
     var removing by remember(key) { mutableStateOf<SavedPrompt?>(null) }
     var duplicate by remember(key) { mutableStateOf<SavedPrompt?>(null) }
     val progress by box.progress.collectAsState()
+    val uploading by box.uploading.collectAsState()
     val error by box.error.collectAsState()
     LifecycleResumeEffect(key) {
         scope.launch { box.load() }
@@ -153,7 +152,12 @@ internal fun OutboxPanel(
                 }
             }
             when {
-                step != null -> Text(step)
+                step != null -> Row {
+                    Text(step, modifier = Modifier.weight(1f))
+                    if (key in uploading) {
+                        TextButton(onClick = { box.stopUpload(key) }) { Text("Stop send") }
+                    }
+                }
                 resume && countdown != null -> Row {
                     Text("Sending to $name in ${countdown}s", modifier = Modifier.weight(1f))
                     TextButton(onClick = { held = head.id; countdown = null }) { Text("Hold") }
@@ -186,27 +190,11 @@ internal fun OutboxPanel(
         }
     }
     editing?.let { row ->
-        var words by remember(row.id) { mutableStateOf(row.message.text) }
-        var pictures by remember(row.id) { mutableStateOf(row.pictures) }
-        ModalBottomSheet(onDismissRequest = { editing = null }) {
-            Column(Modifier.padding(Tokens.Space.xl).verticalScroll(rememberScrollState())) {
-                Text("Edit saved message", style = MaterialTheme.typography.titleLarge)
-                OutlinedTextField(value = words, onValueChange = { words = it }, modifier = Modifier.fillMaxWidth())
-                pictures.forEachIndexed { index, bytes ->
-                    TextButton(onClick = { pictures = pictures - bytes }) { Text("Remove photo ${index + 1}") }
-                }
-                Row {
-                    TextButton(onClick = { editing = null }) { Text("Cancel") }
-                    Button(
-                        enabled = (words.isNotBlank() || pictures.isNotEmpty()) && !words.trimStart().startsWith("/") &&
-                            words.toByteArray().size <= 262144,
-                        onClick = {
-                            val revised = row.copy(message = row.message.copy(text = words), pictures = pictures)
-                            scope.launch { box.edit(revised) }
-                            editing = null
-                        },
-                    ) { Text("Save") }
-                }
+        androidx.compose.runtime.key(row.id) {
+            val edit = remember { MessageEdit(row.message.text, row.pictures) }
+            MessageEditor(edit, close = { editing = null }) {
+                val revised = row.copy(message = row.message.copy(text = edit.text), pictures = edit.photos)
+                if (box.edit(revised)) null else error ?: "The saved message changed. Review the outbox."
             }
         }
     }

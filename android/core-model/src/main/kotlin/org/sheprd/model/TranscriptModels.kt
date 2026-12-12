@@ -265,6 +265,7 @@ data class Queued(
     val attachments: List<Attachment> = emptyList(),
     val held: Boolean = false,
     val steered: Boolean = false,
+    @SerialName("edit_token") val editToken: String? = null,
 )
 
 @Serializable
@@ -539,6 +540,7 @@ data class AskedQuestion(
     val multiple: Boolean = false,
     val options: List<Option> = emptyList(),
     val text: String,
+    @SerialName("file_token") val fileToken: String? = null,
 ) {
     @Serializable
     data class Option(

@@ -303,6 +303,7 @@ public struct SlashCommand: Codable, Hashable, Sendable {
 }
 
 public struct Queued: Codable, Hashable, Sendable {
+    public var editToken: UUID?
     public var attachments: [Attachment]
     /// Kept when the turn was stopped: it waits until sent now or withdrawn.
     public var held: Bool
@@ -312,15 +313,17 @@ public struct Queued: Codable, Hashable, Sendable {
     public var steered: Bool
     public var text: String
 
-    enum CodingKeys: String, CodingKey { case attachments, held, id, steered, text }
+    enum CodingKeys: String, CodingKey { case attachments, held, id, steered, text, editToken = "edit_token" }
 
     public init(
         id: UUID = UUID(),
         text: String,
         attachments: [Attachment] = [],
         held: Bool = false,
-        steered: Bool = false
+        steered: Bool = false,
+        editToken: UUID? = nil
     ) {
+        self.editToken = editToken
         self.id = id
         self.text = text
         self.attachments = attachments
@@ -330,6 +333,7 @@ public struct Queued: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        editToken = try c.decodeIfPresent(UUID.self, forKey: .editToken)
         attachments = try c.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
         held = try c.decodeIfPresent(Bool.self, forKey: .held) ?? false
         id = try c.decode(UUID.self, forKey: .id)

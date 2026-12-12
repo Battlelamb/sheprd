@@ -182,6 +182,22 @@ pub enum Command {
         id: String,
         value: OptionValue,
     },
+    /// Replace a still-waiting row. Only retain attachments by their original
+    /// indices. On the phone API new attachments must be upload IDs.
+    EditQueued {
+        id: CommandId,
+        edit_token: CommandId,
+        text: String,
+        keep: Vec<usize>,
+        attachments: Vec<Attachment>,
+    },
+    /// Explicitly submit a custom answer with one staged document.
+    AnswerWithFile {
+        permission: PermissionId,
+        file_token: CommandId,
+        text: String,
+        attachment: Attachment,
+    },
     /// Withdraws a queued prompt before it is sent.
     Unqueue {
         id: CommandId,

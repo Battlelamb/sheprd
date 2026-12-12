@@ -107,9 +107,7 @@ struct OutboxPanel: View {
             if phase == .active { await box.load() }
         }
         .sheet(item: $editing) { item in
-            EditOutboxPrompt(item: item) { edited in
-                Task { await box.update(edited) }
-            }
+            MessageEditor(saved: item, box: box)
         }
         .alert("Remove the copy on this phone?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
             Button("Remove", role: .destructive) { Task { await box.update(item, remove: true) } }
@@ -135,7 +133,12 @@ struct OutboxPanel: View {
 
     @ViewBuilder private func controls(_ rows: [PhonePrompt], _ head: PhonePrompt, _ name: String) -> some View {
         if let step = box.progress[key] {
-            ProgressView(step).font(.footnote)
+            HStack {
+                ProgressView(step).font(.footnote)
+                if box.uploading.contains(key) {
+                    Button("Stop send") { box.stopUpload(key) }.buttonKind(.secondary)
+                }
+            }
         } else if let countdown, candidate(rows) != nil {
             HStack {
                 Text("Sending to \(name) in \(countdown)s").font(.footnote)
@@ -171,40 +174,6 @@ struct OutboxPanel: View {
                 Button("\(head.refusal == nil ? "Send" : "Retry") \(batch.count) to \(name) · \(target.agent)") {
                     Task { await box.deliver(batch, store: store, fleet: model.fleet, target: target, shortcuts: model.shortcuts.hints) }
                 }.buttonKind(.prominent)
-            }
-        }
-    }
-}
-
-private struct EditOutboxPrompt: View {
-    @Environment(\.dismiss) private var dismiss
-    @State var item: PhonePrompt
-    let save: (PhonePrompt) -> Void
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField("Message", text: $item.text, axis: .vertical)
-                if !item.pictures.isEmpty {
-                    ForEach(item.pictures.indices, id: \.self) { i in
-                        HStack {
-                            if let image = UIImage(data: item.pictures[i]) {
-                                Image(uiImage: image).resizable().scaledToFit().frame(width: 56, height: 56)
-                            }
-                            Button("Remove photo", role: .destructive) { item.pictures.remove(at: i) }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Edit saved message")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    let words = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Button("Save") { save(item); dismiss() }
-                        .disabled(words.hasPrefix("/") || (words.isEmpty && item.pictures.isEmpty) || !Draft.fits(item.text))
-                }
             }
         }
     }

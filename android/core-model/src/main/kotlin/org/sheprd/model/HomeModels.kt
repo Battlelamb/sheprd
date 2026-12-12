@@ -271,6 +271,7 @@ data class Home(
 
     @Serializable
     data class Summary(
+        val inbox: ChatInbox? = null,
         val connected: Boolean = false,
         val status: TranscriptStatus = TranscriptStatus.Starting,
         /** Where the chat stands; absent from older computers, which only send [status] and [question]. */

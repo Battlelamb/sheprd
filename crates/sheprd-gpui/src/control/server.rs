@@ -332,6 +332,10 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
                     prompt: Some(_),
                     ..
                 } | super::protocol::chat::ChatOp::Switch { agent: Some(_), .. }
+                    | super::protocol::chat::ChatOp::Inbox {
+                        action: Some(_),
+                        ..
+                    }
                     | super::protocol::chat::ChatOp::Switch { model: Some(_), .. },
                 ..
             })

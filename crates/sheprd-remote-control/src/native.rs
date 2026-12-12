@@ -131,6 +131,35 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
     home
 }
 
+/// Apply one conditional edit on the owning chat and wait for its acknowledgement.
+pub(crate) async fn edit_inbox(
+    State(state): State<Shared>,
+    _device: Device,
+    Path(pane): Path<String>,
+    Json(edit): Json<sheprd_chat_protocol::inbox::Edit>,
+) -> Result<Json<sheprd_chat_protocol::inbox::State>, ApiError> {
+    state.hub.layout().chat(&pane).ok_or(ApiError::NotFound)?;
+    let link = state.hub.chat(&pane).ok_or(ApiError::NotFound)?;
+    if !link.read(|t| t.inbox.is_some_and(|s| s.accepts(edit))) {
+        return Err(ApiError::Invalid(
+            "Chat changed. Refresh before trying again.",
+        ));
+    }
+    if let Some(reason) = link
+        .command(sheprd_chat_protocol::Command::Inbox { edit })
+        .await?
+    {
+        return Err(ApiError::Invalid(
+            if matches!(reason, sheprd_chat_protocol::Rejection::Unsupported) {
+                "Start or unpause Automations on this computer and check its limits."
+            } else {
+                "The chat changed or is busy. Review it before trying again."
+            },
+        ));
+    }
+    link.read(|t| t.inbox).map(Json).ok_or(ApiError::NotFound)
+}
+
 /// `GET /api/v2/home`.
 pub(crate) async fn get_home(State(state): State<Shared>, Device(device): Device) -> Json<Home> {
     state.hub.wake_for_phone();

@@ -318,3 +318,17 @@ fn agent_text_is_cut_at_a_sentence_end() {
     let cut = sentences(&long);
     assert!(cut.ends_with("word\u{2026}"), "{cut}");
 }
+
+#[test]
+fn inbox_defer_skips_routine_finish_but_not_questions() {
+    let mut before = transcript_with_answer("done");
+    before.inbox = Some(sheprd_chat_protocol::inbox::State {
+        until_ms: Some(500),
+        ..Default::default()
+    });
+    assert!(decide(&CHAT, &before, &turn(TurnEnd::Done), Privacy::Generic).is_none());
+    let question = Change::PermissionAsked {
+        permission: permission(4, "Allow?"),
+    };
+    assert!(decide(&CHAT, &before, &question, Privacy::Generic).is_some());
+}

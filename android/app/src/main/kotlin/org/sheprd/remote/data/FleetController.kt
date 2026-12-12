@@ -641,7 +641,19 @@ class FleetController(
         }
     }
 
-    private suspend fun runFavoriteLoop(key: PaneKey) {
+    /** Bulk actions wait for confirmation and never overtake a pending star change. */
+    internal suspend fun updateInboxFavorite(key: PaneKey, favorite: Boolean) {
+        var started = false
+        _state.update { st ->
+            val began = st.pendingFavorites.begin(key, favorite)
+            started = began.shouldStart
+            if (started) st.copy(pendingFavorites = began.state) else st
+        }
+        check(started) { "Another favorite change is pending." }
+        scope.async { runFavoriteLoop(key) }.await()?.let { throw it }
+    }
+
+    private suspend fun runFavoriteLoop(key: PaneKey): Throwable? {
         while (true) {
             var next: org.sheprd.model.PendingFavorites.Request? = null
             _state.update { st ->
@@ -649,7 +661,7 @@ class FleetController(
                 next = taken.request
                 st.copy(pendingFavorites = taken.state)
             }
-            val request = next ?: return
+            val request = next ?: return null
             val result = runCatching {
                 val (client, bearer) = sessionFor(key.device)
                 client.setFavorite(request.favorite, key.pane, bearer)
@@ -674,11 +686,23 @@ class FleetController(
                     )
                 }
             }
-            if (!keepGoing) return
+            if (!keepGoing) return result.exceptionOrNull()
         }
     }
 
     private val readRequests = OrderedRequests(scope)
+
+    internal suspend fun updateInboxRead(key: PaneKey, read: Boolean) {
+        var result: Result<Unit>? = null
+        readRequests.launch(key.device) {
+            result = runCatching {
+                val (client, bearer) = sessionFor(key.device)
+                client.setRead(read, listOf(key.pane), bearer)
+                Unit
+            }
+        }.join()
+        checkNotNull(result) { "Read change unconfirmed" }.getOrThrow()
+    }
 
     /** Marks [panes] read or unread, after any earlier such request to [device] has finished. */
     fun setRead(device: String, panes: List<String>, read: Boolean) {
@@ -687,6 +711,9 @@ class FleetController(
             runCatching {
                 val (client, bearer) = sessionFor(device)
                 client.setRead(read, panes, bearer)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _state.update { it.copy(notice = error.message ?: "Could not update read marks") }
             }
         }
     }

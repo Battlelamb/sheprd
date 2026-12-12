@@ -50,6 +50,8 @@ pub struct Transcript {
     /// Agent sign-in state when authentication is required or in progress (revision 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<crate::AuthPrompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<crate::inbox::State>,
     /// Permission requests are answered with their allow option as they
     /// come, without asking.
     #[serde(default)]

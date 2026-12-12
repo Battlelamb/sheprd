@@ -4,6 +4,16 @@ use crate::protocol::{Call, Caller, Request, Response};
 
 #[test]
 fn chat_requests_have_a_stable_wire_form() {
+    let op = ChatOp::Inbox {
+        pane: Some("p".into()),
+        action: Some(sheprd_remote_control::control::inbox::Action::Wake),
+        until_ms: None,
+    };
+    assert_eq!(
+        serde_json::from_str::<ChatOp>(&serde_json::to_string(&op).unwrap()).unwrap(),
+        op
+    );
+
     let request = Request::Chat(Call {
         caller: Caller::default(),
         op: ChatOp::View {

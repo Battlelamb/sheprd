@@ -423,7 +423,8 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
 fn for_phone(event: Event, drafts: bool, auth: bool, link: &Chat) -> Event {
     match event {
         Event::Change { change, cursor }
-            if (!drafts && matches!(*change, Change::Draft { .. }))
+            if matches!(*change, Change::Inbox { .. })
+                || (!drafts && matches!(*change, Change::Draft { .. }))
                 || (!auth && matches!(*change, Change::Auth { .. })) =>
         {
             let count = link.read(|transcript| transcript.clients);

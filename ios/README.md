@@ -1,5 +1,7 @@
 # Sheprd for iOS
 
+See [Mobile chat inbox](../docs/mobile-inbox.md) for bulk actions, snoozing and one-time quota recovery.
+
 Sheprd is the display name on iPhone, iPad, Apple Watch, widgets, and the share
 sheet. The Xcode targets and Swift modules use `SheprdRemote*`.
 

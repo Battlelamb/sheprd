@@ -76,6 +76,8 @@ import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.AgentSort
+import org.sheprd.model.InboxFolder
+import org.sheprd.model.inboxFolder
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ComputerTags
 import org.sheprd.model.HomeRow
@@ -200,6 +202,7 @@ fun HomeScreen(
         )
     }
     var showFilterMenu by remember { mutableStateOf(false) }
+    var inbox by remember { mutableStateOf<InboxRequest?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
     val allTags = remember(state.machines) { ComputerTags.all(state.machines.map { it.computer }) }
@@ -247,13 +250,13 @@ fun HomeScreen(
         }
     }
 
-    val filteredChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
+    val scopedChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
         state.chatItems.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
-                (!settings.unreadOnly || item.unread) &&
                 item.matchesSearch(query)
         }
     }
+    val filteredChats = scopedChats.filter { it.inboxFolder == InboxFolder.ACTIVE && (!settings.unreadOnly || it.unread) }
     val filteredAgents = remember(state.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
         state.agentTerminals.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
@@ -267,7 +270,16 @@ fun HomeScreen(
     }
 
     val unreadCount = remember(state.chatItems, state.agentTerminals) {
-        state.chatItems.count { it.unread } + state.agentTerminals.count { it.unread }
+        state.chatItems.count { it.unread && it.inboxFolder == InboxFolder.ACTIVE } + state.agentTerminals.count { it.unread }
+    }
+
+    inbox?.let { request ->
+        val groups = if (request.folder == InboxFolder.ACTIVE) {
+            sections.filterNot { "${settings.agentSort.name}/${it.id}" in collapsedSections }
+        } else {
+            AgentSort.organize(settings.agentSort, scopedChats.filter { it.inboxFolder == request.folder }, emptyList())
+        }
+        InboxList(fleet, request, groups, onOpenChat) { inbox = null }
     }
 
     val hasActiveFilter = selectedTag != null || selectedDevice != null || selectedScope != null || settings.unreadOnly
@@ -348,6 +360,13 @@ fun HomeScreen(
                             }
                         }
                         DropdownMenu(expanded = showFilterMenu, onDismissRequest = { showFilterMenu = false }) {
+                            InboxFolder.entries.forEach { folder ->
+                                DropdownMenuItem(
+                                    text = { Text(if (folder == InboxFolder.ACTIVE) folder.title else "${folder.title} (${scopedChats.count { it.inboxFolder == folder }})") },
+                                    onClick = { showFilterMenu = false; inbox = InboxRequest(folder) },
+                                )
+                            }
+                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("Show All Agents") },
                                 enabled = hasActiveFilter,
@@ -377,7 +396,7 @@ fun HomeScreen(
                                     leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                     onClick = {
                                         showFilterMenu = false
-                                        state.chatItems.filter { it.unread }.groupBy { it.computer.device }.forEach { (dev, list) ->
+                                        state.chatItems.filter { it.unread && it.inboxFolder == InboxFolder.ACTIVE }.groupBy { it.computer.device }.forEach { (dev, list) ->
                                             fleet.setRead(dev, list.map { it.chat.pane }, true)
                                         }
                                     },
@@ -730,6 +749,7 @@ fun HomeScreen(
                                                     onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
                                                     onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
                                                     onSummarize = { fleet.summarizeChat(row.item.key) },
+                                                    onSelect = { inbox = InboxRequest(InboxFolder.ACTIVE, row.item.key) },
                                                     onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
                                                     onRestart = { fleet.restartAgent(row.item.key) },
                                                     onAskClose = { closing = it },

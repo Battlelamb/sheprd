@@ -520,6 +520,7 @@ struct ChatDocument: View {
                     RunningCapsule(startedMs: observer.turnStartedMs, tools: observer.workingTools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if terminal == nil { InboxRecovery(key: key) }
                 authOverlay
                 Composer(
                     key: key,

@@ -322,7 +322,7 @@ pub(super) fn serve_parked(
     );
 }
 
-fn target_pane(
+pub(super) fn target_pane(
     caller: &Caller,
     pane: Option<String>,
     view: &crate::SheprdWindow,

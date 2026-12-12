@@ -411,6 +411,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/hosts/{host}/pair", post(hosts::pair))
         .route("/api/v2/favorites", post(favorites::post))
         .route("/api/v2/read", post(read::post))
+        .route("/api/v2/chat/{pane}/inbox", post(crate::native::edit_inbox))
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
         .route("/api/v2/library", get(library::list))

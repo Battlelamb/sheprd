@@ -178,6 +178,10 @@ pub fn serve(paths: &Paths) -> Result<()> {
         pr_polls: prs::Polls::default(),
     };
     let served = daemon.serve(started, &finished);
+    // Withdraw the heartbeat before shutdown waits for running scripts.
+    if let Some(base) = &paths.worktree_rail {
+        let _ = sheprd_chat_protocol::inbox::release(&base.with_file_name("chat-recovery"), 0, 0);
+    }
     daemon.shut_down(&finished)?;
     stop_sampler.store(true, Ordering::Relaxed);
     let _ = sampler.join();
@@ -191,6 +195,19 @@ pub fn serve(paths: &Paths) -> Result<()> {
 }
 
 impl Daemon<'_> {
+    fn recovery_room(&self) -> usize {
+        let Ok(tokens) = self.store.tokens_on(None, runner::start_of_day()) else {
+            return 0;
+        };
+        if tokens.map_or(0, |t| t.total()) >= self.settings.caps.max_tokens_per_day {
+            return 0;
+        }
+        let Ok(agents) = self.store.agents(true) else {
+            return 0;
+        };
+        (self.settings.caps.max_agents as usize).saturating_sub(agents.len())
+    }
+
     fn serve(
         &mut self,
         started: i64,
@@ -228,6 +245,19 @@ impl Daemon<'_> {
                 return Ok(());
             }
             let paused_all = self.store.paused_all()?;
+            if let Some(base) = self.paths.worktree_rail.as_ref() {
+                let dir = base.with_file_name("chat-recovery");
+                let room = if paused_all { 0 } else { self.recovery_room() };
+                let ms = u64::try_from(Timestamp::now().as_millisecond()).unwrap_or_default();
+                match sheprd_chat_protocol::inbox::release(&dir, ms, room) {
+                    Ok(0) => {}
+                    Ok(n) => self
+                        .log
+                        .info(format!("released {n} one-time chat recoveries")),
+                    Err(e) => self.log.warn(format!("chat recovery: {e}")),
+                }
+            }
+
             let paths = self.loaded.keys().cloned().collect::<Vec<_>>();
             for path in paths {
                 self.schedule(&path, paused_all, now)?;

@@ -328,6 +328,10 @@ private fun EdgeIndexExample() {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun ControlsPage() {
+    CatalogSection("InboxSelectionBar") {
+        org.sheprd.remote.ui.design.InboxSelectionBar(3, 2, 2, 0, false) {}
+        org.sheprd.remote.ui.design.InboxSelectionBar(0, 0, 0, 2, true) {}
+    }
     CatalogSection("Buttons") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             SheprdButton("Pair", onClick = {})

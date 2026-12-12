@@ -15,6 +15,10 @@ automations (`[sidebar] automations = false`). Sheprd then leaves the
 section off the activity bar and neither reads nor starts any host's daemon;
 daemons already running keep running their approved scripts.
 
+The same daemon also releases explicitly confirmed [one-time chat
+recoveries](mobile-inbox.md#usage-limits) on its normal tick. Global pause
+blocks new releases. The live chat owns cancellation and execution.
+
 ## A script
 
 Scripts live in `.herdr/automations/NAME.luau` in a repository, or in

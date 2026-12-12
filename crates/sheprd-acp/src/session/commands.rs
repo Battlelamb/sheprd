@@ -81,6 +81,7 @@ impl<R: FnMut(Update)> Session<R> {
             None => {}
         }
         let rejected = match command {
+            Command::Inbox { edit } => self.edit_inbox(edit),
             Command::Prompt {
                 text,
                 attachments,

@@ -30,6 +30,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     /// What the list asks of the SwiftUI around it.
     struct Actions {
         var open: (Route) -> Void = { _ in }
+        var selectChat: ((PaneKey) -> Void)?
         var toggle: (String) -> Void = { _ in }
         var close: (CloseTarget) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }

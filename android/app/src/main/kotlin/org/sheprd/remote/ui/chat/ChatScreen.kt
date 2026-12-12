@@ -680,6 +680,10 @@ fun ChatScreen(
                                 CommandSecretCard(fleet, key, secret, activity, settings.requireBiometricLock, asked)
                             }
 
+                            if (item?.chat?.summary?.inbox != null) {
+                                item(key = "inbox-recovery") { InboxRecovery(fleet, item) }
+                            }
+
                             // Queued / steered prompts, each as the person's prompt not yet sent
                             items(transcript.queued, key = { "queued:${it.id}" }, contentType = { "queued" }) { q ->
                                 QueuedPromptRow(

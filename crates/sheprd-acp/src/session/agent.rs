@@ -37,6 +37,11 @@ impl<R: FnMut(Update)> Session<R> {
             Inbound::Notification { .. } if self.thread.replaying() => {}
             Inbound::Notification { method, params } => match method.as_str() {
                 "session/update" => self.session_update(params),
+                "sheprd/codexLimit"
+                    if self.config.harness == Some(Agent::Codex) && self.turn.is_none() =>
+                {
+                    self.quota(params["reset_ms"].as_u64(), false);
+                }
                 steer::STEERED => self.steer_notified(true, params),
                 steer::UNSTEERED => self.steer_notified(false, params),
                 crate::harness::reset::METHOD => self.conversation_reset(params),
@@ -679,6 +684,14 @@ impl<R: FnMut(Update)> Session<R> {
         self.resolve_all();
         self.projector.close();
         let tokens = result.as_ref().ok().and_then(project::tokens);
+        let quota = result
+            .as_ref()
+            .err()
+            .and_then(|e| e.data.as_ref())
+            .filter(|data| {
+                self.config.harness == Some(Agent::Codex) && data["sheprd_codex_limit"] == true
+            })
+            .map(|data| data["reset_ms"].as_u64());
         let (end, tokens, error, needs_auth) =
             match result.map(serde_json::from_value::<wire::PromptResponse>) {
                 Ok(Ok(response)) => {
@@ -739,6 +752,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.keep_entries();
         self.turn_ended_steering();
+        if let Some(reset) = quota {
+            self.quota(reset, true);
+        }
         if self.run_pending_switch(end == TurnEnd::Cancelled) {
             return;
         }

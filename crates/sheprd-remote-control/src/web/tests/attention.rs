@@ -65,6 +65,7 @@ pub(super) fn panes<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
 /// A chat whose last reply came after the marks began, asking nothing.
 fn no_questions(_: &str) -> ChatFacts {
     ChatFacts {
+        deferred: false,
         finish: Some(1),
         questions: 0,
     }
@@ -72,6 +73,7 @@ fn no_questions(_: &str) -> ChatFacts {
 
 pub(super) fn finished_at(ms: u64) -> impl Fn(&str) -> ChatFacts {
     move |_| ChatFacts {
+        deferred: false,
         finish: Some(ms),
         questions: 0,
     }
@@ -94,6 +96,7 @@ fn finished_blocked_and_asking_agents_count_once_each() {
         ],
     );
     let questions = |pane: &str| ChatFacts {
+        deferred: false,
         // Only chats that finished have a reply.
         finish: (pane == "done").then_some(1),
         questions: match pane {
@@ -211,4 +214,24 @@ fn a_terminal_that_finished_again_between_two_looks_counts_again() {
     opened.open(&finished(1), "p", no_questions);
     assert_eq!(opened.needing(&finished(1), no_questions), panes([]));
     assert_eq!(opened.needing(&finished(2), no_questions), panes(["p"]));
+}
+
+#[test]
+fn inbox_defer_keeps_unread_without_badging_and_never_hides_questions() {
+    let opened = Opened::default();
+    let home = layout(vec![chat("p", AgentStatus::Done)], Vec::new());
+    let seen = opened.seen(&home, |_| ChatFacts {
+        deferred: true,
+        ..no_questions("p")
+    });
+    assert_eq!(seen.unread, panes(["p"]));
+    assert!(seen.needing.is_empty());
+    assert_eq!(
+        opened.needing(&home, |_| ChatFacts {
+            deferred: true,
+            questions: 1,
+            finish: Some(1)
+        }),
+        panes(["p"])
+    );
 }

@@ -16,6 +16,7 @@ struct LabelEdit: Encodable, Sendable {
     }
 
     let pane: String
+    let target: String?
     let workspace: String
     let cwd: String
     let agent: Change?
@@ -36,6 +37,7 @@ struct AgentLabelDraft: Identifiable {
     let title: String
     let host: String
     let workspace: Home.Workspace
+    let target: String?
     let original: [String]
     let library: [String]
     let count: Int
@@ -49,9 +51,11 @@ struct AgentLabelDraft: Identifiable {
         if let chat = space.chats.first(where: { $0.pane == key.pane }) {
             title = chat.title
             original = chat.labels ?? []
+            target = chat.labelTarget
         } else if let tab = space.terminals.first(where: { $0.agent?.pane == key.pane }) {
             title = tab.agent?.title ?? tab.label
             original = tab.agent?.labels ?? []
+            target = tab.agent?.labelTarget
         } else { return nil }
         self.key = key
         self.host = host
@@ -85,7 +89,8 @@ struct AgentLabelDraft: Identifiable {
         let single = LabelEdit.Change(original, agent)
         let group = LabelEdit.Change(workspace.labels ?? [], shared)
         guard single != nil || group != nil else { return nil }
-        return LabelEdit(pane: key.pane, workspace: workspace.id, cwd: workspace.cwd, agent: single, worktree: group)
+        return LabelEdit(pane: key.pane, target: target, workspace: workspace.id, cwd: workspace.cwd,
+                         agent: single, worktree: group)
     }
 
     static func clean(_ input: String) -> String? {

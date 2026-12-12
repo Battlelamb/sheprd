@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class LabelEdit(
     val pane: String,
+    val target: String?,
     val workspace: String,
     val cwd: String,
     val agent: Change?,
@@ -27,6 +28,7 @@ data class AgentLabels(
     val originalShared: List<String>,
     val agent: List<String> = original,
     val shared: List<String> = originalShared,
+    val target: String? = null,
 ) {
     enum class Scope { AGENT, WORKTREE }
 
@@ -41,7 +43,7 @@ data class AgentLabels(
         get() {
             if (agent == original && shared == originalShared) return null
             return LabelEdit(
-                key.pane, workspace, cwd,
+                key.pane, target, workspace, cwd,
                 if (agent != original) LabelEdit.Change(original, agent) else null,
                 if (shared != originalShared) LabelEdit.Change(originalShared, shared) else null,
             )
@@ -100,13 +102,14 @@ data class AgentLabels(
                 is HomeRow.Chat -> row.item.key
                 is HomeRow.AgentTerminal -> row.item.agent?.pane?.let { PaneKey(row.computer.device, it) } ?: return null
             }
-            val (title, labels) = when (row) {
-                is HomeRow.Chat -> row.item.chat.title to row.item.chat.labels
-                is HomeRow.AgentTerminal -> row.item.title to row.item.agent?.labels
+            val (title, labels, target) = when (row) {
+                is HomeRow.Chat -> Triple(row.item.chat.title, row.item.chat.labels, row.item.chat.labelTarget)
+                is HomeRow.AgentTerminal -> Triple(row.item.title, row.item.agent?.labels, row.item.agent?.labelTarget)
             }
             return AgentLabels(
                 key, title, row.computer.name, row.workspace.id, row.workspace.label,
                 row.workspace.cwd, labels.orEmpty(), row.workspace.labels.orEmpty(),
+                target = target,
             )
         }
 

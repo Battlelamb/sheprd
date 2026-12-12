@@ -437,7 +437,11 @@ phone never disturbs the desktop's layout.
     `sheprd-remote-control favorites [--offer]` over SSH, with a change as
     JSON on standard input.
 - **Agent and worktree labels.** A paired phone sends `POST /api/v2/labels`
-  with `pane`, `workspace` and `cwd` from Home and only the sections it edited,
+  with `pane`, `workspace`, `cwd` and the agent’s opaque `label_target` from
+  Home as `target`. The editor keeps this identity from when it opened, even
+  for a worktree-only edit. A missing or changed target returns HTTP 409
+  before either section is written, including when a restart reuses a pane.
+  The phone sends only the sections it edited,
   for example `"agent": {"before": ["Review"], "after": ["Ready"]}`.
   The optional `worktree` section has the same shape. The daemon resolves
   the agent and checkout, checks the original lists and saves both in one

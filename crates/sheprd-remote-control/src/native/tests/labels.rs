@@ -223,8 +223,15 @@ async fn phone_edits_both_label_scopes_atomically_and_checks_the_snapshot() {
         }
         req
     };
+    let initial = home(&state, &device);
+    let target = &initial.workspaces[0].terminals[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .label_target;
     let mut edit = json!({
         "workspace":"w1", "pane":"p2", "cwd":"/work",
+        "target":target,
         "agent":{"before":[], "after":["  Release ","release"]},
         "worktree":{"before":[], "after":["Widgets"]}
     });
@@ -279,4 +286,49 @@ async fn phone_edits_both_label_scopes_atomically_and_checks_the_snapshot() {
     let row = &home(&state, &device).workspaces[0];
     assert!(row.terminals[0].agent.as_ref().unwrap().labels.is_empty());
     assert_eq!(row.labels, ["Widgets"]);
+}
+
+#[tokio::test]
+async fn phone_rejects_reused_panes_before_either_label_list_changes() {
+    use crate::web::tests::{ORIGIN, post, send, signed_in};
+    use axum::http::{HeaderValue, StatusCode, header};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let old = offline(dir.path(), layout(EndpointId::random()));
+    let draft = home(&old, &DeviceId("test".into()));
+    let space = &draft.workspaces[0];
+    let chat = &space.chats[0].label_target;
+    let terminal = &space.terminals[0].agent.as_ref().unwrap().label_target;
+
+    // Both agents have empty labels before and after the restart.
+    let mut next = layout(EndpointId::random());
+    next.workspaces[0].terminals[0].agent.as_mut().unwrap().boot = "new boot".into();
+    let state = offline(dir.path(), next);
+    let (_, token) = signed_in(&state, 1);
+    let changed = state.labels.subscribe();
+    let change = json!({"before":[], "after":["Review"]});
+    for (pane, target, agent) in [
+        ("p1", Some(chat), Some(&change)),
+        ("p2", Some(terminal), Some(&change)),
+        ("p2", Some(terminal), None),
+        ("p1", None, Some(&change)),
+    ] {
+        let mut req = post(
+            "/api/v2/labels",
+            json!({
+                "workspace":"w1", "pane":pane, "cwd":"/work",
+                "target":target, "agent":agent, "worktree":change
+            }),
+        );
+        req.headers_mut()
+            .insert(header::ORIGIN, HeaderValue::from_static(ORIGIN));
+        req.headers_mut().insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        assert_eq!(send(&state, req).await.0, StatusCode::CONFLICT);
+    }
+    assert!(!changed.has_changed().unwrap());
+    assert!(state.labels.current().is_empty());
 }

@@ -34,6 +34,7 @@
         },
         "chats": [
           {
+            "label_target": "_3OLxw6eRuDlrC22Udr6sBPc8mvBGDWOXwYzx-eLk-A",
             "pane": "p1",
             "tab": "t1",
             "title": "Equalize splits",
@@ -73,6 +74,7 @@
             }
           },
           {
+            "label_target": "AHJr1PDj31g_HJy7-Rd06TWEj-_9U8vNk1LfrIhW1-A",
             "pane": "p3",
             "tab": "t3",
             "title": "Starting",
@@ -102,6 +104,7 @@
               }
             ],
             "agent": {
+              "label_target": "T-IAGgBEKWVxCI__1dPHRp8meoYrbVtplEJAFSuNPqM",
               "name": "claude",
               "status": "done",
               "favorite": true,

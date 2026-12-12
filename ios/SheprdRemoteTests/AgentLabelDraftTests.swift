@@ -18,7 +18,10 @@ final class AgentLabelDraftTests: XCTestCase {
 
     func testSearchAndSaveOnlyTheChangedSection() throws {
         var home = try XCTUnwrap(DemoData.home(of: key.device))
+        let index = try XCTUnwrap(home.workspaces[0].chats.firstIndex { $0.pane == key.pane })
+        home.workspaces[0].chats[index].labelTarget = "original"
         var draft = try XCTUnwrap(AgentLabelDraft(key: key, host: "Studio", home: home))
+        home.workspaces[0].chats[index].labelTarget = "reused"
         XCTAssertNil(draft.edit)
         XCTAssertEqual(draft.suggestions(for: .agent, matching: " idg "), ["Widgets"])
         XCTAssertTrue(draft.suggestions(for: .worktree, matching: "WIDGETS").isEmpty)
@@ -26,12 +29,27 @@ final class AgentLabelDraftTests: XCTestCase {
         draft.agent = ["Review"]
         let edit = try XCTUnwrap(draft.edit)
         XCTAssertEqual(edit.pane, key.pane)
+        XCTAssertEqual(edit.target, "original")
         XCTAssertNil(edit.worktree)
         XCTAssertEqual(edit.agent?.before, [])
         XCTAssertEqual(edit.agent?.after, ["Review"])
         draft.apply(to: &home)
         XCTAssertEqual(home.workspaces[0].chats.first { $0.pane == "c1" }?.labels, ["Review"])
         XCTAssertEqual(home.workspaces[0].labels, ["Widgets"])
+    }
+
+    func testWorktreeOnlyEditCarriesOriginalTerminalIdentity() throws {
+        var home = try XCTUnwrap(DemoData.home(of: key.device))
+        let terminal = PaneKey(device: key.device, pane: "p3")
+        home.workspaces[0].terminals[0].agent = try JSONDecoder().decode(
+            Home.TerminalRow.DetectedAgent.self,
+            from: Data(#"{"pane":"p3","status":"working","label_target":"first-boot"}"#.utf8)
+        )
+        var draft = try XCTUnwrap(AgentLabelDraft(key: terminal, host: "Studio", home: home))
+        draft.shared = []
+        let edit = try XCTUnwrap(draft.edit)
+        XCTAssertEqual(edit.target, "first-boot")
+        XCTAssertNil(edit.agent)
     }
 
     func testSharedLabelsFollowFolderAndDistribution() throws {

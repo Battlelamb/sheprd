@@ -2,7 +2,7 @@
 //! their worker threads. Home subscribers only borrow the published snapshot.
 use super::{ApiError, Device, Shared};
 use crate::{
-    app,
+    app, auth,
     control::{
         ErrorCode, Response,
         labels::{Edit, Target},
@@ -138,6 +138,11 @@ impl Labels {
                 .map(terminal_key)
                 .ok_or(Error::Conflict)?
         };
+        // Pane IDs can be reused. Even a worktree-only save must still refer
+        // to the agent the phone saw when it opened the editor.
+        if request.target.as_deref() != Some(target_id(&key).as_str()) {
+            return Err(Error::Conflict);
+        }
         let current = self.current();
         let mut next = (*current).clone();
         if let Some(agent) = request.agent {
@@ -167,6 +172,7 @@ fn set(next: &mut Snapshot, key: String, tags: Vec<String>) {
 #[serde(deny_unknown_fields)]
 pub(super) struct Save {
     pane: String,
+    target: Option<String>,
     workspace: String,
     cwd: String,
     agent: Option<Replacement>,
@@ -216,6 +222,12 @@ fn refused(message: &str) -> Response {
         code: ErrorCode::Other,
         message: message.to_owned(),
     }
+}
+
+/// Give the phone an opaque identity without publishing the local endpoint
+/// or boot ID. Only the host resolves the actual label storage key.
+pub(crate) fn target_id(key: &str) -> String {
+    auth::encode(&auth::sha256(&[b"label-target:", key.as_bytes()]))
 }
 
 pub(crate) fn chat_key(endpoint: &str) -> String {

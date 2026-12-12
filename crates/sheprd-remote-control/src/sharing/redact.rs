@@ -10,8 +10,10 @@ use std::borrow::Cow;
 use sheprd_chat_protocol::directive::{self, Directive, Interaction};
 
 /// `text` without the private fields of its sign-in, 2FA, and secret
-/// blocks, wherever in the block they are written; borrowed when it has
-/// none.
+/// blocks; borrowed when it has none. Inside such a block a field is
+/// dropped wherever it is written, after prose, under another block's
+/// opening, or in a code fence, as no reader may show it; the block ends
+/// where every reader ends it, at a bare `:::` outside code.
 pub(super) fn private_fields(text: &str) -> Cow<'_, str> {
     if !text.contains(":::") {
         return Cow::Borrowed(text);
@@ -23,19 +25,13 @@ pub(super) fn private_fields(text: &str) -> Cow<'_, str> {
     for line in text.split_inclusive('\n') {
         let bare = line.trim_end_matches(['\n', '\r']);
         match fence {
-            Some(open) => {
-                if open.closes(bare) {
-                    fence = None;
-                }
-            }
+            Some(open) if open.closes(bare) => fence = None,
+            Some(_) => {}
             None if private && directive::closes(bare) => private = false,
-            None if private && is_private_field(bare) => {
-                dropped = true;
-                continue;
-            }
             None => {
                 fence = Fence::open(bare);
-                if fence.is_none()
+                if !private
+                    && fence.is_none()
                     && let Some(Directive::Interaction { kind, .. }) = directive::line(bare)
                 {
                     private = matches!(
@@ -44,6 +40,10 @@ pub(super) fn private_fields(text: &str) -> Cow<'_, str> {
                     );
                 }
             }
+        }
+        if private && is_private_field(bare) {
+            dropped = true;
+            continue;
         }
         kept.push_str(line);
     }
@@ -153,11 +153,21 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_fenced_field_inside_a_private_block() {
-        let reply = ":::oauth Sign in\n```\ncode: an example\n```\ncode: REAL\n:::";
-        assert_eq!(
-            private_fields(reply),
-            ":::oauth Sign in\n```\ncode: an example\n```\n:::"
+    fn drops_fields_under_nested_blocks_and_in_fences_inside_a_private_block() {
+        for reply in [
+            ":::oauth Sign in\n```\ncode: SECRET\n```\n:::",
+            ":::oauth Sign in\n~~~\nurl: https://SECRET.test\n~~~\n:::",
+            ":::oauth Sign in\n:::modal Pick\ncode: SECRET\n:::",
+            ":::secret Key\n:::loud\nkey: SECRET\n:::",
+            ":::otp Code\n```\ncode: SECRET\n:::\nstill fenced",
+        ] {
+            let shared = private_fields(reply);
+            assert!(!shared.contains("SECRET"), "{reply:?} -> {shared:?}");
+        }
+        // Once the block closes, a field is ordinary text again.
+        assert!(
+            private_fields(":::oauth Sign in\ncode: SECRET\n:::\ncode: shown")
+                .ends_with(":::\ncode: shown")
         );
     }
 }

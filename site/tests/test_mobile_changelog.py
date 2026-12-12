@@ -94,15 +94,27 @@ class HistoryTests(unittest.TestCase):
                 {"event": "pull_request", "head_sha": "fork", "id": 7, "conclusion": "success"}]
         uploads = {1: "success", 2: None, 3: "success", 4: "skipped"}
         def reply(path):
+            if "status=success" in path:
+                return {"workflow_runs": [run for run in runs if run["conclusion"] == "success"]}
             if path.startswith("workflows/"):
                 return {"workflow_runs": runs}
             run = int(path.split("/")[1])
             return {"jobs": [{"name": "TestFlight upload", "conclusion": uploads[run]}]}
         api.side_effect = reply
         candidates = {"fresh", "pending", "dispatch-failed", "cancelled"}
-        self.assertEqual(notes.ios_builds(candidates), ["fresh", "dispatch-failed", "prior"])
+        self.assertEqual(notes.ios_builds(candidates), {"fresh", "dispatch-failed", "prior"})
         # Promoted commits are never fetched job by job.
         self.assertNotIn(("runs/5/jobs",), [call.args for call in api.call_args_list])
+
+    @patch.object(notes, "api")
+    def test_cancelled_runs_do_not_displace_older_successful_builds(self, api):
+        def reply(path):
+            if "status=success" in path:
+                return {"workflow_runs": [{"event": "push", "head_sha": "published", "conclusion": "success"}]}
+            return {"workflow_runs": [{"event": "push", "head_sha": "old", "conclusion": "cancelled"}] * 100}
+        api.side_effect = reply
+        self.assertEqual(notes.ios_builds({"published"}), {"published"})
+        self.assertEqual(api.call_count, 11)
 
     def test_unreleased_commits_follow_the_newest_promotion(self):
         first = self.commit("feat(ios): one")

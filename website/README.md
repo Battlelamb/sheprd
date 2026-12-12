@@ -116,9 +116,14 @@ python3 -m http.server -d website/site 8000   # then open /docs/
 
 ## Mobile changelogs
 
-Settings → Version reads `/ios-changelog.json` or `/android-changelog.json`
-on demand. The app keeps the last valid response in its cache. Both feeds
-are plain text data, displayed without executing markup or following links.
+Settings → Version reads `/ios-changelog.json.signed` or
+`/android-changelog.json.signed` on demand. Each file starts with a 64-byte
+Ed25519 signature over `sheprd-ios-changelog-v1` or `sheprd-android-changelog-v1`,
+a newline and the remaining JSON bytes. Only the protected `sign-relays` job
+uses the site key. Both apps verify downloads and cached files with the
+compiled-in public key before displaying plain text. Failed refreshes leave
+the last verified copy available offline. The adjacent `.json` files are
+for inspection.
 
 After TestFlight upload or Android publication, a separate job dispatches
 `site.yml` on main. The site generates both feeds before deploying, including
@@ -140,4 +145,6 @@ The generator shows up to 20 production releases. It collects platform
 changes since the preceding production commit, using TestFlight's subject
 parser. All later beta changes appear once, newest first. Counts use distinct
 main sources from Android APK tags or the last 1,000 successful iOS workflow
-runs. Local uploads and reruns of one source do not increase the count.
+runs. For the latest 1,000 runs of any status, successful TestFlight upload
+jobs also count even when a later job fails or is cancelled. Local uploads
+and reruns of one source do not increase the count.

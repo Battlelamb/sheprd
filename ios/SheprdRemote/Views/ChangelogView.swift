@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SwiftUI
 
 /// Only plain text from the public site. The order is the order of publication.
@@ -46,19 +47,21 @@ struct MobileRelease: Decodable, Identifiable, Sendable {
     }
 
     private static let limit = 512 * 1024
-    private static let file = "ios-changelog.json"
+    private static let signedLimit = limit + 64
+    private static let file = "ios-changelog.json.signed"
 
     @concurrent static func load(cached: Bool) async throws -> [Self] {
         let url = URL.cachesDirectory.appending(path: file)
         if cached {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
-            return try decode(handle.read(upToCount: limit + 1) ?? Data())
+            let data = try handle.read(upToCount: signedLimit + 1) ?? Data()
+            return try decode(SignedChangelog.verifiedJSON(data))
         }
         let session = PublicRelayDownload.session()
         defer { session.invalidateAndCancel() }
-        let data = try await PublicRelayDownload.download(file, limit: limit, session: session)
-        let releases = try decode(data)
+        let data = try await PublicRelayDownload.download(file, limit: signedLimit, session: session)
+        let releases = try decode(SignedChangelog.verifiedJSON(data))
         try Task.checkCancellation()
         try? data.write(to: url, options: .atomic)
         return releases

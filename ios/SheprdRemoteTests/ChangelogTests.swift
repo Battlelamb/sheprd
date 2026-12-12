@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import XCTest
 @testable import SheprdRemote
 
@@ -13,6 +14,12 @@ final class ChangelogTests: XCTestCase {
         XCTAssertEqual(releases.last?.build, "42")
         XCTAssertEqual(try MobileRelease.decode(Data("[\(stable)]".utf8)).first?.id, "1.0")
         XCTAssertEqual(try MobileRelease.decode(Data("[\(beta)]".utf8)).first?.id, "beta")
+    }
+
+    func testUnsignedOrForgedNotesAreRefused() {
+        let json = Data("[\(stable)]".utf8)
+        XCTAssertThrowsError(try SignedChangelog.verifiedJSON(json))
+        XCTAssertThrowsError(try SignedChangelog.verifiedJSON(Data(repeating: 0, count: 64) + json))
     }
 
     func testInvalidHistoryCannotReplaceCachedNotes() {

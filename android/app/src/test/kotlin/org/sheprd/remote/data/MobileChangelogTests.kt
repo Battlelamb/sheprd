@@ -1,5 +1,7 @@
 package org.sheprd.remote.data
 
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -17,6 +19,23 @@ class MobileChangelogTests {
         assertEquals("550", releases.last().build)
         assertEquals("20261211.550", MobileChangelog.decode("[$stable]".encodeToByteArray()).single().id)
         assertEquals("beta", MobileChangelog.decode("[$beta]".encodeToByteArray()).single().id)
+    }
+
+    @Test
+    fun verifyBeforeDecodingDownloadedOrCachedNotes() {
+        val bytes = ByteArray(64) + "[$beta]".encodeToByteArray()
+        for (reply in listOf("""{"ok":{"verified":false}}""", """{"error":{"kind":"unavailable"}}""")) {
+            assertThrows(IllegalArgumentException::class.java) { MobileChangelog.verified(bytes) { reply } }
+        }
+        val releases = MobileChangelog.verified(bytes) { request ->
+            val json = org.sheprd.model.SheprdJson.parseToJsonElement(request).jsonObject
+            assertEquals("verify_changelog", json["call"]?.jsonPrimitive?.content)
+            assertEquals("android", json["platform"]?.jsonPrimitive?.content)
+            assertEquals(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes),
+                json["file"]?.jsonPrimitive?.content)
+            """{"ok":{"verified":true}}"""
+        }
+        assertEquals(10, releases.single().builds)
     }
 
     @Test

@@ -106,21 +106,24 @@ def uploaded(run):
     return any(job["name"] == "TestFlight upload" and job["conclusion"] == "success" for job in jobs)
 
 
-def ios_builds(candidates):
-    # A build reached TestFlight once its upload job succeeded, whatever the
-    # rest of the run did: the website dispatch after it can still be running,
-    # fail, or be cancelled. Only unpromoted commits need their jobs checked.
-    path = "workflows/ios.yml/runs?branch=main&per_page=100"
-    sources = []
+def ios_runs(query):
+    path = "workflows/ios.yml/runs?branch=main&per_page=100" + query
     for page in range(1, 11):
         runs = api(f"{path}&page={page}")["workflow_runs"]
-        for run in runs:
-            if run["event"] not in ("push", "workflow_dispatch"):
-                continue
-            if run["conclusion"] == "success" or (run["head_sha"] in candidates and uploaded(run)):
-                sources.append(run["head_sha"])
+        yield from (run for run in runs if run["event"] in ("push", "workflow_dispatch"))
         if len(runs) < 100:
             break
+
+
+def ios_builds(candidates):
+    # Keep the full successful-run window even through long bursts of cancellations.
+    sources = {run["head_sha"] for run in ios_runs("&status=success")}
+    # The website dispatch can still be running, fail or be cancelled after
+    # TestFlight accepted the build. Only check jobs for missing beta sources.
+    for run in ios_runs(""):
+        sha = run["head_sha"]
+        if sha in candidates and sha not in sources and (run["conclusion"] == "success" or uploaded(run)):
+            sources.add(sha)
     return sources
 
 

@@ -81,16 +81,23 @@ checks the advertised viewer capability and configured QUIC pin, subscribes to
 the chat feed and starts a dedicated listener with the host's listen token.
 It returns the link after the relay acknowledges the grant's dial key.
 
-The relay embeds the landing page and worker bundle. The fragment stays in
-memory until Join. A dedicated WASM entry point, `sheprd-share-viewer`, keeps
+The relay embeds the landing page and worker bundle. The page takes the
+fragment out of the address bar and joins at once, handing it to the worker:
+opening the link is the guest's choice to watch, so it never asks again. A dedicated WASM entry point, `sheprd-share-viewer`, keeps
 the daemon and native networking out of the browser build. It shares the
 invitation envelope, admission proof encoding, relay challenge, hybrid tunnel,
 read schema and transcript reducer with the native implementation. The browser
-renders user, agent and opt-in tool text with an inert Markdown subset.
+renders user, agent and opt-in tool text with an inert Markdown subset. An
+agent's reply draws its chat directives ([rich chat](../rich-chat.md#text-size-and-effects))
+at rest: size spans, bubble effects as styled boxes with invisible ink blurred
+until hovered or focused, action buttons and interaction blocks as inert
+labels and cards, and no screen effects, cues, or `::next` lines. A guest
+never sees a sign-in block's URL or code, or a secret block's name or
+destination.
 
 **Continue in Sheprd** in the page's header opens
 `sheprd://share?link=…` with the whole link, fragment included. To offer it
-after Join, the page keeps its own copy of the link in memory, and drops it
+after joining, the page keeps its own copy of the link in memory, and drops it
 once the link is revoked, expires, fails, or the page goes away. Sheprd reads
 the conversation itself with `sheprd-remote-control share-open`, which takes the
 link on standard input and joins as another guest, so the owner's viewer count

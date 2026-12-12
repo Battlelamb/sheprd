@@ -257,13 +257,13 @@ and representative relay load testing remain release gates.
 
 ## Browser transport and deployment
 
-The worker starts after Join. It compares the canonical HTTPS invitation base
+The worker starts as the page opens the link. It compares the canonical HTTPS invitation base
 (including prefix and port) to the origin and path serving the landing page.
 Each WSS dial uses the relay's existing `Hello` and `socket::dial_signed`,
 then carries u16-prefixed Noise messages over the WebSocket byte stream.
 Inside the tunnel, the application uses the u32 framing above. A cursor is
 scoped to one admitted viewer. Reconnection creates fresh keys and reads a
-new filtered snapshot. At most three connection attempts run per Join.
+new filtered snapshot. At most three connection attempts run per opening of the link.
 The browser removes visible transcript content when the live connection ends.
 
 The worker understands projected exited/failed status and local link expiry.

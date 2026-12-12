@@ -1044,8 +1044,10 @@ hides until hovered.
 Every reader of a reply reads a directive line the same way: the desktop
 chat, terminal views, and push excerpts through
 `sheprd_chat_protocol::directive`, and the iPhone and iPad app
-(`Chat/Effects/ChatDirective.swift`) and Android app (`ChatDirective.kt`)
-through ports of it. All of them run the cases in
+(`Chat/Effects/ChatDirective.swift`), Android app (`ChatDirective.kt`), and
+shared session web viewer (`crates/sheprd-relay/src/viewer/assets/viewer.js`,
+tested by `scripts/test-share-viewer-markdown.mjs`) through ports of it. All
+of them run the cases in
 `ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/chat_directives.json`,
 so a change to the syntax starts there.
 

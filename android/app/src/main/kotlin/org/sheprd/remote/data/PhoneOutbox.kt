@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -117,27 +118,41 @@ internal suspend fun readPictures(context: Context, uris: List<Uri>): List<ByteA
     }
 }
 
+private fun deviceOutbox(context: Context): OutboxDisk {
+    val dir = File(context.noBackupFilesDir, "phone-outbox")
+    val alias = "sheprd-private-outbox-v1"
+    val keys by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
+
+    fun secret(create: Boolean): SecretKey? {
+        (keys.getKey(alias, null) as? SecretKey)?.let { return it }
+        if (!create) return null
+        check(!keys.containsAlias(alias))
+        return KeyGenerator
+            .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+                init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+                generateKey()
+            }
+    }
+    return OutboxDisk(dir, ::secret) { keys.deleteEntry(alias) }
+}
+
 /** One encrypted record per message. No picker URIs, auth tokens or upload handles on disk. */
-private class OutboxDisk(context: Context) {
-    private val dir = File(context.noBackupFilesDir, "phone-outbox")
-    private val alias = "sheprd-private-outbox-v1"
-    private val keys by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
-
-    private fun secret(): SecretKey = (keys.getKey(alias, null) as? SecretKey) ?: KeyGenerator
-        .getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
-            generateKey()
-        }
-
+internal class OutboxDisk(
+    private val dir: File,
+    private val secret: (create: Boolean) -> SecretKey?,
+    private val deleteKey: () -> Unit,
+) {
     private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
 
-    fun read(): List<SavedPrompt> = dir.listFiles().orEmpty().filter { it.extension == "msg" }.sortedBy { it.name }.map { file ->
+    private fun readRecord(file: File, key: SecretKey): SavedPrompt =
         DataInputStream(AtomicFile(file).openRead()).use { input ->
+            // Bound even a damaged length before allocating the encrypted payload.
+            require(file.length() in 28L..16_000_028L)
             val cipher = cipher()
             val iv = ByteArray(12).also { input.readFully(it) }
-            cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             DataInputStream(cipher.doFinal(input.readBytes()).inputStream()).use { data ->
                 fun block(max: Int): ByteArray {
                     val size = data.readInt()
@@ -147,9 +162,36 @@ private class OutboxDisk(context: Context) {
                 val message = SheprdJson.decodeFromString<PhonePrompt>(block(2_000_000).decodeToString())
                 val count = data.readInt()
                 require(count in 0..4)
-                SavedPrompt(message, List(count) { block(3_500_000) })
+                require(message.slot == file.nameWithoutExtension)
+                val row = SavedPrompt(message, List(count) { block(3_500_000) })
+                require(data.read() == -1 && listOf(row).withinLimits())
+                row
             }
         }
+
+    // Only a confirmed discard may remove a damaged record. Retry it first
+    // in case the key or the file has become available since the warning.
+    fun read(discard: Set<File> = emptySet()): Pair<List<SavedPrompt>, Set<File>> {
+        if (!dir.exists()) return emptyList<SavedPrompt>() to emptySet()
+        val files = checkNotNull(dir.listFiles()).filter { it.extension == "msg" }.sortedBy { it.name }
+        if (files.isEmpty()) return emptyList<SavedPrompt>() to emptySet()
+        val key = secret(false)
+        val failed = mutableSetOf<File>()
+        val restored = files.mapNotNull { file ->
+            try {
+                readRecord(file, requireNotNull(key))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (file in discard) {
+                    AtomicFile(file).delete()
+                    check(!file.exists())
+                } else failed.add(file)
+                null
+            }
+        }
+        if (restored.isEmpty() && failed.isEmpty()) deleteKey()
+        return restored to failed
     }
 
     fun save(old: List<SavedPrompt>, rows: List<SavedPrompt>) {
@@ -158,7 +200,7 @@ private class OutboxDisk(context: Context) {
         for (row in rows) {
             if (old.any { it === row }) continue
             val file = AtomicFile(File(dir, row.message.slot + ".msg"))
-            val cipher = cipher().apply { init(Cipher.ENCRYPT_MODE, secret()) }
+            val cipher = cipher().apply { init(Cipher.ENCRYPT_MODE, checkNotNull(secret(true))) }
             val bytes = java.io.ByteArrayOutputStream()
             DataOutputStream(bytes).use { data ->
                 fun block(value: ByteArray) { data.writeInt(value.size); data.write(value) }
@@ -181,12 +223,16 @@ private class OutboxDisk(context: Context) {
             AtomicFile(file).delete()
             check(!file.exists())
         }
-        if (rows.isEmpty() && old.isNotEmpty()) keys.deleteEntry(alias)
+        // A failed record can become readable again. Never retire its key early.
+        if (rows.isEmpty() && old.isNotEmpty() && dir.listFiles()?.none { it.extension == "msg" } == true) deleteKey()
     }
 }
 
-internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) {
-    private val disk = OutboxDisk(context)
+internal class PhoneOutbox(private val disk: OutboxDisk, private val scope: CoroutineScope) {
+    constructor(context: Context, scope: CoroutineScope) : this(deviceOutbox(context), scope)
+
+    private val damaged = MutableStateFlow<Set<File>>(emptySet())
+    val unreadable = damaged.asStateFlow()
     private val lock = Mutex()
     private var loaded = false
     private val forgotten = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -208,16 +254,24 @@ internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) 
 
     suspend fun load() = change { it }
 
-    private suspend fun change(transform: (List<SavedPrompt>) -> List<SavedPrompt>): Boolean =
+    suspend fun recover(discard: Set<File> = emptySet()) = change(reload = true, discard = discard) { it }
+
+    private suspend fun change(
+        reload: Boolean = false,
+        discard: Set<File> = emptySet(),
+        transform: (List<SavedPrompt>) -> List<SavedPrompt>,
+    ): Boolean =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 try {
-                    if (!loaded) {
-                        rows.value = disk.read()
+                    if (!loaded || reload) {
+                        val (restored, failed) = disk.read(discard.intersect(damaged.value))
+                        damaged.value = failed
+                        rows.value = restored
                         loaded = true
                     }
                     val next = transform(rows.value).filterNot { it.expired || it.message.key.device in forgotten }
-                    if (!next.withinLimits()) {
+                    if (!next.withinLimits() || next.size + damaged.value.size > 50) {
                         error.value = "Outbox full or message too large. Your draft was kept."
                         return@withLock false
                     }
@@ -263,6 +317,7 @@ internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) 
         active: () -> Boolean = { true },
     ) {
         val key = batch.first().message.key
+        if (automatic && damaged.value.isNotEmpty()) return
         val before = progress.value
         if (key in before || !progress.compareAndSet(before, before + (key to "Checking delivery…"))) return
         try {

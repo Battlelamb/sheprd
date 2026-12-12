@@ -334,8 +334,10 @@ fun ChatScreen(
                         val message = org.sheprd.remote.data.PhonePrompt(key, pin, cursor, target, text)
                         val row = org.sheprd.remote.data.SavedPrompt(message, imgs)
                         if (fleet.outbox.enqueue(row)) {
-                            recent = row.id.takeIf { typed && !online && waiting.isEmpty() }
-                            if (online && waiting.isEmpty() && transcript.promptDelivery) {
+                            // A damaged record may be an earlier send in this chat.
+                            val clear = waiting.isEmpty() && fleet.outbox.unreadable.value.isEmpty()
+                            recent = row.id.takeIf { typed && !online && clear }
+                            if (online && clear && transcript.promptDelivery) {
                                 scope.launch {
                                     if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
                                         fleet.outbox.deliver(fleet, listOf(row), target, active = {

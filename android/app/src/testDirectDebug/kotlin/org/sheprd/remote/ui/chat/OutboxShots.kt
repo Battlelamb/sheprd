@@ -17,7 +17,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import java.io.File
+import javax.crypto.KeyGenerator
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.rules.TemporaryFolder
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +29,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.sheprd.model.AppAppearance
+import org.sheprd.remote.data.OutboxDisk
+import org.sheprd.remote.data.PhoneOutbox
+import org.sheprd.remote.ui.chat.component.awaits
 import org.sheprd.remote.ui.chat.component.composeRule
 import org.sheprd.remote.ui.chat.component.declared
 import org.sheprd.remote.ui.chat.component.shoot
@@ -39,6 +46,29 @@ import org.sheprd.remote.ui.theme.SheprdTheme
 class OutboxShots {
     private val compose = composeRule()
     @get:Rule val rules = compose.declared()
+
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test
+    fun corruptOnlyOutboxOffersRecoveryAndRequiresConfirmation() = runBlocking {
+        val bad = File(folder.root, "damaged.msg").apply { writeBytes(byteArrayOf(1)) }
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val box = PhoneOutbox(OutboxDisk(folder.root, { key }) {}, this)
+        assertEquals(true, box.load())
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) { Column { OutboxRecovery(box) } }
+        }
+        compose.onNodeWithText("Retry reading").assertExists()
+        compose.onNodeWithText("Discard…").performClick()
+        compose.onNodeWithText("Delivery may be unknown. Removing them cannot stop", substring = true).assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(true, bad.exists())
+        compose.onNodeWithText("Discard…").performClick()
+        compose.onNodeWithText("Discard unreadable copies").performClick()
+        compose.awaits { box.unreadable.value.isEmpty() }
+        assertEquals(false, bad.exists())
+        compose.onNodeWithText("Discard…").assertDoesNotExist()
+    }
 
     @Test
     fun editingAndFileRemovalLeaveTheCurrentDraftAndSteeringAlone() {

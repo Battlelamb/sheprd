@@ -397,7 +397,7 @@ impl DeliveryTarget {
             && self.agent == chat.agent
             && self.auto_accept == chat.auto_accept
             && self.model.as_deref() == chat.current_choice(crate::OptionCategory::Model)
-            && matches!(chat.status, crate::Status::Idle | crate::Status::Working)
+            && chat.status.accepts_prompts()
     }
 }
 

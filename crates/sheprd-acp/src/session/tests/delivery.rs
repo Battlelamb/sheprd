@@ -55,6 +55,63 @@ fn guarded_delivery_rechecks_destination_before_queueing() {
 }
 
 #[test]
+fn only_manual_delivery_can_restart_an_exited_agent_and_queue_while_starting() {
+    let mut h = harnesses::choosing();
+    h.input(Input::AgentExited {
+        code: Some(143),
+        harness: HarnessId(0),
+        stderr: Vec::new(),
+    });
+    assert!(matches!(
+        h.transcript().status,
+        Status::Exited { restarts: true, .. }
+    ));
+    for i in 0..2 {
+        let mut automatic = delivery(&h);
+        let Command::DeliverPrompt { target, .. } = &mut automatic else {
+            unreachable!()
+        };
+        target.seq = Some(h.session.cursor().seq);
+        h.command(0, automatic);
+        assert_eq!(
+            h.session.handled.back().unwrap().1,
+            Some(Rejection::NotReady)
+        );
+        assert_eq!(h.transcript().queued.len(), i);
+        let manual = delivery(&h);
+        let id = h.command(0, manual);
+        assert_eq!(h.session.handled.back().unwrap().1, None);
+        assert_eq!(h.transcript().status, Status::Starting);
+        assert!(h.transcript().prompt_delivery_v1);
+        assert_eq!(h.transcript().queued[i].id, id);
+    }
+}
+
+#[test]
+fn manual_delivery_cannot_restart_a_closed_chat() {
+    let mut h = ready();
+    h.input(Input::AgentExited {
+        code: Some(1),
+        harness: HarnessId(0),
+        stderr: Vec::new(),
+    });
+    assert!(matches!(
+        h.transcript().status,
+        Status::Exited {
+            restarts: false,
+            ..
+        }
+    ));
+    let manual = delivery(&h);
+    h.command(0, manual);
+    assert_eq!(
+        h.session.handled.back().unwrap().1,
+        Some(Rejection::NotReady)
+    );
+    assert!(h.transcript().queued.is_empty());
+}
+
+#[test]
 fn automatic_delivery_requires_the_original_cursor() {
     let mut h = ready();
     for stale in [true, false] {

@@ -35,6 +35,7 @@ import org.sheprd.model.Computer
 import org.sheprd.remote.data.ChatViewState
 import org.sheprd.remote.data.DeliveryTarget
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.PhoneOutbox
 import org.sheprd.remote.data.SavedPrompt
 import org.sheprd.remote.ui.design.Tokens
 
@@ -43,11 +44,54 @@ internal fun ComputerOutbox(fleet: FleetController, pc: Computer) {
     val saved by fleet.outbox.rows.collectAsState()
     LaunchedEffect(pc.device) { fleet.outbox.load() }
     Column {
+        OutboxRecovery(fleet.outbox)
         saved.filter { !it.expired && it.message.key.device == pc.device && it.message.pin == pc.fingerprint.hex }
             .groupBy { it.message.key }.forEach { (key, rows) ->
                 Text("Saved in ${key.pane}", style = MaterialTheme.typography.titleSmall)
-                OutboxPanel(fleet, key, rows, ChatViewState(key), false, pc.name)
+                OutboxPanel(fleet, key, rows, ChatViewState(key), false, pc.name, showRecovery = false)
             }
+    }
+}
+
+@Composable
+internal fun OutboxRecovery(box: PhoneOutbox) {
+    val damaged by box.unreadable.collectAsState()
+    val error by box.error.collectAsState()
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (damaged.isEmpty()) return
+    val scope = rememberCoroutineScope()
+    var confirming by remember(damaged) { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    fun recover(discard: Boolean) {
+        val confirmed = if (discard) damaged else emptySet()
+        confirming = false
+        busy = true
+        scope.launch {
+            try { box.recover(confirmed) } finally { busy = false }
+        }
+    }
+    Column {
+        Text("Unreadable messages on this phone · " + damaged.size, style = MaterialTheme.typography.titleSmall)
+        Text("Delivery may be unknown. Check your chats before sending more.", style = MaterialTheme.typography.bodySmall)
+        if (busy) Text("Checking saved messages…")
+        Row {
+            TextButton(enabled = !busy, onClick = { recover(false) }) { Text("Retry reading") }
+            TextButton(enabled = !busy, onClick = { confirming = true }) { Text("Discard…") }
+        }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Discard unreadable messages?") },
+            text = { Text("This removes only unreadable copies from this phone, across all computers. " +
+                "Delivery may be unknown. Removing them cannot stop a message already accepted by a computer.") },
+            confirmButton = {
+                TextButton(onClick = { recover(true) }) {
+                    Text("Discard unreadable copies", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -74,6 +118,7 @@ internal fun OutboxPanel(
     online: Boolean,
     name: String,
     recent: String? = null,
+    showRecovery: Boolean = true,
 ) {
     val box = fleet.outbox
     val scope = rememberCoroutineScope()
@@ -86,6 +131,7 @@ internal fun OutboxPanel(
     var editing by remember(key) { mutableStateOf<SavedPrompt?>(null) }
     var removing by remember(key) { mutableStateOf<SavedPrompt?>(null) }
     var duplicate by remember(key) { mutableStateOf<SavedPrompt?>(null) }
+    val damaged by box.unreadable.collectAsState()
     val progress by box.progress.collectAsState()
     val uploading by box.uploading.collectAsState()
     val error by box.error.collectAsState()
@@ -107,14 +153,14 @@ internal fun OutboxPanel(
             liveVisit = false
         }
     }
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    if (showRecovery) OutboxRecovery(box)
     val first = rows.firstOrNull() ?: return
     val head = first.message
     val chat = chatState.transcript
     val cursor = chatState.cursor
     val step = progress[key]
     val lostAt = disconnected
-    val resume = online && expanded && rows.size == 1 && head.id == recent && head.id != held &&
+    val resume = damaged.isEmpty() && online && expanded && rows.size == 1 && head.id == recent && head.id != held &&
         editing == null && removing == null && duplicate == null && step == null &&
         chat != null && cursor != null && lostAt != null &&
         first.mayResume(chat, cursor, android.os.SystemClock.elapsedRealtime() - lostAt)

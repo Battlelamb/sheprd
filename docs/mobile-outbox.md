@@ -64,6 +64,14 @@ and secrets never participate in offline delivery or automatic replay.
 
 ## Recovery
 
+- Manual sends and retries can restart a restartable agent or wait while
+  it starts. Automatic resume still requires the original idle session.
+- On Android, a damaged record stays on this phone while readable messages
+  remain available. Automatic delivery pauses because the unreadable record
+  could belong to any chat. Use **Retry reading** after unlocking the phone.
+  Check your chats before using **Discard…**. The phone rechecks the
+  selected records and removes only those it still cannot read. Removing
+  a local copy cannot cancel a message that reached the computer.
 - A refusal permits Retry. A lost reply leaves the head locked. **Check
   delivery** reads the receipt without dispatching. Later messages wait.
 - If the outcome stays unknown, compare the chat before forgetting the

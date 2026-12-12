@@ -481,10 +481,33 @@ enum Callback {
 }
 
 fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Callback> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    // On macOS an accepted socket inherits the listener's nonblocking
+    // mode. The browser can connect before any request bytes are ready.
+    let timeout = Duration::from_secs(2);
+    stream.set_nonblocking(false).map_err(Error::Read)?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(Error::Read)?;
+    let deadline = Instant::now() + timeout;
     let mut buf = [0u8; 4096];
-    let n = stream.read(&mut buf).unwrap_or(0);
-    let req = std::str::from_utf8(&buf[..n]).unwrap_or("");
+    let mut used = 0;
+    let req = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || used == buf.len() {
+            return Ok(Callback::Ignored);
+        }
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(Error::Read)?;
+        let n = match stream.read(&mut buf[used..]) {
+            Ok(0) | Err(_) => return Ok(Callback::Ignored),
+            Ok(n) => n,
+        };
+        if let Some(end) = buf[used..used + n].iter().position(|&b| b == b'\n') {
+            break std::str::from_utf8(&buf[..used + end]).unwrap_or("");
+        }
+        used += n;
+    };
     let path = req
         .lines()
         .next()
@@ -599,6 +622,21 @@ struct TokenReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn incomplete_browser_request_never_exchanges_a_partial_code() -> std::io::Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let mut browser = TcpStream::connect(listener.local_addr()?)?;
+        let (mut stream, _) = listener.accept()?;
+        stream.set_nonblocking(true)?;
+        browser.write_all(b"GET /callback?state=known&code=partial")?;
+        browser.shutdown(std::net::Shutdown::Write)?;
+        assert!(matches!(
+            handle_callback(&mut stream, "known"),
+            Ok(Callback::Ignored)
+        ));
+        Ok(())
+    }
+
     #[test]
     fn protected_resource_and_issuer_must_match_exactly() {
         for field in ["resource", "issuer"] {

@@ -42,9 +42,23 @@ struct Slot {
 impl Slot {
     // The pool lock prevents acquiring another reference between the
     // count check and eviction. Never discard a slot with a waiting caller.
-    fn abandoned(&self) -> bool {
-        Arc::strong_count(&self.session) == 1
-            && self.session.try_lock().is_ok_and(|guard| guard.is_none())
+    fn evictable(&self, settings: &super::Settings) -> bool {
+        if Arc::strong_count(&self.session) > 1 {
+            return false;
+        }
+        let separate = settings
+            .policies
+            .get(&self.record.id)
+            .is_some_and(|p| p.separate);
+        self.touched.elapsed() >= Duration::from_secs(600)
+            || settings.find(&self.record.server.name).ok() != Some(&self.record)
+            || !self.record.server.enabled
+            || !settings.trusted(&self.record)
+            || separate == self.partition.is_empty()
+            || self
+                .session
+                .try_lock()
+                .is_ok_and(|guard| guard.as_ref().is_none_or(Upstream::stopped))
     }
 }
 impl Host {
@@ -146,22 +160,19 @@ impl Host {
         }
         Ok(active)
     }
+    #[cfg(all(test, unix))]
+    pub(super) fn session_count(&self) -> Result<usize> {
+        Ok(self.pool.lock().map_err(|_| Error::Remote)?.len())
+    }
+
     pub(super) fn prune(&self) {
         let settings = self.config.read().unwrap_or_default();
         let Ok(mut pool) = self.pool.lock() else {
             return;
         };
-        pool.retain(|slot| {
-            !slot.abandoned()
-                && !slot
-                    .session
-                    .try_lock()
-                    .is_ok_and(|guard| guard.as_ref().is_some_and(Upstream::stopped))
-                && slot.touched.elapsed() < Duration::from_secs(600)
-                && settings
-                    .active()
-                    .any(|r| r == &slot.record && r.server.enabled && settings.trusted(r))
-        });
+        let expired: Vec<_> = pool.extract_if(.., |s| s.evictable(&settings)).collect();
+        drop(pool);
+        drop(expired);
     }
     pub fn handler(&self, agent: String, cwd: PathBuf) -> impl Handler + use<> {
         Gateway {
@@ -210,13 +221,13 @@ impl Host {
         if r.server.workspace && !access.agent.is_empty() && folder != access.folder {
             return Err(Error::Changed);
         }
+        // Reap obsolete partitions across the entire pool before checking
+        // capacity. Drop their subprocesses after releasing the pool lock.
+        let settings = self.config.read()?;
+        let expired: Vec<_>;
         let session = {
             let mut pool = self.pool.lock().map_err(|_| Error::Remote)?;
-            pool.retain(|s| {
-                !s.abandoned()
-                    && s.touched.elapsed() < Duration::from_secs(600)
-                    && (s.record.id != r.id || s.record == *r)
-            });
+            expired = pool.extract_if(.., |s| s.evictable(&settings)).collect();
             if let Some(slot) = pool.iter_mut().find(|s| {
                 s.record == *r
                     && s.cwd == cwd
@@ -241,6 +252,7 @@ impl Host {
                 session
             }
         };
+        drop(expired);
         let mut guard = session.lock().map_err(|_| Error::Remote)?;
         let current = self.config.read()?;
         if !access.matches(&current, r)

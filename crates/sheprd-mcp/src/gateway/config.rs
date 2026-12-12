@@ -44,16 +44,20 @@ pub fn valid_name(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
+// Tool names can include dots and be longer than local identifiers.
+fn valid_tool_name(name: &str) -> bool {
+    (1..=128).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
 impl Server {
     pub fn validate(&self) -> Result<()> {
         if !valid_name(&self.name)
             || self.name.contains("__")
             || self.name.ends_with('_')
-            || self
-                .agents
-                .iter()
-                .chain(&self.tools)
-                .any(|s| !valid_name(s))
+            || self.agents.iter().any(|s| !valid_name(s))
+            || self.tools.iter().any(|s| !valid_tool_name(s))
         {
             return Err(Error::Invalid);
         }
@@ -114,7 +118,7 @@ impl Server {
         self.enabled && (self.agents.is_empty() || self.agents.contains(agent))
     }
     pub(super) fn permits(&self, name: &str) -> bool {
-        valid_name(name) && (self.tools.is_empty() || self.tools.contains(name))
+        valid_tool_name(name) && (self.tools.is_empty() || self.tools.contains(name))
     }
     pub fn requires_secret(&self) -> bool {
         self.auth != Auth::None || !self.secret_env.is_empty()

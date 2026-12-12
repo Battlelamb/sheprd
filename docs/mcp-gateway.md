@@ -20,9 +20,11 @@ and switch between Claude, Codex and MCP-capable ACP agents. A tool called
    Only run these commands in folders whose contents you trust.
 3. Optionally restrict agents and tools with comma-separated names such as
    `claude,codex` and `search,get_issue`. Use the upstream tool names without
-   the server prefix. Empty lists allow all. Use `custom` for a custom ACP
-   command and `external` for terminal clients. These filters control what
-   Sheprd presents. They do not isolate programs running as your OS user.
+   the server prefix. Tool names can include dots, hyphens, underscores and
+   ASCII letters and digits, up to 128 characters. Empty lists allow all.
+   Use `custom` for a custom ACP command and `external` for terminal clients.
+   These filters control what Sheprd presents. They do not isolate programs
+   running as your OS user.
 4. Choose authentication and **Save**. Use **Sign in** on the saved row for
    OAuth. Complete sign-in in your browser on this computer. Enter a public
    client ID before saving if your provider requires one. Sheprd checks the

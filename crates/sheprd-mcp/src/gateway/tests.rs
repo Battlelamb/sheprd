@@ -105,11 +105,11 @@ fn stdio_session_is_shared_and_filtered_for_each_agent() {
  echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
  read -r notification
  read -r list
- echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"hidden","inputSchema":{}},{"name":"ping","inputSchema":{"type":"object"}}]}}'
+ echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"hidden","inputSchema":{}},{"name":"search.issues","inputSchema":{"type":"object"}}]}}'
  read -r call
  echo '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"pong"}]}}'
  "#.into()],..Server::default()};
-    server.tools.insert("ping".into());
+    server.tools.insert("search.issues".into());
     server.agents.insert("codex".into());
     cfg.edit(|s| s.put(None, Record::new(server))).unwrap();
     let host = Host::new(cfg.clone());
@@ -117,14 +117,14 @@ fn stdio_session_is_shared_and_filtered_for_each_agent() {
     let mut b = host.handler("codex".into(), root.path().into());
     let mut c = host.handler("other".into(), root.path().into());
     assert!(c.tools().is_empty());
-    assert_eq!(a.tools()[0].name, "local__ping");
+    assert_eq!(a.tools()[0].name, "local__search.issues");
     assert_eq!(b.tools().len(), 1);
     assert_eq!(
         std::fs::read_to_string(root.path().join("starts")).unwrap(),
         "start\n"
     );
     let call = Call {
-        name: "local__ping".into(),
+        name: "local__search.issues".into(),
         arguments: Default::default(),
         client: None,
     };
@@ -416,7 +416,14 @@ fn exercise_browser_login(case: Login) {
         "{}?state={}&code=test",
         params["redirect_uri"], params["state"]
     );
-    let browser = thread::spawn(move || ureq::get(callback).call().unwrap().status());
+    let browser = thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build()
+            .into();
+        agent.get(callback).call().unwrap().status()
+    });
     let start = Instant::now();
     let result = cfg.finish_sign_in(&r, pending, || start.elapsed() > Duration::from_secs(5));
     assert!(browser.join().unwrap().is_success());

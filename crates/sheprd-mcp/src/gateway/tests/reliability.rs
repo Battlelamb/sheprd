@@ -425,3 +425,75 @@ fn changing_fleets_keeps_own_credentials_and_discards_borrowed_grants() {
     assert_eq!(cfg.vault().unwrap().1.len(), 1);
     assert!(cfg.grant("new", &own.key().unwrap(), None).is_err());
 }
+
+#[test]
+fn rejected_rename_preserves_approval_until_a_replacement_is_accepted() {
+    let mut s = settings();
+    let r = shared("approved");
+    s.merge(vec![r.clone()]).unwrap();
+    s.put(Some(&r), r.clone()).unwrap();
+    s.put(None, remote()).unwrap();
+    let mut next = r.clone();
+    next.version += 1;
+    next.server.name = "issues".into();
+    for _ in 0..2 {
+        s.merge(vec![next.clone()]).unwrap();
+        assert_eq!(s.find("approved").unwrap(), &r);
+        assert!(s.trusted(&r));
+    }
+    next.server.name = "accepted".into();
+    s.merge(vec![next.clone()]).unwrap();
+    assert_eq!(s.find("accepted").unwrap(), &next);
+    assert!(!s.trusted(&next));
+}
+
+#[test]
+fn tool_names_have_their_own_limits_with_and_without_an_allowlist() {
+    let mut s = remote().server;
+    for allowed in ["search.issues", &"x".repeat(128)] {
+        assert!(s.permits(allowed));
+        s.tools.insert(allowed.to_string());
+        s.validate().unwrap();
+        assert!(s.permits(allowed));
+        assert!(!s.permits("other"));
+        s.tools.clear();
+    }
+    for invalid in ["", "two words", "new\nline", &"x".repeat(129)] {
+        assert!(!s.permits(invalid));
+        s.tools.insert(invalid.to_string());
+        assert!(s.validate().is_err());
+        s.tools.clear();
+    }
+    s.agents.insert("search.issues".into());
+    assert!(s.validate().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn changing_process_sharing_reclaims_idle_slots_in_both_cleanup_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("config"));
+    let r = server("fixture");
+    cfg.edit(|s| s.put(None, r.clone())).unwrap();
+    let host = Host::new(cfg.clone());
+    let mut first = host.handler("codex".into(), root.path().into());
+    let mut second = host.handler("claude".into(), root.path().into());
+    assert_eq!(first.tools().len(), 1);
+    assert_eq!(second.tools().len(), 1);
+    assert_eq!(host.session_count().unwrap(), 1);
+    cfg.edit(|s| {
+        s.policies.entry(r.id).or_default().separate = true;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(first.tools().len(), 1);
+    assert_eq!(second.tools().len(), 1);
+    assert_eq!(host.session_count().unwrap(), 2);
+    cfg.edit(|s| {
+        s.policies.remove(&r.id);
+        Ok(())
+    })
+    .unwrap();
+    host.prune();
+    assert_eq!(host.session_count().unwrap(), 0);
+}

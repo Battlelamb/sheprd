@@ -127,7 +127,7 @@ internal fun AgentSectionHeader(
             )
         }
         Text(
-            text = section.items.size.toString(),
+            text = section.countLabel,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

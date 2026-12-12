@@ -42,6 +42,7 @@ import org.sheprd.model.FileDiff
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
 import org.sheprd.model.InstallLink
+import org.sheprd.model.LabelEdit
 import org.sheprd.model.LibraryCursor
 import org.sheprd.model.LibraryListing
 import org.sheprd.model.LibraryPurged
@@ -506,6 +507,10 @@ class RemoteClient(
     suspend fun suggestTitle(pane: String, bearer: String): String {
         @Serializable data class Answer(val title: String)
         return send<Answer>("POST", "/api/v2/chat/${seg(pane)}/title", bodyJson = "{}", bearer = bearer, timeoutSec = 100).title
+    }
+
+    suspend fun saveLabels(edit: LabelEdit, bearer: String) {
+        sendUnit("POST", "/api/v2/labels", SheprdJson.encodeToString(LabelEdit.serializer(), edit), bearer)
     }
 
     suspend fun setFavorite(favorite: Boolean, pane: String, bearer: String) {

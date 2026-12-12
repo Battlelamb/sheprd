@@ -31,6 +31,7 @@ struct WorkspaceScreen: View {
     @State private var pendingName: String?
     /// What a row's swipe asked to close, waiting for confirmation.
     @State private var closing: CloseTarget?
+    @State private var labels: AgentLabelDraft?
     #if DEBUG
     /// `-openChanges` has opened the changes.
     @State private var openedChanges = false
@@ -63,9 +64,22 @@ struct WorkspaceScreen: View {
                         show(.chat(target, title: title))
                     }
                 }
+                .sheet(item: $labels) { draft in
+                    LabelEditor(draft: draft, fleet: model.fleet)
+                        .presentationDetents([.height(draft.canShare ? 540 : 340), .large])
+                        .presentationDragIndicator(.visible)
+                }
         } else {
             ContentUnavailableView("This workspace is gone", systemImage: "folder.badge.questionmark",
                                    description: Text("It was closed in Sheprd, or its computer is not connected."))
+        }
+    }
+
+    private func manageLabels(_ key: PaneKey?) -> (@MainActor @Sendable () -> Void)? {
+        guard let key else { return nil }
+        return {
+            guard let machine = model.fleet.machines.first(where: { $0.id == key.device }), let home = machine.home else { return }
+            labels = AgentLabelDraft(key: key, host: machine.computer.name, home: home)
         }
     }
 
@@ -115,8 +129,8 @@ struct WorkspaceScreen: View {
             .navigationLinkIndicatorVisibility(.hidden)
             Section {
                 ForEach(chats) { item in
-                    RouteLink(.chat(item.key, title: item.chat.title)) {
-                        WorkspaceRowLabel(showsDisclosure: opener == nil) {
+                    RouteLink(.chat(item.key, title: item.chat.title), manageLabels: manageLabels(item.key)) {
+                        WorkspaceRowLabel(showsDisclosure: opener == nil, unread: item.unread) {
                             ChatRowLabel(item: item, showsComputer: false, showsWorkspace: false, showsPullRequest: false)
                         }
                     }
@@ -125,8 +139,8 @@ struct WorkspaceScreen: View {
                 }
                 ForEach(terminals.filter { $0.agent != nil }) { item in
                     if let route = item.route {
-                        RouteLink(route) {
-                            WorkspaceRowLabel(showsDisclosure: opener == nil) {
+                        RouteLink(route, manageLabels: manageLabels(HomeRow.agent(item).readTarget?.key)) {
+                            WorkspaceRowLabel(showsDisclosure: opener == nil, unread: item.unread) {
                                 AgentTerminalRowLabel(item: item, showsComputer: false, showsWorkspace: false, showsPullRequest: false)
                             }
                         }
@@ -705,19 +719,26 @@ private struct Summary: View {
     }
 }
 
-private struct WorkspaceRowLabel<Content: View>: View {
+struct WorkspaceRowLabel<Content: View>: View {
     var showsDisclosure = true
+    var unread = false
     @ViewBuilder var content: Content
     @ScaledMetric private var disclosureWidth = 12
 
     var body: some View {
         HStack(spacing: 8) {
             content.frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.forward")
-                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                .frame(width: disclosureWidth)
-                .opacity(showsDisclosure ? 1 : 0)
-                .accessibilityHidden(true)
+            Group {
+                if unread {
+                    UnreadDot(unread: true, side: Tokens.Size.unreadDot)
+                } else {
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        .opacity(showsDisclosure ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: disclosureWidth)
         }
     }
 }

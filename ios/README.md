@@ -15,6 +15,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   to browse saved views, discuss an issue and create a linked worktree.
 - **What it shows:** the chats and terminal tabs running in Sheprd on every
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
+- **Labels.** Tap a label to filter Home to agents with that exact label, ignoring case. This includes labels shared across a worktree. Tap the same label again or the filter’s × to clear it. To edit, long-press an agent and choose **Manage labels**. Add searches labels on the same computer and lets you create a new one. Tap a name to rename it, × to remove it, then Done to save both sections. Each accepts up to eight labels of 24 characters each.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
 - **Tabs and Settings on iPhone:** Home, Workspaces, and GitHub, and Search

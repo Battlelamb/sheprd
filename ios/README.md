@@ -63,6 +63,11 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 
 See [offline messages and delivery recovery](../docs/mobile-outbox.md).
 
+**Settings → Version** opens the changelog. Recent betas share one list
+above the production releases, newest first. Tap **View all** for the
+full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
+when promoting a build.
+
 ## Build and test
 
 Requires Xcode 27 or later (App Store uploads need the iOS 27 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).

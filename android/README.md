@@ -4,6 +4,11 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 
 See [offline messages and delivery recovery](../docs/mobile-outbox.md).
 
+**Settings → Version** opens the changelog. Recent betas share one list
+above the production releases, newest first. Tap **View all** for the
+full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
+when promoting a build.
+
 ## Highlights (À la Android)
 
 - **Material 3 Expressive + Dynamic Color:** Adapts to the device wallpaper on Android 12+, supports Light / Dark / System appearance (terminals always stay dark), edge-to-edge drawing, and predictive back gestures.
@@ -51,9 +56,14 @@ Requires JDK 21 and Android SDK 36 (`ANDROID_HOME` or `android/local.properties`
 # Run all pure-JVM unit tests (verifies against Rust fixtures, no emulator needed)
 just android-test
 
-# From android/, run Home preview tests on a connected emulator. Android uses
-# ICU for regular expressions, so a pattern can pass JVM tests and crash Home.
+# From android/, run the instrumented tests (Home opens, saved previews load)
+# on a connected emulator. Android uses ICU for regular expressions, so a
+# pattern can pass JVM tests and crash Home. CI runs these in "Android emulator
+# tests", and Play uploads wait for them.
 ./gradlew :app:connectedPlayDebugAndroidTest
+
+# Reject regex literals with a brace ICU cannot compile (seconds, no emulator)
+python3 -I tools/check_icu_regex.py
 
 # Assemble direct (sideload / OTA) debug APK (android/app/build/outputs/apk/direct/debug/app-direct-debug.apk)
 just android-build

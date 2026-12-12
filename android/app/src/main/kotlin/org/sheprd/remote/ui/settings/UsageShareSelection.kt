@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import org.sheprd.model.UsageRange
 import org.sheprd.model.UsageSummary
 import org.sheprd.model.YouRange
+import org.sheprd.model.YouSummary
 import org.sheprd.remote.data.MachineState
 
 /**
@@ -61,6 +62,10 @@ fun rememberUsageShareSelection(): UsageShareSelection = rememberSaveable(saver 
 internal data class YouScope(val device: String?, val name: String, val online: Boolean) {
     val all: Boolean
         get() = device == null
+
+    /** Failed refreshes leave the last good summary available for sharing. */
+    fun cached(entries: Map<UsageYouKey, UsageLoadEntry<YouSummary>>, range: YouRange, devices: List<String>): YouSummary? =
+        if (device == null) UsageYouStore.combined(entries, range, devices).summary else entries[UsageYouKey(device, range)]?.summary
 }
 
 /** The name a sum of every computer goes by in notes and the share sheet. */
@@ -83,12 +88,8 @@ internal fun youScope(machines: List<MachineState>, choice: String?, isOnline: (
     return YouScope(machine.computer.device, machine.computer.name, isOnline(machine))
 }
 
-/**
- * What the Cost and Tokens tabs show, for the cost card: the [summary] (null
- * while unread), the computers to ask to draw it in order, its [name], and
- * whether every read it needs has [settled].
- */
-internal data class CostShown(val summary: UsageSummary?, val targets: List<String>, val name: String, val settled: Boolean)
+/** The selected usage and the online computers available to builds without a local renderer. */
+internal data class CostShown(val summary: UsageSummary, val targets: List<String>, val name: String)
 
 /** Resolves the Cost and Tokens tabs' [range] and [host] over [machines], as the page does. */
 internal fun costShown(
@@ -102,18 +103,17 @@ internal fun costShown(
     val devices = machines.map { it.computer.device }
     val online = machines.filter(isOnline).map { it.computer.device }
     val several = machines.size > 1
-    val settled = UsageActivityStore.combinedSettled(entries, range, online) &&
-        entries.none { (key, entry) -> key.range == range && entry.loading }
     if (several && host == null) {
-        return CostShown(UsageActivityStore.combined(entries, range, devices).summary, online, ALL_COMPUTERS_NAME, settled)
+        val summary = UsageActivityStore.combined(entries, range, devices).summary ?: return null
+        return CostShown(summary, online, ALL_COMPUTERS_NAME)
     }
     val machine = if (several) {
-        val owner = host?.let { UsageActivityStore.owner(entries, it, range, devices) }
-            ?: return CostShown(null, emptyList(), "this machine", settled)
+        val owner = host?.let { UsageActivityStore.owner(entries, it, range, devices) } ?: return null
         machines.firstOrNull { it.computer.device == owner } ?: return null
     } else {
-        machines.firstOrNull(isOnline) ?: machines.first()
+        machines.first()
     }
-    val entry = entries[UsageActivityKey(machine.computer.device, range, host)]
-    return CostShown(entry?.summary, listOf(machine.computer.device), machine.computer.name, entry?.loading != true)
+    val device = machine.computer.device
+    val summary = entries[UsageActivityKey(device, range, host)]?.summary ?: return null
+    return CostShown(summary, online.filter { it == device }, machine.computer.name)
 }

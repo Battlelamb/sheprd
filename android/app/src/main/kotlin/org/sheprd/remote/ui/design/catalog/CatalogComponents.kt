@@ -541,10 +541,10 @@ internal fun SurfacesPage() {
     CatalogSection("Sheet") {
         SheetMock("New workspace") { CreateSheetBody() }
     }
-    CatalogSection("Card design picker · swipe the designs, Grid unavailable") {
+    CatalogSection("Card design picker · tap a thumbnail, Grid unavailable") {
         CardDesignPickerSample()
     }
-    CatalogSection("Cost card picker · Classic and Receipt") {
+    CatalogSection("Cost card picker · Classic, Receipt, Story and Grid") {
         CostCardPickerSample()
     }
     CatalogSection("Computer picker · All computers, counting note") {

@@ -650,6 +650,9 @@ class RemoteClient(
     suspend fun providerUsage(bearer: String): ProviderUsage = send("GET", "/api/v2/usage", bearer = bearer, timeoutSec = 30)
     suspend fun refreshProviderUsage(bearer: String): ProviderUsage = send("POST", "/api/v2/usage/refresh", bodyJson = "{}", bearer = bearer, timeoutSec = 30)
 
+    suspend fun loadHistory(bearer: String, range: String): org.sheprd.model.LoadHistory =
+        send("GET", "/api/v2/load/history?range=${q(range)}", bearer = bearer, timeoutSec = 15)
+
     /** Token and cost activity over [range] (`GET /api/v2/usage/activity`), optionally for one fleet [host]. */
     suspend fun usageActivity(bearer: String, range: String, tzMinutes: Int, host: String? = null): org.sheprd.model.UsageSummary {
         val hostQuery = host?.takeIf { it.isNotBlank() }?.let { "&host=${q(it)}" }.orEmpty()

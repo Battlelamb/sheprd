@@ -9,6 +9,7 @@ where RawValue == String, AllCases: RandomAccessCollection {
     /// The design an older computer draws whatever is asked.
     static var classic: Self { get }
     var title: String { get }
+    var isVideo: Bool { get }
     /// One short line on what the card shows.
     var blurb: String { get }
     /// The card's size in pixels, as the computer draws it.
@@ -19,6 +20,7 @@ where RawValue == String, AllCases: RandomAccessCollection {
 
 extension ShareCardDesign {
     public var id: String { rawValue }
+    public var isVideo: Bool { false }
 
     /// Width over height, for a placeholder while the card is read.
     public var aspectRatio: Double {
@@ -47,6 +49,8 @@ extension ShareCardDesign {
 public enum CostCardDesign: String, ShareCardDesign {
     case classic
     case receipt
+    case story
+    case grid
 
     public static let preferred: CostCardDesign = .classic
 
@@ -54,6 +58,8 @@ public enum CostCardDesign: String, ShareCardDesign {
         switch self {
         case .classic: "Classic"
         case .receipt: "Receipt"
+        case .story: "Story"
+        case .grid: "Grid"
         }
     }
 
@@ -61,13 +67,16 @@ public enum CostCardDesign: String, ShareCardDesign {
         switch self {
         case .classic: "The total, tiles, a bar per day"
         case .receipt: "A token receipt by model"
+        case .story: "Cost recap for stories"
+        case .grid: "Token activity by hour or day"
         }
     }
 
     public var pixelSize: (width: Int, height: Int) {
         switch self {
-        case .classic: (1200, 675)
+        case .classic, .grid: (1200, 675)
         case .receipt: (1080, 1350)
+        case .story: (1080, 1920)
         }
     }
 

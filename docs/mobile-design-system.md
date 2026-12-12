@@ -208,7 +208,7 @@ the same change.
 | `TurnCompletion` | The duration and end time under a response. Tap the row to see the full interval, token count and the turn’s steps when available. Both catalogs show examples under Controls. |
 | `ReviewChangesCard` | A completed response opens Changes for its own chat. Show the file count and added and removed lines when the agent supplied a diff. Both catalogs show the card under Controls. |
 | `NextStepPill` | The suggested next prompt. |
-| `CardDesignPicker` | A sheet of share cards to pick from before sharing: each design's preview, fetched only as it comes near, in a placeholder of its own shape, with its name and one line; Share sends the one picked and the last pick is preselected. Used by Share on X in Usage. |
+| `CardDesignPicker` | Usage → Share on X shows each design at its original aspect ratio. Cost and Tokens use two columns with a description per design. You uses three columns and describes the selected design below the grid. A checkmark and outline mark the selection, initially the last design shared. Replay animates once on selection unless motion is reduced and offers Copy Cover, Save Video and Share Video. The other designs offer Copy Image, Save Image and Share. |
 | `ContextTray` | Draft context above the Composer. A count and Preview message lead up to two rows of removable references, with overflow in a menu. Tap an item to inspect its source or recover from a changed revision. See [Draft context](mobile-draft-context.md). |
 | `MessageEditor` | Separate sheet for a saved or queued prompt. Edits text and photos without replacing the composer draft. |
 | `QueuedRow` / `QueuedPromptRow` | Computer queue. Show Edit only with a current edit token. Keep Steer now or Send now on this row. |

@@ -23,6 +23,9 @@ on:
       - 'crates/sheprd-remote-control/src/control/fleet.rs'
       - 'crates/sheprd-remote-control/src/control/fleet/**'
       - 'crates/sheprd-fleet-ffi/**'
+      - 'crates/sheprd-traces/src/**/card*'
+      - 'crates/sheprd-traces/src/**/card/**'
+      - 'assets/card-fonts/**'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
       # What runs a chat's Luau components, and the cases they are tested on.
@@ -41,6 +44,9 @@ on:
       - 'crates/sheprd-remote-control/src/control/fleet.rs'
       - 'crates/sheprd-remote-control/src/control/fleet/**'
       - 'crates/sheprd-fleet-ffi/**'
+      - 'crates/sheprd-traces/src/**/card*'
+      - 'crates/sheprd-traces/src/**/card/**'
+      - 'assets/card-fonts/**'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
       - 'design/components/**'
@@ -465,3 +471,19 @@ jobs:
             --track alpha \
             --release-name "$VERSION" \
             --notes "Sheprd ${VERSION} (commit ${SHORT_SHA}) from main."
+
+  changelog:
+    name: Refresh mobile release notes
+    needs: publish
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      # A new dispatch always deploys current main, even on a retried build.
+      # No checkout, signing keys or website secrets in this job.
+      - name: Request a website refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml --ref main --repo "$GITHUB_REPOSITORY"

@@ -6,12 +6,12 @@ import UIKit
 /// not drawn by this computer at all, with what to do about it.
 enum CardPreviewPhase {
     case loading
-    case ready(UIImage)
+    case ready(UIImage, png: Data)
     case failed(String)
     case unavailable(String)
 
     var image: UIImage? {
-        if case let .ready(image) = self { image } else { nil }
+        if case let .ready(image, _) = self { image } else { nil }
     }
 
     /// Why this card cannot be shared, when it never will be as things stand.
@@ -20,159 +20,152 @@ enum CardPreviewPhase {
     }
 }
 
-/// Picks the look of a share card: every design as a preview to swipe
-/// through, with the neighbors peeking in from the sides, a segmented row to
-/// jump to one, its name and what it shows, and one prominent button that
-/// shares the picked card. A preview still being read keeps its design's
-/// shape, so nothing moves when the card arrives. `load` is asked for each
-/// design as its page comes near, so cards are read lazily. Works for any
-/// card's designs: the You card's and the cost card's.
+/// Compare every design together. Tapping a thumbnail picks the card,
+/// and only the Share button sends it to the system share sheet.
 struct CardDesignPicker<Design: ShareCardDesign>: View {
     @Binding var selection: Design
     let phase: (Design) -> CardPreviewPhase
-    let load: (Design) -> Void
     /// While true, the button shows progress and takes no second tap.
     var preparing = false
     /// A line over the button: what is still read, or what went wrong.
     var note: String?
     var shareTitle = "Share"
+    var copyImage: () -> Void = {}
+    var saveImage: () -> Void = {}
+    var saving = false
     let share: () -> Void
 
-    /// The page scrolled to, kept in step with `selection`.
-    @State private var scrolled: Design?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
+        let compact = Design.allCases.count > 4
+        let actionTitle = selection.isVideo ? "Share Video" : shareTitle
         VStack(spacing: Tokens.Space.xl) {
-            carousel
-            Picker("Design", selection: $selection) {
-                ForEach(Array(Design.allCases)) { Text($0.title).tag($0) }
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: Tokens.Space.l), count: compact ? 3 : 2),
+                spacing: Tokens.Space.l
+            ) {
+                ForEach(Design.allCases) { design in
+                    Button { selection = design } label: {
+                        CardPreview(design: design, phase: phase(design), selected: design == selection, compact: compact)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(design == selection ? .isSelected : [])
+                }
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, Tokens.Space.xl)
-            VStack(spacing: Tokens.Space.xs) {
-                Text(selection.title).font(.headline)
-                Text(selection.blurb).font(.subheadline).foregroundStyle(.secondary)
-            }
-            .multilineTextAlignment(.center)
-            .accessibilityElement(children: .combine)
+            .disabled(preparing || saving)
             VStack(spacing: Tokens.Space.m) {
+                if compact {
+                    Text(phase(selection).unavailableReason ?? selection.blurb)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if let note {
                     Text(note)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
+                HStack(spacing: Tokens.Space.m) {
+                    Button(action: copyImage) {
+                        Text(selection.isVideo ? "Copy Cover" : "Copy Image").frame(maxWidth: .infinity)
+                    }
+                    Button(action: saveImage) {
+                        if saving && !selection.isVideo {
+                            ProgressView("Saving…").frame(maxWidth: .infinity)
+                        } else {
+                            Text(selection.isVideo ? "Save Video" : "Save Image").frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+                .buttonKind(.secondary)
+                .disabled(preparing || saving || phase(selection).image == nil)
                 Button(action: share) {
                     HStack(spacing: Tokens.Space.s) {
-                        if preparing {
+                        if preparing || (saving && selection.isVideo) {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "square.and.arrow.up")
                         }
-                        Text(preparing ? "Preparing card…" : shareTitle)
+                        Text(preparing ? "Preparing card…" : actionTitle)
                     }
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: Tokens.Size.tapTargetIOS)
                 }
                 .buttonKind(.prominent)
-                .disabled(preparing || phase(selection).unavailableReason != nil)
+                .disabled(preparing || saving || phase(selection).unavailableReason != nil)
+                .accessibilityLabel(preparing ? "Preparing card…" : actionTitle)
                 .accessibilityHint("Shares the \(selection.title) card")
             }
-            .padding(.horizontal, Tokens.Space.xl)
         }
-        .onAppear { scrolled = selection }
-        .onChange(of: scrolled) { _, page in
-            if let page, page != selection { selection = page }
-        }
-        .onChange(of: selection) { _, picked in
-            guard scrolled != picked else { return }
-            withAnimation(reduceMotion ? nil : .timingCurve(Tokens.Easing.standard, duration: Tokens.Motion.quick)) {
-                scrolled = picked
-            }
-        }
+        .padding(.horizontal, Tokens.Space.xl)
         .haptic(.selection, trigger: selection)
-    }
-
-    private var carousel: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: Tokens.Space.l) {
-                ForEach(Array(Design.allCases)) { design in
-                    CardPreview(design: design, phase: phase(design), selected: design == selection)
-                        .containerRelativeFrame(.horizontal)
-                        .id(design)
-                        .onAppear { load(design) }
-                        .onTapGesture { selection = design }
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.viewAligned)
-        .scrollPosition(id: $scrolled)
-        .scrollIndicators(.hidden)
-        .contentMargins(.horizontal, Tokens.Space.xxxl * 2, for: .scrollContent)
-        // Fills the sheet's height, so a portrait card shows large.
-        .frame(minHeight: 320, idealHeight: 400, maxHeight: .infinity)
     }
 }
 
-/// One design's card, or a placeholder of its shape while it is read.
+/// The common preview area aligns the titles across landscape and portrait cards.
 private struct CardPreview<Design: ShareCardDesign>: View {
     let design: Design
     let phase: CardPreviewPhase
     let selected: Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let compact: Bool
 
     var body: some View {
-        frame
-            .aspectRatio(design.aspectRatio, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: Tokens.Radius.sm))
-            .shadow(color: .black.opacity(selected ? 0.22 : 0.08), radius: selected ? 14 : 6, y: 4)
-            .scaleEffect(selected || reduceMotion ? 1 : 0.92)
-            .opacity(selected ? 1 : 0.7)
-            .animation(.timingCurve(Tokens.Easing.standard, duration: Tokens.Motion.quick), value: selected)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(design.title) card")
-            .accessibilityValue(status)
-            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        VStack(alignment: .leading, spacing: Tokens.Space.xs) {
+            Color.clear.aspectRatio(compact ? 0.88 : 1.4, contentMode: .fit)
+                .overlay {
+                    Color(uiColor: .tertiarySystemFill)
+                        .aspectRatio(design.aspectRatio, contentMode: .fit)
+                        .overlay { preview }
+                        .clipShape(.rect(cornerRadius: Tokens.Radius.xs))
+                }
+            HStack(spacing: Tokens.Space.xs) {
+                Text(design.title).font(.subheadline.weight(.semibold)).minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                }
+            }
+            if !compact {
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(Tokens.Space.m)
+        .background(
+            selected ? Color.accentColor.opacity(Tokens.Opacity.selected) : Color(uiColor: .secondarySystemGroupedBackground),
+            in: .rect(cornerRadius: Tokens.Radius.md)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: Tokens.Radius.md)
+                .strokeBorder(selected ? Color.accentColor : Color(uiColor: .separator), lineWidth: selected ? 2 : 1)
+        }
+        .contentShape(.rect(cornerRadius: Tokens.Radius.md))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(design.title) card")
+        .accessibilityValue(isLoading ? "Loading" : description)
     }
 
     @ViewBuilder
-    private var frame: some View {
+    private var preview: some View {
         switch phase {
-        case let .ready(image):
+        case let .ready(image, _):
             Image(uiImage: image).resizable().scaledToFit()
         case .loading:
-            placeholder { ProgressView() }
-        case let .failed(reason):
-            notice(reason, symbol: "exclamationmark.triangle.fill")
-        case let .unavailable(reason):
-            notice(reason, symbol: "arrow.down.circle")
+            ProgressView()
+        case .failed, .unavailable:
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.secondary)
         }
     }
 
-    private func notice(_ reason: String, symbol: String) -> some View {
-        placeholder {
-            VStack(spacing: Tokens.Space.s) {
-                Image(systemName: symbol).font(.title2)
-                Text(reason).font(.footnote)
-            }
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(Tokens.Space.l)
-        }
+    private var isLoading: Bool {
+        if case .loading = phase { true } else { false }
     }
 
-    private func placeholder(@ViewBuilder _ content: () -> some View) -> some View {
-        Color(.secondarySystemGroupedBackground).overlay { content() }
-    }
-
-    private var status: String {
+    private var description: String {
         switch phase {
-        case .ready: design.blurb
-        case .loading: "Loading"
+        case .loading, .ready: design.blurb
         case let .failed(reason), let .unavailable(reason): reason
         }
     }

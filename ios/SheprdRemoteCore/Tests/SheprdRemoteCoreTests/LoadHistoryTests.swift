@@ -15,6 +15,21 @@ struct LoadHistoryTests {
         #expect(history.stepText == "A bar per 30 minutes")
     }
 
+    @Test func adviceUsesPairedDailyPeaksAndPrioritizesMemory() {
+        func advice(_ cpu: Int, _ ram: Int, days: Int = 3, minutes: Int = 1440) -> String {
+            LoadHistory(stepMinutes: minutes, endMs: 0, cpu: Array(repeating: cpu, count: days),
+                        memory: Array(repeating: ram, count: days)).hardwareAdvice
+        }
+        #expect(advice(100, 100, days: 2).hasPrefix("Collecting"))
+        #expect(advice(100, 100, minutes: 30).hasPrefix("Collecting"))
+        #expect(advice(80, 85).hasPrefix("Consider more RAM"))
+        #expect(advice(80, 84).hasPrefix("Consider more CPU capacity"))
+        #expect(advice(45, 65).hasPrefix("Getting tight"))
+        #expect(advice(64, 40).hasPrefix("Room to grow"))
+        let sparse = LoadHistory(stepMinutes: 1440, endMs: 0, cpu: [90, nil, 90, 80], memory: [nil, 90, 90, 90])
+        #expect(sparse.hardwareAdvice.hasPrefix("Collecting"))
+    }
+
     @Test func namesEachStep() {
         func text(_ minutes: Int) -> String {
             LoadHistory(stepMinutes: minutes, endMs: 0, cpu: [], memory: []).stepText

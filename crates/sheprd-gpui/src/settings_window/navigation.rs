@@ -39,7 +39,7 @@ impl SettingsWindow {
                         && this.navigation_width.drag(
                             Side::start(),
                             event.bounds,
-                            event.event.position.x,
+                            crate::panel_resize::edge_x(event, cx),
                         )
                     {
                         cx.notify();

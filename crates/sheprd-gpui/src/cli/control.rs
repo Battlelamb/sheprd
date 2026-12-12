@@ -376,7 +376,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "Persistent window/global modals, secret vault, progress pill, runbooks, and cues",
     ),
     ("search", "Find a symbol or a file in the focused checkout"),
-    ("config", "Sheprd settings: path, get, set, reload, check"),
+    (
+        "config",
+        "Sheprd settings: path, list, search, get, set, unset, reload, check",
+    ),
     ("theme", "List or choose a color theme"),
     ("font", "List or choose the terminal font"),
     ("language", "The language Sheprd shows, or choose one"),

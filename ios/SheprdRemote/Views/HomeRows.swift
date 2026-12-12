@@ -57,6 +57,21 @@ enum HomeRow: Identifiable, Equatable {
     }
 }
 
+extension AgentSort.Section where Item == HomeRow {
+    /// Count hosts after filtering and separating Favorites, even when folded.
+    var recentCounts: String? {
+        guard id == AgentSort.recent.rawValue else { return nil }
+        let hosts = Set(items.lazy.map { row -> String in
+            switch row {
+            case let .chat(item): item.computer.device
+            case let .agent(item): item.computer.device
+            }
+        })
+        guard hosts.count > 1 else { return nil }
+        return String(localized: "\(items.count.formatted()) on \(hosts.count.formatted()) hosts")
+    }
+}
+
 /// Chooses how the agent lists are ordered, as the desktop's agent panel
 /// does.
 struct AgentSortMenu: View {

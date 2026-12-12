@@ -2,8 +2,8 @@
 //! given (a new branch, or a local one as it is), or in a checkout of the
 //! repository that exists already, with a chat or a shell in it.
 //!
-//! A worktree of a repository Herdr 1 already shows is made by Herdr 1 from
-//! that repository's workspace, as Sheprd's own new worktree is, so it
+//! Without an explicit backend, a worktree of a repository Herdr 1 shows
+//! is made by Herdr 1 from that repository’s workspace, so it
 //! joins the repository's group in every client. Its chat starts in the
 //! shell Herdr 1 opens there, as the desktop's does, so the workspace holds
 //! the chat alone and no idle shell beside it. Any other new workspace goes
@@ -16,7 +16,9 @@ use super::{
 };
 use crate::native::changes::local::git;
 use serde_json::{Value, json};
+use sheprd_backend::WorktreeBackend as Backend;
 use sheprd_chat_protocol::Agent;
+use sheprd_client::herdr::AgentKind;
 use std::path::{Path, PathBuf};
 
 /// What a phone's new workspace asks for.
@@ -47,19 +49,112 @@ pub(crate) struct NewWorkspace<'a> {
     pub(crate) title: Option<&'a str>,
 }
 
-/// What the new workspace's first pane runs: a chat, with the program
-/// that starts it, or the checkout's shell, which needs no program.
+impl NewWorkspace<'_> {
+    /// Outside Herdr 1 an existing checkout is a folder like any other.
+    fn in_checkout(self) -> Self {
+        match self.checkout {
+            Some(cwd) => Self {
+                cwd,
+                base: None,
+                branch: None,
+                checkout: None,
+                ..self
+            },
+            None => self,
+        }
+    }
+}
+
+/// The program to run in the workspace’s first pane.
 #[derive(Clone, Debug)]
 pub(super) enum Landing {
     Chat(Agent, Launcher),
     Shell,
+    Agent(AgentKind),
+    T3 { program: PathBuf, token: PathBuf },
+}
+
+impl Landing {
+    /// T3 reads its endpoint from the command line, unlike a regular chat.
+    pub(super) fn chat_argv(&self, endpoint: &str) -> Option<Vec<String>> {
+        match self {
+            Self::Shell | Self::Agent(_) => None,
+            Self::Chat(agent, launcher) => Some(launcher.argv(*agent)),
+            Self::T3 { program, token } => Some(vec![
+                program.to_string_lossy().into_owned(),
+                "t3".into(),
+                "--new".into(),
+                "--token-file".into(),
+                token.to_string_lossy().into_owned(),
+                "--endpoint".into(),
+                endpoint.to_owned(),
+            ]),
+        }
+    }
+}
+
+fn t3_token() -> Option<PathBuf> {
+    sheprd_client::local_path::home_dir()
+        .map(|home| home.join(".sheprd-t3-token"))
+        .filter(|token| token.is_file())
 }
 
 impl Hub {
+    /// Check availability without starting a daemon just to show the menu.
+    /// Offline hubs never probe the machine running the tests.
+    pub(crate) async fn workspace_options(&self) -> Result<(Vec<Backend>, Vec<AgentKind>)> {
+        let herdr = self.primary.borrow().connected || self.sessions.first_connected().is_some();
+        let active = self.active_core().is_some();
+        let search = self.search_program;
+        let program = self.program().is_some();
+        on_core(move || {
+            let login = search.then(sheprd_client::login_env::path).flatten();
+            let installed = |name| search && super::wake::find(name, login.as_deref()).is_some();
+            let core = active || installed(sheprd_core_client::PROGRAM);
+            let tmux = cfg!(feature = "tmux") && installed("tmux");
+            let mut offered = Vec::new();
+            if core {
+                offered.push(Backend::CORE);
+            }
+            if herdr {
+                offered.push(Backend::HERDR);
+            }
+            if tmux {
+                offered.push(Backend::TMUX);
+            }
+            if search && program && t3_token().is_some() {
+                let uses_tmux = super::wake::settings_path().is_some_and(|path| {
+                    super::wake::chosen(&path) == sheprd_backend::TerminalBackend::Tmux
+                });
+                let ready = if uses_tmux { tmux } else { core };
+                if ready {
+                    offered.push(Backend::T3);
+                }
+            }
+            let terminals = AgentKind::ALL
+                .into_iter()
+                .filter(|agent| installed(agent.binary()))
+                .collect();
+            Ok((offered, terminals))
+        })
+        .await
+    }
+
+    /// Creation has already succeeded. A prompt that could not be confirmed
+    /// is reported separately so retrying never creates another worktree.
+    pub(crate) async fn prompt_new_agent(&self, pane: String, prompt: String) -> bool {
+        let Some(core) = self.active_core() else {
+            return false;
+        };
+        on_core(move || core.prompt_new_agent(&pane, &prompt))
+            .await
+            .is_ok()
+    }
+
     /// Creates `new`, answering its workspace and its chat's pane. While a
     /// core answers the chat starts there.
     pub(crate) async fn create_workspace(&self, new: NewWorkspace<'_>) -> Result<CreatedWorkspace> {
-        self.create_finder(new, None).await
+        self.create_finder(new, None, None, None).await
     }
 
     /// [`Self::create_workspace`], whose chat looks for what a search did
@@ -68,6 +163,8 @@ impl Hub {
         &self,
         new: NewWorkspace<'_>,
         find: Option<&Path>,
+        backend: Option<Backend>,
+        terminal: Option<AgentKind>,
     ) -> Result<CreatedWorkspace> {
         // As in [`Hub::start_chat`]: the program here cannot run in a
         // distribution, and a core would open the chat on this computer.
@@ -76,12 +173,41 @@ impl Hub {
         }
         // A shell needs no chat program, so a computer without one can
         // still open a terminal.
-        let landing = if new.shell {
+        let landing = if backend == Some(Backend::T3) {
+            let token =
+                on_core(|| t3_token().ok_or(Error::BackendUnavailable(Backend::T3))).await?;
+            Landing::T3 {
+                program: self.program().ok_or(Error::ProgramMissing)?,
+                token,
+            }
+        } else if let Some(agent) = terminal {
+            Landing::Agent(agent)
+        } else if new.shell {
             Landing::Shell
         } else {
             Landing::Chat(new.agent, self.finder(find).await?)
         };
-        let core = self.core_for_work().await?;
+        // An explicit choice takes precedence over the repository owner and
+        // host preference. Never start a different daemon on a failed choice.
+        if let Some(chosen) = backend.filter(|choice| *choice != Backend::HERDR) {
+            let new = new.in_checkout();
+            #[cfg(feature = "tmux")]
+            if chosen == Backend::TMUX || (chosen == Backend::T3 && self.wants_tmux(None).await) {
+                return self.tmux_workspace(new, &landing).await;
+            }
+            #[cfg(not(feature = "tmux"))]
+            if chosen == Backend::TMUX {
+                return Err(Error::BackendUnavailable(chosen));
+            }
+            return self
+                .core_workspace(self.selected_core().await?, new, &landing)
+                .await;
+        }
+        let core = if backend.is_none() {
+            self.core_for_work().await?
+        } else {
+            None
+        };
         if new.checkout.is_some() || new.branch.is_some() {
             let session = new.session.filter(|name| self.sessions.get(name).is_some());
             let cwd = PathBuf::from(new.cwd);
@@ -106,7 +232,7 @@ impl Hub {
             match (repository, new.checkout, new.branch) {
                 (Some(source), Some(path), _) => {
                     return self
-                        .herdr_1_checkout(&source.workspace, path, new, &landing)
+                        .herdr_1_checkout(&source.workspace, path, new, &landing, backend.is_some())
                         .await;
                 }
                 (Some(source), None, Some(branch)) => {
@@ -121,17 +247,10 @@ impl Hub {
                 _ => {}
             }
         }
-        // Elsewhere an existing checkout is a folder like any other.
-        let new = match new.checkout {
-            Some(path) => NewWorkspace {
-                base: None,
-                branch: None,
-                checkout: None,
-                cwd: path,
-                ..new
-            },
-            None => new,
-        };
+        let new = new.in_checkout();
+        if backend == Some(Backend::HERDR) {
+            return self.herdr_1_workspace(new, &landing).await;
+        }
         // tmux keeps no Herdr 1 session: work asked for in a named one stays
         // there.
         #[cfg(feature = "tmux")]
@@ -191,6 +310,8 @@ impl Hub {
             let named = match &landing {
                 Landing::Chat(agent, _) => agent.display_name(),
                 Landing::Shell => SHELL_TITLE,
+                Landing::Agent(agent) => agent.name(),
+                Landing::T3 { .. } => Backend::T3.label(),
             };
             // Kept in the core's shared document at once, titled as the
             // phone shows it; its label still asks a desktop to keep it.
@@ -236,6 +357,7 @@ impl Hub {
         path: &str,
         new: NewWorkspace<'_>,
         landing: &Landing,
+        explicit: bool,
     ) -> Result<CreatedWorkspace> {
         let mut params = json!({"workspace_id": repository, "path": path, "focus": false});
         if let Some(title) = new.title {
@@ -247,10 +369,39 @@ impl Hub {
         }
         let workspace = answered(&opened["workspace"]["workspace_id"])?;
         let pane = match landing {
-            Landing::Chat(agent, _) => self.start_chat(&workspace, *agent, None).await?,
-            Landing::Shell => self.new_terminal(&workspace).await?,
+            Landing::Chat(agent, _) if !explicit => {
+                self.start_chat(&workspace, *agent, None).await?
+            }
+            Landing::Shell if !explicit => self.new_terminal(&workspace).await?,
+            _ => {
+                // start_chat and new_terminal consult the host preference.
+                // An explicit Herdr 1 tab must stay in this session.
+                let tab = self
+                    .call(
+                        ApiMethod::TabCreate,
+                        json!({
+                            "workspace_id": workspace, "cwd": path, "focus": false,
+                        }),
+                    )
+                    .await?;
+                let (_, pane) = created_tab(&tab).ok_or(Error::Response)?;
+                self.start_in_shell(&pane, landing).await?;
+                pane
+            }
         };
         Ok(CreatedWorkspace { workspace, pane })
+    }
+
+    async fn start_in_shell(&self, pane: &str, landing: &Landing) -> Result<()> {
+        match landing {
+            Landing::Chat(agent, launcher) => {
+                self.run_line(pane, &direct_command_line(launcher, *agent))
+                    .await
+            }
+            Landing::Agent(agent) => self.run_line(pane, agent.binary()).await,
+            Landing::Shell => Ok(()),
+            Landing::T3 { .. } => Err(Error::BackendUnavailable(Backend::T3)),
+        }
     }
 
     /// The workspace Herdr 1 `answer`ed with its first pane, a shell in its
@@ -258,15 +409,9 @@ impl Hub {
     async fn land_in_root(&self, answer: &Value, landing: &Landing) -> Result<CreatedWorkspace> {
         let workspace = answered(&answer["workspace"]["workspace_id"])?;
         let pane = answered(&answer["root_pane"]["pane_id"])?;
-        if let Landing::Chat(agent, launcher) = landing {
-            // The program path rides in this line because the pane was not
-            // made with it.
-            self.run_line(&pane, &direct_command_line(launcher, *agent))
-                .await
-                .inspect_err(|error| {
-                    tracing::warn!(%error, %workspace, "A new worktree's chat did not start; the worktree stays");
-                })?;
-        }
+        self.start_in_shell(&pane, landing).await.inspect_err(|error| {
+            tracing::warn!(%error, %workspace, "A new worktree's agent did not start; the worktree stays");
+        })?;
         Ok(CreatedWorkspace { workspace, pane })
     }
 
@@ -287,8 +432,7 @@ impl Hub {
         let workspace = answered(&opened["workspace"]["workspace_id"])?;
         let Some(branch) = new.branch else {
             let Landing::Chat(agent, launcher) = landing else {
-                let pane = answered(&opened["root_pane"]["pane_id"])?;
-                return Ok(CreatedWorkspace { workspace, pane });
+                return self.land_in_root(&opened, landing).await;
             };
             let response = self
                 .call(

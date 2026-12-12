@@ -12,9 +12,20 @@ enum LibrarySaver {
         }
     }
 
-    static func saveToPhotos(_ file: URL, video: Bool) async throws {
+    private static func requestAccess() async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { throw Denied() }
+    }
+
+    static func saveImageToPhotos(_ png: Data) async throws {
+        try await requestAccess()
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: nil)
+        }
+    }
+
+    static func saveToPhotos(_ file: URL, video: Bool) async throws {
+        try await requestAccess()
         try await PHPhotoLibrary.shared().performChanges {
             PHAssetCreationRequest.forAsset().addResource(with: video ? .video : .photo, fileURL: file, options: nil)
         }

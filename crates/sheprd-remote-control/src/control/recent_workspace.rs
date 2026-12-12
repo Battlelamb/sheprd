@@ -29,6 +29,11 @@ pub struct RecentWorkspace {
     pub opens: String,
     #[serde(default)]
     pub agent: String,
+    /// WorktreeBackend wire name, kept opaque for newer phones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
     /// The phone chose this computer for its room, not by name.
     #[serde(default)]
     pub least_busy: bool,
@@ -45,6 +50,14 @@ impl RecentWorkspace {
         };
         !self.folder.trim().is_empty()
             && plain(&self.folder, MAX_FOLDER_CHARS)
+            && self
+                .terminal
+                .as_deref()
+                .is_none_or(|name| plain(name, MAX_VALUE_CHARS))
+            && self
+                .backend
+                .as_deref()
+                .is_none_or(|name| plain(name, MAX_VALUE_CHARS))
             && [&self.project, &self.start, &self.opens, &self.agent]
                 .into_iter()
                 .all(|value| plain(value, MAX_VALUE_CHARS))

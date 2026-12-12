@@ -56,6 +56,8 @@ pub(crate) type Connect<'a> =
 pub(crate) enum Menu {
     /// The agents the chat may still switch to.
     Agent,
+    HomeHosts,
+    HomeModes,
     /// The agent's older list of session modes.
     Modes,
     /// The choices of one setting, by id.
@@ -123,8 +125,8 @@ pub(crate) struct ChatPane {
     pub(crate) list: ListState,
     list_history: super::session::HistoryState,
     list_keys: Vec<(EntryId, u64)>,
-    /// Where the pointer holds the scrollbar's thumb, from its top.
-    pub(crate) thumb_grab: f32,
+    /// The scrollbar's hold and the column its track runs down.
+    pub(crate) thumb: super::view::scrollbar::Hold,
     list_snapshots: u64,
     pub(crate) menu: Option<Menu>,
     /// The search field over a long menu while one is open, with the
@@ -154,6 +156,7 @@ pub(crate) struct ChatPane {
     /// the default of opening the first failed one.
     pub(crate) rail_ci_toggled: HashSet<u64>,
     pub(crate) rail_state: super::rail_state::RailPanelState,
+    pub(super) place: super::home::Place,
     /// The `/resume` picker's project folders, found when it opens.
     pub(crate) resume: super::resume::Picker,
     /// A read-only overlay owns the keyboard without installing an input handler.
@@ -207,20 +210,6 @@ impl ChatPane {
     /// being copied: letting the pane go would lose them.
     pub(crate) fn holds_unsent_files(&self) -> bool {
         !self.attachments.is_empty() || self.uploading > 0 || !self.uploads.is_empty()
-    }
-
-    /// What the composer's round button does with `text` in the field: as in
-    /// the phone app, it stops a running turn while nothing is written or
-    /// attached, and sends only once something is.
-    pub(crate) fn send_button(&self, text: &str) -> SendButton {
-        let drafted = !text.trim().is_empty() || !self.attachments.is_empty() || self.uploading > 0;
-        let status = &self.session.transcript().status;
-        match (drafted, status) {
-            (false, sheprd_chat_protocol::Status::Working) => SendButton::Stop,
-            (true, status) if status.accepts_prompts() => SendButton::Send,
-            (true, _) if super::view::sign_in::wants_code(self) => SendButton::Send,
-            _ => SendButton::Off,
-        }
     }
 
     /// Whether a callback made for `target` at `cursor` still applies: the
@@ -312,7 +301,7 @@ impl ChatPane {
             error: None,
             expanded: HashSet::new(),
             failures: 0,
-            thumb_grab: 0.,
+            thumb: Default::default(),
             generation: 0,
             glide,
             history: Default::default(),
@@ -333,6 +322,7 @@ impl ChatPane {
             #[cfg(feature = "integration-test")]
             preview: false,
             rail: true,
+            place: Default::default(),
             resume: Default::default(),
             rail_folds: Default::default(),
             rail_ci_toggled: HashSet::new(),
@@ -631,6 +621,7 @@ enum SelectedRoute {
 /// Every chat pane of the window's daemon, in its snapshot's order.
 #[derive(Default)]
 pub(crate) struct Chats {
+    pub(super) home: super::home::Cache,
     /// Visual workers running, including those of panes since hidden or gone.
     pub(crate) active_visual_jobs: usize,
     /// The agents installed on each host new chats may start on.
@@ -883,7 +874,10 @@ impl Chats {
             let Some(cursor) = pane.session.since() else {
                 continue;
             };
-            if !self.auto_accepted.insert(cursor.epoch) || pane.session.transcript().auto_accept {
+            if !self.auto_accepted.insert(cursor.epoch)
+                || pane.session.transcript().auto_accept
+                || self.home.carrying(&pane.target.endpoint)
+            {
                 continue;
             }
             pane.error = pane

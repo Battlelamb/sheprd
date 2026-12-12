@@ -1,5 +1,22 @@
 import Foundation
 
+/// Wire names shared with the desktop worktree dialog.
+public enum WorktreeBackend: String, CaseIterable, Codable, Sendable, Hashable {
+    case herdr, core = "herdr-core", t3 = "t3code", tmux
+
+    public var label: String {
+        switch self {
+        case .herdr, .core: "Herdr"
+        case .tmux: "tmux"
+        case .t3: "T3 Code"
+        }
+    }
+
+    public var availabilityHint: String? {
+        self == .herdr ? "Using Herdr 1 because Herdr 2 is unavailable on this computer." : nil
+    }
+}
+
 /// What a new workspace or chat may start with (`GET /api/v2/new`): the
 /// agents Sheprd can run, and the only folders a workspace may open in.
 public struct NewOptions: Codable, Hashable, Sendable {
@@ -14,6 +31,30 @@ public struct NewOptions: Codable, Hashable, Sendable {
     /// The computer answers quick questions (`AskQuestion`); nil from one
     /// too old to.
     public var asks: Bool?
+    public var backends: [String]?
+    public var terminals: [String]?
+
+    public var offeredBackends: [WorktreeBackend] {
+        guard let backends else { return [] }
+        // One Herdr segment, with the actual wire value the host should launch.
+        let hasCore = backends.contains(WorktreeBackend.core.rawValue)
+        return WorktreeBackend.allCases.filter {
+            backends.contains($0.rawValue) && !($0 == .herdr && hasCore)
+        }
+    }
+
+    /// Older computers route work themselves. Never send a choice they ignore.
+    public func backend(preferring last: String?) -> WorktreeBackend? {
+        let offered = offeredBackends
+        if let last, let found = offered.first(where: { $0.rawValue == last }) { return found }
+        return offered.first
+    }
+
+    /// A share must deliver its contents. Only Herdr 2 accepts a first
+    /// terminal prompt, and pictures always need a chat.
+    public func shareTerminals(backend: WorktreeBackend?, hasPictures: Bool) -> [String] {
+        backend == .core && !hasPictures ? terminals ?? [] : []
+    }
 
     public struct Root: Codable, Hashable, Sendable, Identifiable {
         public var path: String
@@ -135,6 +176,13 @@ public struct AgentChoice: Codable, Hashable, Sendable, Identifiable {
 public struct NewSources: Codable, Hashable, Sendable {
     /// Local branches no checkout has, most recently committed first.
     public var branches: [String]
+    public var bases: [Base]?
+
+    public struct Base: Codable, Hashable, Sendable {
+        public var name: String
+        public var commit: String
+        public var label: String { "\(name) · \(commit.prefix(8))" }
+    }
     /// Checkouts of the repository no workspace has open.
     public var checkouts: [Checkout]
     /// Where its pull requests and issues are listed; `nil` when no
@@ -194,6 +242,9 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
     public var source: Source?
     /// What the first pane runs; left out, a chat.
     public var opens: Opens?
+    public var backend: WorktreeBackend?
+    public var base: String?
+    public var terminal: String?
     /// A workspace of its own even when one is already in `cwd`, as a chat
     /// outside any project asks for; left out, a new workspace in a folder
     /// joins the one the computer keeps there.
@@ -260,7 +311,8 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         case chat, shell
     }
 
-    public init(cwd: String, branch: String = "", agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil, separate: Bool? = nil, find: Find? = nil) {
+    public init(cwd: String, branch: String = "", agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil, separate: Bool? = nil, find: Find? = nil,
+                backend: WorktreeBackend? = nil, base: String? = nil, terminal: String? = nil) {
         self.cwd = cwd
         self.branch = branch
         self.agent = agent
@@ -271,8 +323,17 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         self.title = title
         self.source = source
         self.opens = opens
+        self.backend = backend
+        self.base = base
+        self.terminal = terminal
         self.separate = separate
         self.find = find
+    }
+
+    /// Keep the checkout budget, then allow 90s for agent readiness and 30s for delivery and polling.
+    public var shareCreationTimeout: Duration {
+        terminal != nil && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? .seconds(210) : .seconds(90)
     }
 
     /// The name of a workspace in no project: the title typed, or else the
@@ -305,6 +366,52 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
             CharacterSet.controlCharacters.contains($0) ? " " : $0
         }))
         return spaced.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Keep namespaces and case, replacing characters the computer refuses.
+    public static func branchText(_ text: String) -> String {
+        var result = ""
+        for scalar in text.unicodeScalars.prefix(200) {
+            let allowed = scalar.isASCII && CharacterSet.alphanumerics.contains(scalar)
+            let next = allowed || "_./-".unicodeScalars.contains(scalar) ? Character(scalar) : "-"
+            if result.isEmpty && "-./".contains(next) { continue }
+            if next == "/" && result.last == "/" { continue }
+            if next == "." && (result.last == "." || result.last == "/") { continue }
+            result.append(next)
+        }
+        return result
+    }
+
+    /// The daemon checks the branch properly; this only catches typos
+    /// before the round trip.
+    public static func plausibleBranch(_ name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        return !name.isEmpty && !name.contains(" ") && !name.contains("..") && !name.hasPrefix("-")
+            && !name.hasSuffix("/") && !name.hasSuffix(".") && !name.hasSuffix(".lock")
+    }
+
+    /// Lowercase ASCII letters and digits, every other run one dash, at
+    /// most `limit` long, as the desktop's `slug`.
+    public static func branchSlug(_ text: String, limit: Int) -> String {
+        var slug = ""
+        var lastWasDash = false
+        for scalar in text.unicodeScalars {
+            if slug.count >= limit { break }
+            if scalar.isASCII, CharacterSet.alphanumerics.contains(scalar) {
+                slug.append(Character(scalar).lowercased())
+                lastWasDash = false
+            } else if !lastWasDash, !slug.isEmpty {
+                slug.append("-")
+                lastWasDash = true
+            }
+        }
+        while slug.hasSuffix("-") { slug.removeLast() }
+        return slug
+    }
+
+    public static func branch(title: String, proposal: String) -> String {
+        let slug = branchSlug(title, limit: 60)
+        return slug.isEmpty ? proposal : "worktree/\(slug)"
     }
 
     /// The branch proposed for `seed`, the same one the desktop's new

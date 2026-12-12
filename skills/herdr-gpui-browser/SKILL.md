@@ -666,6 +666,7 @@ what Sheprd shows or keeps.
 | Close only definitively finished Herdr 2 agent tabs in your workspace without changing focus | `sheprd tab close-finished [ID...] [--dry-run]` |
 | Read the alerts the user may have missed | `sheprd window alerts` |
 | Block until something happens in the app | `sheprd wait tab-closed ID --timeout 600`, `sheprd events --follow` |
+| Find settings by key or description and see current file values | `sheprd config search WORDS --json`, `sheprd config list --json` |
 | Read or change a Sheprd setting | `sheprd config get KEY`, `sheprd config set KEY VALUE` |
 | Install agents or rerun the setup script on a saved cloud machine | `sheprd config set cloud.agents '["claude"]'`, `sheprd cloud setup ID` |
 | Get cloud machines of your own (the user confirms once), and wait until they are ready | `sheprd cloud create coder --count 3 --json`, `sheprd cloud wait BATCH --timeout 600 --json` |

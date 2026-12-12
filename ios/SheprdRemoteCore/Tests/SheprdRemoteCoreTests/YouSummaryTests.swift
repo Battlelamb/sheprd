@@ -114,7 +114,7 @@ struct YouSummaryTests {
     }
 
     @Test func namesCardDesigns() {
-        #expect(YouCardDesign.allCases.map(\.rawValue) == ["classic", "receipt", "story", "grid"])
+        #expect(YouCardDesign.allCases.map(\.rawValue) == ["classic", "receipt", "story", "grid", "square", "replay"])
         #expect(YouCardDesign.stored(nil) == .classic)
         #expect(YouCardDesign.stored("receipt") == .receipt)
         #expect(YouCardDesign.stored("poster") == .classic)

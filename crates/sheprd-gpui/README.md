@@ -959,6 +959,22 @@ together; invalid edits keep the last valid settings and show a load error.
 Reload waits while a theme preview/save is active. The manual GUI config reload
 action remains available; daemon config reload is separate.
 
+To adjust vertical scrollbars, put either or both of these config-only
+settings above the first table in `config-gpui.local.toml`. Values are whole
+numbers in logical pixels.
+
+```toml
+scrollbar_width = 6        # Resting width, 2–12
+scrollbar_grab_width = 24  # Hover and drag area, 8–48 (default 16)
+```
+
+The thumb defaults to 6 pixels and doubles in width on hover or drag, up to
+12 pixels. Increase `scrollbar_grab_width` to make it easier to catch without
+changing its appearance. The grab area always covers at least the expanded
+thumb and its 2-pixel outer margin. This applies to chat, orchestrator,
+review and Settings. Terminal scrollbars keep a one-column grab area to
+preserve text selection. Update notes display only the resting thumb.
+
 Settings opens a separate, reusable native window with **Appearance, Fonts,
 Indicators, Sound, Notifications, Integrations, Plugins, Code, and General** in
 a sidebar. General lists every optional `[features]` flag with a switch and a
@@ -2641,8 +2657,10 @@ process details or agent sessions, which is why Teleport uses the CLI.
 ## Where A New Worktree Opens
 
 In **New worktree**, **Backend** shows the selection for this checkout. Choose
-**Herdr 1**, **Herdr 2**, **tmux** (in tmux-enabled builds), or **T3 Code**
-before creating it. For T3 Code, pair once on the destination host with
+**Herdr**, **T3 Code**, or **tmux** when available on the destination host.
+Sheprd remembers the last choice and defaults to Herdr. Herdr uses Herdr 2
+when available. A muted note explains when Sheprd falls back to Herdr 1.
+For T3 Code, pair once on the destination host with
 `sheprd-t3 pair --token-file ~/.sheprd-t3-token`. Sheprd starts a T3 thread
 in the new checkout and opens it as a chat. The dialog choice applies to this
 creation and leaves the terminal preference in Settings intact.
@@ -3988,6 +4006,28 @@ the tabs, `trailing` at the strip's right end, and `button` shows one named
 button for the agent last started, the others sliding out beside it; `off`
 hides them. Settings > General picks one while ACP chats are on, and
 `sheprd config set chat.launcher beside` sets it from a script.
+
+**Chat home.** An empty local chat opens with **What should we work on?**
+The row under the composer shows the current computer, branch when known,
+and the agent’s mode. Click the mode to see permissions, or press Shift+Tab
+in an idle local composer to cycle modes. **Here** sends to this chat.
+Choose **New worktree** to branch from the displayed base, or click the
+computer to choose another online host. **Here** on another host uses the
+repository’s main checkout there. The new chat uses herdr-core and carries
+the current agent and settings. For a new worktree, Sheprd waits up to
+five minutes for setup on the destination, including the trust decision.
+The agent starts when setup succeeds, you skip it, or there is no script.
+The draft stays until the new chat accepts it. A launch failure can leave
+a checkout or chat open on the destination.
+The command `sheprd worktree create --agent codex --prompt "Run the tests" --yes`
+starts a worktree chat in the background.
+
+When available, cards offer to investigate failed default-branch checks,
+review a pull request already assigned to you for review, or continue a
+handoff from this branch or repository. Clicking a card adds a prompt to
+your draft for you to edit and send. Recent sessions come from the same
+local index as `/resume` and include the repository’s other worktrees.
+Selecting one shows its open chat or resumes it in a new tab.
 
 **Company endpoints.** Variables in `[chat.env]` go into the environment of
 every chat's tab, on this machine or an SSH host: `GH_HOST` for Copilot on

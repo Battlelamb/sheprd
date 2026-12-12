@@ -62,10 +62,22 @@ impl Place {
                 .and_then(worktree_name)
                 .map_or(Checkout::Main, Checkout::Linked)
         });
+        // A workspace Herdr's worktree actions did not make, such as a
+        // chat's, still runs in a worktree folder Herdr laid out.
+        let layout = tree
+            .is_none()
+            .then(|| root.or(folder.as_deref()).and_then(laid_out))
+            .flatten();
+        let (repository, checkout) = match layout {
+            Some((repository, name)) => (Some(repository), Some(Checkout::Linked(name))),
+            None => (
+                tree.map(|tree| bounded(&tree.label))
+                    .filter(|name| !name.is_empty()),
+                checkout,
+            ),
+        };
         Self {
-            repository: tree
-                .map(|tree| bounded(&tree.label))
-                .filter(|name| !name.is_empty()),
+            repository,
             checkout,
             folder,
             ahead_behind: workspace.and_then(|workspace| workspace.git_ahead_behind),
@@ -99,6 +111,19 @@ fn worktree_name(path: &str) -> Option<String> {
         .next()?;
     let name = name.strip_prefix("worktree-").unwrap_or(name);
     (!name.is_empty()).then(|| bounded(name))
+}
+
+/// The repository and worktree of a folder in Herdr's worktree layout,
+/// `…/worktrees/<repository>/<worktree>`, or below one.
+fn laid_out(path: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = path
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect();
+    let at = parts.iter().rposition(|part| *part == "worktrees")?;
+    let repository = bounded(parts.get(at + 1)?);
+    let name = worktree_name(parts.get(at + 2)?)?;
+    (!repository.is_empty()).then_some((repository, name))
 }
 
 /// Whether `branch` only repeats `worktree`, as Herdr's worktree actions name

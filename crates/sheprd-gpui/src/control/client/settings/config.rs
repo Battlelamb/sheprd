@@ -4,7 +4,7 @@
 use super::{Context, Output, not_running, refused, settings};
 use crate::{
     cli::control::ConfigCommand,
-    config::{Config, Layer, daemon_config_path, parse_value},
+    config::{Config, Setting, daemon_config_path, parse_value},
     control::{
         ErrorCode,
         protocol::{
@@ -23,6 +23,8 @@ pub(in crate::control::client) fn config(
 ) -> crate::Result<Output> {
     match command {
         ConfigCommand::Path => paths(),
+        ConfigCommand::List => list(Config::catalog()?, ""),
+        ConfigCommand::Search(query) => list(Config::catalog()?, &query),
         ConfigCommand::Get(key) => get(&key),
         ConfigCommand::Set { key, value } => {
             let value = parse_value(&value);
@@ -68,14 +70,38 @@ fn get(key: &str) -> crate::Result<Output> {
             format!("{key} is not set; config-gpui.toml lists every setting"),
         ));
     };
-    let source = match layer {
-        Layer::Local => "local",
-        Layer::Default => "default",
-    };
+    let source = layer.name();
     Output::data(
         value.to_string(),
         &json!({ "key": key, "value": value, "source": source }),
     )
+}
+
+fn list(mut settings: Vec<Setting>, query: &str) -> crate::Result<Output> {
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    if !words.is_empty() {
+        settings.retain(|setting| {
+            let text = format!("{} {}", setting.key, setting.description).to_lowercase();
+            words.iter().all(|word| text.contains(word))
+        });
+    }
+    if settings.is_empty() {
+        return Ok(Output::data("No matching settings.", &settings)?.nothing());
+    }
+    let text = settings
+        .iter()
+        .map(|setting| {
+            let value = match &setting.value {
+                Some(value) => format!("{value}  [{}]", setting.source),
+                None if setting.redacted => format!("<redacted>  [{}]", setting.source),
+                None => "<unset>".to_owned(),
+            };
+            format!("{} = {value}\n    {}", setting.key, setting.description)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Output::data(text, &settings)
 }
 
 /// The problems loading would find, and the configured fonts the running
@@ -129,3 +155,6 @@ fn check(context: &Context) -> crate::Result<Output> {
         format!("{}{fonts}", problems.join("\n")),
     ))
 }
+
+#[cfg(test)]
+mod tests;

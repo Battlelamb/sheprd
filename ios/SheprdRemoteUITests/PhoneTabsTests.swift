@@ -6,6 +6,32 @@ import XCTest
 /// and the Search tab finds chats and GitHub items.
 final class PhoneTabsTests: XCTestCase {
     @MainActor
+    func testWorkspaceBackendIsSelectableInOneTap() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Opens New Workspace from the iPhone tab bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let create = app.buttons["newWorkspace"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+
+        let segments = app.segmentedControls.buttons
+        let herdr = segments["Herdr"]
+        XCTAssertTrue(herdr.waitForExistence(timeout: 5))
+        XCTAssertFalse(segments["Herdr 1"].exists)
+        XCTAssertFalse(segments["Herdr 2"].exists)
+        for label in ["tmux", "T3 Code"] {
+            XCTAssertTrue(segments[label].isHittable, label)
+        }
+        segments["tmux"].tap()
+        XCTAssertTrue(segments["tmux"].isSelected)
+        herdr.tap()
+        XCTAssertTrue(herdr.isSelected)
+        XCTAssertFalse(segments["tmux"].isSelected)
+    }
+
+    @MainActor
     func testSearchReopensWithKeyboard() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
         continueAfterFailure = false

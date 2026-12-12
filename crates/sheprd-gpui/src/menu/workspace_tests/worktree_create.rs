@@ -12,6 +12,7 @@ fn new_worktree_dialog_proposes_a_branch_and_previews_its_checkout(cx: &mut gpui
             snapshot.worktree_directory = "/endpoint/.herdr/worktrees".into();
             view.live.status = crate::state::ConnectionStatus::Connected;
             view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
             view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
             let branch = view.menu.input.as_ref().unwrap().text.clone();
             assert!(branch.starts_with("worktree/"), "{branch}");

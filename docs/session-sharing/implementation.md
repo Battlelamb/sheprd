@@ -81,16 +81,37 @@ checks the advertised viewer capability and configured QUIC pin, subscribes to
 the chat feed and starts a dedicated listener with the host's listen token.
 It returns the link after the relay acknowledges the grant's dial key.
 
-The relay embeds the landing page and worker bundle. The fragment stays in
-memory until Join. A dedicated WASM entry point, `sheprd-share-viewer`, keeps
+The relay embeds the landing page and worker bundle. The page takes the
+fragment out of the address bar and joins at once, handing it to the worker:
+opening the link is the guest's choice to watch, so it never asks again. A
+dedicated WASM entry point, `sheprd-share-viewer`, keeps
 the daemon and native networking out of the browser build. It shares the
 invitation envelope, admission proof encoding, relay challenge, hybrid tunnel,
 read schema and transcript reducer with the native implementation. The browser
 renders user, agent and opt-in tool text with an inert Markdown subset.
 
+An agent's reply also shows what a Sheprd chat draws beyond Markdown
+([Rich chat](../rich-chat.md#text-size-and-effects)). The worker reads each
+reply with the guest's `rich` module, which applies the shared
+`sheprd_chat_protocol` rules for directives, suggested next messages and
+action buttons, and `rich.js` draws the result: text sizes, bubble effects,
+interaction cards, button rows, and the latest reply's suggested next
+messages. Screen effects and wizz play only for replies that arrive while the
+guest watches; a page joined, paged back, or reconnected shows them at rest,
+and reduced motion stops them. A guest only watches, so suggestions and a
+question's choices are not actions, and a button shows its label and host and
+copies its link rather than opening it; one past its expiry draws muted and
+does nothing. Sign-in, one-time code, and secret
+cards keep their title and prose but never carry their link, code, key, or
+destination to the page: the host takes a sign-in or 2FA block's `url:` and
+`code:` lines and a secret block's `key:` and `dest:` lines out of an agent's
+reply before any guest copy of it is built (`sharing/redact.rs`), wherever in
+the block they sit, so live and static shares, history pages, link cards, and
+the reply text a guest copies never hold them.
+
 **Continue in Sheprd** in the page's header opens
 `sheprd://share?link=…` with the whole link, fragment included. To offer it
-after Join, the page keeps its own copy of the link in memory, and drops it
+after joining, the page keeps its own copy of the link in memory, and drops it
 once the link is revoked, expires, fails, or the page goes away. Sheprd reads
 the conversation itself with `sheprd-remote-control share-open`, which takes the
 link on standard input and joins as another guest, so the owner's viewer count

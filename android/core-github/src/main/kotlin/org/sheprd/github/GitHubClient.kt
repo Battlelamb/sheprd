@@ -482,7 +482,7 @@ class GitHubClient(
             }
         }
 
-    private fun graphql(host: String, token: String, query: String, variables: JsonObject? = null): JsonObject {
+    internal fun graphql(host: String, token: String, query: String, variables: JsonObject? = null): JsonObject {
         val url = if (host.equals("github.com", ignoreCase = true)) {
             "https://api.github.com/graphql"
         } else {

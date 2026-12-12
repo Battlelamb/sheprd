@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::{fmt, time::Duration};
 
 mod chat_task;
-pub use chat_task::{ChatTask, Watch, chat_key};
+use crate::ChatTask;
 pub(crate) mod rail;
 mod types;
 

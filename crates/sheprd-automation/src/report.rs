@@ -8,6 +8,27 @@ use serde::{Deserialize, Serialize};
 /// Bumped when a client could misread a report.
 pub const PROTOCOL: u32 = 1;
 
+/// Bounded stdin plan returned by `check-draft NAME --json`. The host
+/// compares the hash with its exact bytes before showing or saving a plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftPlan {
+    pub hash: String,
+    pub text: String,
+    pub uses_run: bool,
+}
+
+#[cfg(feature = "engine")]
+impl DraftPlan {
+    pub fn build(source: &crate::Source) -> crate::Result<Self> {
+        let plan = crate::Plan::build(source, crate::Limits::default())?;
+        Ok(Self {
+            hash: plan.hash.clone(),
+            text: plan.to_string(),
+            uses_run: plan.uses_run(),
+        })
+    }
+}
+
 /// The longest log text one answer carries.
 pub const MAX_LOG_BYTES: usize = 256 * 1024;
 

@@ -18,6 +18,10 @@
 mod args;
 #[cfg(feature = "engine")]
 mod caps;
+#[cfg(feature = "client")]
+mod chat_task;
+#[cfg(feature = "client")]
+mod display;
 mod error;
 #[cfg(feature = "engine")]
 mod plan;
@@ -27,7 +31,7 @@ pub mod samples;
 mod schedule;
 #[cfg(feature = "engine")]
 mod script;
-#[cfg(feature = "engine")]
+#[cfg(feature = "client")]
 mod source;
 #[cfg(feature = "engine")]
 mod step;
@@ -37,9 +41,11 @@ mod tokens;
 mod vm;
 
 #[cfg(feature = "engine")]
-pub use args::{invisible, visible};
-#[cfg(feature = "engine")]
 pub use caps::Caps;
+#[cfg(feature = "client")]
+pub use chat_task::{ChatTask, Watch, chat_key};
+#[cfg(feature = "client")]
+pub use display::{invisible, visible};
 #[cfg(feature = "engine")]
 pub use error::{Budget, Problem, Refusal};
 pub use error::{Error, Result};
@@ -52,12 +58,11 @@ pub use schedule::{
 };
 #[cfg(feature = "engine")]
 pub use script::{End, Script, Trigger};
-#[cfg(feature = "engine")]
+#[cfg(feature = "client")]
 pub use source::{MAX_SCRIPT_BYTES, Source};
 #[cfg(feature = "engine")]
 pub use step::{
-    AgentMode, Call, ChatTask, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, UsageWindow,
-    Verdict, Watch, chat_key,
+    AgentMode, Call, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, UsageWindow, Verdict,
 };
 #[cfg(feature = "engine")]
 pub use tokens::{

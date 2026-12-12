@@ -31,6 +31,13 @@ fn parses_every_command() {
                 json: true,
             },
         ),
+        (
+            &["check-draft", "daily", "--json"],
+            Command::CheckDraft {
+                name: "daily".into(),
+                json: true,
+            },
+        ),
         (&["status"], Command::Status { json: false }),
         (&["list", "--json"], Command::Status { json: true }),
         (
@@ -199,6 +206,20 @@ fn takes_paths_that_are_not_utf8() {
             json: false,
         })
     );
+}
+
+#[test]
+fn draft_reads_bounded_stdin_and_returns_the_exact_plan() {
+    use sheprd_automation::{Limits, MAX_SCRIPT_BYTES, Plan, Source};
+    let source = Source::new("daily", NIGHTLY);
+    let plan = Plan::build(&source, Limits::default()).unwrap();
+    let draft = run::check_draft("daily", NIGHTLY.as_bytes()).unwrap();
+    assert_eq!(draft.hash, source.hash);
+    assert_eq!(draft.text, plan.to_string());
+    assert_eq!(draft.uses_run, plan.uses_run());
+    assert!(run::check_draft("../daily", NIGHTLY.as_bytes()).is_err());
+    let large = format!("{NIGHTLY}{}", " ".repeat(MAX_SCRIPT_BYTES as usize));
+    assert!(run::check_draft("daily", large.as_bytes()).is_err());
 }
 
 #[test]

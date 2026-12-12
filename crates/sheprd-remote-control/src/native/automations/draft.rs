@@ -3,7 +3,10 @@
 use super::binding::Binding;
 use super::{Result, ScriptStatus, Status, Value, changed, digest, invalid, json};
 use serde::{Deserialize, Serialize};
-use sheprd_automation::{Limits, Plan, Source, report::ScriptState};
+use sheprd_automation::{
+    Source,
+    report::{DraftPlan, ScriptState},
+};
 use std::{
     fs,
     io::Write,
@@ -295,6 +298,17 @@ fn destination(status: &Status, draft: &Draft, create: bool) -> Result<PathBuf> 
 }
 
 pub(super) fn check(status: &Status, draft: &Draft, reviewed: Option<&str>) -> Result<Value> {
+    check_with(status, draft, reviewed, |source| {
+        super::cli_with_input(&["check-draft", &source.name], source.text.as_bytes())
+    })
+}
+
+pub(super) fn check_with(
+    status: &Status,
+    draft: &Draft,
+    reviewed: Option<&str>,
+    check_plan: impl FnOnce(&Source) -> Result<DraftPlan>,
+) -> Result<Value> {
     let path = destination(status, draft, false)?;
     let revision = match reviewed {
         Some(token) => token
@@ -308,13 +322,16 @@ pub(super) fn check(status: &Status, draft: &Draft, reviewed: Option<&str>) -> R
         return Err(invalid("Mobile drafts are limited to 64 KiB."));
     }
     let source = Source::new(&draft.name, text);
-    let plan = Plan::build(&source, Limits::default()).map_err(|e| invalid(&e.to_string()))?;
-    if plan.uses_run() {
+    let plan = check_plan(&source)?;
+    if plan.hash != source.hash {
+        return Err(changed());
+    }
+    if plan.uses_run {
         return Err(invalid(
             "Review scripts that use worktree setup or run commands on desktop.",
         ));
     }
-    let plan_text = plan.to_string();
+    let plan_text = plan.text;
     if plan_text.len() > 128 * 1024 {
         return Err(invalid("Plan too long to review on mobile. Use desktop."));
     }

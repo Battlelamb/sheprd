@@ -32,6 +32,10 @@ pub enum Command {
         file: PathBuf,
         json: bool,
     },
+    CheckDraft {
+        name: String,
+        json: bool,
+    },
     Disable {
         file: PathBuf,
         json: bool,
@@ -344,6 +348,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         "approve" => Command::Approve {
             file: parsed.one("file")?.into(),
             hash: parsed.hash,
+            json,
+        },
+        "check-draft" => Command::CheckDraft {
+            name: parsed.one("name")?.to_string_lossy().into_owned(),
             json,
         },
         "check" => Command::Check {

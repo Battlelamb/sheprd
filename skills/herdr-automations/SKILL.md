@@ -32,6 +32,9 @@ herdr-core terminal of its new worktree.
    which can only use `sh` and `notify`).
 3. Run `sheprd-automate check FILE` and fix every error it names; read the
    plan it prints and check every branch says what the user asked.
+   For an unsaved draft, pipe its Luau to `sheprd-automate check-draft NAME --json`.
+   It returns the exact source hash, plan text and `uses_run` flag without
+   saving or approving anything.
 4. Show the user the plan, then make sure the repository is registered:
    `sheprd-automate repo add PATH` (once per repository and host).
 5. Ask the user to approve it. Run `sheprd automation approve FILE` to open

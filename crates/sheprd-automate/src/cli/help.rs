@@ -3,6 +3,7 @@ sheprd-automate: scheduled and manual scripts for Sheprd
 
 Writing scripts:
   check FILE                 Load a script and print its plan, or what is wrong
+  check-draft NAME           Plan Luau from stdin without saving or running it
   steps                      List the steps a script can call
                              chat_task targets one checkout or native chat.
                              Disable its script to stop a linked PR watch.

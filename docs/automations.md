@@ -138,7 +138,12 @@ The paired device reads `GET /api/v2/automations` (optionally with
 `sheprd-automate status`, `runs` and `runs show` JSON. The authenticated
 `POST /api/v2/automations/actions` accepts an intent UUID and a typed request
 for run-now, stop, pause, resume, enable, disable, check or save. Check uses
-the same Luau planner as `sheprd-automate check`. Save rechecks the approved
+`sheprd-automate check-draft NAME --json` with the proposed Luau on standard
+input. It returns the source hash, rendered plan and whether the plan uses
+worktree commands. The host verifies the hash and refuses worktree commands.
+Only the installed automation tool loads Luau, so static hosts need no C++
+runtime. An older tool without this command must be updated before drafting.
+The check does not save, approve or run any steps. Save rechecks the approved
 base revision, destination, proposed bytes and plan. Mobile drafts are
 limited to 64 KiB, plans to 128 KiB. There is no mobile approval, repository
 registration, global pause or cap change.

@@ -16,6 +16,26 @@ fn draft(body: &Body) -> &draft::Draft {
     draft
 }
 
+fn check(status: &Status, draft: &draft::Draft, reviewed: Option<&str>) -> Result<Value> {
+    draft::check_with(status, draft, reviewed, |source| {
+        report::DraftPlan::build(source).map_err(|e| invalid(&e.to_string()))
+    })
+}
+
+#[test]
+fn an_unrelated_plan_cannot_authorize_a_draft() {
+    let (_dir, status) = fixture();
+    let input = request(&status.repos[0], "manual", "");
+    let result = draft::check_with(&status, draft(&input), None, |_| {
+        Ok(report::DraftPlan {
+            hash: "unrelated".into(),
+            text: "stale plan".into(),
+            uses_run: false,
+        })
+    });
+    assert_eq!(result.unwrap_err().0, StatusCode::CONFLICT);
+}
+
 fn fixture() -> (tempfile::TempDir, Status) {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir
@@ -46,20 +66,17 @@ fn templates_pass_the_real_planner_without_installing_or_starting_anything() {
         ("pr", "ci_failed"),
     ] {
         let input = request(&status.repos[0], kind, value);
-        let answer = draft::check(&status, draft(&input), None).unwrap();
+        let answer = check(&status, draft(&input), None).unwrap();
         assert!(answer["plan"].as_str().unwrap().contains("notify"));
         let mut agent = serde_json::to_value(&input).unwrap();
         agent["request"]["draft"]["agent"] = json!("claude");
         agent["request"]["draft"]["reuse"] = json!(true);
         let agent = serde_json::from_value(agent).unwrap();
-        assert_eq!(
-            draft::check(&status, draft(&agent), None).is_ok(),
-            kind != "pr"
-        );
+        assert_eq!(check(&status, draft(&agent), None).is_ok(), kind != "pr");
     }
     assert!(!dir.path().join(".herdr").exists());
     assert!(
-        draft::check(
+        check(
             &status,
             draft(&request(&status.repos[0], "cron", "not cron")),
             None
@@ -72,17 +89,17 @@ fn templates_pass_the_real_planner_without_installing_or_starting_anything() {
 fn saving_checks_the_reviewed_bytes_and_never_clobbers_another_file() {
     let (dir, status) = fixture();
     let input = request(&status.repos[0], "manual", "");
-    let review = draft::check(&status, draft(&input), None).unwrap();
+    let review = check(&status, draft(&input), None).unwrap();
     let token = review["reviewed"].as_str();
     let changed = request(&status.repos[0], "every", "6h");
-    assert!(draft::check(&status, draft(&changed), token).is_err());
+    assert!(check(&status, draft(&changed), token).is_err());
     let outside = request("/not-registered", "manual", "");
-    assert!(draft::check(&status, draft(&outside), None).is_err());
-    draft::check(&status, draft(&input), token).unwrap();
+    assert!(check(&status, draft(&outside), None).is_err());
+    check(&status, draft(&input), token).unwrap();
     let path = dir.path().join(".herdr/automations/daily.luau");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), review["source"]);
     std::fs::write(&path, "another editor").unwrap();
-    assert!(draft::check(&status, draft(&input), token).is_err());
+    assert!(check(&status, draft(&input), token).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "another editor");
 }
 
@@ -145,8 +162,8 @@ fn escapes_control_characters_and_bounds_unicode() {
 fn only_unchanged_templates_reopen_in_the_form_and_stale_edits_fail() {
     let (dir, mut status) = fixture();
     let input = request(&status.repos[0], "at", "09:00");
-    let review = draft::check(&status, draft(&input), None).unwrap();
-    draft::check(&status, draft(&input), review["reviewed"].as_str()).unwrap();
+    let review = check(&status, draft(&input), None).unwrap();
+    check(&status, draft(&input), review["reviewed"].as_str()).unwrap();
     let path = dir
         .path()
         .canonicalize()
@@ -164,7 +181,7 @@ fn only_unchanged_templates_reopen_in_the_form_and_stale_edits_fail() {
     fields["zone"] = json!("America/Chicago");
     let edit = serde_json::from_value(fields).unwrap();
     status.scripts.push(script);
-    let second = draft::check(&status, &edit, None).unwrap();
+    let second = check(&status, &edit, None).unwrap();
     assert!(
         second["source"]
             .as_str()
@@ -172,7 +189,7 @@ fn only_unchanged_templates_reopen_in_the_form_and_stale_edits_fail() {
             .contains("America/Chicago")
     );
     std::fs::write(&path, "-- another editor").unwrap();
-    assert!(draft::check(&status, &edit, second["reviewed"].as_str()).is_err());
+    assert!(check(&status, &edit, second["reviewed"].as_str()).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "-- another editor");
 }
 
@@ -184,7 +201,7 @@ fn bound_plans_are_single_destination_and_require_fresh_approval() {
     d["agent"] = json!("codex");
     d["binding"] = json!({"workspace":"demo","cwd":"/projects/lumen","branch":"fix"});
     let new: Body = serde_json::from_value(body.clone()).unwrap();
-    let plan = draft::check(&status, draft(&new), None).unwrap();
+    let plan = check(&status, draft(&new), None).unwrap();
     assert!(plan["plan"].as_str().unwrap().contains("new chat each run"));
     assert!(!plan["source"].as_str().unwrap().contains("for_each"));
     let d = &mut body["request"]["draft"];
@@ -192,7 +209,7 @@ fn bound_plans_are_single_destination_and_require_fresh_approval() {
     d["binding"]["chat"] = json!("a".repeat(64));
     d["binding"]["watch"] = json!({"slug":"lumen/app","number":482,"checks":true,"reviews":true,"conflicts":false,"merged":true});
     let watch: Body = serde_json::from_value(body.clone()).unwrap();
-    let result = draft::check(&status, draft(&watch), None).unwrap();
+    let result = check(&status, draft(&watch), None).unwrap();
     assert!(result["plan"].as_str().unwrap().contains("lumen/app#482"));
     assert!(result["plan"].as_str().unwrap().contains("new reviews"));
     let path = dir.path().join("watch-aaaaaaaaaaaaaaaa-482.luau");
@@ -207,10 +224,10 @@ fn bound_plans_are_single_destination_and_require_fresh_approval() {
     assert!(draft::watch_binding(&script).is_none());
     body["request"]["draft"]["binding"]["branch"] = json!("another");
     let different: Body = serde_json::from_value(body.clone()).unwrap();
-    assert!(draft::check(&status, draft(&different), result["reviewed"].as_str()).is_err());
+    assert!(check(&status, draft(&different), result["reviewed"].as_str()).is_err());
     body["request"]["draft"]["binding"]["chat"] = Value::Null;
     let unbound: Body = serde_json::from_value(body).unwrap();
-    assert!(draft::check(&status, draft(&unbound), None).is_err());
+    assert!(check(&status, draft(&unbound), None).is_err());
     assert!(!dir.path().join(".herdr").exists());
 }
 

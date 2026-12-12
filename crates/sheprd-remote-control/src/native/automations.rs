@@ -109,6 +109,10 @@ async fn worker(
 }
 
 fn cli<T: DeserializeOwned>(args: &[&str]) -> Result<T> {
+    cli_with_input(args, &[])
+}
+
+fn cli_with_input<T: DeserializeOwned>(args: &[&str], input: &[u8]) -> Result<T> {
     let program = ["sheprd-automate", "herdr-automate"]
         .iter()
         .find_map(|p| hub::locate(&format!("{p}{}", std::env::consts::EXE_SUFFIX)))
@@ -122,7 +126,7 @@ fn cli<T: DeserializeOwned>(args: &[&str]) -> Result<T> {
     };
     if sheprd_client::run_script_command(
         command,
-        std::io::empty(),
+        input,
         &mut output,
         limits,
         &AtomicBool::new(false),

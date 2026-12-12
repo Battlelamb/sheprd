@@ -379,6 +379,8 @@ impl<R: FnMut(Update)> Session<R> {
         let mut transcript = Transcript::new(self.config.agent.clone());
         // Guarded delivery belongs to the chat program, not the agent process.
         transcript.prompt_delivery_v1 = self.transcript.prompt_delivery_v1;
+        self.inbox = super::inbox::Local::default();
+        transcript.inbox = Some(sheprd_chat_protocol::inbox::State::new());
         transcript.auto_accept = self.transcript.auto_accept;
         transcript.clients = self.transcript.clients;
         // What the person is typing stays in their composers.

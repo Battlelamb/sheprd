@@ -75,6 +75,7 @@ pub(crate) struct View {
 /// A chat as a list row shows it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Summary {
+    pub(crate) inbox: Option<sheprd_chat_protocol::inbox::State>,
     pub(crate) connected: bool,
     pub(crate) status: sheprd_chat_protocol::Status,
     /// Where the chat stands, which says what `status` cannot: that it asks,
@@ -358,6 +359,7 @@ impl Chat {
         let transcript = &state.transcript;
         Summary {
             connected: state.connected,
+            inbox: transcript.inbox,
             standing: transcript.standing(),
             status: transcript.status.clone(),
             question: transcript.permissions.first().cloned(),
@@ -493,7 +495,7 @@ impl Chat {
         }
         let (sender, queued) = mpsc::sync_channel(MAX_COMMANDS);
         let hello = ClientMessage::Hello {
-            client: ClientKind::Remote,
+            client: ClientKind::RemoteInbox,
             revision: PHONE_REVISION,
             since,
             version: VERSION,

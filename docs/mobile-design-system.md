@@ -181,6 +181,7 @@ the same change.
 | `EdgeIndexStrip` | A long list's trailing edge, from 12 rows: a letter per section and a dot per row in its status color. A touch or drag jumps there; Android adds a bubble naming the section and row. |
 | Settings rows | Navigation, toggle, choice (iOS trailing checkmark, Android leading radio), and info rows, with an icon tile. |
 | Buttons | Prominent (one per view), secondary, quiet, destructive, and `IconCircleButton` (36). Labels are verbs. |
+| `InboxSelectionBar` | Actions on selected Home chats with eligible counts. Snooze, Settle, Read and More on active chats, Wake or Reopen in deferred lists. |
 | `AnswerCard` | The needs-you card: answers a question or permission in place. |
 | `ReviewDestination` | GitHub account, repository, pull number and commit in a write confirmation. |
 | `ReviewThreadLabel` | Hosted file and line with the open, resolved and outdated states. |

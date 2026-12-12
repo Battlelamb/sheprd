@@ -27,6 +27,8 @@ pub struct TranscriptMeta {
     pub prompt_delivery_v1: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<crate::AuthPrompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<crate::inbox::State>,
     #[serde(default)]
     pub auto_accept: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -112,6 +114,7 @@ impl Transcript {
             commands,
             draft,
             entries: _,
+            inbox,
             harnesses,
             modes,
             service,
@@ -142,6 +145,7 @@ impl Transcript {
             commands: commands.clone(),
             draft: draft.clone(),
             harnesses: harnesses.clone(),
+            inbox: *inbox,
             modes: modes.clone(),
             service: *service,
             options: options.clone(),
@@ -174,6 +178,7 @@ impl Transcript {
             clients,
             commands,
             draft,
+            inbox,
             harnesses,
             modes,
             service,
@@ -203,6 +208,7 @@ impl Transcript {
         self.commands = commands;
         self.draft = draft;
         self.harnesses = harnesses;
+        self.inbox = inbox;
         self.modes = modes;
         self.service = service;
         self.options = options;

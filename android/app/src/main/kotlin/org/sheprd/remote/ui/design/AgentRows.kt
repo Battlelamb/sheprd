@@ -341,6 +341,7 @@ fun ChatAgentRow(
     onClick: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
     onSummarize: (() -> Unit)? = null,
+    onSelect: (() -> Unit)? = null,
     onToggleRead: (() -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
     /** Restarts the agent; returns why it could not, or null. */
@@ -352,7 +353,7 @@ fun ChatAgentRow(
     cardModifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val hasMenu = onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
+    val hasMenu = onSelect != null || onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
     // Only the line's words follow the clock, and it reads that itself.
     val status = remember(item.chat) { ChatRowStatus.of(item.chat, System.currentTimeMillis()) }
     val detail = RowText.chatDetail(item)
@@ -454,6 +455,12 @@ fun ChatAgentRow(
                             onToggleFavorite()
                         },
                     )
+                }
+                if (onSelect != null) {
+                    DropdownMenuItem(text = { Text("Select") }, onClick = {
+                        menuOpen = false
+                        onSelect()
+                    })
                 }
                 if (onSummarize != null) {
                     DropdownMenuItem(

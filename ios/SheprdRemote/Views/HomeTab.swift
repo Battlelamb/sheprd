@@ -14,11 +14,13 @@ struct HomeTab: View {
     /// does: reading the model here would update this view, and every view
     /// in the window with it, on each of the computers' reports.
     @State private var summary = HomeSummary()
+    @State private var inbox: InboxSheet?
 
     var body: some View {
         let unread = summary.unread
         chats
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $inbox) { InboxList(request: $0, sort: sort, unreadOnly: unreadOnly) }
         .onAppear { window?.home = true }
         .onDisappear { window?.home = false }
         .toolbar { if model.hasComputers { toolbar(summary.sectionKeys, unread: unread) } }
@@ -34,7 +36,7 @@ struct HomeTab: View {
                 toggle: { withAnimation(.snappy) { model.collapsed.home.toggleAll(shown) } }
             ) : nil)
         }
-        ToolbarItem(placement: .topBarLeading) { AgentFilterMenu() }
+        ToolbarItem(placement: .topBarLeading) { AgentFilterMenu(inbox: { inbox = InboxSheet(folder: $0) }) }
         if !unread.isEmpty || unreadOnly {
             ToolbarItem(placement: .topBarLeading) {
                 UnreadMenu(unread: unread, only: $unreadOnly)
@@ -52,7 +54,7 @@ struct HomeTab: View {
     /// among them, which the toolbar counts.
     static func sections(_ model: AppModel, sort: AgentSort, unreadOnly: Bool) -> ([AgentSort.Section<HomeRow>], [PaneKey]) {
         let listed = model.agentListFilter()
-        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) }
+        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) && $0.inboxFolder == .active }
         // A terminal with nothing to open contributes neither a row nor a host.
         let agents = model.fleet.agentTerminals.filter { listed($0.computer, $0.workspace) && $0.route != nil }
         let unread = (chats.map(HomeRow.chat) + agents.map(HomeRow.agent))
@@ -73,7 +75,8 @@ struct HomeTab: View {
         // through this view (`HomeListController`).
         return ChatList(
             feed: HomeListFeed(sort: sort, summary: summary) { Self.sections(model, sort: sort, unreadOnly: unreadOnly) },
-            shows: "\(sort.rawValue)/\(unreadOnly)"
+            shows: "\(sort.rawValue)/\(unreadOnly)",
+            selectChat: { inbox = InboxSheet(folder: .active, first: $0) }
         )
         .equatable()
             .nearbyBanner()

@@ -22,6 +22,7 @@ mod frame;
 mod guest;
 pub mod handoff;
 mod harnesses;
+pub mod inbox;
 pub mod inventory;
 mod media;
 mod model;

@@ -466,6 +466,7 @@ public struct Home: Codable, Hashable, Sendable {
 
     /// A chat as a row shows it, from the daemon's live transcript.
     public struct Summary: Codable, Hashable, Sendable {
+        public var inbox: ChatInbox? = nil
         public var connected: Bool
         public var status: Status
         /// Where the chat stands, which says what `status` cannot: that it
@@ -496,7 +497,7 @@ public struct Home: Codable, Hashable, Sendable {
         public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, standing, question, questions, running
+            case connected, status, standing, question, questions, running, inbox
             case lastText = "last_text"
             case firstPrompt = "first_prompt"
             case rowSummary = "row_summary"

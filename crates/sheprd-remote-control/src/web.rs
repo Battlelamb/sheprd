@@ -449,6 +449,7 @@ pub(crate) fn router(state: Shared) -> Router {
             "/api/v2/chat-moves",
             post(crate::native::chat_moves::request),
         )
+        .route("/api/v2/chat/{pane}/inbox", post(crate::native::edit_inbox))
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
         .route("/api/v2/library", get(library::list))

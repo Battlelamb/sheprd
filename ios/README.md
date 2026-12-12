@@ -3,6 +3,8 @@
 [Git from Changes](../docs/mobile-git.md) covers staged commits, publishing, permissions and recovery.
 
 
+See [Mobile chat inbox](../docs/mobile-inbox.md) for bulk actions, snoozing and one-time quota recovery.
+
 Sheprd is the display name on iPhone, iPad, Apple Watch, widgets, and the share
 sheet. The Xcode targets and Swift modules use `SheprdRemote*`.
 

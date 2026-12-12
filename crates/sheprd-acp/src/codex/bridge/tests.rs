@@ -585,3 +585,37 @@ fn an_extra_access_request_shows_what_it_grants() {
         true
     );
 }
+
+#[test]
+fn inbox_reset_requires_all_exhausted_windows() {
+    let mut windows = json!({"primary":{"usedPercent":100,"resetsAt":100},"secondary":{"usedPercent":100,"resetsAt":200}});
+    assert_eq!(quota_reset(&windows), Some(200_000));
+    windows["secondary"]["resetsAt"] = Value::Null;
+    assert_eq!(quota_reset(&windows), None);
+    windows["secondary"]["usedPercent"] = json!(50);
+    assert_eq!(quota_reset(&windows), Some(100_000));
+}
+
+#[test]
+fn inbox_requires_a_typed_quota_failure_of_the_current_turn() {
+    for typed in [true, false] {
+        let mut bridge = opened();
+        prompt(&mut bridge, 2);
+        notify(
+            &mut bridge,
+            "account/rateLimits/updated",
+            json!({"rateLimits":{"primary":{"usedPercent":100,"resetsAt":500}}}),
+        );
+        let reason = if typed { "usageLimitExceeded" } else { "other" };
+        let end = notify(
+            &mut bridge,
+            "turn/completed",
+            json!({"threadId":THREAD,"turn":{"id":"turn-1","status":"failed","error":{"message":"usage limit","codexErrorInfo":reason}}}),
+        );
+        let error = response(&end[0], 2).as_ref().unwrap_err();
+        assert_eq!(
+            error.data.as_ref().and_then(|d| d["reset_ms"].as_u64()),
+            typed.then_some(500_000)
+        );
+    }
+}

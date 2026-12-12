@@ -15,6 +15,7 @@ mod component;
 mod delta;
 mod guests;
 mod harness;
+mod inbox;
 mod keep;
 mod known;
 mod library;
@@ -234,6 +235,12 @@ enum Pending {
     Steer(CommandId),
 }
 
+impl Pending {
+    fn changes_settings(&self) -> bool {
+        matches!(self, Self::SetMode(_) | Self::SetModel(_) | Self::SetOption)
+    }
+}
+
 struct Subscriber {
     caps: ClientCaps,
     conn: ConnId,
@@ -286,6 +293,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     divider: Option<Option<sheprd_chat_protocol::EntryId>>,
     entry_seqs: delta::EntrySeqs,
     epoch: Uuid,
+    inbox: inbox::Local,
     /// Guest prompts waiting for the person, and the connections relaying them.
     guests: guests::Guests,
     handled: VecDeque<(CommandId, Option<Rejection>)>,
@@ -350,6 +358,7 @@ impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn new(mut config: Config, outbox: rpc::Outbox, report: R) -> Self {
         let mut transcript = Transcript::new(config.agent.clone());
         transcript.prompt_delivery_v1 = true;
+        transcript.inbox = Some(sheprd_chat_protocol::inbox::State::new());
         transcript.draft = Some(Draft::default());
         // The saved conversation keeps Sheprd's notes; the chat shows the
         // person's words only, and the notes say what not to tell again.
@@ -479,6 +488,7 @@ impl<R: FnMut(Update)> Session<R> {
             divider: None,
             entry_seqs: delta::EntrySeqs::default(),
             epoch: Uuid::new_v4(),
+            inbox: inbox::Local::default(),
             guests: guests::Guests::default(),
             handled: VecDeque::new(),
             harness: HarnessId::default(),
@@ -615,6 +625,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
             .chain(self.worktree_rail.next_tick())
+            .chain(self.inbox.next)
             .chain(self.temporary.deadline())
             .min()
     }
@@ -622,6 +633,7 @@ impl<R: FnMut(Update)> Session<R> {
     /// Runs periodic session checks (such as the Antigravity silent-turn
     /// watchdog and worktree rail panel sync) as of `now`.
     pub(crate) fn tick(&mut self, now: std::time::Instant) {
+        self.poll_inbox(now);
         self.poll_auth_runner();
         self.explain_sign_in(now);
         if let Some(panels) = self.worktree_rail.poll(now)
@@ -774,6 +786,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.keep_after(&change);
         self.find_brief(&change);
+        self.observe_inbox(&change);
     }
 
     fn emit_all(&mut self, changes: impl IntoIterator<Item = Change>) {
@@ -875,6 +888,9 @@ impl<R: FnMut(Update)> Session<R> {
         let id = self.next_request;
         match self.outbox.request(id, method, params) {
             Ok(()) => {
+                if pending.changes_settings() {
+                    self.inbox_settings_requested();
+                }
                 self.pending.insert(id, pending);
                 true
             }

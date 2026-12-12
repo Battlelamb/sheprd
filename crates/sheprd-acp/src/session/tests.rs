@@ -33,6 +33,7 @@ mod harnesses;
 mod history;
 mod history_pagination;
 mod hook_steering;
+mod inbox;
 mod kept;
 mod known;
 mod lazy_media;

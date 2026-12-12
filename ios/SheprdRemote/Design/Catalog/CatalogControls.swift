@@ -25,6 +25,10 @@ struct CatalogControls: View {
                 SourceSelection(count: 20, selection: $range)
                 EditorKeys { _ in }
             }
+            CatalogSection(title: "InboxSelectionBar", note: "Only eligible chats count toward an action.") {
+                InboxSelectionBar(snooze: 3, settle: 2, read: 2, wake: 0, reopen: false) { _ in }
+                InboxSelectionBar(snooze: 0, settle: 0, read: 0, wake: 2, reopen: true) { _ in }
+            }
             CatalogSection(title: "Buttons", note: "One prominent action per view. Labels are verbs.") {
                 PillFlow(spacing: Tokens.Space.m) {
                     Button("Pair") {}.buttonKind(.prominent)

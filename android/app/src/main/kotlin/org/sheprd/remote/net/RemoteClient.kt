@@ -41,6 +41,7 @@ import org.sheprd.model.Created
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
+import org.sheprd.model.ChatInbox
 import org.sheprd.model.InstallLink
 import org.sheprd.model.LibraryCursor
 import org.sheprd.model.LibraryListing
@@ -541,6 +542,10 @@ class RemoteClient(
 
     suspend fun githubTokenLease(host: String, bearer: String): LeaseAnswer =
         send("GET", "/api/v2/github/token?host=${q(host)}", bearer = bearer, timeoutSec = 30)
+
+    suspend fun editInbox(pane: String, edit: ChatInbox.Edit, bearer: String): ChatInbox =
+        send("POST", "/api/v2/chat/${seg(pane)}/inbox",
+            bodyJson = SheprdJson.encodeToString(ChatInbox.Edit.serializer(), edit), bearer = bearer)
 
     suspend fun summarize(pane: String, bearer: String) {
         sendUnit("POST", "/api/v2/chat/${seg(pane)}/summarize", "{}", bearer)

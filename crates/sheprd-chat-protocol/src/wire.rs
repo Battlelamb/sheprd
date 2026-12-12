@@ -33,7 +33,8 @@ pub const VERSION: u32 = 1;
 /// `ServerMessage::DeltaSnapshot`, 17 is `Command::ShowComponent`.
 /// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 17;
+/// Revision 18 adds the optional inbox and conditional inbox edits.
+pub const REVISION: u32 = 18;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -79,6 +80,8 @@ pub enum ClientKind {
     Cli,
     /// The remote control daemon, on behalf of paired phones.
     Remote,
+    /// Remote control with inbox updates at the legacy phone entry revision.
+    RemoteInbox,
     #[serde(other)]
     Other,
 }
@@ -144,6 +147,9 @@ pub enum Command {
     SyncHandoff {
         thread: crate::thread::ThreadId,
         locked: bool,
+    },
+    Inbox {
+        edit: crate::inbox::Edit,
     },
     /// Sends a prompt now, or queues it behind the running turn.
     Prompt {

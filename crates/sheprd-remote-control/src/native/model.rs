@@ -207,6 +207,8 @@ pub(crate) struct Chat {
 /// What a list row shows of a chat's transcript.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ChatSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) inbox: Option<sheprd_chat_protocol::inbox::State>,
     pub(crate) connected: bool,
     pub(crate) status: Status,
     /// Where the chat stands: `starting`, `idle`, `working`, `asking`,
@@ -483,6 +485,7 @@ impl From<Summary> for ChatSummary {
     fn from(summary: Summary) -> Self {
         Self {
             connected: summary.connected,
+            inbox: summary.inbox,
             standing: Some(summary.standing),
             status: summary.status,
             question: summary.question,

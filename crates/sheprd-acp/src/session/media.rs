@@ -377,6 +377,7 @@ pub(crate) fn tail_snapshot(
         draft: transcript.draft.clone(),
         entries: transcript.entries[start..].to_vec(),
         harnesses: transcript.harnesses.clone(),
+        inbox: transcript.inbox,
         modes: transcript.modes.clone(),
         options: transcript.options.clone(),
         permissions: transcript.permissions.clone(),

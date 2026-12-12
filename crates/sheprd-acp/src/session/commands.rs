@@ -117,6 +117,7 @@ impl<R: FnMut(Update)> Session<R> {
                     result
                 }
             }
+            Command::Inbox { edit } => self.edit_inbox(edit),
             Command::Prompt {
                 text,
                 attachments,

@@ -12,6 +12,13 @@ use std::time::Duration;
 pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
     let Call { caller, op } = call;
     match op {
+        ChatOp::Inbox {
+            pane, action: None, ..
+        } => inbox::read(&caller, pane, cx),
+        ChatOp::Inbox { .. } => Response::error(
+            ErrorCode::InvalidRequest,
+            "Inbox edits must wait for acknowledgement",
+        ),
         ChatOp::Status => in_window(&caller, cx, |view, _, _| Response::Chat {
             reply: Reply::Chats {
                 chats: info::infos(view),
@@ -425,6 +432,14 @@ pub(super) fn serve_parked(
     cx: &mut App,
 ) {
     let Call { caller, op } = call;
+    if let ChatOp::Inbox {
+        pane,
+        action: Some(action),
+        until_ms,
+    } = op
+    {
+        return inbox::edit(&caller, pane, action, until_ms, incoming, watches, cx);
+    }
     if let ChatOp::Resume {
         cwd,
         pane,
@@ -617,6 +632,7 @@ fn convert_code(error: &crate::chat::ConvertError) -> ErrorCode {
 }
 
 mod brief_copy;
+mod inbox;
 mod resume;
 mod switch;
 

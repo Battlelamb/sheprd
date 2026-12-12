@@ -357,7 +357,13 @@ impl Daemon<'_> {
         }
         let count = |cap: u32| usize::try_from(cap).unwrap_or(usize::MAX);
         let per_run = count(script.plan.caps.agents_per_run);
-        let room = runner::room(&self.store, &self.settings, &script.plan, &trigger.path);
+        let room = runner::room(
+            &self.store,
+            &self.settings,
+            &self.slots,
+            &script.plan,
+            &trigger.path,
+        );
         passes_for(
             each,
             per_run,

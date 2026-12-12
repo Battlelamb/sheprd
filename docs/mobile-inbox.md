@@ -15,8 +15,9 @@ chat rows only. Tap a chat waiting for an answer to open it directly.
   acknowledged folder change per chat if no newer edit or activity intervened.
 - **Read** and **More** use the existing read, unread and favorite operations.
   Undo checks the phone's latest chat, reply and mark before reversing a
-  read or favorite change. Home's unread count and mark-all
-  exclude deferred chats. An approval, question, error, sign-in request, new
+  read or favorite change. Android rechecks the selected reply after
+  waiting for earlier read requests and reconnecting. Home's unread count
+  and mark-all exclude deferred chats. An approval, question, error, sign-in request, new
   message or queued input brings a chat back early. Progress updates leave
   it alone. Routine completion pushes are suppressed while deferred.
 
@@ -46,16 +47,19 @@ in Settings or a different provider cannot authorize a continuation.
 
 Run an updated [Automations daemon](automations.md) on the same computer
 and under the same user as the chat for scheduled recovery. Its regular
-tick checks global pause and available host capacity. It releases a private
+tick checks global pause and available host capacity. A released recovery
+counts against the same limit as automation starts until the turn ends,
+even across a daemon restart. The daemon releases a private
 one-use ticket containing only a timestamp and random identifier. This
 does not install a script, start a daemon, create another agent, or grant
 permissions. The original live session alone can consume the release. It
 checks that the chat is still idle, has no pending work or draft and is
-within 15 minutes of reset. New input received on the computer, a changed
-mode or a replaced session invalidates consent. The session sends a visible
-instruction to continue from existing progress once. It never replays the
-original request or attachments. A message still only on an offline phone
-is invisible to the host.
+within 15 minutes of reset. New input received on the computer or a replaced
+session invalidates consent. Sending a mode, model or option change cancels
+the request immediately. Wait for settings to finish before opting in again.
+The session sends a visible instruction to continue from existing progress
+once. It never replays the original request or attachments. A message still
+only on an offline phone is invisible to the host.
 
 ## Compatibility and diagnostics
 

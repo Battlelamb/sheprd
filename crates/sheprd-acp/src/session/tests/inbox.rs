@@ -87,7 +87,9 @@ fn inbox_daemon_release_continues_once_and_never_rearms_a_limit_loop() {
     h.session.poll_recovery_at(at);
     assert!(h.sent().is_empty());
     assert_eq!(
-        sheprd_chat_protocol::inbox::release(dir.path(), at, 1).unwrap(),
+        sheprd_chat_protocol::inbox::release(dir.path(), at, 1)
+            .unwrap()
+            .granted,
         1
     );
     h.session.poll_recovery_at(at);
@@ -96,9 +98,21 @@ fn inbox_daemon_release_continues_once_and_never_rearms_a_limit_loop() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0]["method"], "session/prompt");
     assert!(h.transcript().queued.is_empty());
+    assert_eq!(
+        sheprd_chat_protocol::inbox::release(dir.path(), at + 2, 1)
+            .unwrap()
+            .held,
+        1
+    );
     h.respond(
         messages[0]["id"].as_i64().unwrap(),
         json!({"stopReason":"end_turn"}),
+    );
+    assert_eq!(
+        sheprd_chat_protocol::inbox::release(dir.path(), at + 3, 1)
+            .unwrap()
+            .held,
+        0
     );
     let next = at + 60_000;
     h.session.quota(Some(next), true);
@@ -119,7 +133,9 @@ fn inbox_even_released_tickets_fail_closed_on_cancellation_change_or_expiry() {
     for case in 0..4 {
         let (mut h, dir, at, _) = scheduled();
         assert_eq!(
-            sheprd_chat_protocol::inbox::release(dir.path(), at, 1).unwrap(),
+            sheprd_chat_protocol::inbox::release(dir.path(), at, 1)
+                .unwrap()
+                .granted,
             1
         );
         match case {
@@ -177,7 +193,9 @@ fn inbox_draft_cancels_even_if_cleared_before_reset() {
     }
     assert!(!h.transcript().inbox.unwrap().scheduled);
     assert_eq!(
-        sheprd_chat_protocol::inbox::release(dir.path(), at, 1).unwrap(),
+        sheprd_chat_protocol::inbox::release(dir.path(), at, 1)
+            .unwrap()
+            .granted,
         0
     );
     h.session.poll_recovery_at(at);
@@ -203,4 +221,47 @@ fn inbox_deadline_and_errors_wake_and_progress_does_not() {
         .notice(NoticeLevel::Error, "Task failed".to_owned());
     h.session.emit(error);
     assert!(!h.transcript().inbox.unwrap().deferred());
+}
+
+#[test]
+fn inbox_settings_requests_withdraw_consent_before_the_agent_answers() {
+    for (method, pending) in [
+        ("session/set_mode", Pending::SetMode("plan".into())),
+        ("session/set_model", Pending::SetModel("other".into())),
+        ("session/set_config_option", Pending::SetOption),
+    ] {
+        let (mut h, dir, at, _) = scheduled();
+        sheprd_chat_protocol::inbox::release(dir.path(), at, 1).unwrap();
+        assert!(h.session.request(method, &json!({}), pending));
+        let request = h.last_request(method);
+        assert!(!h.transcript().inbox.unwrap().scheduled);
+        let rearm = Edit {
+            until_ms: Some(at),
+            ..edit(&h, Action::Resume)
+        };
+        assert!(
+            h.session
+                .edit_inbox_at(rearm, at - 1, || Some(dir.path().to_owned()))
+                .is_err()
+        );
+        let now = Edit {
+            action: Action::ResumeNow,
+            ..rearm
+        };
+        assert!(h.session.edit_inbox_at(now, at, || None).is_err());
+        h.session.poll_recovery_at(at);
+        assert!(h.sent().is_empty());
+        h.respond(request["id"].as_i64().unwrap(), json!({}));
+        h.session.poll_recovery_at(at + 1);
+        assert!(h.sent().is_empty());
+    }
+}
+
+#[test]
+fn inbox_rejected_setting_does_not_cancel_a_valid_confirmation() {
+    let (mut h, _dir, _at, _) = scheduled();
+    assert!(h.session.set_mode("nonexistent".into()).is_err());
+    assert!(h.transcript().inbox.unwrap().scheduled);
+    h.session.set_mode("plan".into()).unwrap();
+    assert!(!h.transcript().inbox.unwrap().scheduled);
 }

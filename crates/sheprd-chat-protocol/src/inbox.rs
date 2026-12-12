@@ -90,6 +90,8 @@ pub fn directory() -> Option<PathBuf> {
 #[derive(Debug)]
 pub struct Ticket {
     path: PathBuf,
+    // Held until cancellation or turn end. The OS also releases it on a crash.
+    _owner: fs::File,
 }
 impl Ticket {
     pub fn arm(dir: &Path, now: u64, at: u64) -> io::Result<Self> {
@@ -104,8 +106,21 @@ impl Ticket {
             return Err(io::Error::other("too many pending recoveries"));
         }
         let path = dir.join(format!("{at}-{}.waiting", Uuid::new_v4()));
-        crate::private::write(dir, &path, b"")?;
-        Ok(Self { path })
+        let temporary = path.with_extension("arming");
+        crate::private::write(dir, &temporary, b"")?;
+        let result = (|| {
+            let owner = fs::OpenOptions::new().write(true).open(&temporary)?;
+            owner.try_lock()?;
+            fs::rename(&temporary, &path)?;
+            Ok(Self {
+                path,
+                _owner: owner,
+            })
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temporary);
+        }
+        result
     }
     pub fn released(&self, now: u64) -> bool {
         self.path.with_extension("ready").is_file()
@@ -128,21 +143,58 @@ fn active(dir: &Path, now: u64) -> bool {
     beat_age(dir, now).is_some_and(|age| age < 15_000)
 }
 
-/// Called only by the existing automation daemon, on its normal beat.
-pub fn release(dir: &Path, now: u64, room: usize) -> io::Result<usize> {
+/// A ready ticket reserves a slot from release through turn completion.
+#[derive(Debug, Default)]
+pub struct Releases {
+    pub granted: usize,
+    pub held: usize,
+}
+
+/// Distinguish a live session's file from one abandoned by a dead process.
+fn owned(path: &Path) -> io::Result<bool> {
+    let file = match fs::OpenOptions::new().write(true).open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(false),
+        Err(fs::TryLockError::WouldBlock) => Ok(true),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Called under the daemon's agent reservation lock. The limit excludes
+/// ordinary agents and starts, but includes any previous releases.
+pub fn release(dir: &Path, now: u64, limit: usize) -> io::Result<Releases> {
     let beat = dir.join("beat");
-    if room == 0 {
-        let _ = fs::remove_file(beat);
+    if limit == 0 {
+        if let Err(e) = fs::remove_file(&beat)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
     } else if beat_age(dir, now).is_none_or(|age| age >= 6_000) {
         crate::private::write(dir, &beat, &now.to_le_bytes())?;
     }
-    if !dir.is_dir() {
-        return Ok(0);
-    }
-    let mut count = 0;
-    for entry in fs::read_dir(dir)?.take(1024).flatten() {
+    let mut releases = Releases::default();
+    let mut waiting = Vec::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(releases),
+        Err(e) => return Err(e),
+    };
+    // Count every reservation before granting any, independent of directory
+    // order. A partial scan cannot safely admit new work.
+    for (index, entry) in entries.enumerate() {
+        if index >= 1024 {
+            return Err(io::Error::other("too many recovery files"));
+        }
+        let entry = entry?;
         let path = entry.path();
-        let Some(ext @ ("waiting" | "ready")) = path.extension().and_then(|x| x.to_str()) else {
+        let Some(ext @ ("waiting" | "ready" | "arming")) =
+            path.extension().and_then(|x| x.to_str())
+        else {
             continue;
         };
         let Some((when, id)) = path
@@ -155,43 +207,39 @@ pub fn release(dir: &Path, now: u64, room: usize) -> io::Result<usize> {
         let Ok(when) = when.parse::<u64>() else {
             continue;
         };
-        if Uuid::parse_str(id).is_err() || !entry.file_type().is_ok_and(|ty| ty.is_file()) {
+        if Uuid::parse_str(id).is_err() || !entry.file_type()?.is_file() {
             continue;
         }
-        if now.saturating_sub(when) > GRACE_MS {
+        if ext == "arming" && now.saturating_sub(when) <= GRACE_MS {
+            continue;
+        }
+        if !owned(&path)? {
             let _ = fs::remove_file(path);
-        } else if when <= now
-            && ext == "waiting"
-            && count < room
-            && fs::rename(&path, path.with_extension("ready")).is_ok()
-        {
-            count += 1;
+        } else if ext == "ready" {
+            // Grace limits starting a turn, never how long it may run.
+            releases.held += 1;
+        } else if now.saturating_sub(when) > GRACE_MS {
+            let _ = fs::remove_file(path);
+        } else if when <= now {
+            waiting.push((when, path));
         }
     }
-    Ok(count)
+    waiting.sort_unstable();
+    for (_, path) in waiting {
+        if releases.held >= limit {
+            break;
+        }
+        match fs::rename(&path, path.with_extension("ready")) {
+            Ok(()) => {
+                releases.held += 1;
+                releases.granted += 1;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(releases)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn paused_cancelled_and_expired_tickets_cannot_fire() -> io::Result<()> {
-        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-        release(&dir, 100, 1)?;
-        let a = Ticket::arm(&dir, 101, 110)?;
-        drop(Ticket::arm(&dir, 101, 110)?);
-        assert_eq!(release(&dir, 109, 1)?, 0);
-        assert_eq!(release(&dir, 110, 0)?, 0);
-        assert!(Ticket::arm(&dir, 110, 120).is_err());
-        assert!(!a.released(110));
-        assert_eq!(release(&dir, 111, 1)?, 1);
-        assert!(a.released(111));
-        assert_eq!(release(&dir, 111, 0)?, 0);
-        assert!(!a.released(111));
-        assert_eq!(release(&dir, 112, 1)?, 0);
-        let b = Ticket::arm(&dir, 113, 120)?;
-        assert_eq!(release(&dir, 121 + GRACE_MS, 1)?, 0);
-        assert!(!b.released(121 + GRACE_MS));
-        fs::remove_dir_all(dir)
-    }
-}
+mod tests;

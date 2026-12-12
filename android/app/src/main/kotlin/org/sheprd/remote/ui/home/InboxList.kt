@@ -28,6 +28,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.model.allowsInbox
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.data.selection
 import org.sheprd.remote.ui.design.*
 import java.time.Instant
 import java.time.ZoneId
@@ -35,9 +36,6 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 internal data class InboxRequest(val folder: InboxFolder, val first: PaneKey? = null)
-
-private data class Selection(val key: PaneKey, val state: ChatInbox?, val lastReply: Long?)
-private val ChatItem.selection get() = Selection(key, chat.summary?.inbox, chat.summary?.lastTurnEndedMs)
 
 private data class Job(val item: ChatItem, val action: InboxAction, val edit: ChatInbox.Edit? = null, val reversing: Boolean = false)
 
@@ -55,7 +53,7 @@ private suspend fun FleetController.applyInbox(job: Job): Job? {
     when (job.action) {
         InboxAction.READ, InboxAction.UNREAD -> {
             val read = job.action == InboxAction.READ
-            updateInboxRead(key, read)
+            updateInboxRead(job.item.selection, read)
             if (!job.reversing) return Job(job.item, if (read) InboxAction.UNREAD else InboxAction.READ, reversing = true)
         }
         InboxAction.FAVORITE, InboxAction.UNFAVORITE -> {

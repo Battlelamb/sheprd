@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 pub(super) struct Local {
     pub(super) next: Option<Instant>,
     ticket: Option<Ticket>,
+    // An acknowledged release still consumes capacity while its prompt runs.
+    running: Option<Ticket>,
     undo: Option<(State, bool)>,
     reset_snooze: bool,
     continuing: bool,
@@ -55,7 +57,26 @@ impl<R: FnMut(Update)> Session<R> {
         state.revision += 1;
         self.emit(Change::Inbox { state });
     }
+    pub(super) fn inbox_settings_requested(&mut self) {
+        if let Some(mut state) = self.transcript.inbox.filter(|s| s.limited) {
+            // Invalidate confirmation snapshots as soon as the request is accepted.
+            // Even a rejected settings change must never revive the old consent.
+            state.scheduled = false;
+            self.inbox.undo = None;
+            self.publish_inbox(state);
+        }
+    }
+
     pub(super) fn observe_inbox(&mut self, change: &Change) {
+        if matches!(
+            change,
+            Change::Turn { turn: None }
+                | Change::Status {
+                    status: Status::Failed { .. } | Status::Exited { .. }
+                }
+        ) {
+            self.inbox.running = None;
+        }
         let Some(mut state) = self.transcript.inbox else {
             return;
         };
@@ -115,6 +136,8 @@ impl<R: FnMut(Update)> Session<R> {
                 .as_ref()
                 .is_none_or(|d| d.text.is_empty())
             && self.pending_switch.is_none()
+            && self.pending_model.is_none()
+            && !self.pending.values().any(super::Pending::changes_settings)
             && self.transcript.permissions.is_empty()
     }
 
@@ -214,6 +237,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn continue_once(&mut self, mut s: State) -> Result<(), Rejection> {
+        let ticket = self.inbox.ticket.take();
         s.scheduled = false;
         s.attempted = true;
         s.limited = false;
@@ -223,6 +247,9 @@ impl<R: FnMut(Update)> Session<R> {
         let instruction = "Continue the task interrupted by the usage limit from where you stopped. \
                            Check existing progress before taking further actions.";
         let result = self.prompt(CommandId::random(), instruction.into(), vec![], None);
+        if self.turn.is_some() {
+            self.inbox.running = ticket;
+        }
         self.inbox.continuing = true;
         result
     }

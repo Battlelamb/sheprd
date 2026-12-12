@@ -697,11 +697,16 @@ class FleetController(
 
     private val readRequests = OrderedRequests(scope)
 
-    internal suspend fun updateInboxRead(key: PaneKey, read: Boolean) {
+    internal suspend fun updateInboxRead(expected: InboxSelection, read: Boolean) {
+        val key = expected.key
         var result: Result<Unit>? = null
         readRequests.launch(key.device) {
             result = runCatching {
                 val (client, bearer) = sessionFor(key.device)
+                // Both the ordered wait and opening a session can outlive the selected reply.
+                val latest = state.value
+                check(latest.machines.any { it.computer.device == key.device && it.status == MachineLinkState.ONLINE }) { "Offline" }
+                expected.requireReadTarget(latest.chatItems.firstOrNull { it.key == key }, read)
                 client.setRead(read, listOf(key.pane), bearer)
                 Unit
             }

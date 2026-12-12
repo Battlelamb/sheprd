@@ -235,6 +235,12 @@ enum Pending {
     Steer(CommandId),
 }
 
+impl Pending {
+    fn changes_settings(&self) -> bool {
+        matches!(self, Self::SetMode(_) | Self::SetModel(_) | Self::SetOption)
+    }
+}
+
 struct Subscriber {
     caps: ClientCaps,
     conn: ConnId,
@@ -849,6 +855,9 @@ impl<R: FnMut(Update)> Session<R> {
         let id = self.next_request;
         match self.outbox.request(id, method, params) {
             Ok(()) => {
+                if pending.changes_settings() {
+                    self.inbox_settings_requested();
+                }
                 self.pending.insert(id, pending);
                 true
             }

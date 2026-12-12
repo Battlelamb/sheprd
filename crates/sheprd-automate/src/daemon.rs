@@ -195,17 +195,22 @@ pub fn serve(paths: &Paths) -> Result<()> {
 }
 
 impl Daemon<'_> {
-    fn recovery_room(&self) -> usize {
-        let Ok(tokens) = self.store.tokens_on(None, runner::start_of_day()) else {
-            return 0;
+    fn recover_chats(&self, paused: bool) {
+        let Some(base) = &self.paths.worktree_rail else {
+            return;
         };
-        if tokens.map_or(0, |t| t.total()) >= self.settings.caps.max_tokens_per_day {
-            return 0;
+        let dir = base.with_file_name("chat-recovery");
+        let ms = u64::try_from(Timestamp::now().as_millisecond()).unwrap_or_default();
+        match self
+            .slots
+            .recover(&self.store, &self.settings, &dir, ms, paused)
+        {
+            Ok(0) => {}
+            Ok(n) => self
+                .log
+                .info(format!("released {n} one-time chat recoveries")),
+            Err(e) => self.log.warn(format!("chat recovery: {e}")),
         }
-        let Ok(agents) = self.store.agents(true) else {
-            return 0;
-        };
-        (self.settings.caps.max_agents as usize).saturating_sub(agents.len())
     }
 
     fn serve(
@@ -213,6 +218,8 @@ impl Daemon<'_> {
         started: i64,
         finished: &mpsc::Receiver<(String, i64, Result<Ended>)>,
     ) -> Result<()> {
+        // Account for still-running turns before manual requests can start agents.
+        self.recover_chats(true);
         let mut next_scan = 0;
         let mut last_checkpoint_at = 0;
         loop {
@@ -245,18 +252,7 @@ impl Daemon<'_> {
                 return Ok(());
             }
             let paused_all = self.store.paused_all()?;
-            if let Some(base) = self.paths.worktree_rail.as_ref() {
-                let dir = base.with_file_name("chat-recovery");
-                let room = if paused_all { 0 } else { self.recovery_room() };
-                let ms = u64::try_from(Timestamp::now().as_millisecond()).unwrap_or_default();
-                match sheprd_chat_protocol::inbox::release(&dir, ms, room) {
-                    Ok(0) => {}
-                    Ok(n) => self
-                        .log
-                        .info(format!("released {n} one-time chat recoveries")),
-                    Err(e) => self.log.warn(format!("chat recovery: {e}")),
-                }
-            }
+            self.recover_chats(paused_all);
 
             let paths = self.loaded.keys().cloned().collect::<Vec<_>>();
             for path in paths {

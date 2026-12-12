@@ -2,6 +2,7 @@ use crate::system_load::{
     Source,
     render::{storage, uptime},
     sample::{Disk, parse},
+    tests::{LINUX, MACOS},
 };
 use crate::usage::Host;
 

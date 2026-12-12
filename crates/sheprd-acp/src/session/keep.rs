@@ -626,16 +626,16 @@ impl<R: FnMut(Update)> Session<R> {
         );
     }
 
-    /// Drop the incoming excerpt only once the local conversation exists.
-    pub(super) fn finish_arrival(&mut self) {
+    /// Drop only the acknowledged move after flushing the completed turn.
+    pub(super) fn finish_arrival(&mut self, job: uuid::Uuid) {
         use sheprd_chat_protocol::continuation::{self, Fence};
-        self.keep_entries();
         if let (Some(keep), Some(thread)) = (&self.keep, &self.transcript.thread)
-            && matches!(
-                continuation::read(&keep.dir, thread.id),
-                Ok(Some(Fence::Arrived { .. }))
-            )
-            && let Err(error) = continuation::store(&keep.dir, thread.id, None)
+            && let Err(error) = continuation::read(&keep.dir, thread.id).and_then(|fence| {
+                if matches!(fence, Some(Fence::Arrived { job: pending, .. }) if pending == job) {
+                    continuation::store(&keep.dir, thread.id, None)?;
+                }
+                Ok(())
+            })
         {
             self.keep_failed(&error);
             self.say_keep_failure();

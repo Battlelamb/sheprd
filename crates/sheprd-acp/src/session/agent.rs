@@ -718,7 +718,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit_all(ended);
         // A turn the agent rejected may not have read the handoff it
         // carried, so the next prompt carries it again.
-        self.thread.turn_ended(error.is_some());
+        let arrived = self.thread.turn_ended(end);
         if let Some(error) = error {
             if needs_auth {
                 self.offer_agent_auth(error.clone());
@@ -743,6 +743,9 @@ impl<R: FnMut(Update)> Session<R> {
             self.status(Status::Idle);
         }
         self.keep_entries();
+        if let Some(job) = arrived {
+            self.finish_arrival(job);
+        }
         self.turn_ended_steering();
         if self.run_pending_switch(end == TurnEnd::Cancelled) {
             return;

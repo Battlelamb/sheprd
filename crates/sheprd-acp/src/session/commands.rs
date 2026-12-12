@@ -394,14 +394,14 @@ impl<R: FnMut(Update)> Session<R> {
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let request = wire::PromptRequest::new(session.clone(), blocks);
         if self.request("session/prompt", &request, Pending::Prompt) {
-            // Only a prompt the agent received names the chat and starts
-            // the conversation a later agent is handed.
+            // Queueing starts the local record. Only the agent's response
+            // can retire the durable copy of an incoming handoff.
             let handed_over = handoff.is_some();
             self.thread.prompted(&shown, guest.as_ref(), handoff);
             self.record_turn_settings(&session);
             self.keep_started(&shown);
             if handed_over {
-                self.finish_arrival();
+                self.keep_entries();
             }
             (self.report)(Update::Prompt(shown));
             self.turn = Some(self.next_request);

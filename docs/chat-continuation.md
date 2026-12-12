@@ -21,7 +21,10 @@ conversation excerpt to review. The Git pack travels between the computers.
    verification starts, wait for the result.
 4. Open the destination from the original chat. A fresh session of the same
    agent receives the excerpt as quoted context with your next ordinary
-   message. No prompt runs automatically. The original chat is read-only.
+   message. If sign-in fails or the turn is interrupted, the excerpt stays
+   available for the next ordinary prompt, even after a restart. Slash
+   commands do not consume it. No prompt runs automatically. The original
+   chat is read-only.
    Its full history, files and other panes stay on the laptop.
 
 ## Requirements and exclusions

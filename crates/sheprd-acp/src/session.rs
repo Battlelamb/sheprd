@@ -372,26 +372,26 @@ impl<R: FnMut(Update)> Session<R> {
         });
         known::seed(&config.known, config.harness, &mut transcript);
         use sheprd_chat_protocol::continuation::{self, Fence};
-        let mut incoming = false;
+        let mut incoming = None;
         if let Some(start) = &config.thread {
             match continuation::read(&start.dir, start.id) {
                 Ok(None) => {}
-                Ok(Some(Fence::Receiving { history, .. })) => {
+                Ok(Some(Fence::Receiving { history, job })) => {
                     transcript.read_only = true;
                     transcript.auto_accept = false;
                     transcript.entries = history;
-                    incoming = true;
+                    incoming = Some(job);
                 }
-                Ok(Some(Fence::Arrived { history, .. })) => {
+                Ok(Some(Fence::Arrived { history, job })) => {
                     transcript.auto_accept = false;
                     transcript.entries = history;
-                    incoming = true;
+                    incoming = Some(job);
                 }
                 _ => transcript.read_only = true,
             }
         }
         let mut thread = thread::Thread::new(config.harness, &transcript.entries);
-        if incoming
+        if let Some(job) = incoming
             && let Some(context) = sheprd_chat_protocol::handoff::build(
                 &transcript.entries,
                 sheprd_chat_protocol::handoff::Scope::Full {
@@ -402,7 +402,7 @@ impl<R: FnMut(Update)> Session<R> {
                 sheprd_chat_protocol::handoff::BUDGET,
             )
         {
-            thread.restore_handoff(context.text);
+            thread.arrive(job, context.text);
         }
         let opened = config
             .thread

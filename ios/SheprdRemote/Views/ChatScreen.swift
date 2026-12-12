@@ -139,7 +139,7 @@ struct ChatScreen: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .sheet(isPresented: $showingSession) {
             if let store {
-                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName) {
+                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit) {
                     showingSession = false
                     dismiss()
                 }
@@ -534,6 +534,7 @@ struct ChatDocument: View {
                     store: store,
                     transcript: composerTranscript, reviewDraft: reviewDraft,
                     destination: terminal == nil ? .chat : .terminal,
+                    credit: observer.credit,
                     problem: $problem
                 )
                 .frame(maxWidth: Self.readableWidth + 40)
@@ -605,7 +606,7 @@ struct ChatDocument: View {
                         return error.localizedDescription
                     }
                 }
-                return await fleet.send(.prompt(text: text, attachments: []), to: key)
+                return await fleet.send(.prompt(text: text, shortcuts: model.shortcuts.hints), to: key)
             }
         )
     }

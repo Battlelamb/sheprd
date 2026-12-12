@@ -25,6 +25,9 @@ struct Composer: View {
     let transcript: Transcript
     @Bindable var reviewDraft: ReviewDraft
     var destination = Destination.chat
+    /// The chat's plan credit: the line under the field and a model
+    /// suggested for the draft.
+    var credit: ChatCreditFeed?
     @Binding var problem: String?
     private var draft: String {
         get { reviewDraft.text }
@@ -70,11 +73,28 @@ struct Composer: View {
         return NextStep.offer(in: transcript, dismissed: model.spentNextSteps[key])
     }
 
+    /// The chat's credit, shown under the field of a chat's composer.
+    private var shownCredit: ChatCredit? {
+        destination == .chat ? credit?.credit : nil
+    }
+
+    /// A model suggested for the draft, while there is one and the chat
+    /// is not already on it.
+    private var suggestion: ChatCredit.Suggestion? {
+        guard destination == .chat, !readOnly, !draft.isEmpty,
+              let suggestion = credit?.suggestion, !suggestion.taken(in: transcript) else { return nil }
+        return suggestion
+    }
+
     var body: some View {
         VStack(spacing: 8) {
-            if let nextStep {
+            if let suggestion {
+                CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if let nextStep, case let suggestions = nextStep.suggestions(shortcuts: model.shortcuts.offered), !suggestions.isEmpty {
                 NextStepCard(
-                    texts: nextStep.texts,
+                    suggestions: suggestions,
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { model.spentNextSteps[key] = nextStep.entry }
@@ -101,9 +121,12 @@ struct Composer: View {
             }
             .padding(2)
             .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+            if let shownCredit { CreditLine(credit: shownCredit) }
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
         .animation(.snappy, value: nextStep)
+        .animation(.snappy, value: suggestion)
+        .haptic(.selection, trigger: credit?.spent)
         .photosPicker(isPresented: $choosingPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in if let image { add(image) } }.ignoresSafeArea()
@@ -159,6 +182,7 @@ struct Composer: View {
             // words typed from now on may not.
             shared.restored(draft)
             observeSharedDraft()
+            credit?.draftChanged(draft)
         }
         .onDisappear {
             shareDraft()
@@ -171,7 +195,10 @@ struct Composer: View {
         .onChange(of: store.components.results, initial: true) { takeComponentResults() }
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
-        .onChange(of: draft) { shareDraftSoon() }
+        .onChange(of: draft) {
+            shareDraftSoon()
+            credit?.draftChanged(draft)
+        }
         .onChange(of: draft.isEmpty && pictures.isEmpty) { _, empty in
             model.fleet.composer(id, in: key, drafted: !empty)
         }
@@ -197,7 +224,7 @@ struct Composer: View {
         AttachMenu(
             clipboardHasImage: clipboardHasImage,
             full: pictures.count >= 4,
-            shortcuts: model.shortcuts.visible.filter(\.isUsable),
+            shortcuts: model.shortcuts.offered,
             readOnly: readOnly,
             paste: pastePhotos,
             choose: { choosingPhotos = true },
@@ -470,16 +497,19 @@ struct Composer: View {
         }
     }
 
-    /// Sends one of the agent's suggested next messages as the send button would.
-    private func sendNext(_ text: String) {
-        draft = text
+    /// Sends one of the agent's suggested next messages as the send button
+    /// would; one naming a shortcut counts as a use of it, as picking it
+    /// from the menu does.
+    private func sendNext(_ suggestion: NextStep.Suggestion) {
+        if let shortcut = suggestion.shortcut { model.shortcuts.recordUse(shortcut) }
+        draft = suggestion.text
         sendPrompt()
     }
 
     /// Puts one of `offer`'s suggested next messages in the field to change first.
-    private func editNext(_ text: String, of offer: NextStep.Offer) {
+    private func editNext(_ suggestion: NextStep.Suggestion, of offer: NextStep.Offer) {
         model.spentNextSteps[key] = offer.entry
-        draft = text
+        draft = suggestion.text
         focused = true
     }
 
@@ -508,7 +538,7 @@ struct Composer: View {
                 var ids: [String] = []
                 for picture in sentPictures { ids.append(try await uploaded(picture)) }
                 if !sentPictures.isEmpty { store.uploaded(outgoing) }
-                problem = await model.fleet.send(.prompt(text: text, attachments: ids), to: key)
+                problem = await model.fleet.send(.prompt(text: text, attachments: ids, shortcuts: model.shortcuts.hints), to: key)
             } catch {
                 problem = error.localizedDescription
             }
@@ -532,6 +562,13 @@ struct Composer: View {
 
     private func send(_ command: ChatCommand) {
         Task { problem = await model.fleet.send(command, to: key) }
+    }
+
+    /// Switches to the suggested choice: the line goes at once, and the
+    /// chat's header shows the new model as the command goes out.
+    private func use(_ suggestion: ChatCredit.Suggestion) {
+        credit?.used(suggestion)
+        send(suggestion.command)
     }
 
     /// Types the message into the agent's terminal: each picture's path as

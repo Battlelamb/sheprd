@@ -201,7 +201,8 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                 nextItems[content.id] = .agent(content)
             }
             if let last = ids.last { nextUnseparated.insert(last) }
-            nextSections.append(SectionModel(id: "\(sort.rawValue)/\(section.id)", title: section.title, rows: ids))
+            let title = section.recentCounts.map { "\(section.title)  \($0)" } ?? section.title
+            nextSections.append(SectionModel(id: "\(sort.rawValue)/\(section.id)", title: title, rows: ids))
         }
 
         if !shells.isEmpty {
@@ -236,6 +237,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
         }
 
         let rearranged = nextSections != sections
+        let oldTitles = rearranged ? Dictionary(uniqueKeysWithValues: sections.map { ($0.id, $0.title) }) : [:]
         sections = nextSections
         itemsByID = nextItems
         unseparated = nextUnseparated
@@ -246,6 +248,9 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
             for sec in sections {
                 snapshot.appendSections([sec.id])
                 snapshot.appendItems(sec.rows, toSection: sec.id)
+                if let oldTitle = oldTitles[sec.id], oldTitle != sec.title {
+                    snapshot.reloadSections([sec.id])
+                }
             }
             let present = Set(snapshot.itemIdentifiers)
             snapshot.reconfigureItems(changedIDs.filter(present.contains))

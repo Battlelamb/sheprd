@@ -13,7 +13,6 @@ pub(crate) mod reader;
 /// Lines of notes kept visible however short the window.
 const MIN_NOTES_LINES: f32 = 4.;
 const MAX_NOTES_LINES: f32 = 14.;
-const THUMB_WIDTH: f32 = 4.;
 const MIN_THUMB: f32 = 16.;
 
 /// The thumb of the notes' scrollbar: where `max` pixels of overflow, scrolled
@@ -23,6 +22,7 @@ pub(crate) fn scroll_thumb(
     viewport: Bounds<Pixels>,
     offset: Pixels,
     max: Pixels,
+    width: f32,
 ) -> Option<Bounds<Pixels>> {
     let (height, max) = (f32::from(viewport.size.height), f32::from(max));
     if max < 1. || height <= 0. {
@@ -35,26 +35,29 @@ pub(crate) fn scroll_thumb(
     let top = (height - thumb) * scrolled / max;
     Some(Bounds::new(
         point(
-            viewport.right() - px(THUMB_WIDTH + 2.),
+            viewport.right() - px(width + crate::scrollbar::INSET),
             viewport.top() + px(top),
         ),
-        size(px(THUMB_WIDTH), px(thumb)),
+        size(px(width), px(thumb)),
     ))
 }
 
 /// The bar over what `scroll` tracks, for its positioned parent. Painted after
 /// the content lays out, so the thumb follows this frame's scroll position
 /// rather than the previous one's.
-fn scroll_bar(scroll: &ScrollHandle, theme: &crate::config::Theme) -> Canvas<()> {
-    let thumb = rgba((theme.muted << 8) | 0x99);
+fn scroll_bar(scroll: &ScrollHandle, theme: &crate::config::Theme, width: f32) -> Canvas<()> {
+    let thumb = rgba((theme.muted << 8) | crate::scrollbar::ALPHA);
     let handle = scroll.clone();
     canvas(
         |_, _, _| (),
         move |_, (), window, _| {
-            if let Some(bounds) =
-                scroll_thumb(handle.bounds(), handle.offset().y, handle.max_offset().y)
-            {
-                window.paint_quad(fill(bounds, thumb).corner_radii(px(THUMB_WIDTH / 2.)));
+            if let Some(bounds) = scroll_thumb(
+                handle.bounds(),
+                handle.offset().y,
+                handle.max_offset().y,
+                width,
+            ) {
+                window.paint_quad(fill(bounds, thumb).corner_radii(px(width / 2.)));
             }
         },
     )
@@ -71,9 +74,10 @@ fn release_notes_section(
     scroll: &ScrollHandle,
     notes: &str,
     theme: &crate::config::Theme,
-    font: &crate::config::FontConfig,
-    mono: &crate::config::FontConfig,
+    config: &crate::config::Config,
 ) -> Div {
+    let font = &config.ui;
+    let width = config.scrollbar_width.rest();
     // Parsed once per body: scrolling redraws without rebuilding lines.
     let lines = prepared.lines(notes);
     // Short notes keep their own height rather than a blank minimum.
@@ -109,15 +113,15 @@ fn release_notes_section(
                         .min_h_0()
                         .overflow_y_scroll()
                         // Room for the bar, so it never covers the text.
-                        .pr(px(THUMB_WIDTH + 6.))
+                        .pr(px(width + 6.))
                         .child(crate::release_notes::render(
                             "app-update-notes",
                             &lines,
                             theme,
-                            mono,
+                            &config.terminal,
                         )),
                 )
-                .child(scroll_bar(scroll, theme)),
+                .child(scroll_bar(scroll, theme, width)),
         )
 }
 
@@ -599,8 +603,7 @@ impl SheprdWindow {
                                 &self.app_update_notes_scroll,
                                 notes,
                                 theme,
-                                font,
-                                &self.config.terminal,
+                                &self.config,
                             ))
                         },
                     )

@@ -97,6 +97,29 @@ final class HomeListTests: XCTestCase {
         XCTAssertTrue(first.contents.contains { later.contents[$0.key] !== $0.value }, "times such as 5m age")
     }
 
+    func testRecentCountsDistinctListedHostsEvenWhenFolded() throws {
+        let sample = try XCTUnwrap(rows().compactMap { row -> ChatItem? in
+            if case let .chat(item) = row { item } else { nil }
+        }.first)
+        func chat(_ host: String, _ pane: String, favorite: Bool = false) -> HomeRow {
+            var computer = sample.computer
+            computer.device = host
+            var chat = sample.chat
+            chat.pane = pane
+            chat.favorite = favorite
+            return .chat(ChatItem(computer: computer, workspace: sample.workspace, chat: chat))
+        }
+
+        let builder = HomeListBuilder()
+        let single = [chat("a", "1"), chat("a", "2"), chat("b", "3", favorite: true)]
+        XCTAssertEqual(state(builder, single).sections.map(\.countLabel), ["1", "2"])
+        let multi = single + [chat("c", "4"), chat("d", "5")]
+        let recent = try XCTUnwrap(state(builder, multi).sections.last)
+        XCTAssertEqual(recent.countLabel, "4 on 3 hosts")
+        let folded = state(builder, multi, folded: [recent.key])
+        XCTAssertEqual(folded.sections.last?.countLabel, recent.countLabel)
+    }
+
     func testAFoldedSectionKeepsItsCountButNoRows() {
         let builder = HomeListBuilder()
         let rows = rows()

@@ -122,6 +122,12 @@ struct Composer: View {
     @State private var focused = false
     /// Counts sends, for the haptic.
     @State private var sends = 0
+    @State private var saving = false
+    @State private var recent: UUID?
+    private var online: Bool {
+        if case .online = model.fleet.status(of: key.device) { return !store.stale && store.connected }
+        return false
+    }
     /// The last message on its way to a terminal: the next waits for it, so
     /// two messages never interleave their pictures, words, and Enter.
     @State private var terminalSend: Task<Void, Never>?
@@ -162,6 +168,10 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            if destination == .chat, !model.fleet.demo {
+                OutboxPanel(store: store, online: online, recent: recent)
+                if saving { ProgressView("Saving on this phone…") }
+            }
             if let suggestion {
                 CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -264,10 +274,11 @@ struct Composer: View {
             // What it opened with may give way to a draft begun elsewhere;
             // words typed from now on may not.
             shared.restored(draft)
-            observeSharedDraft()
+            if model.fleet.outbox.loaded || model.fleet.demo { observeSharedDraft() }
             credit?.draftChanged(draft)
         }
         .onDisappear {
+            recent = nil
             shareDraft()
             if !draft.isEmpty || !pictures.isEmpty {
                 model.drafts[key] = ComposerDraft(text: draft, pictures: pictures)
@@ -276,6 +287,7 @@ struct Composer: View {
             model.fleet.composerClosed(id, in: key)
         }
         .onChange(of: store.components.results, initial: true) { takeComponentResults() }
+        .onChange(of: model.fleet.outbox.loaded) { _, loaded in if loaded { observeSharedDraft() } }
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
         .onChange(of: draft) {
@@ -296,6 +308,7 @@ struct Composer: View {
         // The app may be ended while in the background, with no
         // disappearing first.
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { recent = nil }
             guard phase == .background else { return }
             shareDraft()
             saveDraft()
@@ -354,7 +367,7 @@ struct Composer: View {
         } else {
             Button {
                 if !stopping {
-                    sendPrompt()
+                    sendPrompt(typed: true)
                     return
                 }
                 Feedback.shared.touch(.stop)
@@ -449,7 +462,7 @@ struct Composer: View {
         guard pictures.count < 4 else { return }
         // A terminal takes a picture only with the words it goes with: its
         // path is typed into the prompt then, not as soon as it is chosen.
-        if destination == .terminal {
+        if destination == .terminal || !online || transcript.promptDelivery {
             pictures.append(.local(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg))
             return
         }
@@ -518,7 +531,12 @@ struct Composer: View {
     /// changed it and nothing typed here waits to be shared. Only the words
     /// are shared, never the pictures.
     private func observeSharedDraft() {
-        guard destination == .chat, !composing else { return }
+        guard destination == .chat, !composing, !saving else { return }
+        if let remote = store.transcript?.draft, !remote.text.isEmpty,
+           let machine = model.fleet.machines.first(where: { $0.id == key.device }),
+           model.fleet.outbox.items(key, machine.computer.fingerprint).contains(where: {
+               $0.draftEditor == remote.editor && $0.text == remote.text
+           }) { return }
         // From the store, which is current even in a task that outlived the
         // view it began in; `transcript` is the value it was drawn with.
         if let text = shared.observe(store.transcript?.draft ?? transcript.draft, typed: draft) {
@@ -546,17 +564,19 @@ struct Composer: View {
     private func shareDraft() {
         sharing?.cancel()
         sharing = nil
-        guard destination == .chat, !readOnly, let command = shared.edited(draft) else { return }
+        guard destination == .chat, !readOnly, online, !saving, let command = shared.edited(draft) else { return }
         let text = draft
         let fleet = model.fleet
         let key = key
         let before = draftSend
         draftSend = Task {
             await before?.value
+            guard !Task.isCancelled else { return }
             let failure = await fleet.send(command, to: key)
             // Until it arrives, a draft from elsewhere waits; once it has,
             // that draft is weighed. One that failed goes again with the
             // next edit or draft seen, never in a loop while offline.
+            guard !Task.isCancelled else { return }
             shared.delivered(text, reached: failure == nil)
             if failure == nil { observeSharedDraft() }
         }
@@ -646,7 +666,8 @@ struct Composer: View {
         }
     }
 
-    private func sendPrompt() {
+    private func sendPrompt(typed: Bool = false) {
+        guard !saving else { return }
         if !contexts.isEmpty { sendContext(); return }
         let text = draft
         let sentPictures = pictures
@@ -658,6 +679,45 @@ struct Composer: View {
         // Answered: the suggestion does not come back while the chat has
         // yet to show the prompt.
         if let offer = NextStep.offer(in: transcript) { model.spentNextSteps[key] = offer.entry }
+        if !model.fleet.demo, let machine = model.fleet.machines.first(where: { $0.id == key.device }) {
+            let outbox = model.fleet.outbox
+            let pin = machine.computer.fingerprint
+            let waiting = !outbox.items(key, pin).isEmpty
+            let current = store.transcript ?? transcript
+            let ordinary = !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+            if !online || waiting || (ordinary && current.promptDelivery && current.auth == nil && current.permissions.isEmpty) {
+                guard ordinary, current.auth == nil, current.permissions.isEmpty, !readOnly,
+                      machine.status != .revoked, let cursor = store.cursor else {
+                    problem = "Wait for the live chat before sending commands or answering questions."
+                    return
+                }
+                let target = PhonePrompt.Target(current, cursor)
+                var item = PhonePrompt(key: key, fingerprint: pin, cursor: cursor, target: target,
+                                       text: text, pictures: sentPictures.map(\.jpeg))
+                item.draftEditor = current.draft?.text == text ? current.draft?.editor : shared.editor
+                let direct = online && !waiting && current.promptDelivery
+                saving = true
+                sharing?.cancel()
+                draftSend?.cancel()
+                let previousDraft = draftSend
+                Task {
+                    guard await outbox.enqueue(item) else { saving = false; return }
+                    recent = typed && !direct && !waiting ? item.id : nil
+                    if draft.hasPrefix(text) { draft.removeFirst(text.count) }
+                    pictures.removeAll { picture in sentPictures.contains { $0.id == picture.id } }
+                    dictation.reset()
+                    saving = false
+                    saveDraft()
+                    shared = DraftSync(afterSubmitting: current.draft)
+                    observeSharedDraft()
+                    if direct {
+                        await previousDraft?.value
+                        await outbox.deliver([item], store: store, fleet: model.fleet, target: target, shortcuts: model.shortcuts.hints)
+                    }
+                }
+                return
+            }
+        }
         draft = ""
         pictures = []
         dictation.reset()

@@ -65,6 +65,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         var showFullHere: (EntryId, [ArraySlice<Entry>]) -> Void = { _, _ in }
         var loadEarlier: () -> Void = {}
         var sendNow: (Queued) -> Void = { _ in }
+        var editQueued: (Queued) -> Void = { _ in }
         var unqueue: (Queued) -> Void = { _ in }
         var sendChatReply: (@MainActor (String) async -> String?)?
     }
@@ -421,7 +422,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         }
         for queued in transcript.queued {
             var h = Hasher()
-            h.combine(queued.id); h.combine(queued.text)
+            h.combine(queued)
             append("queued/\(queued.id)", .queued(queued), signature: h.finalize())
         }
         for out in outgoing {
@@ -748,9 +749,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
         case let .queued(queued):
             let sendNow = actions.sendNow
+            let edit = actions.editQueued
             let unqueue = actions.unqueue
             return hostedCell(table, indexPath, id: id) {
-                QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) })
+                QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) }, edit: { edit(queued) })
             }
 
         case let .outgoing(out, computer, agent):

@@ -81,6 +81,35 @@ impl<R: FnMut(Update)> Session<R> {
             None => {}
         }
         let rejected = match command {
+            Command::DeliverPrompt {
+                target,
+                draft_editor,
+                text,
+                attachments,
+                origin,
+            } => {
+                if !target.matches(&self.transcript, self.cursor())
+                    || text.trim_start().starts_with('/')
+                {
+                    Err(Rejection::NotReady)
+                } else {
+                    // Never clear a newer draft (including identical words
+                    // typed by another client) on delayed delivery.
+                    let clear = draft_editor.filter(|editor| {
+                        self.transcript
+                            .draft
+                            .as_ref()
+                            .is_some_and(|draft| draft.editor == *editor && draft.text == text)
+                    });
+                    let result = self.prompt(id, text, attachments, Some(origin));
+                    if result.is_ok()
+                        && let Some(editor) = clear
+                    {
+                        let _ = self.set_draft(String::new(), editor);
+                    }
+                    result
+                }
+            }
             Command::Prompt {
                 text,
                 attachments,
@@ -94,6 +123,19 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_question(permission, answers),
             Command::SetMode { id } => self.set_mode(id),
             Command::SetOption { id, value } => self.set_option(id, &value),
+            Command::EditQueued {
+                id,
+                edit_token,
+                text,
+                keep,
+                attachments,
+            } => self.edit_queued(id, edit_token, text, &keep, attachments),
+            Command::AnswerWithFile {
+                permission,
+                file_token,
+                text,
+                attachment,
+            } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id } => self.unqueue(id),
             Command::SendNow { id } => self.send_now(id),
             Command::SetAutoAccept { on } => {
@@ -165,6 +207,10 @@ impl<R: FnMut(Update)> Session<R> {
             }
             let mut queued = self.transcript.queued.clone();
             queued.push(Queued {
+                edit_token: origin
+                    .as_ref()
+                    .is_none_or(|o| o.guest.is_none())
+                    .then(CommandId::random),
                 guest: origin.as_ref().and_then(|origin| origin.guest.clone()),
                 attachments,
                 id,
@@ -665,6 +711,85 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(option) = option {
             self.resolve(permission, Some(&option));
         }
+    }
+
+    fn answer_with_file(
+        &mut self,
+        permission: PermissionId,
+        token: CommandId,
+        text: &str,
+        attachment: &Attachment,
+    ) -> Result<(), Rejection> {
+        let question = self
+            .transcript
+            .permissions
+            .iter()
+            .find(|p| p.id == permission)
+            .and_then(|p| p.question.as_ref())
+            .filter(|q| q.file_token == Some(token))
+            .ok_or(Rejection::UnknownPermission)?;
+        if question.options.iter().any(|o| o.label == text.trim()) {
+            return Err(Rejection::InvalidAnswer);
+        }
+        if !crate::files::readable(attachment) {
+            return Err(Rejection::UnknownFile);
+        }
+        let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
+        self.answer_question(permission, vec![answer.trim().to_owned()])
+    }
+
+    // Validate and publish in one session event. Never dequeue or start a
+    // new turn, even if the original ran while the editor was open.
+    fn edit_queued(
+        &mut self,
+        id: CommandId,
+        token: CommandId,
+        text: String,
+        keep: &[usize],
+        added: Vec<Attachment>,
+    ) -> Result<(), Rejection> {
+        let mut queued = self.transcript.queued.clone();
+        let total: usize = queued.iter().map(|q| q.text.len()).sum();
+        let row = queued
+            .iter_mut()
+            .find(|q| q.id == id && q.edit_token == Some(token) && !q.steered && q.guest.is_none())
+            .ok_or(Rejection::UnknownQueued)?;
+        if text.trim_start().starts_with('/') {
+            return Err(Rejection::Unsupported);
+        }
+        if text.trim().is_empty() && keep.is_empty() && added.is_empty() {
+            return Err(Rejection::EmptyPrompt);
+        }
+        if text.len() > MAX_PROMPT_SIZE {
+            return Err(Rejection::PromptTooLong);
+        }
+        if total - row.text.len() + text.len() > MAX_QUEUED_TEXT {
+            return Err(Rejection::QueueFull);
+        }
+        if keep.len() + added.len() > MAX_ATTACHMENTS {
+            return Err(Rejection::TooManyAttachments);
+        }
+        if !keep.windows(2).all(|w| w[0] < w[1]) {
+            return Err(Rejection::UnknownFile);
+        }
+        let mut files = keep
+            .iter()
+            .map(|&index| {
+                row.attachments
+                    .get(index)
+                    .cloned()
+                    .ok_or(Rejection::UnknownFile)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        files.extend(added);
+        if !files.iter().all(crate::files::readable) {
+            return Err(Rejection::UnknownFile);
+        }
+        row.attachments = files;
+        row.text = text;
+        row.edit_token = Some(CommandId::random());
+        self.queue_changed(queued);
+        Ok(())
     }
 
     fn unqueue(&mut self, id: CommandId) -> Result<(), Rejection> {

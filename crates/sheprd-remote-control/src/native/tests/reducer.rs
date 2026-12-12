@@ -297,6 +297,7 @@ fn session() -> Vector {
         },
         Change::Queue {
             queued: vec![Queued {
+                edit_token: None,
                 guest: None,
                 attachments: vec![sheprd_chat_protocol::Attachment {
                     path: "/tmp/shot.png".into(),

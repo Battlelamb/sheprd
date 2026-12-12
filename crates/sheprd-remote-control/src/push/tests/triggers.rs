@@ -73,6 +73,7 @@ fn a_permission_is_an_urgent_question() {
     let before = Transcript::new("Claude");
     let mut asked = permission(1, "Run rm -rf target");
     asked.question = Some(Question {
+        file_token: None,
         header: Some("Cleanup".to_owned()),
         multiple: false,
         options: vec![QuestionOption {

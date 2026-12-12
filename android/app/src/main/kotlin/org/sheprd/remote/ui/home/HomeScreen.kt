@@ -712,6 +712,7 @@ fun HomeScreen(
                                                         onAnswer = { opt ->
                                                             fleet.sendChatCommand(row.item.key, ChatCommand.Answer(question.id, opt.id))
                                                         },
+                                                        fileFleet = fleet,
                                                         onAnswerQuestion = { answers ->
                                                             fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
                                                         },

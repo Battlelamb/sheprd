@@ -257,6 +257,22 @@ final class RemoteClient: Sendable {
         return answer.id
     }
 
+    func uploadAnswerFile(_ data: Data, name: String, pane: String, permission: PermissionId,
+                          token: UUID, bearer: String) async throws -> String {
+        struct Answer: Decodable { let id: String }
+        let path = "/api/chat/\(Self.segment(pane))/questions/\(permission.value)/\(token.uuidString)/file"
+        guard let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: origin + path + "?name=" + safe) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (body, response) = try await session.upload(for: Self.tagged(request), from: data)
+        let answer: Answer = try decode(body, response)
+        return answer.id
+    }
+
     /// Uploads a picture of the app's window an agent on the computer asked
     /// for (`sheprd phone snapshot`); answers the id its answer names.
     func snapshot(_ image: Data, bearer: String) async throws -> String {

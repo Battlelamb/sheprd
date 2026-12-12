@@ -17,10 +17,23 @@ struct QuestionSheet: View {
     @State private var own = ""
     @FocusState private var typing: Bool
     @State private var fit = SheetFit()
+    @State private var file = QuestionFile()
+    @State private var choosingFile = false
 
     var body: some View {
         if let question = permission.question {
             questionBody(question)
+                .disabled(file.busy || file.uncertain)
+                .interactiveDismissDisabled(file.busy)
+                .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.data]) { result in
+                    guard let token = question.fileToken else { return }
+                    switch result {
+                    case let .success(url):
+                        chosen.removeAll()
+                        stage(url, token: token)
+                    case let .failure(error): file.problem = error.localizedDescription
+                    }
+                }
         } else {
             PermissionRequest(permission: permission, answer: answer)
         }
@@ -85,6 +98,21 @@ struct QuestionSheet: View {
             .focused($typing)
             .padding(14)
             .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        if let token = question.fileToken {
+            if let url = file.url {
+                QuestionFileRow(name: url.lastPathComponent, status: file.status) { file = QuestionFile() }
+            }
+            if let problem = file.problem { Text(problem).foregroundStyle(Tokens.StatusInk.blocked) }
+            HStack {
+                Button(file.url == nil ? "Attach file" : "Replace file") { choosingFile = true }
+                    .buttonKind(.secondary)
+                if file.upload == nil, let url = file.url, !file.busy {
+                    Button("Retry upload") { stage(url, token: token) }.buttonKind(.quiet)
+                }
+            }
+            Text("Uploads to this computer for this answer only. Up to 16 MiB.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
         if let chat = permission.options.first(where: { $0.kind == .rejectOnce }) {
             Button("Answer in the chat instead") { answer(chat) }
                 .font(.subheadline)
@@ -95,10 +123,16 @@ struct QuestionSheet: View {
     private func sendBar(_ question: AskedQuestion) -> some View {
         let answers = question.answers(chosen: chosen, own: own)
         let title = question.multiple && answers.count > 1 ? "Send \(answers.count) answers" : "Send"
-        return Button { send(answers) } label: { Text(title).frame(maxWidth: .infinity) }
+        return Button {
+            if let token = question.fileToken, let upload = file.upload {
+                submitFile(upload, token: token)
+            } else if file.url == nil {
+                send(answers)
+            }
+        } label: { Text(title).frame(maxWidth: .infinity) }
             .buttonStyle(.glassProminent).controlSize(.large)
             .tint(Home.AgentStatus.blocked.color)
-            .disabled(answers.isEmpty)
+            .disabled(file.url == nil ? answers.isEmpty : file.upload == nil)
             .padding(.horizontal, 24).padding(.bottom, 8)
     }
 
@@ -112,12 +146,56 @@ struct QuestionSheet: View {
     /// question takes only one.
     private func pick(_ label: String, in question: AskedQuestion) {
         Feedback.shared.touch(.select)
+        // A fixed option never inherits the custom answer's file.
+        file = QuestionFile()
         if question.multiple {
             if chosen.remove(label) == nil { chosen.insert(label) }
         } else {
             chosen = [label]
             own = ""
             typing = false
+        }
+    }
+
+    private func stage(_ url: URL, token: UUID) {
+        file = QuestionFile(url: url, busy: true)
+        Task {
+            defer { file.busy = false }
+            do {
+                let picked = try await TermFile.read(url)
+                guard !picked.data.isEmpty else { throw TermFile.Failure.unreadable(picked.name) }
+                let pane = key.pane
+                let id = permission.id
+                file.upload = try await model.fleet.call(key.device) { client, bearer in
+                    try await client.uploadAnswerFile(picked.data, name: picked.name, pane: pane,
+                                                      permission: id, token: token, bearer: bearer)
+                }
+            } catch {
+                file.problem = "Upload failed. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func submitFile(_ upload: String, token: UUID) {
+        guard !file.busy, !file.uncertain else { return }
+        file.busy = true
+        file.problem = nil
+        let pane = key.pane
+        let command = ChatCommand.answerWithFile(permission: permission.id, token: token, text: ownWords, upload: upload)
+        Task {
+            defer { file.busy = false }
+            do {
+                file.problem = try await model.fleet.call(key.device) { client, bearer in
+                    try await client.command(command, pane: pane, bearer: bearer)
+                }
+                if file.problem == nil { dismiss() }
+            } catch RemoteError.status(400, _) {
+                file.upload = nil
+                file.problem = "File unavailable. Retry the upload or replace the file."
+            } catch {
+                file.uncertain = true
+                file.problem = "Answer unconfirmed. Check the chat before answering again."
+            }
         }
     }
 
@@ -138,6 +216,37 @@ struct QuestionSheet: View {
             let fleet = model.fleet
             Task { _ = await fleet.send(.answer(permission: permission.id, option: option.id), to: key) }
             dismiss()
+        }
+    }
+}
+
+private struct QuestionFile {
+    var url: URL?
+    var busy = false
+    var upload: String?
+    var problem: String?
+    var uncertain = false
+    var status: String {
+        if busy { return upload == nil ? "Uploading…" : "Sending…" }
+        return upload == nil ? "Not uploaded" : "Ready on computer"
+    }
+}
+
+struct QuestionFileRow: View {
+    let name: String
+    let status: String
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.m) {
+            Image(systemName: "doc")
+            VStack(alignment: .leading) {
+                Text(name).lineLimit(2)
+                Text(status).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Remove", action: remove).buttonKind(.quiet)
+                .frame(minHeight: Tokens.Size.tapTargetIOS)
         }
     }
 }

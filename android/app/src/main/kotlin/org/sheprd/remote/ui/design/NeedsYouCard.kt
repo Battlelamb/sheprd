@@ -64,12 +64,15 @@ fun AnswerCard(
     onAnswer: suspend (PermissionOption) -> String?,
     onAnswerQuestion: suspend (List<String>) -> String? = { "This question cannot be answered here." },
     showsComputer: Boolean = true,
+    fileFleet: org.sheprd.remote.data.FleetController? = null,
 ) {
+    val fileToken = question.question?.fileToken
+    val file = remember(item.key, question.id, fileToken) { QuestionFileState() }
     val scope = rememberCoroutineScope()
-    var sending by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var chosenOptions by remember(question.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var customAnswer by remember(question.id) { mutableStateOf("") }
+    var sending by remember(item.key, question.id, fileToken) { mutableStateOf(false) }
+    var problem by remember(item.key, question.id, fileToken) { mutableStateOf<String?>(null) }
+    var chosenOptions by remember(item.key, question.id, fileToken) { mutableStateOf<Set<String>>(emptySet()) }
+    var customAnswer by remember(item.key, question.id, fileToken) { mutableStateOf("") }
     val placeParts = RowText.placeParts(
         computerName = item.computer.name,
         workspace = item.workspace,
@@ -153,7 +156,11 @@ fun AnswerCard(
                             val selected = opt.label in chosenOptions
                             FilterChip(
                                 selected = selected,
+                                enabled = !sending && !file.busy && !file.locked,
                                 onClick = {
+                                    // Never attach a custom response to a fixed choice.
+                                    file.clear()
+                                    if (!asked.multiple) customAnswer = ""
                                     chosenOptions = if (asked.multiple) {
                                         if (selected) chosenOptions - opt.label else chosenOptions + opt.label
                                     } else {
@@ -174,20 +181,34 @@ fun AnswerCard(
                 }
                 OutlinedTextField(
                     value = customAnswer,
-                    onValueChange = { customAnswer = it },
+                    onValueChange = {
+                        customAnswer = it
+                        if (!asked.multiple && it.isNotBlank()) chosenOptions = emptySet()
+                    },
+                    enabled = !sending && !file.locked,
                     label = { Text(if (asked.options.isEmpty()) "Your answer" else "Or type your own answer") },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (fileToken != null && fileFleet != null) {
+                    androidx.compose.runtime.key(item.key, question.id, fileToken) {
+                        QuestionFilePicker(file, item, question.id, fileToken, fileFleet, sending) {
+                            chosenOptions = emptySet()
+                        }
+                    }
+                }
                 val readyAnswers = asked.answers(chosenOptions, customAnswer)
                 Button(
-                    enabled = !sending && readyAnswers.isNotEmpty(),
+                    enabled = !sending && !file.busy && !file.locked &&
+                        (if (file.selected) file.upload != null else readyAnswers.isNotEmpty()),
                     onClick = {
                         sending = true
                         problem = null
                         scope.launch {
-                            problem = onAnswerQuestion(readyAnswers)
+                            problem = if (file.selected && fileFleet != null && fileToken != null) {
+                                file.answer(fileFleet, item, question.id, fileToken, customAnswer)
+                            } else onAnswerQuestion(readyAnswers)
                             sending = false
                         }
                     },

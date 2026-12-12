@@ -65,6 +65,8 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `Spikes/` | Phase 0 spikes (`docs/ios-spikes.md`) |
 | `tools/` | The simulator loop's control client and the TestFlight upload scripts |
 
+See [offline messages and delivery recovery](../docs/mobile-outbox.md).
+
 **Settings → Version** opens the changelog. Recent betas share one list
 above the production releases, newest first. Tap **View all** for the
 full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)

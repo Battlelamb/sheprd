@@ -159,6 +159,7 @@ pub(crate) fn state_lending(
         tags: Tags::load(crate::app::tags::file(dir)),
         typed: Typed::default(),
         updates: Mutex::default(),
+        deliveries: delivery::Receipts::new(dir),
         uploads: Uploads::new(dir),
         usage: Default::default(),
         // Never this computer's own keychain.

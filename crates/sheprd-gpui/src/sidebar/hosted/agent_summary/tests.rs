@@ -393,6 +393,7 @@ fn activity_prioritizes_permission_then_running_tool_then_background_then_plan_t
         id: PermissionId(1),
         options: Vec::new(),
         question: Some(Question {
+            file_token: None,
             header: Some("Confirm".into()),
             multiple: false,
             options: Vec::new(),

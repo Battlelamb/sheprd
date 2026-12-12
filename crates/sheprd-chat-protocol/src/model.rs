@@ -47,6 +47,9 @@ pub struct Transcript {
     pub activities: Vec<Activity>,
     /// The agent's display name, such as `Claude`.
     pub agent: String,
+    /// Accepts guarded delivery from a phone's outbox.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_delivery_v1: bool,
     /// Agent sign-in state when authentication is required or in progress (revision 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<crate::AuthPrompt>,
@@ -598,6 +601,9 @@ pub struct Mode {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Queued {
+    /// Present on editable rows only. Rotated by the session on every edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_token: Option<CommandId>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     /// Who wrote it, for a guest's prompt the person allowed (revision 6).

@@ -96,6 +96,7 @@ struct ChatScreen: View {
                 // here, where it explains why the chat can't load.
                 VStack(spacing: 0) {
                     ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    if let store { OutboxPanel(store: store, online: false) }
                     ContentUnavailableView {
                         Label("Can't show this conversation", systemImage: "text.bubble")
                     } description: {
@@ -109,6 +110,7 @@ struct ChatScreen: View {
             } else {
                 VStack(spacing: 0) {
                     ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    if let store { OutboxPanel(store: store, online: false) }
                     ProgressView("Loading the chat…").frame(maxHeight: .infinity)
                 }
             }
@@ -186,7 +188,7 @@ struct ChatScreen: View {
             }
         }
         .sheet(item: question) { permission in
-            QuestionSheet(key: key, permission: permission)
+            QuestionSheet(key: key, permission: permission).id(permission.question?.fileToken)
                 .environment(model)
         }
         .onAppear {
@@ -428,6 +430,8 @@ struct ChatDocument: View {
     @Binding var expandedMachine: Bool
     let machineStream: LiveMachineStream
     @State private var problem: String?
+    @State private var editing: QueueEdit?
+    @State private var retained: QueueEdit?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
     @State private var review: ReviewSession?
@@ -461,6 +465,15 @@ struct ChatDocument: View {
             review?.loading = true
         }) {
             if let review { ReviewSheet(session: review, store: store) }
+        }
+        .sheet(item: $editing) { edit in
+            MessageEditor(edit: edit, store: store, fleet: model.fleet) { retained = edit }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let retained {
+                Button("Review unsent edit · This chat only") { editing = retained; self.retained = nil }
+                    .buttonKind(.secondary)
+            }
         }
         .onChange(of: filter.promptsOnly) { _, now in
             chrome.showTopBars()
@@ -593,6 +606,10 @@ struct ChatDocument: View {
             },
             loadEarlier: { shownTurns += 10 },
             sendNow: { sendNow($0) },
+            editQueued: { row in
+                if retained != nil { problem = "Review or discard your unsent edit first." }
+                else { editing = QueueEdit(queued: row) }
+            },
             unqueue: { unqueue($0) },
             sendChatReply: { text in
                 if terminal != nil {

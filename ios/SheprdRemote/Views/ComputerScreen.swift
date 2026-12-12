@@ -43,6 +43,20 @@ struct ComputerScreen: View {
                 .listRowBackground(Color.clear)
             }
             ComputerTagsSection(computer: computer)
+                .task { await model.fleet.outbox.load() }
+            let pending = model.fleet.outbox.destinations(computer)
+            if !pending.isEmpty, !LockState.shared.hidesNames {
+                Section("On this phone") {
+                    ForEach(pending, id: \.self) { key in
+                        let rows = model.fleet.outbox.items(key, computer.fingerprint)
+                        NavigationLink {
+                            ChatScreen(key: key, title: "Saved messages")
+                        } label: {
+                            Label("\(key.pane) · \(rows.count) waiting", systemImage: "iphone")
+                        }
+                    }
+                }
+            }
             // The sizes do not change, so a cached home still tells them
             // while the computer is offline.
             if let load = machine?.home?.load, load.cores != nil || load.memoryTotal != nil {

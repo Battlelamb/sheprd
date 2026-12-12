@@ -14,6 +14,7 @@ mod api;
 mod assets;
 pub(crate) mod attention;
 mod chat_credit;
+pub(crate) mod delivery;
 mod favorites;
 mod fleet;
 mod fragments;
@@ -201,6 +202,7 @@ pub(crate) struct State {
     pub(crate) typed: Typed,
     /// Where the app's updater stands, and a phone's request to run it.
     pub(crate) updates: Mutex<update::Relay>,
+    pub(crate) deliveries: delivery::Receipts,
     pub(crate) uploads: Uploads,
     /// Connected LLM providers and plan usage snapshots for phones.
     pub(crate) usage: usage::Store,
@@ -306,7 +308,15 @@ pub(crate) fn router(state: Shared) -> Router {
             "/api/log",
             post(log::report).layer(DefaultBodyLimit::max(4 * 1024)),
         )
+        .route(
+            "/api/chat/{pane}/deliveries/{id}",
+            get(delivery::lookup).post(delivery::deliver),
+        )
         .route("/api/chat/{pane}/command", post(api::command))
+        .route(
+            "/api/chat/{pane}/questions/{permission}/{token}/file",
+            post(api::answer_file).layer(DefaultBodyLimit::max(uploads::MAX_FILE)),
+        )
         .route(
             "/api/chat/{pane}/upload",
             post(api::upload).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
@@ -762,6 +772,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     ChatCredit(#[from] chat_credit::Error),
     #[error(transparent)]
+    Delivery(#[from] delivery::Error),
+    #[error(transparent)]
     Fleet(#[from] crate::fleet::Error),
     #[error("that is not a folder you can start a workspace in")]
     Folder,
@@ -872,7 +884,8 @@ impl IntoResponse for ApiError {
             Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
             Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
             Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::App(_)
+            Self::Delivery(_)
+            | Self::App(_)
             | Self::Signing(_)
             | Self::Upload(uploads::Error::Write(_))
             | Self::Vault(_) => StatusCode::INTERNAL_SERVER_ERROR,

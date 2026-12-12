@@ -207,6 +207,10 @@ the same change.
 | `NextStepPill` | The suggested next prompt. |
 | `CardDesignPicker` | A sheet of share cards to pick from before sharing: each design's preview, fetched only as it comes near, in a placeholder of its own shape, with its name and one line; Share sends the one picked and the last pick is preselected. Used by Share on X in Usage. |
 | `ContextTray` | Draft context above the Composer. A count and Preview message lead up to two rows of removable references, with overflow in a menu. Tap an item to inspect its source or recover from a changed revision. See [Draft context](mobile-draft-context.md). |
+| `MessageEditor` | Separate sheet for a saved or queued prompt. Edits text and photos without replacing the composer draft. |
+| `QueuedRow` / `QueuedPromptRow` | Computer queue. Show Edit only with a current edit token. Keep Steer now or Send now on this row. |
+| `QuestionFileRow` | One explicitly selected document for a supported custom answer, with upload status and Remove. |
+| `OutboxRow` | A submitted message still on this phone, above the composer. Ordinal, preview, picture count, Edit and Remove. An in-flight or uncertain row locks editing. Only the host queue offers steering. See [mobile outbox](mobile-outbox.md). |
 | `Composer` | The message field, one row until the draft needs more. Attach leads; one trailing button is the mic while empty, stop while dictating or while the agent answers, and send once there are words or pictures, which show as 56 thumbnails above the draft. It grows upward with the buttons on the last line. Android (`ComposerBar`, with its pictures in `ComposerPictures`): one flat pill with a hairline outline and no shadow, 56 tall, holding 40 buttons (`Tokens.Size.composerButton`) in 48 targets. iOS: one glass capsule holding attach at its start, the field, then mic and talk while empty, or send or stop, at its end as a solid disc (`ComposerCircleStyle`), each with a 44 pt target. Use it wherever someone writes to an agent; `FilledField` and `SearchField` are for forms and search. |
 
 ## Reviewing a response

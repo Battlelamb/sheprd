@@ -95,6 +95,7 @@ fn a_changed_extra_sends_the_extras_region() {
     let before = turn(vec![user(1, "hi")]);
     let now = turn_of(vec![user(1, "hi")], |transcript| {
         transcript.queued.push(Queued {
+            edit_token: None,
             guest: None,
             attachments: Vec::new(),
             id: CommandId::random(),

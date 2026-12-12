@@ -131,6 +131,7 @@ private data class ChatScreenMeta(
     val activeMachine: Home.Machine? = null,
     val title: String = "",
     val link: MachineLinkState? = null,
+    val pin: String? = null,
     val computerName: String = "",
     /** The computer's name as the session sheet shows it, told apart from same-named ones. */
     val hostName: String? = null,
@@ -167,6 +168,7 @@ fun ChatScreen(
                 // The raw link, not presentedStatus: a stale "needs update" must
                 // never hide that the computer went offline or unpaired.
                 link = computer?.status.takeUnless { st.demoMode },
+                pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
                 computerName = computer?.computer?.name.orEmpty(),
                 hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
                 linkDiagnostic = computer?.diagnostic,
@@ -200,6 +202,10 @@ fun ChatScreen(
     val isFavorite = item?.favorite ?: terminal?.favorite ?: false
     val transcript = chatState.transcript
     val review = rememberReview(fleet, chatState, workspace, title, onOpenPullRequest) { chatFlow.value }
+    var queuedEdit by remember(key) { mutableStateOf<MessageEdit?>(null) }
+    queuedEdit?.let { edit ->
+        if (!edit.folded) HostMessageEditor(fleet, key, chatState, edit) { queuedEdit = null }
+    }
 
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
@@ -235,7 +241,12 @@ fun ChatScreen(
     val draftImages = remember(key) { ChatDrafts.images(key) }
     var draft by draftText
     var pickedImages by draftImages
-    var sending by remember { mutableStateOf(false) }
+    var recent by remember(key) { mutableStateOf<String?>(null) }
+    val saved by fleet.outbox.rows.collectAsState()
+    val waiting = saved.filter { it.message.key == key && it.message.pin == meta.pin && !it.expired }
+    val online = meta.link == MachineLinkState.ONLINE && chatState.connected
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var sending by remember(key) { mutableStateOf(false) }
     // A copied photo is still being read; nothing is sent until it has joined the message.
     var pasting by remember(key) { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
@@ -288,21 +299,55 @@ fun ChatScreen(
         ?.let { ContextScope(fleet, it, chatState.cursor?.epoch.orEmpty()) }
 
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
-    fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, onSent: () -> Unit) {
+    fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, typed: Boolean = false, onSent: () -> Unit) {
+        if (sending) return
         sending = true
         sendError = null
         scope.launch {
-            val err = if (includeContext) {
+            val err = if (meta.pin == null && !fleet.state.value.demoMode) {
+                "Wait for the paired computer."
+            } else if (includeContext) {
                 sendWithContext(context, picker, contextScope, text, uris, contexts)
             } else if (transcript?.readOnly == true) {
                 fleet.sendTermPaste(key, text)
                 fleet.sendTermKeys(key, listOf("Enter"))
                 null
             } else {
-                val imgs = uris.mapNotNull { u ->
-                    runCatching { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()
+                val imgs = try {
+                    org.sheprd.remote.data.readPictures(context, uris)
+                } catch (_: Exception) {
+                    sendError = "Couldn’t read every picture. Reattach them or choose smaller images."
+                    sending = false
+                    return@launch
                 }
-                fleet.uploadAndPrompt(key, text, imgs)
+                val pin = meta.pin
+                val cursor = chatState.cursor
+                val ordinary = !text.trimStart().startsWith("/") && transcript?.auth == null &&
+                    transcript?.permissions.isNullOrEmpty()
+                if (pin != null && (!online || waiting.isNotEmpty() || (ordinary && transcript?.promptDelivery == true))) {
+                    if (!ordinary || cursor == null || transcript == null || meta.link == MachineLinkState.REVOKED) {
+                        "Wait for the live chat before sending commands or answering questions."
+                    } else {
+                        val target = org.sheprd.remote.data.DeliveryTarget.of(transcript, cursor)
+                        val message = org.sheprd.remote.data.PhonePrompt(key, pin, cursor, target, text)
+                        val row = org.sheprd.remote.data.SavedPrompt(message, imgs)
+                        if (fleet.outbox.enqueue(row)) {
+                            // A damaged record may be an earlier send in this chat.
+                            val clear = waiting.isEmpty() && fleet.outbox.unreadable.value.isEmpty()
+                            recent = row.id.takeIf { typed && !online && clear }
+                            if (online && clear && transcript.promptDelivery) {
+                                scope.launch {
+                                    if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                                        fleet.outbox.deliver(fleet, listOf(row), target, active = {
+                                            lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
+                                        })
+                                    }
+                                }
+                            }
+                            null
+                        } else "Couldn’t save this message. Your draft was kept."
+                    }
+                } else fleet.uploadAndPrompt(key, text, imgs)
             }
             if (err == null) {
                 onSent()
@@ -685,6 +730,7 @@ fun ChatScreen(
                                         activity = activity,
                                         onOpenChat = {},
                                         onAnswer = { opt -> fleet.sendChatCommand(key, ChatCommand.Answer(perm.id, opt.id)) },
+                                        fileFleet = fleet,
                                         onAnswerQuestion = { answers -> fleet.sendChatCommand(key, ChatCommand.AnswerQuestion(perm.id, answers)) },
                                     )
                                 }
@@ -699,6 +745,9 @@ fun ChatScreen(
                             items(transcript.queued, key = { "queued:${it.id}" }, contentType = { "queued" }) { q ->
                                 QueuedPromptRow(
                                     queued = q,
+                                    onEdit = if (online && !transcript.readOnly && queuedEdit == null && meta.pin != null) {
+                                        { queuedEdit = MessageEdit(q.text, emptyList(), q, meta.pin) }
+                                    } else null,
                                     onSendNow = { scope.launch { fleet.sendChatCommand(key, ChatCommand.SendNow(q.id)) } },
                                     onRemove = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Unqueue(q.id)) } },
                                 )
@@ -763,6 +812,15 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (meta.pin != null) {
+                        OutboxPanel(fleet, key, waiting, chatState, online, meta.hostName ?: meta.computerName, recent)
+                    }
+                    queuedEdit?.takeIf { it.folded }?.let { edit ->
+                        androidx.compose.material3.TextButton(onClick = { edit.folded = false }) {
+                            Text("Review unsent edit · This chat only")
+                        }
+                    }
+                    if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
                     val shownNext = nextStep?.takeUnless { sending }
                     if (shownNext != null && nextSuggestions.isNotEmpty()) {
                         NextStepSuggestions(
@@ -869,7 +927,7 @@ fun ChatScreen(
                                     // Clears only what was sent: words and pictures added meanwhile stay.
                                     val sentDraft = draft
                                     val sentImages = pickedImages
-                                    submit(if (contexts.isEmpty()) sentDraft.trim() else sentDraft, sentImages, contexts.isNotEmpty()) {
+                                    submit(if (contexts.isEmpty()) sentDraft.trim() else sentDraft, sentImages, includeContext = contexts.isNotEmpty(), typed = true) {
                                         if (contexts.isNotEmpty()) ChatDrafts.update(key) { it.copy(context = it.context - contexts.toSet()) }
                                         draft = draft.removePrefix(sentDraft)
                                         pickedImages = pickedImages - sentImages.toSet()

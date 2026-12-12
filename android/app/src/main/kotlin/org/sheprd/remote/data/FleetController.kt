@@ -104,6 +104,7 @@ class FleetController(
     val repository: AppRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val outbox = PhoneOutbox(context, scope)
     val nearby = NearbyDiscovery(context)
     val github = GitHubClient()
     val push = PushCoordinator(context)
@@ -373,6 +374,7 @@ class FleetController(
         }
         activeLinks.remove(computer.device)?.stop()
         cachedSessions.remove(computer.device)
+        outbox.forget(computer.device)
         attempts.forget(computer.device)
         driver.forget(computer.device)
         creations.forget(computer.device)
@@ -1245,6 +1247,10 @@ class FleetController(
     }
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
+        if (status == MachineLinkState.REVOKED) outbox.forget(device)
+        if (status != MachineLinkState.ONLINE) {
+            chats.forEach { (key, flow) -> if (key.device == device) flow.update { it.copy(connected = false) } }
+        }
         val before = _state.value.machines.firstOrNull { it.computer.device == device }
         if (before != null && before.status != status && status == MachineLinkState.OFFLINE) {
             shortcutSync.offline(device)

@@ -130,6 +130,16 @@ pub enum ClientMessage {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
 pub enum Command {
+    /// Only sent to a program advertising Transcript::prompt_delivery_v1.
+    /// A distinct command prevents older programs ignoring the guard.
+    DeliverPrompt {
+        target: Box<DeliveryTarget>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft_editor: Option<crate::EditorId>,
+        text: String,
+        attachments: Vec<Attachment>,
+        origin: Origin,
+    },
     /// Sends a prompt now, or queues it behind the running turn.
     Prompt {
         text: String,
@@ -171,6 +181,22 @@ pub enum Command {
     SetOption {
         id: String,
         value: OptionValue,
+    },
+    /// Replace a still-waiting row. Only retain attachments by their original
+    /// indices. On the phone API new attachments must be upload IDs.
+    EditQueued {
+        id: CommandId,
+        edit_token: CommandId,
+        text: String,
+        keep: Vec<usize>,
+        attachments: Vec<Attachment>,
+    },
+    /// Explicitly submit a custom answer with one staged document.
+    AnswerWithFile {
+        permission: PermissionId,
+        file_token: CommandId,
+        text: String,
+        attachment: Attachment,
     },
     /// Withdraws a queued prompt before it is sent.
     Unqueue {
@@ -342,6 +368,37 @@ pub enum ServerMessage {
     },
     /// The program closes the connection after this message.
     Bye { reason: ByeReason },
+}
+
+/// Check this in the session task, immediately before accepting the prompt.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeliveryTarget {
+    pub epoch: Uuid,
+    pub agent: String,
+    pub model: Option<String>,
+    pub auto_accept: bool,
+    /// Automatic resumption also requires an unchanged transcript.
+    pub seq: Option<u64>,
+}
+
+impl DeliveryTarget {
+    pub fn matches(&self, chat: &Transcript, cursor: Cursor) -> bool {
+        chat.prompt_delivery_v1
+            && !chat.read_only
+            && chat.auth.is_none()
+            && chat.permissions.is_empty()
+            && self.epoch == cursor.epoch
+            && self.seq.is_none_or(|seq| {
+                seq == cursor.seq
+                    && matches!(chat.status, crate::Status::Idle)
+                    && !chat.auto_accept
+                    && chat.queued.is_empty()
+            })
+            && self.agent == chat.agent
+            && self.auto_accept == chat.auto_accept
+            && self.model.as_deref() == chat.current_choice(crate::OptionCategory::Model)
+            && chat.status.accepts_prompts()
+    }
 }
 
 /// Why a command did nothing.

@@ -8,6 +8,7 @@ struct QueuedRow: View {
     let queued: Queued
     let sendNow: () -> Void
     let remove: () -> Void
+    var edit: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
@@ -22,12 +23,14 @@ struct QueuedRow: View {
                     HStack(spacing: 8) {
                         status
                         Spacer(minLength: 0)
+                        editButton
                         removeButton
                         sendButton
                     }
                     VStack(alignment: .trailing, spacing: 8) {
                         status
                         HStack(spacing: 8) {
+                            editButton
                             removeButton
                             sendButton
                         }
@@ -35,6 +38,7 @@ struct QueuedRow: View {
                     VStack(alignment: .trailing, spacing: 8) {
                         status
                         sendButton
+                        editButton
                         removeButton
                     }
                 }
@@ -44,6 +48,13 @@ struct QueuedRow: View {
         // The chat's cells can inherit an icon-only label style, which
         // left the buttons without their words.
         .labelStyle(.titleAndIcon)
+    }
+
+    @ViewBuilder private var editButton: some View {
+        if let edit, queued.editToken != nil {
+            Button("Edit", action: edit).buttonStyle(ActionPillStyle(primary: false))
+                .accessibilityLabel("Edit queued message")
+        }
     }
 
     private var removeButton: some View {

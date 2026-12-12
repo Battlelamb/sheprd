@@ -246,6 +246,9 @@ fun RootScreen(
         creations.forEach { item ->
             val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
             if (item.offered) return@forEach
+            if (item.request.terminal != null && item.request.prompt.isNotBlank() && !ready.created.prompted) {
+                scope.launch { snackbar.showSnackbar("Terminal opened. Check the agent before sending your prompt again.") }
+            }
             if (item.origin == nav.place && !sheetShown()) {
                 openCreation(item, ready.created)
             } else {
@@ -622,7 +625,9 @@ fun RootScreen(
             initialFolder = folder,
             origin = nav.place,
             onDismiss = { nav.newWorkspaceTarget = null },
-            onCreated = { pane -> if (pane != null) nav.push(DetailRoute.Chat(pane, "New Chat")) },
+            onCreated = { pane, shell ->
+                if (pane != null) nav.push(if (shell) DetailRoute.Term(pane, "Terminal") else DetailRoute.Chat(pane, "New Chat"))
+            },
         )
     }
 

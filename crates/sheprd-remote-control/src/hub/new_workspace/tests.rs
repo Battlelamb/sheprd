@@ -282,3 +282,23 @@ fn a_folder_on_disk_is_read_through_git() {
     assert_eq!(feature.branch.as_deref(), Some("refs/heads/feature"));
     assert_eq!(Checkout::of(dir.path()), None, "not a checkout");
 }
+
+#[test]
+fn t3_uses_the_advertised_chat_endpoint_and_only_the_token_path() {
+    let landing = super::Landing::T3 {
+        program: "/bin/sheprd-acp".into(),
+        token: "/home/me/.sheprd-t3-token".into(),
+    };
+    assert_eq!(
+        landing.chat_argv("chat-id").unwrap(),
+        [
+            "/bin/sheprd-acp",
+            "t3",
+            "--new",
+            "--token-file",
+            "/home/me/.sheprd-t3-token",
+            "--endpoint",
+            "chat-id"
+        ]
+    );
+}

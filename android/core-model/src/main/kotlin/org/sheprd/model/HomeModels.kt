@@ -461,6 +461,10 @@ data class ChatStart(
     @SerialName("thought_option") val thoughtOption: String? = null,
 )
 
+enum class WorktreeBackend(val wire: String, val label: String) {
+    CORE("herdr-core", "Herdr 2"), HERDR("herdr", "Herdr 1"), TMUX("tmux", "tmux"), T3("t3code", "T3 Code"),
+}
+
 @Serializable
 data class NewOptions(
     val agents: List<AgentChoice> = emptyList(),
@@ -468,7 +472,18 @@ data class NewOptions(
     val home: String? = null,
     val recent: List<String> = emptyList(),
     val roots: List<Root> = emptyList(),
+    val backends: List<String> = emptyList(),
+    val terminals: List<String> = emptyList(),
 ) {
+    val offeredBackends get() = WorktreeBackend.entries.filter { it.wire in backends }
+
+    fun backend(preferred: String?): WorktreeBackend? =
+        offeredBackends.firstOrNull { it.wire == preferred } ?: offeredBackends.firstOrNull()
+
+    /** Only a Herdr 2 terminal can take shared text. Pictures always need a chat. */
+    fun shareTerminals(backend: WorktreeBackend?, hasPictures: Boolean): List<String> =
+        if (backend == WorktreeBackend.CORE && !hasPictures) terminals else emptyList()
+
     @Serializable
     data class Root(
         val path: String,
@@ -509,7 +524,13 @@ data class NewSources(
     val branches: List<String> = emptyList(),
     val checkouts: List<Checkout> = emptyList(),
     val repository: Repository? = null,
+    val bases: List<Base> = emptyList(),
 ) {
+    @Serializable
+    data class Base(val name: String, val commit: String) {
+        val label get() = "$name · ${commit.take(8)}"
+    }
+
     @Serializable
     data class Checkout(
         val path: String,
@@ -549,6 +570,9 @@ data class NewWorkspaceRequest(
     val separate: Boolean = false,
     /** What a finder chat looks through ([AskAgent]); an older computer ignores it. */
     val find: Find? = null,
+    val backend: String? = null,
+    val base: String? = null,
+    val terminal: String? = null,
 ) {
     @Serializable
     data class Source(
@@ -569,6 +593,20 @@ data class NewWorkspaceRequest(
     companion object {
         private val adjectives = listOf("brave", "calm", "clear", "green", "lucky", "quiet", "rapid", "silver")
         private val nouns = listOf("river", "cloud", "field", "forest", "harbor", "meadow", "stone", "valley")
+
+        /** Keep namespaces and case, replacing characters the computer refuses. */
+        fun branchText(text: String): String = buildString {
+            for (ch in text.take(200)) {
+                val next = if (ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch in "_./-") ch else '-'
+                if (isEmpty() && next in "-./") continue
+                if (next == '/' && lastOrNull() == '/') continue
+                if (next == '.' && (lastOrNull() == '.' || lastOrNull() == '/')) continue
+                append(next)
+            }
+        }
+
+        fun plausibleBranch(branch: String): Boolean =
+            branch.isNotBlank() && !branch.endsWith("/") && !branch.endsWith(".") && !branch.endsWith(".lock")
 
         fun proposedBranch(seed: Long = System.currentTimeMillis() * 1000L): String {
             val u = seed.coerceAtLeast(0L)

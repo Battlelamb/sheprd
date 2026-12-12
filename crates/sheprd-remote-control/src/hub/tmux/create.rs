@@ -52,7 +52,7 @@ impl Hub {
         let workspace = workspace.to_owned();
         let pane = on_core(move || {
             let place = place(home_for(&workspace), &folder);
-            open(Vec::new(), false, &folder, Some(place))
+            open(Vec::new(), None, &folder, Some(place))
         })
         .await?;
         let mut layout = self.layout.clone();
@@ -132,27 +132,35 @@ pub(in crate::hub) fn open_chat(
     folder: &str,
 ) -> Result<String> {
     let place = place(home_for(workspace), folder);
-    open(launcher.argv(agent), true, cwd, Some(place))
+    open_landing(&Landing::Chat(agent, launcher.clone()), cwd, place)
 }
 
 fn open_landing(landing: &Landing, cwd: &str, place: Place<'_>) -> Result<String> {
-    match landing {
-        Landing::Chat(agent, launcher) => open(launcher.argv(*agent), true, cwd, Some(place)),
-        Landing::Shell => open(Vec::new(), false, cwd, Some(place)),
+    if let Landing::Agent(agent) = landing {
+        return open(agent.start_argv(None), None, cwd, Some(place));
+    }
+    let endpoint = EndpointId::random().to_string();
+    match landing.chat_argv(&endpoint) {
+        Some(argv) => open(argv, Some(endpoint), cwd, Some(place)),
+        None => open(Vec::new(), None, cwd, Some(place)),
     }
 }
 
 /// Starts `argv`, or the host's shell when it is empty, in `cwd`, placed
 /// where `place` says; a `chat` listens on an endpoint of its own. Answers
 /// its pane.
-fn open(argv: Vec<String>, chat: bool, cwd: &str, place: Option<Place<'_>>) -> Result<String> {
+fn open(
+    argv: Vec<String>,
+    endpoint: Option<String>,
+    cwd: &str,
+    place: Option<Place<'_>>,
+) -> Result<String> {
     let mut labels: BTreeMap<String, String> = core::place_labels(place)
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_owned()))
         .collect();
     let mut env = Vec::new();
-    if chat {
-        let endpoint = EndpointId::random().to_string();
+    if let Some(endpoint) = endpoint {
         labels.insert(TOKEN.to_owned(), endpoint.clone());
         env.push((ENDPOINT_ENV.to_owned(), endpoint));
     }

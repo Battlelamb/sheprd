@@ -47,12 +47,13 @@ async fn another_phone_hears_of_the_last_workspace_made() {
 
     let made = json!({
         "folder": "/code/api", "project": "api", "start": "new_branch",
-        "opens": "chat", "agent": "codex", "least_busy": true,
+        "opens": "chat", "agent": "codex", "backend": "tmux", "least_busy": true,
     });
     let (status, _, _) = send(&state, with_bearer(&one, put(&made))).await;
     assert_eq!(status, StatusCode::OK);
     let heard = home(other.clone()).await;
     assert_eq!(heard["folder"], json!("/code/api"));
+    assert_eq!(heard["backend"], "tmux");
     assert_eq!(heard["agent"], json!("codex"));
     assert_eq!(heard["least_busy"], json!(true));
 
@@ -76,6 +77,7 @@ async fn one_with_nothing_to_remember_is_refused() {
     let state = state(dir.path());
     let (_, token) = signed_in(&state, 1);
     for made in [
+        json!({"folder": "/code/api", "backend": "a".repeat(201)}),
         json!({"folder": " "}),
         json!({"folder": "/code/\napi"}),
         json!({"folder": "/code/api", "agent": "a".repeat(201)}),

@@ -84,6 +84,9 @@ pub(crate) struct SourcesQuery {
 /// What `GET /api/v2/new/sources` answers for a folder.
 #[derive(Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct Sources {
+    /// HEAD followed by local branch tips, including checked-out branches.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) bases: Vec<Base>,
     /// Local branches no checkout has, most recently committed first.
     pub(crate) branches: Vec<String>,
     /// Linked checkouts of the repository no workspace has open.
@@ -91,6 +94,16 @@ pub(crate) struct Sources {
     /// The repository pull requests are listed from and fetched from:
     /// `upstream`, else `origin`. `None` when neither names one.
     pub(crate) repository: Option<Repository>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct Base {
+    pub(crate) name: String,
+    pub(crate) commit: String,
+}
+
+pub(super) fn valid_commit(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -143,13 +156,36 @@ fn read_sources(cwd: &Path, open: &[&str]) -> Result<Sources, Error> {
             "for-each-ref",
             "--sort=-committerdate",
             "--count=2000",
-            "--format=%(refname)",
+            "--format=%(refname) %(objectname)",
             "refs/heads",
         ],
     )
     .map_err(|_| Error::Read)?;
+    let mut bases = Vec::new();
+    if let Ok(head) = git(cwd, &["rev-parse", "--verify", "HEAD"])
+        && valid_commit(head.trim())
+    {
+        bases.push(Base {
+            name: "HEAD".into(),
+            commit: head.trim().to_owned(),
+        });
+    }
+    let mut tips = refs
+        .lines()
+        .filter_map(|line| {
+            let (name, commit) = line.strip_prefix("refs/heads/")?.split_once(' ')?;
+            (name.len() <= 200 && valid_commit(commit)).then(|| Base {
+                name: name.to_owned(),
+                commit: commit.to_owned(),
+            })
+        })
+        .take(MAX_BRANCHES)
+        .collect::<Vec<_>>();
+    tips.sort_by(|a, b| a.name.cmp(&b.name));
+    bases.extend(tips);
     let open: HashSet<PathBuf> = open.iter().map(|path| canonical(Path::new(path))).collect();
     Ok(Sources {
+        bases,
         branches: free_branches(&refs, &worktrees.branches),
         checkouts: worktrees
             .linked
@@ -218,6 +254,11 @@ pub(super) fn parse_worktrees(listing: &str) -> Worktrees {
 pub(super) fn free_branches(refs: &str, taken: &HashSet<String>) -> Vec<String> {
     refs.lines()
         .filter_map(|line| line.trim().strip_prefix("refs/heads/"))
+        .map(|line| {
+            line.rsplit_once(' ')
+                .filter(|(_, hash)| valid_commit(hash))
+                .map_or(line, |(name, _)| name)
+        })
         .filter(|branch| !taken.contains(*branch) && valid_branch(branch))
         .take(MAX_BRANCHES)
         .map(str::to_owned)

@@ -2,9 +2,8 @@
 //! with only the pinned core, starts that core rather than finding nothing
 //! running: when it opens its home view, and when it asks for new work.
 //! Where Herdr 1 is installed, moving to Herdr 2 is the user's choice: a
-//! core starts there for new work only once they chose "New terminals use
-//! Herdr 2" (`herdr_2_terminals` in that computer's Sheprd settings), even
-//! while Herdr 1 runs. Herdr 1 keeps running either way.
+//! core starts there for new work when chosen in the phone's workspace
+//! form or in the computer's terminal settings. Herdr 1 keeps running.
 
 use super::{Hub, Result, core, locate, locate_on, on_core};
 use std::{
@@ -23,6 +22,8 @@ const RETRY: Duration = Duration::from_secs(60);
 /// What asks for this machine's core to start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wake {
+    /// A phone explicitly chose Herdr 2, independent of desktop settings.
+    Selected,
     /// A phone opening its home view.
     View,
     /// A phone's new tab, chat, or workspace.
@@ -37,6 +38,14 @@ impl Hub {
         self.start_core(Wake::Work).await
     }
 
+    pub(super) async fn selected_core(&self) -> Result<Arc<core::Source>> {
+        self.start_core(Wake::Selected)
+            .await?
+            .ok_or(super::Error::BackendUnavailable(
+                sheprd_backend::WorktreeBackend::CORE,
+            ))
+    }
+
     /// [`Self::core_for_work`] for `wake`: a view does not start a core again
     /// within a minute of a failed start; new work always may.
     async fn start_core(&self, wake: Wake) -> Result<Option<Arc<core::Source>>> {
@@ -49,7 +58,18 @@ impl Hub {
         let answering =
             self.primary.borrow().connected || self.sessions.first_connected().is_some();
         // The login shell's PATH can take a moment to read the first time.
-        let Some(binary) = on_core(move || Ok(core_program(answering))).await? else {
+        let Some(binary) = on_core(move || {
+            Ok(if wake == Wake::Selected {
+                find(
+                    sheprd_core_client::PROGRAM,
+                    sheprd_client::login_env::path().as_deref(),
+                )
+            } else {
+                core_program(answering)
+            })
+        })
+        .await?
+        else {
             return Ok(None);
         };
         let mut failed = self.waking.lock().await;

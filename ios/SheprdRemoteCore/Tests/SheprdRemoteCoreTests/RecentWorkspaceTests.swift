@@ -49,7 +49,10 @@ import Testing
     }
 
     @Test func itSurvivesBeingSaved() throws {
-        let saved = try JSONEncoder().encode(made("mac"))
-        #expect(try JSONDecoder().decode(RecentWorkspace.Made.self, from: saved) == made("mac"))
+        var choice = made("mac")
+        choice.workspace.backend = "tmux"
+        choice.workspace.terminal = "codex"
+        let saved = try JSONEncoder().encode(choice)
+        #expect(try JSONDecoder().decode(RecentWorkspace.Made.self, from: saved) == choice)
     }
 }

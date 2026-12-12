@@ -14,23 +14,27 @@ public struct RecentWorkspace: Codable, Hashable, Sendable {
     /// `NewWorkspaceRequest.Opens` as text, for the same reason.
     public var opens: String
     public var agent: String
+    public var backend: String?
+    public var terminal: String?
     /// The computer was chosen for its room, not by name.
     public var leastBusy: Bool
     /// When it was made: by the computer's clock once it has answered.
     public var updatedMs: UInt64
 
     enum CodingKeys: String, CodingKey {
-        case folder, project, start, opens, agent
+        case folder, project, start, opens, agent, backend, terminal
         case leastBusy = "least_busy"
         case updatedMs = "updated_ms"
     }
 
-    public init(folder: String, project: String, start: String, opens: String, agent: String, leastBusy: Bool = false, updatedMs: UInt64) {
+    public init(folder: String, project: String, start: String, opens: String, agent: String, leastBusy: Bool = false, updatedMs: UInt64, backend: String? = nil, terminal: String? = nil) {
         self.folder = folder
         self.project = project
         self.start = start
         self.opens = opens
         self.agent = agent
+        self.backend = backend
+        self.terminal = terminal
         self.leastBusy = leastBusy
         self.updatedMs = updatedMs
     }

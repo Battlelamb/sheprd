@@ -23,6 +23,16 @@ From the phone you can:
 - start a new chat or a new workspace,
 - open a terminal tab and type into it.
 
+## New Workspace on mobile
+
+On iPhone, iPad and Android, **New Workspace** offers the backends available on the chosen computer. It remembers the last backend used to create a workspace from a paired mobile app. With no saved choice, or if that backend is unavailable, it selects **Herdr 2** when available. This leaves the desktop’s terminal setting unchanged. Older computers choose the backend themselves.
+
+Choose **Herdr 1**, **Herdr 2** or **tmux** to open a chat, a shell or an installed terminal agent. On Herdr 2 you can give a terminal agent a first text prompt. Sheprd waits for the agent to report that it is idle before sending it. **T3 Code** opens its own chat and appears on computers [paired with T3 Code](worktrees.md). Choose a base for a new branch to start at the commit shown. Editing the title updates the proposed branch until you edit the branch yourself.
+
+### Share to Sheprd
+
+From another app, share text, a link or up to four pictures to **Sheprd**. Choose **Worktree → Create New** to pick a backend, project and base branch. New Workspace and the share sheet remember the same last backend. For text or links on Herdr 2, **Open in** also offers installed terminal agents. Pictures go to a chat. **Choose Existing** and **Existing Chat** use the destination’s own backend.
+
 ## Turning it on
 
 Open **Settings > Remote control** and turn on **Remote control**, or run:

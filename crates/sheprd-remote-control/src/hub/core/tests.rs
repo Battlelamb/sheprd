@@ -261,6 +261,14 @@ mod socket {
                 let request: Value = serde_json::from_slice(&frame.payload).unwrap();
                 let result = match request["method"].as_str().unwrap() {
                     "terminal.list" => json!({"terminals": records}),
+                    "terminal.wait" => {
+                        sent.send(serde_json::to_vec(&request).unwrap()).unwrap();
+                        json!({"ended":true, "reason":"status", "status":"idle", "turn":0})
+                    }
+                    "terminal.send" => {
+                        sent.send(serde_json::to_vec(&request).unwrap()).unwrap();
+                        json!({"turn":1})
+                    }
                     "terminal.run" | "terminal.kill" => {
                         sent.send(serde_json::to_vec(&request).unwrap()).unwrap();
                         json!({"address": "t9", "cols": 80, "rows": 24, "state": "live"})

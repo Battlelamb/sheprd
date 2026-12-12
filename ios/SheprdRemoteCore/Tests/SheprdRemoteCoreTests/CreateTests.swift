@@ -4,6 +4,44 @@ import Testing
 
 /// The new workspace and new chat answers, from the daemon's own types.
 @Suite struct CreateTests {
+    @Test func backendDefaultsAndWorkspaceRequest() throws {
+        var options = NewOptions(agents: [], recent: [], roots: [])
+        #expect(options.backend(preferring: "tmux") == nil)
+        options.backends = ["future", "herdr", "herdr-core", "tmux", "t3code"]
+        #expect(options.backend(preferring: nil) == .core)
+        #expect(options.backend(preferring: "future") == .core)
+        #expect(options.backend(preferring: "tmux") == .tmux)
+        #expect(options.backend(preferring: "t3code") == .t3)
+        options.backends = ["herdr"]
+        #expect(options.backend(preferring: "tmux") == .herdr)
+        let commit = String(repeating: "a", count: 40)
+        let request = NewWorkspaceRequest(cwd: "/a", branch: "fix", agent: "codex", opens: .shell,
+                                          backend: .core, base: commit, terminal: "claude")
+        let body = try JSONEncoder().encode(request)
+        let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])
+        #expect(object["backend"] == "herdr-core")
+        #expect(object["base"] == commit)
+        #expect(object["terminal"] == "claude")
+    }
+
+    @Test func shareUsesTerminalOnlyForHerdr2Text() {
+        var options = NewOptions(agents: [], recent: [], roots: [])
+        options.terminals = ["codex", "claude"]
+        #expect(options.shareTerminals(backend: .core, hasPictures: false) == ["codex", "claude"])
+        #expect(options.shareTerminals(backend: .core, hasPictures: true).isEmpty)
+        for backend: WorktreeBackend? in [nil, .t3, .tmux, .herdr] {
+            #expect(options.shareTerminals(backend: backend, hasPictures: false).isEmpty)
+        }
+    }
+
+    @Test func shareAndWorkspaceProposeTheSameBranch() {
+        #expect(NewWorkspaceRequest.branch(title: " Fix UI! ", proposal: "fallback") == "worktree/fix-ui")
+        #expect(NewWorkspaceRequest.branch(title: "   ", proposal: "fallback") == "fallback")
+        #expect(NewWorkspaceRequest.branchText("/Fix//.ui login") == "Fix/ui-login")
+        #expect(!NewWorkspaceRequest.plausibleBranch("feature/"))
+        #expect(!NewWorkspaceRequest.plausibleBranch("feature.lock"))
+    }
+
     @Test func newOptionsListAgentsAndOfferedFolders() throws {
         let options = try JSONDecoder().decode(NewOptions.self, from: WireTests.fixture("new"))
         #expect(options.agents.first == AgentChoice(id: "antigravity", name: "Antigravity"))

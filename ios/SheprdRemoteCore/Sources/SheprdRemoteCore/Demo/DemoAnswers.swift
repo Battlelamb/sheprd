@@ -12,6 +12,7 @@ extension DemoData {
     {"agents": [{"id": "claude", "name": "Claude"}, {"id": "codex", "name": "Codex"},
                 {"id": "copilot", "name": "Copilot"}, {"id": "gemini", "name": "Gemini"},
                 {"id": "opencode", "name": "OpenCode"}],
+     "backends": ["herdr-core", "herdr", "tmux", "t3code"], "terminals": ["claude", "codex"],
      "home": "/Users/demo",
      "recent": ["/Users/demo/forecast", "/Users/demo/website"],
      "roots": [{"path": "/Users/demo", "folders": ["/Users/demo/forecast", "/Users/demo/website"]}]}

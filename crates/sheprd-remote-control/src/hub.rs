@@ -61,6 +61,8 @@ const LINK_CHECK: Duration = Duration::from_millis(50);
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
+    #[error("{} is unavailable on this computer", .0.label())]
+    BackendUnavailable(sheprd_backend::WorktreeBackend),
     #[error("too many requests are waiting")]
     Busy,
     #[error("the chat program cannot be reached")]

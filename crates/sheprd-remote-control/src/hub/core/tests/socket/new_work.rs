@@ -512,3 +512,56 @@ async fn a_terminal_needs_no_chat_program() {
     drop((hub, source));
     fake.server.join().unwrap();
 }
+
+#[tokio::test]
+async fn explicit_core_overrides_a_herdr_one_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = committed_repository(dir.path());
+    let cwd = repository.to_str().unwrap();
+    let (source, fake) = fake_with_chat(&EndpointId::random());
+    source.poll().unwrap();
+    let mut hub = hub_on(
+        &source,
+        Layout {
+            connected: true,
+            workspaces: vec![workspace("w1", cwd)],
+            ..Layout::default()
+        },
+    );
+    hub.worktrees = Some(dir.path().join("worktrees"));
+    let new = NewWorkspace {
+        base: None,
+        checkout: None,
+        shell: true,
+        agent: Agent::Claude,
+        branch: Some("chosen"),
+        cwd,
+        separate: false,
+        session: None,
+        title: None,
+    };
+    let created = hub
+        .create_finder(
+            new,
+            None,
+            Some(sheprd_backend::WorktreeBackend::CORE),
+            Some(sheprd_client::herdr::AgentKind::Codex),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.pane, id("t9"));
+    let params = &request(&fake)["params"];
+    assert_eq!(params["argv"], json!(["codex"]));
+    assert!(params["labels"].get(TOKEN).is_none());
+    assert!(
+        hub.prompt_new_agent(created.pane, "Review this".into())
+            .await
+    );
+    assert_eq!(request(&fake)["method"], "terminal.wait");
+    let sent = request(&fake);
+    assert_eq!(sent["method"], "terminal.send");
+    assert_eq!(sent["params"]["if"], "idle");
+    assert_eq!(sent["params"]["text"], "Review this");
+    drop((hub, source));
+    fake.server.join().unwrap();
+}

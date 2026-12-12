@@ -33,8 +33,8 @@ To deploy by hand, run `just site-deploy` from a clean checkout of a commit on
 `origin/main`. It does what the workflow's `deploy` job does: generates the
 docs in a throwaway venv, then runs the command above against the sheprd.org
 project. Never run that `netlify deploy` alone: without the generated
-`site/docs/`, production loses <https://sheprd.org/docs/>. The recipe needs the
-`netlify` CLI, logged in with `netlify login` or given `NETLIFY_AUTH_TOKEN`
+`site/docs/`, production loses <https://sheprd.org/docs/>. The recipe needs a full clone with tags, an authenticated `gh` CLI for
+reading iOS workflow runs, and the `netlify` CLI, logged in with `netlify login` or given `NETLIFY_AUTH_TOKEN`
 (`NETLIFY_SITE_ID` overrides the project). `--dry-run` does everything but the
 upload; `--allow-unpublished` deploys a dirty tree or a commit not on
 `origin/main`.
@@ -113,3 +113,31 @@ python3 -m http.server -d website/site 8000   # then open /docs/
 
 `docs.py --check` builds nothing and only reports problems; CI runs it and
 `tools/test_docs.py`.
+
+## Mobile changelogs
+
+Settings → Version reads `/ios-changelog.json` or `/android-changelog.json`
+on demand. The app keeps the last valid response in its cache. Both feeds
+are plain text data, displayed without executing markup or following links.
+
+After TestFlight upload or Android publication, a separate job dispatches
+`site.yml` on main. The site generates both feeds before deploying, including
+on manual deployments. To preview locally with full history and tags, run
+`python3 -B website/tools/mobile_changelog.py website/site` from the repository
+root. Run `python3 -B site/tests/test_mobile_changelog.py` for offline tests.
+
+**When promoting a build to production**, prepend a record to the platform's
+array in [mobile-releases.json](mobile-releases.json). Use the store version
+(`version`), numeric build as a string (`build`), full main commit SHA
+(`source`) and publication day (`date`, YYYY-MM-DD). Use the TestFlight notes'
+Source line or the Android prerelease tag to find the commit. The original
+iOS 1.0 build is from [upload 45743826193](https://github.com/sheprd-labs/sheprd/actions/runs/45743826193).
+Without a date the source commit's day is shown. A store promotion does not
+create a Git tag automatically. Merging the record refreshes the site,
+including on phones running the same binary that was promoted.
+
+The generator shows up to 20 production releases. It collects platform
+changes since the preceding production commit, using TestFlight's subject
+parser. All later beta changes appear once, newest first. Counts use distinct
+main sources from Android APK tags or the last 1,000 successful iOS workflow
+runs. Local uploads and reruns of one source do not increase the count.

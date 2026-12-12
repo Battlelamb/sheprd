@@ -197,6 +197,8 @@ pub(super) fn home() -> Home {
         start: "new_branch".into(),
         opens: "chat".into(),
         agent: "codex".into(),
+        backend: None,
+        terminal: None,
         least_busy: false,
         updated_ms: 1_770_000_000_000,
     });

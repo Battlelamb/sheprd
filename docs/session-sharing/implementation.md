@@ -91,9 +91,12 @@ renders user, agent and opt-in tool text with an inert Markdown subset. An
 agent's reply draws its chat directives ([rich chat](../rich-chat.md#text-size-and-effects))
 at rest: size spans, bubble effects as styled boxes with invisible ink blurred
 until hovered or focused, action buttons and interaction blocks as inert
-labels and cards, and no screen effects, cues, or `::next` lines. A guest
-never sees a sign-in block's URL or code, or a secret block's name or
-destination.
+labels and cards, and no screen effects, cues, or `::next` lines. Each size
+step is a multiple of the prose's size, however deeply spans nest. The host
+takes a sign-in or 2FA block's `url:` and `code:` lines and a secret block's
+`key:` and `dest:` lines out of an agent's reply before any guest copy of it
+is built (`sharing/redact.rs`), so live and static shares, history pages, and
+link cards never carry them.
 
 **Continue in Sheprd** in the page's header opens
 `sheprd://share?link=…` with the whole link, fragment included. To offer it

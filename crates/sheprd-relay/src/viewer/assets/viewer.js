@@ -186,7 +186,9 @@
   // Linear-time O(N) safe inline Markdown renderer with monotonic lookahead
   // cursors so crafted delimiter runs (e.g. 250k `[` chars) never backtrack.
   // Never creates <a>, <img>, or raw HTML nodes.
-  function renderInline(parent, text, depth = 0) {
+  // `depth` counts the inline wrappers open around `text`, eight at most;
+  // `scale` is the size `text` reads at, as a multiple of the prose's.
+  function renderInline(parent, text, depth = 0, scale = 1) {
     const len = text.length;
     const MAX_LINK_LABEL = 512;
     const MAX_LINK_URL = 1024;
@@ -199,6 +201,13 @@
     let nextStar = -2;
     let nextRBracket = -2;
     let nextRParen = -2;
+
+    // Bold, italic, and struck text read size marks inside them; inline
+    // code stays literal.
+    function wrapped(el, inner) {
+      if (depth < 8 && inner.includes(":")) renderInline(el, inner, depth + 1, scale);
+      else el.textContent = inner;
+    }
 
     function flush(end) {
       if (end > plainStart) {
@@ -239,7 +248,11 @@
         flush(i);
         const span = document.createElement("span");
         span.className = `text-size text-size-${size[1]}`;
-        renderInline(span, text.slice(open, end), depth + 1);
+        // Each step is a multiple of the prose's size, never of an
+        // enclosing span's, as the desktop draws it.
+        const factor = { small: 0.85, big: 1.35, huge: 2, giant: 3 }[size[1]];
+        span.style.fontSize = `${+(factor / scale).toFixed(4)}em`;
+        renderInline(span, text.slice(open, end), depth + 1, factor);
         parent.appendChild(span);
         i = Math.min(end + 1, len);
         plainStart = i;
@@ -265,7 +278,7 @@
           flush(i);
           const strong = document.createElement("strong");
           strong.className = "font-semibold text-ink";
-          strong.textContent = text.slice(i + 2, nextBold);
+          wrapped(strong, text.slice(i + 2, nextBold));
           parent.appendChild(strong);
           i = nextBold + 2;
           plainStart = i;
@@ -277,7 +290,7 @@
         if (nextStrike !== -1 && nextStrike < lim && nextStrike > i + 2) {
           flush(i);
           const del = document.createElement("del");
-          del.textContent = text.slice(i + 2, nextStrike);
+          wrapped(del, text.slice(i + 2, nextStrike));
           parent.appendChild(del);
           i = nextStrike + 2;
           plainStart = i;
@@ -289,7 +302,7 @@
         if (nextStar !== -1 && nextStar < lim && nextStar > i + 1) {
           flush(i);
           const em = document.createElement("em");
-          em.textContent = text.slice(i + 1, nextStar);
+          wrapped(em, text.slice(i + 1, nextStar));
           parent.appendChild(em);
           i = nextStar + 1;
           plainStart = i;
@@ -484,16 +497,20 @@
     return /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$/.test(line.trim());
   }
 
+  // A fence opens with three or more backticks or tildes, indented by three
+  // spaces at most, as every other reader of a reply sees one; a backtick
+  // run with another backtick after it is inline code.
   function matchFenceOpen(line) {
-    const match = line.match(/^(`{3,})([^\n`]*)$/);
-    return match ? { count: match[1].length, lang: match[2] } : null;
+    const match = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!match || (match[1][0] === "`" && match[2].includes("`"))) return null;
+    return { count: match[1].length, marker: match[1][0], lang: match[2] };
   }
 
-  function isFenceClose(line, count) {
+  function isFenceClose(line, count, marker = "`") {
     const trimmed = line.trim();
     if (trimmed.length < count) return false;
     for (let k = 0; k < trimmed.length; k++) {
-      if (trimmed[k] !== "`") return false;
+      if (trimmed[k] !== marker) return false;
     }
     return true;
   }
@@ -666,6 +683,9 @@
         headers = false;
         continue;
       }
+      // The host leaves these out of what it shares (sharing/redact.rs);
+      // an older host may not, so never show them anywhere in the block.
+      if (["oauth", "otp", "secret"].includes(name) && /^\s*(url|code|key|dest)\s*:/.test(raw)) continue;
       const header = headers && trimmed.match(/^([a-z_]+)\s*:(.*)$/);
       if (header && keys.includes(header[1])) {
         const value = header[2].trim();
@@ -783,6 +803,7 @@
       row.className = "action-buttons";
       let j = i;
       let last = i;
+      let placed = false;
       while (j < lines.length) {
         if (!lines[j].trim()) {
           j += 1;
@@ -799,6 +820,11 @@
           pill.textContent = button.label;
           row.appendChild(pill);
         } else {
+          // Later buttons show as links, after the row, in written order.
+          if (row.children.length && !placed) {
+            container.appendChild(row);
+            placed = true;
+          }
           const p = document.createElement("p");
           renderInline(p, `[${button.label}](${button.url})`);
           container.appendChild(p);
@@ -806,7 +832,7 @@
         j += 1;
         last = j;
       }
-      if (row.children.length) container.appendChild(row);
+      if (row.children.length && !placed) container.appendChild(row);
       return last;
     }
     const directive = matchDirective(line);
@@ -821,7 +847,7 @@
       for (; j < lines.length; j++) {
         const current = lines[j];
         if (fence) {
-          if (isFenceClose(current, fence.count)) fence = null;
+          if (isFenceClose(current, fence.count, fence.marker)) fence = null;
         } else if (current.trim() === ":::") {
           j += 1;
           break;
@@ -842,7 +868,7 @@
       for (; j < lines.length; j++) {
         const current = lines[j];
         if (fence) {
-          if (isFenceClose(current, fence.count)) fence = null;
+          if (isFenceClose(current, fence.count, fence.marker)) fence = null;
         } else {
           const end = bubbleEnd(current);
           if (end !== null) {
@@ -890,7 +916,7 @@
       if (fence) {
         const codeLines = [];
         i += 1;
-        while (i < lines.length && !isFenceClose(lines[i], fence.count)) {
+        while (i < lines.length && !isFenceClose(lines[i], fence.count, fence.marker)) {
           codeLines.push(lines[i]);
           i += 1;
         }

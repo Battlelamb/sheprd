@@ -511,3 +511,66 @@ test("a message plays at most eight bubbles and eight buttons", () => {
   assert.equal(walk(row, (el) => el.className === "action-button").length, 8);
   assert.ok(row.textContent.includes("L9"));
 });
+
+test("nested sizes are multiples of the prose, not of their parent span", () => {
+  const { render } = createHarness();
+  const root = render(":giant[big :small[small]]", agent);
+  const giant = walk(root, (el) => el.className.includes("text-size-giant"))[0];
+  const small = walk(giant, (el) => el.className.includes("text-size-small"))[0];
+  assert.equal(giant.style.fontSize, "3em");
+  // 0.85 of the prose inside a 3x span.
+  assert.equal(small.style.fontSize, "0.2833em");
+  const stacked = render(":giant[".repeat(8) + "x", agent);
+  const sizes = walk(stacked, (el) => el.className.includes("text-size")).map((el) => el.style.fontSize);
+  assert.deepEqual(sizes, ["3em", "1em", "1em", "1em", "1em", "1em", "1em", "1em"]);
+});
+
+test("size marks inside bold, italic, and struck text are read; inline code stays literal", () => {
+  const { render } = createHarness();
+  const root = render("**Deploy :big[now]** *and :small[then]* ~~was :huge[old]~~ `:big[code]`", agent);
+  const strong = walk(root, (el) => el.tagName === "STRONG")[0];
+  assert.equal(walk(strong, (el) => el.className.includes("text-size-big"))[0].textContent, "now");
+  const em = walk(root, (el) => el.tagName === "EM")[0];
+  assert.equal(walk(em, (el) => el.className.includes("text-size-small"))[0].textContent, "then");
+  const del = walk(root, (el) => el.tagName === "DEL")[0];
+  assert.equal(walk(del, (el) => el.className.includes("text-size-huge"))[0].textContent, "old");
+  assert.equal(walk(root, (el) => el.tagName === "CODE")[0].textContent, ":big[code]");
+  assert.ok(!root.textContent.includes(":big[now]"));
+});
+
+test("indented and tilde fences keep directive lines as code", () => {
+  const { render } = createHarness();
+  for (const fence of ["~~~", "   ```", "  ~~~~"]) {
+    const close = fence.trim();
+    const root = render(`${fence}md\n::next keep me\n:::modal Example\n:::\n${close}\nafter`, agent);
+    assert.equal(walk(root, (el) => el.dataset.interaction).length, 0, fence);
+    const code = walk(root, (el) => el.tagName === "PRE");
+    assert.ok(code.length >= 1, fence);
+    assert.ok(root.textContent.includes("::next keep me"), fence);
+    assert.ok(root.textContent.includes("after"), fence);
+  }
+  const bubble = render(":::slam\n~~~\n:::\n~~~\nstill inside", agent);
+  assert.ok(walk(bubble, (el) => el.dataset.bubble === "slam")[0].textContent.includes("still inside"));
+  // A backtick run with a backtick after it is inline code, not a fence.
+  assert.equal(walk(render("```a` b```\n::next hidden", agent), (el) => el.tagName === "PRE").length, 0);
+});
+
+test("buttons past the eighth follow the row in written order", () => {
+  const { render } = createHarness();
+  const lines = Array.from({ length: 10 }, (_, n) => `::button[L${n}](https://x.test/${n})`).join("\n");
+  const root = render(lines, agent);
+  assert.equal(root.children[0].className, "action-buttons");
+  assert.deepEqual(root.children.slice(1).map((el) => el.textContent), ["L8", "L9"]);
+});
+
+test("sign-in and secret fields never show, even after prose in the block", () => {
+  const { render } = createHarness();
+  const root = render(
+    ":::oauth Sign in\nOpen the page.\nurl: https://login.test/x\ncode: ABCD\n:::\n:::secret Key\nPaste it.\nkey: NAME\ndest: env-file:.env\n:::",
+    agent,
+  );
+  for (const hidden of ["login.test", "ABCD", "NAME", ".env"]) {
+    assert.ok(!root.textContent.includes(hidden), hidden);
+  }
+  assert.ok(root.textContent.includes("Open the page.") && root.textContent.includes("Paste it."));
+});

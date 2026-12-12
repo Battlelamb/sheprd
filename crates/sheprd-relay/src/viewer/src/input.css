@@ -300,8 +300,8 @@ body[data-state="version"] #badge {
 
 /* Chat directives (docs/rich-chat.md): text sizes, bubble effects at rest,
    action buttons, and interaction blocks, read-only for guests. */
+/* Each span's font-size is set inline, relative to the prose's size. */
 .text-size-small {
-  font-size: 0.85em;
   line-height: 1.6;
 }
 .text-size-big,
@@ -311,15 +311,10 @@ body[data-state="version"] #badge {
   letter-spacing: -0.01em;
 }
 .text-size-big {
-  font-size: 1.35em;
   line-height: 1.3;
 }
-.text-size-huge {
-  font-size: 2em;
-  line-height: 1.15;
-}
+.text-size-huge,
 .text-size-giant {
-  font-size: 3em;
   line-height: 1.15;
 }
 .bubble {

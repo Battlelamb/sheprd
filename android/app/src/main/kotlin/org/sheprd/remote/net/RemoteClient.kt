@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -833,29 +834,9 @@ class RemoteClient(
         timeoutSec: Long,
     ): String {
         val url = (origin + path).toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid URL: $origin$path")
-        val builder = Request.Builder().url(url)
-        if (bearer != null) builder.header("Authorization", "Bearer $bearer")
         val transport = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS)
-        val sensitive = path.endsWith("/command") || "/deliveries/" in path ||
-            "/auth/" in path || "/vault/" in path
-        when {
-            method == "GET" || method == "DELETE" -> builder.method(method, null)
-            !sensitive -> builder.method(method, (bodyJson ?: "{}").toRequestBody("application/json".toMediaType()))
-            else -> {
-                // Commands include approvals, credentials and custom answers. Even a
-                // retryable HTTP response must not cause another submission.
-                val bytes = (bodyJson ?: "{}").toByteArray()
-                transport.retryOnConnectionFailure(false).followRedirects(false)
-                builder.method(method, object : okhttp3.RequestBody() {
-                    override fun isOneShot() = true
-                    override fun contentType() = "application/json".toMediaType()
-                    override fun contentLength() = bytes.size.toLong()
-                    override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
-                })
-            }
-        }
-        if (path.endsWith("/changes/git")) transport.retryOnConnectionFailure(false)
-        val call = transport.build().newCall(builder.build())
+        val request = transport.jsonRequest(url, method, bodyJson, bearer)
+        val call = transport.build().newCall(request)
         return suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(
@@ -903,4 +884,31 @@ class RemoteClient(
     private companion object {
         const val MAX_THUMB = 1024L * 1024
     }
+}
+
+/** Decide retry policy from the route alone. A context_epoch query must never allow replay. */
+internal fun OkHttpClient.Builder.jsonRequest(
+    url: HttpUrl, method: String, bodyJson: String?, bearer: String?,
+): Request {
+    val request = Request.Builder().url(url)
+    if (bearer != null) request.header("Authorization", "Bearer $bearer")
+    if (method == "GET" || method == "DELETE") return request.method(method, null).build()
+
+    val path = url.encodedPath
+    val oneShot = path.endsWith("/command") || "/deliveries/" in path ||
+        "/auth/" in path || "/vault/" in path || path.endsWith("/changes/git") ||
+        path.endsWith("/chats") || path.endsWith("/chat-moves") || path.endsWith("/automations/actions")
+    val json = bodyJson ?: "{}"
+    val media = "application/json".toMediaType()
+    if (!oneShot) return request.method(method, json.toRequestBody(media)).build()
+
+    // Even a retryable HTTP response must not duplicate a prompt or action.
+    retryOnConnectionFailure(false).followRedirects(false)
+    val bytes = json.toByteArray()
+    return request.method(method, object : okhttp3.RequestBody() {
+        override fun isOneShot() = true
+        override fun contentType() = media
+        override fun contentLength() = bytes.size.toLong()
+        override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
+    }).build()
 }

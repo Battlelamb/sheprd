@@ -565,10 +565,21 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
 /// `options`, with agent switching enabled for every built-in agent and
 /// refused only for a custom command (`-- COMMAND`).
 fn choosable(mut options: Options) -> Result<Parsed, Error> {
-    if options.thread.is_some()
-        && (options.load.is_none() || matches!(options.agent, AgentChoice::Command { .. }))
-    {
-        return Err(Error::ThreadWithoutLoad);
+    if let Some(id) = options.thread {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        let incoming = || {
+            sheprd_chat_protocol::thread::threads_dir().is_some_and(|dir| {
+                matches!(
+                    continuation::read(&dir, id),
+                    Ok(Some(Fence::Receiving { .. } | Fence::Arrived { .. }))
+                )
+            })
+        };
+        if matches!(options.agent, AgentChoice::Command { .. })
+            || (options.load.is_none() && !incoming())
+        {
+            return Err(Error::ThreadWithoutLoad);
+        }
     }
     match &options.agent {
         AgentChoice::Builtin { .. } => options.choose = true,

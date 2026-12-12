@@ -522,6 +522,9 @@ pub(crate) fn run_owned(
                 }
             },
         );
+    if options.thread.is_some() && thread.is_none() {
+        anyhow::bail!("The continued conversation cannot acquire its private thread lock");
+    }
     let keeper = crate::restore::keeper(
         target.as_ref(),
         endpoint.as_ref(),

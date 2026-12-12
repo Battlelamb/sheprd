@@ -27,8 +27,8 @@ const MARKED: usize = 64;
 /// already kept of it.
 #[derive(Debug)]
 pub(crate) struct Start {
-    dir: PathBuf,
-    id: ThreadId,
+    pub(super) dir: PathBuf,
+    pub(super) id: ThreadId,
     /// The newest entry id the thread's file knows, kept or trimmed.
     last: Option<EntryId>,
     saved: Vec<Entry>,
@@ -73,7 +73,7 @@ pub(super) struct Keep {
     /// kept.
     created_ms: Option<u64>,
     cwd: PathBuf,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     marked: BTreeSet<EntryId>,
     /// Saved entries still available to match during initial recovery.
     recovery: Vec<Entry>,
@@ -624,6 +624,22 @@ impl<R: FnMut(Update)> Session<R> {
             conn,
             sheprd_chat_protocol::ServerMessage::Outline { id, turns, gap },
         );
+    }
+
+    /// Drop the incoming excerpt only once the local conversation exists.
+    pub(super) fn finish_arrival(&mut self) {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        self.keep_entries();
+        if let (Some(keep), Some(thread)) = (&self.keep, &self.transcript.thread)
+            && matches!(
+                continuation::read(&keep.dir, thread.id),
+                Ok(Some(Fence::Arrived { .. }))
+            )
+            && let Err(error) = continuation::store(&keep.dir, thread.id, None)
+        {
+            self.keep_failed(&error);
+            self.say_keep_failure();
+        }
     }
 
     /// The first prompt, `shown`, reached the agent: the thread is kept from

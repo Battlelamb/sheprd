@@ -9,6 +9,7 @@ pub mod auth;
 pub mod brief;
 mod change;
 pub mod component;
+pub mod continuation;
 mod delta;
 pub mod directive;
 pub mod display;

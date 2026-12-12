@@ -92,11 +92,12 @@ internal fun SessionSettingsSheet(
     onToggleFavorite: () -> Unit,
     onDismiss: () -> Unit,
     onCommand: (ChatCommand) -> Unit,
+    onMove: (() -> Unit)? = null,
     nextAgent: String? = null,
     onPickAgent: (String) -> Unit = { onCommand(ChatCommand.SetAgent(it)) },
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        SessionSettingsContent(transcript, hostName, backend, canFavorite, isFavorite, onToggleFavorite, onCommand, nextAgent, onPickAgent)
+        SessionSettingsContent(transcript, hostName, backend, canFavorite, isFavorite, onToggleFavorite, onCommand, onMove, nextAgent, onPickAgent)
     }
 }
 
@@ -110,6 +111,7 @@ internal fun SessionSettingsContent(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onCommand: (ChatCommand) -> Unit,
+    onMove: (() -> Unit)? = null,
     nextAgent: String? = null,
     onPickAgent: (String) -> Unit = { onCommand(ChatCommand.SetAgent(it)) },
 ) {
@@ -142,7 +144,11 @@ internal fun SessionSettingsContent(
         }
 
         ContextCard(transcript, hostName, transcript.runsOn(backend))
+        if (onMove != null) {
+            androidx.compose.material3.TextButton(onClick = onMove) { Text(if (transcript.readOnly) "View move" else "Continue on another computer") }
+        }
 
+        if (transcript.readOnly) return@Column
         val harnesses = transcript.harnesses?.takeIf { it.available.size > 1 }
         if (layout.rows.isNotEmpty() || harnesses != null) {
             SectionLabel("Conversation")

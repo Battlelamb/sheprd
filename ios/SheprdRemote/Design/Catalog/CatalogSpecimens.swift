@@ -19,6 +19,11 @@ struct SpecimenHome: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
+            Section {
+                MoveBanner {}
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
             if let asking = CatalogSamples.asking {
                 Section {
                     AnswerCard(item: asking.item, question: asking.question, open: {})

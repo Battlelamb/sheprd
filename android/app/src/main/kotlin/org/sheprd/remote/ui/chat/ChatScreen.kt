@@ -208,6 +208,7 @@ fun ChatScreen(
 
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
+    var showMove by remember(key) { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
     // The agent picked while this chat's agent answered, switched to once that turn ends.
     val nextAgents by fleet.agentPicks.next.collectAsState()
@@ -289,6 +290,7 @@ fun ChatScreen(
 
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
     fun submit(text: String, uris: List<Uri>, onSent: () -> Unit) {
+        if (transcript?.readOnly == true && terminal == null) return
         sending = true
         sendError = null
         scope.launch {
@@ -741,6 +743,9 @@ fun ChatScreen(
                 )
             }
 
+            if (transcript?.readOnly == true && terminal == null && key.pane.startsWith("core:")) {
+                MoveNotice { showMove = true }
+            } else
             // Composer bar: on the chat's own background, like iOS, so only the
             // message card stands out rather than a tinted band down to the edge.
             Surface(
@@ -873,6 +878,9 @@ fun ChatScreen(
         ScreenEffectOverlay(effect = activeScreenEffect, onFinished = { activeScreenEffect = null })
     }
 
+    if (showMove && transcript != null) {
+        ContinueChatSheet(fleet, key, transcript, sending, { showMove = false }, onOpenRoute)
+    }
     if (showSessionSheet && transcript != null) {
         SessionSettingsSheet(
             transcript = transcript,
@@ -882,6 +890,9 @@ fun ChatScreen(
             isFavorite = isFavorite,
             onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
+            onMove = if (key.pane.startsWith("core:")) {
+                { showSessionSheet = false; showMove = true }
+            } else null,
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
             nextAgent = nextAgents[key]?.waiting(transcript),
             onPickAgent = { agent -> fleet.agentPicks.pick(key, agent, transcript) },

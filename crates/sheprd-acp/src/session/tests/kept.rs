@@ -746,3 +746,155 @@ fn a_saved_output_that_cannot_be_read_back_is_said() {
         harness.notices()
     );
 }
+
+#[test]
+fn continuation_fence_rejects_writes_until_abort_and_survives_restore() {
+    use sheprd_chat_protocol::continuation::{self, Fence};
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    let turn = prompt(&mut h, 1, "first");
+    h.respond(turn, json!({"stopReason":"end_turn"}));
+    let last = h.transcript().last_entry_id().unwrap();
+    let job = Uuid::new_v4();
+    let lock = Command::SyncHandoff {
+        thread: id,
+        locked: true,
+    };
+    h.command(1, lock.clone());
+    assert!(!h.transcript().read_only);
+    continuation::store(dir.path(), id, Some(&Fence::Preparing { job, last })).unwrap();
+    h.command(1, lock);
+    assert!(h.transcript().read_only);
+    h.command(
+        2,
+        Command::SyncHandoff {
+            thread: id,
+            locked: false,
+        },
+    );
+    h.command(
+        2,
+        Command::Prompt {
+            text: "blocked".into(),
+            attachments: vec![],
+            origin: None,
+        },
+    );
+    assert!(h.transcript().read_only);
+    assert!(h.transcript().queued.is_empty());
+    assert_eq!(h.transcript().last_entry_id(), Some(last));
+    continuation::store(dir.path(), id, None).unwrap();
+    h.command(
+        1,
+        Command::SyncHandoff {
+            thread: id,
+            locked: false,
+        },
+    );
+    assert!(!h.transcript().read_only);
+    continuation::store(
+        dir.path(),
+        id,
+        Some(&Fence::Moved {
+            job,
+            target: "server".into(),
+            pane: "core:test".into(),
+            confirmed: false,
+        }),
+    )
+    .unwrap();
+    drop(h);
+    let mut h = kept(dir.path(), id, Some("s1"));
+    assert!(h.transcript().read_only);
+    h.command(
+        1,
+        Command::SyncHandoff {
+            thread: id,
+            locked: false,
+        },
+    );
+    assert!(h.transcript().read_only);
+}
+
+#[test]
+fn continuation_arrives_locked_and_quotes_text_only_on_the_next_prompt() {
+    use sheprd_chat_protocol::continuation::{self, Fence};
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let job = Uuid::new_v4();
+    let history = vec![user_entry(3, "prior text")];
+    continuation::store(
+        dir.path(),
+        id,
+        Some(&Fence::Receiving {
+            job,
+            history: history.clone(),
+        }),
+    )
+    .unwrap();
+    let mut h = kept(dir.path(), id, None);
+    assert!(h.transcript().read_only);
+    assert!(!h.transcript().auto_accept);
+    assert!(!h.sent().iter().any(|v| v["method"] == "session/prompt"));
+    continuation::store(dir.path(), id, Some(&Fence::Arrived { job, history })).unwrap();
+    h.command(
+        1,
+        Command::SyncHandoff {
+            thread: id,
+            locked: false,
+        },
+    );
+    assert!(!h.transcript().read_only);
+    drop(h);
+    let mut h = kept(dir.path(), id, None);
+    assert!(!h.transcript().read_only);
+    let outbox = h.agent.clone();
+    let (turn, blocks) = sent_prompt(&mut h, &outbox, "next task");
+    assert!(blocks.join("").contains("prior text"));
+    assert!(continuation::read(dir.path(), id).unwrap().is_none());
+    h.respond(turn, json!({"stopReason":"end_turn"}));
+    let (_, later) = sent_prompt(&mut h, &outbox, "later");
+    assert!(!later.join("").contains("prior text"));
+}
+
+#[test]
+fn continuation_rechecks_the_active_turn_and_revision_on_the_writer() {
+    use sheprd_chat_protocol::continuation::{self, Fence};
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut h = kept(dir.path(), id, None);
+    let turn = prompt(&mut h, 1, "in progress");
+    let job = Uuid::new_v4();
+    let last = h.transcript().last_entry_id().unwrap();
+    let lock = Command::SyncHandoff {
+        thread: id,
+        locked: true,
+    };
+    continuation::store(dir.path(), id, Some(&Fence::Preparing { job, last })).unwrap();
+    h.command(1, lock.clone());
+    assert!(!h.transcript().read_only);
+    h.respond(turn, json!({"stopReason":"end_turn"}));
+    continuation::store(
+        dir.path(),
+        id,
+        Some(&Fence::Preparing {
+            job,
+            last: EntryId(999),
+        }),
+    )
+    .unwrap();
+    h.command(1, lock);
+    assert!(!h.transcript().read_only);
+    let mut pending = h.transcript().clone();
+    assert!(continuation::idle(&pending));
+    pending.queued.push(Queued {
+        id: CommandId::random(),
+        text: "later".into(),
+        guest: None,
+        held: true,
+        steered: false,
+        attachments: Vec::new(),
+    });
+    assert!(!continuation::idle(&pending));
+}

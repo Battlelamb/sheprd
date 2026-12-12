@@ -423,6 +423,33 @@ impl Hub {
         Ok(pane)
     }
 
+    pub(crate) fn can_receive_chat(&self) -> bool {
+        self.active_core().is_some()
+    }
+
+    pub(crate) async fn receive_chat(
+        &self,
+        cwd: String,
+        agent: Agent,
+        thread: sheprd_chat_protocol::thread::ThreadId,
+    ) -> Result<String> {
+        let core = self.active_core().ok_or(Error::NotConnected)?;
+        let launcher = self.launcher().await?;
+        on_core(move || {
+            core.start_conversation(
+                agent,
+                &launcher,
+                &cwd,
+                Some(core::Place::New {
+                    cwd: &cwd,
+                    title: None,
+                }),
+                Some(thread),
+            )
+        })
+        .await
+    }
+
     /// Waits up to `limit` for the chat in `pane` to be listed and linked,
     /// so a phone can open it. Returns whether it got there.
     pub(crate) async fn chat_ready(&self, pane: &str, limit: Duration) -> bool {

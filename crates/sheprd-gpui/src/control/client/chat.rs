@@ -24,6 +24,9 @@ pub(super) fn describe(chat: &ChatInfo) -> String {
         if chat.attached { "" } else { " (reconnecting)" },
         if chat.shown { "chat view" } else { "terminal" },
     );
+    if chat.input_mode == crate::control::protocol::chat::InputMode::ReadOnly {
+        line.push_str("  read-only");
+    }
     if let Some(model) = &chat.model {
         let _ = write!(line, "  {model}");
     }

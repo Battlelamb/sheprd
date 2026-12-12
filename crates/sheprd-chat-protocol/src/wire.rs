@@ -130,6 +130,11 @@ pub enum ClientMessage {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
 pub enum Command {
+    /// Reconcile the host's private handoff decision on the session writer.
+    SyncHandoff {
+        thread: crate::thread::ThreadId,
+        locked: bool,
+    },
     /// Sends a prompt now, or queues it behind the running turn.
     Prompt {
         text: String,

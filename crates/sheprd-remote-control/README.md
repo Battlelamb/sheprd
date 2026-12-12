@@ -10,6 +10,10 @@ turned on, and it keeps running when the app quits. It never stops or
 upgrades a Herdr daemon, and starts only herdr-core, only on a machine
 without Herdr 1 (below).
 
+## Single-chat moves
+
+[Continue on another computer](../../docs/chat-continuation.md) describes the authenticated chat move API, fleet transfer, limits and recovery.
+
 ## Herdr 1 sessions
 
 With the optional `tmux` feature, the service also discovers managed local

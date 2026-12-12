@@ -1331,6 +1331,11 @@ even when another pane in that tab is active. See
 [remote core chat acceptance](remote-core-chats.md) for platform prerequisites
 and pending runtime checks.
 
+For a [chat moved to another computer](chat-continuation.md),
+`sheprd chat status` shows `read-only` on the original computer. Scripts can
+check `input_mode` for `read_only` with `--json`. Use the paired phone to
+review, confirm or recover a move.
+
 ### Existing agent rendering
 
 Set `chat.render_existing = true`, with `features.acp_chats` left on, to

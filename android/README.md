@@ -25,6 +25,10 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
   - **Biometric App Lock** (`BiometricPrompt` + `FLAG_SECURE` recents privacy).
   - **Demo Mode:** Explore Studio & MacBook Air sample chats, effects, diffs, PRs, and terminals without pairing a computer.
 
+## Continue on another computer
+
+In Session, [review and move an idle chat](../docs/chat-continuation.md) to another authorized fleet computer.
+
 ## Modules
 
 | Path | Responsibility |

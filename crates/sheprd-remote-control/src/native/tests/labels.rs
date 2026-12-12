@@ -201,3 +201,82 @@ async fn worktree_labels_are_shared_by_checkout_within_a_wsl_distribution() {
         }
     }
 }
+
+#[tokio::test]
+async fn phone_edits_both_label_scopes_atomically_and_checks_the_snapshot() {
+    use crate::web::tests::{ORIGIN, post, send, signed_in};
+    use axum::http::{HeaderValue, StatusCode, header};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = offline(dir.path(), layout(EndpointId::random()));
+    let (device, token) = signed_in(&state, 1);
+    let request = |body, authorized| {
+        let mut req = post("/api/v2/labels", body);
+        req.headers_mut()
+            .insert(header::ORIGIN, HeaderValue::from_static(ORIGIN));
+        if authorized {
+            req.headers_mut().insert(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+            );
+        }
+        req
+    };
+    let mut edit = json!({
+        "workspace":"w1", "pane":"p2", "cwd":"/work",
+        "agent":{"before":[], "after":["  Release ","release"]},
+        "worktree":{"before":[], "after":["Widgets"]}
+    });
+    let changed = state.labels.subscribe();
+    assert_eq!(
+        send(&state, request(edit.clone(), false)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(!changed.has_changed().unwrap());
+    assert_eq!(
+        send(&state, request(edit.clone(), true)).await.0,
+        StatusCode::OK
+    );
+    assert!(changed.has_changed().unwrap());
+    let row = &home(&state, &device).workspaces[0];
+    assert_eq!(row.labels, ["Widgets"]);
+    assert_eq!(row.terminals[0].agent.as_ref().unwrap().labels, ["Release"]);
+    assert!(row.chats[0].labels.is_empty());
+    // Retrying a lost response succeeds. A stale or invalid second section
+    // cannot clear the first one.
+    assert_eq!(
+        send(&state, request(edit.clone(), true)).await.0,
+        StatusCode::OK
+    );
+    edit["agent"] = json!({"before":["Release"],"after":[]});
+    edit["worktree"]["after"] = json!(["Review"]);
+    assert_eq!(
+        send(&state, request(edit.clone(), true)).await.0,
+        StatusCode::CONFLICT
+    );
+    edit["worktree"] = json!({"before":["Widgets"],"after":["bad\nlabel"]});
+    assert_eq!(
+        send(&state, request(edit.clone(), true)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    edit["worktree"]["after"] = json!(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    assert_eq!(
+        send(&state, request(edit.clone(), true)).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let row = &home(&state, &device).workspaces[0];
+    assert_eq!(row.terminals[0].agent.as_ref().unwrap().labels, ["Release"]);
+    assert_eq!(row.labels, ["Widgets"]);
+    edit["worktree"] = json!(null);
+    edit["cwd"] = json!("/moved");
+    assert_eq!(
+        send(&state, request(edit.clone(), true)).await.0,
+        StatusCode::CONFLICT
+    );
+    edit["cwd"] = json!("/work");
+    assert_eq!(send(&state, request(edit, true)).await.0, StatusCode::OK);
+    let row = &home(&state, &device).workspaces[0];
+    assert!(row.terminals[0].agent.as_ref().unwrap().labels.is_empty());
+    assert_eq!(row.labels, ["Widgets"]);
+}

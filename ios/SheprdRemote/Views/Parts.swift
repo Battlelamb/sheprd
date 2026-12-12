@@ -1,17 +1,6 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Compact unread dot paired with a row's trailing timestamp.
-private struct InlineUnreadDot: View {
-    var body: some View {
-        Circle()
-            .fill(.tint)
-            .frame(width: Tokens.Size.unreadDot, height: Tokens.Size.unreadDot)
-            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + Tokens.Size.unreadDot / 2 }
-            .accessibilityLabel("Unread")
-    }
-}
-
 /// Quiet metadata footer below an agent row's preview: worktree and host
 /// (omitted when grouped by workspace), optional tags, and pull request badge.
 private struct AgentRowFooter: View {
@@ -62,12 +51,25 @@ private struct AgentRowFooter: View {
 }
 
 private struct AgentLabels: View {
+    @Environment(AppModel.self) private var model: AppModel?
     let tags: [String]
 
     var body: some View {
         if !tags.isEmpty {
             PillFlow(spacing: 4) {
-                ForEach(tags, id: \.self) { TagPill(tag: $0) }
+                ForEach(tags, id: \.self) { tag in
+                    if let model {
+                        Button {
+                            model.agentScopeStore.label = tag
+                            model.pendingTabRoot = true
+                            model.pendingTab = .home
+                        } label: { TagPill(tag: tag) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Filter agents by this label")
+                    } else {
+                        TagPill(tag: tag)
+                    }
+                }
             }
             .padding(.top, 2)
         }
@@ -135,11 +137,8 @@ struct ChatRowLabel: View {
                         .font(.footnote).foregroundStyle(.tint)
                         .accessibilityLabel("Draft not sent")
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if item.unread { InlineUnreadDot() }
-                    if !line.carriesTime, let date = item.lastAnswer {
-                        LastAnswer(date: date, unread: item.unread)
-                    }
+                if !line.carriesTime, let date = item.lastAnswer {
+                    LastAnswer(date: date, unread: item.unread)
                 }
             }
             detail
@@ -319,11 +318,8 @@ struct AgentTerminalRowLabel: View {
                 Text(item.title).lineLimit(RowLines.clamped(titleLines))
                     .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if item.unread { InlineUnreadDot() }
-                    if !item.needsYou, !item.working, let date = item.changed {
-                        LastAnswer(date: date, unread: item.unread)
-                    }
+                if !item.needsYou, !item.working, let date = item.changed {
+                    LastAnswer(date: date, unread: item.unread)
                 }
             }
             Text("\(Image(systemName: "apple.terminal")) \(preview)")

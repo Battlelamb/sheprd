@@ -310,7 +310,6 @@ final class HomeRowContent {
 struct HomeRowLayout {
     var height: CGFloat = HomeRowStyle.minimumHeight
     var rail = CGRect.zero
-    var dot = CGRect.zero
     var title = CGRect.zero
     var draft = CGRect.zero
     var time = CGRect.zero
@@ -324,7 +323,8 @@ struct HomeRowLayout {
     var tags: [CGRect] = []
     /// The button last in the row, empty without one.
     var button = CGRect.zero
-    var chevron = CGRect.zero
+    /// The centered unread dot or disclosure chevron.
+    var accessory = CGRect.zero
     /// Where the separator under the row starts: under the text.
     var separator: CGFloat = 0
 
@@ -334,12 +334,15 @@ struct HomeRowLayout {
         let text = content.text(style)
         let textX = leading
         let chevronSize = style.chevron?.size ?? .zero
-        let chevronX = width - trailing - chevronSize.width
-        let right = chevronX - HomeRowStyle.chevronGap
+        // Keep the same text width when the read state changes.
+        let dotSide = HomeRowStyle.dotSide
+        let accessoryWidth = max(chevronSize.width, dotSide)
+        let accessoryX = width - trailing - accessoryWidth
+        let right = accessoryX - HomeRowStyle.chevronGap
         let available = max(right - textX, 0)
         separator = textX
 
-        // The title's line: title, then draft pencil, unread dot, and timestamp.
+        // Only the draft pencil and timestamp share the title’s line.
         var used: CGFloat = 0
         var timeWidth: CGFloat = 0
         let timeFont = Self.timeFont(face, style)
@@ -347,14 +350,7 @@ struct HomeRowLayout {
         case .none: break
         case let .time(text, _): timeWidth = TextMeasure.width(text, font: timeFont)
         }
-        let dotSide = HomeRowStyle.dotSide
-        if timeWidth > 0 {
-            used += timeWidth
-            if face.unread { used += HomeRowStyle.dotGap + dotSide }
-            used += HomeRowStyle.itemGap
-        } else if face.unread {
-            used += dotSide + HomeRowStyle.itemGap
-        }
+        if timeWidth > 0 { used += timeWidth + HomeRowStyle.itemGap }
         let draftSize = face.drafted ? (style.art.symbol("pencil.circle.fill", font: style.footnote)?.size ?? .zero) : .zero
         if face.drafted { used += draftSize.width + HomeRowStyle.itemGap }
         let titleWidth = max(available - used, 0)
@@ -412,16 +408,6 @@ struct HomeRowLayout {
             x -= timeWidth
             let y = timeBaseline - timeFont.ascender
             time = CGRect(x: x, y: round(y), width: timeWidth, height: ceil(timeFont.lineHeight))
-            if face.unread {
-                x -= HomeRowStyle.dotGap + dotSide
-                let dotY = round(timeBaseline - 3.5 - dotSide / 2)
-                dot = CGRect(x: x, y: dotY, width: dotSide, height: dotSide)
-            }
-            x -= HomeRowStyle.itemGap
-        } else if face.unread {
-            x -= dotSide
-            let dotY = round(timeBaseline - 3.5 - dotSide / 2)
-            dot = CGRect(x: x, y: dotY, width: dotSide, height: dotSide)
             x -= HomeRowStyle.itemGap
         }
         if face.drafted {
@@ -451,8 +437,10 @@ struct HomeRowLayout {
                 x: textX, y: contentEnd + HomeRowStyle.buttonGap, width: min(buttonSize.width, available), height: buttonSize.height
             )
         }
-        chevron = CGRect(
-            x: chevronX, y: floor((height - chevronSize.height) / 2), width: chevronSize.width, height: chevronSize.height
+        let size = face.unread ? CGSize(width: dotSide, height: dotSide) : chevronSize
+        accessory = CGRect(
+            x: accessoryX + (accessoryWidth - size.width) / 2, y: (height - size.height) / 2,
+            width: size.width, height: size.height
         )
     }
 

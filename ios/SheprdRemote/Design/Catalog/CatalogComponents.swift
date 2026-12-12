@@ -79,6 +79,7 @@ struct CatalogIdentity: View {
             }
             CatalogStatusLine()
             CatalogSection(title: "Pills") {
+                EditableLabelPill(name: "Review", rename: {}, remove: {})
                 PillFlow {
                     TagPill(tag: "ios")
                     TagPill(tag: "urgent")
@@ -125,7 +126,7 @@ struct CatalogLists: View {
         List {
             Section {
                 ForEach(Array(CatalogSamples.chats.prefix(5))) { item in
-                    ChatRowLabel(item: item)
+                    WorkspaceRowLabel(unread: item.unread) { ChatRowLabel(item: item) }
                         .swipeActions(edge: .leading) {
                             Button("Read", systemImage: "envelope.open.fill") {}.tint(.gray)
                             Button("Favorite", systemImage: "star.fill") {}.tint(.yellow)
@@ -146,7 +147,9 @@ struct CatalogLists: View {
                 Text("Swipe right to read, star, or summarize; left to close. Every action is also in the long-press menu.")
             }
             Section("Chat rows by standing") {
-                ForEach(CatalogSamples.standings) { ChatRowLabel(item: $0) }
+                ForEach(CatalogSamples.standings) { item in
+                    WorkspaceRowLabel(unread: item.unread) { ChatRowLabel(item: item) }
+                }
                     // Where Sign in would open the chat.
                     .environment(\.stackPush, StackPush { _ in })
             }

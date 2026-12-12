@@ -205,3 +205,31 @@ extension Home.PullRequest.Tone {
         }
     }
 }
+
+/// A label with separate rename and remove actions in the quick editor.
+struct EditableLabelPill: View {
+    let name: String
+    let rename: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: rename) {
+                Text(verbatim: name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    .padding(.leading, Tokens.Space.l).frame(minWidth: Tokens.Size.tapTargetIOS, minHeight: Tokens.Size.tapTargetIOS)
+                    .contentShape(Rectangle())
+            }.accessibilityLabel("Rename \(name)")
+            Button(action: remove) {
+                Image(systemName: "xmark").font(.caption.bold())
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
+                    .contentShape(Rectangle())
+            }.accessibilityLabel("Remove \(name)")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Tokens.repoInk(for: name.lowercased()))
+        .background {
+            Capsule().fill(Tokens.repoTint(for: name.lowercased()).opacity(Tokens.Opacity.tint))
+                .padding(.vertical, Tokens.Space.xs)
+        }
+    }
+}

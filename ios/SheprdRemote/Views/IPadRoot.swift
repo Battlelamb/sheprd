@@ -64,6 +64,11 @@ struct IPadRoot: View {
         .sheet(isPresented: $pairing) { PairView().environment(model) }
         .onChange(of: model.pendingTab) { _, wanted in
             guard let wanted else { return }
+            if wanted == .home, model.agentScopeStore.label != nil {
+                query = ""
+                searching = false
+                sidebarShown = true
+            }
             // An agent's open shows the tab itself, not a page beside it.
             // A computer's page opens in the tab, under any workspace sheet.
             if model.pendingComputer != nil {
@@ -257,6 +262,7 @@ struct IPadRoot: View {
                 LibraryFind()
             } else if query.isEmpty || !model.hasComputers {
                 AttentionList(selection: $selection)
+                    .safeAreaInset(edge: .top, spacing: 0) { ActiveAgentLabel() }
             } else {
                 SearchResults(query: query)
             }
@@ -367,7 +373,7 @@ private struct ChatKeys: View {
         // Only the chats the sidebar lists, so a filter hides them from
         // the shortcuts too.
         let listed = model.agentListFilter()
-        let items = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) }
+        let items = model.fleet.chatItems.filter { listed($0.computer, $0.workspace, $0.chat.labels) }
         let ordered = items.filter(\.needsYou) + items.filter(\.working) + items.filter { !$0.needsYou && !$0.working }
         let routes = ordered.map { Route.chat($0.key, title: $0.chat.title) }
         guard !routes.isEmpty else { return }

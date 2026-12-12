@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -184,6 +185,7 @@ fun RootScreen(
 
     // Saved, so a rotation or an appearance change keeps the open screens.
     val nav = rememberRootNavigation()
+    var agentLabel by rememberSaveable { mutableStateOf<String?>(null) }
     // Each tab root and pushed screen keeps its own saved state (search, filters, scroll).
     val screenStates = rememberSaveableStateHolder()
     var tabRetapTick by remember { mutableIntStateOf(0) }
@@ -388,6 +390,7 @@ fun RootScreen(
         // The split layout replaces its detail pane; the phone pushes over the tab.
         val open: (DetailRoute) -> Unit = if (isWide) nav::replace else nav::push
         val actions = TabRootActions(
+            onLabelChange = { agentLabel = it },
             onOpenChat = { k, t -> open(DetailRoute.Chat(k, t)) },
             onOpenTerm = { k, t -> open(DetailRoute.Term(k, t)) },
             onOpenWorkspace = { k -> open(DetailRoute.Workspace(k)) },
@@ -419,6 +422,7 @@ fun RootScreen(
         @Composable
         fun TabRoot(tab: RootTab) {
             TabRootContent(
+                agentLabel = agentLabel,
                 tab = tab,
                 scrollToTopTrigger = tabRetapTick,
                 settingsPage = nav.settingsPage,
@@ -433,6 +437,10 @@ fun RootScreen(
         @Composable
         fun Detail(entry: DetailEntry, showBack: Boolean) {
             DetailContent(
+                onFilterLabel = { label ->
+                    agentLabel = label
+                    nav.showTab(RootTab.HOME)
+                },
                 route = entry.route,
                 fleet = fleet,
                 activity = activity,

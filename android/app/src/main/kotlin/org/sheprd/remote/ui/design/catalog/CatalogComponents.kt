@@ -110,6 +110,7 @@ import org.sheprd.remote.ui.design.StatusBadge
 import org.sheprd.remote.ui.design.StatusGlyph
 import org.sheprd.remote.ui.design.StatusLine
 import org.sheprd.remote.ui.design.StatusRail
+import org.sheprd.remote.ui.design.EditableLabelPill
 import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.Toast
 import org.sheprd.remote.ui.design.ToastLead
@@ -179,6 +180,7 @@ internal fun StatusPage() {
         }
     }
     CatalogSection("Pills") {
+        EditableLabelPill("Review", rename = {}, remove = {})
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             TagPill("ios")
             TagPill("urgent")

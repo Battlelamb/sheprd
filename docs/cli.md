@@ -377,7 +377,11 @@ not take it either.
 | Command | What it does |
 | --- | --- |
 | `config [path]` | The settings files (no app needed) |
+| `config list` | List settings by dotted key with descriptions, current file values, and sources (no app needed) |
+| `config search QUERY...` | Match every word in the key or description, ignoring case. An empty search result returns exit code 4 and `[]` under `--json` |
 | `config get\|set\|unset KEY [VALUE]` | Read or change `config-gpui.local.toml`, keeping its comments. A value that would not load, or an unknown key, is refused and nothing is written; the app applies the rest at once (no app needed) |
+| `config set scrollbar_width 8` | Set the resting width of vertical scrollbars in logical pixels (integer from 2 to 12). Use `config unset scrollbar_width` to restore the default of 6 |
+| `config set scrollbar_grab_width 24` | Set the hover and drag area for vertical scrollbars in chat, orchestrator, review and Settings (8–48 logical pixels, at least the expanded thumb plus 2). Use `config unset scrollbar_grab_width` to restore the default of 16 |
 | `config set sidebar.show_agent_tab_names true` | Show tab names beside agents in Spaces when `agents_placement` is `nested` |
 | `config check` | Report invalid settings, exit 1 if any |
 | `config get\|set\|unset link_handlers [ARRAY]` | Read or configure explicit [Herdr 2 link-handler adapters](link-handlers.md); execution still requires a terminal link click |
@@ -395,6 +399,24 @@ not take it either.
 | `integrations install-skill` | Install the agent skill (no app needed) |
 | `logs [--lines N] [--path]` | The app's log (no app needed) |
 | `diagnostics bundle PATH` | A redacted report for a bug, with the newest crash reports (no app needed) |
+
+Find a setting by what it does, then use its dotted key with `config get` or
+`config set`. Search looks only at keys and descriptions, so a query never
+matches a private value.
+
+```sh
+sheprd config search terminal font
+sheprd config search "reading width" --json
+sheprd config list --json
+```
+
+`list` and `search` read the same files as `get`. Each JSON array entry has
+a `key`, `description`, typed `value`, `source` (`local`, `default`, or `unset`),
+and `redacted` flag. An unset key has no value in either file and may use a
+built-in or platform default. Commented examples supply documentation only.
+Credential fields, the VS Code server URL and chat environment variables are
+masked. Unset and masked values appear as JSON `null`. Other settings can still
+contain private text, so review the output before sharing it.
 
 Boat's sandbox lifetime uses the existing config commands:
 

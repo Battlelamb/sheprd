@@ -1556,7 +1556,7 @@
       }
     }
 
-    byId("join").onclick = () => {
+    function join() {
       state("connecting");
       worker = new Worker("worker.js", { type: "module" });
       worker.onerror = () => state("invalid");
@@ -1594,7 +1594,8 @@
       };
       worker.postMessage({ landing, fragment });
       fragment = "";
-    };
+    }
+    byId("join").onclick = join;
 
     // Opens Sheprd with this link. A browser without Sheprd stays on the
     // page, so after a moment it says where to get it; leaving the page
@@ -1628,7 +1629,10 @@
       continueLink = fragment && fragment.length + landing.length < 8192 ? `${landing}#${fragment}` : "";
       byId("expiry").textContent = isStatic ? "Available after opening" : "Available after joining";
       byId("expiry-exact").hidden = true;
-      state(fragment && fragment.length + landing.length < 8192 ? "join" : "invalid");
+      // Opening the link is the guest's choice to watch, so it joins at
+      // once rather than asking again.
+      if (fragment && fragment.length + landing.length < 8192) join();
+      else state("invalid");
     }
 
     invitation();

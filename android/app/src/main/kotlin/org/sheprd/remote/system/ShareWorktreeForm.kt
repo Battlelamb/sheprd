@@ -339,6 +339,8 @@ internal fun ShareWorktreeForm(
     onSelectMode: (String) -> Unit,
     autoAccept: Boolean,
     onAutoAcceptChange: (Boolean) -> Unit,
+    usesProvider: Boolean,
+    newWorktreeOptions: @Composable () -> Unit,
     branch: String,
     onBranchChange: (String) -> Unit,
     title: String,
@@ -486,6 +488,28 @@ internal fun ShareWorktreeForm(
 
             HorizontalDivider()
 
+            // New worktree branch and title
+            if (worktreeMode == AndroidWorktreeMode.CREATE_NEW) {
+                newWorktreeOptions()
+                OutlinedTextField(
+                    value = branch,
+                    onValueChange = onBranchChange,
+                    enabled = enabled,
+                    label = { Text("Worktree branch") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = onTitleChange,
+                    enabled = enabled,
+                    label = { Text("Title (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (!usesProvider) return@Column
+
             // Provider (Agent)
             Text("Provider", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             if (agents.isNotEmpty()) {
@@ -582,25 +606,6 @@ internal fun ShareWorktreeForm(
 
             HorizontalDivider()
 
-            // New worktree branch, title, and auto-accept
-            if (worktreeMode == AndroidWorktreeMode.CREATE_NEW) {
-                OutlinedTextField(
-                    value = branch,
-                    onValueChange = onBranchChange,
-                    enabled = enabled,
-                    label = { Text("Worktree branch") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = onTitleChange,
-                    enabled = enabled,
-                    label = { Text("Title (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

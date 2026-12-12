@@ -17,6 +17,7 @@ pub(crate) mod backdrop;
 mod bitmap_fonts;
 mod boat;
 mod boxd;
+mod catalog;
 pub(crate) mod chat;
 mod cjk_fonts;
 mod cloud;
@@ -52,6 +53,7 @@ pub(crate) mod preferences;
 #[cfg(feature = "reviews")]
 mod reviews;
 pub(crate) use sheprd_remote_control::app::config as remote;
+mod scrollbar;
 mod settings;
 pub(crate) mod sidebar;
 mod sidebar_style;
@@ -86,6 +88,7 @@ pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use automations::AutomationsConfig;
 pub use backdrop::{Backdrop, Material};
+pub(crate) use catalog::Setting;
 pub use chat::{
     ChatAgents, ChatLauncher, ChatLayoutMode, ChatRailMode, ComponentLook, HtmlRender, PiProgram,
 };
@@ -97,7 +100,9 @@ use daemon::{Daemon, daemon_settings};
 use devices::MAX_DEVICES;
 pub(crate) use devices::{DeviceSettings, KeybindingSource};
 pub use edge_light::EdgeLight;
-pub(crate) use edit::{Layer, parse_value};
+#[cfg(test)]
+use edit::Layer;
+pub(crate) use edit::parse_value;
 pub(crate) use error::{Error, ThemeParseError};
 pub use features::{Feature, Features};
 use files::write_config;
@@ -123,6 +128,7 @@ pub use padding::Padding;
 pub(crate) use padding::{Axis, MAX_PADDING, Side, Sides};
 pub use power::{Power, StillMotion};
 pub use remote::RemoteConfig;
+pub(crate) use scrollbar::{ScrollbarGrabWidth, ScrollbarWidth};
 use serde::Deserialize;
 pub use sheprd_backend::TerminalBackend;
 pub use sheprd_orchestrator::azure::Config as AzureDevOpsConfig;
@@ -304,6 +310,8 @@ pub struct Config {
     /// server) whose findings the chat's right pane shows.
     #[cfg(feature = "reviews")]
     pub reviews: ReviewsConfig,
+    pub(crate) scrollbar_grab_width: ScrollbarGrabWidth,
+    pub(crate) scrollbar_width: ScrollbarWidth,
     pub show_agents: bool,
     /// The "Agents" title row above the agents list, which also holds the sort
     /// toggle. The sort then follows Herdr's `ui.agent_panel_sort` unless it
@@ -539,6 +547,8 @@ impl Default for Config {
             remove_merged_worktrees: false,
             #[cfg(feature = "reviews")]
             reviews: ReviewsConfig::default(),
+            scrollbar_grab_width: ScrollbarGrabWidth::default(),
+            scrollbar_width: ScrollbarWidth::default(),
             show_agents: true,
             show_agents_header: true,
             show_changes_panel: false,
@@ -902,6 +912,8 @@ impl Config {
             .or(settings.show_system_load)
             .unwrap_or(true);
         config.remove_merged_worktrees = settings.remove_merged_worktrees.unwrap_or(false);
+        config.scrollbar_grab_width = settings.scrollbar_grab_width;
+        config.scrollbar_width = settings.scrollbar_width;
         config.show_agents = settings.show_agents.unwrap_or(true);
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);
         config.show_changes_panel = settings.show_changes_panel.unwrap_or(false);

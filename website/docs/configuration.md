@@ -57,12 +57,16 @@ Saving `config-gpui.local.toml` reloads every open Sheprd window, usually within
 You can also change settings from a terminal. `sheprd config` edits `config-gpui.local.toml` while keeping its comments, refuses a value that would not load, and works whether or not the app is running:
 
 ```sh
+sheprd config list
+sheprd config search terminal font
 sheprd config get focus_follows_mouse
 sheprd config set focus_follows_mouse false
 sheprd config unset focus_follows_mouse
 sheprd config check
 sheprd config reload
 ```
+
+`config list` shows each setting’s description and current file value. `config search` matches all your words against names and descriptions, ignoring case. Both accept `--json`. An unset setting can still have a built-in default. Credential fields are masked.
 
 `config check` reports invalid settings, and `config reload` rereads both Herdr's config and Sheprd's. See [Command line](cli.md).
 

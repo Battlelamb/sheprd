@@ -132,6 +132,24 @@ struct ShareOptionsCache: Codable, Sendable {
     #if os(iOS)
     private static let suiteName = "group.so.pen.herdr.remote"
 
+    /// Read at form open, even when the app stayed alive while sharing.
+    /// The app's previous private value moves here on its first read.
+    static var recentWorkspace: RecentWorkspace.Made? {
+        get {
+            let key = "recentWorkspace"
+            let shared = UserDefaults(suiteName: suiteName) ?? .standard
+            if let old = UserDefaults.standard.data(forKey: key), shared !== UserDefaults.standard {
+                if shared.data(forKey: key) == nil { shared.set(old, forKey: key) }
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            return shared.data(forKey: key).flatMap { try? JSONDecoder().decode(RecentWorkspace.Made.self, from: $0) }
+        }
+        set {
+            let shared = UserDefaults(suiteName: suiteName) ?? .standard
+            shared.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "recentWorkspace")
+        }
+    }
+
     private static var file: URL? {
         FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: suiteName)?

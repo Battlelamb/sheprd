@@ -151,6 +151,29 @@ fn resume_lists_this_projects_sessions_and_shows_the_open_one(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn the_long_form_editor_keeps_enter_after_resume_for_a_new_line(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let folder = project.path().to_str().unwrap().to_owned();
+    index(dir.path(), &folder, cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, in_folder(&folder), cx);
+    found_program(&view, cx);
+    let expand = cx.debug_bounds("chat-long-form").unwrap();
+    cx.simulate_click(expand.center(), Modifiers::default());
+    settle(&view, &program, cx);
+    cx.simulate_input("/resume");
+    poll(&view, &program, cx);
+    // The completion still shows, but Enter writes a new line.
+    assert!(cx.debug_bounds("chat-resume-completion").is_some());
+    cx.simulate_keystrokes("enter");
+    settle(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-resume-popover").is_none());
+    assert_eq!(composer_text(&view, cx), "/resume\n");
+}
+
+#[gpui::test]
 fn home_lists_only_earlier_sessions_in_this_repository(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();

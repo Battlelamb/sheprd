@@ -12435,6 +12435,7 @@ dependencies = [
 name = "sheprd-fleet-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "moonframe-diagram",
  "p256 0.14.0",
  "serde",
@@ -12442,6 +12443,7 @@ dependencies = [
  "sheprd-announcements",
  "sheprd-relay-directory",
  "sheprd-remote-control",
+ "sheprd-traces",
  "thiserror 2.0.21",
 ]
 

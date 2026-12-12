@@ -13,6 +13,9 @@ import org.sheprd.model.UsageRange
 import org.sheprd.model.UsageShare
 import org.sheprd.model.UsageSummary
 import org.sheprd.model.UsageTotals
+import org.sheprd.model.YouRange
+import org.sheprd.model.YouSummary
+import org.sheprd.model.YouTotals
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.net.CardDesignNotDrawnException
@@ -54,16 +57,34 @@ class UsageShareTest {
         )
         val both = listOf(machine("a"), machine("b"))
         val all = costShown(entries, both, UsageRange.MONTH, null, online)!!
-        assertEquals(15L, all.summary?.totals?.processed)
+        assertEquals(15L, all.summary.totals.processed)
         assertEquals(listOf("a", "b"), all.targets)
-        assertTrue(all.settled)
         // A machine picked across computers is drawn by the computer that counts it.
         val one = costShown(entries, both, UsageRange.MONTH, "hb", online)!!
         assertEquals(listOf("b"), one.targets)
         assertEquals("Host b", one.name)
         val alone = costShown(entries, listOf(machine("a")), UsageRange.MONTH, null, online)!!
-        assertEquals(10L, alone.summary?.totals?.processed)
+        assertEquals(10L, alone.summary.totals.processed)
         assertEquals(listOf("a"), alone.targets)
+
+        val offline = listOf(machine("a", false), machine("b", false))
+        val cached = costShown(entries, offline, UsageRange.MONTH, null, online)!!
+        assertEquals(all.summary, cached.summary)
+        assertTrue(cached.targets.isEmpty())
+        assertEquals(one.summary, costShown(entries, offline, UsageRange.MONTH, "hb", online)?.summary)
+        assertNull(costShown(entries, offline, UsageRange.WEEK, null, online))
+        assertNull(costShown(entries, offline, UsageRange.MONTH, "unknown", online))
+    }
+
+    @Test
+    fun failedRefreshDoesNotBlockOfflineYouCard() {
+        val shown = youScope(listOf(machine("a", false)), null, online)!!
+        val summary = YouSummary(totals = YouTotals(prompts = 42))
+        val entries = mapOf(UsageYouKey("a", YouRange.MONTH) to UsageLoadEntry(summary = summary, error = "Offline"))
+        assertEquals(summary, shown.cached(entries, YouRange.MONTH, listOf("a")))
+        assertNull(shown.cached(entries, YouRange.WEEK, listOf("a")))
+        val all = youScope(listOf(machine("a", false), machine("b", false)), null, online)!!
+        assertEquals(42L, all.cached(entries, YouRange.MONTH, listOf("a", "b"))?.totals?.prompts)
     }
 
     @Test

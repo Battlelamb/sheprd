@@ -8,7 +8,12 @@ import SwiftUI
 @MainActor
 @Observable
 final class FleetLoadHistory {
-    var range: LoadHistory.Range = .day
+    var range: LoadHistory.Range
+
+    init(range: LoadHistory.Range = .day) {
+        self.range = range
+    }
+
     private(set) var byRange: [LoadHistory.Range: [String: LoadHistory]] = [:]
     private(set) var loading: Set<String> = []
     /// Computers that answered 404 (too old to serve `/api/v2/load/history`).
@@ -198,9 +203,7 @@ final class FleetLoadHistory {
                 guard let self, !Task.isCancelled, self.tasks[device]?.token == token,
                       self.range == requestedRange
                 else { return }
-                if self.byRange[requestedRange]?[device] == nil {
-                    self.problems[requestedRange, default: [:]][device] = error.localizedDescription
-                }
+                self.problems[requestedRange, default: [:]][device] = error.localizedDescription
             }
         }
         tasks[device] = InFlight(token: token, task: task)
@@ -289,6 +292,9 @@ struct FleetUsageSummarySection: View {
 struct FleetUsageScreen: View {
     @Environment(AppModel.self) private var model
     let loadHistory: FleetLoadHistory
+    var title = "Total Usage"
+    @State private var layout: LoadLayout = .heatmap
+    @State private var daily = FleetLoadHistory(range: .month)
 
     private var listedComputers: [Computer] {
         model.shownComputers
@@ -310,10 +316,50 @@ struct FleetUsageScreen: View {
         LoadHistory.combine(sources)
     }
 
-    private var computersWithHistory: [(computer: Computer, history: LoadHistory)] {
-        listedComputers.compactMap { computer in
-            guard let history = loadHistory.history(for: computer.device) else { return nil }
-            return (computer, history)
+    private var dailyDevices: [String] {
+        loadHistory.range == .month ? [] : supportedOnlineDevices
+    }
+
+    private func advice(for device: String) -> String {
+        let source = loadHistory.range == .month ? loadHistory : daily
+        if source.problem(for: [device]) == nil, let history = source.history(for: device) {
+            return history.hardwareAdvice
+        }
+        return source.loading.contains(device) ? "Reading daily peaks…" : "Daily history unavailable for hardware advice."
+    }
+
+    @ViewBuilder
+    private func readings(_ history: LoadHistory) -> some View {
+        LoadBars(label: "CPU", values: history.cpu, history: history, layout: layout)
+        LoadBars(label: "Memory", values: history.memory, history: history, layout: layout)
+    }
+
+    @ViewBuilder
+    private func machine(_ computer: Computer) -> some View {
+        let device = computer.device
+        let history = loadHistory.history(for: device)
+        let online = onlineDevices.contains(device)
+        Section {
+            NavigationLink {
+                ComputerScreen(device: device).makesRoomForConnectionToast()
+            } label: {
+                Label(model.displayName(computer), systemImage: computer.via == nil ? "laptopcomputer" : "server.rack")
+            }
+            if !online {
+                Text(history == nil ? "Offline" : "Offline · Last recorded history").foregroundStyle(.secondary)
+            } else if loadHistory.tooOld.contains(device) {
+                Text("Update Sheprd on this computer to read its history.").font(.footnote)
+            } else if let problem = loadHistory.problem(for: [device]) {
+                Text(problem).font(.footnote).foregroundStyle(.secondary)
+            } else if history == nil, loadHistory.loading.contains(device) {
+                ProgressView()
+            }
+            if let history {
+                readings(history)
+                if online, !loadHistory.tooOld.contains(device) {
+                    Text(advice(for: device)).font(.subheadline)
+                }
+            }
         }
     }
 
@@ -332,9 +378,14 @@ struct FleetUsageScreen: View {
                 .pickerStyle(.segmented)
                 .listRowSeparator(.hidden)
 
+                Picker("Chart", selection: $layout) {
+                    ForEach(LoadLayout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowSeparator(.hidden)
+
                 if let combined {
-                    LoadBars(label: "CPU", values: combined.cpu, history: combined)
-                    LoadBars(label: "Memory", values: combined.memory, history: combined)
+                    readings(combined)
                 } else if !loadHistory.loading.isEmpty {
                     HStack {
                         Spacer()
@@ -358,54 +409,40 @@ struct FleetUsageScreen: View {
                 }
             } footer: {
                 if let combined {
-                    let count = sources.count
-                    if count > 1 {
-                        Text("\(combined.stepText), combined across \(count) computers.")
-                    } else {
-                        Text("\(combined.stepText), each its busiest half hour.")
-                    }
+                    Text("Busiest half hour per \(combined.stepUnit) · \(sources.count) of \(listedComputers.count) computers. Oldest first. Amber from 65%, red from 85%. Gaps mean no samples.")
                 }
             }
-
-            if !computersWithHistory.isEmpty {
-                Section("Computers") {
-                    ForEach(computersWithHistory, id: \.computer.device) { entry in
-                        NavigationLink {
-                            ComputerScreen(device: entry.computer.device).makesRoomForConnectionToast()
-                        } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(spacing: 7) {
-                                    Image(systemName: entry.computer.via == nil ? "laptopcomputer" : "server.rack")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.primary)
-                                        .frame(width: 18)
-                                    Text(model.displayName(entry.computer))
-                                        .fontWeight(.medium)
-                                        .lineLimit(1)
-                                }
-                                CompactLoadHistory(history: entry.history)
-                                    .padding(.top, 1)
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                }
+            ForEach(listedComputers, id: \.device) { computer in
+                machine(computer)
             }
         }
         .refreshable {
             model.fleet.networkChanged()
+            daily.sync(onlineDevices: dailyDevices, fleet: model.fleet, force: true)
             await loadHistory.refresh(onlineDevices: onlineDevices, fleet: model.fleet)
         }
         .task(id: onlineDevices) {
             loadHistory.prune(keeping: Set(listedComputers.map(\.device)))
             await loadHistory.follow(onlineDevices: onlineDevices, fleet: model.fleet)
         }
+        .task(id: dailyDevices) {
+            daily.prune(keeping: Set(listedComputers.map(\.device)))
+            guard !dailyDevices.isEmpty else {
+                daily.cancelAll()
+                return
+            }
+            await daily.follow(onlineDevices: dailyDevices, fleet: model.fleet)
+        }
         .onChange(of: listedComputers.map(\.device)) { _, devices in
             loadHistory.prune(keeping: Set(devices))
+            daily.prune(keeping: Set(devices))
         }
         .onAppear { loadHistory.beginViewing() }
-        .onDisappear { loadHistory.endViewing() }
-        .navigationTitle("Total Usage")
+        .onDisappear {
+            loadHistory.endViewing()
+            daily.cancelAll()
+        }
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
 }

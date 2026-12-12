@@ -40,8 +40,11 @@ fn dragging_the_rail_edge_resizes_it_and_a_double_click_resets(cx: &mut TestAppC
         (edge.left() - rail.left()).abs() <= px(1.),
         "on the inner edge: {edge:?} {rail:?}"
     );
+    // Wide enough to take without aiming.
+    assert_eq!(edge.size.width, px(crate::panel_resize::HANDLE));
 
-    // Dragging the edge 60px left widens the rail by as much.
+    // Dragging the edge 60px left widens the rail by as much, though it was
+    // taken mid-band: the edge keeps where it was held rather than jumping.
     let start = edge.center();
     let to = point(start.x - px(60.), start.y);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());

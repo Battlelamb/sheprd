@@ -20,6 +20,8 @@ crate-type = ["cdylib", "rlib", "staticlib"]
 workspace = true
 
 [dependencies]
+base64.workspace                = true
+sheprd-traces                   = { features = ["mobile-card"], workspace = true }
 # Mermaid and DOT fences drawn as the desktop draws them, without its GPUI view.
 moonframe-diagram.workspace     = true
 serde.workspace                 = true

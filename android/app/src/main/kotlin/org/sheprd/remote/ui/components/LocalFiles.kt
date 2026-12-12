@@ -51,7 +51,7 @@ internal fun shareText(context: Context, text: String) {
 
 /** Puts a downloaded file, such as a picture, on the clipboard. */
 internal fun copyLocalFile(context: Context, file: File, displayName: String) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: throw IOException("Clipboard unavailable")
     clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, displayName, uriFor(context, file)))
 }
 

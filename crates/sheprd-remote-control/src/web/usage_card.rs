@@ -15,8 +15,8 @@ use axum::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use sheprd_traces::{
-    habits::{self, card::Design as YouDesign},
-    usage::{card::Design as CostDesign, summary},
+    habits::{self, card::Design},
+    usage::summary,
 };
 
 /// The response header naming the design a card was drawn in. A computer
@@ -32,8 +32,8 @@ pub(crate) enum Error {
     TooLarge,
     #[error("the card's body is not a design and a summary: {0}")]
     Body(#[source] serde_json::Error),
-    #[error("design must be one of {0}")]
-    Design(&'static str),
+    #[error("design must be classic, receipt, story, or grid")]
+    Design,
     #[error(transparent)]
     Days(#[from] habits::TooManyDays),
     #[error(transparent)]
@@ -47,7 +47,7 @@ pub(crate) enum Error {
 impl Error {
     pub(super) fn status(&self) -> StatusCode {
         match self {
-            Self::TooLarge | Self::Body(_) | Self::Design(_) | Self::Days(_) | Self::Points(_) => {
+            Self::TooLarge | Self::Body(_) | Self::Design | Self::Days(_) | Self::Points(_) => {
                 StatusCode::BAD_REQUEST
             }
             Self::Stopped | Self::Card(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -71,16 +71,10 @@ async fn posted<S: DeserializeOwned + Default>(body: Body) -> Result<Posted<S>, 
     serde_json::from_slice(&bytes).map_err(Error::Body)
 }
 
-/// A design named `name`, `default` when none is.
-fn design<D>(
-    name: Option<&str>,
-    parse: impl Fn(&str) -> Option<D>,
-    default: D,
-    names: &'static str,
-) -> Result<D, Error> {
+fn design(name: Option<&str>) -> Result<Design, Error> {
     match name {
-        Some(name) => parse(name).ok_or(Error::Design(names)),
-        None => Ok(default),
+        Some(name) => Design::parse(name).ok_or(Error::Design),
+        None => Ok(Design::default()),
     }
 }
 
@@ -100,12 +94,7 @@ pub(super) async fn you(
     body: Body,
 ) -> Result<impl IntoResponse, ApiError> {
     let posted = posted::<habits::Summary>(body).await?;
-    let design = design(
-        posted.design.as_deref(),
-        YouDesign::parse,
-        YouDesign::default(),
-        "classic, receipt, story, or grid",
-    )?;
+    let design = design(posted.design.as_deref())?;
     let summary = posted.summary.bounded().map_err(Error::from)?;
     let png = tokio::task::spawn_blocking(move || habits::card::png(&summary, design))
         .await
@@ -122,12 +111,7 @@ pub(super) async fn cost(
     body: Body,
 ) -> Result<impl IntoResponse, ApiError> {
     let posted = posted::<summary::Summary>(body).await?;
-    let design = design(
-        posted.design.as_deref(),
-        CostDesign::parse,
-        CostDesign::default(),
-        "classic or receipt",
-    )?;
+    let design = design(posted.design.as_deref())?;
     let summary = posted.summary.bounded().map_err(Error::from)?;
     let png =
         tokio::task::spawn_blocking(move || sheprd_traces::usage::card::png(&summary, design))
@@ -144,11 +128,7 @@ mod tests {
 
     #[test]
     fn cards_name_the_design_they_were_drawn_in() {
-        for name in YouDesign::ALL
-            .map(YouDesign::as_str)
-            .into_iter()
-            .chain(CostDesign::ALL.map(CostDesign::as_str))
-        {
+        for name in Design::ALL.map(Design::as_str) {
             let named = headers(name)
                 .iter()
                 .find(|(header, _)| header == CARD_DESIGN_HEADER)
@@ -159,9 +139,10 @@ mod tests {
 
     #[test]
     fn designs_default_and_refuse_unknown_names() {
-        let pick = |name| design(name, CostDesign::parse, CostDesign::default(), "x");
-        assert_eq!(pick(None).unwrap(), CostDesign::Classic);
-        assert_eq!(pick(Some("receipt")).unwrap(), CostDesign::Receipt);
-        assert!(matches!(pick(Some("story")), Err(Error::Design(_))));
+        assert_eq!(design(None).unwrap(), Design::Classic);
+        for expected in Design::ALL {
+            assert_eq!(design(Some(expected.as_str())).unwrap(), expected);
+        }
+        assert!(matches!(design(Some("poster")), Err(Error::Design)));
     }
 }

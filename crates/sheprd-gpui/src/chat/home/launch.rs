@@ -19,6 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Git, setup (including the trust decision), and agent startup each get
+// their own budget. Upload and acknowledgement share the startup budget.
+const LAUNCH_WAIT: Duration = Duration::from_secs(115);
+const SETUP_WAIT: Duration = Duration::from_secs(300);
+
 struct Source {
     target: Target,
     cursor: Option<Cursor>,
@@ -46,7 +51,7 @@ pub(super) struct Job {
     carry: Option<Settings>,
     prompt: Option<String>,
     step: Step,
-    started: Instant,
+    deadline: Instant,
     mismatch: bool,
     created: Option<KeptCreated>,
     workspace: Option<String>,
@@ -69,6 +74,16 @@ impl Job {
         }
     }
 
+    fn prepare(&mut self, setup: Option<ChatSetup>, now: Instant) {
+        self.step = Step::Preparing(setup);
+        self.deadline = now + SETUP_WAIT;
+    }
+
+    fn starting(&mut self, endpoint: EndpointId, now: Instant) {
+        self.step = Step::Starting(endpoint);
+        self.deadline = now + LAUNCH_WAIT;
+    }
+
     fn launch(
         &mut self,
         view: &mut SheprdWindow,
@@ -87,11 +102,10 @@ impl Job {
                         path = path
                     ),
                 })?;
-                self.step = Step::Preparing(
-                    answer
-                        .take_setup()
-                        .map(|launch| ChatSetup::new(launch, &created.workspace)),
-                );
+                let setup = answer
+                    .take_setup()
+                    .map(|launch| ChatSetup::new(launch, &created.workspace));
+                self.prepare(setup, Instant::now());
                 self.workspace = Some(created.workspace.clone());
                 self.created = Some(created);
             }
@@ -130,7 +144,7 @@ impl Job {
                     None
                 };
                 self.workspace = Some(workspace);
-                self.step = Step::Preparing(setup);
+                self.prepare(setup, Instant::now());
             }
             Step::Preparing(setup) => {
                 let scope = view
@@ -154,7 +168,7 @@ impl Job {
                     )
                     .map_err(|error| error.to_string())?
                     .ok_or_else(unavailable)?;
-                self.step = Step::Starting(endpoint);
+                self.starting(endpoint, Instant::now());
             }
             _ => return Ok(()),
         }
@@ -169,7 +183,7 @@ impl Job {
         view: &mut SheprdWindow,
         cx: &mut Context<SheprdWindow>,
     ) -> Result<Option<String>, String> {
-        if self.started.elapsed() >= Duration::from_secs(115) {
+        if Instant::now() >= self.deadline {
             return Err(if self.mismatch {
                 fl!("chat-home-mode-mismatch")
             } else {
@@ -646,7 +660,7 @@ impl Job {
             agent,
             prompt,
             step,
-            started: Instant::now(),
+            deadline: Instant::now() + LAUNCH_WAIT,
             mismatch: false,
             created: None,
             workspace: None,
@@ -689,4 +703,27 @@ impl SheprdWindow {
         });
         self.chats.home.jobs.push(job);
     }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+#[test]
+fn a_slow_setup_leaves_time_for_the_first_prompt() {
+    let mut job = Job::new(
+        "local".into(),
+        ConnectTarget::Local,
+        Agent::Claude,
+        Some("task".into()),
+        Step::Creating(KeptAnswer::for_chat()),
+    );
+    let setup_at = job.deadline - Duration::from_secs(1);
+    job.prepare(None, setup_at);
+    let done = setup_at + Duration::from_secs(240);
+    assert!(done < job.deadline);
+    assert_eq!(job.deadline, setup_at + SETUP_WAIT);
+    job.starting("fedcba9876543210fedcba9876543210".parse().unwrap(), done);
+    assert_eq!(job.deadline, done + LAUNCH_WAIT);
+    let caller =
+        Duration::from_secs(sheprd_control_protocol::protocol::work::CHAT_CREATE_WAIT_SECONDS);
+    assert!(LAUNCH_WAIT * 2 + SETUP_WAIT < caller);
 }

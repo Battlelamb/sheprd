@@ -3996,8 +3996,11 @@ in an idle local composer to cycle modes. **Here** sends to this chat.
 Choose **New worktree** to branch from the displayed base, or click the
 computer to choose another online host. **Here** on another host uses the
 repository’s main checkout there. The new chat uses herdr-core and carries
-the current agent and settings. The draft stays until the new chat accepts
-it. A launch failure can leave a checkout or chat open on the destination.
+the current agent and settings. For a new worktree, Sheprd waits up to
+five minutes for setup on the destination, including the trust decision.
+The agent starts when setup succeeds, you skip it, or there is no script.
+The draft stays until the new chat accepts it. A launch failure can leave
+a checkout or chat open on the destination.
 The command `sheprd worktree create --agent codex --prompt "Run the tests" --yes`
 starts a worktree chat in the background.
 

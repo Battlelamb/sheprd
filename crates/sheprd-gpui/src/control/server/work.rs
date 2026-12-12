@@ -44,6 +44,7 @@ pub(super) fn serve(
         ));
         return;
     }
+    let wait = op.wait_seconds();
     if let WorkOp::KeptCreate {
         agent,
         prompt,
@@ -62,7 +63,7 @@ pub(super) fn serve(
             base,
             cwd,
         });
-        worktrees::create_now(caller, dialog, incoming, watches, cx);
+        worktrees::create_now(caller, dialog, incoming, watches, wait, cx);
         return;
     }
     if let WorkOp::CloseFinishedTabs { ids, dry_run } = op {

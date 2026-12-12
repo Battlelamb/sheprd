@@ -327,6 +327,9 @@ pub struct WorktreeInfo {
 /// How long a creation without the dialog may take before the app answers
 /// that it timed out: Git may pull an existing checkout of the branch.
 pub const CREATE_WAIT_SECONDS: u64 = 120;
+/// A chat also waits for trusted setup, the agent and the first prompt's
+/// acknowledgement. Reserve the full control request window for it.
+pub const CHAT_CREATE_WAIT_SECONDS: u64 = super::MAX_WAIT_SECONDS;
 /// How long `space create` may take to check a local folder or wait for a
 /// Herdr 1 daemon reply.
 pub const SPACE_CREATE_WAIT_SECONDS: u64 = 30;
@@ -335,6 +338,11 @@ impl WorkOp {
     /// How long the caller waits for the app's answer beyond the usual.
     pub fn wait_seconds(&self) -> u64 {
         match self {
+            Self::KeptCreate {
+                yes: true,
+                agent: Some(_),
+                ..
+            } => CHAT_CREATE_WAIT_SECONDS,
             Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,
             Self::ClosedList { .. } | Self::ClosedForget(_) => closed::CHECK_WAIT_SECONDS,
             Self::SpaceCreate { .. } => SPACE_CREATE_WAIT_SECONDS,

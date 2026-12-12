@@ -202,10 +202,27 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
         let text = request(args).unwrap();
         let decoded = remote::Request::decode(&text).unwrap();
         assert_eq!(decoded.operation, expected, "{args:?}");
+        let expected_wait = if !args.contains(&"--yes") {
+            0
+        } else if args.contains(&"--agent=codex") {
+            600
+        } else {
+            120
+        };
+        assert_eq!(decoded.operation.wait_seconds(), expected_wait, "{args:?}");
+        let program = format!(
+            "{}\nprint(wait_seconds(json.loads({text:?})['operation']))",
+            include_str!("../../remote_work/shim.py")
+                .replace("if __name__ == \"__main__\":", "if False:")
+        );
+        let shim = Command::new("python3")
+            .args(["-I", "-c", &program])
+            .output()
+            .unwrap();
+        assert!(shim.status.success());
         assert_eq!(
-            decoded.operation.wait_seconds() > 0,
-            args.contains(&"--yes"),
-            "{args:?}"
+            String::from_utf8(shim.stdout).unwrap().trim(),
+            expected_wait.max(30).to_string()
         );
     }
     let text = request(&[

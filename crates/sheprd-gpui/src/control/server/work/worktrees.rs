@@ -7,7 +7,7 @@ use crate::{
     SheprdWindow,
     control::protocol::{
         Caller, ErrorCode, Response,
-        work::{CREATE_WAIT_SECONDS, Reply, WorktreeInfo},
+        work::{Reply, WorktreeInfo},
     },
     core_terminals::Host,
     menu::{KeptAnswer, KeptCreated, KeptNotMade, Page, WorkspaceAction},
@@ -489,6 +489,7 @@ pub(super) fn create_now(
     dialog: Dialog,
     incoming: socket::Incoming,
     watches: &mut Watches,
+    wait_seconds: u64,
     cx: &mut App,
 ) {
     let handle = match window_for(&caller, cx) {
@@ -511,7 +512,7 @@ pub(super) fn create_now(
     };
     watches.add(
         incoming,
-        Duration::from_secs(CREATE_WAIT_SECONDS),
+        Duration::from_secs(wait_seconds),
         move |cx| {
             creating.poll_with(|advance| {
                 match handle.update(cx, |view, _, cx| advance_creation(view, advance, cx)) {

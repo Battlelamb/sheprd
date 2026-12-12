@@ -81,9 +81,28 @@ pub(crate) struct MediaIndex {
 impl MediaIndex {
     /// Retain the lightweight location hints used by resolve_media. A lazy
     /// reference may outlive its source, so only discard recoverable copies.
-    pub(super) fn release_cached_images(&mut self) {
-        self.entries.retain(|id, _| {
-            !self.live_entries.contains_key(id) && !self.disk_entries.contains_key(id)
+    pub(super) fn release_cached_images(&mut self, live: &Transcript, kept: bool) {
+        self.entries.retain(|id, cached| {
+            // A failed thread write drops the reader but leaves disk hints.
+            if kept && self.disk_entries.contains_key(id) {
+                return false;
+            }
+            // A tool update can replace an image at the same entry ID.
+            // Compare inline bytes without decoding or hashing them again.
+            let Some(entry) = self
+                .live_entries
+                .get(id)
+                .and_then(|entry_id| live.entry(*entry_id))
+            else {
+                return true;
+            };
+            match &entry.kind {
+                EntryKind::Image { image, .. } => image.data != cached.data,
+                EntryKind::Tool(tool) => !tool.content.iter().any(|content| {
+                    matches!(content, ToolContent::Image { image } if image.data == cached.data)
+                }),
+                _ => true,
+            }
         });
         self.order.retain(|id| self.entries.contains_key(id));
         self.bytes = self.entries.values().map(|image| image.data.len()).sum();

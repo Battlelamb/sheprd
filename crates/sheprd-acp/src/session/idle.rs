@@ -101,7 +101,10 @@ impl<R: FnMut(Update)> Session<R> {
         // entry sequence numbers, media locations and command deduplication.
         self.log = Default::default();
         self.log_bytes = 0;
-        self.media.release_cached_images();
+        self.media.release_cached_images(
+            &self.transcript,
+            self.keep.as_ref().is_some_and(super::keep::Keep::kept),
+        );
         self.idle.trim = None;
         if self.idle.sleep.is_none_or(|at| now < at) {
             return false;

@@ -5,17 +5,7 @@
 // i18n: migrated
 use super::SettingsWindow;
 use crate::browser::Thumb;
-use crate::direction::Logical;
 use gpui::{prelude::*, *};
-
-/// How wide the thumb draws, and its margin from the pane's edge.
-const WIDTH: f32 = 6.;
-const INSET: f32 = 3.;
-
-/// How opaque the thumb draws over the muted color, then hovered or held.
-const ALPHA: u32 = 0x60;
-const HOVER_ALPHA: u32 = 0x90;
-const HELD_ALPHA: u32 = 0xc0;
 
 /// The panes that scroll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,12 +23,12 @@ impl Pane {
     }
 
     /// The sections area is inside the navigation panel's padding. Keep its
-    /// content inset, but let the overlay thumb reach the panel edge like the
-    /// body thumb reaches the settings content edge.
-    fn inset(self) -> f32 {
+    /// content inset, but bring the scrollbar out toward the panel's edge,
+    /// stopping at the band that resizes the panel.
+    fn end(self) -> f32 {
         match self {
-            Self::Sections => INSET - super::navigation::NAVIGATION_PADDING,
-            Self::Body => INSET,
+            Self::Sections => crate::panel_resize::HANDLE - super::navigation::NAVIGATION_PADDING,
+            Self::Body => 0.,
         }
     }
 }
@@ -99,23 +89,10 @@ impl SettingsWindow {
         content: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let muted = self.theme.muted;
-        let color = move |alpha: u32| rgba((muted << 8) | alpha);
-        let thumb = thumb(self.pane_scroll(pane)).map(|(thumb, _, _)| {
-            div()
+        let bar = thumb(self.pane_scroll(pane)).map(|(thumb, _, _)| {
+            let grip = div()
                 .id(pane.selector())
                 .debug_selector(move || pane.selector().into())
-                .absolute()
-                .inset_e(px(pane.inset()))
-                .top(px(thumb.left))
-                .w(px(WIDTH))
-                .h(px(thumb.width))
-                .rounded_full()
-                .bg(color(ALPHA))
-                // The wheel still scrolls the pane over the thumb.
-                .block_mouse_except_scroll()
-                .hover(|s| s.bg(color(HOVER_ALPHA)))
-                .active(|s| s.bg(color(HELD_ALPHA)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -123,7 +100,16 @@ impl SettingsWindow {
                         this.grab_thumb(pane, event.position.y);
                     }),
                 )
-                .on_drag(PaneThumb(pane), |_, _, _, cx| cx.new(|_| EmptyView))
+                .on_drag(PaneThumb(pane), |_, _, _, cx| cx.new(|_| EmptyView));
+            crate::scrollbar::vertical(
+                pane.selector(),
+                0.,
+                None,
+                pane.end(),
+                thumb,
+                self.theme.muted,
+                grip,
+            )
         });
         div()
             .id(match pane {
@@ -144,6 +130,6 @@ impl SettingsWindow {
                 }),
             )
             .child(content)
-            .children(thumb)
+            .children(bar)
     }
 }

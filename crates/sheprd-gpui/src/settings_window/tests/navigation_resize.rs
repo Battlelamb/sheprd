@@ -18,7 +18,8 @@ fn the_section_list_resizes_by_its_edge(cx: &mut TestAppContext) {
     draw(cx);
     let edge = cx.debug_bounds("settings-navigation-resize").unwrap();
     assert!((edge.right() - px(184.)).abs() <= px(1.), "{edge:?}");
-    let start = edge.center();
+    // Taken on its line, the edge then sits where the pointer goes.
+    let start = point(edge.right() - px(0.5), edge.center().y);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(
         point(start.x + px(40.), start.y),

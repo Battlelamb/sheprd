@@ -10,19 +10,10 @@ use crate::browser::TabId;
 use crate::{
     SheprdWindow,
     browser::Thumb,
-    panel_resize::{PanelDrag, divider},
+    panel_resize::{PanelDrag, divider, edge_x},
 };
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc};
-
-/// How wide the thumb draws, and its margin from the list's edge.
-const WIDTH: f32 = 8.;
-const INSET: f32 = 2.;
-
-/// How opaque the thumb draws over the muted color, then hovered or held.
-const ALPHA: u32 = 0x60;
-const HOVER_ALPHA: u32 = 0x90;
-const HELD_ALPHA: u32 = 0xc0;
 
 /// What the diff's thumb drags.
 #[derive(Clone, Copy, Debug)]
@@ -102,23 +93,10 @@ impl SheprdWindow {
         list: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let muted = self.theme.muted;
-        let color = move |alpha: u32| rgba((muted << 8) | alpha);
         let thumb = self.review_thumb(id).map(|(thumb, _, _)| {
-            div()
+            let grip = div()
                 .id("review-scroll-thumb")
                 .debug_selector(|| "review-scroll-thumb".into())
-                .absolute()
-                .right(px(INSET))
-                .top(px(thumb.left))
-                .w(px(WIDTH))
-                .h(px(thumb.width))
-                .rounded_full()
-                .bg(color(ALPHA))
-                // The wheel still scrolls the diff over the thumb.
-                .block_mouse_except_scroll()
-                .hover(|s| s.bg(color(HOVER_ALPHA)))
-                .active(|s| s.bg(color(HELD_ALPHA)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -126,7 +104,8 @@ impl SheprdWindow {
                         this.grab_review_thumb(id, event.position.y);
                     }),
                 )
-                .on_drag(DiffThumb, |_, _, _, cx| cx.new(|_| EmptyView))
+                .on_drag(DiffThumb, |_, _, _, cx| cx.new(|_| EmptyView));
+            crate::scrollbar::vertical("review-scroll", 0., None, 0., thumb, self.theme.muted, grip)
         });
         // The halves split the list's width, as it last laid out.
         let split = self.reviews.get(&id).and_then(|review| {
@@ -168,7 +147,7 @@ impl SheprdWindow {
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<PanelDrag>, _, cx| {
                     if *event.drag(cx) == PanelDrag::DiffSides
-                        && this.drag_review_split(id, event.bounds, event.event.position.x)
+                        && this.drag_review_split(id, event.bounds, edge_x(event, cx))
                     {
                         cx.notify();
                     }

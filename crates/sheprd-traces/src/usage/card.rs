@@ -1,55 +1,22 @@
-//! The image a person posts about what their tokens cost, in one of two
-//! designs: a landscape card X shows whole in a timeline, and a till
-//! receipt itemizing models. One renderer draws them for the command line
-//! and the phones. They hold totals, the series, and
-//! model and agent names, never a project or session; a name comes from
-//! the summary, so every one is escaped and fitted before it is drawn.
+//! The image a person posts about what their tokens cost. The command
+//! line and phones draw the same four designs. Cards hold totals, the
+//! series, and model and agent names, never a project or session.
 
 mod classic;
+mod grid;
 mod receipt;
+mod story;
 
 use super::summary::Summary;
-pub use crate::card::Error;
-
-/// How a cost card looks. The first is the default.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
-pub enum Design {
-    /// The estimated cost, six tiles, and a bar per point of the series.
-    #[default]
-    Classic,
-    /// A till receipt itemizing models, with a barcode of the series.
-    Receipt,
-}
-
-impl Design {
-    pub const ALL: [Self; 2] = [Self::Classic, Self::Receipt];
-
-    /// Its name in URLs and on the command line.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Classic => "classic",
-            Self::Receipt => "receipt",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|design| design.as_str() == text)
-    }
-
-    /// Width and height in pixels.
-    pub fn size(self) -> (u32, u32) {
-        match self {
-            Self::Classic => (1200, 675),
-            Self::Receipt => (1080, 1350),
-        }
-    }
-}
+pub use crate::card::{Design, Error};
 
 /// The card as SVG, for tests and tools that draw it themselves.
 pub fn svg(summary: &Summary, design: Design) -> String {
     match design {
         Design::Classic => classic::draw(summary),
         Design::Receipt => receipt::draw(summary),
+        Design::Story => story::draw(summary),
+        Design::Grid => grid::draw(summary),
     }
 }
 

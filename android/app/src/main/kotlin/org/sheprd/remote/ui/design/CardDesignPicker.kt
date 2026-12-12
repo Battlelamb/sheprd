@@ -1,29 +1,33 @@
 package org.sheprd.remote.ui.design
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -32,20 +36,15 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 
 /** One look a share card comes in: its name, a short line, and its shape (width over height). */
 @Immutable
@@ -60,16 +59,7 @@ sealed interface CardPreview {
     data class Unavailable(val message: String) : CardPreview
 }
 
-/** The tallest a preview draws; landscape cards fit the page's width instead. */
-private val PreviewHeight = 300.dp
-
-/**
- * Picks the look of a card to share: every design as a swipeable preview
- * with its name and a short line, and one prominent Share button for the
- * design in front. Swiping or tapping a preview selects it. Previews load
- * lazily: [onPreviewNeeded] runs once a design's page is first drawn, and
- * [preview] shows a placeholder at the card's shape until it is ready.
- */
+/** Show all designs together. Picking a thumbnail changes only the selection until Share is tapped. */
 @Composable
 fun CardDesignPicker(
     options: List<CardDesignOption>,
@@ -88,31 +78,36 @@ fun CardDesignPicker(
     noteIsWarning: Boolean = false,
 ) {
     if (options.isEmpty()) return
-    val start = options.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
-    val pager = rememberPagerState(initialPage = start) { options.size }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(pager, options) {
-        snapshotFlow { pager.settledPage }.collect { page -> options.getOrNull(page)?.let { onSelect(it.id) } }
+    // Request the last selection first. The renderer queues the remaining thumbnails.
+    LaunchedEffect(options) {
+        options.firstOrNull { it.id == selectedId }?.let(onPreviewNeeded)
+        options.filterNot { it.id == selectedId }.forEach(onPreviewNeeded)
     }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
-        HorizontalPager(
-            state = pager,
-            key = { options[it].id },
-            contentPadding = PaddingValues(horizontal = Tokens.Space.xxxl * 2),
-            pageSpacing = Tokens.Space.l,
-            modifier = Modifier.fillMaxWidth(),
-        ) { page ->
-            val option = options[page]
-            LaunchedEffect(option.id) { onPreviewNeeded(option) }
-            val selected = page == pager.currentPage
-            CardDesignPage(
-                option = option,
-                preview = preview(option),
-                selected = selected,
-                onClick = { scope.launch { pager.animateScrollToPage(page) } },
-            )
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = Tokens.Space.xl),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+    ) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
+            options.chunked(2).forEach { row ->
+                Row(
+                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+                ) {
+                    row.forEach { option ->
+                        CardDesignTile(
+                            option = option,
+                            preview = preview(option),
+                            selected = option.id == selectedId,
+                            enabled = !sharing,
+                            onClick = { onSelect(option.id) },
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
-        Column(Modifier.padding(horizontal = Tokens.Space.xl), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             if (sharing) LinearProgressIndicator(Modifier.fillMaxWidth())
             SheprdButton(
                 text = if (sharing) "Preparing…" else shareLabel,
@@ -135,28 +130,32 @@ fun CardDesignPicker(
 }
 
 @Composable
-private fun CardDesignPage(option: CardDesignOption, preview: CardPreview, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(Tokens.Radius.sm)
+private fun CardDesignTile(
+    option: CardDesignOption,
+    preview: CardPreview,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(Tokens.Radius.md)
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .semantics(mergeDescendants = true) { contentDescription = "${option.name} card: ${option.blurb}" },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) colors.primary.copy(alpha = Tokens.Opacity.selected) else colors.surfaceContainerLow)
+            .border(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant, shape)
+            .selectable(selected = selected, enabled = enabled, onClick = onClick, role = Role.RadioButton)
+            .padding(Tokens.Space.m),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
     ) {
-        Box(Modifier.fillMaxWidth().height(PreviewHeight), contentAlignment = Alignment.Center) {
-            val outline = if (selected) {
-                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            } else {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            }
+        // The same preview area aligns the labels across portrait and landscape designs.
+        Box(Modifier.fillMaxWidth().aspectRatio(1.4f), contentAlignment = Alignment.Center) {
             Box(
                 Modifier
-                    .aspectRatio(option.aspectRatio, matchHeightConstraintsFirst = option.aspectRatio < 1f)
-                    .clip(shape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                    .border(outline, shape),
+                    .aspectRatio(option.aspectRatio)
+                    .clip(RoundedCornerShape(Tokens.Radius.xs))
+                    .background(colors.surfaceContainerHighest),
                 contentAlignment = Alignment.Center,
             ) {
                 when (preview) {
@@ -167,23 +166,30 @@ private fun CardDesignPage(option: CardDesignOption, preview: CardPreview, selec
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    is CardPreview.Unavailable -> Text(
-                        preview.message,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(Tokens.Space.l),
-                    )
+                    is CardPreview.Unavailable -> Icon(Icons.Rounded.Warning, null, tint = colors.onSurfaceVariant)
                 }
             }
         }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        ) {
+            Text(
+                option.name,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onSurface,
+            )
+            if (selected) Icon(Icons.Rounded.CheckCircle, null, Modifier.size(Tokens.Icon.sm), tint = colors.primary)
+        }
         Text(
-            option.name,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            (preview as? CardPreview.Unavailable)?.message ?: option.blurb,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = Tokens.Space.xs),
         )
-        Text(option.blurb, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
     }
 }
 

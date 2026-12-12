@@ -77,11 +77,15 @@ class UsageCardsTest {
 
     @Test
     fun costCardDesigns() {
-        assertEquals(listOf("classic", "receipt"), CostCardDesign.entries.map { it.wire })
+        assertEquals(listOf("classic", "receipt", "story", "grid"), CostCardDesign.entries.map { it.wire })
         assertEquals(1200 to 675, CostCardDesign.CLASSIC.width to CostCardDesign.CLASSIC.height)
         assertEquals(1080 to 1350, CostCardDesign.RECEIPT.width to CostCardDesign.RECEIPT.height)
-        assertEquals(CostCardDesign.RECEIPT, CostCardDesign.of("receipt"))
-        assertNull(CostCardDesign.of("story"))
+        assertEquals(1080 to 1920, CostCardDesign.STORY.width to CostCardDesign.STORY.height)
+        assertEquals(1200 to 675, CostCardDesign.GRID.width to CostCardDesign.GRID.height)
+        for (design in CostCardDesign.entries) {
+            assertEquals(design, CostCardDesign.of(design.wire))
+        }
+        assertNull(CostCardDesign.of("poster"))
     }
 
     @Test

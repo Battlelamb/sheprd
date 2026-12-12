@@ -38,7 +38,7 @@ fn different_dollar_figures_change_the_image_even_without_a_chart() {
 
 #[test]
 fn rejects_wrong_designs_and_overlong_series_before_drawing() {
-    let bad = json!({"call":"cost_card", "design":"story","summary":{}});
+    let bad = json!({"call":"cost_card", "design":"poster","summary":{}});
     assert_eq!(refused(&bad)["kind"], "design");
     let points = vec![json!({}); usage::summary::MAX_POINTS + 1];
     let days = vec![json!({}); habits::MAX_DAYS + 1];

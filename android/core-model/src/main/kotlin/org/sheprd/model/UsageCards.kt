@@ -14,6 +14,8 @@ import java.util.Locale
 enum class CostCardDesign(val wire: String, val label: String, val blurb: String, val width: Int, val height: Int) {
     CLASSIC("classic", "Classic", "The cost, tiles, a bar per day", 1200, 675),
     RECEIPT("receipt", "Receipt", "A token receipt, line by model", 1080, 1350),
+    STORY("story", "Story", "Cost recap for stories", 1080, 1920),
+    GRID("grid", "Grid", "Token activity by hour or day", 1200, 675),
     ;
 
     /** Width over height, for placeholders drawn at the card's shape. */

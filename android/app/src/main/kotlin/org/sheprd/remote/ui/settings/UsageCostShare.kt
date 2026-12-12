@@ -45,6 +45,8 @@ internal fun CostCardDesign.option() = CardDesignOption(wire, label, blurb, aspe
 private fun demoCostCardRes(design: CostCardDesign): Int = when (design) {
     CostCardDesign.CLASSIC -> R.raw.cost_card_demo_classic
     CostCardDesign.RECEIPT -> R.raw.cost_card_demo_receipt
+    CostCardDesign.STORY -> R.raw.cost_card_demo_story
+    CostCardDesign.GRID -> R.raw.cost_card_demo_grid
 }
 
 /** Reads the bundled sample cost card for [design]. */

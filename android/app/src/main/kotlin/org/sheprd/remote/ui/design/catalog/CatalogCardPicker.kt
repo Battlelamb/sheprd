@@ -77,7 +77,7 @@ internal fun CardDesignPickerSample() {
 }
 
 /**
- * The cost card picker with the bundled sample cost cards (Classic and Receipt), as the Cost and
+ * The cost card picker with the four bundled sample cost cards, as the Cost and
  * Tokens tabs share them; Share shows its progress for a moment.
  */
 @Composable

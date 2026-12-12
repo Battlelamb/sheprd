@@ -71,15 +71,17 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
 
     var body: some View {
         NavigationStack {
-            CardDesignPicker(
-                selection: $selection,
-                phase: { store.phase(key($0), body: content?.body) },
-                load: load,
-                preparing: waiting,
-                note: note,
-                share: share
-            )
-            .padding(.vertical, Tokens.Space.l)
+            ScrollView {
+                CardDesignPicker(
+                    selection: $selection,
+                    phase: { store.phase(key($0), body: content?.body) },
+                    preparing: waiting,
+                    note: note,
+                    share: share
+                )
+                .padding(.vertical, Tokens.Space.l)
+            }
+            .scrollBounceBehavior(.basedOnSize)
             .background(ShareAnchorView(anchor: anchor))
             .navigationTitle("Share on X")
             .navigationBarTitleDisplayMode(.inline)
@@ -92,8 +94,18 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .onAppear { selection = Design.stored(stored) }
-        // Once the summary is read, the picked card is read of it.
-        .task(id: content?.body) { load(selection) }
+        .onChange(of: selection) { error = nil }
+        // The summary can arrive after the grid appears. Render the last pick
+        // first, then each remaining thumbnail from the same snapshot.
+        .task(id: content?.body) {
+            guard let content else { return }
+            let first = selection
+            await store.load(key(first), body: content.body, fetch: fetch)
+            for design in Design.allCases where design != first {
+                guard !Task.isCancelled else { return }
+                await store.load(key(design), body: content.body, fetch: fetch)
+            }
+        }
         .onChange(of: ready) { _, ready in
             if ready, waiting { present() }
         }
@@ -110,11 +122,6 @@ struct CardShareSheet<Design: ShareCardDesign>: View {
 
     private func key(_ design: Design) -> ShareCardStore<Design>.Key {
         ShareCardStore<Design>.Key(source: source, design: design)
-    }
-
-    private func load(_ design: Design) {
-        guard let content else { return }
-        Task { await store.load(key(design), body: content.body, fetch: fetch) }
     }
 
     /// The line over the button: an error, else what is still read.

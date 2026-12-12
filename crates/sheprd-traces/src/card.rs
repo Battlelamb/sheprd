@@ -13,6 +13,53 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+pub(crate) mod story;
+
+/// The landscape cards' size, the shape X shows whole in a timeline.
+pub const WIDTH: u32 = 1200;
+pub const HEIGHT: u32 = 675;
+
+/// How a card looks. The first is the default.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum Design {
+    /// A headline total, six tiles, and a bar per time bucket.
+    #[default]
+    Classic,
+    /// A till receipt with a barcode of the series.
+    Receipt,
+    /// A portrait story with the persona and main totals.
+    Story,
+    /// A square per time bucket, like a contribution graph.
+    Grid,
+}
+
+impl Design {
+    pub const ALL: [Self; 4] = [Self::Classic, Self::Receipt, Self::Story, Self::Grid];
+
+    /// Its name in URLs and on the command line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Receipt => "receipt",
+            Self::Story => "story",
+            Self::Grid => "grid",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|design| design.as_str() == text)
+    }
+
+    /// Width and height in pixels.
+    pub fn size(self) -> (u32, u32) {
+        match self {
+            Self::Classic | Self::Grid => (WIDTH, HEIGHT),
+            Self::Receipt => (1080, 1350),
+            Self::Story => (1080, 1920),
+        }
+    }
+}
+
 /// Monospaced families the receipts try in order.
 const MONO: &[&str] = &[
     "SF Mono",

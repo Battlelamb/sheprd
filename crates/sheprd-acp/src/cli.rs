@@ -274,7 +274,7 @@ Usage:
   sheprd-acp traces activity [--days N] [--json]
                         Sessions and messages per day and agent.
   sheprd-acp traces usage [--range 24h|7d|30d|90d] [--host ID] [--card FILE]
-                         [--design classic|receipt] [--json]
+                         [--design classic|receipt|story|grid] [--json]
                         Tokens and estimated API cost by agent, model, machine,
                         and project, with the previous range for comparison;
                         --card writes the cost card as a PNG in --design's look.

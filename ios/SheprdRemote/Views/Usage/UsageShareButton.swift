@@ -57,11 +57,15 @@ final class ShareAnchor {
 
     /// Presents the share sheet over whatever shows; `completed` runs once
     /// the person shared, not when they cancel.
-    func present(items: [Any], completed: (@MainActor () -> Void)? = nil) {
-        guard let view, var top = view.window?.rootViewController else { return }
+    func present(items: [Any], temporaryFile: URL? = nil, completed: (@MainActor () -> Void)? = nil) {
+        guard let view, var top = view.window?.rootViewController else {
+            if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
+            return
+        }
         while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.completionWithItemsHandler = { _, done, _, _ in
+            if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
             if done { MainActor.assumeIsolated { completed?() } }
         }
         if let popover = sheet.popoverPresentationController {

@@ -1,14 +1,25 @@
 package org.sheprd.remote.data
 
 import org.sheprd.model.CostCardDesign
+import org.sheprd.model.DemoData
 import org.sheprd.model.DemoUsageSummary
 import org.sheprd.model.DemoYouSummary
+import org.sheprd.model.LoadHistory
 import org.sheprd.model.UsageCardJson
 import org.sheprd.model.UsageRange
 import org.sheprd.model.UsageSummary
 import org.sheprd.model.YouCardDesign
 import org.sheprd.model.YouRange
 import org.sheprd.model.YouSummary
+
+/** CPU and memory busy peaks from the computer that recorded them. */
+internal suspend fun FleetController.loadHistory(device: String, range: UsageRange): Result<LoadHistory> = runCatching {
+    if (state.value.demoMode) {
+        return@runCatching LoadHistory.demo(range, device == DemoData.studio.device, System.currentTimeMillis())
+    }
+    val (client, bearer) = sessionFor(device)
+    client.loadHistory(bearer, range.wire)
+}
 
 /** Reads [device]'s token and cost activity over [range], or the demo data in demo mode. */
 suspend fun FleetController.loadUsageActivity(

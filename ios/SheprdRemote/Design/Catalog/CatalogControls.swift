@@ -178,7 +178,7 @@ struct CatalogSurfaces: View {
     )
 
     private static func sampleCard(_ design: some ShareCardDesign) -> CardPreviewPhase {
-        samples[design.demoResource].map { .ready($0) } ?? .failed("No sample card")
+        samples[design.demoResource].map { .ready($0, png: Data()) } ?? .failed("No sample card")
     }
 
     var body: some View {
@@ -224,14 +224,14 @@ struct CatalogSurfaces: View {
             }
             CatalogSection(
                 title: "Card design picker",
-                note: "Swipe or pick a design; the last one shared is picked first. Cards are read as their page comes near."
+                note: "Tap a thumbnail to choose a design. The last one shared is selected when you open the picker."
             ) {
-                CardDesignPicker(selection: $design, phase: { Self.sampleCard($0) }, load: { _ in }, share: {})
+                CardDesignPicker(selection: $design, phase: { Self.sampleCard($0) }, share: {})
                     .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }
             CatalogSection(title: "Card design picker, reading", note: "Placeholders keep each design's shape; Share shows its progress.") {
-                CardDesignPicker(selection: $readingDesign, phase: { _ in .loading }, load: { _ in },
+                CardDesignPicker(selection: $readingDesign, phase: { _ in .loading },
                                  preparing: true, note: "Reading your history…", share: {})
                     .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
@@ -240,21 +240,21 @@ struct CatalogSurfaces: View {
                 CardDesignPicker(selection: $olderDesign, phase: { design in
                     design == .classic ? Self.sampleCard(design)
                         : .unavailable("Update Sheprd on this computer to share the \(design.title) card.")
-                }, load: { _ in }, share: {})
+                }, share: {})
                     .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }
             CatalogSection(
                 title: "Cost card design picker",
-                note: "Cost and Tokens share what they show: the estimated cost, as Classic or a token Receipt."
+                note: "Cost and Tokens show estimated cost and token activity in Classic, Receipt, Story and Grid."
             ) {
-                CardDesignPicker(selection: $costDesign, phase: { Self.sampleCard($0) }, load: { _ in }, share: {})
+                CardDesignPicker(selection: $costDesign, phase: { Self.sampleCard($0) }, share: {})
                     .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }
             CatalogSection(title: "Cost card, older computer", note: "A computer that draws no cost card says which one to update.") {
                 CardDesignPicker(selection: $olderCostDesign, phase: { _ in .unavailable("Update Sheprd on studio to share this card.") },
-                                 load: { _ in }, share: {})
+                                 share: {})
                     .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }

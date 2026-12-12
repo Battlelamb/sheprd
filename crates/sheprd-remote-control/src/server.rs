@@ -259,6 +259,7 @@ pub async fn run(options: Options) -> Result<()> {
         fingerprint,
         fleet,
         github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo),
+        github_publish: options.github_publish && !options.demo,
         hub,
         lending: crate::native::github::Lending::new(
             if options.demo {

@@ -10,6 +10,12 @@ turned on, and it keeps running when the app quits. It never stops or
 upgrades a Herdr daemon, and starts only herdr-core, only on a machine
 without Herdr 1 (below).
 
+## Workspace Git
+
+[Git from Changes](../../docs/mobile-git.md) describes checkout claims,
+paired requests, operation receipts and the separate `--github-publish`
+permission. Enabling GitHub CLI reads alone never enables publishing.
+
 ## Herdr 1 sessions
 
 With the optional `tmux` feature, the service also discovers managed local

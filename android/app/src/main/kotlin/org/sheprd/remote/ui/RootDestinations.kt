@@ -211,6 +211,7 @@ internal fun DetailContent(
             fleet = fleet,
             key = route.key,
             onBack = onBack,
+            onOpenPull = { onPush(DetailRoute.PullRequest(it)) },
             onOpenFile = { path, scope -> onPush(DetailRoute.Diff(route.key, path, scope)) },
         )
 

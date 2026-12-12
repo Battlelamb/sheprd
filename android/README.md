@@ -1,5 +1,8 @@
 # Sheprd for Android
 
+[Git from Changes](../docs/mobile-git.md) covers staged commits, publishing, permissions and recovery.
+
+
 Native Android client for Sheprd's remote control (`sheprd-remote-control`), built with Jetpack Compose, Material 3 Expressive (Material You dynamic color), and a modular Kotlin/JVM core verified against the repository's Rust test vectors and v2 JSON fixtures.
 
 **Settings → Version** opens the changelog. Recent betas share one list

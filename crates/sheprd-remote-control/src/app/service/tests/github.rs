@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn mobile_git_publish_is_explicit() {
+    let mut plan = plan();
+    plan.config.github_cli = true;
+    assert!(!plan.args().iter().any(|arg| arg == "--github-publish"));
+    plan.config.github_publish = true;
+    assert!(plan.args().iter().any(|arg| arg == "--github-publish"));
+}
+
+#[test]
 fn service_only_passes_github_permission_when_explicitly_enabled() {
     let mut plan = plan();
     assert!(!plan.args().iter().any(|arg| arg == "--github-cli"));

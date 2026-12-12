@@ -107,7 +107,8 @@ data class ActionButton(
             return days * 86_400 + hour * 3_600 + minute * 60 + second
         }
 
-        private val inline = Regex("""::button\[[^\[\]\n]*]\([^()\s]*\)(\{expires=[^}\s]*})?""")
+        // Android's ICU requires the literal closing brace to be escaped too.
+        private val inline = Regex("""::button\[[^\[\]\n]*]\([^()\s]*\)(\{expires=[^}\s]*\})?""")
 
         /** [text] with each button written in it, even mid-line, replaced by its label, for one-line excerpts. */
         internal fun labelsIn(text: String): String =

@@ -72,6 +72,18 @@ struct CatalogControls: View {
                     send: { _ in }, edit: { _ in }, dismiss: {}
                 )
             }
+            CatalogSection(title: "Plan credit", note: "A model suggested for the draft above the composer, which Use sends and nothing switches on its own; one prompt, the chat, and the last hour under it. The pickers show each other choice's factor: cheaper, dearer, about the same.") {
+                let credit = DemoData.chatCredit(draft: "Rename the helper")
+                if let suggestion = credit.suggestion {
+                    CreditSuggestionLine(suggestion: suggestion) {}
+                }
+                CreditLine(credit: credit)
+                HStack(spacing: Tokens.Space.m) {
+                    CreditFactorPill(factor: "~0.4×")
+                    CreditFactorPill(factor: "~1.7×")
+                    CreditFactorPill(factor: "1.0×")
+                }
+            }
             CatalogAccount()
         }
         .searchable(text: $query, prompt: "Workspaces, chats, terminals")
@@ -147,18 +159,22 @@ struct CatalogSurfaces: View {
     @State private var forgetting = false
     @State private var design: YouCardDesign = .receipt
     @State private var readingDesign: YouCardDesign = .classic
+    @State private var olderDesign: YouCardDesign = .receipt
+    @State private var costDesign: CostCardDesign = .classic
+    @State private var olderCostDesign: CostCardDesign = .classic
 
     /// The demo's bundled card of each design, read once.
-    @MainActor private static let samples: [YouCardDesign: UIImage] = Dictionary(
-        uniqueKeysWithValues: YouCardDesign.allCases.compactMap { design in
-            Bundle.main.url(forResource: design.demoResource, withExtension: "png")
-                .flatMap { UIImage(contentsOfFile: $0.path) }
-                .map { (design, $0) }
-        }
+    @MainActor private static let samples: [String: UIImage] = Dictionary(
+        uniqueKeysWithValues: (YouCardDesign.allCases.map(\.demoResource) + CostCardDesign.allCases.map(\.demoResource))
+            .compactMap { name in
+                Bundle.main.url(forResource: name, withExtension: "png")
+                    .flatMap { UIImage(contentsOfFile: $0.path) }
+                    .map { (name, $0) }
+            }
     )
 
-    private static func sampleCard(_ design: YouCardDesign) -> CardPreviewPhase {
-        samples[design].map { .ready($0) } ?? .failed("No sample card")
+    private static func sampleCard(_ design: some ShareCardDesign) -> CardPreviewPhase {
+        samples[design.demoResource].map { .ready($0) } ?? .failed("No sample card")
     }
 
     var body: some View {
@@ -206,13 +222,35 @@ struct CatalogSurfaces: View {
                 title: "Card design picker",
                 note: "Swipe or pick a design; the last one shared is picked first. Cards are read as their page comes near."
             ) {
-                CardDesignPicker(selection: $design, phase: Self.sampleCard, load: { _ in }, share: {})
+                CardDesignPicker(selection: $design, phase: { Self.sampleCard($0) }, load: { _ in }, share: {})
                     .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }
             CatalogSection(title: "Card design picker, reading", note: "Placeholders keep each design's shape; Share shows its progress.") {
                 CardDesignPicker(selection: $readingDesign, phase: { _ in .loading }, load: { _ in },
                                  preparing: true, note: "Reading your history…", share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(title: "Card design picker, older computer", note: "A design the computer cannot draw says how to get it; Share waits for it.") {
+                CardDesignPicker(selection: $olderDesign, phase: { design in
+                    design == .classic ? Self.sampleCard(design)
+                        : .unavailable("Update Sheprd on this computer to share the \(design.title) card.")
+                }, load: { _ in }, share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(
+                title: "Cost card design picker",
+                note: "Cost and Tokens share what they show: the estimated cost, as Classic or a token Receipt."
+            ) {
+                CardDesignPicker(selection: $costDesign, phase: { Self.sampleCard($0) }, load: { _ in }, share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(title: "Cost card, older computer", note: "A computer that draws no cost card says which one to update.") {
+                CardDesignPicker(selection: $olderCostDesign, phase: { _ in .unavailable("Update Sheprd on studio to share this card.") },
+                                 load: { _ in }, share: {})
                     .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }

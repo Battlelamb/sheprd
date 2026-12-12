@@ -101,6 +101,7 @@ import kotlinx.coroutines.withContext
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChatCommand
+import org.sheprd.model.ChatCreditTrigger
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
 import org.sheprd.model.NextStep
@@ -117,9 +118,11 @@ import org.sheprd.model.ToolContent
 import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.data.ChatCreditFeed
 import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.data.loadChatCredit
 import org.sheprd.remote.ui.chat.component.ChatComponents
 import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.components.ContextRing
@@ -320,6 +323,14 @@ fun ChatScreen(
     val nextStep = remember(transcript, composerIdle, dismissedNext) {
         NextStep.shown(transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext)
     }
+    // Plan credit: the line under the composer, the factors in the settings, and a model for the draft.
+    val creditFeed = remember(key) { ChatCreditFeed { words -> fleet.loadChatCredit(key, words) } }
+    val credit by creditFeed.credit.collectAsState()
+    LaunchedEffect(creditFeed) { creditFeed.run() }
+    val creditTrigger = remember(transcript?.options, transcript?.status, transcript?.answering, transcript?.readOnly) {
+        transcript?.takeUnless { it.readOnly }?.let(ChatCreditTrigger::of)
+    }
+    LaunchedEffect(creditTrigger, draft) { creditTrigger?.let { creditFeed.offer(it, draft) } }
     // A suggested text shortcut shows as its label and sends its text; one this phone lacks is left out.
     val nextSuggestions = remember(nextStep, settings.shortcuts) {
         nextStep?.let { NextSuggestion.resolve(it.suggestions, settings.shortcuts) }.orEmpty()
@@ -783,6 +794,13 @@ fun ChatScreen(
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
+                    credit?.suggestion?.takeIf { !composerEmpty && !sending && transcript?.answering != true }?.let { suggestion ->
+                        ChatCreditSuggestion(suggestion, onUse = {
+                            if (settings.haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            creditFeed.took()
+                            scope.launch { fleet.sendChatCommand(key, suggestion.command)?.let { sendError = it } }
+                        }, modifier = Modifier.padding(bottom = 4.dp))
+                    }
                     ChatComposer(
                         draft = draft,
                         onDraftChange = { next ->
@@ -858,6 +876,7 @@ fun ChatScreen(
                         },
                         focusRequester = composerFocus,
                     )
+                    credit?.let { ChatCreditLine(it, Modifier.padding(top = 4.dp)) }
                 }
             }
         }
@@ -898,6 +917,7 @@ fun ChatScreen(
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
             nextAgent = nextAgents[key]?.waiting(transcript),
             onPickAgent = { agent -> fleet.agentPicks.pick(key, agent, transcript) },
+            credit = credit?.takeUnless { transcript.readOnly },
         )
     }
 

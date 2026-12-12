@@ -24,6 +24,9 @@ struct Composer: View {
     let store: ChatStore
     let transcript: Transcript
     var destination = Destination.chat
+    /// The chat's plan credit: the line under the field and a model
+    /// suggested for the draft.
+    var credit: ChatCreditFeed?
     @Binding var problem: String?
     @State private var draft = ""
     /// Tells this composer from another window's on the same chat.
@@ -66,8 +69,25 @@ struct Composer: View {
         return NextStep.offer(in: transcript, dismissed: model.spentNextSteps[key])
     }
 
+    /// The chat's credit, shown under the field of a chat's composer.
+    private var shownCredit: ChatCredit? {
+        destination == .chat ? credit?.credit : nil
+    }
+
+    /// A model suggested for the draft, while there is one and the chat
+    /// is not already on it.
+    private var suggestion: ChatCredit.Suggestion? {
+        guard destination == .chat, !readOnly, !draft.isEmpty,
+              let suggestion = credit?.suggestion, !suggestion.taken(in: transcript) else { return nil }
+        return suggestion
+    }
+
     var body: some View {
         VStack(spacing: 8) {
+            if let suggestion {
+                CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let nextStep, case let suggestions = nextStep.suggestions(shortcuts: model.shortcuts.offered), !suggestions.isEmpty {
                 NextStepCard(
                     suggestions: suggestions,
@@ -97,9 +117,12 @@ struct Composer: View {
             }
             .padding(2)
             .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+            if let shownCredit { CreditLine(credit: shownCredit) }
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
         .animation(.snappy, value: nextStep)
+        .animation(.snappy, value: suggestion)
+        .haptic(.selection, trigger: credit?.spent)
         .photosPicker(isPresented: $choosingPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in if let image { add(image) } }.ignoresSafeArea()
@@ -155,6 +178,7 @@ struct Composer: View {
             // words typed from now on may not.
             shared.restored(draft)
             observeSharedDraft()
+            credit?.draftChanged(draft)
         }
         .onDisappear {
             shareDraft()
@@ -167,7 +191,10 @@ struct Composer: View {
         .onChange(of: store.components.results, initial: true) { takeComponentResults() }
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
-        .onChange(of: draft) { shareDraftSoon() }
+        .onChange(of: draft) {
+            shareDraftSoon()
+            credit?.draftChanged(draft)
+        }
         .onChange(of: draft.isEmpty && pictures.isEmpty) { _, empty in
             model.fleet.composer(id, in: key, drafted: !empty)
         }
@@ -524,6 +551,13 @@ struct Composer: View {
 
     private func send(_ command: ChatCommand) {
         Task { problem = await model.fleet.send(command, to: key) }
+    }
+
+    /// Switches to the suggested choice: the line goes at once, and the
+    /// chat's header shows the new model as the command goes out.
+    private func use(_ suggestion: ChatCredit.Suggestion) {
+        credit?.used(suggestion)
+        send(suggestion.command)
     }
 
     /// Types the message into the agent's terminal: each picture's path as

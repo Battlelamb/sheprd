@@ -210,12 +210,18 @@ impl SheprdWindow {
                 branch,
                 backend,
                 base,
+                cwd,
                 yes: true,
             } => {
                 return match worktrees::start_now(
                     self,
                     source,
-                    worktrees::Dialog::Create(branch, backend, base),
+                    worktrees::Dialog::Create(worktrees::Create {
+                        branch,
+                        backend,
+                        base,
+                        cwd,
+                    }),
                     cx,
                 ) {
                     Ok(creating) => Served::Creating(creating),
@@ -226,11 +232,17 @@ impl SheprdWindow {
                 branch,
                 backend,
                 base,
+                cwd,
                 yes: false,
             } => worktrees::dialog(
                 self,
                 source,
-                worktrees::Dialog::Create(branch, backend, base),
+                worktrees::Dialog::Create(worktrees::Create {
+                    branch,
+                    backend,
+                    base,
+                    cwd,
+                }),
                 window,
                 cx,
             ),

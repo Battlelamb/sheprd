@@ -42,6 +42,8 @@ data class Transcript(
     @SerialName("pull_requests") val pullRequests: List<ChatPullRequest> = emptyList(),
     val queued: List<Queued> = emptyList(),
     @SerialName("read_only") val readOnly: Boolean = false,
+    /** The service that owns the conversation, such as `t3_code`, when it runs apart from the chat's agent. */
+    val service: String? = null,
     val session: SessionInfo? = null,
     val status: TranscriptStatus = TranscriptStatus.Starting,
     val truncated: Boolean = false,
@@ -50,6 +52,22 @@ data class Transcript(
 ) {
     val answering: Boolean get() = status == TranscriptStatus.Working || turn != null
     val runningActivities: Int get() = activities.count { it.isRunning }
+
+    /**
+     * What the chat runs on, as its session sheet says it: the service owning
+     * the conversation on the terminal [backend] its pane runs on, such as
+     * `T3 Code on Herdr 2`, either alone, or null when neither is known.
+     */
+    fun runsOn(backend: String?): String? {
+        val service = when (service) {
+            "t3_code" -> "T3 Code"
+            else -> null
+        }
+        return when {
+            service != null && backend != null -> "$service on $backend"
+            else -> service ?: backend
+        }
+    }
 
     val changedFiles: List<ChangedText>
         get() {

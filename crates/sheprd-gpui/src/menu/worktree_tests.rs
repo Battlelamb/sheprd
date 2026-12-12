@@ -25,10 +25,12 @@ mod field_focus;
 mod github_listings;
 mod github_sign_in_hint;
 mod gitlab_issues;
+mod hosted_form;
 mod local_listings;
 mod name_field;
 mod name_label_language;
 mod open_remove_shortcuts;
+mod prompt_field;
 mod remote_listings;
 
 fn origin() -> Origin {

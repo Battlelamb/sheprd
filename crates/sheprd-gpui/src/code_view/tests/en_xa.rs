@@ -15,7 +15,7 @@ fn a_code_tab_shows_only_translated_text_under_en_xa() {
         let (view, cx) = window(cx);
         cx.simulate_resize(size(px(1600.), px(900.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         let target = EditorTarget {
             path: path.clone(),
             line: Some(1),

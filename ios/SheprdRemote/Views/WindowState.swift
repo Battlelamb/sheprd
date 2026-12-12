@@ -37,6 +37,14 @@ final class WindowState {
     /// Chats and terminals on screen: their input is at the bottom, where
     /// the connection toast would cover it.
     var typing = 0
+    /// The quick question composer is open over a phone's tabs.
+    var asking = false
     /// Home is on screen, with a card for each unpaired computer.
     var home = false
+
+    /// A sheet, card, or alert covers what the window shows.
+    func covered(_ model: AppModel) -> Bool {
+        pairing || nearby != nil || panelOpen || account || model.creating != nil || model.voice != nil
+            || model.pendingPullRequest != nil || model.notice != nil || model.signing.shown != nil
+    }
 }

@@ -40,9 +40,12 @@ fn keyboard_close_writes_final_draft_once_and_browsing_never_reloads_config(
 fn non_theme_save_preserves_draft_and_reapplies_contrast_once(cx: &mut TestAppContext) {
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let writes = Arc::new(Mutex::new(Vec::new()));
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, _, cx| {
@@ -84,9 +87,12 @@ fn close_while_latest_external_choice_loads_saves_only_that_choice(cx: &mut Test
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let writes = Arc::new(Mutex::new(Vec::new()));
     let loads = Arc::new(Mutex::new(Vec::new()));
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, window, cx| {
@@ -139,7 +145,13 @@ fn theme_draft_paints_all_windows_and_allows_non_theme_reload(cx: &mut TestAppCo
     let writes = Arc::new(Mutex::new(Vec::new()));
     cx.update(|cx| {
         cx.set_global(crate::app::InitialAppearance::default());
-        let source = first
+        let source = first.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
+        open_fixture(source, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        // Still loading as the draft is chosen.
+        first
             .update(cx, |view, _, cx| {
                 view.config.terminal.size = 29.;
                 view.load_gui_config_with(
@@ -150,13 +162,11 @@ fn theme_draft_paints_all_windows_and_allows_non_theme_reload(cx: &mut TestAppCo
                     },
                     cx,
                 );
-                cx.weak_entity()
             })
             .unwrap();
         second
             .update(cx, |view, _, _| view.config.ui.size = 23.)
             .unwrap();
-        open_fixture(source, cx);
         cx.global::<SettingsWindowHandle>()
             .window
             .unwrap()
@@ -203,6 +213,9 @@ fn native_close_saves_only_final_theme_after_current_root_save(cx: &mut TestAppC
     cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
         cx.global::<SettingsWindowHandle>()
             .window
             .unwrap()
@@ -239,9 +252,12 @@ fn native_close_saves_only_final_theme_after_current_root_save(cx: &mut TestAppC
 fn theme_close_failure_keeps_window_and_draft_without_retrying(cx: &mut TestAppContext) {
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let writes = Arc::new(Mutex::new(Vec::new()));
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, window, cx| {
@@ -293,9 +309,13 @@ fn accepted_close_survives_source_close_and_reactivation_and_fences_late_theme_r
 ) {
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let writes = Arc::new(Mutex::new(Vec::new()));
-    let (settings, revision) = cx.update(|cx| {
+    let weak = cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak.clone(), cx);
+        weak
+    });
+    cx.run_until_parked();
+    let (settings, revision) = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         source
             .update(cx, |_, window, _| window.remove_window())
@@ -310,6 +330,10 @@ fn accepted_close_survives_source_close_and_reactivation_and_fences_late_theme_r
             })
             .unwrap();
         open_fixture(weak, cx);
+        (settings, revision)
+    });
+    cx.run_until_parked();
+    let (settings, revision) = cx.update(|cx| {
         assert_eq!(cx.global::<SettingsWindowHandle>().window, Some(settings));
         (settings, revision)
     });
@@ -340,6 +364,9 @@ fn theme_selection_cancels_main_picker_and_preserves_focus(cx: &mut TestAppConte
             })
             .unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
         cx.global::<SettingsWindowHandle>()
             .window
             .unwrap()

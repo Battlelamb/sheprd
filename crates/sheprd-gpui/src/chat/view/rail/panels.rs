@@ -227,10 +227,16 @@ impl SheprdWindow {
 
     /// A `send` button's confirmed prompt, which showed in full above the
     /// confirmation, goes to the agent as the user's next turn, queued while
-    /// it works. It says so only once the chat took it.
-    pub(super) fn send_rail_prompt(&mut self, pane_id: &str, prompt: &str, cx: &mut Context<Self>) {
-        let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin()) else {
-            return;
+    /// it works. It says so only once the chat took it, and returns whether
+    /// it did.
+    pub(crate) fn send_rail_prompt(
+        &mut self,
+        pane_id: &str,
+        prompt: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin(cx)) else {
+            return false;
         };
         self.chat_send(
             pane_id,
@@ -242,10 +248,12 @@ impl SheprdWindow {
             cx,
         );
         let refused = self.chats.pane(pane_id).and_then(|chat| chat.error.clone());
+        let taken = refused.is_none();
         let flash = match refused {
             None => Flash::success(fl!("chat-rail-sent")),
             Some(error) => Flash::warning(fl!("chat-rail-send-failed", error = error.to_string())),
         };
         self.show_flash(flash, cx);
+        taken
     }
 }

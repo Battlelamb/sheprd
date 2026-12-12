@@ -11,6 +11,7 @@ fn a_settings_reload_switches_the_locale_without_a_main_window(cx: &mut TestAppC
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
     });
+    cx.run_until_parked();
     source
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();

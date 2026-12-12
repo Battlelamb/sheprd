@@ -1,17 +1,17 @@
 //! The blocking half of naming: reading terminals, prompting a terminal
-//! agent, and running Claude once on its own. Run only on a worker.
+//! agent, and running an agent once on its own. Run only on a worker.
 
 use super::Error;
 use crate::teleport::Host;
 use sheprd_backend::TerminalId;
-use sheprd_chat_protocol::{excerpt::MAX_INPUT_CHARS, naming};
+use sheprd_chat_protocol::{Agent, excerpt::MAX_INPUT_CHARS, naming};
 use sheprd_client::one_shot;
 use sheprd_core_client::CoreBackend;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Lines of a Herdr 1 pane's recent output read.
 const TERMINAL_LINES: &str = "120";
-/// The most of one source Claude reads, in characters, the end kept.
+/// The most of one source the agent reads, in characters, the end kept.
 const MAX_SOURCE_CHARS: usize = 4_000;
 /// Herdr's refusal of a prompt to an agent that is asking for input.
 const BLOCKED: &str = "agent_blocked";
@@ -97,7 +97,7 @@ impl Terminal {
     }
 }
 
-/// What Claude reads: each chat's agent and excerpt, and the terminals.
+/// What the agent reads: each chat's agent and excerpt, and the terminals.
 #[derive(Debug, Default)]
 pub(super) struct Reading {
     pub(super) chats: Vec<(String, String)>,
@@ -174,40 +174,85 @@ pub(super) fn prompt(terminal: &Terminal, prompt: &str) -> Result<(), Error> {
     }
 }
 
-/// Blocking: Claude's name for what `reading` holds. A terminal that cannot
-/// be read is left out; when nothing at all could be, its failure is told.
-pub(super) fn ask_claude(reading: Reading, cancelled: &AtomicBool) -> Result<String, Error> {
-    let input = reading_input(reading, cancelled)?;
-    let answer = one_shot::ask(naming::TITLE_PROMPT, &input, cancelled)?;
-    naming::title_from(&answer).ok_or(Error::Claude(one_shot::Error::Empty))
+/// The agent run on its own for a subject whose agents are called `names`,
+/// most relevant first: the kind working there, or Claude when that kind
+/// cannot be run alone or nothing works there.
+pub(super) fn alone<'a>(mut names: impl Iterator<Item = &'a str>) -> Agent {
+    names
+        .next()
+        .and_then(|name| {
+            Agent::ALL
+                .iter()
+                .copied()
+                .find(|agent| agent.display_name() == name || agent.name() == name)
+        })
+        .filter(|agent| one_shot::answers_alone(*agent))
+        .unwrap_or(Agent::Claude)
 }
 
-/// Blocking: Claude's name for a space, using the customizable
+/// Blocking: `agent`'s answer to `prompt`, naming `agent` in its failures.
+fn answer(agent: Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String, Error> {
+    one_shot::ask_agent(agent, prompt, cancelled).map_err(|failure| {
+        if failure.agent == agent {
+            unanswered(agent, failure.error)
+        } else {
+            // `agent` gave nothing, and then neither did Claude.
+            Error::Fallback {
+                agent: agent.display_name().to_owned(),
+                source: failure.error,
+            }
+        }
+    })
+}
+
+/// `error` as told for `agent`: [`one_shot::Error`] speaks of Claude.
+pub(super) fn unanswered(agent: Agent, error: one_shot::Error) -> Error {
+    let name = || agent.display_name().to_owned();
+    match error {
+        error if agent == Agent::Claude => Error::Claude(error),
+        one_shot::Error::Cancelled => Error::Gone,
+        one_shot::Error::TimedOut => Error::TimedOut { agent: name() },
+        _ => Error::NoName { agent: name() },
+    }
+}
+
+/// Blocking: `agent`'s name for what `reading` holds. A terminal that cannot
+/// be read is left out; when nothing at all could be, its failure is told.
+pub(super) fn ask(agent: Agent, reading: Reading, cancelled: &AtomicBool) -> Result<String, Error> {
+    let input = reading_input(reading, cancelled)?;
+    let prompt = format!("{}\n\n{input}", naming::TITLE_PROMPT);
+    let answer = answer(agent, &prompt, cancelled)?;
+    naming::title_from(&answer).ok_or_else(|| unanswered(agent, one_shot::Error::Empty))
+}
+
+/// Blocking: `agent`'s name for a space, using the customizable
 /// `~/.config/sheprd/chat-prompts/space-name.md` prompt (or the built-in
 /// [`naming::SPACE_PROMPT`]) with `{{ context }}` filled from `reading`.
-pub(super) fn ask_claude_for_space(
+pub(super) fn ask_for_space(
+    agent: Agent,
     reading: Reading,
     cancelled: &AtomicBool,
 ) -> Result<String, Error> {
-    match ask_claude_for_space_name(reading, cancelled)? {
+    match ask_for_space_name(agent, reading, cancelled)? {
         naming::SpaceName::Name(name) => Ok(name),
         naming::SpaceName::NotEnoughContext | naming::SpaceName::Empty => {
-            Err(Error::Claude(one_shot::Error::Empty))
+            Err(unanswered(agent, one_shot::Error::Empty))
         }
     }
 }
 
-/// Blocking: [`ask_claude_for_space`] preserving [`naming::SpaceName::NotEnoughContext`]
+/// Blocking: [`ask_for_space`] preserving [`naming::SpaceName::NotEnoughContext`]
 /// when the background agent replies `NONE` so automatic naming can wait for
 /// another round trip.
-pub(super) fn ask_claude_for_space_name(
+pub(super) fn ask_for_space_name(
+    agent: Agent,
     reading: Reading,
     cancelled: &AtomicBool,
 ) -> Result<naming::SpaceName, Error> {
     let context = reading_input(reading, cancelled)?;
     let template = super::prompt::load();
     let prompt = naming::render_space_prompt(&template, &context);
-    let answer = one_shot::ask_stdin(&prompt, cancelled)?;
+    let answer = answer(agent, &prompt, cancelled)?;
     Ok(naming::space_title_from(&answer))
 }
 

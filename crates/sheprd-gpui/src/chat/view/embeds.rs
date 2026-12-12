@@ -30,17 +30,21 @@ fn show_label() -> String {
 impl SheprdWindow {
     /// An HTML fence: its page live in the message once shown; until then
     /// a card that says what it is and shows it, or its code, as the chat's
-    /// switch or `[chat] render_html` says.
+    /// switch or `[chat] render_html` says. One the agent is still
+    /// `writing` is a card counting its lines until it closes.
     pub(super) fn render_chat_html(
         &self,
         pane_id: &str,
-        entry: EntryId,
-        part: usize,
+        (entry, part): (EntryId, usize),
         code: &Code,
+        writing: bool,
         visuals: &Visuals,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = PageKey { entry, part };
+        if writing {
+            return self.render_chat_html_writing(pane_id, key, code, visuals, cx);
+        }
         if let Some(live) = self.render_chat_live_page(pane_id, key, cx) {
             return live.into_any_element();
         }
@@ -82,6 +86,50 @@ impl SheprdWindow {
             )
             .child(self.show_code_button(pane_id, key, false, cx))
             .child(self.show_button(pane_id, ("chat-show-page", part), key, source, cx))
+            .into_any_element()
+    }
+
+    /// A page the agent is still writing: what it holds so far as code if
+    /// the person asked, else a card that counts its lines as they come.
+    /// Nothing loads until the fence closes.
+    fn render_chat_html_writing(
+        &self,
+        pane_id: &str,
+        key: PageKey,
+        code: &Code,
+        visuals: &Visuals,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let part = key.part;
+        let shows_code = self
+            .chats
+            .pane(pane_id)
+            .is_some_and(|chat| chat.code.shows_code(key));
+        if shows_code {
+            return self
+                .render_chat_tool_code(pane_id, code, None, visuals, None, cx)
+                .debug_selector(move || format!("chat-html-code-{part}"))
+                .into_any_element();
+        }
+        let lines = code.source.lines().count();
+        let look = self.chat_look();
+        self.embed_card("icons/globe.svg")
+            .debug_selector(move || format!("chat-html-writing-{part}"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(fl!("chat-page-html-writing", count = lines))
+                    .child(super::working::pulse(
+                        "chat-html-writing-pulse",
+                        self.theme.primary(),
+                        &look,
+                    )),
+            )
+            .child(self.show_code_button(pane_id, key, false, cx))
             .into_any_element()
     }
 

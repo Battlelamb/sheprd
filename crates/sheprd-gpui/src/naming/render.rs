@@ -1,5 +1,5 @@
-//! The row under a rename dialog's field that asks for a name: Claude on
-//! its own, and the agent working there when the subject has one.
+//! The row under a rename dialog's field that asks for a name: an agent
+//! run on its own, and the agent working there when the subject has one.
 
 use super::Way;
 use crate::{SheprdWindow, i18n::fl, menu::danger};
@@ -45,9 +45,9 @@ impl SheprdWindow {
                     button
                         .cursor_pointer()
                         .hover(|button| button.bg(rgb(theme.active)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.start_naming(way, cx);
+                            this.start_naming(way, window, cx);
                         }))
                 })
         };
@@ -56,10 +56,10 @@ impl SheprdWindow {
             .flex_wrap()
             .gap(px(8.))
             .child(button(
-                "naming-claude",
+                "naming-alone",
                 "icons/sparkles.svg",
-                fl!("naming-with-claude"),
-                Way::Claude,
+                fl!("naming-with-agent", agent = naming.alone().display_name()),
+                Way::Alone,
             ))
             .children(naming.agent().map(|agent| {
                 button(

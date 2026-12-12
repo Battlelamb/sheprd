@@ -130,3 +130,115 @@ fn a_library_made_again_is_still_the_newer_one() {
     pull(&mut b, "a", &again);
     assert!(b.get(id).unwrap().unwrap().kept);
 }
+
+#[test]
+fn a_page_shown_once_gets_a_preview_that_travels() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = open(from.path());
+    let mut b = open(to.path());
+    let html = b"<h1>Merge now</h1>".to_vec();
+    let page = a
+        .record(
+            &host("a"),
+            new(Kind::Mockup, 10, Content::Bytes(html.clone())),
+        )
+        .unwrap();
+    let mut elsewhere = new(Kind::Mockup, 11, Content::Bytes(b"<p>other</p>".to_vec()));
+    elsewhere.source.session = "another".into();
+    let other = a.record(&host("a"), elsewhere).unwrap();
+    pull(&mut b, "a", &a);
+    assert!(!b.get(page).unwrap().unwrap().has_thumb);
+
+    assert!(a.page_unshown(&html).unwrap());
+    assert!(!a.page_unshown(b"<h1>Unknown</h1>").unwrap());
+    assert_eq!(a.show_page(b"<h1>Unknown</h1>", &png(64)).unwrap(), 0);
+    assert_eq!(a.show_page(&html, b"not a picture").unwrap(), 0);
+    let before = a.sequence().unwrap();
+    assert_eq!(a.show_page(&html, &png(64)).unwrap(), 1);
+    assert!(a.sequence().unwrap() > before, "watchers see the change");
+    assert!(a.get(page).unwrap().unwrap().has_thumb);
+    assert!(a.thumb(page).unwrap().is_some());
+    assert!(!a.get(other).unwrap().unwrap().has_thumb, "only that page");
+    assert_eq!(a.show_page(&html, &png(64)).unwrap(), 0, "kept once");
+    assert!(!a.page_unshown(&html).unwrap());
+
+    pull(&mut b, "a", &a);
+    assert!(b.get(page).unwrap().unwrap().has_thumb);
+    assert!(b.thumb(page).unwrap().is_some());
+}
+
+#[test]
+fn a_page_preview_is_its_top_left_corner() {
+    let preview = |width, height| {
+        let mut page = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(width, height)
+            .write_to(&mut page, image::ImageFormat::Png)
+            .unwrap();
+        let jpeg = crate::thumb::of_page(page.get_ref()).unwrap();
+        let preview = image::load_from_memory(&jpeg).unwrap();
+        (preview.width(), preview.height())
+    };
+    assert_eq!(preview(400, 2000), (400, 300), "a tall page's top");
+    assert_eq!(preview(480, 120), (160, 120), "a wide page's start");
+    assert_eq!(preview(400, 300), (400, 300));
+}
+
+#[test]
+fn a_preview_taken_on_another_computer_reaches_the_owner_and_its_peers() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let [mut a, mut b, mut c] = [0, 1, 2].map(|index| open(dirs[index].path()));
+    let html = b"<h1>Shown on b</h1>".to_vec();
+    let page = a
+        .record(
+            &host("a"),
+            new(Kind::Mockup, 10, Content::Bytes(html.clone())),
+        )
+        .unwrap();
+    pull(&mut b, "a", &a);
+    pull(&mut c, "a", &a);
+    let version = a.get(page).unwrap().unwrap().version;
+
+    assert_eq!(b.show_page(&html, &png(64)).unwrap(), 1);
+    assert_eq!(
+        b.get(page).unwrap().unwrap().version,
+        version,
+        "a's to change"
+    );
+    pull(&mut a, "b", &b);
+    pull(&mut c, "b", &b);
+    for library in [&a, &c] {
+        assert!(library.get(page).unwrap().unwrap().has_thumb);
+        assert!(library.thumb(page).unwrap().is_some());
+    }
+    assert_eq!(a.get(page).unwrap().unwrap().version, version);
+
+    // Once filled, the same preview changes nothing again.
+    let settled = a.sequence().unwrap();
+    pull(&mut a, "b", &b);
+    pull(&mut a, "c", &c);
+    assert_eq!(a.sequence().unwrap(), settled);
+}
+
+#[test]
+fn a_links_social_card_previews_every_link_to_it_and_travels() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut a = open(from.path());
+    let mut b = open(to.path());
+    let url = "https://example.com/post";
+    let here = a.record(&host("a"), link(url, "t", 10)).unwrap();
+    let there = a.record(&host("a"), link(url, "u", 11)).unwrap();
+    let other = a
+        .record(&host("a"), link("https://example.org/", "t", 12))
+        .unwrap();
+    pull(&mut b, "a", &a);
+
+    assert_eq!(a.show_link(url, b"not a picture").unwrap(), 0);
+    assert_eq!(a.show_link(url, &png(64)).unwrap(), 2);
+    assert_eq!(a.show_link(url, &png(64)).unwrap(), 0, "kept once");
+    for id in [here, there] {
+        assert!(a.thumb(id).unwrap().is_some());
+    }
+    assert!(!a.get(other).unwrap().unwrap().has_thumb);
+    pull(&mut b, "a", &a);
+    assert!(b.thumb(here).unwrap().is_some());
+}

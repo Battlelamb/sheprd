@@ -10,7 +10,7 @@ fn destroying_cloud_devices_asks_only_in_messages_under_en_xa() {
         let (view, cx) = cx.add_window_view(fixture_window);
         cx.simulate_resize(size(px(1000.), px(900.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         let targets: Vec<_> = CloudProvider::ALL
             .iter()
             .enumerate()

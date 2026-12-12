@@ -66,12 +66,13 @@ focused workspace: its `name`, `path`, and IDs to match against `agents` and
 places = ["chat_rail"]
 ```
 
-By default, native ACP chats draw their right-hand rail with the bundled Luau
-script (`crates/sheprd-gpui/mods/chat-rail/main.luau`). Copy that folder into
-`<config>/sheprd/gpui-mods/<your-name>/` (changing `name` to match the folder),
-edit `main.luau`, and pick it in **Settings > Chat > Chat right pane** or set
-`rail = "<your-name>"` under `[chat]` in `config-gpui.toml` (`"luau"` selects
-the bundled layout and `"classic"` restores the built-in Rust rail). Each open
+Native ACP chats draw their right-hand rail in Rust, whether `rail` under
+`[chat]` is `"luau"` (the default) or `"classic"`. The bundled Luau script
+(`crates/sheprd-gpui/mods/chat-rail/main.luau`) is the starting point for your
+own: copy that folder into `<config>/sheprd/gpui-mods/<your-name>/` (changing
+`name` to match the folder), edit `main.luau`, and pick it in
+**Settings > Chat > Chat right pane** or set `rail = "<your-name>"` under
+`[chat]` in `config-gpui.toml`. Edits to it reload live. Each open
 chat pane gets its own Luau state and receives that pane's live `app.chat` data.
 
 ### An activity bar app
@@ -94,9 +95,9 @@ app icons scroll in a short window, with Settings kept under them.
 ## `main.luau`
 
 ```lua
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 
-return herdr.mod({
+return sheprd.mod({
   watch = { "agents" },                 -- what the view reads
   init = function() return { names = false } end,
   update = function(state, msg)         -- clicks, palette commands, timers
@@ -115,18 +116,18 @@ return herdr.mod({
 - `init` runs once and returns the mod's state, a table by default.
 - `update(state, msg)` runs for each message and returns the new state.
   It may also return a list of effects as a second value:
-  - `herdr.run("<command>")` runs a command from the app's catalog, as the
+  - `sheprd.run("<command>")` runs a command from the app's catalog, as the
     palette would (`sheprd commands` lists them). Only a click or a
     palette command may run one; from a timer it is ignored and logged.
-  - `herdr.timer(seconds, msg)` sends `msg` once, after 1 to 86400 seconds.
-  - `herdr.send(summary, data)` hands the chat a result. Only a component an
+  - `sheprd.timer(seconds, msg)` sends `msg` once, after 1 to 86400 seconds.
+  - `sheprd.send(summary, data)` hands the chat a result. Only a component an
     agent draws in a chat message has a chat to send to, and only after a
     click (see `sheprd-luau` in
     [Rich chat](rich-chat.md)); in a mod it is ignored and logged.
 - `view(state, app)` returns the tree to draw, or `nil` to draw nothing. It runs when a watched topic
   changes or `update` ran, at most ten times a second.
-- `herdr.log(...)` writes a line that `sheprd mod logs <name>` shows, and
-  `herdr.now()` gives the time in Unix seconds.
+- `sheprd.log(...)` writes a line that `sheprd mod logs <name>` shows, and
+  `sheprd.now()` gives the time in Unix seconds.
 
 A message is any plain value: nil, a boolean, a number, a string, or a table
 of those. Functions cannot be messages, so a tree stays plain data.

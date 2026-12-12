@@ -23,7 +23,7 @@ fn the_overview_shows_only_messages_and_its_agents() {
         });
         // The window around the page is other modules' text.
         draw(cx);
-        recorder.take();
+        recorder.baseline();
 
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {

@@ -39,10 +39,10 @@ Right-click a workspace or worktree row to open its popover. Double-click a row 
 
 The Rename dialog of a workspace, and of a tab (right-click the tab, then **Rename**), can ask an agent for a name:
 
-- **Name with Claude** runs Claude once on its own on this computer. It reads the end of the chats and terminals there and suggests a title of a few words. Nothing is sent to them, so their sessions and context are untouched. It needs `claude` installed on this computer.
+- **Name with Claude** (or **Name with Codex** where Codex is working) runs that agent once on its own on this computer. It reads the end of the chats and terminals there and suggests a title of a few words. Nothing is sent to them, so their sessions and context are untouched. Codex runs with no shell, no file access, none of your Codex configuration and no MCP servers, and is stopped if it tries to use any tool; when it cannot answer, as when it is signed out, Claude does. Where another agent is working, Claude names it. It needs `claude` (or `codex`) installed on this computer.
 - **Ask Claude** (or Codex, or whichever agent is working there) asks that agent in its own conversation, a chat's or a terminal agent's, and reads its answer back. The question and the answer stay in that conversation. An agent that is waiting for your answer is not asked; reply to it first.
 
-Either way the suggestion only fills the name field, so you can change it before you press **Rename**.
+Either way the name is applied as soon as it comes and the dialog closes, as if you had pressed **Rename**. If you type a name of your own while the agent works, yours stays in the field instead. Turn on **Settings > Chat > Automatically rename spaces** to have a space named this way once its agent has answered its first prompt.
 
 Closing a workspace ends its terminals but never touches checkout files or branches. Before it closes, Sheprd checks every affected local checkout for uncommitted files and for commits that are on no remote-tracking branch. If it finds either, or cannot check (for example on a remote host), you type `close` to confirm.
 

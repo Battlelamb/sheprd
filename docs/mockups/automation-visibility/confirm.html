@@ -1,0 +1,25 @@
+<html><head><link rel=stylesheet href=base.css><style>.atag{display:inline-flex;gap:4px;align-items:center;font-size:10.5px;color:#c9b8ff;background:#2a2340;border-radius:8px;padding:1px 7px}
+.ws{padding:5px 6px;font-weight:600}.row{padding:6px 8px 6px 18px;display:flex;justify-content:space-between;align-items:center}
+.sub{font-size:10.5px;color:#7d828b;padding-left:13px}</style><style>.code{background:#16171a;border:1px solid #2a2c33;border-radius:10px;padding:10px 12px;font-family:"SF Mono",Menlo,monospace;font-size:11px;line-height:1.55;color:#c8ccd4;white-space:pre}
+.k{color:#c9b8ff}.s{color:#9fd49a}.c{color:#6c717a}.hl{background:#2a2340;display:block;margin:0 -12px;padding:0 12px}
+.wait{border:1px solid #6b5420;background:#221d12;border-radius:14px;padding:12px;margin-top:14px}
+.wait h4{color:#f2c94c;font-size:11px;letter-spacing:.05em;margin-bottom:6px;display:flex;justify-content:space-between}
+.cmd{background:#000;border-radius:6px;padding:7px 9px;margin:8px 0;font-family:"SF Mono",Menlo,monospace;font-size:11px}
+.btns{display:flex;gap:8px}.btns .btn{flex:1}
+.steps{margin-top:12px;font-size:11.5px}.st{padding:3px 0;color:#9aa}</style></head><body>
+<div class=sec style="margin-top:0">PR-FIXER.LUAU</div>
+<div class=code><span class=k>sheprd.on_pr</span>({ on = <span class=s>"greptile_below_5"</span> }, <span class=k>function</span>(fire)
+  agent { harness = <span class=s>"claude"</span>, space = fire.pr,
+          prompt = <span class=s>"Fix the greptile findings"</span> }
+  pr_check(<span class=s>"greptile_5"</span>, { wait = <span class=s>"30m"</span> })
+<span class="new hl"><span class=tag>NEW</span>  <span class=k>confirm</span> { <span class=s>"Push {pr_branch}?"</span>, timeout = <span class=s>"10m"</span>,
+            detail = <span class=s>"Greptile {greptile_score}"</span> }</span>  sh <span class=s>"git push"</span>
+<span class=k>end</span>)</div>
+<div class="wait new"><span class=tag>NEW · NATIVE</span><h4><span>⏳ AUTOMATION WAITS ON YOU</span><span>8 min</span></h4>
+<span class=atag><svg viewBox="0 0 24 24" width="12" height="12" style="vertical-align:-2px;color:#b59cff"><rect x="5" y="7" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3v4M2.5 12v4M21.5 12v4M10 17h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9.5" cy="12.5" r="1.25" fill="currentColor"/><circle cx="14.5" cy="12.5" r="1.25" fill="currentColor"/></svg> pr-fixer · run 41</span> <span class=mut style="font-size:11px">PR #2231</span>
+<div style="margin-top:6px"><b>Push fix/2231-greptile?</b></div>
+<div class=cmd>Greptile 5/5</div>
+<div class=btns><span class="btn p">Allow</span><span class="btn r">Deny</span></div>
+<div class=mut style="font-size:11px;margin-top:8px">Deny or no answer in 10 min ends the run. Nothing is pushed.</div></div>
+<div class="steps old"><div class=st>✓ agent · Fix the greptile findings</div><div class=st>✓ pr_check greptile_5 · 5/5</div><div class=st style="color:#f2c94c">● confirm · waiting on you</div><div class=st>○ sh git push</div></div>
+</body></html>

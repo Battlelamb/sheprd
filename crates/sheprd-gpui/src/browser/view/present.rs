@@ -78,6 +78,8 @@ impl SheprdWindow {
         #[cfg(not(target_os = "macos"))]
         let (shown, settling) = self.uncovered(live);
         self.browser.pages.present(&shown);
+        // A page that came back into view may still want its preview.
+        self.preview_shown_chat_pages(&shown, cx);
         // The pages record where they draw as this frame lays out.
         self.browser.pages.next_frame();
         settling

@@ -2,11 +2,17 @@
 //! pending here, for the same key, destination, and workspace: a phone
 //! writes only where an agent asked.
 
-use super::{audit, ledger::Entry, now_secs, pending, receipts::Note, requests::Pending};
+use super::{
+    audit,
+    ledger::Entry,
+    now_secs, pending,
+    receipts::{CommandNote, Note},
+    requests::Pending,
+};
 use crate::{
     control::{
         DeviceId,
-        vault::{DeliverItem, DeliverReceipt, Delivered, Refusal},
+        vault::{DeliverItem, DeliverReceipt, Delivered, Refusal, Source},
     },
     web::State,
 };
@@ -124,6 +130,12 @@ fn write(state: &State, device: &DeviceId, item: &DeliverItem) -> Result<(u64, N
     let receipt = writer::write(&roots, &item.name, &destination, &secret)
         .map_err(|error| refusal(&error))?;
     vault.mark_answered(&asked.wire.id);
+    let command = (asked.wire.source == Source::Command)
+        .then(|| {
+            vault.commands.answer(&asked.wire.id, &receipt.summary);
+            CommandNote::new(state, &asked.wire.pane, &receipt.summary)
+        })
+        .flatten();
     let recorded = ledger.record(Entry {
         device: device.clone(),
         name: item.name.clone(),
@@ -141,6 +153,7 @@ fn write(state: &State, device: &DeviceId, item: &DeliverItem) -> Result<(u64, N
     Ok((
         generation,
         Note {
+            command,
             request: asked.wire.id,
             pane: asked.wire.pane,
             text: receipt.summary,

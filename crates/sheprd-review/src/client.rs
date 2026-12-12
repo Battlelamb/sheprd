@@ -451,9 +451,23 @@ impl Client {
         let mut reviews = Vec::new();
         let mut review_findings = Vec::new();
         let mut security_findings = Vec::new();
+        let mut resolved_findings = Vec::new();
         let mut seen_ids: HashSet<String> = HashSet::new();
         let mut incomplete = false;
         let capabilities = self.capabilities()?;
+        // Repository-wide reads keep only findings on these pull requests:
+        // another pull request's findings are not this chat's to fix.
+        let on_targets = |finding: &Finding| {
+            finding.pr_number.is_some_and(|number| {
+                pull_requests.iter().any(|pr| {
+                    pr.pr_number == number
+                        && finding
+                            .repository
+                            .as_deref()
+                            .is_none_or(|repo| repo.eq_ignore_ascii_case(&pr.repository))
+                })
+            })
+        };
         let pull_requests = if capabilities.findings {
             pull_requests
         } else {
@@ -461,11 +475,14 @@ impl Client {
         };
 
         for pr in pull_requests {
-            match self.get_merge_request(pr, true) {
+            // Every comment, so resolved ones can show folded under the open.
+            match self.get_merge_request(pr, false) {
                 Ok((review, mut findings)) => {
+                    // Open and resolved are listed apart, so resolved history
+                    // never takes the slots of comments still to fix.
                     if findings.is_empty() && review.unaddressed_count > 0 {
                         match self.list_merge_request_comments(pr, Some(false), 50) {
-                            Ok(comments) => findings = comments,
+                            Ok(comments) => findings.extend(comments),
                             Err(error) => {
                                 incomplete = true;
                                 tracing::debug!(
@@ -478,17 +495,39 @@ impl Client {
                             }
                         }
                     }
+                    if !findings
+                        .iter()
+                        .any(|f| f.status == FindingStatus::Addressed)
+                        && review.addressed_count > 0
+                    {
+                        // Resolved ones only fold under the open: a failed read
+                        // leaves the open list whole.
+                        match self.list_merge_request_comments(pr, Some(true), 50) {
+                            // Asked for resolved ones: they are, whatever the
+                            // reply leaves out.
+                            Ok(comments) => findings.extend(comments.into_iter().map(|mut f| {
+                                f.status = FindingStatus::Addressed;
+                                f
+                            })),
+                            Err(error) => tracing::debug!(
+                                category = "greptile",
+                                repo = %pr.repository,
+                                pr = pr.pr_number,
+                                %error,
+                                "Greptile addressed comments lookup failed"
+                            ),
+                        }
+                    }
                     reviews.push(review);
                     for finding in findings {
-                        if finding.status != FindingStatus::Open {
-                            continue;
-                        }
                         // The Security switch covers a PR's own findings too.
                         if finding.is_security() && !include_security {
                             continue;
                         }
                         if seen_ids.insert(finding.id.clone()) {
-                            if finding.is_security() {
+                            if finding.status != FindingStatus::Open {
+                                resolved_findings.push(finding);
+                            } else if finding.is_security() {
                                 security_findings.push(finding);
                             } else {
                                 review_findings.push(finding);
@@ -532,7 +571,7 @@ impl Client {
         match analytics {
             Ok(analytics) => {
                 for finding in analytics.findings {
-                    if finding.status != FindingStatus::Open {
+                    if finding.status != FindingStatus::Open || !on_targets(&finding) {
                         continue;
                     }
                     if seen_ids.insert(finding.id.clone()) {
@@ -567,7 +606,7 @@ impl Client {
             match self.list_security_findings(&repo_list) {
                 Ok(sec) => {
                     for mut finding in sec.findings {
-                        if finding.status != FindingStatus::Open {
+                        if finding.status != FindingStatus::Open || !on_targets(&finding) {
                             continue;
                         }
                         finding.kind = FindingKind::Security;
@@ -594,11 +633,13 @@ impl Client {
 
         sort_findings(&mut review_findings);
         sort_findings(&mut security_findings);
+        sort_findings(&mut resolved_findings);
         Ok(ChatInsights {
             repository: repository.to_owned(),
             reviews,
             review_findings,
             security_findings,
+            resolved_findings,
             fetched_at: Some(Utc::now()),
             incomplete,
         })

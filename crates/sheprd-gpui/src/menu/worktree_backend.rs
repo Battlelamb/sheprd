@@ -204,6 +204,26 @@ impl SheprdWindow {
         }
     }
 
+    /// The backends the dialog offers, each with its label and whether it
+    /// can be chosen now. A build without tmux cannot run it, so it does not
+    /// offer it; T3 Code runs through the chat program.
+    pub(in crate::menu) fn worktree_backend_choices(&self) -> Vec<(Backend, String, bool)> {
+        [Backend::HERDR, Backend::CORE, Backend::TMUX, Backend::T3]
+            .into_iter()
+            .filter(|choice| *choice != Backend::TMUX || cfg!(feature = "tmux"))
+            .map(|choice| {
+                let label = match choice {
+                    Backend::HERDR => fl!("settings-tabs-backend-herdr"),
+                    Backend::CORE => fl!("settings-tabs-backend-core"),
+                    Backend::TMUX => fl!("settings-tabs-backend-tmux"),
+                    Backend::T3 => fl!("workspace-dialog-backend-t3"),
+                };
+                let offered = choice != Backend::T3 || self.config.features.acp_chats;
+                (choice, label, offered)
+            })
+            .collect()
+    }
+
     pub(in crate::menu) fn render_worktree_backend(
         &self,
         busy: bool,
@@ -218,19 +238,9 @@ impl SheprdWindow {
             .gap(px(4.))
             .role(Role::RadioGroup)
             .aria_label(fl!("workspace-dialog-backend"));
-        // A build without tmux cannot run it, so it does not offer it.
-        let choices = [Backend::HERDR, Backend::CORE, Backend::TMUX, Backend::T3]
-            .into_iter()
-            .filter(|choice| *choice != Backend::TMUX || cfg!(feature = "tmux"));
-        for choice in choices {
-            let label = match choice {
-                Backend::HERDR => fl!("settings-tabs-backend-herdr"),
-                Backend::CORE => fl!("settings-tabs-backend-core"),
-                Backend::TMUX => fl!("settings-tabs-backend-tmux"),
-                Backend::T3 => fl!("workspace-dialog-backend-t3"),
-            };
+        for (choice, label, offered) in self.worktree_backend_choices() {
             let on = selected == choice;
-            let enabled = !busy && (choice != Backend::T3 || self.config.features.acp_chats);
+            let enabled = !busy && offered;
             row = row.child(
                 crate::accessibility::disabled(
                     div()

@@ -30,7 +30,6 @@ workspace-dialog-close-note = 将关闭 { $count } 个工作区并终止其中�
 
 workspace-dialog-name = 名称
 workspace-dialog-branch = 分支
-workspace-dialog-lands-in = 首个窗格
 workspace-dialog-creates-on = 在{ $host }上从{ $base }创建工作树。此操作不会授予仓库信任权限。
 workspace-dialog-creates-on-clone = 先将仓库克隆到{ $host }，再从{ $base }创建工作树。此操作不会授予仓库信任权限。
 workspace-dialog-creates-in = 创建{ $machine }并克隆仓库，然后从{ $base }创建工作树。此操作不会授予仓库信任权限。

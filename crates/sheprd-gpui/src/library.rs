@@ -9,6 +9,7 @@
 //! machine only when someone opens, saves, or copies it.
 // i18n: migrated
 
+mod card;
 mod error;
 mod inspector;
 pub(crate) mod model;
@@ -28,7 +29,7 @@ pub(crate) use error::Error;
 pub(crate) use inspector::line;
 pub(crate) use purge::Purge;
 pub(crate) use rail::{split, thread};
-pub(crate) use view::{label, tile};
+pub(crate) use view::{badge, kind_icon, label, tile};
 
 use crate::{
     SheprdWindow,
@@ -115,6 +116,8 @@ pub(crate) struct State {
     pub(crate) rail: rail::Rail,
     /// The item a file is being fetched for, here or from a chat's rail.
     pub(crate) fetching: Option<(Uuid, Act)>,
+    /// The picture read for a chat's viewer, one at a time.
+    pub(crate) picture: Option<crate::chat::view::viewer::Reading>,
     /// The library as the page last read it.
     seen: Option<(i64, u64)>,
 }

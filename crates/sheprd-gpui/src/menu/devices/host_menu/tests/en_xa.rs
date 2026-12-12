@@ -30,7 +30,7 @@ fn the_host_menu_and_its_pages_show_only_messages_under_en_xa() {
         });
         cx.simulate_resize(size(px(1000.), px(800.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         // The header truncates the device's name and target, so their
         // characters are measured one at a time.
         let names = ["m5max-ms", "penso@box", "penso@box · default"];

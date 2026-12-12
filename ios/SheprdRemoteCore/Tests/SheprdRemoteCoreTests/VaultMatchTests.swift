@@ -80,6 +80,20 @@ struct VaultMatchTests {
         #expect(VaultRequest.pending(in: [older], pane: "p-12", key: "STRIPE_TEST_KEY", dest: "")?.id == "rq-0")
     }
 
+    @Test func aCommandsRequestAnswersOnlyItsOwnCard() {
+        let asked = { (id: String, source: VaultRequestSource) in
+            VaultRequest(id: id, pane: "p-1", computer: "Studio", key: "API_KEY", dest: "env", title: "", reason: "", source: source)
+        }
+        let requests = [asked("rq-1", .chat), asked("cmd-1", .command)]
+        let find = { (requests: [VaultRequest], id: String?) in
+            VaultRequest.pending(in: requests, pane: "p-1", key: "API_KEY", dest: "env", id: id)?.id
+        }
+        #expect(find(requests, "cmd-1") == "cmd-1")
+        #expect(find(requests, nil) == "rq-1")
+        #expect(find([requests[1]], nil) == nil)
+        #expect(find([requests[0]], "cmd-1") == nil)
+    }
+
     @Test func anAnswerIsPendingFromTheTap() {
         var answer = VaultAnswer()
         let started1 = answer.start(unlocking: "STRIPE_TEST_KEY", computer: "Studio")

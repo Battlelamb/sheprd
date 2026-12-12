@@ -30,9 +30,12 @@ fn close_window_saves_the_layout_before_closing(cx: &mut TestAppContext) {
     use crate::config::LayoutMode;
     let main = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let writes = Arc::new(Mutex::new(Vec::new()));
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = main.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, window, cx| {

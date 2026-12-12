@@ -6,6 +6,7 @@ mod chat_rail;
 mod config;
 mod example;
 mod mods;
+mod review_folds;
 mod state;
 mod worker;
 
@@ -25,14 +26,14 @@ fn write_mod(root: &Path, name: &str, main: &str) -> PathBuf {
 /// A mod showing `text`, or the number of times it was clicked.
 fn counter(text: &str) -> String {
     format!(
-        "local ui = require(\"@herdr/ui\")\n\
-         return herdr.mod {{\n\
+        "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod {{\n\
            watch = {{ \"agents\" }},\n\
            init = function() return {{ n = 0 }} end,\n\
            update = function(s, msg)\n\
              if msg == \"add\" then s.n += 1 end\n\
-             if msg == \"run\" then return s, {{ herdr.run(\"new_window\") }} end\n\
-             if msg == \"later\" then return s, {{ herdr.timer(1, \"run\") }} end\n\
+             if msg == \"run\" then return s, {{ sheprd.run(\"new_window\") }} end\n\
+             if msg == \"later\" then return s, {{ sheprd.timer(1, \"run\") }} end\n\
              return s\n\
            end,\n\
            view = function(s, app) return ui.text(\"{text}\" .. s.n .. \"/\" .. #app.agents.all) end,\n\

@@ -70,6 +70,7 @@ impl SheprdWindow {
         let find = Find {
             prompt: find::prompt(query),
             places: find::places(self.finder_places(cx)),
+            ask: false,
         };
         let start = Start {
             agent,

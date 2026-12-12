@@ -25,8 +25,9 @@ URL, for example:
 - documentation or a design you are referring to
 
 This skill keeps its installed identifier across the rename. The `herdr-ui`
-fence, `HerdrKit`, `herdr.send`, and `/.herdr/` URLs are stable compatibility
-APIs; use them as shown below.
+fence is a stable compatibility API; use it as shown below. Pages use
+`sheprd.send`, `SheprdKit` and `/.sheprd/` URLs; their old names
+`herdr.send`, `HerdrKit` and `/.herdr/` still work.
 
 Keep the user's current tab, workspace, window, and keyboard focus while you
 work. Use focus commands, visible splits, and commands that open panels or
@@ -131,7 +132,7 @@ a page that loads by itself has no network, so CDN scripts, web fonts, and
 `fetch` calls fail until the person reloads it with a click. On macOS, Windows, and Linux under X11 it
 runs live in the message, sized to its content (at most 900 points tall,
 scrolling past that), and the person can hover, click, and type in it; under
-Wayland it opens in the browser on request. Its script can call `herdr.send(summary, data)`: the page
+Wayland it opens in the browser on request. Its script can call `sheprd.send(summary, data)`: the page
 offers **Add result to message**, and the person's click puts it in their
 message box for them to send. Do not promise a page runs
 inline on Linux. Use `sheprd browser open` instead for a page that loads its own files.
@@ -142,7 +143,7 @@ description lists the elements, it returns your mistakes before the person
 sees anything, and the same `id` updates the view in place. Without it, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
 the message with the mod elements (`ui.row`, `ui.text`, `ui.button`,
 `ui.table`, `ui.chart`, ...), sends control messages to its
-`update`, and can return `herdr.send(summary, data)` as an effect after a
+`update`, and can return `sheprd.send(summary, data)` as an effect after a
 click (not from a timer). It sees no
 app state and cannot run app commands. See `docs/rich-chat.md`.
 Existing CLI transcript mirrors are read-only; their controls can be explored,
@@ -202,11 +203,11 @@ pages, so you write only the content:
 <!doctype html>
 <meta charset="utf-8">
 <title>Checkout flow</title>
-<link rel="stylesheet" href="/.herdr/kit.css">
-<script src="/.herdr/kit.js"></script>
+<link rel="stylesheet" href="/.sheprd/kit.css">
+<script src="/.sheprd/kit.js"></script>
 <body class="hk"><main class="hk-page"><div id="flow"></div></main>
 <script>
-HerdrKit.scenario(document.getElementById("flow"), {
+SheprdKit.scenario(document.getElementById("flow"), {
   title: "How a card payment settles",
   lede: "Pick a card and how the bank answers. Click a step for details.",
   controls: {
@@ -227,16 +228,16 @@ HerdrKit.scenario(document.getElementById("flow"), {
 </script>
 ```
 
-- `/.herdr/kit.css` and `/.herdr/kit.js` are not files in your folder: the
+- `/.sheprd/kit.css` and `/.sheprd/kit.js` are not files in your folder: the
   app serves them, with the user's theme, so the page matches the window.
   Keep the page itself in a dedicated folder as usual.
-- `HerdrKit.scenario(root, spec)` draws the labelled segmented controls, a
+- `SheprdKit.scenario(root, spec)` draws the labelled segmented controls, a
   row of steps (`status`: `ok`, `fail`, `warn`, `skip`, `pending`), the
   selected step's detail, and an outcome (`tone`: `ok`, `warn`, `bad`,
   `info`). `run` may also return `select` (the step to show first),
   `asides` (side remarks), `callout`, and `extra` (any element).
 - Texts take `` `code` `` and `**bold**`; they are always inserted as text.
-- `HerdrKit.variants(root, [{ id, title, body, note }], { question })` lays
+- `SheprdKit.variants(root, [{ id, title, body, note }], { question })` lays
   out mockup variants side by side, each with a **Pick** button.
 - Classes for hand-written layouts: `hk-segmented`, `hk-steps`/`hk-step`,
   `hk-detail`, `hk-outcome`, `hk-aside`, `hk-placeholder` (a box standing in
@@ -251,14 +252,14 @@ HerdrKit.scenario(document.getElementById("flow"), {
 A local page can hand you a result, such as the variant the user picked:
 
 ```js
-herdr.send("Picked the compact header", { variant: "B" });
+sheprd.send("Picked the compact header", { variant: "B" });
 ```
 
-`HerdrKit.variants` and `HerdrKit.send(summary, data)` call it for you, and
+`SheprdKit.variants` and `SheprdKit.send(summary, data)` call it for you, and
 outside Sheprd copy the result instead. The result lands in the page's
 notes panel; the user presses **Send to agent** and it reaches you like any
 note: "The page sent a result", the summary, and the data as JSON. A newer
-result replaces an unsent older one. Only local pages have `herdr.send`. A
+result replaces an unsent older one. Only local pages have `sheprd.send`. A
 page in an `html` fence in the chat offers its result on its bar instead, for
 the person to add to the message box.
 It returns false, and sends nothing, when the result has neither a summary
@@ -393,13 +394,13 @@ reports `browser_tabs: true` when embedded pages are active):
 
 - **X11 and XWayland** (e.g. an X11 session, or launching with `WAYLAND_DISPLAY=""`):
   web addresses and local files open in embedded WebKitGTK tabs beside
-  terminals, with `--beside`, reload, `herdr-preview://`, `/.herdr/` kit,
-  `herdr.send`, zoom, history, text extraction, and annotations (matching
+  terminals, with `--beside`, reload, `herdr-preview://`, `/.sheprd/` kit,
+  `sheprd.send`, zoom, history, text extraction, and annotations (matching
   Windows; page screenshots remain macOS-only).
 - **Wayland**: background web tabs offer a button to open the system browser,
   and `--focus` opens a web address there immediately. Local files (HTML,
-  Markdown, and `/.herdr/` explainer kit pages) are served over a per-page
-  loopback URL and open in the system browser; `herdr.send` works from those
+  Markdown, and `/.sheprd/` explainer kit pages) are served over a per-page
+  loopback URL and open in the system browser; `sheprd.send` works from those
   pages and asks for confirmation in Sheprd before anything reaches an agent.
 
 Run `sheprd browser --help` for the full usage.

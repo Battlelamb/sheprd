@@ -23,7 +23,7 @@ fn the_device_picker_shows_only_messages_under_en_xa() {
         let (view, cx) = cx.add_window_view(fixture_window);
         cx.simulate_resize(size(px(1000.), px(800.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         view.update_in(cx, |view, window, cx| {
             if view.open_menu(window, cx) {
                 view.menu.anchor = point(px(20.), px(700.));
@@ -56,7 +56,7 @@ fn the_ssh_form_shows_only_messages_at_each_step_under_en_xa() {
         let (view, cx) = cx.add_window_view(fixture_window);
         cx.simulate_resize(size(px(1000.), px(900.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         view.update_in(cx, |view, window, cx| {
             view.open_add_device(window, cx);
             // What this machine's network and SSH config hold is not drawn.
@@ -115,7 +115,7 @@ fn the_cloud_panes_show_only_messages_under_en_xa() {
         let (view, cx) = cx.add_window_view(fixture_window);
         cx.simulate_resize(size(px(1000.), px(900.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         let data: Vec<String> = sources()
             .into_iter()
             .chain(CloudProvider::ALL.iter().flat_map(|&provider| {

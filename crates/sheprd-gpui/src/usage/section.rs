@@ -71,6 +71,7 @@ impl SheprdWindow {
             .when(you_shown, |header| {
                 header.child(self.usage_you_controls(&look, cx))
             })
+            .child(self.usage_share_button(&look, cx))
             .when(
                 !machines_shown && (activity_shown || you_shown || self.config.usage.show),
                 |header| {

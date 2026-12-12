@@ -63,6 +63,8 @@ chat-vm-pause = Pause
 chat-vm-resume = Resume
 chat-vm-expand = Expand
 chat-vm-compact = Compact
+# $kb is the size of the latest compressed frame in kilobytes.
+chat-vm-frame-size = { $kb } KB
 chat-vm-open-tab = Open Tab
 # $name is the virtual machine's name.
 chat-vm-connecting = Connecting to { $name }…
@@ -95,6 +97,10 @@ chat-reply-in-terminal = Reply in terminal
 # The agent's suggested next messages, as chips above the composer.
 chat-next-label = Next
 chat-next-hint = ⌥-click to edit
+# Offered after another agent took over the chat, which is handed the
+# conversation only with a prompt, or after the person stopped a turn:
+# sent as that prompt.
+chat-next-continue = Continue where you left off
 # Files copying to an SSH host before the prompt is sent. $host is its name.
 chat-copying-files = { $count ->
     [one] Copying a file to { $host }…
@@ -253,6 +259,11 @@ chat-page-html-lines = { $count ->
     [one] HTML page · { $count } line
    *[other] HTML page · { $count } lines
 }
+# An HTML page the agent is still writing in its reply.
+chat-page-html-writing = { $count ->
+    [one] Writing HTML page · { $count } line
+   *[other] Writing HTML page · { $count } lines
+}
 chat-page-opening = Opening the page…
 chat-page-opened = Opened the page in your browser
 # $host is an SSH host's name.
@@ -395,3 +406,20 @@ chat-message-more-lines = { $count ->
     [one] { $count } more line in the file
    *[other] { $count } more lines in the file
 }
+
+## The sign-in card over the composer when a chat's agent needs signing in.
+chat-sign-in-title = Sign in to { $agent }
+chat-sign-in-progress = Signing in to { $agent }…
+chat-sign-in-failed = Signing in to { $agent } failed
+chat-sign-in-open = Open sign-in page
+chat-sign-in-cancel = Cancel
+chat-sign-in-copy = Copy code
+chat-sign-in-code = Code
+chat-sign-in-untrusted = The sign-in page is not on the agent's own sites, so it was not opened: { $url }
+chat-sign-in-cleared = The sign-in stopped waiting, so what you pasted for it was cleared from the message box.
+chat-sign-in-paste = Paste the { $label } in the message box and press Enter.
+
+# An action button whose link has expired, read by screen readers.
+chat-button-expired = { $label }, expired
+# The tooltip of an action button whose link has expired.
+chat-button-expired-hint = This link has expired

@@ -1,162 +1,49 @@
 //! Dragging rows of a host whose workspaces two keepers hold. The sidebar
 //! lays them out as one list ([`crate::session_model::Sessions::merged`]), so
-//! a worktree kept for Herdr 2 nests under its Herdr 1 checkout, but each
-//! keeper orders only its own workspaces. A drag therefore reorders the rows
-//! of the pressed row's keeper, less those carried under another keeper's
-//! row, which move with the row they hang from. A top-level block belongs to
-//! the keeper of the member that places it, its anchor: a Herdr 1 worktree
-//! listed under a kept checkout places that checkout's block, so Herdr 1's
-//! drag moves the block and the app's cannot.
+//! a worktree kept for Herdr 2 nests under its Herdr 1 checkout, and a drag
+//! reorders that whole list: a row may land among the other keeper's rows.
+//! Each keeper still orders only its own, so a drop sends each the move that
+//! puts its rows in the new order ([`Landing::of`]), and the list's order is
+//! saved on this computer to interleave the two by
+//! ([`crate::session_model::Order`]).
 
 use super::{MoveBlock, Plan};
-use crate::{config::WorkspaceGroups, sidebar::workspaces::visible_workspace_rows};
+use crate::config::WorkspaceGroups;
 use sheprd_session::{Keeper, Workspace};
-use std::collections::HashSet;
 
-/// How the merged list lays out each row, for a drag of one keeper's rows.
-pub(in crate::sidebar) struct Layout {
-    /// Rows laid out under a row another keeper holds, directly or under a
-    /// row that is itself carried.
-    pub(in crate::sidebar) carried: HashSet<usize>,
-    /// Each row's top-level block's anchor: the member whose place in the
-    /// list puts the block where it is, as a repository group shows at its
-    /// earliest member. Only the anchor's keeper can move the block.
-    pub(in crate::sidebar) anchors: Vec<usize>,
-    /// Rows that could place their block: its head and its repository's
-    /// members right under it. The block shows at the earliest of them, so a
-    /// move of the anchor's keeper takes along those it holds, or one left
-    /// behind keeps the block where it was.
-    pub(in crate::sidebar) holders: HashSet<usize>,
-}
-
-impl Layout {
-    pub(in crate::sidebar) fn of(workspaces: &[Workspace], roots: &WorkspaceGroups) -> Self {
-        let rows = visible_workspace_rows(workspaces, &HashSet::new(), roots);
-        let mut parents: Vec<(u8, usize, bool)> = Vec::new();
-        let mut carried = HashSet::new();
-        for &(index, depth, _) in &rows {
-            while parents.last().is_some_and(|&(above, ..)| above >= depth) {
-                parents.pop();
-            }
-            let moved = parents.last().is_some_and(|&(_, parent, parent_carried)| {
-                parent_carried || workspaces[parent].keeper != workspaces[index].keeper
-            });
-            if moved {
-                carried.insert(index);
-            }
-            parents.push((depth, index, moved));
-        }
-        let mut anchors: Vec<usize> = (0..workspaces.len()).collect();
-        let mut holders = HashSet::new();
-        let key = |index: usize| workspaces[index].worktree.as_ref().map(|tree| &tree.key);
-        // Each top-level row with the rows under it.
-        for block in rows.chunk_by(|_, &(_, depth, _)| depth > 0) {
-            let head = block[0].0;
-            // A group shows at its earliest member; a folder hub at its own
-            // repository's, whatever its child projects.
-            let placing: Vec<usize> = block
-                .iter()
-                .filter(|&&(index, depth, _)| {
-                    index == head || (depth == 1 && key(head).is_some() && key(index) == key(head))
-                })
-                .map(|&(index, ..)| index)
-                .collect();
-            let anchor = placing.iter().copied().min().unwrap_or(head);
-            for &(index, ..) in block {
-                anchors[index] = anchor;
-            }
-            holders.extend(placing);
-        }
-        Self {
-            carried,
-            anchors,
-            holders,
-        }
-    }
-
-    /// Whether a drag of `keeper`'s rows reorders `index`: its own row,
-    /// in a block it places, and not carried under the other keeper's row
-    /// unless it could place that block.
-    fn reorders(&self, workspaces: &[Workspace], keeper: Keeper, index: usize) -> bool {
-        let anchor = self.anchors[index];
-        workspaces[index].keeper == keeper
-            && workspaces[anchor].keeper == keeper
-            && (self.holders.contains(&index) || !self.carried.contains(&index))
-    }
-}
-
-/// `keeper`'s rows a drag reorders, in order, each laid-out row's place
-/// among them, and the layout they were read from.
-fn own(
-    workspaces: &[Workspace],
-    keeper: Keeper,
-    roots: &WorkspaceGroups,
-) -> (Vec<Workspace>, Vec<Option<usize>>, Layout) {
-    let layout = Layout::of(workspaces, roots);
-    let mut rows = Vec::new();
-    let of_row = workspaces
-        .iter()
-        .enumerate()
-        .map(|(index, workspace)| {
-            layout.reorders(workspaces, keeper, index).then(|| {
-                rows.push(workspace.clone());
-                rows.len() - 1
-            })
-        })
-        .collect();
-    (rows, of_row, layout)
-}
-
-/// [`own`]'s rows alone.
-#[cfg(test)]
-pub(in crate::sidebar) fn own_rows(
-    workspaces: &[Workspace],
-    keeper: Keeper,
-    roots: &WorkspaceGroups,
-) -> Vec<Workspace> {
-    own(workspaces, keeper, roots).0
-}
-
-/// A drag's [`Plan`] over its keeper's rows, read against the laid-out list.
-pub(in crate::sidebar) struct KeeperPlan {
+/// A drag's [`Plan`] over the laid-out list, its live rows first.
+pub(in crate::sidebar) struct MixedPlan {
     plan: Plan,
     rows: Vec<Workspace>,
     live_len: usize,
-    of_row: Vec<Option<usize>>,
-    anchors: Vec<usize>,
+    /// Each laid-out row's place in `rows`.
+    of_row: Vec<usize>,
 }
 
-impl KeeperPlan {
-    /// `live_len` counts the live rows among the keeper's, which retained
-    /// projects follow. `None` when the pressed row has nowhere to go.
+impl MixedPlan {
+    /// `live` tells live rows from retained ones, which follow every live
+    /// row and are never moved. `None` when the pressed row has nowhere to go.
     pub(in crate::sidebar) fn new(
         workspaces: &[Workspace],
-        keeper: Keeper,
-        live_len: impl FnOnce(&[Workspace]) -> usize,
+        live: impl Fn(&Workspace) -> bool,
         roots: &WorkspaceGroups,
         workspace: &str,
     ) -> Option<Self> {
-        let (rows, of_row, layout) = own(workspaces, keeper, roots);
-        let live_len = live_len(&rows);
-        // Rows of one laid-out block move as one, though this keeper's own
-        // list may set them apart: worktrees under the other keeper's
-        // checkout, which would hold the block where one was left.
-        let laid_out: Vec<usize> = of_row
-            .iter()
-            .enumerate()
-            .filter_map(|(index, own)| own.map(|_| index))
-            .collect();
-        let plan = Plan::new(&rows, live_len, roots, workspace)?.tied(|own| {
-            laid_out
-                .get(own)
-                .and_then(|&index| layout.anchors.get(index).copied())
-        })?;
+        let (alive, retained): (Vec<usize>, Vec<usize>) =
+            (0..workspaces.len()).partition(|&index| live(&workspaces[index]));
+        let live_len = alive.len();
+        let order: Vec<usize> = alive.into_iter().chain(retained).collect();
+        let mut of_row = vec![0; workspaces.len()];
+        for (own, &index) in order.iter().enumerate() {
+            of_row[index] = own;
+        }
+        let rows: Vec<Workspace> = order.iter().map(|&i| workspaces[i].clone()).collect();
+        let plan = Plan::new(&rows, live_len, roots, workspace)?;
         Some(Self {
             plan,
             rows,
             live_len,
             of_row,
-            anchors: layout.anchors,
         })
     }
 
@@ -168,53 +55,113 @@ impl KeeperPlan {
         self.plan.dragged()
     }
 
+    /// The live rows, in the order the list has them now.
+    pub(in crate::sidebar) fn live(&self) -> &[Workspace] {
+        &self.rows[..self.live_len]
+    }
+
     /// The move each gap makes, as [`Plan::request`] gives it.
     pub(in crate::sidebar) fn requests(&self) -> Vec<Option<MoveBlock>> {
         (0..=self.plan.len())
-            .map(|slot| self.plan.request(&self.rows[..self.live_len], slot))
+            .map(|slot| self.plan.request(self.live(), slot))
             .collect()
     }
 
     /// The move that dropping the pressed row before `target` (after it with
-    /// `after`) makes, as [`super::landing`] does for one keeper's list.
+    /// `after`) makes, as [`super::landing`] does for one list.
     pub(in crate::sidebar) fn landing(&self, target: &str, after: bool) -> Option<MoveBlock> {
         let index = self.rows.iter().position(|row| row.id == target)?;
         let unit = self.plan.unit_of(index)?;
-        self.plan
-            .request(&self.rows[..self.live_len], unit + usize::from(after))
+        self.plan.request(self.live(), unit + usize::from(after))
     }
 
     /// The unit of each laid-out row, given as `(index, depth, _)` into the
-    /// list the plan was made from. A row the plan does not reorder, of the
-    /// other keeper or carried under its row, moves with the row it hangs
-    /// from.
+    /// list the plan was made from.
     pub(in crate::sidebar) fn units(
         &self,
         entries: &[(usize, u8, Option<String>)],
     ) -> Vec<Option<usize>> {
-        let mut parents: Vec<(u8, Option<usize>)> = Vec::new();
         entries
             .iter()
-            .map(|&(index, depth, _)| {
-                while parents.last().is_some_and(|&(above, _)| above >= depth) {
-                    parents.pop();
-                }
-                let own = |index: usize| self.of_row.get(index).copied().flatten();
-                let unit = match own(index) {
-                    Some(own) => self.plan.unit_of(own),
-                    // A head the other keeper's member places moves with
-                    // that member, folded under it or not, when the drag
-                    // moves blocks rather than one group's children.
-                    None if depth == 0 && !self.plan.children => self
-                        .anchors
-                        .get(index)
-                        .and_then(|&anchor| own(anchor))
-                        .and_then(|own| self.plan.unit_of(own)),
-                    None => parents.last().and_then(|&(_, unit)| unit),
-                };
-                parents.push((depth, unit));
-                unit
+            .map(|&(index, ..)| {
+                let own = self.of_row.get(index)?;
+                self.plan.unit_of(*own)
             })
             .collect()
+    }
+}
+
+/// What dropping a row does: the list's new order, and each keeper's move.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::sidebar) struct Landing {
+    /// The live rows' ids in their new order.
+    pub(in crate::sidebar) order: Vec<String>,
+    /// The move that puts Herdr 1's rows in the new order, if they moved.
+    pub(in crate::sidebar) herdr_1: Option<MoveBlock>,
+    /// The move that puts the app's rows in the new order, if they moved.
+    pub(in crate::sidebar) app: Option<MoveBlock>,
+}
+
+impl Landing {
+    /// `request` made against `live`, the live rows in the list's order.
+    /// `herdr_1` and `app` are each keeper's own order of its live rows,
+    /// which the list may show otherwise: worktrees interleaved by when
+    /// they were made take each other's places ([`crate::session_model::Births`]).
+    pub(in crate::sidebar) fn of(
+        live: &[Workspace],
+        request: &MoveBlock,
+        herdr_1: &[String],
+        app: &[String],
+    ) -> Self {
+        let moved = |row: &&Workspace| request.workspace_ids.contains(&row.id);
+        let mut order: Vec<&Workspace> = live.iter().filter(|row| !moved(row)).collect();
+        let at = (request.before.as_ref())
+            .and_then(|before| order.iter().position(|row| &row.id == before))
+            .unwrap_or(order.len());
+        let block =
+            (request.workspace_ids.iter()).filter_map(|id| live.iter().find(|row| &row.id == id));
+        order.splice(at..at, block);
+        let keeper_move = |keeper: Keeper, current: &[String]| {
+            let after: Vec<String> = (order.iter())
+                .filter(|row| row.keeper == keeper)
+                .map(|row| row.id.clone())
+                .collect();
+            if after == current {
+                return None;
+            }
+            let workspace_ids: Vec<String> = (request.workspace_ids.iter())
+                .filter(|id| after.contains(id))
+                .cloned()
+                .collect();
+            let block = after
+                .iter()
+                .rposition(|id| workspace_ids.contains(id))
+                .map(|last| MoveBlock {
+                    before: after.get(last + 1).cloned(),
+                    workspace_ids,
+                });
+            // One block move when it gives the new order, else the whole
+            // list moved as one block, in its new order.
+            Some(
+                block
+                    .filter(|block| block.applied(current) == after)
+                    .unwrap_or(MoveBlock {
+                        workspace_ids: after,
+                        before: None,
+                    }),
+            )
+        };
+        Self {
+            herdr_1: keeper_move(Keeper::Herdr1, herdr_1),
+            app: keeper_move(Keeper::App, app),
+            order: order.iter().map(|row| row.id.clone()).collect(),
+        }
+    }
+
+    /// Whether the list holds rows of both keepers, so only the saved order
+    /// can keep the new one.
+    pub(in crate::sidebar) fn mixes(live: &[Workspace]) -> bool {
+        let first = live.first().map(|row| row.keeper);
+        live.iter().any(|row| Some(row.keeper) != first)
     }
 }

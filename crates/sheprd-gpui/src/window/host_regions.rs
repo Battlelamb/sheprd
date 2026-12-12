@@ -368,8 +368,10 @@ impl SheprdWindow {
         root.extend(self.render_agent_interactions(window, cx));
         root.extend(self.render_file_transfer(window, cx));
         root.extend(self.render_menu_leaving(window, cx));
-        // A custom Luau picker handles the sheet it opened.
-        if self.menu.page.is_some() && !self.hosted_picker_open() {
+        // A custom Luau picker handles the sheet it opened, and the layout's
+        // own new worktree dialog its form.
+        if self.menu.page.is_some() && !self.hosted_picker_open() && !self.luau_new_worktree_open()
+        {
             root.extend([self.render_menu(window, cx).into_any_element()]);
         }
         root.extend(self.render_tour(window, cx));

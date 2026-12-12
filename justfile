@@ -442,8 +442,9 @@ android-fleet-ffi:
 android-test:
     cd android && ./gradlew :core-tunnel:test :core-model:test :core-nearby:test :core-relay:test :core-terminal:test :core-github:test :core-voice:test :core-fleet-log:test :core-luau:test
 
-# Assemble the Android direct (sideload / OTA) debug APK.
-android-build:
+# Assemble the Android direct (sideload / OTA) debug APK, with the Rust
+# library that draws chat diagrams and replays the fleet log.
+android-build: android-fleet-ffi
     cd android && ./gradlew :app:assembleDirectDebug
 
 # Reads the `pass` entry ANDROID_DEBUG_KEY_PASS_ENTRY (default
@@ -486,7 +487,7 @@ android-debug-key *flags:
 
 # Build the Android direct APK and share it with paired phones for over-the-air
 # install (encrypted in-app download + temporary relay install page).
-android-ota:
+android-ota: android-fleet-ffi
     bash android/tools/ota.sh
 
 test-mockup-wait:

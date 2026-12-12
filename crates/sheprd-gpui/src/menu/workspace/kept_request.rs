@@ -88,8 +88,10 @@ impl Asked {
     }
 }
 
-/// What a command-line creation asks Git for: `branch` from `base`, a local
-/// branch or `HEAD`, or without one from where the dialog would start.
+/// What a command-line creation asks Git for: `branch` from `base`, or
+/// without one from where the dialog would start. `base` is `HEAD`, a local
+/// branch by its name or full ref, or a commit's full id, as
+/// [`sheprd_remote::work::resolve_base`] reads a remote branch or tag.
 pub(super) fn cli_ask(
     target: &WorkspaceTarget,
     branch: String,
@@ -98,9 +100,11 @@ pub(super) fn cli_ask(
     crate::worktree::validate_branch(&branch)?;
     let base = match base {
         Some("HEAD") => "HEAD".to_owned(),
+        Some(base) if is_commit_id(base) => base.to_owned(),
         Some(base) => {
-            crate::worktree::validate_branch(base)?;
-            format!("refs/heads/{base}")
+            let name = base.strip_prefix("refs/heads/").unwrap_or(base);
+            crate::worktree::validate_branch(name)?;
+            format!("refs/heads/{name}")
         }
         None => target.base_ref()?,
     };
@@ -109,6 +113,14 @@ pub(super) fn cli_ask(
         base,
         label: None,
     })
+}
+
+/// A full SHA-1 or SHA-256 commit id, as Git prints one.
+fn is_commit_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64)
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 impl SheprdWindow {
@@ -151,6 +163,7 @@ impl SheprdWindow {
         let landing = Landing {
             label: None,
             chosen: None,
+            prompt: None,
             backend: Some(backend.unwrap_or_else(|| self.kept_worktree_backend())),
             group: target.worktree.as_ref().map(|tree| tree.key.clone()),
             repo: target.worktree.as_ref().map(|tree| tree.label.clone()),

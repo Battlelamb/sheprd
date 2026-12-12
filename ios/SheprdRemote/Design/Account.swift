@@ -177,33 +177,3 @@ struct QuickTile: View {
         .accessibilityAddTraits(on == nil ? .isButton : [.isButton, .isToggle])
     }
 }
-
-/// New Workspace in the bar above a phone's tabs (`tabViewBottomAccessory`):
-/// its label across the bar, or only + while the tabs are minimized beside
-/// it after scrolling down.
-struct NewWorkspaceAccessory: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-
-    var body: some View {
-        Button {
-            model.creating = .workspace(device: nil)
-        } label: {
-            Group {
-                if placement == .inline {
-                    Image(systemName: "plus")
-                } else {
-                    Label("New Workspace", systemImage: "plus").labelStyle(.titleAndIcon)
-                }
-            }
-                .font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(Color.accentColor)
-        .disabled(!model.hasComputers)
-        .accessibilityLabel("New Workspace")
-        .accessibilityIdentifier("newWorkspace")
-    }
-}

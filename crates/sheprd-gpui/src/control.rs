@@ -167,7 +167,7 @@ pub(crate) fn main_windows(cx: &App) -> Vec<MainWindow> {
     windows
 }
 
-pub(crate) use server::install;
+pub(crate) use server::{Claim, claim, install};
 
 #[cfg(test)]
 mod tests {

@@ -325,6 +325,15 @@ pub(crate) fn decode(image: &Image) -> Result<Drawn> {
     decode_bytes(bytes, format, true)
 }
 
+/// Decodes a picture file's bytes, in one of the formats a chat shows.
+pub(crate) fn decode_file(bytes: Vec<u8>) -> Result<Drawn> {
+    let format = image::guess_format(&bytes)
+        .ok()
+        .filter(|format| gpui_format(*format).is_some())
+        .ok_or(Error::NotAnImage)?;
+    decode_bytes(bytes, format, true)
+}
+
 /// Decodes `bytes` of `format` within the pixel and memory caps. When
 /// `keep_encoded` is true, retains the validated original bytes for copy/save.
 fn decode_bytes(bytes: Vec<u8>, format: ImageFormat, keep_encoded: bool) -> Result<Drawn> {
@@ -935,6 +944,11 @@ impl Visuals {
     }
 
     /// Textures to drop from the atlas.
+    /// Takes textures drawn for this chat elsewhere, to drop with its own.
+    pub(crate) fn release(&mut self, textures: impl IntoIterator<Item = Arc<RenderImage>>) {
+        self.released.extend(textures);
+    }
+
     pub(crate) fn take_released(&mut self) -> Vec<Arc<RenderImage>> {
         std::mem::take(&mut self.released)
     }

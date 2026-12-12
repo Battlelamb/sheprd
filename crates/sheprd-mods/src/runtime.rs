@@ -41,7 +41,7 @@ impl Default for Limits {
     }
 }
 
-/// A line a mod wrote with `herdr.log`.
+/// A line a mod wrote with `sheprd.log`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogLine {
     pub at: SystemTime,
@@ -72,7 +72,7 @@ impl std::fmt::Debug for Mod {
 /// What the host's Lua functions and the `Mod` share.
 #[derive(Default)]
 struct Shared {
-    /// What `herdr.now()` returns during the current call.
+    /// What `sheprd.now()` returns during the current call.
     now: Cell<Option<SystemTime>>,
     log: RefCell<VecDeque<LogLine>>,
     spec: RefCell<Option<host::Spec>>,
@@ -93,7 +93,7 @@ impl Shared {
     }
 }
 
-/// `herdr.log`'s arguments as one line of at most [`MAX_LOG_LINE`] bytes,
+/// `sheprd.log`'s arguments as one line of at most [`MAX_LOG_LINE`] bytes,
 /// built within that bound: Lua strings outside the mod's memory limit are
 /// never copied whole, so a mod cannot make the app allocate past it.
 /// Values other than strings, numbers, and booleans print as their type,
@@ -130,7 +130,7 @@ pub(super) fn log_line(values: &MultiValue) -> String {
 
 impl Mod {
     /// Loads a mod and runs its `init`. Its main chunk must call
-    /// `herdr.mod { ... }` once and do nothing else with lasting effect.
+    /// `sheprd.mod { ... }` once and do nothing else with lasting effect.
     pub fn load(sources: &Sources, limits: Limits, now: SystemTime) -> Result<Self> {
         let meter = Meter::default();
         let lua = sheprd_luau::open(limits.luau, Policy::Interactive, &meter)?;
@@ -214,7 +214,7 @@ impl Mod {
             .map_err(|(at, problem)| Error::Tree { at, problem })
     }
 
-    /// The lines written with `herdr.log` since the last call.
+    /// The lines written with `sheprd.log` since the last call.
     pub fn take_log(&mut self) -> Vec<LogLine> {
         self.shared.log.borrow_mut().drain(..).collect()
     }
@@ -230,7 +230,7 @@ impl Mod {
     }
 }
 
-/// Seconds since the Unix epoch, as `herdr.now()` returns them.
+/// Seconds since the Unix epoch, as `sheprd.now()` returns them.
 fn unix_seconds(time: SystemTime) -> f64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)

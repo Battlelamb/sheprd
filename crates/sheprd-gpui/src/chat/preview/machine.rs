@@ -78,6 +78,14 @@ pub(super) fn seed(pane_id: &str, expanded: bool, cx: &mut App) {
         "Clicking (780, 520)".to_owned(), // i18n: data
         cx,
     );
+    // Another machine of the same chat, offered beside the shown one.
+    live::note_pane_use(
+        Some(pane_id.to_owned()),
+        "mac-tests".to_owned(),
+        remote.clone(),
+        false,
+        cx,
+    );
     crate::chat::view::seed_machine_preview(
         pane_id,
         "linux-dev".to_owned(),

@@ -29,7 +29,7 @@ const TRIED: &str = "The component is not tried out on this machine: the person 
 
 const GUIDE: &str = r#"Call again with the same `id` to update the view in place until the person's next prompt.
 
-`source` is Luau. `view` returns elements; clicks go to `update`; `herdr.send(summary, data)`, returned from `update` after a click, puts a result in the person's message box for them to send to you. It has no files, network, or app state, so write the data into the source.
+`source` is Luau. `view` returns elements; clicks go to `update`; `sheprd.send(summary, data)`, returned from `update` after a click, puts a result in the person's message box for them to send to you. It has no files, network, or app state, so write the data into the source.
 
 Elements, each `ui.NAME { key = value, child, child }`:
 - card { title, icon, look, footer = { elements }, children }: wrap the view in one. look: "card" (default), "quiet" (no frame, for something small), "tiles" (leads with big numbers), "instrument" (dense, monospaced data). Put the main button in footer. Leave look out unless one clearly suits.
@@ -47,12 +47,12 @@ Tones: normal, muted, accent, success, warning, danger, attention. Icons: check,
 Example:
 "#;
 
-pub(super) const EXAMPLE: &str = r##"local ui = require("@herdr/ui")
+pub(super) const EXAMPLE: &str = r##"local ui = require("@sheprd/ui")
 local prs = {
   { number = "#12", title = "Faster sync", ok = true },
   { number = "#15", title = "New login", ok = false },
 }
-return herdr.mod {
+return sheprd.mod {
   init = function() return { picked = { [1] = true }, how = "Merge", note = "" } end,
   update = function(state, msg)
     if msg == "go" then
@@ -60,7 +60,7 @@ return herdr.mod {
       for index, pr in prs do
         if state.picked[index] then table.insert(chosen, pr.number) end
       end
-      return state, { herdr.send(state.how .. " " .. table.concat(chosen, ", "),
+      return state, { sheprd.send(state.how .. " " .. table.concat(chosen, ", "),
         { pull_requests = chosen, how = state.how, note = state.note }) }
     elseif type(msg) == "number" then
       state.picked[msg] = not state.picked[msg]
@@ -101,7 +101,7 @@ pub(super) fn tool() -> Tool {
                 },
                 "source": {
                     "type": "string", "minLength": 1, "maxLength": MAX_COMPONENT_SOURCE,
-                    "description": "The component's Luau, ending in `return herdr.mod { ... }`."
+                    "description": "The component's Luau, ending in `return sheprd.mod { ... }`."
                 }
             },
             "required": ["id", "source"]

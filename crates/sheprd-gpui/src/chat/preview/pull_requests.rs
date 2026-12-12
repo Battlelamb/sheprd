@@ -7,6 +7,10 @@
 //! on an enterprise managed user's fork, shows as one no lookup knows.
 //! `pull-requests-ci` runs the chat in a checkout of the default branch,
 //! whose CI the rail shows above them: one check failed, one still runs.
+//! `pull-requests-ready` is `pull-requests` with the branch's own pull
+//! request green and clean, so the rail offers to merge it now.
+//! `pull-requests-auto` has merge when ready on for its failing one, with
+//! the failure already sent to the agent.
 
 use sheprd_chat_protocol::{
     Entry, EntryId, EntryKind, PullRequest, PullRequestAction, Tool, ToolContent, ToolKind,
@@ -120,7 +124,9 @@ pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
     ];
     let now = std::time::Instant::now();
     for (number, title, state, draft) in known {
-        let pr = if state == State::Open && !draft {
+        let pr = if number == 1455 && case == "pull-requests-ready" {
+            crate::pull_request::green_fixture()
+        } else if state == State::Open && !draft {
             ci_fixture()
         } else {
             fixture()
@@ -134,6 +140,9 @@ pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
         pr.state = state;
         pr.is_draft = draft;
         if number == 1455 {
+            if case == "pull-requests-auto" {
+                view.rail_merge.seed_preview_auto(pane, &pr);
+            }
             view.seed_chat_own_pull_request(pane, pr);
             continue;
         }

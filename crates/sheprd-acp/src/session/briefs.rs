@@ -77,12 +77,13 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    /// Makes this a finder's temporary chat, and sends the search as the
+    /// Makes this a finder's or a quick question's temporary chat, and sends
+    /// the search as the
     /// person's own prompt unless the client that started the chat does.
     pub(crate) fn find(&mut self, find: sheprd_chat_protocol::find::Find) {
         self.make_temporary(std::time::Instant::now());
         self.context
-            .find(self.config.sheprd.as_deref(), &find.places);
+            .find(self.config.sheprd.as_deref(), &find.places, find.ask);
         if find.prompt.trim().is_empty() {
             return;
         }

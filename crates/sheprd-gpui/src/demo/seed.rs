@@ -227,9 +227,9 @@ icon = "icon.svg"
     std::fs::write(
         dir.join("main.luau"),
         // i18n: data
-        r#"local ui = require("@herdr/ui")
+        r#"local ui = require("@sheprd/ui")
 
-return herdr.mod {
+return sheprd.mod {
     watch = { "agents", "workspaces" },
     init = function()
         return { clicks = 0 }

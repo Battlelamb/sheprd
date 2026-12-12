@@ -23,6 +23,8 @@ final class SecretRequestModel {
 
     let key: String
     let dest: String
+    /// The command's request the card is for; `nil` for a `:::secret` block.
+    let requestID: String?
     private(set) var lookup = Lookup.loading
     private(set) var answer = VaultAnswer()
     /// After a written "Enter once" with "Save to vault" on: saving, saved,
@@ -35,9 +37,10 @@ final class SecretRequestModel {
     private var lastSent: VaultDeliverItem?
     private var lastSaveAs: VaultDraft?
 
-    init(key: String, dest: String) {
+    init(key: String, dest: String, requestID: String? = nil) {
         self.key = key
         self.dest = dest
+        self.requestID = requestID
     }
 
     var canRetry: Bool {
@@ -63,7 +66,7 @@ final class SecretRequestModel {
                 try await client.vaultRequests(bearer: token)
             }
             guard !answer.pending else { return }
-            lookup = VaultRequest.pending(in: requests, pane: pane.pane, key: key, dest: dest).map(Lookup.found) ?? .answered
+            lookup = VaultRequest.pending(in: requests, pane: pane.pane, key: key, dest: dest, id: requestID).map(Lookup.found) ?? .answered
         } catch {
             lookup = Self.lookup(for: error)
         }

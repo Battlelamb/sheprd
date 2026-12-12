@@ -9,7 +9,7 @@ use super::{
     agents_sort,
     cell::{Cell, Fold, RowContext, RowData, WorkspaceRow, layout_for},
     cull, label_text, layout, line_height,
-    reorder::KeeperPlan,
+    reorder::MixedPlan,
     repository,
     row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
     scaled, sidebar_width, sticky,
@@ -38,6 +38,7 @@ mod menu_overlay;
 mod merged;
 mod nested_agents;
 mod nesting;
+mod older_row;
 mod project_header;
 mod sections;
 
@@ -112,7 +113,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Div, AnyElement) {
-        let look = layout::for_config(&self.config, self.fill());
+        let look = layout::for_config(&self.config, self.fill()).fit(width);
         let rows = layout_for(self.config.layout.mode);
         // The row a workspace menu was opened for keeps looking hovered while
         // the pointer is over the menu.
@@ -197,7 +198,7 @@ impl SheprdWindow {
         let heading_look = look;
         let look = layout::SidebarLook {
             group_indent: if grouped {
-                scaled(font, HOST_ARROW_WIDTH) + look.density.host_gap()
+                look.group_step(scaled(font, HOST_ARROW_WIDTH), look.density.host_gap())
             } else {
                 0.
             },
@@ -324,24 +325,36 @@ impl SheprdWindow {
                 collapsed_repos,
                 &self.config.sidebar_style.workspace_groups,
             );
-            // A drag reorders its keeper's rows. Retained rows follow all
-            // live rows and have no daemon reorder target.
+            let super::older::Folded {
+                entries,
+                folds: older,
+            } = self.fold_older_rows(
+                &endpoint_id,
+                workspaces,
+                entries,
+                activity.as_ref(),
+                collapsed_repos,
+                cx,
+            );
+            // A drag reorders both keepers' rows as one list. Retained rows
+            // follow all live rows and have no reorder target.
+            let live = |row: &sheprd_session::Workspace| {
+                !self.is_closed_project_row(&endpoint_id, &row.id, cx)
+            };
             let drag = self.workspace_drag.as_ref().filter(|drag| {
-                let own = workspaces.iter().filter(|row| row.keeper == drag.keeper);
                 selected
                     && drag.previewing(
-                        own.take_while(|row| {
-                            !self.is_closed_project_row(&endpoint_id, &row.id, cx)
-                        })
-                        .map(|row| row.id.as_str()),
+                        workspaces
+                            .iter()
+                            .filter(|row| live(row))
+                            .map(|row| row.id.as_str()),
                     )
             });
             let floating = drag.is_some_and(|drag| drag.floating());
             let plan = drag.and_then(|drag| {
-                KeeperPlan::new(
+                MixedPlan::new(
                     workspaces,
-                    drag.keeper,
-                    |rows| self.live_workspace_count(rows, cx),
+                    live,
                     &self.config.sidebar_style.workspace_groups,
                     &drag.workspace,
                 )
@@ -372,13 +385,20 @@ impl SheprdWindow {
                     .map_or(plan.dragged(), |target| target.slot);
                 crate::reorder::preview(&heights, plan.dragged(), slot)
             });
-            let places = nesting::places(&entries.iter().map(|e| e.1).collect::<Vec<_>>());
+            let (places, older_trees) = older_row::places(&entries, &older);
+            let mut older = older.into_iter().zip(older_trees).peekable();
             // Gap separates one repository from the next, not a parent from
             // the linked worktrees under it. Reset per host.
             let mut previous_indented = None;
+            let listed = entries.len();
             for (position, (index, depth, group)) in entries.into_iter().enumerate() {
                 if multi && endpoint.collapsed {
                     break;
+                }
+                while let Some((fold, place)) = older.next_if(|(fold, _)| fold.before == position) {
+                    let row = self.older_row(&endpoint_id, &fold, place, rows, &row_cx, cx);
+                    spaces = spaces.child(row);
+                    space_rows += 1;
                 }
                 let workspace = &workspaces[index];
                 let (extract_main, skip_collapsed) = self.maybe_append_three_pane_project_header(
@@ -908,6 +928,11 @@ impl SheprdWindow {
                 } else {
                     spaces.child(element)
                 };
+            }
+            for (fold, place) in older.filter(|(fold, _)| fold.before == listed) {
+                let row = self.older_row(&endpoint_id, &fold, place, rows, &row_cx, cx);
+                spaces = spaces.child(row);
+                space_rows += 1;
             }
         }
         if sliding {

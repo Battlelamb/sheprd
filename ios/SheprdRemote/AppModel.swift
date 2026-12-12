@@ -330,6 +330,7 @@ final class AppModel {
     let collapsed = CollapsedStore()
     let tagFilter = TagFilterStore()
     let asking = AskAgent()
+    let quick = QuickAsk()
     let agentScopeStore = AgentScopeStore()
     let shortcuts = ShortcutStore()
     /// Agents on paired computers driving the app, where each is allowed.

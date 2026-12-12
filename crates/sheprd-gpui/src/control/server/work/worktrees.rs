@@ -18,15 +18,25 @@ use std::{
     time::Duration,
 };
 
+mod target;
+
 pub(super) enum Dialog {
-    /// The branch, the backend, and the base to start from.
-    Create(
-        Option<String>,
-        Option<sheprd_backend::WorktreeBackend>,
-        Option<String>,
-    ),
+    Create(Create),
     Open,
     Delete,
+}
+
+/// What `sheprd worktree create` asks for.
+#[derive(Debug, Default)]
+pub(super) struct Create {
+    pub(super) branch: Option<String>,
+    pub(super) backend: Option<sheprd_backend::WorktreeBackend>,
+    /// What the new branch starts from: a local branch or `HEAD` for the
+    /// dialog; also a remote branch, tag, or commit without it.
+    pub(super) base: Option<String>,
+    /// A folder of the repository to branch, on the caller's host, instead
+    /// of the caller's own workspace's.
+    pub(super) cwd: Option<String>,
 }
 
 pub(super) fn list<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>) -> Response {
@@ -73,14 +83,22 @@ fn checked<'a>(
     caller: impl Into<Source<'a>>,
     dialog: &Dialog,
 ) -> Result<String, Response> {
-    let id = selected_workspace(view, caller)?;
+    let id = match dialog {
+        Dialog::Create(Create { cwd: Some(cwd), .. }) => {
+            target::workspace_at(view, selected_workspace(view, caller)?, cwd)?
+        }
+        _ => selected_workspace(view, caller)?,
+    };
     if !matches!(dialog, Dialog::Create(..)) && !view.is_kept_workspace(&id) {
         return Err(Response::error(
             ErrorCode::Unsupported,
             "Use Herdr's worktree command for a Herdr 1 workspace",
         ));
     }
-    if let Dialog::Create(Some(branch), _, _) = dialog
+    if let Dialog::Create(Create {
+        branch: Some(branch),
+        ..
+    }) = dialog
         && let Err(error) = crate::worktree::validate_branch(branch)
     {
         return Err(Response::error(
@@ -88,7 +106,9 @@ fn checked<'a>(
             error.to_string(),
         ));
     }
-    if let Dialog::Create(_, _, Some(base)) = dialog
+    if let Dialog::Create(Create {
+        base: Some(base), ..
+    }) = dialog
         && base != "HEAD"
         && let Err(error) = crate::worktree::validate_branch(base)
     {
@@ -97,7 +117,10 @@ fn checked<'a>(
             error.to_string(),
         ));
     }
-    if let Dialog::Create(_, Some(backend), _) = dialog
+    if let Dialog::Create(Create {
+        backend: Some(backend),
+        ..
+    }) = dialog
         && ((*backend == sheprd_backend::WorktreeBackend::TMUX && !cfg!(feature = "tmux"))
             || (*backend == sheprd_backend::WorktreeBackend::T3 && !view.config.features.acp_chats))
     {
@@ -126,20 +149,41 @@ fn checked<'a>(
 #[derive(Debug)]
 pub(crate) struct Creating(Option<CreateNowStep>);
 
+/// A creation not yet handed to its backend.
+#[derive(Debug)]
+pub(super) struct Pending {
+    pub(super) endpoint_id: String,
+    pub(super) id: String,
+    pub(super) keeper: sheprd_session::Keeper,
+    pub(super) branch: Option<String>,
+    pub(super) backend: Option<sheprd_backend::WorktreeBackend>,
+    pub(super) base: Option<String>,
+}
+
 #[derive(Debug)]
 struct Probe {
     host: Host,
-    endpoint_id: String,
-    id: String,
-    keeper: sheprd_session::Keeper,
-    branch: Option<String>,
-    base: Option<String>,
+    pending: Pending,
 }
 
 #[derive(Debug)]
 enum CreateNowStep {
     Creating(KeptAnswer),
-    Probing { rx: Receiver<bool>, probe: Probe },
+    /// Reading `--base` in the repository on its host.
+    Resolving {
+        rx: Receiver<target::Resolved>,
+        pending: Pending,
+    },
+    Probing {
+        rx: Receiver<bool>,
+        probe: Probe,
+    },
+}
+
+/// What a background step of a creation found.
+enum Advance {
+    Resolved(Pending, target::Resolved),
+    Probed(Probe, bool),
 }
 
 impl Creating {
@@ -171,13 +215,13 @@ impl Creating {
         view: &mut SheprdWindow,
         cx: &mut Context<SheprdWindow>,
     ) -> Option<String> {
-        self.poll_with(|probe, tmux_ok| finish_probe(view, probe, tmux_ok, cx))
+        self.poll_with(|advance| advance_creation(view, advance, cx))
             .map(|response| crate::remote_work::encode(&response))
     }
 
     fn poll_with(
         &mut self,
-        start: impl FnOnce(Probe, bool) -> Result<KeptAnswer, Response>,
+        start: impl FnOnce(Advance) -> Result<CreateNowStep, Response>,
     ) -> Option<Response> {
         let current = self.0.take()?;
         match current {
@@ -188,6 +232,17 @@ impl Creating {
                     None
                 }
             },
+            CreateNowStep::Resolving { rx, pending } => match rx.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    self.0 = Some(CreateNowStep::Resolving { rx, pending });
+                    None
+                }
+                Err(TryRecvError::Disconnected) => Some(Response::error(
+                    ErrorCode::Failed,
+                    "Could not read --base in the repository",
+                )),
+                Ok(resolved) => self.advance(start(Advance::Resolved(pending, resolved))),
+            },
             CreateNowStep::Probing { rx, probe } => match rx.try_recv() {
                 Err(TryRecvError::Empty) => {
                     self.0 = Some(CreateNowStep::Probing { rx, probe });
@@ -197,41 +252,65 @@ impl Creating {
                     ErrorCode::Failed,
                     "Could not check tmux availability on this host",
                 )),
-                Ok(tmux_ok) => match start(probe, tmux_ok) {
-                    Ok(answer) => {
-                        self.0 = Some(CreateNowStep::Creating(answer));
-                        None
-                    }
-                    Err(response) => Some(response),
-                },
+                Ok(tmux_ok) => self.advance(start(Advance::Probed(probe, tmux_ok))),
             },
         }
     }
 }
 
-fn finish_probe(
+impl Creating {
+    /// Keeps the creation's next step, or ends it with a refusal.
+    fn advance(&mut self, next: Result<CreateNowStep, Response>) -> Option<Response> {
+        match next {
+            Ok(step) => {
+                self.0 = Some(step);
+                None
+            }
+            Err(response) => Some(response),
+        }
+    }
+}
+
+/// The creation's next step once a background one is done, on the host the
+/// window still shows.
+fn advance_creation(
     view: &mut SheprdWindow,
-    probe: Probe,
-    tmux_ok: bool,
+    advance: Advance,
     cx: &mut Context<SheprdWindow>,
-) -> Result<KeptAnswer, Response> {
-    view.core_terminals.record_tmux_state(&probe.host, tmux_ok);
-    if view
+) -> Result<CreateNowStep, Response> {
+    let endpoint_id = match &advance {
+        Advance::Resolved(pending, _) => &pending.endpoint_id,
+        Advance::Probed(probe, _) => &probe.pending.endpoint_id,
+    };
+    let shown = view
         .endpoints
         .get(view.selected_endpoint)
-        .is_none_or(|endpoint| endpoint.id != probe.endpoint_id)
-    {
+        .is_some_and(|endpoint| endpoint.id == *endpoint_id);
+    if let Advance::Probed(probe, tmux_ok) = &advance {
+        view.core_terminals.record_tmux_state(&probe.host, *tmux_ok);
+    }
+    if !shown {
         return Err(not_found("The workspace's host is no longer selected"));
     }
-    let backend = view.cli_worktree_backend(probe.keeper, cx);
-    start_worktree_create(
-        view,
-        &probe.id,
-        probe.branch,
-        probe.base.as_deref(),
-        backend,
-        cx,
-    )
+    match advance {
+        Advance::Resolved(mut pending, resolved) => {
+            pending.base = Some(resolved?);
+            prepare(view, pending, cx)
+        }
+        Advance::Probed(probe, _) => {
+            let backend = view.cli_worktree_backend(probe.pending.keeper, cx);
+            let pending = probe.pending;
+            start_worktree_create(
+                view,
+                &pending.id,
+                pending.branch,
+                pending.base.as_deref(),
+                backend,
+                cx,
+            )
+            .map(CreateNowStep::Creating)
+        }
+    }
 }
 
 fn start_worktree_create(
@@ -269,7 +348,7 @@ pub(super) fn start_now<'a>(
     cx: &mut Context<SheprdWindow>,
 ) -> Result<Creating, Response> {
     let id = checked(view, caller, &dialog)?;
-    let Dialog::Create(branch, backend, base) = dialog else {
+    let Dialog::Create(create) = dialog else {
         return Err(Response::error(
             ErrorCode::InvalidRequest,
             "Only a creation runs at once",
@@ -279,9 +358,35 @@ pub(super) fn start_now<'a>(
         .sessions(view.selected_endpoint)
         .workspace(&id)
         .map_or(sheprd_session::Keeper::App, |workspace| workspace.keeper);
-    if backend.is_none() && view.cli_worktree_needs_tmux_probe(keeper, cx) {
+    let pending = Pending {
+        endpoint_id: view.endpoints[view.selected_endpoint].id.clone(),
+        id,
+        keeper,
+        branch: create.branch,
+        backend: create.backend,
+        base: create.base,
+    };
+    // A base other than `HEAD` is read in the repository first, so a remote
+    // branch, tag, or commit works and a missing one is named clearly.
+    let step = match pending.base.as_deref() {
+        Some(base) if base != "HEAD" => {
+            let rx = target::resolve(view, &pending.id, base)?;
+            CreateNowStep::Resolving { rx, pending }
+        }
+        _ => prepare(view, pending, cx)?,
+    };
+    Ok(Creating(Some(step)))
+}
+
+/// Starts `pending` on its backend, probing whether tmux is available on
+/// the host first when the backend depends on it.
+fn prepare(
+    view: &mut SheprdWindow,
+    pending: Pending,
+    cx: &mut Context<SheprdWindow>,
+) -> Result<CreateNowStep, Response> {
+    if pending.backend.is_none() && view.cli_worktree_needs_tmux_probe(pending.keeper, cx) {
         let endpoint = &view.endpoints[view.selected_endpoint];
-        let endpoint_id = endpoint.id.clone();
         let host = Host::of(&crate::browser::scope(endpoint));
         if let Some(probe) = view.probe_tmux_provider(&host) {
             let (send, rx) = sync_channel(1);
@@ -290,17 +395,10 @@ pub(super) fn start_now<'a>(
                 .spawn(move || {
                     let _ = send.send(probe());
                 }) {
-                Ok(_) => Ok(Creating(Some(CreateNowStep::Probing {
+                Ok(_) => Ok(CreateNowStep::Probing {
                     rx,
-                    probe: Probe {
-                        host,
-                        endpoint_id,
-                        id,
-                        keeper,
-                        branch,
-                        base,
-                    },
-                }))),
+                    probe: Probe { host, pending },
+                }),
                 Err(error) => {
                     tracing::warn!(%error, "Could not start the worktree tmux probe");
                     Err(Response::error(
@@ -312,9 +410,18 @@ pub(super) fn start_now<'a>(
         }
         view.core_terminals.record_tmux_state(&host, false);
     }
-    let backend = backend.unwrap_or_else(|| view.cli_worktree_backend(keeper, cx));
-    start_worktree_create(view, &id, branch, base.as_deref(), backend, cx)
-        .map(|answer| Creating(Some(CreateNowStep::Creating(answer))))
+    let backend = pending
+        .backend
+        .unwrap_or_else(|| view.cli_worktree_backend(pending.keeper, cx));
+    start_worktree_create(
+        view,
+        &pending.id,
+        pending.branch,
+        pending.base.as_deref(),
+        backend,
+        cx,
+    )
+    .map(CreateNowStep::Creating)
 }
 
 /// Creates a worktree of the caller's workspace at once, without the
@@ -350,8 +457,8 @@ pub(super) fn create_now(
         incoming,
         Duration::from_secs(CREATE_WAIT_SECONDS),
         move |cx| {
-            creating.poll_with(|probe, tmux_ok| {
-                match handle.update(cx, |view, _, cx| finish_probe(view, probe, tmux_ok, cx)) {
+            creating.poll_with(|advance| {
+                match handle.update(cx, |view, _, cx| advance_creation(view, advance, cx)) {
                     Ok(result) => result,
                     Err(_) => Err(Response::error(ErrorCode::NoWindow, "The window closed")),
                 }
@@ -411,7 +518,12 @@ pub(super) fn dialog<'a>(
         return Response::error(ErrorCode::Failed, "The worktree dialog did not open");
     }
     match dialog {
-        Dialog::Create(branch, backend, base) => {
+        Dialog::Create(Create {
+            branch,
+            backend,
+            base,
+            ..
+        }) => {
             if let Some(form) = &mut view.menu.worktree {
                 form.backend = backend;
                 if let Some(missing) = base.and_then(|base| form.base.want(base)) {

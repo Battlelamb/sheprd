@@ -15,12 +15,19 @@ use std::{collections::BTreeMap, path::Path};
 fn the_line_carries_the_program_its_choice_and_environment() {
     let program = Path::new("/Applications/Sheprd.app/Contents/MacOS/herdr-acp");
     assert_eq!(
-        shell_line(Agent::Claude, program, AgentChoice::Fixed, &BTreeMap::new()).unwrap(),
+        shell_line(
+            Agent::Claude,
+            program,
+            AgentChoice::Fixed,
+            &BTreeMap::new(),
+            None
+        )
+        .unwrap(),
         " sh -c 'exec \"$0\" \"$@\"' '/Applications/Sheprd.app/Contents/MacOS/herdr-acp' 'claude'"
     );
     let env = BTreeMap::from([("ANTHROPIC_MODEL".to_owned(), "opus".to_owned())]);
     assert_eq!(
-        shell_line(Agent::Codex, program, AgentChoice::Open, &env).unwrap(),
+        shell_line(Agent::Codex, program, AgentChoice::Open, &env, None).unwrap(),
         " sh -c 'exec \"$0\" \"$@\"' 'env' 'ANTHROPIC_MODEL=opus' \
          '/Applications/Sheprd.app/Contents/MacOS/herdr-acp' '--choose' 'codex'"
     );
@@ -29,14 +36,15 @@ fn the_line_carries_the_program_its_choice_and_environment() {
             Agent::Antigravity,
             program,
             AgentChoice::Open,
-            &BTreeMap::new()
+            &BTreeMap::new(),
+            None
         )
         .unwrap(),
         " sh -c 'exec \"$0\" \"$@\"' '/Applications/Sheprd.app/Contents/MacOS/herdr-acp' '--choose' 'antigravity'"
     );
     // A quote would end the word early, so no line is typed.
     let env = BTreeMap::from([("NOTE".to_owned(), "it's".to_owned())]);
-    assert!(shell_line(Agent::Claude, program, AgentChoice::Fixed, &env).is_none());
+    assert!(shell_line(Agent::Claude, program, AgentChoice::Fixed, &env, None).is_none());
 }
 
 #[gpui::test]
@@ -73,6 +81,7 @@ fn a_created_worktree_runs_its_chat_through_herdr() {
         Path::new("/opt/herdr-acp"),
         AgentChoice::Fixed,
         &BTreeMap::new(),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -131,4 +140,52 @@ fn the_open_dialog_follows_the_program_search(cx: &mut gpui::TestAppContext) {
             assert!(picker.offered_chats().is_empty());
         })
     });
+}
+
+fn brief(copy: Option<&str>) -> crate::chat::brief::Brief {
+    crate::chat::brief::Brief {
+        file: "/tmp/sheprd-brief-1.md".into(),
+        from: None,
+        endpoint: sheprd_chat_protocol::EndpointId::random(),
+        parent: None,
+        copy: copy.map(|path| crate::chat::brief::Copy {
+            target: sheprd_client::ConnectTarget::Local,
+            path: path.into(),
+        }),
+        find: false,
+    }
+}
+
+/// A new worktree's chat asked a prompt names its brief before the agent,
+/// as `sheprd chat new --prompt` starts one.
+#[test]
+fn the_line_names_the_brief_before_the_agent() {
+    let line = shell_line(
+        Agent::Claude,
+        Path::new("/opt/herdr-acp"),
+        AgentChoice::Fixed,
+        &BTreeMap::new(),
+        Some(&brief(None)),
+    )
+    .unwrap();
+    assert!(
+        line.ends_with("'/opt/herdr-acp' '--brief-file' '/tmp/sheprd-brief-1.md' 'claude'"),
+        "{line}"
+    );
+}
+
+/// On another host the line reads the brief's copy there from the variable
+/// it sets itself: a typed line has no environment of its own.
+#[test]
+fn a_remote_line_sets_the_brief_copy_it_reads() {
+    let brief = brief(Some("/home/me/.cache/sheprd-brief-1.md"));
+    let line = start::remote_command_line(
+        Agent::Claude,
+        Some(&brief),
+        crate::config::chat::PiProgram::default(),
+    );
+    let line = start::with_brief_file(&line, &brief);
+    let set = line.strip_prefix(" env SHEPRD_BRIEF_FILE=").unwrap();
+    assert!(set.contains("/home/me/.cache/sheprd-brief-1.md"), "{line}");
+    assert!(line.contains("--brief-file"), "{line}");
 }

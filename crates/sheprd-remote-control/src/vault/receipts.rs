@@ -4,8 +4,11 @@
 //! again, as its transcript shows no receipt, and can be answered again.
 
 use super::requests::{Standing, standing};
-use crate::{hub::Event, web::Shared};
-use sheprd_chat_protocol::{Command, CommandId, Origin};
+use crate::{
+    hub::Event,
+    web::{Shared, State},
+};
+use sheprd_chat_protocol::{Command, CommandId, EntryKind, Origin, Transcript};
 use std::time::Duration;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
@@ -14,10 +17,51 @@ const RETRY: Duration = Duration::from_secs(15);
 
 /// A receipt for the chat whose request was answered.
 pub(crate) struct Note {
+    /// For a request a command made, which its transcript does not show.
+    pub(super) command: Option<CommandNote>,
     /// The request's id.
     pub(super) request: String,
     pub(super) pane: String,
     pub(super) text: String,
+}
+
+/// How a chat is known to have the receipt of a command's request: one
+/// more message reads as it than when the secret was written.
+pub(crate) struct CommandNote {
+    pub(super) endpoint: String,
+    before: usize,
+    text: String,
+}
+
+impl CommandNote {
+    pub(super) fn new(state: &State, pane: &str, text: &str) -> Option<Self> {
+        let endpoint = state.hub.layout().chat(pane)?.1.endpoint.to_string();
+        let before = state
+            .hub
+            .chat(pane)?
+            .read(|transcript| Self::count(transcript, text));
+        Some(Self {
+            endpoint,
+            before,
+            text: text.to_owned(),
+        })
+    }
+
+    pub(super) fn told(&self, transcript: &Transcript) -> bool {
+        Self::count(transcript, &self.text) > self.before
+    }
+
+    fn count(transcript: &Transcript, receipt: &str) -> usize {
+        let sent = transcript
+            .entries
+            .iter()
+            .filter(|entry| matches!(&entry.kind, EntryKind::User { text, .. } if text == receipt));
+        let queued = transcript
+            .queued
+            .iter()
+            .filter(|queued| queued.text == receipt);
+        sent.count() + queued.count()
+    }
 }
 
 /// Sends `note` as a prompt from `origin`, again after each failure, until
@@ -29,9 +73,9 @@ pub(crate) async fn tell(state: Shared, origin: Origin, note: Note) {
         // A try that failed may have arrived all the same, which the
         // transcript shows only once the chat's missed changes are in.
         let standing = if caught_up(&state, &note.pane).await {
-            standing(&state, &note.pane, &note.request)
+            standing(&state, &note)
         } else {
-            standing(&state, &note.pane, &note.request).unless_open()
+            standing(&state, &note).unless_open()
         };
         match standing {
             Standing::Answered | Standing::Gone => return,

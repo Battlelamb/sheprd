@@ -79,6 +79,21 @@ usage-you-note-empty = Hours are estimates: each prompt counts the time since yo
 # Share on X: the card is copied and saved, then X opens with the text filled in.
 usage-you-share = Share on X
 usage-you-sharing = Preparing card…
+# Shown on the button until the You summary it shares is read.
+usage-you-share-loading = Share on X…
+usage-you-design-title = Choose a card to share
+usage-you-design-classic = Classic
+usage-you-design-classic-note = Leverage, tiles, a bar per day
+usage-you-design-receipt = Receipt
+usage-you-design-receipt-note = A till receipt of your span
+usage-you-design-story = Story
+usage-you-design-story-note = Portrait, for phone stories
+usage-you-design-grid = Grid
+usage-you-design-grid-note = A square per day
+# The person's estimated hours a day, averaged over the days since their history began.
+usage-you-daily = A day with Sheprd
+# $days is how many days the average covers.
+usage-you-daily-note = Average over { $days } days since you started
 usage-you-share-done-title = Card copied
 # $path is where the card was saved.
 usage-you-share-done = Paste it into your post on X. It's also saved as { $path }.

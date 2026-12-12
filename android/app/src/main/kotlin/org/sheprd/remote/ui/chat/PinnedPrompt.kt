@@ -23,6 +23,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.Entry
+import org.sheprd.model.EntryKind
 
 /** How a chat's title relates to its prompts. */
 internal object ChatTitle {
@@ -36,6 +38,10 @@ internal object ChatTitle {
         val head = shown.removeSuffix("…").trimEnd()
         return head.isNotEmpty() && words(prompt).startsWith(head)
     }
+
+    /** The text of the latest prompt in [entries]; null before the first one. */
+    fun latestPrompt(entries: List<Entry>): String? =
+        (entries.lastOrNull { it.kind is EntryKind.User }?.kind as? EntryKind.User)?.text
 
     private fun words(text: String): String = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
 }
@@ -54,9 +60,9 @@ internal fun PinnedPromptCard(text: String, onReveal: () -> Unit, modifier: Modi
     }
 }
 
-/** The prompt with its accent bar, as the pinned card and the merged session ribbon draw it. */
+/** The prompt with its accent bar. */
 @Composable
-internal fun PinnedPromptText(text: String, onReveal: () -> Unit, modifier: Modifier = Modifier) {
+private fun PinnedPromptText(text: String, onReveal: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier = Modifier
             .fillMaxWidth()

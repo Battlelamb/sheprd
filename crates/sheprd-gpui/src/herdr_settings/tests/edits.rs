@@ -3,7 +3,7 @@ use super::*;
 #[cfg(unix)]
 #[test]
 fn tab_bar_and_copy_on_select_edits_keep_comments() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let original = "[ui]\ncopy_on_select = true # copy\nfuture = 1\n";
     fs::write(&path, original)?;
@@ -26,7 +26,7 @@ fn tab_bar_and_copy_on_select_edits_keep_comments() -> anyhow::Result<()> {
 #[cfg(unix)]
 #[test]
 fn sound_edits_preserve_paths_per_agent_policy_and_unknown_fields_verbatim() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let original = "[ui.sound] # audio\nenabled = true # switch\npath = 'all.mp3'\ndone_path = 'done.mp3' # done\nrequest_path = 'request.mp3'\nfuture = { key = 42 }\n[ui.sound.agents] # policy\ndroid = 'default'\nclaude = 'off'\nfuture-agent = 'new-policy'\n";
     fs::write(&path, original)?;
@@ -44,7 +44,7 @@ fn sound_edits_preserve_paths_per_agent_policy_and_unknown_fields_verbatim() -> 
 #[test]
 #[cfg(unix)]
 fn edits_preserve_comments_unknown_fields_and_disable_auto_switch() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let original = "# shared\nfuture = ['keep', 12]\n[theme] # theme\nname = 'nord' # selected\nauto_switch = true # follow\n[theme.custom]\nred = '#123456'\n[ui]\nstatus_indicators = 'dots' # indicators\n[ui.sound]\nenabled = true # audible\npath = 'keep.mp3'\n[ui.toast]\n# legacy comment\nenabled = true # legacy inline\ndelay_seconds = 2 # wait\n[unknown]\nvalue = 'untouched'\n";
     fs::write(&path, original)?;
@@ -93,7 +93,7 @@ fn inline_tables_and_dotted_keys_remain_valid() -> anyhow::Result<()> {
         "ui = { sound = { enabled = true }, toast = { enabled = true, future = 42 } }\n",
         "ui.sound.enabled = true\nui.toast.enabled = true\n",
     ] {
-        let temp = tempfile::tempdir()?;
+        let temp = tempdir()?;
         let path = temp.path().join("config.toml");
         fs::write(&path, text)?;
         let settings = Settings::load_path(path.clone())?.save(Edit::Sound(false))?;

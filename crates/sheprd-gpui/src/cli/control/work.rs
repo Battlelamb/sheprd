@@ -8,9 +8,13 @@ pub enum WorktreeCommand {
     List,
     Create {
         backend: Option<sheprd_backend::WorktreeBackend>,
-        /// The branch, or `HEAD`, the dialog starts the new branch from.
+        /// What the new branch starts from: a local branch or `HEAD` in the
+        /// dialog; with `yes`, also a remote branch, tag, or commit.
         base: Option<String>,
         branch: Option<String>,
+        /// An absolute folder of the repository to branch, instead of the
+        /// caller's workspace's.
+        cwd: Option<String>,
         /// Create at once, without the dialog.
         yes: bool,
     },
@@ -98,6 +102,10 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
                 })
                 .transpose()?,
             base: args.text_option("--base")?.map(bounded).transpose()?,
+            cwd: args
+                .option("--cwd")?
+                .map(|path| super::spaces::absolute(path, "--cwd"))
+                .transpose()?,
             yes: args.flag("--yes"),
             branch: args.optional_text()?.map(bounded).transpose()?,
         },

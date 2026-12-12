@@ -60,7 +60,7 @@ fn repository(change: impl FnOnce(&mut carry::RepositoryReview)) -> Stage {
 fn moving_a_pane_to_another_device_shows_only_messages_under_en_xa() {
     under_en_xa("pane move en-XA leak", |cx, recorder| {
         let (view, cx) = window(cx);
-        recorder.take();
+        recorder.baseline();
 
         let _worker = show(&view, cx, Stage::Reviewing);
         assert_translated("Move pane (reviewing)", &uncut(recorder.take()), &[]);
@@ -156,7 +156,7 @@ fn a_move_that_finished_with_a_warning_flashes_only_messages_under_en_xa() {
         for warning in warnings() {
             let surface = format!("Move pane flash: {warning:?}");
             let worker = show(&view, cx, Stage::Moving(Some(Step::Launch)));
-            recorder.take();
+            recorder.baseline();
             worker
                 .send(Event::Moved(Ok(Carried {
                     endpoint_id: "ssh:there".into(),

@@ -48,7 +48,7 @@ fn places() -> Vec<String> {
 fn the_pane_menu_and_its_pages_show_only_messages_under_en_xa() {
     under_en_xa("pane menu en-XA leak", |cx, recorder| {
         let (view, cx) = window(cx);
-        recorder.take();
+        recorder.baseline();
         open(&view, cx, None);
         assert_translated("Pane menu", &recorder.take(), &[]);
 
@@ -89,7 +89,7 @@ fn the_pane_processes_and_their_confirmation_show_only_messages_under_en_xa() {
     under_en_xa("pane processes en-XA leak", |cx, recorder| {
         let (view, cx) = window(cx);
         let (watch, updates, _commands) = Watch::fake();
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| {
             view.update(cx, |v, cx| {
                 v.open_pane_menu("inactive", point(px(10.), px(10.)), window, cx);

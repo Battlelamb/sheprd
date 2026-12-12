@@ -232,14 +232,12 @@ fn ensure_private_dir(dir: &Path) -> bool {
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    if builder.create(dir).is_err() {
-        return false;
-    }
+    let created = builder.create(dir).is_ok();
     #[cfg(unix)]
-    {
+    if created {
         let _ = fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
     }
-    true
+    created
 }
 
 fn create_private_file(path: &Path) -> std::io::Result<File> {

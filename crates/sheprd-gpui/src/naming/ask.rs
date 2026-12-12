@@ -7,7 +7,7 @@ use super::{
     work::{self, Terminal},
 };
 use crate::SheprdWindow;
-use gpui::Context;
+use gpui::{Context, Window};
 use sheprd_chat_protocol::{
     Command,
     naming::{Answer, answer, terminal_answer},
@@ -27,18 +27,19 @@ const ASK_WAIT: Duration = Duration::from_secs(180);
 const POLL: Duration = Duration::from_secs(2);
 
 impl SheprdWindow {
-    /// Sends `prompt` to the chat the window keeps under `key` and fills the
-    /// dialog with the name its turn answers.
+    /// Sends `prompt` to the chat the window keeps under `key` and renames
+    /// to the name its turn answers.
     pub(super) fn ask_chat_for_name(
         &mut self,
         request: u64,
         key: String,
         agent: String,
         prompt: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(pane) = self.chats.pane_mut(&key) else {
-            self.finish_naming(request, Err(Error::Gone), cx);
+            self.finish_naming(request, Err(Error::Gone), window, cx);
             return;
         };
         // Only this prompt's answer counts: an earlier identical one that
@@ -49,18 +50,18 @@ impl SheprdWindow {
             .entries
             .last()
             .map(|entry| entry.id);
-        let origin = Some(pane.target.origin());
+        let origin = Some(pane.target.origin(cx));
         let sent = pane.send(Command::Prompt {
             attachments: Vec::new(),
             origin,
             text: prompt.clone(),
         });
         if let Err(error) = sent {
-            self.finish_naming(request, Err(error.into()), cx);
+            self.finish_naming(request, Err(error.into()), window, cx);
             return;
         }
         let deadline = Instant::now() + ASK_WAIT;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
                 let found = this.update(cx, |this, _| {
@@ -81,16 +82,18 @@ impl SheprdWindow {
                     Some(None) if Instant::now() < deadline => continue,
                     Some(None) => Err(Error::TimedOut { agent }),
                 };
-                this.update(cx, |this, cx| this.finish_naming(request, result, cx))
-                    .ok();
+                this.update_in(cx, |this, window, cx| {
+                    this.finish_naming(request, result, window, cx)
+                })
+                .ok();
                 return;
             }
         })
         .detach();
     }
 
-    /// Types `prompt` into `terminal`'s agent and fills the dialog with the
-    /// name it answers, once the same answer reads twice: a reply still
+    /// Types `prompt` into `terminal`'s agent and renames to the name it
+    /// answers, once the same answer reads twice: a reply still
     /// streaming may show only its first words.
     pub(super) fn ask_terminal_for_name(
         &mut self,
@@ -98,10 +101,11 @@ impl SheprdWindow {
         terminal: Terminal,
         prompt: String,
         cancelled: Arc<AtomicBool>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let agent = terminal.agent();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let executor = cx.background_executor().clone();
             let result = async {
                 let sending = terminal.clone();
@@ -130,8 +134,10 @@ impl SheprdWindow {
                 }
             }
             .await;
-            this.update(cx, |this, cx| this.finish_naming(request, result, cx))
-                .ok();
+            this.update_in(cx, |this, window, cx| {
+                this.finish_naming(request, result, window, cx)
+            })
+            .ok();
         })
         .detach();
     }

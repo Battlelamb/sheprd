@@ -248,6 +248,7 @@ chat-vm-pause = 일시 정지
 chat-vm-resume = 다시 시작
 chat-vm-expand = 펼치기
 chat-vm-compact = 작게
+chat-vm-frame-size = { $kb } KB
 chat-vm-open-tab = 탭 열기
 chat-vm-connecting = { $name }에 연결하는 중…
 chat-display-offline = { $name }이(가) 오프라인입니다

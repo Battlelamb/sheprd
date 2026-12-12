@@ -18,7 +18,7 @@ fn closing_a_pane_or_a_tab_asks_only_in_messages_under_en_xa() {
         });
         cx.simulate_resize(size(px(1000.), px(800.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         for command in [Command::ClosePane, Command::CloseTab] {
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {

@@ -39,6 +39,29 @@ supported by the Windows desktop.
 A few commands work from files alone and
 need no running app; they say so below.
 
+## A second app
+
+One Sheprd app is the primary: it owns the control socket, the saved tabs,
+and the app's state files (drafts, worktree notes, window layout, and the
+like), and runs the updater and the services that act for the whole
+computer. Launching Sheprd again on Linux or Windows brings that app
+forward. `sheprd --new-instance` starts a secondary app beside it instead:
+it shows the same daemons and terminals, and opens with the primary's tabs
+and state as they were, but saves none of its changes, does not update
+itself, and does not answer `sheprd COMMAND`, which keeps going to the
+primary. Its window title ends in "(Secondary)", and it says so as it opens.
+Any launch that finds another app answering on the control socket starts
+as a secondary in the same way.
+
+A secondary reads each daemon's device tags, text shortcuts, and favorite
+agents, but keeps its own edits to them to itself, so they end when it
+quits. Marking an agent read reaches its daemon from either app, as it
+does from a phone: the agent was read either way.
+Denying a usage panel's Keychain access there still takes the grant out
+of the saved copy, so a later launch never reads that item without asking,
+and machines added over Bluetooth connect through their relays from either
+app.
+
 On Windows, `sheprd.exe` is a console program, so a shell waits for it and
 sees its exit code; the installers put its directory on `PATH`. The Start menu
 opens `sheprd-launcher.exe` instead, which starts it without a console
@@ -264,7 +287,7 @@ that chat.
 | `space closed [list] [--repo PATH] [--gone] [--merged]` | The closed spaces the window's hosts keep: the dotted Spaces rows of folders whose last tab closed, kept so they can reopen. One tab-separated line each: ID, folder state (`exists`, `gone`, or `unknown` off this computer), last pull request (`#328 merged`), branch, label, and folder; JSON has `id`, `host`, `label`, `path`, `exists`, `branch`, `repository` (the Git directory), `linked`, and `pr` (`number`, `state`, `url`); an answer too long for one message keeps the first spaces and counts the rest in `omitted`. A `--repo` naming one space's folder stands for that space's whole repository. `--repo` keeps one repository's spaces (its main checkout, its Git directory, or a space's folder; relative paths are resolved here), `--gone` those whose folder no longer exists, `--merged` those whose pull request was merged; filters narrow together. Folders are checked off the UI thread. Exits 4 when none match |
 | `space closed forget ID... \| --gone \| --merged \| --repo PATH \| --all [--dry-run]` | Forget closed spaces so their rows leave every window's sidebar: those named by ID (all must exist, else exit 5 and nothing goes), those matching every filter given, or with `--all` every one. Only the reopen entry goes: no folder, branch, or terminal is touched, which is why nothing asks to confirm, as the sidebar's Remove Project does not. `--dry-run` prints what would go. Rows of linked worktrees whose checkout was removed also go by themselves while the app runs |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
-| `worktree create [BRANCH] [--backend BACKEND] [--base BRANCH] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer and, through the managed shim, from a Herdr 2 terminal on an SSH host, which waits up to 120 seconds for the answer. Host identity follows the caller, including SSH, cloud and WSL devices |
+| `worktree create [BRANCH] [--backend BACKEND] [--base REF] [--cwd DIR] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. `create` acts on the repository of the caller's workspace, not of the current directory; `--cwd DIR` branches the repository of `DIR` instead, through a workspace open in it on the caller's host (the deepest one holding `DIR`, else its repository's main checkout), and refuses when none is open there. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would. With `--yes`, `--base` is read in the repository as Git reads it: a local branch first, so a tag of the same name cannot shadow it, else a remote branch such as `origin/main`, a tag, or a commit, which the new branch starts from without tracking it; a name that is none of these exits 1 naming the repository, the local branch it probably meant, and `--cwd`; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer and, through the managed shim, from a Herdr 2 terminal on an SSH host, which waits up to 120 seconds for the answer. Host identity follows the caller, including SSH, cloud and WSL devices |
 | `feedback [--wait S]` | Notes the user sent your pane from pages, reviews, or terminals |
 | `checkpoint [list]` | Checkpoints of the current directory's checkout, newest first (no app needed) |
 | `checkpoint create [LABEL]` | Take one now (no app needed) |
@@ -766,7 +789,7 @@ sheprd fleet update
 | `mod reload NAME` | Read a mod's files again now, starting it over. Exits 5 when no mod of that name runs |
 | `mod open NAME` | Show a mod's activity bar app in the window's body. Exits 5 when no running mod of that name has one, 8 while the activity bar is off |
 | `mod panel [show\|hide\|toggle]` | The panel of mod sections on the window's right: whether it shows and which mods have a section, or show, hide, or toggle it (also the `toggle_mod_panel` command) |
-| `mod logs NAME [--lines N]` | The last lines (default 50, at most 200) the mod wrote with `herdr.log`. Exits 4 when there are none |
+| `mod logs NAME [--lines N]` | The last lines (default 50, at most 200) the mod wrote with `sheprd.log`. Exits 4 when there are none |
 | `mod check DIR` | Load a mod folder, run its `init` and `view` once against an empty state, and report what it draws. Runs here; Sheprd need not run. Exits 1 with the error and its line when the mod is invalid |
 
 Mods are folders of sandboxed Luau in `<config>/sheprd/gpui-mods/` that add
@@ -941,6 +964,11 @@ sheprd modal spotlight --title TITLE --target TARGET [--step '1/2'] [BODY...]
 sheprd modal cue yubikey|decision|secret|countdown|done
 sheprd modal clear [--id ID | --all]
 ```
+
+With remote control on, a `modal secret` run in a chat on this computer also
+shows in that chat on paired phones, which can answer it from their vault.
+The first answer, here or on a phone, closes it everywhere, and the chat gets
+a receipt that never holds the value.
 
 The floating HUD and progress pill stay on the macOS Space they opened on.
 `urgent`, `otp`, and `oauth` follow the person to every Space so a blocker

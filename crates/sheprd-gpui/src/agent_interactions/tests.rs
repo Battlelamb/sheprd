@@ -691,6 +691,7 @@ fn hud_stays_on_its_space_unless_an_item_asks_for_every_space() {
         snoozed_until: None,
         expires_at: None,
         feedback: None,
+        offered: None,
     };
     let pill = item(BlockDirective::Progress, "percent: 2");
     let everywhere = item(BlockDirective::Progress, "spaces: all");

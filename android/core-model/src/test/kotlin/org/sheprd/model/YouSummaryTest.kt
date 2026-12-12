@@ -53,6 +53,45 @@ class YouSummaryTest {
         assertNull(you.app.shortcutPercent)
         assertTrue(you.app.commands.isEmpty())
         assertFalse(you.isEmpty)
+        // Older computers send no `daily`.
+        assertEquals(YouDaily(), you.daily)
+    }
+
+    @Test
+    fun decodesDailyAverages() {
+        val you = SheprdJson.decodeFromString<YouSummary>(
+            """{"range":"365d","daily":{"days":212,"active_ms":6840000,"agent_ms":15048000}}""",
+        )
+        assertEquals(YouDaily(days = 212, activeMs = 6_840_000, agentMs = 15_048_000), you.daily)
+        assertEquals("1.9 h", YouFormat.perDay(you.daily.activeMs))
+    }
+
+    @Test
+    fun formatsPerDay() {
+        assertEquals("0 min", YouFormat.perDay(-5))
+        assertEquals("1 min", YouFormat.perDay(119_999))
+        assertEquals("59 min", YouFormat.perDay(3_599_999))
+        assertEquals("1.0 h", YouFormat.perDay(3_600_000))
+        assertEquals("3.4 h", YouFormat.perDay(12_240_000))
+        // Exact ties round to even, like the computer's `{:.1}`.
+        assertEquals("1.2 h", YouFormat.perDay(4_500_000))
+        assertEquals("1.4 h", YouFormat.perDay(5_220_000))
+        assertEquals("12.0 h", YouFormat.perDay(43_200_000))
+    }
+
+    @Test
+    fun namesCardDesigns() {
+        assertEquals(listOf("classic", "receipt", "story", "grid"), YouCardDesign.entries.map { it.wire })
+        assertEquals(YouCardDesign.CLASSIC, YouCardDesign.DEFAULT)
+        assertEquals(YouCardDesign.STORY, YouCardDesign.of("story"))
+        // Computers from before the designs name none and draw Classic.
+        assertEquals(YouCardDesign.CLASSIC, YouCardDesign.drawn(null))
+        assertEquals(YouCardDesign.RECEIPT, YouCardDesign.drawn("receipt"))
+        assertEquals(YouCardDesign.CLASSIC, YouCardDesign.drawn("poster"))
+        assertNull(YouCardDesign.of("poster"))
+        assertNull(YouCardDesign.of(null))
+        assertTrue(YouCardDesign.STORY.aspectRatio < 1f)
+        assertTrue(YouCardDesign.GRID.aspectRatio > 1f)
     }
 
     @Test
@@ -167,6 +206,29 @@ class YouSummaryTest {
                 YouRange.YEAR,
             ),
         )
+        val year = YouSummary(
+            range = "365d",
+            totals = YouTotals(prompts = 4827, activeMs = 276 * hour + hour / 2, agentMs = 595 * hour + hour / 3),
+            streak = YouStreak(current = 43, longest = 43),
+            daily = YouDaily(days = 140, activeMs = 6_840_000, agentMs = 15_300_000),
+        )
+        assertEquals(
+            "My year with Sheprd: 4,827 prompts, 2.2× leverage (595 agent hours to my 276), 1.9 h a day, a 43-day streak. https://sheprd.org",
+            YouFormat.shareText(year, YouRange.YEAR),
+        )
+        // Under a minute a day, or without history, the average is left out.
+        assertEquals(
+            "My week with Sheprd: 3 prompts, 1 min a day. https://sheprd.org",
+            YouFormat.shareText(quiet.copy(daily = YouDaily(days = 20, activeMs = 60_000)), YouRange.WEEK),
+        )
+        assertEquals(
+            "My week with Sheprd: 3 prompts. https://sheprd.org",
+            YouFormat.shareText(quiet.copy(daily = YouDaily(days = 20, activeMs = 59_999)), YouRange.WEEK),
+        )
+        assertEquals(
+            "My week with Sheprd: 3 prompts. https://sheprd.org",
+            YouFormat.shareText(quiet.copy(daily = YouDaily(days = 0, activeMs = 600_000)), YouRange.WEEK),
+        )
         assertEquals(1L, YouFormat.wholeHours(1L))
         assertEquals(0L, YouFormat.wholeHours(0L))
         assertEquals(2L, YouFormat.wholeHours(2 * hour + hour / 2))
@@ -200,6 +262,7 @@ class YouSummaryTest {
         assertNotNull(first.app.since)
         assertEquals(24, first.hours.size)
         assertTrue(first.streak.current >= 7)
+        assertTrue(first.daily.days > 0L && first.daily.activeMs >= 60_000L)
         val laptop = DemoYouSummary.forDevice(DemoData.laptop.device, YouRange.WEEK, nowMs, ZoneOffset.UTC)!!
         assertEquals(7, laptop.days.size)
         assertNull(laptop.app.since)

@@ -218,8 +218,12 @@ fn text_of(value: &Value, redactor: &Redactor) -> String {
     }
 }
 
-/// `text` cut to at most `max` bytes on a character boundary.
+/// `text` without NUL characters, which replication refuses, cut to at most
+/// `max` bytes on a character boundary.
 pub(crate) fn bounded(text: &str, max: usize) -> String {
+    if text.contains('\0') {
+        return bounded(&text.replace('\0', ""), max);
+    }
     if text.len() <= max {
         return text.to_owned();
     }

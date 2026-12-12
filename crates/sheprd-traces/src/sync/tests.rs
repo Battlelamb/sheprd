@@ -7,6 +7,7 @@ use std::{fs, io::Write};
 const NOW: i64 = 1_794_916_800_000;
 
 mod tags;
+mod without_nul;
 
 fn source(store: &mut Store, name: &str, count: usize) -> (tempfile::TempDir, Host, Root) {
     let dir = tempfile::tempdir().unwrap();

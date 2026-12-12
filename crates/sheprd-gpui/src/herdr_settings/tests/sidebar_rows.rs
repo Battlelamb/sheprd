@@ -17,7 +17,7 @@ fn layout(path: &Path) -> anyhow::Result<SidebarLayout> {
 
 #[test]
 fn showing_on_unset_rows_keeps_the_defaults_and_hiding_restores_them() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let original = "# shared\n[ui]\nsound = { enabled = true }\n";
     fs::write(&path, original)?;
@@ -46,7 +46,7 @@ fn showing_on_unset_rows_keeps_the_defaults_and_hiding_restores_them() -> anyhow
 
 #[test]
 fn hiding_keeps_styles_neighbours_comments_and_per_agent_overrides() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let original = "[ui.sidebar.agents]\nrows = [\n  [\"state_icon\", { token = \"$model\", bold = true }], # first\n  [\"$model\"],\n]\nrow_gap = 1 # gap\n[ui.sidebar.agents.rows_by_agent]\nclaude = [[\"$model\"]]\n";
     fs::write(&path, original)?;
@@ -72,7 +72,7 @@ fn hiding_keeps_styles_neighbours_comments_and_per_agent_overrides() -> anyhow::
 
 #[test]
 fn refusals_write_nothing_and_unrelated_edits_ignore_a_bad_layout() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     fs::write(&path, "")?;
     let settings = Settings::load_path(path.clone())?;
@@ -122,7 +122,7 @@ fn refusals_write_nothing_and_unrelated_edits_ignore_a_bad_layout() -> anyhow::R
 
 #[test]
 fn an_external_change_is_a_conflict_not_an_overwrite() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     fs::write(&path, "")?;
     let settings = Settings::load_path(path.clone())?;

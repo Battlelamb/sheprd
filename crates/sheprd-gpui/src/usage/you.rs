@@ -23,6 +23,7 @@ mod draw;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
 mod parts;
+mod picker;
 mod share;
 
 /// How often a page left open reads again.
@@ -41,6 +42,10 @@ pub(crate) struct You {
     attempted: Option<(Range, Instant)>,
     /// Drawing the share card, while it lasts.
     sharing: Option<Task<()>>,
+    /// The share picker, while open.
+    picker: Option<picker::Picker>,
+    /// The design last shared, marked in the picker next time.
+    design: sheprd_traces::habits::card::Design,
     /// What this app had saved when the summary's counts were read; what it
     /// saved since is added on top until the next read includes it.
     seen: Day,

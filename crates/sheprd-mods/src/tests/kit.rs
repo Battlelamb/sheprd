@@ -85,8 +85,8 @@ fn mistakes_name_where_they_are() {
 fn a_component_is_tried_before_anyone_clicks_it() {
     let source = |update: &str| {
         format!(
-            "local ui = require(\"@herdr/ui\")\n\
-             return herdr.mod {{ init = function() return {{ how = \"Merge\" }} end,\n\
+            "local ui = require(\"@sheprd/ui\")\n\
+             return sheprd.mod {{ init = function() return {{ how = \"Merge\" }} end,\n\
              update = function(state, msg) {update} end,\n\
              view = function(state) return ui.card {{\n\
                ui.select {{ id = \"how\", value = state.how, options = {{ \"Merge\", \"Squash\" }} }},\n\

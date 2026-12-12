@@ -6,6 +6,7 @@
 
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+use sheprd_chat_protocol::EndpointId;
 
 /// The most items one delivery or removal takes.
 pub const MAX_ITEMS: usize = 16;
@@ -47,6 +48,60 @@ pub struct Request {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Requests {
     pub requests: Vec<Request>,
+}
+
+/// The most `sheprd modal secret` cards Sheprd offers at once.
+pub const MAX_COMMANDS: usize = 16;
+
+/// One `sheprd modal secret` card open in Sheprd, for a phone to answer too.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CommandRequest {
+    /// Random, so no two runs of the app share one.
+    pub id: String,
+    /// The chat whose agent ran the command, on whichever host it is: a
+    /// daemon lists only the chats it has itself.
+    pub endpoint: EndpointId,
+    pub key: String,
+    pub dest: String,
+    pub title: String,
+    /// The agent's own words: untrusted text.
+    pub reason: String,
+}
+
+/// Every card Sheprd has open, replacing the last offer. Sent again while
+/// any is, as an offer lapses when Sheprd stops renewing it.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    pub requests: Vec<CommandRequest>,
+    /// The request being answered in Sheprd now, closed to phones for
+    /// good: an offer that still lists it does not open it again, so Sheprd
+    /// offers a card anew under a new id. Already answered by a phone, it is
+    /// in [`Answered`] instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taking: Option<String>,
+}
+
+impl Offer {
+    pub fn valid(&self) -> bool {
+        let id = |id: &str| !id.is_empty() && id.len() <= 64;
+        self.requests.len() <= MAX_COMMANDS
+            && self.taking.as_deref().is_none_or(id)
+            && self.requests.iter().all(|one| {
+                id(&one.id)
+                    && one.key.len() <= 128
+                    && one.dest.len() <= 4096
+                    && one.title.len() <= 1024
+                    && one.reason.len() <= 16 * 1024
+            })
+    }
+}
+
+/// An offered request a phone answered, with its receipt, which the daemon
+/// sends to the chat itself.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Answered {
+    pub id: String,
+    pub summary: String,
 }
 
 /// What a secret is for: this computer, or one workspace on it.

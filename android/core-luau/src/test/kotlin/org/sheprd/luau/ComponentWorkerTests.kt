@@ -30,13 +30,13 @@ class ComponentWorkerTests {
     private fun text(outcome: Any?): String = (((outcome as Triple<*, *, *>).third as Shown.Drawn).tree as Node.Text).text
 
     private val counter = """
-        local ui = require("@herdr/ui")
-        return herdr.mod {
+        local ui = require("@sheprd/ui")
+        return sheprd.mod {
           init = function() return { n = 0 } end,
           update = function(state, msg)
-            if msg == "send" then return state, { herdr.send("one"), herdr.send("two") } end
-            if msg == "later" then return state, { herdr.timer(1, "fired"), herdr.timer(1, "spare") } end
-            if msg == "fired" then state.n += 10 return state, { herdr.send("from a timer") } end
+            if msg == "send" then return state, { sheprd.send("one"), sheprd.send("two") } end
+            if msg == "later" then return state, { sheprd.timer(1, "fired"), sheprd.timer(1, "spare") } end
+            if msg == "fired" then state.n += 10 return state, { sheprd.send("from a timer") } end
             if msg == "spare" then state.n += 100 return state end
             if msg == "boom" then error("boom") end
             state.n += 1
@@ -141,10 +141,10 @@ class ComponentWorkerTests {
                 "a", 1,
                 """
                 local text = string.rep("x", 100000)
-                return herdr.mod {
+                return sheprd.mod {
                   update = function(state, msg)
                     if msg == "tick" then for _ = 1, 400 do text:upper() end end
-                    return state, { herdr.timer(1, "tick") }
+                    return state, { sheprd.timer(1, "tick") }
                   end,
                   view = function() return nil end,
                 }

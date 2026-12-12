@@ -48,10 +48,16 @@ pub(super) fn serve(
         branch,
         backend,
         base,
+        cwd,
         yes: true,
     } = op
     {
-        let dialog = worktrees::Dialog::Create(branch, backend, base);
+        let dialog = worktrees::Dialog::Create(worktrees::Create {
+            branch,
+            backend,
+            base,
+            cwd,
+        });
         worktrees::create_now(caller, dialog, incoming, watches, cx);
         return;
     }
@@ -149,12 +155,18 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
             branch,
             backend,
             base,
+            cwd,
             yes: false,
         } => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(
                 view,
                 &caller,
-                worktrees::Dialog::Create(branch, backend, base),
+                worktrees::Dialog::Create(worktrees::Create {
+                    branch,
+                    backend,
+                    base,
+                    cwd,
+                }),
                 window,
                 cx,
             )

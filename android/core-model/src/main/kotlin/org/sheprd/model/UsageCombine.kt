@@ -59,6 +59,13 @@ object UsageCombine {
         return best.mapValues { it.value.first }
     }
 
+    /**
+     * Every machine the computers' all-machines [summaries] list, each once by
+     * host id, in the order first seen: the Usage machine picker's entries.
+     */
+    fun machines(summaries: List<Pair<String, UsageSummary>>): List<UsageMachine> =
+        summaries.flatMap { it.second.machines }.distinctBy { it.id }
+
     /** What [device]'s all-machines [summary] adds, given [owners]. */
     fun part(device: String, summary: UsageSummary, owners: Map<String, String>): Part {
         val ids = machineIds(summary)

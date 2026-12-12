@@ -29,7 +29,7 @@ fn the_checkpoints_dialog_shows_only_messages_under_en_xa() {
         let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
         cx.simulate_resize(size(px(1200.), px(900.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 local(view);

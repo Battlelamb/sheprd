@@ -19,7 +19,7 @@ pub enum Error {
     NoMain,
     #[error("the mod has no mod.toml")]
     NoManifest,
-    #[error("main.luau must return herdr.mod {{ ... }}")]
+    #[error("main.luau must return sheprd.mod {{ ... }}")]
     NotAMod,
     #[error("could not read {}", path.display())]
     Read {

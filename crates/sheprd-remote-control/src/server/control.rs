@@ -533,6 +533,17 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             return Response::Done;
         }
+        Request::SecretRequests(offer) => {
+            if !offer.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid secret requests".into(),
+                };
+            }
+            return Response::SecretRequests {
+                answered: state.vault.offered(offer),
+            };
+        }
         Request::Displays { snapshot } => {
             if !snapshot.valid() {
                 return Response::Error {

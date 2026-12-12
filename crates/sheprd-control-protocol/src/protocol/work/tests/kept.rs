@@ -11,12 +11,14 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
             backend: Some(sheprd_backend::WorktreeBackend::TMUX),
             branch: Some("feature/remote".into()),
             base: Some("main".into()),
+            cwd: None,
             yes: false,
         },
         WorkOp::KeptCreate {
             backend: None,
             branch: None,
-            base: None,
+            base: Some("origin/main".into()),
+            cwd: Some("/src/other".into()),
             yes: true,
         },
     ] {
@@ -40,6 +42,7 @@ fn a_create_request_without_yes_opens_the_dialog_as_older_clients_send_it() {
             branch: Some("feature/a".into()),
             backend: None,
             base: Some("main".into()),
+            cwd: None,
             yes: false,
         }
     );
@@ -47,6 +50,7 @@ fn a_create_request_without_yes_opens_the_dialog_as_older_clients_send_it() {
         branch: None,
         backend: None,
         base: None,
+        cwd: None,
         yes: false,
     };
     assert_eq!(

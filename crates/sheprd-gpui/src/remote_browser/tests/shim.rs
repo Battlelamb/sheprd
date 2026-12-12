@@ -38,7 +38,12 @@ impl Host {
             .arg(self.dir.path().join("herdr-gpui"))
             .args(args)
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
+            // Never an installed Herdr or Sheprd, which would answer
+            // instead of the fixture.
+            .env(
+                "PATH",
+                crate::test_system_path::without_installed(self.dir.path()).unwrap(),
+            )
             .env("HERDR_BIN_PATH", self.herdr())
             .env("HERDR_WORKSPACE_ID", "w_7")
             .env("HERDR_PANE_ID", "w_7:p_2");

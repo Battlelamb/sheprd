@@ -227,9 +227,13 @@ pub(crate) fn export(connection: &Connection, after: i64) -> Result<Batch> {
             break;
         }
         bytes += payload.len();
-        batch
-            .records
-            .push(serde_json::from_str(&payload).map_err(Error::Json)?);
+        // Journals written before NUL was dropped at parse time still hold
+        // it; every peer refuses it, so it never goes on the wire.
+        batch.records.push(
+            serde_json::from_str::<Record>(&payload)
+                .map_err(Error::Json)?
+                .without_nul(),
+        );
         batch.through = row.get(0)?;
     }
     batch.more = batch.through < end;
@@ -249,7 +253,7 @@ pub(crate) fn import(tx: &Transaction<'_>, batch: &Batch) -> Result<()> {
                 |row| row.get(0),
             )?;
             let accepted: Record = serde_json::from_str(&payload).map_err(Error::Json)?;
-            if accepted != *record {
+            if accepted.without_nul() != *record {
                 return Err(Error::Conflict.into());
             }
             continue;

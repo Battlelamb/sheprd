@@ -1,5 +1,7 @@
 //! `GET /api/v2/usage/you`: the person's own use over a range, for the
-//! phones' You pages, and `/card`, the same span as the share card: prompts, estimated hours, streaks and devices from
+//! phones' You pages, only one machine's with `host`, and `/card`, the same
+//! span as a share card in the `design` asked for (`classic` by default):
+//! prompts, estimated hours, streaks and devices from
 //! this computer's traces index, with the clicks, keys, and commands the
 //! desktop app counted on this computer. The index holds this computer's
 //! sessions and those replicated from the machines it connects to. Without
@@ -9,17 +11,19 @@ use super::{ApiError, Device, Shared};
 use axum::{
     Json,
     extract::{Query as Params, State},
-    http::{StatusCode, header},
+    http::StatusCode,
     response::IntoResponse,
 };
 use serde::Deserialize;
 use sheprd_traces::{
     Store,
-    habits::{Query, Range, Summary, counts::Counts},
+    habits::{Query, Range, Summary, card::Design, counts::Counts},
 };
 
 /// The widest offset from UTC any time zone has, in minutes.
 const MAX_OFFSET_MINUTES: i64 = 14 * 60;
+/// The longest host id a phone may filter by.
+const MAX_HOST: usize = 256;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
@@ -27,6 +31,10 @@ pub(crate) enum Error {
     Range,
     #[error("tz must be an offset from UTC in minutes")]
     Offset,
+    #[error("design must be classic, receipt, story, or grid")]
+    Design,
+    #[error("host is too long")]
+    Host,
     #[error("no state directory for the traces index")]
     NoIndex,
     #[error("could not read your history: {0}")]
@@ -40,7 +48,7 @@ pub(crate) enum Error {
 impl Error {
     pub(super) fn status(&self) -> StatusCode {
         match self {
-            Self::Range | Self::Offset => StatusCode::BAD_REQUEST,
+            Self::Range | Self::Offset | Self::Design | Self::Host => StatusCode::BAD_REQUEST,
             Self::NoIndex | Self::Read(_) | Self::Stopped | Self::Card(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
@@ -53,9 +61,20 @@ pub(super) struct Request {
     range: Option<String>,
     /// The phone's offset from UTC in minutes, east positive.
     tz: Option<i64>,
+    /// The card's look, for `/card`.
+    design: Option<String>,
+    /// Only this machine's sessions, by host id; the summary echoes it.
+    host: Option<String>,
 }
 
 impl Request {
+    fn design(&self) -> Result<Design, Error> {
+        match self.design.as_deref() {
+            Some(name) => Design::parse(name).ok_or(Error::Design),
+            None => Ok(Design::default()),
+        }
+    }
+
     fn query(self, now: i64) -> Result<Query, Error> {
         let range = match self.range.as_deref() {
             Some(name) => Range::parse(name).ok_or(Error::Range)?,
@@ -65,7 +84,11 @@ impl Request {
         if !(-MAX_OFFSET_MINUTES..=MAX_OFFSET_MINUTES).contains(&minutes) {
             return Err(Error::Offset);
         }
-        Ok(Query::ending(range, now, minutes * 60_000, None))
+        let host = self.host.filter(|host| !host.is_empty());
+        if host.as_ref().is_some_and(|host| host.len() > MAX_HOST) {
+            return Err(Error::Host);
+        }
+        Ok(Query::ending(range, now, minutes * 60_000, host))
     }
 }
 
@@ -88,19 +111,14 @@ pub(super) async fn card(
     _device: Device,
     Params(request): Params<Request>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let design = request.design()?;
     let query = request.query(super::now_ms() as i64)?;
     let png = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, Error> {
-        Ok(sheprd_traces::habits::card::png(&read(&query)?)?)
+        Ok(sheprd_traces::habits::card::png(&read(&query)?, design)?)
     })
     .await
     .map_err(|_| Error::Stopped)??;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        png,
-    ))
+    Ok((super::usage_card::headers(design.as_str()), png))
 }
 
 fn read(query: &Query) -> Result<Summary, Error> {
@@ -126,6 +144,8 @@ mod tests {
         Request {
             range: range.map(Into::into),
             tz,
+            design: None,
+            host: None,
         }
     }
 
@@ -144,6 +164,38 @@ mod tests {
             request(None, Some(15 * 60)).query(now),
             Err(Error::Offset)
         ));
+    }
+
+    #[test]
+    fn requests_may_name_one_machine() {
+        let now = 1_794_916_800_000;
+        let named = |host: &str| Request {
+            host: Some(host.into()),
+            ..request(None, None)
+        };
+        assert_eq!(
+            named("box").query(now).unwrap(),
+            Query::ending(Range::Month, now, 0, Some("box".into()))
+        );
+        assert_eq!(
+            named("").query(now).unwrap(),
+            Query::ending(Range::Month, now, 0, None)
+        );
+        assert!(matches!(
+            named(&"h".repeat(MAX_HOST + 1)).query(now),
+            Err(Error::Host)
+        ));
+    }
+
+    #[test]
+    fn cards_name_a_design() {
+        assert_eq!(request(None, None).design().unwrap(), Design::Classic);
+        let named = |name: &str| Request {
+            design: Some(name.into()),
+            ..request(None, None)
+        };
+        assert_eq!(named("receipt").design().unwrap(), Design::Receipt);
+        assert!(matches!(named("poster").design(), Err(Error::Design)));
     }
 
     #[test]

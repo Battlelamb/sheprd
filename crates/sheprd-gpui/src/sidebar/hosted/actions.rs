@@ -65,6 +65,8 @@ pub enum Action {
     /// Opens the window's own menu at the pointer, as a right click on its
     /// row does.
     Menu(Menu),
+    /// An edit to the open new worktree dialog a layout draws itself.
+    NewWorktree(NewWorktreeEdit),
     /// Opens the pull request the build's worktree is for.
     OpenBuildPullRequest,
     /// Opens the Details pane's default-branch CI on GitHub: its runs, or
@@ -110,6 +112,38 @@ pub enum Action {
         endpoint: Option<String>,
         key: String,
     },
+}
+
+/// What a layout's own new worktree dialog changed or asked for. Each
+/// applies to the window's open dialog, so creating runs as from its own.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NewWorktreeEdit {
+    /// The optional workspace name as typed.
+    Name(String),
+    /// The branch as typed; the window formats it as its own field would.
+    Branch(String),
+    /// What the agent is asked first.
+    Prompt(String),
+    /// Chooses the host with this endpoint id.
+    Host(String),
+    /// Chooses a new machine from the listed sandbox provider at this index.
+    Sandbox(usize),
+    /// Shows or hides the hosts not listed on their own.
+    MoreHosts,
+    /// Opens or closes the base's list.
+    BaseList,
+    /// Chooses the base at this row: `HEAD`, then each branch.
+    Base(usize),
+    /// Chooses the backend by its key, as `[worktree] backend` names it.
+    Backend(String),
+    /// Chooses where the checkout lands, by the key the state lists.
+    Landing(String),
+    /// Moves to another tab of the dialog, which the window draws itself.
+    Tab(String),
+    /// Creates, as the dialog's button does.
+    Submit,
+    /// Closes the dialog.
+    Cancel,
 }
 
 /// Where a drag of the sidebar's edge is.
@@ -184,6 +218,7 @@ impl SheprdWindow {
             Action::DevicePickerDismiss => self.hosted_picker_dismiss(window, cx),
             Action::DevicePickerKey(key) => self.hosted_picker_key(&key, window, cx),
             Action::DevicesOverview => self.open_devices_overview(window, cx),
+            Action::NewWorktree(edit) => self.hosted_new_worktree_edit(edit, window, cx),
             #[cfg(feature = "moonframe")]
             Action::CreateProjectGroup(name) => self.create_project_group(&name, cx),
             #[cfg(feature = "moonframe")]

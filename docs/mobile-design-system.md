@@ -128,6 +128,7 @@ not use a system transition. `arrive` is a spring: on iOS
 | A status changes | The rail and glyph cross-fade over `motion.quick`; working starts the orbit. | The same. |
 | Toast or banner | Arrives from the bottom edge with the `arrive` spring and leaves with a fade over `motion.leave`. | The same. |
 | Needs-you card answered | The card collapses over `motion.quick` once the answer is acknowledged. A spinner or step shows within 50 ms before that. | The same. |
+| Open or close the prompt panel | The ribbon unfolds over `motion.quick` with `easing.enter` and folds over `motion.leave` with `easing.exit`, the scrim fading with it. | The same, under the top bar. |
 | Press a control | System button styles. | Material's ripple, plus the pressed state over `motion.press`. |
 | Message effects (confetti, slam, …) | Their own timings, outside these tokens. | The same. |
 
@@ -185,14 +186,18 @@ the same change.
 | `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
 | `TabHeader`, `SearchPill` | Android: the one 48 row heading every tab. The pill (40) holds the search and, inside it, the list's sort, filter, or fold buttons; voice and the account follow. |
 | `CompactSwitch` | Android: picks between a screen's lists (PRs, Issues) ahead of its filter chips, at their height (32). |
-| `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar, with `NewWorkspaceAccessory` above it. |
-| `NewWorkspaceAccessory` | iOS phones: New Workspace in the system bar above the tabs (`tabViewBottomAccessory`), its label across the bar; scrolling down minimizes the tabs and folds it into a + beside them. Hidden in the Search tab. Android draws it in `FloatingTabBar`. |
+| `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar, with `AskAccessory` above it. |
+| `AskAccessory` | iOS phones: the system bar above the tabs (`tabViewBottomAccessory`). Ask anything across it, led by the last agent's mark, and New Workspace at its end as a stack with a plus, as a bare + attaches things in the `Composer`; scrolling down minimizes the tabs and hides it, and it returns with them at the top of the list or on a tap on the minimized tab. Hidden in the Search tab. Android has no Ask yet and draws New Workspace in `FloatingTabBar`. |
+| `ChoiceChip` | iOS: a choice under a field, as its mark, its value, and a chevron, opening a menu. The quick question composer (`AskComposer`) sets the project, agent, and computer with them. |
 | `AccountAvatar`, `AccountButton` | Phones: the person's GitHub picture (GitHub's mark while it loads, their initial when it fails or on GitHub Enterprise, a portrait with no GitHub) ending each tab's header or bar. Its dot is green when every computer is connected, gray while one connects, and orange when one needs a look (on iOS with an exclamation mark), and is spoken with the button. Opens the account sheet. |
 | `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
+| `PromptTitle`, `PromptPanel` | The title of a chat named after its latest prompt: one line with a chevron that never grows or repeats the prompt while the chat scrolls. A tap opens a panel with the whole prompt, Go to prompt, the session line, and the favorite star; the scrim closes it, as does Back on Android. Android draws the title in the top bar, iOS in the ribbon under it (`PromptTitleRibbon`), whose panel unfolds from the ribbon. A chat with its own name keeps its title, and its latest prompt pins over the chat. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
 | `LibraryTile`, `LibraryCard`, `LibraryRow` | The Library: a kind with its count, a picture or page with its caption in grids and strips, and any item as a row with its chat, computer, and time. |
 | `ChatComponentCard`, `ComponentFenceCard` | A view an agent wrote in Luau, in its chat message (iOS and Android names). A card frames itself in one of four looks: card, quiet, tiles, or instrument. Anything else gets a frame that says Component. **Show code** switches to its source; one that stopped says why, with **Run again**. Its elements are `design/components/kit.luau`'s, never an app's own screens'. |
+| `DiagramFenceCard` | An agent's closed `mermaid` or DOT fence, drawn by the desktop's diagram crate through `sheprd-fleet-ffi`, in the light or dark palette. Keeps its proportions at the column's width, at most 480 tall; leads with a **Diagram** \| **Source** switch, and its source copies (iOS: **Copy** in the header; Android: the code block under **Source**); a tap opens it full screen to zoom. A fence still streaming, of a kind not drawn, or past the caps stays a code block. |
 | `NextStepPill` | The suggested next prompt. |
+| `CardDesignPicker` | A sheet of share cards to pick from before sharing: each design's preview, fetched only as it comes near, in a placeholder of its own shape, with its name and one line; Share sends the one picked and the last pick is preselected. Used by Share on X in Usage. |
 | `Composer` | The message field, one row until the draft needs more. Attach leads; one trailing button is the mic while empty, stop while dictating or while the agent answers, and send once there are words or pictures, which show as 56 thumbnails above the draft. It grows upward with the buttons on the last line. Android (`ComposerBar`, with its pictures in `ComposerPictures`): one flat pill with a hairline outline and no shadow, 56 tall, holding 40 buttons (`Tokens.Size.composerButton`) in 48 targets. iOS: one glass capsule holding attach at its start, the field, then mic and talk while empty, or send or stop, at its end as a solid disc (`ComposerCircleStyle`), each with a 44 pt target. Use it wherever someone writes to an agent; `FilledField` and `SearchField` are for forms and search. |
 
 ## Rules for new screens
@@ -203,7 +208,8 @@ the same change.
   `AccountButton` each tab's header or bar ends with: its sheet opens half
   height on the quick section and scrolls up into every setting, and settings
   pages open inside it. An iPhone also has a Search tab, apart at the bottom
-  right as iOS places it (`Tab(role: .search)`), instead of a search field
+  right, in a button of its own (`Tab(role: .search)` with `.searchable` on
+  the tab view, which sets it apart on iOS 26 and 27), instead of a search field
   on each tab; it is not one of the four. A full view opens as a pushed
   screen or a sheet, with the push of [Motion](#motion). The tabs are labeled
   the same on iPhone, iPad, and Android.

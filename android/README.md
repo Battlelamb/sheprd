@@ -48,6 +48,10 @@ Requires JDK 21 and Android SDK 36 (`ANDROID_HOME` or `android/local.properties`
 # Run all pure-JVM unit tests (verifies against Rust fixtures, no emulator needed)
 just android-test
 
+# From android/, run Home preview tests on a connected emulator. Android uses
+# ICU for regular expressions, so a pattern can pass JVM tests and crash Home.
+./gradlew :app:connectedPlayDebugAndroidTest
+
 # Assemble direct (sideload / OTA) debug APK (android/app/build/outputs/apk/direct/debug/app-direct-debug.apk)
 just android-build
 

@@ -80,7 +80,7 @@ fn severity_color(theme: &Theme, level: Level) -> Rgba {
 
 pub(super) fn open(cx: &mut App) {
     // Global menu actions can run inside the existing window's update.
-    cx.defer(open_deferred);
+    cx.defer(|cx| crate::opening::settled(open_deferred, cx));
 }
 
 fn open_deferred(cx: &mut App) {
@@ -92,16 +92,18 @@ fn open_deferred(cx: &mut App) {
         return;
     }
     let bounds = Bounds::centered(None, size(px(1100.), px(650.)), cx);
-    match cx.open_window(
+    crate::opening::window(
         crate::aux_window::options(bounds, size(px(620.), px(360.)), &fl!("log-window-title")),
         |window, cx| {
             crate::taskbar::mark(window, cx);
             cx.new(|cx| LogWindow::new(window, cx))
         },
-    ) {
-        Ok(handle) => cx.set_global(LogWindowHandle(Some(handle))),
-        Err(_) => tracing::error!("Unable to open log window"),
-    }
+        |opened, cx| match opened {
+            Ok(handle) => cx.set_global(LogWindowHandle(Some(handle))),
+            Err(_) => tracing::error!("Unable to open log window"),
+        },
+        cx,
+    );
 }
 
 struct LogWindow {

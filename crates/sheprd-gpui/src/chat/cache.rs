@@ -666,11 +666,24 @@ impl Global for TranscriptCache {}
 impl TranscriptCache {
     /// Opens the user's private transcript cache directory and starts its
     /// background writer thread. Called before GPUI starts (in [`crate::app::stores`]).
+    /// A secondary app reads the cache but leaves writing it to the primary
+    /// (see [`crate::instance`]), so neither replaces the other's entries.
     pub(crate) fn load() -> Self {
         let Some(root) = crate::preferences::state_dir().map(|dir| dir.join(DIR_NAME)) else {
             return Self::default();
         };
+        if crate::instance::is_secondary() {
+            return Self::read_only(root, Limits::default());
+        }
         Self::in_dir(root, Limits::default())
+    }
+
+    /// Reads the cache in `root` without a writer: saves are dropped.
+    fn read_only(root: PathBuf, limits: Limits) -> Self {
+        Self {
+            store: Some(Arc::new(Store::new(root, limits))),
+            writer: None,
+        }
     }
 
     /// Creates a cache backed by `root` with `limits`.

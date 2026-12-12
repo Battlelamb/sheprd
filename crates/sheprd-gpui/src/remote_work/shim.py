@@ -113,7 +113,7 @@ def parse(arguments):
         raise Unsupported("This command needs the full Sheprd CLI binary on the host")
     if family == "worktree":
         verb = args.pop(0) if args else "status"
-        base, backend, yes = None, None, False
+        base, backend, cwd, yes = None, None, None, False
         if verb == "create":
             rest, iterator = [], iter(args)
             for arg in iterator:
@@ -121,6 +121,11 @@ def parse(arguments):
                     base = next(iterator, "") if arg == "--base" else arg.split("=", 1)[1]
                     if not base:
                         raise ValueError("--base needs a branch or HEAD")
+                elif arg == "--cwd" or arg.startswith("--cwd="):
+                    cwd = next(iterator, "") if arg == "--cwd" else arg.split("=", 1)[1]
+                    if not cwd:
+                        raise ValueError("--cwd needs a folder")
+                    cwd = os.path.abspath(cwd)
                 elif arg == "--backend" or arg.startswith("--backend="):
                     backend = next(iterator, "") if arg == "--backend" else arg.split("=", 1)[1]
                     if backend not in BACKENDS:
@@ -136,6 +141,8 @@ def parse(arguments):
             operation = {"op": "kept_create", "branch": args[0] if args else None}
             if base is not None:
                 operation["base"] = base
+            if cwd is not None:
+                operation["cwd"] = cwd
             if backend is not None:
                 operation["backend"] = backend
             if yes:
@@ -363,8 +370,9 @@ def run(arguments):
   tab [list]                                   (scoped to this workspace and host)
   tab close-finished [ID...] [--dry-run]       (closes only definitively finished tabs)
   worktree [status|mute|unmute|list|open|delete]
-  worktree create [BRANCH] [--base BRANCH|HEAD] [--backend NAME] [--yes]
-                                               (--yes creates without the dialog)
+  worktree create [BRANCH] [--base REF] [--cwd DIR] [--backend NAME] [--yes]
+                                               (--yes creates without the dialog;
+                                               --cwd picks another repository)
   notes [list|get|set TEXT|clear]              (list is restricted to this host)
   progress [PERCENT|busy|done|failed [PERCENT]|clear] [--label TEXT]
                                                (shown on this space's sidebar row)

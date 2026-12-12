@@ -1,11 +1,13 @@
 //! Answering agents' secret requests from a paired phone
 //! (`docs/mobile-secret-vault-plan.md`, Delivery): the requests waiting in
-//! this computer's chats, writing what a phone delivers for one with the
+//! this computer's chats, in `:::secret` blocks or run as `sheprd modal
+//! secret`, writing what a phone delivers for one with the
 //! confined writer, and the private record of what was written. Values
 //! pass through memory only; the record and the audit log name keys,
 //! places, and phones, never a value.
 
 mod audit;
+mod commands;
 mod deliver;
 mod ledger;
 mod receipts;
@@ -17,12 +19,15 @@ pub(crate) use receipts::tell;
 pub(crate) use remove::{held, remove};
 pub(crate) use requests::pending;
 
+use crate::control::vault::{Answered, Offer};
+use commands::Commands;
 use ledger::Ledger;
 use sheprd_credentials::Store;
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
+    time::Instant,
 };
 
 /// Answered requests remembered until their receipt is in the transcript.
@@ -54,6 +59,8 @@ pub(crate) struct Vault {
     /// once and the record matches the files.
     changing: Mutex<()>,
     answered: Mutex<VecDeque<String>>,
+    /// The `sheprd modal secret` cards open in Sheprd.
+    pub(crate) commands: Commands,
     /// When each request now pending was first seen, in Unix seconds.
     seen: Mutex<HashMap<String, u64>>,
 }
@@ -65,6 +72,7 @@ impl Vault {
             store,
             changing: Mutex::default(),
             answered: Mutex::default(),
+            commands: Commands::default(),
             seen: Mutex::default(),
         }
     }
@@ -80,6 +88,13 @@ impl Vault {
     /// Where `keychain:` values go when the store is a private file.
     fn credentials(&self) -> PathBuf {
         self.dir.join("keychain")
+    }
+
+    /// Takes Sheprd's open cards, and says which of them phones answered. A
+    /// card being answered in Sheprd waits for a delivery under way.
+    pub(crate) fn offered(&self, offer: Offer) -> Vec<Answered> {
+        let _changing = offer.taking.is_some().then(|| self.changing());
+        self.commands.offer(offer, Instant::now())
     }
 
     fn mark_answered(&self, id: &str) {

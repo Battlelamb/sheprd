@@ -1,5 +1,5 @@
-//! What `update` asks the app to do. `herdr.run`, `herdr.timer`, and
-//! `herdr.send` build these as plain tables; they leave the mod as data and
+//! What `update` asks the app to do. `sheprd.run`, `sheprd.timer`, and
+//! `sheprd.send` build these as plain tables; they leave the mod as data and
 //! are checked here.
 
 use crate::{Data, Problem, node::command_named};
@@ -11,7 +11,7 @@ const MAX_EFFECTS: usize = 16;
 /// Timers fire no faster than this, so a mod cannot spin the app.
 pub(crate) const MIN_TIMER: Duration = Duration::from_secs(1);
 const MAX_TIMER: Duration = Duration::from_secs(24 * 60 * 60);
-/// The longest summary `herdr.send` takes, in characters; data is bounded
+/// The longest summary `sheprd.send` takes, in characters; data is bounded
 /// as any [`Data`] is.
 pub const MAX_SUMMARY: usize = 300;
 
@@ -50,7 +50,7 @@ pub(crate) fn read(value: &Value) -> Found<Vec<Effect>> {
         _ => {
             return Err(expected(
                 "effects",
-                "a list of herdr.run, herdr.timer, or herdr.send",
+                "a list of sheprd.run, sheprd.timer, or sheprd.send",
             ));
         }
     };
@@ -176,7 +176,7 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
     Ok(effect)
 }
 
-const KINDS: &str = "herdr.run(...), herdr.timer(...), herdr.send(...), or a chat effect";
+const KINDS: &str = "sheprd.run(...), sheprd.timer(...), sheprd.send(...), or a chat effect";
 
 fn expected(at: &str, expected: &'static str) -> (String, Problem) {
     (at.to_owned(), Problem::Expected { expected })

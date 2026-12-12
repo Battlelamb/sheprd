@@ -349,8 +349,8 @@ copies and upgrades by them. `winget.py` holds both, and its tests tie them to
 
 The maintainer has to:
 
-1. Create the protected **`winget`** environment, with required reviewers and
-   deployments limited to `main` and `release/*`, like `homebrew`.
+1. Create the protected **`winget`** environment, with deployments limited to
+   `main` and `release/*`, like `homebrew`.
 2. Fork `microsoft/winget-pkgs` to the account that will submit, and store a
    classic personal access token for that account with only the `public_repo`
    scope as the `winget` environment secret `WINGET_TOKEN`. Komac cannot open
@@ -471,16 +471,17 @@ Every merge to `main` that changes the desktop app publishes a beta by itself:
 always as a beta. A newer merge never cancels the one still going: it waits,
 and only the newest waiting merge runs once it finishes. Its `paths` are
 the same list as `ci.yml`'s, so a merge that starts no beta (documentation, the
-phone apps, the websites) runs no CI on `main` either and cannot replace the run
+phone apps, the websites, release tooling run by hand such as `dispatch.sh`, other
+workflows, and scripts no build reads) runs no CI on `main` either and cannot replace the run
 the beta waits for, which queues behind the one already going. Only merges by the owner publish, as only those run CI.
 
-Nobody approves these runs, so the `release` environment has no required
-reviewers. This is the owner's decision: the only reviewer was the owner, the same
+Nobody approves these runs, so the `release` and `homebrew` environments have no
+required reviewers. This is the owner's decision: the only reviewer was the owner, the same
 account the signing jobs already require, so approval was never a second person's.
 What protects its keys instead: it deploys only from `main` and
 `release/*`, only administrators may create or update `release/**` branches (a
 repository ruleset), and the signing jobs require the owner as the actor.
-`homebrew`, which only stable releases reach, keeps its reviewer.
+`homebrew`, which only stable releases and promotions reach, has no reviewer either: dispatching them is the owner's approval.
 
 `just release-beta` publishes the same thing by hand, as a GitHub prerelease without
 Homebrew; `just release-promote VERSION` runs `.github/workflows/promote.yml` to
@@ -665,8 +666,13 @@ only), and the workflow audit, and permits skipped platform jobs only for
 confirmed non-code edits. Pull requests run macOS's default-features leg only;
 main runs both. Draft pull requests run nothing until marked ready for review. It also requires the
 Python-only **Website and docs** job whenever the website, a Markdown file, or
-code changed, so a website-only pull request runs that job and no native one
-(`scripts/ci-changes.sh` decides both).
+code changed, so a website-only pull request runs that job and no native one,
+and the **Source and script checks** job whenever code, a script, a workflow or
+a skill helper changed. A script no native job runs or crate test reads, or a
+workflow other than `ci.yml`, starts no native job on a pull request; release
+inputs (`scripts/release`, `release.yml`, `nix.yml`, `.github/actions`) run them
+on main and in the merge queue, since a merge changing them publishes a beta
+(`scripts/ci-changes.sh` decides all of these).
 
 Fork PR execution uses GitHub-hosted runners and read-only permissions. GitHub
 withholds repository secrets from fork `pull_request` runs, including after

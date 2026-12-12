@@ -90,6 +90,8 @@ pub(crate) struct Landing {
     pub(super) label: Option<String>,
     /// The landing chosen; `None` lands in a shell.
     pub(super) chosen: Option<crate::worktree_landing::Landing>,
+    /// What the chosen agent is asked first.
+    pub(super) prompt: Option<String>,
     pub(super) backend: Option<crate::menu::worktree_backend::Backend>,
     /// The repository group the sidebar unfolds to show the checkout.
     pub(super) group: Option<String>,
@@ -121,6 +123,7 @@ impl Landing {
         Self {
             label: label.map(str::to_owned),
             chosen: None,
+            prompt: None,
             backend: None,
             group: None,
             repo: None,
@@ -377,6 +380,12 @@ impl SheprdWindow {
                 .as_ref()
                 .filter(|_| matches!(ask, Ask::Create { .. }))
                 .map(|picker| picker.chosen),
+            prompt: self
+                .menu
+                .landing
+                .as_ref()
+                .filter(|_| matches!(ask, Ask::Create { .. }))
+                .and_then(|picker| picker.prompt.clone()),
             group: self
                 .menu
                 .target
@@ -589,7 +598,20 @@ impl SheprdWindow {
         let chosen = matches!(ask, Ask::Create { .. })
             .then_some(landing.chosen)
             .flatten();
-        if let Some(backend) = landing.backend {
+        let asked = chosen
+            .filter(|chosen| *chosen != crate::worktree_landing::Landing::Terminal)
+            .zip(landing.prompt);
+        if let Some((chosen, prompt)) = asked {
+            let kept = crate::worktree_landing::Kept {
+                backend: landing.backend,
+                label: landing.label,
+                checkout: path.into(),
+                background,
+                endpoint: landing.endpoint,
+                target: landing.target,
+            };
+            self.land_kept_prompted(chosen, prompt, kept, window, cx);
+        } else if let Some(backend) = landing.backend {
             self.land_worktree_backend(
                 backend,
                 chosen,

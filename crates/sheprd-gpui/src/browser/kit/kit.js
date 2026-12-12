@@ -1,13 +1,13 @@
-// Sheprd explainer kit. Sheprd serves this file at /.herdr/kit.js to
+// Sheprd explainer kit. Sheprd serves this file at /.sheprd/kit.js to
 // local pages; it needs kit.css and no other library. Everything it puts on
 // the page goes in through textContent, so data is never parsed as HTML.
 //
-//   HerdrKit.scenario(root, spec)   controls, steps, detail and outcome
-//   HerdrKit.segmented(options)     a row of mutually exclusive buttons
-//   HerdrKit.variants(root, list)   mockup variants with Pick buttons
-//   HerdrKit.send(summary, data)    hand the agent a result (herdr.send)
-//   HerdrKit.rich(text)             `code` and **bold** in plain text
-//   HerdrKit.h(tag, props, ...kids) build an element
+//   SheprdKit.scenario(root, spec)   controls, steps, detail and outcome
+//   SheprdKit.segmented(options)     a row of mutually exclusive buttons
+//   SheprdKit.variants(root, list)   mockup variants with Pick buttons
+//   SheprdKit.send(summary, data)    hand the agent a result (sheprd.send)
+//   SheprdKit.rich(text)             `code` and **bold** in plain text
+//   SheprdKit.h(tag, props, ...kids) build an element
 (function () {
   "use strict";
 
@@ -67,12 +67,13 @@
   // Hands the agent a result through Sheprd, which queues it in the
   // page's notes for the user to send. Elsewhere it is copied instead.
   function send(summary, data) {
-    if (window.herdr) {
+    var bridge = window.sheprd || window.herdr;
+    if (bridge) {
       // Sheprd says itself whether it kept the result, in its notes panel
       // or a warning, so the page never claims a result the app refused.
-      if (window.herdr.send(summary, data)) return true;
+      if (bridge.send(summary, data)) return true;
       toast("Not sent: a result needs a summary or data, at most " +
-        Math.floor(window.herdr.maxDataBytes / 1024) + " KB of JSON");
+        Math.floor(bridge.maxDataBytes / 1024) + " KB of JSON");
       return false;
     }
     var text = summary + (data === undefined ? "" : "\n" + JSON.stringify(data, null, 2));
@@ -272,7 +273,8 @@
     });
   }
 
-  window.HerdrKit = Object.freeze({
+  var inSheprd = Boolean((window.sheprd || window.herdr || {}).available);
+  var kit = Object.freeze({
     h: h,
     rich: rich,
     toast: toast,
@@ -280,6 +282,12 @@
     segmented: segmented,
     scenario: scenario,
     variants: variants,
-    inHerdr: Boolean(window.herdr && window.herdr.available),
+    inSheprd: inSheprd,
+    // The name before the Sheprd rename, for pages written for it.
+    inHerdr: inSheprd,
   });
+  // `HerdrKit` is the kit's name before the Sheprd rename; pages written
+  // for it keep working.
+  window.SheprdKit = kit;
+  window.HerdrKit = kit;
 })();

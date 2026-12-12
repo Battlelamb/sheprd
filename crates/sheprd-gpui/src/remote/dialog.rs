@@ -151,7 +151,9 @@ impl SheprdWindow {
         let owner = cx.entity().downgrade();
         let appearance = (self.config.clone(), self.theme.clone());
         // Opening a window while this one updates: once the update is done.
-        cx.defer(move |cx| open(owner, appearance, address, cx));
+        cx.defer(move |cx| {
+            crate::opening::settled(move |cx| open(owner, appearance, address, cx), cx);
+        });
     }
 }
 
@@ -169,7 +171,7 @@ fn open(
         return;
     }
     let bounds = Bounds::centered(None, size(px(SIZE.0), px(SIZE.1)), cx);
-    match cx.open_window(
+    crate::opening::window(
         crate::aux_window::options(
             bounds,
             size(px(MIN_SIZE.0), px(MIN_SIZE.1)),
@@ -179,10 +181,12 @@ fn open(
             crate::taskbar::mark(window, cx);
             cx.new(|cx| PairingWindow::new(owner, config, theme, address, window, cx))
         },
-    ) {
-        Ok(handle) => cx.set_global(PairingWindowHandle(Some(handle))),
-        Err(_) => tracing::error!("Unable to open the pairing window"),
-    }
+        |opened, cx| match opened {
+            Ok(handle) => cx.set_global(PairingWindowHandle(Some(handle))),
+            Err(_) => tracing::error!("Unable to open the pairing window"),
+        },
+        cx,
+    );
 }
 
 /// Whether the pairing window is open, for tests of what opens it.

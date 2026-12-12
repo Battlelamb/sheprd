@@ -57,7 +57,7 @@ fn the_pull_request_dialogs_show_only_messages_under_en_xa() {
             (Row::Comment, "Git > Comment"),
             (Row::Merge, "Git > Merge"),
         ] {
-            recorder.take();
+            recorder.baseline();
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
                     view.menu.page = Some(Page::Git);

@@ -23,10 +23,14 @@ pub enum WorkOp {
         branch: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<sheprd_backend::WorktreeBackend>,
-        /// The local branch, or `HEAD`, to start from; the dialog shows its
-        /// commit and creates from that.
+        /// What to start from. The dialog preselects a local branch or
+        /// `HEAD`; with `yes`, a remote branch, tag, or commit works too.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
+        /// An absolute folder of the repository to branch, on the caller's
+        /// host; absent, the caller's own workspace's repository.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
         /// Create without the dialog, answering once the worktree's
         /// workspace is kept. Absent from older clients, which open it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

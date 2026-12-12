@@ -9,10 +9,17 @@
 //! the two C functions in [`abi`]. Reading the bytes back checks every
 //! operation again, so a file changed in the container computes nothing a
 //! signature does not back.
+//!
+//! The same interface also draws a chat's Mermaid and DOT fences
+//! ([`Call::Diagram`]) with the desktop's diagram crate, so the phone needs
+//! no second library for them.
 
 pub mod abi;
 mod call;
+mod diagram;
 mod error;
+#[cfg(target_os = "android")]
+pub mod jni;
 
 pub use call::{Call, Draft, MAX_BODIES, MAX_SYNC_OPS, respond};
 pub use error::{Error, Result};

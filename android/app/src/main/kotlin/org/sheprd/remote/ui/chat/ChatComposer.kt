@@ -1,22 +1,40 @@
 package org.sheprd.remote.ui.chat
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,12 +46,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.sheprd.model.TextShortcut
@@ -115,15 +142,15 @@ private fun AttachButton(
     val takesPictures = !picturesFull && !pasting
     Box {
         ComposerButton(Icons.Rounded.Add, "Add a photo or shortcut", onClick = {
-            // Checked on each tap: the clipboard may change while another app is open.
-            canPaste = ClipboardPictures.available(context)
-            if (shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true
+            if (open) {
+                open = false
+            } else {
+                // Checked on each tap: the clipboard may change while another app is open.
+                canPaste = ClipboardPictures.available(context)
+                if (shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true
+            }
         })
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            modifier = Modifier.heightIn(max = 420.dp),
-        ) {
+        AttachMenu(open, onDismiss = { open = false }) {
             if (canPaste) {
                 DropdownMenuItem(
                     text = { Text("Paste Photo") },
@@ -144,7 +171,7 @@ private fun AttachButton(
                     onAttach()
                 },
             )
-            if (shortcuts.isEmpty()) return@DropdownMenu
+            if (shortcuts.isEmpty()) return@AttachMenu
             HorizontalDivider()
             Text(
                 "Shortcuts",
@@ -171,6 +198,98 @@ private fun AttachButton(
         }
     }
 }
+
+/**
+ * The + menu: a Material menu that grows out of the + button and shrinks back
+ * into it at the same pace, where Material's own menu only blinks out. It does
+ * not take focus, as on iOS: a focusable menu takes focus from the draft and
+ * Android then hides the keyboard under it. Without focus it gets neither Back
+ * nor taps outside it, so Back closes it here, and while it is open a clear
+ * layer over the window takes the next tap anywhere else, the + included, and
+ * only closes it, as iOS does.
+ */
+@Composable
+private fun AttachMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val shown = remember { MutableTransitionState(false) }
+    shown.targetState = open
+    if (!shown.currentState && !shown.targetState) return
+    BackHandler(enabled = open, onBack = onDismiss)
+    if (open) {
+        Popup(
+            popupPositionProvider = WholeWindow,
+            properties = PopupProperties(focusable = false, dismissOnClickOutside = false),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(onDismiss) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false).consume()
+                            onDismiss()
+                        }
+                    },
+            )
+        }
+    }
+    val gap = with(LocalDensity.current) { MENU_GAP.roundToPx() }
+    val position = remember(gap) { AboveAnchor(gap) }
+    Popup(
+        popupPositionProvider = position,
+        properties = PopupProperties(focusable = false, dismissOnClickOutside = false),
+    ) {
+        AnimatedVisibility(
+            visibleState = shown,
+            enter = fadeIn(tween(MENU_MOTION_MS)) +
+                scaleIn(tween(MENU_MOTION_MS, easing = FastOutSlowInEasing), 0.8f, MENU_ORIGIN),
+            exit = fadeOut(tween(MENU_MOTION_MS)) +
+                scaleOut(tween(MENU_MOTION_MS, easing = FastOutSlowInEasing), 0.8f, MENU_ORIGIN),
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.extraSmall,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 3.dp,
+                shadowElevation = 3.dp,
+            ) {
+                Column(
+                    Modifier
+                        .padding(vertical = 8.dp)
+                        .width(IntrinsicSize.Max)
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    content = content,
+                )
+            }
+        }
+    }
+}
+
+/** Lays the tap-catching layer over the whole window. */
+private object WholeWindow : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset = IntOffset.Zero
+}
+
+/** Puts the menu's bottom-left corner just above the + button, kept inside the window. */
+private class AboveAnchor(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val y = (anchorBounds.top - gap - popupContentSize.height).coerceAtLeast(0)
+        return IntOffset(x, y)
+    }
+}
+
+private const val MENU_MOTION_MS = 120
+private val MENU_GAP = 4.dp
+private val MENU_ORIGIN = TransformOrigin(0f, 1f)
 
 /** The pictures waiting to be sent, each with its own way out, and a spinner for one still being pasted. */
 @Composable

@@ -49,6 +49,7 @@ server = [
     "dep:sheprd-library",
     "dep:sheprd-traces",
     "dep:sheprd-usage",
+    "dep:sheprd-vcs",
     "dep:socket2",
     "dep:sysinfo",
     "dep:time",
@@ -145,6 +146,7 @@ sheprd-tunnel  = { features = ["tokio"], optional = true, workspace = true }
 sheprd-library = { optional = true, workspace = true }
 sheprd-traces  = { features = ["card"], optional = true, workspace = true }
 sheprd-usage   = { optional = true, workspace = true }
+sheprd-vcs     = { optional = true, workspace = true }
 socket2        = { optional = true, workspace = true }
 # This computer's CPU and memory, shown above its workspaces on a phone.
 sysinfo        = { optional = true, workspace = true }

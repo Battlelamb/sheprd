@@ -109,6 +109,14 @@ class VaultMatchingTests {
     }
 
     @Test
+    fun `a command's request answers only its own card`() {
+        val command = request.copy(id = "cmd-1", source = VaultRequestSource.COMMAND)
+        assertNull(VaultMatching.request(listOf(command), "p-12", request.key, request.dest))
+        assertEquals("cmd-1", VaultMatching.request(listOf(request, command), "p-12", request.key, request.dest, "cmd-1")?.id)
+        assertNull(VaultMatching.request(listOf(request), "p-12", request.key, request.dest, "cmd-1"))
+    }
+
+    @Test
     fun receiptsAreWorded() {
         assertEquals("Written to .env.local", VaultWording.written("env-file:.env.local"))
         assertEquals("Written to .secrets/deploy_key", VaultWording.written("file:.secrets/deploy_key"))

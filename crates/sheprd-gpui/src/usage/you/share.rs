@@ -3,14 +3,18 @@
 //! beside the person's downloads; then X opens with the post's text filled
 //! in, and a toast says to paste the card.
 
-use super::app_now;
 use crate::{SheprdWindow, i18n::fl};
 use gpui::{ClipboardItem, Context, Image, ImageFormat};
-use sheprd_traces::habits::{Summary, card, share};
+use sheprd_traces::habits::{
+    Summary,
+    card::{self, Design},
+    share,
+};
 use std::{
     fs::OpenOptions,
     io::{self, Write},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Where the card is saved: Downloads when there is one, else the app's
@@ -28,14 +32,15 @@ fn folder() -> Option<PathBuf> {
     })
 }
 
-/// `Sheprd-You-30d-2026-12-09.png`, or `…-2.png` and on when taken.
-fn name(summary: &Summary, attempt: u32) -> String {
+/// `Sheprd-You-30d-receipt-2026-12-09.png`, or `…-2.png` and on when taken.
+fn name(summary: &Summary, design: Design, attempt: u32) -> String {
     let date = chrono::Local::now().date_naive();
     let range = summary.range.as_str();
+    let design = design.as_str();
     if attempt == 0 {
-        format!("Sheprd-You-{range}-{date}.png") // i18n: data
+        format!("Sheprd-You-{range}-{design}-{date}.png") // i18n: data
     } else {
-        format!("Sheprd-You-{range}-{date}-{}.png", attempt + 1) // i18n: data
+        format!("Sheprd-You-{range}-{design}-{date}-{}.png", attempt + 1) // i18n: data
     }
 }
 
@@ -67,11 +72,11 @@ impl Failure {
 /// Draws the card and saves it in `folder` under a name no file holds
 /// yet: creating it fails on anything already there, a link included, so
 /// a save never writes through to another file.
-fn draw(summary: &Summary, folder: &Path) -> Result<(Vec<u8>, PathBuf), Failure> {
-    let png = card::png(summary).map_err(Failure::Draw)?;
+fn draw(summary: &Summary, design: Design, folder: &Path) -> Result<(Vec<u8>, PathBuf), Failure> {
+    let png = card::png(summary, design).map_err(Failure::Draw)?;
     let mut last = None;
     for attempt in 0..ATTEMPTS {
-        let path = folder.join(name(summary, attempt));
+        let path = folder.join(name(summary, design, attempt));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 file.write_all(&png)
@@ -94,20 +99,22 @@ impl SheprdWindow {
         self.usage_you.sharing.is_some()
     }
 
-    /// Copies and saves the card for the summary shown, then opens X.
-    pub(super) fn share_usage_you(&mut self, cx: &mut Context<Self>) {
+    /// Copies and saves the card of `summary`, the one the picker
+    /// previewed, in `design`, then opens X with its text.
+    pub(super) fn share_usage_you(
+        &mut self,
+        design: Design,
+        summary: Arc<Summary>,
+        cx: &mut Context<Self>,
+    ) {
         if self.usage_you.sharing.is_some() {
             return;
         }
-        let Some(shown) = self.usage_you.summary.clone() else {
-            return;
-        };
-        let mut summary = (*shown).clone();
-        summary.app = app_now(&shown, &self.usage_you.seen);
+        self.usage_you.design = design;
         let intent = share::intent(&summary);
         let work = cx.background_executor().spawn(async move {
             let folder = folder().ok_or(Failure::NoFolder)?;
-            draw(&summary, &folder)
+            draw(&summary, design, &folder)
         });
         self.usage_you.sharing = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -142,10 +149,13 @@ impl SheprdWindow {
 #[cfg(test)]
 mod tests {
     use super::{Failure, draw, name};
-    use sheprd_traces::habits::{Query, Range, Summary, card};
+    use sheprd_traces::habits::{
+        Query, Range, Summary,
+        card::{self, Design},
+    };
 
     fn drawn(summary: &Summary, dir: &std::path::Path) -> Option<std::path::PathBuf> {
-        match draw(summary, dir) {
+        match draw(summary, Design::Receipt, dir) {
             Ok((png, path)) => {
                 assert!(png.starts_with(b"\x89PNG"));
                 Some(path)
@@ -159,16 +169,16 @@ mod tests {
     #[test]
     fn the_card_never_writes_over_a_file_already_there() {
         let summary = Summary::empty(&Query::ending(Range::Week, 1_794_916_800_000, 0, None));
-        assert!(name(&summary, 0).starts_with("Sheprd-You-7d-"));
-        assert!(name(&summary, 1).ends_with("-2.png"));
+        assert!(name(&summary, Design::Receipt, 0).starts_with("Sheprd-You-7d-receipt-"));
+        assert!(name(&summary, Design::Receipt, 1).ends_with("-2.png"));
         let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
         // Someone else's file, or a link to one, at the card's name stays.
-        let taken = dir.path().join(name(&summary, 0));
+        let taken = dir.path().join(name(&summary, Design::Receipt, 0));
         std::fs::write(&taken, b"theirs").unwrap_or_else(|error| panic!("{error}"));
         let Some(path) = drawn(&summary, dir.path()) else {
             return;
         };
         assert_eq!(std::fs::read(&taken).ok().as_deref(), Some(&b"theirs"[..]));
-        assert_eq!(path, dir.path().join(name(&summary, 1)));
+        assert_eq!(path, dir.path().join(name(&summary, Design::Receipt, 1)));
     }
 }

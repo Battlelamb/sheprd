@@ -11,13 +11,7 @@ struct StartChoiceRow: View {
     var body: some View {
         let choice = model.startChoice(for: agent)
         Menu {
-            if !choice.offered.isEmpty {
-                Picker("Mode", selection: mode(choice)) {
-                    Text("Agent's Default").tag(String?.none)
-                    ForEach(choice.offered) { Text($0.name).tag(Optional($0.id)) }
-                }
-            }
-            Toggle("Auto-accept", isOn: autoAccept(choice))
+            StartChoiceItems(agent: agent)
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: choice.bypasses ? "bolt.shield.fill" : "shield")
@@ -45,6 +39,23 @@ struct StartChoiceRow: View {
     private func summary(_ choice: StartChoice) -> String {
         let mode = choice.picked?.name ?? "Agent's default"
         return choice.autoAccept ? "\(mode) · Auto-accept" : mode
+    }
+}
+
+/// The choices themselves, for a menu that says elsewhere what they are.
+struct StartChoiceItems: View {
+    @Environment(AppModel.self) private var model
+    let agent: String
+
+    var body: some View {
+        let choice = model.startChoice(for: agent)
+        if !choice.offered.isEmpty {
+            Picker("Mode", selection: mode(choice)) {
+                Text("Agent's Default").tag(String?.none)
+                ForEach(choice.offered) { Text($0.name).tag(Optional($0.id)) }
+            }
+        }
+        Toggle("Auto-accept", isOn: autoAccept(choice))
     }
 
     private func mode(_ choice: StartChoice) -> Binding<String?> {

@@ -587,6 +587,7 @@ async fn second_window(first: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> 
         .context("the daemon has only one workspace to show")?;
     let second = cx
         .update(|cx| open_window(target, updater::Updater::secondary(), cx, false))
+        .await
         .context("opening a second window")?;
     if AnyWindowHandle::from(second) == AnyWindowHandle::from(first) {
         bail!("the second window replaced the first");

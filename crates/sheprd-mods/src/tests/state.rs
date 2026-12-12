@@ -29,8 +29,8 @@ fn every_topic_reaches_the_view() {
         .collect::<Vec<_>>()
         .join(", ");
     let main = format!(
-        "local ui = require(\"@herdr/ui\")\n\
-         return herdr.mod {{ watch = {{ {watch} }}, view = function(_, app)\n\
+        "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod {{ watch = {{ {watch} }}, view = function(_, app)\n\
            return ui.text(app.hosts[1].name .. app.workspaces[1].tabs[1].name\n\
              .. app.agents.idle[1].name .. app.focus.host .. app.usage[1].used\n\
              .. app.pull_request.number .. app.chat.plan[1].content\n\
@@ -194,10 +194,10 @@ fn chat_rail_place_actions_and_effects_validate() {
     assert!(view("ui.row { open_url = 'https://example.com/a\\nb', ui.text('x') }").is_err());
 
     let mut module = load(
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            update = function(state, msg)\n\
-             return state, { herdr.chat_inspect('c1'), herdr.chat_stop('c2'), herdr.open_url('https://example.com'), herdr.chat_draft_greptile('sec-1'), herdr.chat_refresh_greptile(), herdr.chat_trigger_greptile() }\n\
+             return state, { sheprd.chat_inspect('c1'), sheprd.chat_stop('c2'), sheprd.open_url('https://example.com'), sheprd.chat_draft_greptile('sec-1'), sheprd.chat_refresh_greptile(), sheprd.chat_trigger_greptile() }\n\
            end,\n\
            view = function() return ui.text('ok') end\n\
          }",
@@ -219,10 +219,10 @@ fn chat_rail_place_actions_and_effects_validate() {
     );
 
     let mut bad_url = load(
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            update = function(state, msg)\n\
-             return state, { herdr.open_url('https://example.com/a b') }\n\
+             return state, { sheprd.open_url('https://example.com/a b') }\n\
            end,\n\
            view = function() return ui.text('ok') end\n\
          }",
@@ -256,10 +256,10 @@ fn review_actions_and_effects_take_their_new_names() {
     assert!(view("ui.row { draft_review = 'a', draft_greptile = 'b', ui.text('x') }").is_err());
 
     let mut module = load(
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            update = function(state, msg)\n\
-             return state, { herdr.chat_draft_review('mine:sec-1'), herdr.chat_refresh_reviews(), herdr.chat_trigger_review() }\n\
+             return state, { sheprd.chat_draft_review('mine:sec-1'), sheprd.chat_refresh_reviews(), sheprd.chat_trigger_review() }\n\
            end,\n\
            view = function() return ui.text('ok') end\n\
          }",

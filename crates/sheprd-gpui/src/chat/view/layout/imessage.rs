@@ -337,7 +337,7 @@ fn bubble(content: Div, fill: u32, tail: Option<Side>, look: &Look<'_>) -> Div {
 /// `side` the bubble's edge running down into a point that curls out past it,
 /// its foot flat with the bubble's bottom. One path, so no seam shows where
 /// the tail meets the bubble.
-fn outline(bubble: Bounds<Pixels>, side: Side, scale: f32) -> Result<Path<Pixels>> {
+fn outline(bubble: Bounds<Pixels>, side: Side, scale: f32) -> Result<Path> {
     let (left, top, right, bottom) = (
         f32::from(bubble.left()),
         f32::from(bubble.top()),

@@ -6,6 +6,7 @@ use super::{
     Listed,
     agents::{groups::Groups, listed::listed_agents, panel_agents},
     visible_workspace_entries,
+    workspaces::visible_workspace_rows,
 };
 use crate::{SheprdWindow, controls::Command, state::LiveState};
 use gpui::{App, Context, Window};
@@ -59,17 +60,6 @@ impl SheprdWindow {
             .extend(projects.map(|project| project.workspace()));
         sessions.herdr_1 = Some(Arc::new(local));
         sessions
-    }
-
-    pub(super) fn live_workspace_count(
-        &self,
-        rows: &[sheprd_session::Workspace],
-        cx: &App,
-    ) -> usize {
-        let endpoint = &self.endpoints[self.selected_endpoint].id;
-        rows.iter()
-            .position(|row| self.is_closed_project_row(endpoint, &row.id, cx))
-            .unwrap_or(rows.len())
     }
 
     pub(crate) fn sidebar_fold_key(&self, id: &str, cx: &App) -> Option<String> {
@@ -178,16 +168,53 @@ impl SheprdWindow {
                 };
                 let sessions = self.sidebar_sessions(index, cx);
                 let session = sessions.merged();
-                visible_workspace_entries(
+                let endpoint = &self.endpoints[index];
+                let entries = visible_workspace_rows(
                     &session.workspaces,
                     collapsed,
                     &self.config.sidebar_style.workspace_groups,
+                );
+                // Stepping skips worktrees folded behind an "N older" row
+                // only while the list that folds them is the one drawn: the
+                // rail and the merged-hosts list show every row.
+                if !self.folds_older_rows() {
+                    return entries
+                        .into_iter()
+                        .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
+                        .collect::<Vec<_>>();
+                }
+                let activity = self.device_activity(
+                    index,
+                    endpoint,
+                    index == self.selected_endpoint,
+                    &session,
+                    self.kept_in_front(),
+                    cx,
+                );
+                self.fold_older_rows(
+                    &endpoint.id,
+                    &session.workspaces,
+                    entries,
+                    Some(&activity),
+                    collapsed,
+                    cx,
                 )
+                .entries
                 .into_iter()
                 .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
                 .collect::<Vec<_>>()
             })
             .collect()
+    }
+
+    /// Whether the drawn Spaces list folds dormant worktrees behind an
+    /// "N older" row: the expanded per-host list does; the compact rail, the
+    /// merged-hosts list, and the Devices layout do not.
+    pub(super) fn folds_older_rows(&self) -> bool {
+        let merged = self.endpoints.len() > 1 && self.merge_hosts_active();
+        self.sidebar_mode() != super::rail::SidebarMode::Rail
+            && self.config.layout.mode.lists_workspaces()
+            && !merged
     }
 
     /// The agents the panel paints, by host index, in its order: every

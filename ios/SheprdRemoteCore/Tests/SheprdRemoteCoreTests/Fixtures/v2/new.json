@@ -37,6 +37,7 @@
       "name": "Pi"
     }
   ],
+  "asks": true,
   "home": "/Users/me",
   "recent": [
     "/Users/me/code/herdr-gpui"

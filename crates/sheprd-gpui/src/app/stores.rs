@@ -39,11 +39,16 @@ pub(crate) struct Stores {
 
 impl Stores {
     /// Reads the user's stores when `personal`, else takes the defaults.
-    /// Fails only when another client holds the saved tabs, which this one
-    /// must not open beside it.
+    /// A personal app first settles whether it is the primary or a
+    /// secondary beside one ([`crate::instance`]); a secondary reads them
+    /// all but saves none. Fails only when the primary's saved tabs stay
+    /// held by another client, such as the remote control daemon.
     pub(crate) fn load(personal: bool) -> std::io::Result<Self> {
         fn read<T: Default>(personal: bool, load: impl FnOnce() -> T) -> T {
             if personal { load() } else { T::default() }
+        }
+        if personal {
+            crate::instance::claim();
         }
         let browser_tabs = if personal {
             crate::browser::Store::load()?

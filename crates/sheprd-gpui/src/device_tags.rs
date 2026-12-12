@@ -229,6 +229,12 @@ pub(crate) struct DeviceTags {
     saving: Arc<Mutex<Option<Arc<Tags>>>>,
     /// Held by the writer across a write, so they land one at a time.
     writing: Arc<Mutex<()>>,
+    /// A secondary app's (see [`crate::instance`]): it reads each daemon's
+    /// tags but offers none, so its edits end with it.
+    read_only: bool,
+    /// The devices a read-only copy edited, which keep the edit here rather
+    /// than take their daemon's tags.
+    kept: BTreeSet<String>,
 }
 
 impl Global for DeviceTags {}
@@ -239,6 +245,7 @@ impl DeviceTags {
         let file = crate::preferences::state_dir().map(|dir| dir.join(FILE));
         cx.set_global(Self {
             file: file.clone(),
+            read_only: crate::instance::is_secondary(),
             ..Self::default()
         });
         let read = cx
@@ -283,6 +290,10 @@ impl DeviceTags {
                 return false;
             }
             this.tags = Arc::new(copy);
+            if this.read_only {
+                this.kept.insert(id.to_owned());
+                return true;
+            }
             let link = this.links.entry(id.to_owned()).or_default();
             link.due = true;
             link.standing = Standing::Waiting;
@@ -327,7 +338,8 @@ impl DeviceTags {
                     Daemon::Local => LOCAL_INTERVAL,
                     Daemon::Remote(_) => crate::stagger::period(id, REMOTE_INTERVAL),
                 };
-                !link.is_some_and(|link| link.running)
+                !this.kept.contains(*id)
+                    && !link.is_some_and(|link| link.running)
                     && link.is_none_or(|link| {
                         link.due || link.last.is_none_or(|last| last.elapsed() >= interval)
                     })
@@ -340,6 +352,7 @@ impl DeviceTags {
             link.due = false;
             link.last = Some(Instant::now());
             let offered_ms = offer.updated_ms;
+            let offer = (!cx.global::<Self>().read_only).then_some(offer);
             let task = cx
                 .background_executor()
                 .spawn(async move { sync::exchange(&daemon, offer, &AtomicBool::new(false)) });
@@ -372,7 +385,7 @@ impl DeviceTags {
             if !link.due {
                 link.standing = standing;
             }
-            let Some(stood) = stood else {
+            let Some(stood) = stood.filter(|_| !this.kept.contains(id)) else {
                 return false;
             };
             let mut copy = (*this.tags).clone();
@@ -406,9 +419,11 @@ impl DeviceTags {
         })
     }
 
+    /// Writes the copy off the UI thread; a read-only copy leaves the file
+    /// to the primary app.
     fn save(cx: &mut App) {
         let this = cx.global::<Self>();
-        let Some(file) = this.file.clone().filter(|_| this.loaded) else {
+        let Some(file) = this.file.clone().filter(|_| this.loaded && !this.read_only) else {
             return;
         };
         let (saving, writing) = (this.saving.clone(), this.writing.clone());

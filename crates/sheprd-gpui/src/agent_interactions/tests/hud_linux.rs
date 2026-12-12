@@ -45,6 +45,7 @@ fn sample_interaction(directive: BlockDirective, body: &str) -> ActiveInteractio
         snoozed_until: None,
         expires_at: None,
         feedback: None,
+        offered: None,
     }
 }
 

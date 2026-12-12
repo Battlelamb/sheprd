@@ -59,6 +59,10 @@ pub(super) fn open(
     origin: Option<MainWindow>,
     cx: &mut App,
 ) {
+    crate::opening::settled(move |cx| open_settled(hosts, roots, origin, cx), cx);
+}
+
+fn open_settled(hosts: Vec<HostRow>, roots: Vec<String>, origin: Option<MainWindow>, cx: &mut App) {
     if let Some(handle) = cx.default_global::<Handle>().0 {
         let (again, roots_again, origin_again) = (hosts.clone(), roots.clone(), origin.clone());
         let shown = handle.update(cx, |this, window, cx| {
@@ -73,9 +77,9 @@ pub(super) fn open(
         }
     }
     let bounds = Bounds::centered(None, size(px(760.), px(640.)), cx);
-    let opened = cx.open_window(
+    crate::opening::window(
         crate::aux_window::options(bounds, size(px(480.), px(360.)), &fl!("host-setup-title")),
-        |window, cx| {
+        move |window, cx| {
             crate::taskbar::mark(window, cx);
             cx.new(|cx| {
                 let mut this = HostSetupWindow::new(window, origin, cx);
@@ -83,11 +87,12 @@ pub(super) fn open(
                 this
             })
         },
+        |opened, cx| match opened {
+            Ok(handle) => cx.set_global(Handle(Some(handle))),
+            Err(error) => tracing::error!(%error, "Unable to open the host setup window"),
+        },
+        cx,
     );
-    match opened {
-        Ok(handle) => cx.set_global(Handle(Some(handle))),
-        Err(error) => tracing::error!(%error, "Unable to open the host setup window"),
-    }
 }
 
 /// The setup in the open window, for tests.

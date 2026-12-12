@@ -155,6 +155,8 @@ pub(crate) struct WorktreeSource {
     /// The workspace name for a typed branch. Left empty, the daemon keeps its
     /// own default label.
     pub(super) name: Entity<SearchInput>,
+    /// What the new checkout's agent is asked first.
+    pub(super) prompt: Entity<crate::multiline_input::MultilineInput>,
     /// The branch the dialog opened with, proposed again once the name has
     /// nothing to derive a branch from.
     proposal: String,
@@ -404,12 +406,14 @@ impl SheprdWindow {
             .as_ref()
             .and_then(|target| target.base.clone());
         let base = super::worktree_base::BasePicker::new(linked, cx);
+        let prompt = self.new_worktree_prompt(cx);
         self.menu.worktree = Some(WorktreeSource {
             tab: Tab::New,
             backend: None,
             last_backend: crate::worktree_landing::Remembered::backend(cx),
             search,
             name,
+            prompt,
             written: proposal.clone(),
             proposal,
             filtered: Vec::new(),

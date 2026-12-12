@@ -55,6 +55,22 @@ elif args[0] == "get":
 '''
 
 
+def system_path(root):
+    """The system's tools, linked into `root`, without an installed Sheprd
+    or Herdr: an installed herdr-core in /usr/bin would answer instead of
+    the fixture peer in ~/.local/bin."""
+    tools = Path(root) / "system-path"
+    tools.mkdir()
+    for folder in (os.path.dirname(sys.executable), "/usr/bin", "/bin"):
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+            # lexists: a dangling link reached twice (/bin is often /usr/bin)
+            # must not be linked again.
+            if name.startswith(("sheprd", "herdr")) or name == "hc" or os.path.lexists(tools / name):
+                continue
+            os.symlink(os.path.join(folder, name), tools / name)
+    return str(tools)
+
+
 class FeedbackProtocol(unittest.TestCase):
     def run_shim(self, mode="notes", args=()):
         with tempfile.TemporaryDirectory() as directory:
@@ -63,7 +79,7 @@ class FeedbackProtocol(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             binary.write_text(f"#!{sys.executable}\n" + PEER)
             binary.chmod(0o755)
-            env = {"HOME": directory, "PATH": os.path.dirname(sys.executable) + ":/usr/bin:/bin",
+            env = {"HOME": directory, "PATH": system_path(directory),
                    "HC_TERMINAL_ID": "t3", "MODE": mode}
             command = ["/bin/sh", str(SHIM), "browser", "feedback", "--json", *args]
             if mode == "interrupt":

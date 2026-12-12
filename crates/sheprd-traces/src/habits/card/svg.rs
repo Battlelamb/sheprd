@@ -3,9 +3,10 @@
 //! from numbers and fixed words, so nothing needs escaping.
 
 use super::{HEIGHT, WIDTH};
+use crate::card::mark;
 use crate::habits::{
-    Summary,
-    share::{grouped, hours, night_share, period, persona},
+    Day, Summary,
+    share::{grouped, hours, night_share, per_day, period, persona},
 };
 use std::fmt::Write;
 
@@ -45,24 +46,7 @@ pub(super) fn draw(summary: &Summary) -> String {
 
 /// Sheprd's mark and name, the span, and the persona.
 fn header(out: &mut String, summary: &Summary) {
-    let (x, y, r) = (78., 68., 13.);
-    let d = r * std::f32::consts::FRAC_1_SQRT_2;
-    let _ = write!(
-        out,
-        r#"<g stroke="{INK}" stroke-width="3.2" stroke-linecap="round"><line x1="{x}" y1="{}" x2="{x}" y2="{}"/><line x1="{}" y1="{y}" x2="{}" y2="{y}"/><line x1="{}" y1="{}" x2="{}" y2="{}"/><line x1="{}" y1="{}" x2="{}" y2="{}"/></g>"#,
-        y - r,
-        y + r,
-        x - r,
-        x + r,
-        x - d,
-        y - d,
-        x + d,
-        y + d,
-        x - d,
-        y + d,
-        x + d,
-        y - d,
-    );
+    mark(out, (78., 68., 13.), INK, 3.2);
     let _ = write!(
         out,
         r#"<text x="104" y="76" font-size="24" font-weight="700" fill="{INK}">Sheprd</text><text x="196" y="76" font-size="24" fill="{MUTED}">· my {}</text>"#,
@@ -123,7 +107,11 @@ fn tiles(out: &mut String, summary: &Summary) {
             "current streak",
         ),
         (grouped(totals.worktrees), "new worktrees"),
-        (grouped(totals.active_days), "active days"),
+        if summary.daily.days > 0 {
+            (per_day(summary.daily.active_ms), "a day with Sheprd")
+        } else {
+            (grouped(totals.active_days), "active days")
+        },
         (grouped(totals.phone_prompts), "from my phone"),
         sixth,
     ];
@@ -141,10 +129,9 @@ fn tiles(out: &mut String, summary: &Summary) {
     }
 }
 
-/// A bar per day: your hours under your agents'. A long span starts at its
-/// first day with work, so a year begun midway still fills the width.
-fn days(out: &mut String, summary: &Summary) {
-    let (left, right, base, tall) = (64., 1136., 600., 168.);
+/// The span's days from its first with work, keeping at least 30, so a
+/// long span begun midway still fills the width.
+pub(super) fn worked_days(summary: &Summary) -> &[Day] {
     let first = if summary.days.len() > 30 {
         summary
             .days
@@ -155,7 +142,14 @@ fn days(out: &mut String, summary: &Summary) {
     } else {
         0
     };
-    let shown = summary.days.get(first..).unwrap_or_default();
+    summary.days.get(first..).unwrap_or_default()
+}
+
+/// A bar per day: your hours under your agents'. A long span starts at its
+/// first day with work, so a year begun midway still fills the width.
+fn days(out: &mut String, summary: &Summary) {
+    let (left, right, base, tall) = (64., 1136., 600., 168.);
+    let shown = worked_days(summary);
     let count = shown.len().max(1);
     let step = (right - left) / count as f32;
     let gap = if count > 120 { 0. } else { step * 0.25 };

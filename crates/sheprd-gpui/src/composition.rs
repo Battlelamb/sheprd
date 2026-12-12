@@ -1,7 +1,7 @@
 //! How a Windows window reaches the screen. A page is a child window, so it
 //! shows only if GPUI's drawing stays below the window's children. GPUI's
 //! DirectComposition target used to be topmost, which hid every page behind
-//! GPUI's opaque paint (#826); since gpui-pre 0.3.12 it sits below them.
+//! GPUI's opaque paint (#826); since gpui-pre 0.3.12 it has sat below them.
 //!
 //! Opaque windows still start without DirectComposition: GPUI then draws into
 //! the window itself, and a page that is not repainting survives a lost GPU

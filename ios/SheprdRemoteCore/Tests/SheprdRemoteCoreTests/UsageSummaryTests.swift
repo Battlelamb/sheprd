@@ -131,8 +131,15 @@ struct UsageSummaryTests {
         #expect(DemoData.usageSummary(of: "other", range: .month, now: now) == nil)
         for range in UsageSummary.Range.allCases {
             let first = try #require(DemoData.usageSummary(of: DemoData.studio.device, range: range, now: now, offsetMinutes: 60))
-            let again = DemoData.usageSummary(of: DemoData.studio.device, range: range, now: now, offsetMinutes: 60)
-            #expect(first == again)
+            // Many times, with other dictionaries kept between them: one's
+            // order follows its address, which a bare loop would reuse.
+            var kept: [[String: (tokens: Int64, cost: Double)]] = []
+            for turn in 0..<50 {
+                kept.append(["claude": (Int64(turn), 0), "codex": (0, 0), "pi": (0, 0)])
+                let again = DemoData.usageSummary(of: DemoData.studio.device, range: range, now: now, offsetMinutes: 60)
+                try #require(first == again)
+            }
+            #expect(kept.count == 50)
             #expect(first.range == range)
             #expect(first.bucket == (range == .day ? .hour : .day))
             #expect(first.series.count == ["24h": 24, "7d": 7, "30d": 30, "90d": 90][range.rawValue])
@@ -153,5 +160,50 @@ struct UsageSummaryTests {
         #expect(build.hosts.map(\.key) == ["demo-host-build"])
         #expect(build.machines.count == 2)
         #expect(build.totals.processed < month.totals.processed)
+    }
+
+    // MARK: Cost card
+
+    @Test func costCardDesignsAndTheirDemoCards() {
+        #expect(CostCardDesign.allCases.map(\.rawValue) == ["classic", "receipt"])
+        #expect(CostCardDesign.classic.pixelSize == (1200, 675))
+        #expect(CostCardDesign.receipt.pixelSize == (1080, 1350))
+        #expect(CostCardDesign.receipt.demoResource == "cost-card-demo-receipt")
+        #expect(CostCardDesign.stored("story") == .classic)
+        #expect(CostCardDesign.drawn(nil) == .classic)
+        #expect(CostCardDesign.drawn("receipt") == .receipt)
+    }
+
+    @Test func theCostPostSaysWhatWasSpent() {
+        var summary = UsageSummary(
+            range: .month, since: 0, until: 1, bucket: .day,
+            totals: UsageTotals(processed: 182_000_000, cost: UsageCost(input: 1000, output: 234.4), sessions: 412),
+            models: [UsageShare(key: "claude-opus-4-5", label: "Claude Opus 4.5", tokens: 1, cost: 1)]
+        )
+        #expect(UsageFormat.shareText(summary)
+            == "My last 30 days with Sheprd: $1,234 of tokens (182M) across 412 sessions, mostly Claude Opus 4.5. https://sheprd.org")
+        summary.range = .day
+        summary.totals = UsageTotals(processed: 950, cost: UsageCost(output: 4.5), sessions: 1)
+        summary.models = []
+        #expect(UsageFormat.shareText(summary) == "My last 24 hours with Sheprd: $4.50 of tokens (950) across 1 session. https://sheprd.org")
+    }
+
+    @Test func aUsageSummaryRoundTripsThroughItsJSON() throws {
+        let summary = UsageSummary(
+            range: .week, since: 0, until: 1, bucket: .day,
+            totals: UsageTotals(tokens: UsageTokens(input: 1, cacheWrite5m: 2, cacheRead: 3), processed: 6,
+                                cost: UsageCost(cacheWrite: 0.5), fastCost: 0.25, sessions: 1, active: 1),
+            series: [UsagePoint(start: 0, agents: [UsageAgentPoint(agent: "claude", tokens: 6, cost: 0.5)])],
+            models: [UsageShare(key: "m", label: "M", agent: "claude", tokens: 6, cost: 0.5, priced: false)],
+            sessions: [UsageSession(id: "s", agent: "claude", host: "h", startedAt: 5, tokens: 6, cost: 0.5)],
+            machines: [UsageMachine(id: "h", label: "studio")]
+        )
+        let data = try JSONEncoder().encode(summary)
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let totals = try #require(json["totals"] as? [String: Any])
+        #expect(totals["fast_cost"] as? Double == 0.25)
+        #expect((totals["tokens"] as? [String: Any])?["cache_write_5m"] as? Int == 2)
+        #expect((json["sessions"] as? [[String: Any]])?.first?["started_at"] as? Int == 5)
+        #expect(try JSONDecoder().decode(UsageSummary.self, from: data) == summary)
     }
 }

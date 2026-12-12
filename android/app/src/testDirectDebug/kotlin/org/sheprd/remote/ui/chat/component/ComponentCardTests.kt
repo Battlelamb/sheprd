@@ -128,8 +128,8 @@ class ComponentCardTests {
     fun aFieldDropsAnEditTheComponentRefuses() {
         show(
             """
-            local ui = require("@herdr/ui")
-            return herdr.mod {
+            local ui = require("@sheprd/ui")
+            return sheprd.mod {
               init = function() return { port = "" } end,
               update = function(state, msg)
                 if not string.find(msg.value, "%D") then state.port = msg.value end
@@ -196,8 +196,8 @@ class ComponentCardTests {
     fun aFailureSaysWhyAndRunsAgain() {
         show(
             """
-            local ui = require("@herdr/ui")
-            return herdr.mod {
+            local ui = require("@sheprd/ui")
+            return sheprd.mod {
               update = function(state, msg) error("no network") end,
               view = function() return ui.button { label = "Try", msg = "x" } end,
             }
@@ -233,8 +233,8 @@ class ComponentCardTests {
     fun aNarrowRangeOfLargeNumbersSlides() {
         show(
             """
-            local ui = require("@herdr/ui")
-            return herdr.mod {
+            local ui = require("@sheprd/ui")
+            return sheprd.mod {
               init = function() return { at = 1700000000 } end,
               update = function(state, msg) state.at = msg.value return state end,
               view = function(state)

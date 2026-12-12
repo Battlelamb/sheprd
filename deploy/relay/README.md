@@ -53,7 +53,7 @@ its tag kept beside it for people:
 | `moby/buildkit:v0.34.2@sha256:…` | `.github/workflows/relay-image.yml` | by hand: Dependabot does not read `run:` lines |
 | cosign v2.6.5, by SHA-256 per architecture | `cloud-init.yml`'s `start.sh` | by hand, from the release's signed `cosign_checksums.txt`, in step with the version `relay-image.yml` signs with |
 | `gcr.io/distroless/static-debian12:nonroot@sha256:…` | `crates/sheprd-relay/Dockerfile` | Dependabot (`docker`) |
-| `rust:1.99.0-alpine3.22@sha256:…` | `crates/sheprd-relay/Dockerfile`, the `RUST_IMAGE` default | by hand, with the toolchain: Dependabot does not read `ARG` defaults |
+| `rust:1.100.1-alpine3.22@sha256:…` | `crates/sheprd-relay/Dockerfile`, the `RUST_IMAGE` default | by hand, with the toolchain: Dependabot does not read `ARG` defaults |
 
 To move cosign, take the two hashes from the release's checksums after
 checking that file's own signature:

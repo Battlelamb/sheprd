@@ -50,7 +50,7 @@ impl TerminalPainter {
         // cells and the cursor it covers. It clips to the input area, so text
         // wider than a popup never paints over the pane beneath it.
         window.with_content_mask(Some(ContentMask { bounds: grid }), |window| {
-            window.paint_layer(bounds, |window| {
+            window.paint_layer(|window| {
                 window.paint_quad(fill(bounds, rgb(self.theme.background)));
                 window.paint_quad(fill(
                     Bounds::new(

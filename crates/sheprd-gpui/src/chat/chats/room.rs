@@ -11,10 +11,13 @@
 
 use super::ChatPane;
 use crate::chat::{Error, Target};
+use gpui::{Image, RenderImage};
+use std::sync::Arc;
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
 };
+use uuid::Uuid;
 
 /// Chats kept resting at once, beyond the attached ones. Each holds a
 /// transcript its program bounds, and no connection or thread. Sized to hold
@@ -114,7 +117,15 @@ impl super::Chats {
                 continue;
             }
             pane.prepared.visuals.clear();
-            self.released.extend(pane.prepared.visuals.take_released());
+            // The library's pictures are read again when next opened.
+            if let Some(viewer) = pane.viewer.take_if(|viewer| viewer.is_shared()) {
+                let (textures, thumbs) = viewer.into_released();
+                pane.prepared.visuals.release(textures);
+                self.released.thumbs.extend(thumbs);
+            }
+            self.released
+                .textures
+                .extend(pane.prepared.visuals.take_released());
             self.closed_pages
                 .extend(pane.pages.drain(..).map(|page| page.id));
             self.flushed_shortcut_uses
@@ -248,6 +259,14 @@ impl ChatPane {
         // the textures were already released when it was set aside.
         self.prepared.visuals = Default::default();
     }
+}
+
+/// What panes no longer attached drew, for the window to let go of.
+#[derive(Default)]
+pub(crate) struct Released {
+    pub(crate) textures: Vec<Arc<RenderImage>>,
+    /// Library thumbnails a picture viewer drew, by item.
+    pub(crate) thumbs: Vec<(Uuid, Arc<Image>)>,
 }
 
 /// The panes on screen, most recently seen first.

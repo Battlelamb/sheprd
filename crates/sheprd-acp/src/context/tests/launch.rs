@@ -33,6 +33,8 @@ fn the_agent_is_told_it_is_a_chat_and_how_to_start_another() {
         note.contains("/Apps/Sheprd.app/sheprd worktree create BRANCH --base BASE --yes --json")
     );
     assert!(note.contains("never run `git worktree add`"));
+    assert!(note.contains("`origin/main`, a tag, or a commit work too"));
+    assert!(note.contains("for another repository add `--cwd DIR`"));
     assert_eq!(context.before(None), None);
 }
 

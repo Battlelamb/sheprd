@@ -2,6 +2,7 @@
 //! The caller supplies the compile-time HERDR_UPDATE_PUBLIC_KEY, never a secret.
 
 use super::UpdateChannel;
+mod changelog;
 mod format;
 mod host;
 mod host_agent;
@@ -9,6 +10,7 @@ mod host_chat;
 mod packed;
 mod repository;
 use super::error::{Error, Result};
+pub use changelog::{Change, ChangeKind, ReleaseChanges, is_newer, is_release, release_changes};
 pub(super) use format::Format;
 pub use host::{HOST_TARGETS, download_host_build};
 pub use host_agent::{AGENT_TARGETS, download_host_agent};
@@ -440,6 +442,8 @@ struct Release {
     /// listing would otherwise fail the whole check.
     #[serde(default)]
     body: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
 }
 
 #[derive(Deserialize)]

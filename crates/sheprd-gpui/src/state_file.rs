@@ -28,7 +28,21 @@ pub(crate) fn read(path: &Path, limit: u64) -> crate::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
+/// Replaces the file at `path` with `value`. A secondary app saves nothing:
+/// the primary owns these files, and a save here would overwrite its
+/// changes with this app's older copy (see [`crate::instance`]).
 pub(crate) fn write<T: Serialize + ?Sized>(path: &Path, value: &T) -> crate::Result<()> {
+    if crate::instance::is_secondary() {
+        tracing::debug!(path = %path.display(), "Not saved by a secondary app");
+        return Ok(());
+    }
+    replace(path, value)
+}
+
+/// Replaces the file at `path` with `value`, from either app. Only for an
+/// edit made against the file as it is now, such as taking one entry out,
+/// which cannot undo the primary's changes.
+pub(crate) fn replace<T: Serialize + ?Sized>(path: &Path, value: &T) -> crate::Result<()> {
     let parent = path.parent().ok_or(crate::Error::MissingStateRoot)?;
     fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;

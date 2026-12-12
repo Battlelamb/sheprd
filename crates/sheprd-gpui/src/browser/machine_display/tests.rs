@@ -11,6 +11,7 @@ use gpui::{
     AppContext as _, Context, Entity, IntoElement, Keystroke, Modifiers, Render, TestAppContext,
     Window,
 };
+use gpui::{ParentElement as _, Styled as _};
 use std::{
     io::{Read as _, Write as _},
     os::unix::net::UnixListener,
@@ -109,9 +110,14 @@ impl Render for DisplayHarness {
         let tab = self.tab.clone();
         let name = self.name.clone();
         let session = self.session.clone();
-        self.window.update(cx, |view, cx| {
-            view.render_kvm_display(&tab, &name, session, cx)
-        })
+        // As in the app, a closed tab is no longer drawn.
+        let open = cx.global::<Store>().get(tab.id).is_some();
+        gpui::div().size_full().children(open.then(|| {
+            self.window.update(cx, |view, cx| {
+                view.render_kvm_display(&tab, &name, session, cx)
+                    .into_any_element()
+            })
+        }))
     }
 }
 
@@ -291,6 +297,8 @@ fn render_kvm_display_transitions_from_connecting_to_frame_after_qemu_pseudo_rec
     assert_eq!(uploaded(visual), [false, true, true]);
     visual.update(|_, cx| Store::update(cx, |store| store.close(tab_id)));
     visual.update(|_, cx| super::forget_closed(cx));
+    // The last frame on screen goes once another is drawn without it.
+    visual.update(|window, cx| full_draw(window, cx).clear(cx));
     assert_eq!(uploaded(visual), [false, false, false]);
 
     drop(send_pixels_tx);

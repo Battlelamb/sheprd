@@ -46,7 +46,8 @@ fn a_herdr_1_worktree_made_after_a_kept_one_lists_after_it() {
         workspace("newest", Keeper::Herdr1, true),
         workspace("kept", Keeper::App, true),
     ];
-    births(&[("old", 1), ("newest", 30), ("kept", 20)]).interleave(&mut workspaces, 3);
+    births(&[("old", 1), ("newest", 30), ("kept", 20)])
+        .interleave(&mut workspaces, &Order::default());
     assert_eq!(ids(&workspaces), ["main", "old", "kept", "newest"]);
 }
 
@@ -58,7 +59,7 @@ fn each_keepers_own_order_stands() {
         workspace("a", Keeper::Herdr1, true),
         workspace("kept", Keeper::App, true),
     ];
-    births(&[("a", 10), ("b", 30), ("kept", 20)]).interleave(&mut workspaces, 2);
+    births(&[("a", 10), ("b", 30), ("kept", 20)]).interleave(&mut workspaces, &Order::default());
     assert_eq!(
         ids(&workspaces),
         ["kept", "b", "a"],
@@ -72,9 +73,9 @@ fn unknown_times_keep_herdr_1_first() {
         workspace("a", Keeper::Herdr1, true),
         workspace("kept", Keeper::App, true),
     ];
-    births(&[("kept", 1)]).interleave(&mut workspaces, 1);
+    births(&[("kept", 1)]).interleave(&mut workspaces, &Order::default());
     assert_eq!(ids(&workspaces), ["a", "kept"]);
-    Births::default().interleave(&mut workspaces, 1);
+    Births::default().interleave(&mut workspaces, &Order::default());
     assert_eq!(ids(&workspaces), ["a", "kept"]);
 }
 
@@ -89,9 +90,25 @@ fn other_rows_keep_their_places() {
         workspace("kept-main", Keeper::App, false),
         workspace("kept", Keeper::App, true),
     ];
-    births(&[("a", 20), ("kept", 10), ("elsewhere", 1)]).interleave(&mut workspaces, 3);
+    births(&[("a", 20), ("kept", 10), ("elsewhere", 1)])
+        .interleave(&mut workspaces, &Order::default());
     assert_eq!(
         ids(&workspaces),
         ["main", "kept", "elsewhere", "kept-main", "a"]
+    );
+}
+
+#[test]
+fn worktrees_the_user_placed_keep_that_order() {
+    let mut workspaces = vec![
+        workspace("a", Keeper::Herdr1, true),
+        workspace("kept", Keeper::App, true),
+    ];
+    let order = Order::new(["kept", "a"]);
+    births(&[("a", 1), ("kept", 20)]).interleave(&mut workspaces, &order);
+    assert_eq!(
+        ids(&workspaces),
+        ["kept", "a"],
+        "placed above, though newer"
     );
 }

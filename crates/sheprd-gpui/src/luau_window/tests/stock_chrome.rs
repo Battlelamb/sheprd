@@ -108,3 +108,58 @@ fn the_shell_places_the_menu_bar_across_the_top_above_the_sidebar() {
     );
     assert_eq!(first_child_regions, ["menu_bar"]);
 }
+
+/// The grow and height of the stack directly holding the `region` view, or
+/// `None` when no stack holds it.
+fn holder_frame(node: &Node, region: &str) -> Option<(bool, Option<f32>)> {
+    let Node::Stack(stack) = node else {
+        return None;
+    };
+    let holds = stack.children.iter().any(|child| {
+        matches!(child, Node::View(view)
+            if view.props.get("region").and_then(Data::as_str) == Some(region))
+    });
+    if holds {
+        return Some((stack.frame.grow, stack.frame.height));
+    }
+    stack
+        .children
+        .iter()
+        .find_map(|child| holder_frame(child, region))
+}
+
+/// The Workspaces title row centers its children, so a view in it gets no
+/// height of its own: its holder takes the row's height and the room the
+/// Groups button leaves, or the title and its sidebar toggle draw nothing.
+#[test]
+fn the_sidebar_title_fills_its_row() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    for groups in [false, true] {
+        let device = Data::map([
+            ("selected", true.into()),
+            ("project_groups", Data::List(Vec::new())),
+        ]);
+        let devices = if groups { vec![device] } else { Vec::new() };
+        workspace.set_host(
+            "sheprd",
+            Data::map([
+                ("sidebar_title_height", 32_f64.into()),
+                ("devices", Data::List(devices)),
+            ]),
+        );
+        workspace.flush();
+        let slot = workspace
+            .slot("worktrees")
+            .unwrap_or_else(|| panic!("missing worktrees"));
+        assert!(slot.error().is_none(), "{:?}", slot.error());
+        let node = slot
+            .view()
+            .unwrap_or_else(|| panic!("missing view for worktrees"));
+        assert_eq!(
+            holder_frame(node, "sidebar_title"),
+            Some((true, Some(32.))),
+            "groups: {groups}"
+        );
+    }
+}

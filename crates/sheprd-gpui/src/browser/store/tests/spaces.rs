@@ -57,6 +57,7 @@ fn a_tabs_document_id_and_what_was_synced_survive_a_restart() {
     store.set_synced(&scope, Some(synced.clone()));
     let bytes = serde_json::to_vec(&Saved {
         synced: store.synced.clone(),
+        mixed: Default::default(),
         tabs: store.tabs.clone(),
         workspaces: store.workspaces.clone(),
     })
@@ -148,6 +149,7 @@ fn a_long_shared_title_is_bounded_as_the_store_keeps_titles() {
     assert!(added.title.chars().count() <= MAX_TITLE_CHARS);
     let bytes = serde_json::to_vec(&Saved {
         synced: store.synced.clone(),
+        mixed: Default::default(),
         tabs: store.tabs.clone(),
         workspaces: store.workspaces.clone(),
     })

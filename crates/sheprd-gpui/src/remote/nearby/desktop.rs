@@ -25,15 +25,22 @@ const QUEUE: usize = 16;
 
 /// Lets `ssh` reach machines added over Bluetooth, through
 /// `sheprd-remote-control relay-connect`, once it is found beside the app, and
-/// keeps a warm QUIC relay broker running for the life of the app on Unix.
-pub(crate) fn install(cx: &mut gpui::App) {
+/// keeps a warm QUIC relay broker running for the life of the app on Unix
+/// when `broker` says this app runs it: a secondary app leaves the broker to
+/// the primary (see [`crate::instance`]), and `relay-connect` reaches the
+/// relays itself when none answers.
+pub(crate) fn install(cx: &mut gpui::App, broker: bool) {
     cx.background_executor()
-        .spawn(async {
+        .spawn(async move {
+            #[cfg(not(unix))]
+            let _ = broker;
             let program = crate::bundled::locate(crate::remote::service::PROGRAM);
             let state_dir = crate::remote::state_dir().ok();
             let proxy = program.zip(state_dir).map(|(program, state_dir)| {
                 #[cfg(unix)]
-                start_broker(&program, &state_dir);
+                if broker {
+                    start_broker(&program, &state_dir);
+                }
                 sheprd_client::relay_host::RelayProxy { program, state_dir }
             });
             sheprd_client::relay_host::set_relay_proxy(proxy);

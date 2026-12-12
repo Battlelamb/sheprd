@@ -83,15 +83,8 @@ pub(crate) enum Pending {
 /// Opens Settings at Fleet, asking what `pending` says.
 pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, pending: Pending, cx: &mut App) {
     crate::settings_window::open(source, cx);
-    // Queued after `open`'s own deferred work, so the window exists by now.
-    cx.defer(move |cx| {
-        let Some(handle) = cx
-            .default_global::<crate::settings_window::SettingsWindowHandle>()
-            .window
-        else {
-            return;
-        };
-        let _ = handle.update(cx, |view, window, cx| {
+    crate::settings_window::open::once_open(
+        move |view, window, cx| {
             view.select_section(Section::Fleet, window, cx);
             match pending {
                 Pending::Nothing => {}
@@ -104,8 +97,9 @@ pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, pending: Pending, cx
                 Pending::Join(machine) => view.fleet.join_through = machine,
             }
             cx.notify();
-        });
-    });
+        },
+        cx,
+    );
 }
 
 impl SettingsWindow {

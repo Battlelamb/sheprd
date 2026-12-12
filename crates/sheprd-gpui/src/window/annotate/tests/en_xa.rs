@@ -9,7 +9,7 @@ fn the_note_card_draws_only_messages() {
     under_en_xa("terminal note en-XA leak", |cx, recorder| {
         let (view, cx) = window(cx, shown(Some("working"), false));
         let terminal = ["$ cargo test", "failed to connect", "failed"].map(str::to_owned);
-        recorder.take();
+        recorder.baseline();
 
         select(&view, cx);
         write(&view, cx, "");

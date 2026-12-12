@@ -24,9 +24,11 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for texture in self.chats.take_released() {
+        let released = self.chats.take_released();
+        for texture in released.textures {
             cx.drop_image(texture, Some(window));
         }
+        self.forget_viewer_thumbs(released.thumbs, cx);
         for page in self.chats.take_closed_pages() {
             self.close_chat_page(page);
         }

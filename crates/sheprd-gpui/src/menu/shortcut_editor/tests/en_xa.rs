@@ -23,7 +23,7 @@ fn keyboard_shortcuts_and_the_editor_show_only_messages_under_en_xa() {
         let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
         cx.simulate_resize(size(px(1000.), px(4000.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         view.update_in(cx, |view, window, cx| view.open_keybinds(window, cx));
         draw(cx);
         let data = view.read_with(cx, |view, _| keycaps(view));

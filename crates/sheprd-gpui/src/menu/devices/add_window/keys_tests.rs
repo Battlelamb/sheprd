@@ -6,7 +6,7 @@ use super::super::add_device::{Offer, Setup, Step};
 use super::super::setup::Request;
 use super::{Page, SheprdWindow, is_open as add_device_window_open};
 use crate::sidebar::layout_tests::{fixture_window, full_draw};
-use gpui::{AppContext as _, Entity, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
+use gpui::{Entity, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext};
 
 fn open(
     cx: &mut TestAppContext,
@@ -96,13 +96,7 @@ fn every_main_window_brings_the_one_add_device_window_forward(cx: &mut TestAppCo
     let (first, main, add) = open(cx);
     add.simulate_input("dev@box");
     // A second main window, beside the first.
-    let handle = main
-        .update(|_, cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                cx.new(|cx| fixture_window(window, cx))
-            })
-        })
-        .unwrap();
+    let handle = main.add_window(fixture_window);
     let second = main.update(|_, cx| handle.update(cx, |_, _, cx| cx.entity()).unwrap());
     let other = &mut VisualTestContext::from_window(handle.into(), main);
     other.update(|window, cx| {

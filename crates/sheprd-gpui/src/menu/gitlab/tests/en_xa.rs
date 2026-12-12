@@ -47,7 +47,7 @@ fn reported() -> Vec<String> {
 fn the_gitlab_page_shows_only_messages_under_en_xa() {
     under_en_xa("GitLab page en-XA leak", |cx, recorder| {
         let (view, cx) = page(cx);
-        recorder.take();
+        recorder.baseline();
         view.update_in(cx, |view, _, cx| {
             let gitlab = &mut view.menu.gitlab;
             gitlab.hosts = vec![

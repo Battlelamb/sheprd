@@ -11,6 +11,7 @@ fn a_finder_sends_the_search_as_the_persons_words_with_what_it_knew() {
     harness.session.find(Find {
         prompt: "Find “analyrics”".to_owned(),
         places: "- Analytics · sheprd://workspace/w1?on=local\n".to_owned(),
+        ask: false,
     });
     let sent = harness.last_request("session/prompt").to_string();
     assert!(sent.contains("sheprd://workspace/w1?on=local"), "{sent}");

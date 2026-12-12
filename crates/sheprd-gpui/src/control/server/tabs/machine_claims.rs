@@ -61,7 +61,7 @@ pub(super) fn serve(caller: Caller, op: TabOp, incoming: socket::Incoming, cx: &
                     )
                     .map(std::borrow::Cow::into_owned);
                     if release {
-                        machine::live::note_pane_release(pane, name.as_str(), cx);
+                        machine::live::note_pane_release(pane, name.as_str(), None, cx);
                     } else {
                         machine::live::note_pane_use(pane, name.to_string(), None, true, cx);
                     }

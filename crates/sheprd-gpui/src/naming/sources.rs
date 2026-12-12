@@ -7,7 +7,7 @@ use super::{
     work::{Reach, Reading, Role, Terminal},
 };
 use crate::{SheprdWindow, browser::TabId};
-use sheprd_chat_protocol::excerpt;
+use sheprd_chat_protocol::{Agent, excerpt};
 
 /// Chats read at most; the first is the one asked.
 const MAX_CHATS: usize = 4;
@@ -63,6 +63,18 @@ impl Sources {
                     .filter(|terminal| terminal.askable())
                     .find_map(|terminal| terminal.agent.as_deref())
             })
+    }
+
+    /// The agent [`super::Way::Alone`] runs: the kind of the first chat, else
+    /// of the first terminal agent.
+    pub(super) fn alone(&self) -> Agent {
+        super::work::alone(
+            (self.chats.iter().map(|chat| chat.agent.as_str())).chain(
+                self.terminals
+                    .iter()
+                    .filter_map(|terminal| terminal.agent.as_deref()),
+            ),
+        )
     }
 
     pub(super) fn into_asked(self) -> Option<Asked> {
@@ -228,7 +240,7 @@ impl SheprdWindow {
 /// What a terminal agent is called on a button: a known agent's own name,
 /// as its chats show it (`claude` is Claude), else the name it goes by.
 pub(super) fn display_name(name: &str) -> String {
-    name.parse::<sheprd_chat_protocol::Agent>()
+    name.parse::<Agent>()
         .map_or_else(|_| name.to_owned(), |agent| agent.display_name().to_owned())
 }
 

@@ -142,6 +142,8 @@ fun SettingsScreen(
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    // Shared by the Usage page and its top bar's Share on X action.
+    val usageShare = rememberUsageShareSelection()
 
     Column(
         modifier = Modifier
@@ -161,6 +163,9 @@ fun SettingsScreen(
                     IconButton(onClick = leave) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    if (page == SettingsPage.PROVIDERS) UsageShareAction(fleet, usageShare)
                 },
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -227,6 +232,7 @@ fun SettingsScreen(
 
                 SettingsPage.PROVIDERS -> UsagePage(
                     fleet = fleet,
+                    share = usageShare,
                 )
 
                 SettingsPage.NOTIFICATIONS -> NotificationsSettingsPage(

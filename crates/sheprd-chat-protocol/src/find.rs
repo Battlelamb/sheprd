@@ -2,7 +2,8 @@
 //! look for what the person meant. The client that searched knows every
 //! space, chat, and branch it lists, on computers the agent may not reach,
 //! so it hands them over as lines of text, each ending in a link that opens
-//! it, in a private file `sheprd-acp` reads and then deletes.
+//! it, in a private file `sheprd-acp` reads and then deletes. A quick
+//! question ([`Find::ask`]), in no project, starts the same way.
 
 use crate::MAX_PROMPT_SIZE;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub struct Find {
     /// What the client knows, one [`Place`] a line.
     #[serde(default)]
     pub places: String,
+    /// A quick question rather than a search that found nothing: the chat
+    /// answers whatever it is, and finds what it names when it asks to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
 }
 
 impl Find {

@@ -267,6 +267,12 @@ pub(crate) struct Store {
     /// Whether it meets daemons at all: the app's own store does, and one
     /// held for a test never touches this computer's.
     sharing: bool,
+    /// A secondary app's (see [`crate::instance`]): it reads the shortcuts
+    /// but offers none, so its edits end with it.
+    read_only: bool,
+    /// A read-only copy was edited here, so it stops taking the computers'
+    /// copies over its own.
+    kept: bool,
 }
 
 impl Global for Store {}
@@ -275,13 +281,14 @@ impl Store {
     pub(crate) fn install(cx: &mut App) {
         cx.set_global(Self {
             sharing: true,
+            read_only: crate::instance::is_secondary(),
             ..Self::default()
         });
     }
 
-    /// Holds `list` without any computer to share it with, for tests of
-    /// what draws it.
-    #[cfg(test)]
+    /// Holds `list` without any computer to share it with, for tests and
+    /// the native chat preview (`chat::preview`) of what draws it.
+    #[cfg(any(test, feature = "integration-test"))]
     pub(crate) fn hold(cx: &mut App, list: TextShortcuts) {
         cx.set_global(Self {
             list: Arc::new(list),
@@ -320,6 +327,10 @@ impl Store {
                 return false;
             }
             this.list = Arc::new(next);
+            if this.read_only {
+                this.kept = true;
+                return true;
+            }
             for id in this.daemons.keys() {
                 this.links.entry(id.clone()).or_default().due = true;
             }
@@ -340,6 +351,17 @@ impl Store {
             return;
         };
         Self::set_with_sort(cx, next, current.sort);
+    }
+
+    /// What a prompt names of the shortcuts (`TextShortcuts::hints`) once
+    /// the shortcut whose id is `id` is used once more, as when the prompt
+    /// sends it: the agent hears the order that use makes.
+    pub(crate) fn hints_after_use(cx: &App, id: &str) -> Vec<sheprd_chat_protocol::ShortcutHint> {
+        let current = Self::current(cx);
+        match record_use(&current.shortcuts, current.sort, id) {
+            Some(next) => TextShortcuts::with_sort(next, current.sort, current.updated_ms).hints(),
+            None => current.hints(),
+        }
     }
 
     /// Records several shortcut uses in order as a single store update.
@@ -393,7 +415,10 @@ impl Store {
 
     /// Starts the exchanges that are due.
     fn tick(cx: &mut App) {
-        let Some(this) = cx.try_global::<Self>().filter(|this| this.sharing) else {
+        let Some(this) = cx
+            .try_global::<Self>()
+            .filter(|this| this.sharing && !this.kept)
+        else {
             return;
         };
         let due: Vec<(String, Daemon)> = this
@@ -413,12 +438,14 @@ impl Store {
             .map(|(id, daemon)| (id.clone(), daemon.clone()))
             .collect();
         let current = this.list.clone();
+        let read_only = this.read_only;
         for (id, daemon) in due {
             let link = cx.global_mut::<Self>().links.entry(id.clone()).or_default();
             link.running = true;
             link.due = false;
             link.last = Some(Instant::now());
             let offer = offers(current.updated_ms, link.held_ms).then(|| (*current).clone());
+            let offer = offer.filter(|_| !read_only);
             let offered = offer.clone();
             let offered_ms = current.updated_ms;
             let task = cx
@@ -446,6 +473,10 @@ impl Store {
                 None
             }
         };
+        if cx.global::<Self>().read_only {
+            Self::read(cx, id, stood);
+            return;
+        }
         let changed = cx.update_global::<Self, _>(|this, _| {
             let link = this.links.entry(id.to_owned()).or_default();
             link.running = false;
@@ -497,6 +528,30 @@ impl Store {
             cx.refresh_windows();
         }
         Self::tick(cx);
+    }
+
+    /// Takes a read-only copy's answer: the computer's shortcuts, unless
+    /// this copy was edited here since.
+    fn read(cx: &mut App, id: &str, stood: Option<TextShortcuts>) {
+        let changed = cx.update_global::<Self, _>(|this, _| {
+            this.links.entry(id.to_owned()).or_default().running = false;
+            // Of the computers' copies, the newest stands, as it would here.
+            let Some(stood) =
+                stood.filter(|stood| !this.kept && stood.updated_ms >= this.list.updated_ms)
+            else {
+                return false;
+            };
+            // A newer copy with the same shortcuts still raises the time, so
+            // an older one answered later cannot replace it.
+            let differs = !this.list.same_content(&stood);
+            if differs || stood.updated_ms > this.list.updated_ms {
+                this.list = Arc::new(stood);
+            }
+            differs
+        });
+        if changed {
+            cx.refresh_windows();
+        }
     }
 }
 

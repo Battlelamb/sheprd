@@ -32,7 +32,7 @@ browser-tab-terminal = Terminal
 browser-tab-machine = { $name }
 
 # Confirmation card when a local page opened in the system browser calls
-# `herdr.send(...)`. The page cannot confirm or send on its own.
+# `sheprd.send(...)`. The page cannot confirm or send on its own.
 # $summary is the one-line summary the page sent.
 browser-loopback-result-title = The page sent a result: { $summary }
 browser-loopback-result-title-empty = The page sent a result

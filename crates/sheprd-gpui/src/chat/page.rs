@@ -9,7 +9,7 @@
 //!
 //! A page starts [`PAGE_HEIGHT`] tall and then fits what it holds, between
 //! [`MIN_HEIGHT`] and [`MAX_HEIGHT`], scrolling past that: a script the app
-//! adds reports its height. What its `herdr.send` gives waits on the page's
+//! adds reports its height. What its `sheprd.send` gives waits on the page's
 //! bar until the person adds it to the chat's message box (`posted`).
 //!
 //! A page in a message lies beneath the window's drawing on macOS, so the
@@ -23,6 +23,7 @@
 
 mod error;
 mod posted;
+mod preview;
 
 pub(crate) use error::Error;
 
@@ -68,9 +69,19 @@ pub(crate) struct ChatPage {
     pub(crate) id: TabId,
     /// How tall it draws, from what it last reported.
     pub(crate) height: f32,
-    /// The last result it sent with `herdr.send`, as message-box text,
+    /// The last result it sent with `sheprd.send`, as message-box text,
     /// until the person adds it.
     pub(crate) result: Option<String>,
+    /// The copy it loads, whose bytes name it in the Library.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "linux")),
+        expect(dead_code, reason = "only macOS and Linux capture page previews")
+    )]
+    pub(crate) file: Option<PathBuf>,
+    /// Whether it has said how tall it is, so it has laid out.
+    pub(crate) sized: bool,
+    /// Whether a picture of it for its Library preview was asked for.
+    pub(crate) previewed: bool,
 }
 
 impl ChatPage {
@@ -80,6 +91,9 @@ impl ChatPage {
             id,
             height: PAGE_HEIGHT,
             result: None,
+            file: None,
+            sized: false,
+            previewed: false,
         }
     }
 
@@ -242,7 +256,10 @@ impl SheprdWindow {
             self.close_chat_page(id);
             return;
         };
-        pane.pages.push(ChatPage::new(key, id));
+        pane.pages.push(ChatPage {
+            file: Some(path),
+            ..ChatPage::new(key, id)
+        });
         pane.remeasure(key.entry);
         let oldest = (pane.pages.len() > MAX_LIVE).then(|| pane.pages.remove(0));
         if let Some(oldest) = oldest {

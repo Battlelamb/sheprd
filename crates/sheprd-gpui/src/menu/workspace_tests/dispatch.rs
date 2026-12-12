@@ -58,7 +58,9 @@ fn the_new_worktree_dialog_offers_other_hosts_and_keeps_this_one(cx: &mut gpui::
     let remote = cx.debug_bounds("dispatch-tile-ssh:box").unwrap();
     let panel = cx.debug_bounds("menu-panel").unwrap();
     assert!(panel.contains(&local.origin) && panel.contains(&remote.origin));
-    assert_eq!(local.top(), remote.top(), "tiles share a row");
+    // The form's narrow right column lists one host per line.
+    assert_eq!(local.left(), remote.left(), "hosts share a column");
+    assert!(local.bottom() <= remote.top(), "one host per line");
     assert!(
         cx.debug_bounds("dispatch-other").is_none(),
         "no field without hosts beyond the tiles"

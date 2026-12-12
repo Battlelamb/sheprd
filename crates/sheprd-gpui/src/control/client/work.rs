@@ -129,6 +129,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             branch,
             backend,
             base,
+            cwd,
             yes: false,
         } => {
             return context.act(
@@ -137,6 +138,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                     branch,
                     backend,
                     base,
+                    cwd,
                     yes: false,
                 },
             );
@@ -145,11 +147,13 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             branch,
             backend,
             base,
+            cwd,
             yes: true,
         } => WorkOp::KeptCreate {
             branch,
             backend,
             base,
+            cwd,
             yes: true,
         },
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),

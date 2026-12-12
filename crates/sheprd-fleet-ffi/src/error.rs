@@ -11,6 +11,8 @@ pub enum Error {
     Bounds,
     #[error("the saved fleet log holds operations that no longer check out")]
     Damaged,
+    #[error("a fence is not a diagram this app draws")]
+    Diagram,
     #[error(transparent)]
     Log(#[from] fleet::Error),
     #[error("an operation is signed by another member than this one")]
@@ -36,6 +38,7 @@ impl Error {
             Self::Announcements(_) => "announcements",
             Self::Bounds => "bounds",
             Self::Damaged => "damaged",
+            Self::Diagram => "diagram",
             Self::Log(_) => "log",
             Self::NotMine => "not_mine",
             Self::OtherFleet => "other_fleet",

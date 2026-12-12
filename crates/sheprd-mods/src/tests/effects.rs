@@ -2,8 +2,8 @@ use super::*;
 
 fn effect_problem(effects: &str) -> (String, Problem) {
     let main = format!(
-        "local ui = require(\"@herdr/ui\")\n\
-         return herdr.mod {{ update = function(state) return state, {effects} end,\n\
+        "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod {{ update = function(state) return state, {effects} end,\n\
            view = function() return ui.spacer() end }}"
     );
     match load(&main)
@@ -19,11 +19,11 @@ fn effect_problem(effects: &str) -> (String, Problem) {
 #[test]
 fn timers_are_bounded() {
     assert_eq!(
-        effect_problem("{ herdr.timer(0.1, \"x\") }").0,
+        effect_problem("{ sheprd.timer(0.1, \"x\") }").0,
         "effects[1].after"
     );
     assert_eq!(
-        effect_problem("{ herdr.timer(1e9, \"x\") }").0,
+        effect_problem("{ sheprd.timer(1e9, \"x\") }").0,
         "effects[1].after"
     );
 }
@@ -36,7 +36,7 @@ fn effects_are_a_short_list_of_known_kinds() {
         effect_problem("{ { effect = \"run\", command = \"new_window\", extra = 1 } }").1,
         Problem::Unknown("extra".to_owned())
     );
-    let many = vec!["herdr.run(\"new_window\")"; 17].join(", ");
+    let many = vec!["sheprd.run(\"new_window\")"; 17].join(", ");
     assert_eq!(
         effect_problem(&format!("{{ {many} }}")).1,
         Problem::Entries { limit: 16 }
@@ -45,7 +45,7 @@ fn effects_are_a_short_list_of_known_kinds() {
 
 #[test]
 fn run_checks_the_command_when_called() {
-    let main = format!("herdr.run(\"rm_rf\")\n{}", view_mod("ui.spacer()"));
+    let main = format!("sheprd.run(\"rm_rf\")\n{}", view_mod("ui.spacer()"));
     let error = load(&main).unwrap_err();
     assert!(
         format!("{error}").contains("unknown command `rm_rf`"),
@@ -55,9 +55,9 @@ fn run_checks_the_command_when_called() {
 
 #[test]
 fn send_hands_a_summary_and_data_to_the_chat() {
-    let main = "local ui = require(\"@herdr/ui\")\n\
-         return herdr.mod { update = function(state, msg)\n\
-           return state, { herdr.send(\"Picked \" .. msg, { variant = msg }) } end,\n\
+    let main = "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod { update = function(state, msg)\n\
+           return state, { sheprd.send(\"Picked \" .. msg, { variant = msg }) } end,\n\
            view = function() return ui.spacer() end }";
     let effects = load(main)
         .unwrap()
@@ -76,12 +76,15 @@ fn send_hands_a_summary_and_data_to_the_chat() {
 #[test]
 fn a_send_needs_something_to_say_and_a_short_summary() {
     assert_eq!(
-        effect_problem("{ herdr.send(\"  \") }"),
+        effect_problem("{ sheprd.send(\"  \") }"),
         ("effects[1].summary".to_owned(), Problem::Missing)
     );
     assert_eq!(
-        effect_problem("{ herdr.send(string.rep(\"x\", 301)) }").0,
+        effect_problem("{ sheprd.send(string.rep(\"x\", 301)) }").0,
         "effects[1].summary"
     );
-    assert_eq!(effect_problem("{ herdr.send(42) }").0, "effects[1].summary");
+    assert_eq!(
+        effect_problem("{ sheprd.send(42) }").0,
+        "effects[1].summary"
+    );
 }

@@ -16,8 +16,8 @@ fn a_runaway_load_view_or_update_stops() {
     let error = load_tight("while true do end").unwrap_err();
     assert_eq!(error.budget(), Some(Budget::Instructions));
 
-    let main = "local ui = require(\"@herdr/ui\")\n\
-        return herdr.mod { update = function() while true do end end,\n\
+    let main = "local ui = require(\"@sheprd/ui\")\n\
+        return sheprd.mod { update = function() while true do end end,\n\
           view = function() while true do end end }";
     let mut demo = load_tight(main).unwrap();
     let now = SystemTime::UNIX_EPOCH;

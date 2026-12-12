@@ -59,8 +59,15 @@ impl SheprdWindow {
                 .child(row)
                 .into_any_element();
         }
-        // A device the chat used shows under the call that used it.
-        if let Some(viewer) = self.render_chat_display_inline(pane_id, index, cx) {
+        // A device or virtual machine the chat used shows under the call that
+        // used it.
+        for viewer in [
+            self.render_chat_machine_inline(pane_id, index, cx),
+            self.render_chat_display_inline(pane_id, index, cx),
+        ]
+        .into_iter()
+        .flatten()
+        {
             row = div()
                 .w_full()
                 .flex()

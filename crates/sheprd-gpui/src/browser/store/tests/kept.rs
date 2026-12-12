@@ -110,6 +110,7 @@ fn kept_workspaces_survive_a_restart_and_a_damaged_one_costs_only_itself() {
     assert_eq!(reread.workspaces("s").next().unwrap().label, "api");
     let without = serde_json::to_string(&Saved {
         synced: Default::default(),
+        mixed: Default::default(),
         tabs: Vec::new(),
         workspaces: Vec::new(),
     })
@@ -196,6 +197,7 @@ fn the_last_folder_and_user_name_survive_serialization() {
         tabs: Vec::new(),
         workspaces: store.workspaces.clone(),
         synced: Default::default(),
+        mixed: Default::default(),
     })
     .unwrap();
     let restored = sheprd_session::SavedTabs::parse(&bytes).unwrap();
@@ -537,6 +539,7 @@ fn the_most_workspaces_the_caps_allow_read_back() {
     assert!(workspaces.iter().all(SavedWorkspace::valid));
     let bytes = serde_json::to_vec_pretty(&Saved {
         synced: Default::default(),
+        mixed: Default::default(),
         tabs: Vec::new(),
         workspaces: workspaces.clone(),
     })

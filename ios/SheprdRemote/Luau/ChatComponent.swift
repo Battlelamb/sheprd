@@ -5,7 +5,7 @@ import SheprdRemoteCore
 import UIKit
 
 /// A chat's Luau components: what its agent shows with `show`, each a
-/// `herdr.mod { init, update, view }` run in a sandbox of its own and drawn
+/// `sheprd.mod { init, update, view }` run in a sandbox of its own and drawn
 /// with MoonUI. The desktop runs the same source
 /// (`crates/sheprd-gpui/src/chat/widgets/luau.rs`).
 ///
@@ -243,8 +243,8 @@ final class ChatComponent {
         return limits
     }
 
-    /// `design/components/kit.luau`, which gives a component `herdr` and
-    /// `@herdr/ui` and checks what it draws, then the part that draws it
+    /// `design/components/kit.luau`, which gives a component `sheprd` and
+    /// `@sheprd/ui` and checks what it draws, then the part that draws it
     /// with MoonUI.
     static let dialect: Dialect? = {
         guard let kit = chunk("kit"), let moonui = chunk("Luau/chat/moonui") else { return nil }

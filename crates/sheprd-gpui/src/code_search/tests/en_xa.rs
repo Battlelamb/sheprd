@@ -9,7 +9,7 @@ fn code_search_shows_only_messages_under_en_xa() {
         let dir = checkout();
         let (view, cx) = window(cx, Some(dir.path()));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         for mode in [Mode::Files, Mode::Symbols] {
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {

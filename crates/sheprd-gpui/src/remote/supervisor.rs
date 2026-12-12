@@ -25,6 +25,8 @@ mod links;
 mod machines;
 mod pull_requests;
 mod push_status;
+mod secrets;
+pub(crate) use secrets::Take;
 mod update;
 mod usage;
 pub(crate) use links::Links;
@@ -163,6 +165,8 @@ pub(crate) struct Supervisor {
     reconcile_task: Option<Task<bool>>,
     reconciling: bool,
     restart: Restart,
+    /// Offering `sheprd modal secret` cards to phones.
+    secrets: secrets::Secrets,
     send: Send,
     /// Local chat panes known to have an active read-only share.
     shared_panes: std::collections::BTreeSet<String>,
@@ -219,6 +223,7 @@ impl Default for Supervisor {
             reconcile_task: None,
             reconciling: false,
             restart: restart_host,
+            secrets: secrets::Secrets::default(),
             send: control::request,
             shared_panes: std::collections::BTreeSet::new(),
             synced: None,
@@ -474,6 +479,7 @@ impl Supervisor {
         Self::poll_voice(cx);
         Self::poll_machine_frames(cx);
         Self::poll_display_frames(cx);
+        Self::poll_secrets(cx);
         let supervisor = cx.global_mut::<Self>();
         let watched = supervisor.watchers.get() > 0;
         let interval = if watched { WATCHED } else { UNWATCHED };

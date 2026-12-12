@@ -463,3 +463,46 @@ fn the_store_keeps_the_issue_prompt_through_every_edit(cx: &mut gpui::TestAppCon
         assert!(kept(cx));
     });
 }
+
+#[gpui::test]
+fn a_secondary_takes_the_newest_copy_until_it_edits_its_own(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(Store {
+            sharing: true,
+            read_only: true,
+            ..Store::default()
+        });
+        Store::read(cx, "studio", Some(list(&["new"], 20)));
+        Store::read(cx, "laptop", Some(list(&["old"], 10)));
+        assert_eq!(
+            Store::current(cx).shortcuts[0].text,
+            "new",
+            "the newest stands"
+        );
+
+        Store::set(cx, vec![shortcut("a", "", "mine")]);
+        assert!(cx.global::<Store>().kept);
+        assert!(
+            cx.global::<Store>().links.values().all(|link| !link.due),
+            "nothing is offered to a computer"
+        );
+        Store::read(cx, "studio", Some(list(&["newer"], u64::MAX)));
+        assert_eq!(Store::current(cx).shortcuts[0].text, "mine");
+    });
+}
+
+#[gpui::test]
+fn a_secondary_keeps_the_newest_time_of_the_same_shortcuts(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(Store {
+            sharing: true,
+            read_only: true,
+            ..Store::default()
+        });
+        Store::read(cx, "studio", Some(list(&["a"], 100)));
+        Store::read(cx, "laptop", Some(list(&["a"], 300)));
+        Store::read(cx, "phone", Some(list(&["b"], 200)));
+        assert_eq!(Store::current(cx).shortcuts[0].text, "a");
+        assert_eq!(Store::current(cx).updated_ms, 300);
+    });
+}

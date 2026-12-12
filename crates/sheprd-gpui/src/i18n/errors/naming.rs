@@ -11,6 +11,11 @@ impl Localize for Error {
             Self::Claude(error) => error.localize(),
             Self::Core(error) => fl!("error-naming-core", error = error.to_string()),
             Self::Empty => fl!("error-naming-empty"),
+            Self::Fallback { agent, source } => fl!(
+                "error-naming-fallback",
+                agent = agent.as_str(),
+                error = source.localize()
+            ),
             Self::Gone => fl!("error-naming-gone"),
             Self::Host(error) => error.localize(),
             Self::NoName { agent } => fl!("error-naming-no-name", agent = agent.as_str()),

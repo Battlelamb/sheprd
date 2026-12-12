@@ -1,17 +1,19 @@
 //! A name for a workspace or tab from an agent, offered in their rename
 //! dialogs as the phone offers one, two ways:
 //!
-//! - [`Way::Claude`]: Claude, run once on its own on this computer, reads
-//!   the end of the chats and terminals there and answers a short title.
-//!   Nothing is sent to them, so their sessions and context are untouched.
+//! - [`Way::Alone`]: the kind of agent working there (Claude where that one
+//!   cannot be), run once on its own on this computer, reads the end of the
+//!   chats and terminals there and answers a short title. Nothing is sent to
+//!   them, so their sessions and context are untouched.
 //! - [`Way::Agent`]: the agent working there is asked in its own
 //!   conversation, a chat's or a terminal agent's, and its answer is read
 //!   back from the transcript or the terminal's text. The question and the
 //!   answer stay in that conversation.
 //!
-//! Either way the name only fills the dialog's field: the person sees it,
-//! may change it, and renames as they would have. A dialog closed or asked
-//! again drops the answer still on its way, and stops what was reading it.
+//! Either way the name is applied as it comes, as if the person had typed
+//! it and pressed Rename, and the dialog closes. One they typed meanwhile is
+//! kept instead. A dialog closed or asked again drops the answer still on
+//! its way, and stops what was reading it.
 
 mod ask;
 mod auto_rename;
@@ -25,8 +27,13 @@ pub(crate) use auto_rename::AutoRename;
 pub(crate) use error::Error;
 pub(crate) use sheprd_chat_protocol::naming::Subject;
 
-use crate::{SheprdWindow, i18n::errors::Localize};
-use gpui::Context;
+use crate::{
+    SheprdWindow,
+    i18n::errors::Localize,
+    menu::{Page, WorkspaceAction},
+};
+use gpui::{Context, Window};
+use sheprd_chat_protocol::Agent;
 use sources::Asked;
 use std::sync::{
     Arc,
@@ -36,8 +43,8 @@ use std::sync::{
 /// Which way the agent is asked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Way {
-    /// Claude, run once on its own over what the subject shows.
-    Claude,
+    /// An agent run once on its own over what the subject shows.
+    Alone,
     /// The agent working in the subject, in its own conversation.
     Agent,
 }
@@ -60,12 +67,23 @@ impl Field {
             Self::Workspace => Subject::Workspace,
         }
     }
+
+    /// The page whose field it is.
+    fn page(self) -> Page {
+        match self {
+            Self::Tab => Page::RenameTab,
+            Self::CoreTab => Page::RenameCore,
+            Self::Workspace => Page::Dialog(WorkspaceAction::Rename),
+        }
+    }
 }
 
 /// The naming offered by an open rename dialog, and the request under way.
 #[derive(Debug)]
 pub(crate) struct Naming {
     field: Field,
+    /// The agent [`Way::Alone`] runs.
+    alone: Agent,
     /// What the agent answering [`Way::Agent`] is called, when the subject
     /// has one.
     agent: Option<String>,
@@ -78,6 +96,8 @@ pub(crate) struct Naming {
 struct Running {
     way: Way,
     request: u64,
+    /// What the field held when it was asked.
+    current: String,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -107,6 +127,11 @@ impl Naming {
         self.running.as_ref().map(|running| running.way)
     }
 
+    /// The agent [`Way::Alone`] runs.
+    pub(crate) fn alone(&self) -> Agent {
+        self.alone
+    }
+
     /// What the agent [`Way::Agent`] asks is called, when there is one.
     pub(crate) fn agent(&self) -> Option<&str> {
         self.agent.as_deref()
@@ -121,11 +146,13 @@ impl Naming {
 impl SheprdWindow {
     /// Offers naming in the rename dialog for `field`, just opened.
     pub(crate) fn offer_naming(&mut self, field: Field) {
-        let agent = self
-            .naming_sources(field)
+        let sources = self.naming_sources(field);
+        let agent = sources
+            .as_ref()
             .and_then(|sources| sources.asked_agent().map(str::to_owned));
         self.menu.naming = Some(Naming {
             field,
+            alone: sources.map_or(Agent::Claude, |sources| sources.alone()),
             agent,
             running: None,
             error: None,
@@ -133,10 +160,11 @@ impl SheprdWindow {
     }
 
     /// Asks for a name `way` for the open rename dialog's subject.
-    pub(crate) fn start_naming(&mut self, way: Way, cx: &mut Context<Self>) {
-        let Some(field) = self.menu.naming.as_ref().map(|naming| naming.field) else {
+    pub(crate) fn start_naming(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((field, alone)) = (self.menu.naming.as_ref()).map(|n| (n.field, n.alone)) else {
             return;
         };
+        let current = self.naming_current(field, cx);
         let request = next_request();
         let cancelled = Arc::new(AtomicBool::new(false));
         if let Some(naming) = &mut self.menu.naming {
@@ -145,34 +173,34 @@ impl SheprdWindow {
             naming.running = Some(Running {
                 way,
                 request,
+                current: current.clone(),
                 cancelled: cancelled.clone(),
             });
         }
         cx.notify();
-        let current = self.naming_current(field, cx);
         let Some(sources) = self.naming_sources(field) else {
-            self.finish_naming(request, Err(Error::Empty), cx);
+            self.finish_naming(request, Err(Error::Empty), window, cx);
             return;
         };
         let prompt = sheprd_chat_protocol::naming::ask_prompt(field.subject(), &current, request);
         match way {
-            Way::Claude => {
+            Way::Alone => {
                 let reading = sources.into_reading();
                 let work = cx.background_executor().spawn(async move {
                     match field {
-                        Field::Workspace => work::ask_claude_for_space(reading, &cancelled),
-                        Field::Tab | Field::CoreTab => work::ask_claude(reading, &cancelled),
+                        Field::Workspace => work::ask_for_space(alone, reading, &cancelled),
+                        Field::Tab | Field::CoreTab => work::ask(alone, reading, &cancelled),
                     }
                 });
-                self.naming_answer_from(request, work, cx);
+                self.naming_answer_from(request, work, window, cx);
             }
             Way::Agent => match sources.into_asked() {
-                None => self.finish_naming(request, Err(Error::Empty), cx),
+                None => self.finish_naming(request, Err(Error::Empty), window, cx),
                 Some(Asked::Chat { key, agent }) => {
-                    self.ask_chat_for_name(request, key, agent, prompt, cx);
+                    self.ask_chat_for_name(request, key, agent, prompt, window, cx);
                 }
                 Some(Asked::Terminal(terminal)) => {
-                    self.ask_terminal_for_name(request, terminal, prompt, cancelled, cx);
+                    self.ask_terminal_for_name(request, terminal, prompt, cancelled, window, cx);
                 }
             },
         }
@@ -183,12 +211,15 @@ impl SheprdWindow {
         &mut self,
         request: u64,
         work: gpui::Task<Result<String, Error>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let answer = work.await;
-            this.update(cx, |this, cx| this.finish_naming(request, answer, cx))
-                .ok();
+            this.update_in(cx, |this, window, cx| {
+                this.finish_naming(request, answer, window, cx)
+            })
+            .ok();
         })
         .detach();
     }
@@ -202,12 +233,15 @@ impl SheprdWindow {
             .is_some_and(|running| running.request == request)
     }
 
-    /// Fills the dialog's field with the name `request` found, or says why
-    /// there is none; an answer the dialog no longer waits for is dropped.
+    /// Renames the dialog's subject to the name `request` found, or says why
+    /// there is none; an answer the dialog no longer waits for is dropped,
+    /// and so is one that comes after the person typed a name of their own.
+    /// A rename refused leaves the dialog open on the name, with the reason.
     fn finish_naming(
         &mut self,
         request: u64,
         answer: Result<String, Error>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.naming_waits_for(request) {
@@ -216,10 +250,18 @@ impl SheprdWindow {
         let Some(naming) = &mut self.menu.naming else {
             return;
         };
-        naming.running = None;
         let field = naming.field;
+        let asked_over = naming
+            .running
+            .take()
+            .map(|mut running| std::mem::take(&mut running.current));
         match answer {
-            Ok(name) => self.fill_naming_field(field, &name, cx),
+            Ok(name) => {
+                if asked_over.is_some_and(|text| text == self.naming_current(field, cx)) {
+                    self.fill_naming_field(field, &name, cx);
+                    self.submit_naming(field, window, cx);
+                }
+            }
             Err(error) => naming.error = Some(error.localize()),
         }
         cx.notify();
@@ -236,6 +278,20 @@ impl SheprdWindow {
                 .unwrap_or_default(),
             Field::Tab => self.tab_rename_text(cx).unwrap_or_default(),
             Field::CoreTab => self.core_rename_text(cx).unwrap_or_default(),
+        }
+    }
+
+    /// Renames to what the dialog's field holds, as its Rename button does.
+    fn submit_naming(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        // The workspace dialog's submit does what its page says, which must
+        // be nothing but a rename.
+        if self.menu.page != Some(field.page()) {
+            return;
+        }
+        match field {
+            Field::Workspace => self.submit_workspace_dialog(window, cx),
+            Field::Tab => self.submit_tab_rename(window, cx),
+            Field::CoreTab => self.submit_core_rename(window, cx),
         }
     }
 
@@ -256,12 +312,15 @@ impl SheprdWindow {
 impl SheprdWindow {
     /// Marks a request under way, as [`SheprdWindow::start_naming`] does
     /// before its work starts.
-    pub(crate) fn begin_naming_for_test(&mut self, way: Way) -> u64 {
+    pub(crate) fn begin_naming_for_test(&mut self, way: Way, cx: &gpui::App) -> u64 {
         let request = next_request();
+        let field = self.menu.naming.as_ref().map(|naming| naming.field);
+        let current = field.map(|field| self.naming_current(field, cx));
         if let Some(naming) = &mut self.menu.naming {
             naming.running = Some(Running {
                 way,
                 request,
+                current: current.unwrap_or_default(),
                 cancelled: Arc::default(),
             });
         }
@@ -272,9 +331,10 @@ impl SheprdWindow {
         &mut self,
         request: u64,
         answer: Result<String, Error>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.finish_naming(request, answer, cx);
+        self.finish_naming(request, answer, window, cx);
     }
 }
 

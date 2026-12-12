@@ -11,9 +11,9 @@ class WireTests {
     @Test
     fun valuesSurviveTheVm() {
         val source = """
-            local ui = require("@herdr/ui")
+            local ui = require("@sheprd/ui")
             local held
-            return herdr.mod {
+            return sheprd.mod {
               update = function(_, msg) held = msg end,
               view = function() return ui.button { label = "x", msg = held } end,
             }

@@ -13,7 +13,7 @@ fn a_restored_fan_out_shows_only_messages_under_en_xa() {
         let path = dir.path().join("fan-outs.json");
         let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         let flash = cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;

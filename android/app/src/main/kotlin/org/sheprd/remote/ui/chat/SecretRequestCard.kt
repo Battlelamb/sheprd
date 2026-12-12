@@ -21,6 +21,8 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.MainScope
 import org.sheprd.model.AgentInteraction
+import org.sheprd.model.Home
+import org.sheprd.model.InteractionDirective
 import org.sheprd.model.InteractionPayload
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.SheprdApp
@@ -52,12 +54,31 @@ private object SecretCardModels {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, SecretRequestModel>): Boolean = size > 32
     }
 
-    fun model(fleet: FleetController, vault: VaultController, pane: PaneKey, row: String, key: String, dest: String): SecretRequestModel =
+    fun model(fleet: FleetController, vault: VaultController, pane: PaneKey, row: String, key: String, dest: String, requestId: String?): SecretRequestModel =
         synchronized(models) {
             models.getOrPut(Key(pane.device, pane.pane, row, key, dest)) {
-                SecretRequestModel(pane.device, pane.pane, key, dest, FleetVaultDaemon(fleet), vault, scope)
+                SecretRequestModel(pane.device, pane.pane, key, dest, FleetVaultDaemon(fleet), vault, scope, requestId)
             }
         }
+}
+
+/**
+ * The card for a secret that `sheprd modal secret` asks for, which no transcript shows.
+ * Once the computer no longer lists it as [asked], the card checks again, so one answered
+ * elsewhere stops offering actions.
+ */
+@Composable
+internal fun CommandSecretCard(
+    fleet: FleetController,
+    pane: PaneKey,
+    secret: Home.Secret,
+    activity: FragmentActivity?,
+    appLockOn: Boolean,
+    asked: Boolean,
+) {
+    val payload = InteractionPayload.Secret(secret.key, secret.dest, saveKeychain = false)
+    val interaction = AgentInteraction(InteractionDirective.SECRET, secret.title, body = "", cue = null, payload = payload)
+    SecretRequestCard(fleet, pane, "command:${secret.id}", interaction, payload, activity, appLockOn, requestId = secret.id, asked = asked)
 }
 
 /** The phone's answer to a `:::secret` block: the pending request from the chat's computer, and ways to fill it. */
@@ -71,11 +92,13 @@ internal fun SecretRequestCard(
     secret: InteractionPayload.Secret,
     activity: FragmentActivity?,
     appLockOn: Boolean,
+    requestId: String? = null,
+    asked: Boolean = true,
 ) {
     val context = LocalContext.current
     val vault = remember { SheprdApp.from(context).vault }
     val model = remember(pane, row, secret.key, secret.dest) {
-        SecretCardModels.model(fleet, vault, pane, row, secret.key, secret.dest)
+        SecretCardModels.model(fleet, vault, pane, row, secret.key, secret.dest, requestId)
     }
     val state by model.state.collectAsState()
     val vaultState by vault.state.collectAsState()
@@ -85,7 +108,8 @@ internal fun SecretRequestCard(
     }
     var sheet by remember { mutableStateOf<SecretSheet?>(null) }
 
-    LaunchedEffect(model) {
+    // Fetched again when a command's request closes, unless this phone's own write is showing.
+    LaunchedEffect(model, asked) {
         if (vault.state.value.phase == VaultPhase.Loading) vault.load()
         model.refresh()
     }

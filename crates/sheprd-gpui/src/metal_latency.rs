@@ -1,6 +1,11 @@
 //! Low-latency macOS Metal frame delivery for GPUI windows.
 //!
-//! `gpui-pre-apple` creates each window's frame source via
+//! Since GPUI 0.3.0 its windows no longer use `CAMetalDisplayLink`: a
+//! `CADisplayLink` paces them and each frame is presented at once, so this hook
+//! finds none of them. It stays until typing latency is measured again on a Mac;
+//! what follows is why it was added.
+//!
+//! GPUI's `gpui-pre` snapshots created each window's frame source via
 //! `-[CAMetalDisplayLink initWithMetalLayer:]`. Even with
 //! `preferredFrameLatency = 1.0`, Apple's `CAMetalDisplayLink` only delivers
 //! drawables on its periodic phase boundary (adding ~0–16.7 ms wait at 60 Hz)

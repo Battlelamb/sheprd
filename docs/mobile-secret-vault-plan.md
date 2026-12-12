@@ -525,6 +525,36 @@ needs a new dependency (`libfido2` bindings or a pure Rust CTAP client);
 it goes in the root `[workspace.dependencies]` behind a `sheprd-credentials`
 feature, chosen in phase 5.
 
+## Sheprd's own credentials
+
+Whatever Sheprd saves for the person goes in the vault without being asked
+(Decided): a keychain entry stays on one computer, while a vault entry
+reaches their other devices. This covers what goes through
+`sheprd_credentials::save` and `keyring_save` (GitHub, GitLab, Azure DevOps,
+and review provider tokens), cloud provider tokens, on desktops and phones
+alike, and a value typed with **Enter once**, where "Save to vault" becomes
+on by default.
+
+How it fits the rest of the plan *(proposed)*:
+
+- **The keychain keeps a working copy.** Sheprd reads these tokens in the
+  background, many times an hour, where no biometric can be asked for. The
+  vault holds the copy that is shared; each device that receives it writes
+  its own working copy to its keychain. A change or a sign-out on one device
+  updates or removes the working copies on the others.
+- **Saving asks for nothing.** The value is sealed to the device's own vault
+  recipient key, whose public half needs no unlock, and becomes a full entry
+  at the next unlock. Only reading a value out of the vault needs presence.
+- **Marked as Sheprd's.** Such an entry names the feature and account it
+  belongs to, is never offered to an agent's request, and syncs to the
+  devices its scope covers, like any other.
+- **Never in the vault:** keys that identify one device (pairing, tunnel,
+  fleet, and signing keys, the daemon's CA, and the vault key itself), and
+  OAuth refresh tokens the provider replaces on use, since two devices
+  sharing one sign each other out. Those devices each sign in.
+
+It needs sync (phase 4) and the desktop vault (phase 5), so it is phase 6.
+
 ## Crates
 
 | Change | Crate |
@@ -581,11 +611,13 @@ answer.
 
 ### 2. Answer requests
 
-Built: the shared writer, the four `/api/v2/vault/*` routes for `:::secret`
-blocks, the audit log, and the phone cards. For now a delivery must answer
-a pending request, and `env` is refused, as nothing gives that file to
-agents before phase 3. Still to do: requests from `sheprd modal secret`,
-the push of requests in the live stream, and the commands.
+Built: the shared writer, the four `/api/v2/vault/*` routes, the audit log,
+and the phone cards, for `:::secret` blocks and for `sheprd modal secret` run
+in a chat, which the app offers to its daemon while the card is open and the
+phones learn of from `Home.secrets` in the live stream. For now a delivery
+must answer a pending request, and `env` is refused, as nothing gives that
+file to agents before phase 3. Still to do: the commands, and `modal secret`
+run in a terminal with no chat, which has nowhere to take a receipt.
 
 - The writer moves to `sheprd-credentials` with its existing tests.
 - `control::vault`, `/api/v2/vault/{deliver,remove,held,requests}`,
@@ -645,6 +677,16 @@ the push of requests in the live stream, and the commands.
   screen lock, sleep, Lock now, and removal of its phone; Paste once
   clears the clipboard.
 
+### 6. Sheprd's own credentials
+
+- One save path in `sheprd-credentials` that writes the working copy and
+  the sealed vault entry; the features above moved onto it.
+- What is in the keychain today is added to the vault once, after the
+  person sees the list.
+- Tests: a save with the vault locked is sealed and opens later; a
+  sign-out removes every working copy; a device key and a rotating refresh
+  token are refused; an agent's request is never offered one of these.
+
 ## Later
 
 - **Leases**: "remove after a time" or "when the chat ends" on a
@@ -684,7 +726,14 @@ The owner's answers, in two rounds:
     backup.
 14. **Desktop unlocks choose their length when approved**: just this
     once, or allow for 10 minutes (Unlock windows).
+15. **Sheprd's own credentials go in the vault automatically**, so they
+    reach the person's other devices (Sheprd's own credentials).
 
 ## Open questions
 
-None remain from review. New ones go here as phases start.
+- Sheprd's own credentials: is a working copy in each device's keychain
+  acceptable, read without a biometric, as today? Without one, background
+  work such as pull request checks stops whenever the vault is locked.
+- Does sharing mean the person's own devices only, as everything here
+  assumes, or other people too? Other people would need their own
+  recipient keys, invitations, and removal, which the fleet does not have.

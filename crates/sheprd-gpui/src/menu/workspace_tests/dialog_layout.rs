@@ -48,9 +48,9 @@ fn workspace_dialogs_centre_on_the_window_rather_than_the_pointer(cx: &mut gpui:
                 offset.x.abs() <= px(1.) && offset.y.abs() <= px(1.),
                 "{anchor:?} {action:?}: {panel:?}"
             );
-            // The new worktree tabs keep a listing's width on every tab.
+            // The new worktree form takes two columns.
             let widest = if action == WorkspaceAction::NewWorktree {
-                px(560.)
+                px(720.)
             } else {
                 px(480.)
             };
@@ -123,13 +123,16 @@ fn workspace_dialog_sections_and_buttons_stay_inside_the_panel(cx: &mut gpui::Te
                 let path = cx.debug_bounds("dialog-path").unwrap();
                 (path, path)
             };
-            // The name comes first, on the same edge as the branch it names.
+            // The name and prompt share the left column, what the checkout
+            // is for; the branch heads the right one, where it is made. A
+            // narrow window keeps both columns, only narrower.
             let name = (action == WorkspaceAction::NewWorktree)
                 .then(|| cx.debug_bounds("worktree-name").unwrap());
             if let Some(name) = name {
-                assert!(name.bottom() <= field.top());
-                assert_eq!(name.left(), field.left());
-                assert_eq!(name.right(), field.right());
+                let prompt = cx.debug_bounds("worktree-prompt").unwrap();
+                assert!(name.bottom() <= prompt.top());
+                assert_eq!(name.left(), prompt.left());
+                assert!(name.right() < field.left());
             }
             let parts: Vec<_> = [field, subject, cancel, submit, error]
                 .into_iter()
@@ -151,18 +154,24 @@ fn workspace_dialog_sections_and_buttons_stay_inside_the_panel(cx: &mut gpui::Te
                     assert!(part.bottom() <= px(height));
                 }
             }
-            // One gutter on both sides, and a trailing button row.
-            assert_eq!(
-                subject.left() - panel.left(),
-                panel.right() - subject.right()
-            );
-            assert_eq!(field.right(), subject.right());
+            // A trailing button row.
             assert!(cancel.right() <= submit.left());
             assert!(submit.right() < panel.right());
-            // The checkout follows the branch it is derived from, and the
-            // daemon's answer follows whichever one the dialog is about.
-            assert!(field.bottom() <= subject.top() || field == subject);
-            assert!(subject.bottom() <= error.top());
+            if action == WorkspaceAction::NewWorktree {
+                // The checkout shows in the footer, beside the buttons, and
+                // the daemon's answer above it, under the form.
+                assert!(field.bottom() <= subject.top());
+                assert!(subject.right() <= cancel.left());
+                assert!(error.bottom() <= subject.top());
+            } else {
+                // One gutter on both sides.
+                assert_eq!(
+                    subject.left() - panel.left(),
+                    panel.right() - subject.right()
+                );
+                // The daemon's answer follows the checkout it is about.
+                assert!(subject.bottom() <= error.top());
+            }
             if let Some(waiting) = waiting {
                 let form = cx.debug_bounds("new-worktree-form").unwrap();
                 assert!(form.bottom() <= cancel.top());

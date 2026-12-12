@@ -58,6 +58,10 @@ struct Strip {
     /// The frames spent bringing `revealed` into view; at `MAX_TRIES` it is
     /// done, so a strip the user scrolls away stays put.
     tries: u8,
+    /// How wide the strip last laid out `revealed` once it showed it, so a
+    /// tab that grows after, as its title or its text comes in, is brought
+    /// into view again.
+    laid: Option<Pixels>,
 }
 
 impl Strip {
@@ -104,6 +108,21 @@ impl TabScroll {
         growing: bool,
     ) -> bool {
         let strip = self.strips.entry(group).or_default();
+        let laid = strip
+            .handle
+            .bounds_for_item(index)
+            .map(|tab| tab.size.width);
+        // A tab laid out wider than when it was shown is brought into view
+        // again; a strip scrolled away from an unchanged tab stays put.
+        if growing
+            || strip
+                .laid
+                .zip(laid)
+                .is_some_and(|(was, now)| (was - now).abs() > px(0.5))
+        {
+            strip.tries = 0;
+            strip.laid = None;
+        }
         let same = strip
             .revealed
             .as_ref()
@@ -111,6 +130,7 @@ impl TabScroll {
         if !same {
             strip.revealed = Some((pick.clone(), width));
             strip.tries = 0;
+            strip.laid = None;
         } else if !growing && strip.tries >= MAX_TRIES {
             return false;
         }
@@ -121,6 +141,7 @@ impl TabScroll {
         // layout cannot yet say it shows.
         if same && strip.shows(index) && !growing {
             strip.tries = MAX_TRIES;
+            strip.laid = laid;
             return false;
         }
         strip.handle.scroll_to_item(index);

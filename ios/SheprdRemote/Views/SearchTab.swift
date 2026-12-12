@@ -6,11 +6,12 @@ import SwiftUI
 /// search across every computer's workspaces, chats, messages, and
 /// terminals, the Library, then the pull requests and issues the GitHub
 /// tab reads. Before anything is typed it shows the Library. Its field
-/// sits at the bottom, under the thumb.
+/// is the tab bar's (`RootView` makes the tab view searchable), at the
+/// bottom under the thumb, and opens focused as Photos' does.
 struct SearchTab: View {
     @Environment(AppModel.self) private var model
     @Binding var path: NavigationPath
-    @State private var query = ""
+    @Binding var query: String
 
     var body: some View {
         let direct = GitHubDirect.shared
@@ -32,9 +33,8 @@ struct SearchTab: View {
                 )
             }
         }
-        .searchable(text: $query, prompt: "Chats, workspaces, pull requests, issues")
         .navigationTitle("Search")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         // Keeps the GitHub lists the results draw from fresh while in front.
         .gitHubRefresh(showsLists: true)
         .gitHubIssueRefresh()

@@ -1,5 +1,6 @@
 //! The library, open: the schema, recording, and what other computers send.
 mod copies;
+mod pages;
 mod query;
 
 use rusqlite::{
@@ -399,6 +400,8 @@ impl Library {
                 )
                 .optional()?;
             if known.is_some_and(|(version, own)| own || version >= sent.item.version) {
+                // A preview another computer took still fills a gap.
+                pages::fill_thumb(&transaction, sent.item.id, sync::thumb(sent).as_deref())?;
                 continue;
             }
             let seq = next(&transaction)?;

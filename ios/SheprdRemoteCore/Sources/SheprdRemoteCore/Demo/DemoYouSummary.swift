@@ -4,20 +4,29 @@ extension DemoData {
     /// A made-up You summary for a demo computer, the same from one call to
     /// the next for the same moment: Studio's owner prompts through the
     /// working week, now and then late at night, mostly at the desk and
-    /// sometimes from the phone; the laptop sees a little of it. Nil for
-    /// any other computer.
+    /// sometimes from the phone; the laptop sees a little of it. `host`
+    /// keeps one of the computer's machines, as the computer filters it.
+    /// Nil for any other computer.
     public static func youSummary(
         of device: String,
         range: YouSummary.Range,
+        host: String? = nil,
         now: Date = .now,
         offsetMinutes: Int = 0
     ) -> YouSummary? {
-        let scale: Double
+        var scale: Double
+        let machines: [(id: String, label: String, share: Double)]
         switch device {
-        case studio.device: scale = 1
-        case laptop.device: scale = 0.22
+        case studio.device:
+            scale = 1
+            machines = [("demo-host-studio", "studio", 0.72), ("demo-host-build", "build-box", 0.28)]
+        case laptop.device:
+            scale = 0.22
+            machines = [("demo-host-laptop", "macbook-air", 1)]
         default: return nil
         }
+        let shown = host.map { id in machines.filter { $0.id == id } } ?? machines
+        if host != nil { scale *= shown.first?.share ?? 0 }
         let day: Int64 = 86_400_000
         let count: Int64 = switch range {
         case .week: 7
@@ -93,6 +102,8 @@ extension DemoData {
             hours: hours,
             medianWords: 18,
             streak: youStreak(days),
+            // History began long before the range, so every day counts.
+            daily: YouDaily(days: count, activeMs: activeMs / count, agentMs: agentMs / count),
             devices: split(prompts, [("desktop", 0.52), ("other", 0.22), ("phone_app", 0.14), ("terminal", 0.12)]),
             agents: split(prompts, [("claude", 0.81), ("codex", 0.15), ("pi", 0.04)]),
             models: split(prompts, [("claude-opus-4-5", 0.66), ("claude-sonnet-4-5", 0.15), ("gpt-5.1-codex", 0.15), ("kimi-k2", 0.04)]),
@@ -110,7 +121,13 @@ extension DemoData {
                     YouCommand(name: "FocusNextPane", count: Int64(38 * appScale)),
                     YouCommand(name: "ShowChanges", count: Int64(21 * appScale)),
                 ].filter { $0.count > 0 }
-            )
+            ),
+            host: host,
+            // Filtered, the one machine has every prompt already scaled.
+            hosts: shown.map { machine in
+                let share = host == nil ? machine.share : 1
+                return YouHost(id: machine.id, label: machine.label, prompts: Int64((Double(prompts) * share).rounded()))
+            }
         )
     }
 

@@ -620,8 +620,6 @@ pub(crate) fn start_bridge(
     answer: impl FnOnce(&mut Stream, &AtomicBool) -> Result<()>,
 ) -> Result<std::result::Result<(Stream, ChildGuard), Closed>> {
     let (mut stream, mut child) = spawn_bridge(command)?;
-    stream.set_read_timeout(Some(POLL))?;
-    stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     let stderr = match child.0.stderr.take() {
         Some(stderr) => failure::drain_live(stderr)?,
         None => return Err(Error::Closed.into()),
@@ -649,12 +647,23 @@ pub(crate) fn start_bridge(
     }
 }
 
+/// The bridge's read and write deadlines, set before its child starts: macOS
+/// refuses `setsockopt` (EINVAL) on a socket whose peer has closed, so a
+/// child that exits at once, as a host without a core does, would otherwise
+/// read as an I/O error instead of the exit that says why.
+fn deadlines(stream: &mut Stream) -> Result<()> {
+    stream.set_read_timeout(Some(POLL))?;
+    stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+    Ok(())
+}
+
 /// Spawn `command` with one end of a socket pair as its stdin and stdout.
 /// Stderr is piped: never inherit a GUI terminal. Its tail is read only to
 /// classify a failed start, then dropped; see `failure`.
 #[cfg(unix)]
 fn spawn_bridge(mut command: Command) -> Result<(Stream, ChildGuard)> {
-    let (stream, child_stream) = Stream::pair()?;
+    let (mut stream, child_stream) = Stream::pair()?;
+    deadlines(&mut stream)?;
     command
         .stdin(Stdio::from(OwnedFd::from(child_stream.try_clone()?)))
         .stdout(Stdio::from(OwnedFd::from(child_stream)))
@@ -671,7 +680,8 @@ fn spawn_bridge(mut command: Command) -> Result<(Stream, ChildGuard)> {
 /// piped as on Unix.
 #[cfg(windows)]
 fn spawn_bridge(mut command: Command) -> Result<(Stream, ChildGuard)> {
-    let (stream, stdin, stdout) = Stream::child()?;
+    let (mut stream, stdin, stdout) = Stream::child()?;
+    deadlines(&mut stream)?;
     command.stdin(stdin).stdout(stdout).stderr(Stdio::piped());
     let child = ChildGuard(command.spawn()?);
     // The command still owns the child's ends of the pipes; while it lives,

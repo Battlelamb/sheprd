@@ -269,6 +269,107 @@ async fn a_request_is_written_once_and_its_agent_told() {
     }
 }
 
+/// Offers `id` as Sheprd does for `sheprd modal secret` run in `p1`, or
+/// in a chat this computer does not have.
+fn offer(computer: &Computer, id: &str, here: bool, taking: Option<&str>) -> Vec<String> {
+    let layout = computer.state.hub.layout();
+    let request = crate::control::vault::CommandRequest {
+        id: id.into(),
+        endpoint: if here {
+            layout.workspaces[0].chats[0].endpoint.clone()
+        } else {
+            EndpointId::random()
+        },
+        key: "API_KEY".into(),
+        dest: "env-file:.env.local".into(),
+        title: "Provide API_KEY".into(),
+        reason: "Run the tests".into(),
+    };
+    let (stop, _) = tokio::sync::watch::channel(false);
+    let answer = crate::server::answer_for_tests(
+        &computer.state,
+        &stop,
+        crate::control::Request::SecretRequests(crate::control::vault::Offer {
+            requests: vec![request],
+            taking: taking.map(str::to_owned),
+        }),
+    );
+    let crate::control::Response::SecretRequests { answered } = answer else {
+        panic!("{answer:?}");
+    };
+    answered.into_iter().map(|one| one.summary).collect()
+}
+
+#[tokio::test]
+async fn a_commands_request_is_answered_like_a_chats() {
+    // A block for another key shows the chat is connected.
+    let computer = Computer::asking(&[("OTHER", "file:other")]).await;
+    assert!(offer(&computer, "elsewhere", false, None).is_empty());
+    assert_eq!(computer.requests().await.len(), 1);
+
+    assert!(offer(&computer, "cmd-1", true, None).is_empty());
+    let (_, home) = computer.call(get("/api/v2/home")).await;
+    let home: Value = serde_json::from_str(&home).unwrap();
+    assert_eq!(home["secrets"][0]["id"], "cmd-1");
+    assert_eq!(home["secrets"][0]["pane"], "p1");
+    let request = computer.requests().await.remove(1);
+    assert_eq!(request["source"], "command");
+    assert_eq!(request["workspace"], "w1");
+    assert!(request["worktree"].as_str().unwrap().ends_with("/app"));
+
+    let receipt = computer.deliver(&request, |_| {}).await;
+    assert_eq!(receipt["status"], "written");
+    assert_eq!(
+        std::fs::read_to_string(computer.file(".env.local")).unwrap(),
+        format!("API_KEY={VALUE}\n")
+    );
+    // Sheprd hears of it, and nothing offers it again.
+    let summary = receipt["summary"].as_str().unwrap();
+    assert_eq!(offer(&computer, "cmd-1", true, None), [summary]);
+    assert_eq!(computer.requests().await.len(), 1);
+    let again = computer.deliver(&request, |_| {}).await;
+    assert_eq!(again["reason"], "unknown_request");
+    let (_, home) = computer.call(get("/api/v2/home")).await;
+    assert!(!home.contains("cmd-1"));
+
+    let prompts = computer.prompts;
+    let told = tokio::task::spawn_blocking(move || prompts.recv_timeout(Duration::from_secs(5)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(told, summary);
+}
+
+#[tokio::test]
+async fn a_commands_receipt_that_arrived_is_not_sent_twice() {
+    let computer = Computer::losing(&[("OTHER", "file:other")], Loses::Answer).await;
+    offer(&computer, "cmd-1", true, None);
+    let request = computer.requests().await.remove(1);
+    let receipt = computer.deliver(&request, |_| {}).await;
+    let prompts = computer.prompts;
+    let (told, more) = tokio::task::spawn_blocking(move || {
+        (
+            prompts.recv_timeout(Duration::from_secs(5)).unwrap(),
+            prompts.recv_timeout(Duration::from_secs(2)).is_ok(),
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(told, receipt["summary"]);
+    assert!(!more);
+}
+
+#[tokio::test]
+async fn a_request_taken_on_the_desktop_is_refused_to_phones() {
+    let computer = Computer::asking(&[("OTHER", "file:other")]).await;
+    offer(&computer, "cmd-1", true, None);
+    let request = computer.requests().await.remove(1);
+    assert!(offer(&computer, "cmd-1", true, Some("cmd-1")).is_empty());
+    let late = computer.deliver(&request, |_| {}).await;
+    assert_eq!(late["reason"], "unknown_request");
+    assert!(!computer.file(".env.local").exists());
+}
+
 #[tokio::test]
 async fn a_second_answer_is_refused_and_changes_nothing() {
     let computer = Computer::asking(&[("API_KEY", "file:key")]).await;

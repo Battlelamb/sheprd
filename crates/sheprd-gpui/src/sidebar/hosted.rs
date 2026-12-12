@@ -11,7 +11,7 @@ mod group_actions;
 #[cfg(feature = "moonframe")]
 pub(crate) mod project_groups;
 
-pub use actions::{Action, Drag, Menu};
+pub use actions::{Action, Drag, Menu, NewWorktreeEdit};
 
 use super::{
     ActivityPanel, SidebarMetrics,
@@ -49,6 +49,9 @@ pub struct HostedState {
     pub palette: Palette,
     /// The colors, which move only with the theme.
     pub theme: Value,
+    /// The open new worktree dialog, for a layout that draws it; `null`
+    /// otherwise. Apart from `main`, so typing in it runs only its view.
+    pub new_worktree: Value,
 }
 
 /// Sheprd's theme and UI font, for a host's own widgets, so what it draws
@@ -169,6 +172,8 @@ pub struct Stamp {
     status_bar: crate::config::status_bar::StatusBar,
     status_bar_visible: bool,
     theme: u32,
+    /// The open new worktree dialog a layout draws; `null` while closed.
+    new_worktree: Value,
 }
 
 impl PartialEq for Stamp {
@@ -207,6 +212,7 @@ impl PartialEq for Stamp {
             && self.status_bar == other.status_bar
             && self.status_bar_visible == other.status_bar_visible
             && self.theme == other.theme
+            && self.new_worktree == other.new_worktree
     }
 }
 
@@ -464,6 +470,7 @@ impl SheprdWindow {
             status_bar: self.config.status_bar,
             status_bar_visible: self.status_bar_visible,
             theme: self.theme.background,
+            new_worktree: self.hosted_new_worktree(),
         }
     }
 
@@ -734,6 +741,7 @@ impl SheprdWindow {
         HostedState {
             load: self.hosted_load(),
             device_load: self.hosted_device_loads(),
+            new_worktree: self.hosted_new_worktree(),
             palette: Palette {
                 accent: theme.primary(),
                 active: theme.active,

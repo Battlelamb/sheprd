@@ -13,3 +13,6 @@ worktree-landing-chat-agent = { $agent } chat
 worktree-landing-looking = Looking for agents…
 # $agent is the agent's name, such as claude; $error says why.
 worktree-landing-failed = Could not start { $agent } in the new worktree: { $error }
+# The new worktree's chat started, but the prompt typed in the dialog could
+# not be handed to it. $error says why.
+worktree-landing-prompt-failed = The new chat started without your prompt: { $error }

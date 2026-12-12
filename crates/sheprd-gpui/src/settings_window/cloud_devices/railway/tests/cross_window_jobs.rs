@@ -1,5 +1,4 @@
 use super::*;
-use gpui::AppContext;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -11,12 +10,7 @@ fn another_windows_setup_blocks_removal_and_duplicate_setup_after_retargeting(
         return;
     }
     let ((settings, cx), first) = open(cx);
-    let second = cx.update(|_, cx| {
-        cx.open_window(gpui::WindowOptions::default(), |window, cx| {
-            cx.new(|cx| crate::sidebar::layout_tests::fixture_window(window, cx))
-        })
-        .unwrap()
-    });
+    let second = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     // Keep the setup in flight until the assertions finish; dropping this
     // sender releases the worker even if an assertion fails.
     let (_finish, wait) = mpsc::channel::<()>();

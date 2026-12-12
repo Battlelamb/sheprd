@@ -4,6 +4,7 @@ use crate::agent_interactions::{
     BlockDirective, Defaults as _, EscalationLevel, InteractionStore, ParsedInteraction, Payload,
     SourceKey, UpsertInteraction, sync_hud_deferred,
 };
+use crate::control::origin;
 use crate::control::protocol::{
     Call, ErrorCode, Response,
     modal::{HudSpaces, MAX_BODY, MAX_TITLE, ModalOp, ModalScope, Reply},
@@ -55,11 +56,11 @@ pub(super) fn serve(call: Call<ModalOp>, cx: &mut App) -> Response {
             if let Err(response) = super::window_for(&caller, cx) {
                 return response;
             }
-            let pane = caller.pane_id.as_deref().or(caller.terminal_id.as_deref());
+            let pane = origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref());
             let count = store.update(cx, |s, cx| {
                 let removed = if let Some(id) = id.as_deref() {
                     usize::from(s.dismiss(id))
-                } else if let Some(pane) = pane {
+                } else if let Some(pane) = pane.as_deref() {
                     s.clear_for_pane(pane)
                 } else {
                     s.clear_all()
@@ -96,12 +97,18 @@ pub(super) fn serve(call: Call<ModalOp>, cx: &mut App) -> Response {
                 Ok(win) => win,
                 Err(response) => return response,
             };
+            // The key its chat has in the window, so receipts reach it.
+            let pane = origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
+                .map(std::borrow::Cow::into_owned);
+            let endpoint = target_window.read(cx).ok().and_then(|view| {
+                let chat = view.chats.pane(pane.as_deref()?)?;
+                Some(chat.target.endpoint.clone())
+            });
             let (window_id, volume, window_ok, global_ok, pill_ok, workspace_label, workspace_root) =
                 target_window
                     .read(cx)
                     .map(|view| {
-                        let pane_ref = caller.pane_id.as_deref().or(caller.terminal_id.as_deref());
-                        let (label, root) = if let Some(pane) = pane_ref {
+                        let (label, root) = if let Some(pane) = pane.as_deref() {
                             view.workspace_info_for_pane(pane)
                         } else if let Some(ws_id) = caller.workspace_id.as_deref() {
                             (ws_id.to_owned(), view.workspace_path_for_id(ws_id))
@@ -134,7 +141,7 @@ pub(super) fn serve(call: Call<ModalOp>, cx: &mut App) -> Response {
                     });
             let source = SourceKey {
                 window_id,
-                pane_id: caller.pane_id.clone().or(caller.terminal_id.clone()),
+                pane_id: pane,
             };
             let parsed = match into_parsed(other) {
                 Ok(parsed) => parsed,
@@ -183,6 +190,9 @@ pub(super) fn serve(call: Call<ModalOp>, cx: &mut App) -> Response {
                     now,
                     volume,
                 });
+                if let Some(endpoint) = endpoint {
+                    s.offer_secret(&id, endpoint);
+                }
                 sync_hud_deferred(cx);
                 cx.notify();
                 id

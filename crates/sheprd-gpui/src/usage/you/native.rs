@@ -6,7 +6,7 @@ use crate::{SheprdWindow, capacity::Page, sidebar::ActivityPanel};
 use anyhow::Result;
 use gpui::{AsyncApp, WindowHandle, px, size};
 use sheprd_traces::habits::{
-    Day, Query, Range, Share, Streak, Summary, Totals,
+    Daily, Day, Query, Range, Share, Streak, Summary, Totals,
     counts::{Command, Totals as App},
 };
 use std::sync::Arc;
@@ -38,6 +38,17 @@ pub(crate) async fn run(
         })??;
         capture(handle, &format!("you-{label}-{width}"), cx).await?;
     }
+    // Share on X in another page's header, then its picker of designs.
+    handle.update(cx, |view, window, cx| {
+        view.machines.view.page = Page::Cost;
+        window.resize(size(px(1400.), px(900.)));
+        cx.notify();
+    })?;
+    capture(handle, "you-share-button", cx).await?;
+    handle.update(cx, |view, _, cx| {
+        view.open_usage_share_picker_drawn(cx);
+    })?;
+    capture(handle, "you-share-picker", cx).await?;
     Ok(())
 }
 
@@ -104,6 +115,11 @@ fn summary() -> Summary {
         until: query.until,
         offset: query.offset,
         history_since: days.iter().find(|day| day.prompts > 0).map(|day| day.at),
+        daily: Daily {
+            days: 215,
+            active_ms: totals.active_ms / 215,
+            agent_ms: totals.agent_ms / 215,
+        },
         totals,
         previous,
         days,
@@ -151,5 +167,7 @@ fn summary() -> Summary {
             })
             .collect(),
         },
+        host: None,
+        hosts: Vec::new(),
     }
 }

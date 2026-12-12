@@ -127,6 +127,27 @@ impl BasePicker {
             .map_or(0, |index| index + 1)
     }
 
+    /// The list's rows as a layout of mods draws them, each name and short
+    /// commit, and the chosen one's index.
+    pub(crate) fn rows(&self) -> (Vec<(String, Option<String>)>, usize) {
+        let rows = self
+            .choices()
+            .into_iter()
+            .map(|choice| {
+                (
+                    choice.label.to_string(),
+                    choice.detail.map(|detail| detail.to_string()),
+                )
+            })
+            .collect();
+        (rows, self.chosen_row())
+    }
+
+    /// Whether the list is open.
+    pub(crate) fn listing(&self) -> bool {
+        self.list.is_some()
+    }
+
     /// Whether `branch` is a local branch already, which Git checks out as it
     /// is, without a base.
     pub(crate) fn exists(&self, branch: &str) -> bool {
@@ -334,12 +355,7 @@ impl SheprdWindow {
             .is_some_and(|source| source.tab == Tab::New && source.base.pending())
     }
 
-    /// The base the form names, for the line saying where it creates.
-    pub(in crate::menu) fn form_base_label(&self) -> Option<String> {
-        Some(self.menu.worktree.as_ref()?.base.label())
-    }
-
-    fn toggle_worktree_base(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn toggle_worktree_base(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.worktree_base_note().is_some() || self.menu.creation.is_some() {
             return;
         }
@@ -375,7 +391,12 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    fn choose_worktree_base(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_worktree_base(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(source) = &mut self.menu.worktree {
             source.base.choose(row);
             window.focus(&source.base.focus, cx);

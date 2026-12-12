@@ -159,7 +159,7 @@ Only `sheprd-luau`, `mlua`, `serde`, `toml`, `thiserror`, and `sheprd-commands`
 
 ```lua
 --!strict
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 
 return herdr.mod {
   watch = { "agents" },

@@ -83,7 +83,18 @@ pub fn hours(ms: i64) -> i64 {
     if ms <= 0 { 0 } else { (ms / 3_600_000).max(1) }
 }
 
-/// The post: the span, prompts, leverage when known, the streak, a link.
+/// A daily average as people say it: `3.4 h`, or `25 min` under an hour.
+pub fn per_day(ms: i64) -> String {
+    let minutes = ms.max(0) / 60_000;
+    if minutes < 60 {
+        format!("{minutes} min")
+    } else {
+        format!("{:.1} h", ms as f64 / 3_600_000.)
+    }
+}
+
+/// The post: the span, prompts, leverage when known, the daily average,
+/// the streak, a link.
 pub fn text(summary: &Summary) -> String {
     let totals = &summary.totals;
     let mut parts = vec![format!("{} prompts", grouped(totals.prompts))];
@@ -93,6 +104,9 @@ pub fn text(summary: &Summary) -> String {
             grouped(hours(totals.agent_ms)),
             grouped(hours(totals.active_ms))
         ));
+    }
+    if summary.daily.days > 0 && summary.daily.active_ms >= 60_000 {
+        parts.push(format!("{} a day", per_day(summary.daily.active_ms)));
     }
     if summary.streak.current > 1 {
         parts.push(format!("a {}-day streak", summary.streak.current));
@@ -107,8 +121,13 @@ pub fn text(summary: &Summary) -> String {
 
 /// X's new-post address with [`text`] filled in.
 pub fn intent(summary: &Summary) -> String {
+    post(&text(summary))
+}
+
+/// X's new-post address with `text` filled in.
+pub fn post(text: &str) -> String {
     let mut url = format!("{INTENT}?text=");
-    for byte in text(summary).bytes() {
+    for byte in text.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 url.push(char::from(byte));

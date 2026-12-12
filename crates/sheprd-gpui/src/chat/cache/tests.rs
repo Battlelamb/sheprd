@@ -338,3 +338,21 @@ fn async_writer_coalesces_updates_and_flushes_on_finish() {
     assert_eq!(loaded.transcript.entries[0].kind.text(), Some("latest"));
     assert!(loaded.history_loaded);
 }
+
+#[test]
+fn a_secondary_reads_the_cache_but_never_writes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("cache");
+    let key = Key::from_parts(
+        &Route::Ssh("penso@studio".into()),
+        "abcdef0123456789abcdef0123456789",
+    );
+    Store::new(root.clone(), Limits::default())
+        .save(&key, &cached(9, 1, "primary", true))
+        .unwrap();
+
+    let cache = TranscriptCache::read_only(root, Limits::default());
+    assert!(cache.writer.is_none(), "saves go nowhere");
+    let loaded = cache.store.as_ref().unwrap().load(&key).unwrap();
+    assert_eq!(loaded.transcript.entries[0].kind.text(), Some("primary"));
+}

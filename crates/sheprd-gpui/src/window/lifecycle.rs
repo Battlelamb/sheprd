@@ -195,6 +195,11 @@ impl SheprdWindow {
             &self.sessions(self.selected_endpoint),
             front.as_deref(),
         );
+        let title = if crate::instance::is_secondary() {
+            secondary_title(&title, &fl!("window-secondary-title"))
+        } else {
+            title
+        };
         if self.title != title {
             window.set_window_title(&title);
             self.title = title;
@@ -238,6 +243,12 @@ fn ring_bell(window: &Window, ring: crate::bell::Ring) {
     if ring.sound {
         window.play_system_bell();
     }
+}
+
+/// `title` marked as a secondary app's (`instance.rs`), so it can be told
+/// from the primary's in the taskbar and the Window menu.
+fn secondary_title(title: &str, mark: &str) -> String {
+    format!("{title} ({mark})")
 }
 
 /// The window's title: what an agent set, else the app's name and the

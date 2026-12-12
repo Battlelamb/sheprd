@@ -281,10 +281,10 @@ mod tests {
     fn timers_stop_once_they_ran_a_component_for_long_enough() {
         // i18n: data
         let source = r#"
-            local ui = require("@herdr/ui")
-            return herdr.mod {
+            local ui = require("@sheprd/ui")
+            return sheprd.mod {
               init = function() return { n = 0 } end,
-              update = function(state) state.n += 1 return state, { herdr.timer(1, "tick") } end,
+              update = function(state) state.n += 1 return state, { sheprd.timer(1, "tick") } end,
               view = function(state) return ui.text(tostring(state.n)) end,
             }"#;
         let owner = Owner {

@@ -82,11 +82,11 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHashRev = "e98b843982ebd146553b69c31e7b4ab72e12eb69";
+          moonframeHashRev = "9cc175191a11b0b2d3af6bed52945f2843f8d4c1";
           moonframeHash =
             assert lib.assertMsg (moonframeRev == moonframeHashRev)
               "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
-            "sha256-qdMsKwS1bHjH57kbea1IvqCRWyrRiqmhvFfLBATWjPI=";
+            "sha256-/dj5/MlOTkNjQFv+/Y1YH+kAtKgdLIC5Bk1cv9Z0tvw=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;
@@ -123,6 +123,8 @@
             # All Moonframe crates (including moonframe-diagram) share this
             # pinned Git checkout, including when optional features are off.
             outputHashes."moonframe-${moonframePackage.version}" = moonframeHash;
+            # gpui-kit on the official GPUI, pinned in Cargo.toml and by Moonframe.
+            outputHashes."gpui-component-0.13.0" = "sha256-4eZQT0t+ZcLI8J9oMq4OG0EkR2eqTvo0yJVxH/zJ7C8=";
             # Sheprd's AccessKit fork, pinned in Cargo.toml's [patch.crates-io].
             outputHashes."accesskit_macos-0.26.3" = "sha256-aBhgu63Zq/jiEEW/Tu0iiQr3srZfTjLMnAgohTMqUUk=";
           };
@@ -131,7 +133,14 @@
           # that climb out of the crate. Vendored one crate per folder, those
           # paths land in the vendor folder's parent, so put the files there.
           preBuild = ''
-            moonframeRoot="$(dirname "''${cargoDepsCopy:-$NIX_BUILD_TOP/cargo-vendor-dir}")"
+            # gpui_platform_apple's build script reads GPUI's sources from a
+            # sibling `gpui` folder, else asks `cargo metadata`, which cannot
+            # run offline here. Vendored folders carry their version.
+            vendorDir="''${cargoDepsCopy:-$NIX_BUILD_TOP/cargo-vendor-dir}"
+            for gpui in "$vendorDir"/gpui-[0-9]*; do
+              [ -e "$vendorDir/gpui" ] || ln -s "$(basename "$gpui")" "$vendorDir/gpui"
+            done
+            moonframeRoot="$(dirname "$vendorDir")"
             for entry in .claude app assets examples patterns rust-toolchain.toml types wit; do
               if [ -e "${moonframeSrc}/$entry" ]; then
                 cp -R --no-preserve=mode "${moonframeSrc}/$entry" "$moonframeRoot/$entry"

@@ -13,6 +13,7 @@ struct YouSummaryTests {
              {"at":1796457600000,"prompts":169,"active_ms":35732085,"agent_ms":81216654}],
      "hours":[54,38,10,3,1,0,0,0,81,120,49,34,40,35,13,28,59,52,38,45,36,24,29,21],
      "median_words":18,"streak":{"current":7,"longest":7},
+     "daily":{"days":7,"active_ms":22181160,"agent_ms":67037481},
      "devices":[{"label":"desktop","count":449},{"label":"phone_app","count":156},{"label":"other","count":105},{"label":"terminal","count":100}],
      "agents":[{"label":"claude","count":778},{"label":"codex","count":31},{"label":"pi","count":1}],
      "models":[{"label":"claude-opus-5-5","count":772},{"label":"gpt-6.2-astra","count":31},{"label":"claude-haiku-5-5","count":2},{"label":"gpt-6-astra","count":1}],
@@ -34,6 +35,7 @@ struct YouSummaryTests {
         #expect(summary.hours.reduce(0, +) == 810)
         #expect(summary.medianWords == 18)
         #expect(summary.streak == YouStreak(current: 7, longest: 7))
+        #expect(summary.daily == YouDaily(days: 7, activeMs: 22_181_160, agentMs: 67_037_481))
         #expect(summary.devices.map(\.label) == ["desktop", "phone_app", "other", "terminal"])
         #expect(summary.agents.first == YouCount(label: "claude", count: 778))
         #expect(summary.projects.map(\.label) == ["web-app", "api"])
@@ -72,6 +74,8 @@ struct YouSummaryTests {
         #expect(summary.nightShare == nil)
         #expect(summary.peakDayPrompts == 1)
         #expect(summary.app == YouApp())
+        // An older computer sends no daily averages.
+        #expect(summary.daily == YouDaily())
         #expect(YouFormat.leverage(summary.totals) == "Not enough yet")
         #expect(YouFormat.change(now: 5, before: summary.previous.prompts, range: .month) == nil)
         #expect(YouFormat.appNote(summary.app).hasPrefix("Sheprd on the computer starts counting"))
@@ -97,6 +101,35 @@ struct YouSummaryTests {
         #expect(YouFormat.duration(155_268_126) == "43 h")
         #expect(YouFormat.duration(163 * 3_600_000) == "163 h")
         #expect(YouFormat.duration(-5) == "0 min")
+    }
+
+    @Test func formatsDailyAverages() {
+        #expect(YouFormat.perDay(0) == "0 min")
+        #expect(YouFormat.perDay(-5) == "0 min")
+        #expect(YouFormat.perDay(25 * 60_000 + 59_000) == "25 min")
+        #expect(YouFormat.perDay(59 * 60_000 + 59_999) == "59 min")
+        #expect(YouFormat.perDay(3_600_000) == "1.0 h")
+        #expect(YouFormat.perDay(6_840_000) == "1.9 h")
+        #expect(YouFormat.perDay(12 * 3_600_000) == "12.0 h")
+    }
+
+    @Test func namesCardDesigns() {
+        #expect(YouCardDesign.allCases.map(\.rawValue) == ["classic", "receipt", "story", "grid"])
+        #expect(YouCardDesign.stored(nil) == .classic)
+        #expect(YouCardDesign.stored("receipt") == .receipt)
+        #expect(YouCardDesign.stored("poster") == .classic)
+        #expect(YouCardDesign.story.aspectRatio < YouCardDesign.receipt.aspectRatio)
+        #expect(YouCardDesign.receipt.aspectRatio < 1)
+        #expect(YouCardDesign.grid.aspectRatio == YouCardDesign.classic.aspectRatio)
+        #expect(YouCardDesign.grid.demoResource == "you-card-demo-grid")
+    }
+
+    @Test func aCardWithoutItsDesignHeaderWasDrawnClassic() {
+        // Computers from before the designs name none and draw Classic.
+        #expect(YouCardDesign.drawn(nil) == .classic)
+        #expect(YouCardDesign.drawn("receipt") == .receipt)
+        #expect(YouCardDesign.drawn("story") == .story)
+        #expect(YouCardDesign.drawn("poster") == .classic)
     }
 
     @Test func namesCommandsAndDevices() {
@@ -153,6 +186,22 @@ struct YouSummaryTests {
             == "My year with Sheprd: 3 prompts, 3.3× leverage (1 agent hours to my 1). https://sheprd.org")
         summary.range = .quarter
         #expect(YouFormat.shareText(summary).hasPrefix("My last 90 days with Sheprd: "))
+        // The daily average goes between leverage and the streak.
+        summary = YouSummary(
+            range: .year, since: 0, until: 1,
+            totals: YouTotals(prompts: 4827, activeMs: 276 * hour, agentMs: 595 * hour),
+            streak: YouStreak(current: 43, longest: 43),
+            daily: YouDaily(days: 146, activeMs: 6_840_000, agentMs: 14_700_000)
+        )
+        #expect(YouFormat.shareText(summary)
+            == "My year with Sheprd: 4,827 prompts, 2.2× leverage (595 agent hours to my 276), 1.9 h a day, a 43-day streak. https://sheprd.org")
+        summary.daily.activeMs = 25 * 60_000
+        #expect(YouFormat.shareText(summary).contains(", 25 min a day, "))
+        // Under a minute a day, or no history, says nothing.
+        summary.daily.activeMs = 59_999
+        #expect(!YouFormat.shareText(summary).contains("a day"))
+        summary.daily = YouDaily(days: 0, activeMs: 6_840_000)
+        #expect(!YouFormat.shareText(summary).contains("a day"))
     }
 
     @Test func demoSummaryIsSteadyAndConsistent() throws {
@@ -168,6 +217,8 @@ struct YouSummaryTests {
             #expect(first.totals.leverage != nil)
             #expect(first.streak.current <= first.streak.longest)
             #expect(!first.app.commands.isEmpty)
+            #expect(first.daily.days == Int64(first.days.count))
+            #expect(first.daily.activeMs == first.totals.activeMs / first.daily.days)
         }
         let laptop = try #require(DemoData.youSummary(of: DemoData.laptop.device, range: .month, now: now))
         let studio = try #require(DemoData.youSummary(of: DemoData.studio.device, range: .month, now: now))

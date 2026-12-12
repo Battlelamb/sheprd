@@ -1,7 +1,7 @@
 //! Luau components an agent draws in a message: a `sheprd-luau` fence
-//! holding a mod's main chunk, `herdr.mod { init, update, view }`, run in
+//! holding a mod's main chunk, `sheprd.mod { init, update, view }`, run in
 //! the mods' sandbox on a worker thread and drawn with the mods' elements.
-//! A control's message goes to the component's `update`, and `herdr.send`
+//! A control's message goes to the component's `update`, and `sheprd.send`
 //! puts a result in the chat's message box for the person to send.
 //!
 //! The component is the agent's, so it is untrusted: it sees no app state,
@@ -29,7 +29,7 @@ pub(crate) const FENCE: &str = sheprd_chat_protocol::component::FENCE;
 /// Bytes of a component's source; a longer fence stays code.
 pub(crate) const MAX_SOURCE: usize = sheprd_chat_protocol::component::MAX_SOURCE;
 /// Bytes of a result's data, as JSON, that reach the message box, as for a
-/// page's `herdr.send`; larger data is left out.
+/// page's `sheprd.send`; larger data is left out.
 const MAX_DATA: usize = 8 * 1024;
 /// Components one chat keeps; showing another forgets the first.
 const MAX_SLOTS: usize = 32;

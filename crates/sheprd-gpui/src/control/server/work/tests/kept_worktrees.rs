@@ -90,11 +90,11 @@ fn a_herdr_workspace_may_create_a_worktree(cx: &mut gpui::TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             connected(view);
-            let create = worktrees::Dialog::Create(
-                Some("feat/any".into()),
-                Some(sheprd_backend::WorktreeBackend::CORE),
-                None,
-            );
+            let create = worktrees::Dialog::Create(worktrees::Create {
+                branch: Some("feat/any".into()),
+                backend: Some(sheprd_backend::WorktreeBackend::CORE),
+                ..Default::default()
+            });
             let response = worktrees::dialog(view, &caller(Some("w3")), create, window, cx);
             assert!(matches!(response, Response::Done { .. }), "{response:?}");
             assert_eq!(
@@ -112,6 +112,53 @@ fn a_herdr_workspace_may_create_a_worktree(cx: &mut gpui::TestAppContext) {
                 cx,
             );
             assert_eq!(error_code(&open), Some(ErrorCode::Unsupported));
+        })
+    });
+}
+
+/// `--cwd` branches the repository holding that folder, through the
+/// workspace open in it, whatever the caller's own workspace is; a folder no
+/// workspace is open in is refused with what to do.
+#[gpui::test]
+fn create_with_a_folder_branches_that_folders_repository(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            connected(view);
+            let root = REPO_KEY.trim_end_matches("/.git");
+            let create = |cwd: String| {
+                worktrees::Dialog::Create(worktrees::Create {
+                    cwd: Some(cwd),
+                    ..Default::default()
+                })
+            };
+            let response = worktrees::dialog(
+                view,
+                &caller(Some("w0")),
+                create(format!("{root}/src")),
+                window,
+                cx,
+            );
+            assert!(matches!(response, Response::Done { .. }), "{response:?}");
+            assert_eq!(
+                view.menu.target_workspace(),
+                Some("w3"),
+                "the agent-launcher main checkout, not the caller's w0"
+            );
+            view.dismiss_menu(window, cx);
+            let missing = worktrees::dialog(
+                view,
+                &caller(Some("w0")),
+                create(format!("{root}-elsewhere")),
+                window,
+                cx,
+            );
+            assert_eq!(error_code(&missing), Some(ErrorCode::WorkspaceNotFound));
+            let Response::Error { message, .. } = missing else {
+                unreachable!()
+            };
+            assert!(message.contains("sheprd space create --cwd"), "{message}");
+            assert!(view.menu.page.is_none());
         })
     });
 }

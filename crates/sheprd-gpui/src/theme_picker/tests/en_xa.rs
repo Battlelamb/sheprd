@@ -9,7 +9,7 @@ fn the_theme_picker_shows_only_translated_text_under_en_xa() {
         let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
         cx.simulate_resize(size(px(800.), px(600.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| view.update(cx, |view, cx| view.open_theme_picker(window, cx)));
         draw(cx);
         // Every theme there is may be listed: their names are data.

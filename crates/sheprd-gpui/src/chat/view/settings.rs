@@ -748,9 +748,17 @@ impl SheprdWindow {
                             id: choice.id.clone(),
                         },
                     };
+                    let factor = self.render_chat_choice_factor(transcript, option, choice, cx);
                     rows.push(
                         row(index, &choice.id == current)
-                            .child(name)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(name.flex_1())
+                                    .children(factor),
+                            )
                             .children(description)
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 cx.stop_propagation();

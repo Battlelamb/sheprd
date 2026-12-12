@@ -1,5 +1,5 @@
 --!strict
--- What a phone runs a chat component with: `herdr`, `require("@herdr/ui")`,
+-- What a phone runs a chat component with: `sheprd`, `require("@sheprd/ui")`,
 -- and the checks on what `view` returns. Each app loads this chunk into a
 -- sandboxed state, seals the state, runs the component's own source as
 -- `main.luau`, and then calls the functions returned here. The desktop does
@@ -520,13 +520,13 @@ end
 local write = log
 
 -- Globals on purpose: the component's source finds them once sealed.
-herdr = table.freeze({
+sheprd = table.freeze({
 	mod = function(definition: any)
 		if spec then
-			error("herdr.mod is called once", 2)
+			error("sheprd.mod is called once", 2)
 		end
 		if type(definition) ~= "table" or type(definition.view) ~= "function" then
-			error("herdr.mod takes a table with a `view` function", 2)
+			error("sheprd.mod takes a table with a `view` function", 2)
 		end
 		spec = definition
 	end,
@@ -550,15 +550,21 @@ herdr = table.freeze({
 	end,
 })
 
+-- `herdr` is the name before the Sheprd rename; components written for it,
+-- and the desktop apps that still send them, keep working.
+herdr = sheprd
+
 function require(module: any)
-	if module ~= "@herdr/ui" then
-		error("require takes \"@herdr/ui\"", 2)
+	-- "@herdr/ui" is the name before the Sheprd rename; components written
+	-- for it, and the desktop apps that still send them, keep working.
+	if module ~= "@sheprd/ui" and module ~= "@herdr/ui" then
+		error("require takes \"@sheprd/ui\"", 2)
 	end
 	return ui
 end
 
 local function defined(): Map
-	return spec or error("the component must call herdr.mod { ... }", 0)
+	return spec or error("the component must call sheprd.mod { ... }", 0)
 end
 
 local kit = {}
@@ -602,7 +608,7 @@ function kit.update(msg: any): { Map }
 			end
 			table.insert(asked, { effect = "timer", after = after, msg = data(found.msg, `{at}.msg`) })
 		elseif kind ~= "none" then
-			fail(at, "expected herdr.send or herdr.timer")
+			fail(at, "expected sheprd.send or sheprd.timer")
 		end
 	end
 	return asked

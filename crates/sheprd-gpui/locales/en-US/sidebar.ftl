@@ -166,3 +166,10 @@ sidebar-monitors-running = { $count ->
     [one] A monitor is running
    *[other] { $count } monitors are running
 }
+
+# The row ending a repository's group that folds its worktrees left alone
+# for a week; clicking it lists them again.
+sidebar-older-worktrees = { $count ->
+    [one] 1 older worktree
+   *[other] { $count } older worktrees
+}

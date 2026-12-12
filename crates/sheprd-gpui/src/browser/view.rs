@@ -94,7 +94,7 @@ pub(crate) struct Browser {
     /// open, was closed and can be reopened.
     pub(super) herdr_tabs: Option<(Scope, String, u64, Vec<super::ClosedHerdrTab>)>,
     pub(super) annotations: Annotations,
-    /// Pending `herdr.send` result from a local page opened in the system
+    /// Pending `sheprd.send` result from a local page opened in the system
     /// browser, mirrored from [`super::loopback::Loopback`] so `notice_shown`
     /// can inspect it without `App`.
     #[cfg(any(not(any(target_os = "macos", windows)), test))]

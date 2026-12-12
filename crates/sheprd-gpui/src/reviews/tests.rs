@@ -56,6 +56,7 @@ fn insights(findings: Vec<Finding>, confidence: Option<u8>) -> ChatInsights {
             .collect(),
         review_findings: review,
         security_findings: security,
+        resolved_findings: Vec::new(),
         fetched_at: None,
         incomplete: false,
     }
@@ -316,8 +317,8 @@ fn reports_merge_only_within_one_pull_request_and_keep_every_name() {
         );
     }
     let chat = store.chat(&key());
-    // PR #18's report stays apart from PR #17's.
-    assert_eq!(chat.findings.len(), 2);
+    // PR #18's report is not this chat's, so only PR #17's shows.
+    assert_eq!(chat.findings.len(), 1);
     let shared = chat
         .findings
         .iter()
@@ -380,4 +381,35 @@ fn missing_scope_asks_for_a_new_sign_in_until_one_works() {
     assert!(state.finish_fetch(key(), refused()));
     store.invalidate();
     assert!(store.chat(&key()).services.iter().all(|s| !s.needs_sign_in));
+}
+
+#[test]
+fn only_the_chats_pull_requests_findings_show_with_resolved_apart() {
+    let mut other_pr = finding("other", Severity::P0, FindingKind::Review, Some(9));
+    other_pr.pr_number = Some(18);
+    let mut repo_wide = finding("repo", Severity::P1, FindingKind::Security, Some(4));
+    repo_wide.pr_number = None;
+    let mut done = finding("done", Severity::P1, FindingKind::Review, Some(2));
+    done.status = FindingStatus::Addressed;
+    let mut seeded = insights(
+        vec![
+            finding("mine", Severity::P2, FindingKind::Review, Some(1)),
+            other_pr,
+            repo_wide,
+        ],
+        Some(4),
+    );
+    seeded.resolved_findings = vec![done];
+    let mut store = ReviewStore::default();
+    store.seed(ServiceConfig::default(), key(), seeded);
+    let chat = store.chat(&key());
+    let ids = |list: &[MergedFinding<'_>]| -> Vec<String> {
+        list.iter().map(|m| m.finding.id.clone()).collect()
+    };
+    assert_eq!(ids(&chat.findings), ["mine"]);
+    assert_eq!(ids(&chat.resolved), ["done"]);
+    // The count speaks for this pull request only.
+    assert_eq!(plain(chat.summary_label()), "1 open");
+    // Another pull request's and repository-wide findings are left out.
+    assert_eq!(chat.all().count(), 2);
 }

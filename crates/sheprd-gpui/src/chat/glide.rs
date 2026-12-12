@@ -72,6 +72,9 @@ pub(crate) struct Glide {
     /// list: until layout it answers with where it was told to go, which
     /// while following is past the end, however short the conversation.
     top: Rc<Cell<ListOffset>>,
+    /// Whether the last layout left the list reading its end, for what
+    /// render picks by it; see [`Self::following`].
+    shown: Rc<Cell<bool>>,
 }
 
 impl Glide {
@@ -91,6 +94,7 @@ impl Glide {
             away: Rc::default(),
             waiting: Rc::default(),
             top: Rc::default(),
+            shown: Rc::new(Cell::new(true)),
         }
     }
 
@@ -117,6 +121,16 @@ impl Glide {
     /// Whether the user left the list, or is leaving it, above its end.
     pub(crate) fn stopped(&self) -> bool {
         self.scrolled.get() || !self.following.get()
+    }
+
+    /// Whether the list read as following its end at its last layout, for
+    /// what render picks by it, such as the pinned prompt. Unlike
+    /// [`Self::stopped`], a scroll that layout has not judged yet does not
+    /// count, so one at the end does not switch it for a frame; and unlike
+    /// the following itself, a scroll away while a selection holds the list
+    /// does, so the pin shows the turn being read.
+    pub(crate) fn following(&self) -> bool {
+        self.shown.get()
     }
 
     /// Where the last layout left the list's top.
@@ -151,6 +165,7 @@ impl Glide {
         let away = self.away.clone();
         let waiting = self.waiting.clone();
         let top = self.top.clone();
+        let shown = self.shown.clone();
         let list = list.clone();
         canvas(
             move |_, window, _| {
@@ -163,6 +178,11 @@ impl Glide {
                 let left = behind(&list);
                 if !held {
                     settle(&following, &scrolled, left);
+                }
+                // What render picks by following must catch up with a scroll
+                // that changed it.
+                if shown.replace(reads_end(&following, &scrolled, left)) != shown.get() {
+                    window.request_animation_frame();
                 }
                 let stopped = held || scrolled.get() || !following.get();
                 let now = motion::now();
@@ -268,6 +288,13 @@ fn settle(following: &Cell<bool>, scrolled: &Cell<bool>, remaining: f32) {
     if scrolled.take() {
         following.set(remaining <= AT_END);
     }
+}
+
+/// Whether the list reads as following its end, `remaining` pixels from it
+/// as laid out: it follows, and no scroll still waiting to be settled, as
+/// one held by a selection, has left the end.
+fn reads_end(following: &Cell<bool>, scrolled: &Cell<bool>, remaining: f32) -> bool {
+    following.get() && !(scrolled.get() && remaining > AT_END)
 }
 
 /// How far `list`'s top is above its end, in pixels, as of its last layout.

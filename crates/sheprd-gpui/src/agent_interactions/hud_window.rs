@@ -68,14 +68,21 @@ pub(crate) fn open(store: Entity<InteractionStore>, cx: &mut App) {
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let opened = cx.open_window(options, |window, cx| {
-        configure_platform_window(window);
-        cx.new(|cx| GlobalHud::new(store.clone(), window, cx))
-    });
-    if let Err(error) = opened {
-        tracing::warn!(%error, "Cannot open global agent HUD window");
-        store.update(cx, |s, _| s.hud_open = false);
-    }
+    let shown = store.clone();
+    crate::opening::window(
+        options,
+        move |window, cx| {
+            configure_platform_window(window);
+            cx.new(|cx| GlobalHud::new(shown, window, cx))
+        },
+        move |opened, cx| {
+            if let Err(error) = opened {
+                tracing::warn!(%error, "Cannot open global agent HUD window");
+                store.update(cx, |s, _| s.hud_open = false);
+            }
+        },
+        cx,
+    );
 }
 
 fn hud_bounds(cx: &App) -> Bounds<Pixels> {

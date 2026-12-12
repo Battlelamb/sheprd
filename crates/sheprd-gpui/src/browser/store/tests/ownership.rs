@@ -56,3 +56,27 @@ fn first_launch_creates_the_lock_parent_before_starting_its_writer() {
     assert!(store.tabs.is_empty());
     store.writer.take().unwrap().finish();
 }
+
+#[test]
+fn a_secondary_app_reads_the_primarys_tabs_without_owning_or_saving_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("browser-tabs.json");
+    let saved = serde_json::json!({"tabs": [{
+        "id": 7, "scope": "local:/test.sock", "workspace_id": "w1", "title": "shell"
+    }], "workspaces": []});
+    std::fs::write(&path, saved.to_string()).unwrap();
+    let primary = own(&path, Duration::ZERO).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let store = Store::read_only_at(Some(path.clone()));
+    assert!(store.get(TabId::test(7)).is_some());
+    assert!(store.writer.is_none() && store.closed_project_writer.is_none());
+    store.save();
+    drop(store);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert!(!dir.path().join("closed-projects.json").exists());
+    // The primary's hold was never shared or released.
+    assert!(
+        matches!(own(&path, Duration::ZERO), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+    drop(primary);
+}

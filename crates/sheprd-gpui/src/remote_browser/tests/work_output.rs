@@ -156,6 +156,7 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
         branch: branch.map(str::to_owned),
         backend,
         base: base.map(str::to_owned),
+        cwd: None,
         yes,
     };
     for (args, expected) in [
@@ -186,8 +187,28 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
             "{args:?}"
         );
     }
+    let text = request(&[
+        "worktree",
+        "create",
+        "--yes",
+        "--cwd=/src/other",
+        "--base",
+        "origin/main",
+    ])
+    .unwrap();
+    assert_eq!(
+        remote::Request::decode(&text).unwrap().operation,
+        WorkOp::KeptCreate {
+            branch: None,
+            backend: None,
+            base: Some("origin/main".into()),
+            cwd: Some("/src/other".into()),
+            yes: true,
+        }
+    );
     for args in [
-        &["worktree", "create", "--backend", "screen"][..],
+        &["worktree", "create", "--cwd"][..],
+        &["worktree", "create", "--backend", "screen"],
         &["worktree", "create", "--backend"],
         &["worktree", "create", "--force"],
         &["worktree", "create", "a", "b"],

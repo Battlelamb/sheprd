@@ -39,12 +39,15 @@ object VaultMatching {
     /**
      * The pending request a `:::secret` card in pane [pane] stands for: same pane, key,
      * and destination. A card that names no destination takes the pane's request for its key.
+     * A command's request has a card of its own, which names it by [id].
      */
-    fun request(requests: List<VaultRequest>, pane: String, key: String, dest: String): VaultRequest? {
+    fun request(requests: List<VaultRequest>, pane: String, key: String, dest: String, id: String? = null): VaultRequest? {
+        if (id != null) return requests.firstOrNull { it.id == id }
         val wantedKey = key.trim()
         val wantedDest = dest.trim()
         return requests.firstOrNull { request ->
-            request.pane == pane &&
+            request.source != VaultRequestSource.COMMAND &&
+                request.pane == pane &&
                 request.key == wantedKey &&
                 (wantedDest.isEmpty() || request.dest.trim() == wantedDest)
         }

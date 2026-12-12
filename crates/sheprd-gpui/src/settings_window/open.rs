@@ -15,6 +15,26 @@ pub(crate) fn open(source: WeakEntity<SheprdWindow>, cx: &mut App) {
     cx.defer(move |cx| open_now(source, cx));
 }
 
+/// Runs `f` in the Settings window once what [`open`] asked for is open; not
+/// at all when it could not open.
+pub(super) fn once_open(
+    f: impl FnOnce(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
+    cx: &mut App,
+) {
+    // Queued after `open`'s own deferred work, so it has asked by then.
+    cx.defer(move |cx| {
+        crate::opening::settled(
+            move |cx| {
+                let Some(handle) = cx.default_global::<SettingsWindowHandle>().window else {
+                    return;
+                };
+                let _ = handle.update(cx, f);
+            },
+            cx,
+        );
+    });
+}
+
 pub(super) fn open_now(source: WeakEntity<SheprdWindow>, cx: &mut App) {
     open_with(source, cx, |view, window, cx| {
         view.initialize_theme_browser(window, cx);
@@ -27,6 +47,14 @@ pub(super) fn open_now(source: WeakEntity<SheprdWindow>, cx: &mut App) {
 }
 
 pub(super) fn open_with(
+    source: WeakEntity<SheprdWindow>,
+    cx: &mut App,
+    initialize: impl FnOnce(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
+) {
+    crate::opening::settled(move |cx| open_settled(source, cx, initialize), cx);
+}
+
+fn open_settled(
     source: WeakEntity<SheprdWindow>,
     cx: &mut App,
     initialize: impl FnOnce(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
@@ -49,7 +77,7 @@ pub(super) fn open_with(
         .as_ref()
         .and_then(WeakEntity::upgrade);
     let bounds = Bounds::centered(None, size(px(960.), px(780.)), cx);
-    match cx.open_window(
+    crate::opening::window(
         crate::aux_window::options(bounds, size(px(680.), px(560.)), &fl!("settings-title")),
         move |window, cx| {
             crate::taskbar::mark(window, cx);
@@ -78,8 +106,10 @@ pub(super) fn open_with(
             cx.default_global::<SettingsWindowHandle>().model = Some(model.downgrade());
             model
         },
-    ) {
-        Ok(handle) => cx.default_global::<SettingsWindowHandle>().window = Some(handle),
-        Err(_) => tracing::error!("Unable to open Settings window"),
-    }
+        |opened, cx| match opened {
+            Ok(handle) => cx.default_global::<SettingsWindowHandle>().window = Some(handle),
+            Err(_) => tracing::error!("Unable to open Settings window"),
+        },
+        cx,
+    );
 }

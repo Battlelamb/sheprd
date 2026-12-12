@@ -267,8 +267,7 @@ impl SheprdWindow {
             .and_then(|chat| self.chat_reviews(chat))
             .and_then(|(reviews, _, _)| {
                 let merged = reviews
-                    .findings
-                    .iter()
+                    .all()
                     .find(|m| m.qualified_id() == qualified || m.finding.id == qualified)?;
                 let source = reviews
                     .services

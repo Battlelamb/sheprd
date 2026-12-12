@@ -42,7 +42,7 @@ ignore = [
     # `curve25519-dalek` 5.x is updated to 5.1.0. Transitive crates (`pgp` 0.21,
     # `snow` 0.10, `ed25519-dalek` 2.2) still pin 4.1.3 (latest 4.x); 4.0.0-4.1.3
     # only enables the affected AVX-512 backend on nightly, whereas this workspace
-    # compiles on stable Rust (`rust-toolchain.toml` pins 1.99.0). Revisit when
+    # compiles on stable Rust (`rust-toolchain.toml` pins 1.100.1). Revisit when
     # `pgp` and `snow` move to `curve25519-dalek` 5.1+.
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via pgp/snow/ed25519-dalek: AVX-512 backend is nightly-only; workspace builds on stable" },
 ]
@@ -109,4 +109,4 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/moonframehq/moonframe", "https://github.com/sheprd-labs/accesskit"]
+allow-git = ["https://github.com/longbridge/gpui-kit", "https://github.com/moonframehq/moonframe", "https://github.com/sheprd-labs/accesskit"]

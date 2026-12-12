@@ -543,8 +543,8 @@ mod tests {
     #[test]
     fn short_cells_keep_their_width_and_long_ones_only_their_words() -> sheprd_mods::Result<()> {
         let component = Component::load(
-            r##"local ui = require("@herdr/ui")
-            return herdr.mod { view = function()
+            r##"local ui = require("@sheprd/ui")
+            return sheprd.mod { view = function()
                 return ui.table { columns = { "PR", "Title", "CI", "" }, rows = {
                     { "#2101", "Answer vault requests", ui.badge { text = "Running" }, "" },
                 } }

@@ -2,6 +2,7 @@ package org.sheprd.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -30,11 +31,25 @@ data class YouSummary(
     val hours: List<Long> = emptyList(),
     @SerialName("median_words") val medianWords: Long = 0L,
     val streak: YouStreak = YouStreak(),
+    /** Averages per day since your history began; older computers omit it (all zero). */
+    val daily: YouDaily = YouDaily(),
     val devices: List<YouCount> = emptyList(),
     val agents: List<YouCount> = emptyList(),
     val models: List<YouCount> = emptyList(),
     val projects: List<YouCount> = emptyList(),
     val app: YouApp = YouApp(),
+    /** The machine this summary was filtered to (`host=`), echoed; older computers ignore the filter and send none. */
+    val host: String? = null,
+    /**
+     * Every machine with prompts in the span, most first, uncapped; null from a computer
+     * older than the list, which can't say which machines its summary holds.
+     */
+    val hosts: List<YouHost>? = null,
+    /**
+     * Whether [medianWords] is estimated from several computers' medians, as a sum of computers
+     * can't know the median of all their prompts. The phone's own; never sent or read.
+     */
+    @Transient val medianIsEstimate: Boolean = false,
 ) {
     /** The fixed offset every time in this summary is local to; never the phone's current zone. */
     val zone: ZoneOffset
@@ -146,8 +161,62 @@ data class YouDay(
     @SerialName("agent_ms") val agentMs: Long = 0L,
 )
 
+/**
+ * Averages per day over [days], counted from the day your history began (today
+ * included), so days before you started never pull them down. Zero without history.
+ */
+@Serializable
+data class YouDaily(
+    val days: Long = 0L,
+    @SerialName("active_ms") val activeMs: Long = 0L,
+    @SerialName("agent_ms") val agentMs: Long = 0L,
+)
+
+/**
+ * The computer-drawn share card's looks (`GET /api/v2/usage/you/card?design=…`).
+ * [width] and [height] are the PNG's pixels; older computers ignore the design and draw [CLASSIC].
+ */
+enum class YouCardDesign(val wire: String, val label: String, val blurb: String, val width: Int, val height: Int) {
+    CLASSIC("classic", "Classic", "Leverage, tiles, a bar per day", 1200, 675),
+    RECEIPT("receipt", "Receipt", "A till receipt of your span", 1080, 1350),
+    STORY("story", "Story", "Portrait, for stories", 1080, 1920),
+    GRID("grid", "Grid", "A square per day", 1200, 675),
+    ;
+
+    /** Width over height, for placeholders drawn at the card's shape. */
+    val aspectRatio: Float
+        get() = width.toFloat() / height
+
+    companion object {
+        val DEFAULT = CLASSIC
+
+        fun of(wire: String?): YouCardDesign? = entries.firstOrNull { it.wire == wire }
+
+        /** The response header naming the design the computer drew. */
+        const val DRAWN_HEADER = "X-Sheprd-Card-Design"
+
+        /**
+         * The design a card was drawn in, from its [DRAWN_HEADER] value. A computer from before
+         * the designs sends none and draws [CLASSIC] whatever was asked.
+         */
+        fun drawn(header: String?): YouCardDesign = of(header) ?: CLASSIC
+    }
+}
+
 @Serializable
 data class YouStreak(val current: Long = 0L, val longest: Long = 0L)
+
+/**
+ * One machine's prompts in a You summary and in the span before ([previousPrompts], so a machine
+ * used only then is still counted once for the change), labelled as the Cost summary labels machines.
+ */
+@Serializable
+data class YouHost(
+    val id: String = "",
+    val label: String = "",
+    val prompts: Long = 0L,
+    @SerialName("previous_prompts") val previousPrompts: Long = 0L,
+)
 
 /** One row of the devices, agents, models, or projects lists. */
 @Serializable

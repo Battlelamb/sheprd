@@ -21,13 +21,13 @@ struct NewWorkspaceSheet: View {
     /// folder picker, which restarts `load`; this keeps the chosen folder.
     @State private var loadedFrom: String?
     @State private var folder: String?
-    @State private var start: WorkspaceStart.Kind
+    /// Always a new branch when the form opens, whatever the last
+    /// workspace started from: a workspace in the folder itself shares its
+    /// checkout, which is rarely what was meant.
+    @State private var start = WorkspaceStart.Kind.newBranch
     /// The last workspace made when the form opened: another phone making
     /// one meanwhile does not change the form under the person.
     @State private var recent: RecentWorkspace.Made?
-    /// The last workspace's start, until the folder's repository says
-    /// whether it offers that, or the person chooses one.
-    @State private var recentStart: WorkspaceStart.Kind?
     /// The last workspace's choices were put in the form, which reappears
     /// after each list it pushes.
     @State private var restored = false
@@ -49,6 +49,10 @@ struct NewWorkspaceSheet: View {
     @State private var opens = NewWorkspaceRequest.Opens.chat
     @State private var agent = ""
     @State private var prompt = ""
+    /// Sent with the first prompt; uploaded when Create is tapped.
+    @State private var pictures: [PreparedImage] = []
+    /// How many pictures are still uploading after Create.
+    @State private var uploading = 0
     @State private var problem: String?
     /// When Create was tapped, while the computer works on it.
     @State private var creatingSince: Date?
@@ -63,7 +67,6 @@ struct NewWorkspaceSheet: View {
 
     init(device: String?, folder: String? = nil, session: String? = nil) {
         _device = State(initialValue: device)
-        _start = State(initialValue: folder != nil ? .newBranch : .folder)
         preset = device.flatMap { device in folder.map { (device, $0) } }
         self.session = session
     }
@@ -90,25 +93,23 @@ struct NewWorkspaceSheet: View {
                             StartChoiceRow(agent: name)
                         }
                     }
-                    Section {
-                        FirstPromptField(prompt: $prompt)
-                    } header: {
-                        Text("First prompt")
-                    } footer: {
-                        if let problem { problemNote(problem) }
-                    }
-                } else if let problem {
+                }
+                if let problem {
                     Section { problemNote(problem) }
                 }
             }
             .disabled(creating)
-            // Pinned, so it shows wherever the form is scrolled to.
+            // Pinned, so it shows wherever the form is scrolled to: the
+            // chat's composer for the first prompt, as the chat will be.
             .safeAreaInset(edge: .bottom) {
                 if let creatingSince {
-                    CreatingBar(since: creatingSince, kind: start)
+                    CreatingBar(since: creatingSince, kind: start, uploading: uploading)
+                } else if opens == .chat {
+                    FirstPromptComposer(
+                        prompt: $prompt, pictures: $pictures, ready: ready, create: create
+                    )
                 }
             }
-            .followsFirstPrompt(prompt)
             .navigationTitle("New Workspace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -181,7 +182,7 @@ struct NewWorkspaceSheet: View {
                 }
             }
             .disabled(options == nil)
-            Picker("Start from", selection: startChoice.animation()) {
+            Picker("Start from", selection: $start.animation()) {
                 ForEach(offered, id: \.self) { kind in
                     Label(kind.title, systemImage: kind.symbol).tag(kind)
                 }
@@ -206,8 +207,6 @@ struct NewWorkspaceSheet: View {
             EmptyView()
         case .newBranch:
             TextField("Branch", text: $branch)
-                // Typing one settles on a new branch.
-                .onChange(of: branch) { recentStart = nil }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .font(.body.monospaced())
         case .branch:
@@ -275,16 +274,6 @@ struct NewWorkspaceSheet: View {
         return "Least busy: \(model.displayName(machine.computer))"
     }
 
-    /// The picker's selection: a start the person chose is not replaced by
-    /// the last workspace's once the sources are read.
-    private var startChoice: Binding<WorkspaceStart.Kind> {
-        Binding {
-            start
-        } set: { choice in
-            recentStart = nil
-            start = choice
-        }
-    }
 
     /// The picker's selection: a computer, or nil for the least busy one.
     private var computerChoice: Binding<String?> {
@@ -314,23 +303,15 @@ struct NewWorkspaceSheet: View {
     /// Sources are read again for each computer and folder.
     private var sourcesKey: String { "\(device ?? "")\n\(folder ?? "")" }
 
-    /// Puts the last workspace's choices in the form, once. A checkout the
-    /// person came from keeps its computer, folder, and new branch.
+    /// Puts the last workspace's choices in the form, once, except what it
+    /// started from (`start`). A checkout the person came from keeps its
+    /// computer and folder.
     private func restore() {
         guard !restored else { return }
         restored = true
         recent = model.recentWorkspace
         guard let last = recent?.workspace else { return }
         opens = NewWorkspaceRequest.Opens(rawValue: last.opens) ?? .chat
-        if preset == nil, let kind = WorkspaceStart.Kind(rawValue: last.start) {
-            switch kind {
-            case .folder, .newBranch:
-                start = kind
-            case .branch, .pull, .issue, .checkout:
-                start = .newBranch
-                recentStart = kind
-            }
-        }
         if device == nil, last.leastBusy {
             let best = ranked(for: last.project)
             if best.count > 1 {
@@ -390,8 +371,6 @@ struct NewWorkspaceSheet: View {
             sourcesKnown = true
         }
         sourcesFrom = sourcesKey
-        if let recentStart { start = recentStart }
-        recentStart = nil
         if !offered.contains(start) { start = .newBranch }
         if !sourcesKnown { opens = .chat }
     }
@@ -401,7 +380,7 @@ struct NewWorkspaceSheet: View {
         let chatTitle = opens == .shell ? "Terminal" : options?.agents.first { $0.id == agent }?.name ?? "Chat"
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let picked = picks.request(for: start, branch: branch)
-        let request = NewWorkspaceRequest(
+        let unsent = NewWorkspaceRequest(
             cwd: folder,
             branch: picked.branch,
             agent: agent,
@@ -420,12 +399,16 @@ struct NewWorkspaceSheet: View {
         problem = nil
         let asked = Date.now
         creatingSince = asked
+        let jpegs = opens == .chat ? pictures.map(\.jpeg) : []
         Task {
-            defer { creatingSince = nil }
+            defer { creatingSince = nil; uploading = 0 }
             do {
+                var withPictures = unsent
+                withPictures.attachments = try await upload(jpegs, to: device)
+                let request = withPictures
                 // The computer accepts it at once and the toast follows it;
                 // one too old for that is waited for here.
-                if try await model.startCreation(request, device: device, tabTitle: chatTitle, choices: choices) {
+                if try await model.startCreation(request, device: device, tabTitle: chatTitle, choices: choices, pictures: jpegs) {
                     dismiss()
                     return
                 }
@@ -441,11 +424,29 @@ struct NewWorkspaceSheet: View {
                     return
                 }
                 model.recentAgent = request.agent
-                model.opened(created, prompt: request.prompt, start: request.start, device: device, title: chatTitle)
+                model.opened(created, prompt: request.prompt, pictures: jpegs, start: request.start, device: device, title: chatTitle)
             } catch {
                 problem = error.localizedDescription
             }
         }
+    }
+}
+
+extension NewWorkspaceSheet {
+    /// Uploads the first prompt's pictures before the workspace is asked
+    /// for, so the computer holds them when its chat starts; nil when there
+    /// are none. The demo's computers take none.
+    fileprivate func upload(_ jpegs: [Data], to device: String) async throws -> [String]? {
+        guard !jpegs.isEmpty, !DemoFleet.owns(device) else { return nil }
+        uploading = jpegs.count
+        var ids: [String] = []
+        for jpeg in jpegs {
+            ids.append(try await model.fleet.call(device) { client, token in
+                try await client.uploadImage(jpeg, bearer: token)
+            })
+            uploading -= 1
+        }
+        return ids
     }
 }
 
@@ -454,6 +455,8 @@ struct NewWorkspaceSheet: View {
 private struct CreatingBar: View {
     let since: Date
     let kind: WorkspaceStart.Kind
+    /// Pictures still uploading, which come before the computer's steps.
+    var uploading = 0
 
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
@@ -475,7 +478,8 @@ private struct CreatingBar: View {
     }
 
     private var step: String {
-        switch kind {
+        if uploading > 0 { return uploading == 1 ? "Uploading a picture…" : "Uploading \(uploading) pictures…" }
+        return switch kind {
         case .folder: "Opening the folder…"
         case .newBranch, .branch, .issue: "Git is checking out files…"
         case .pull: "Fetching the pull request, then checking out files…"

@@ -2,21 +2,13 @@
 //! the UI font size. Keep native spacing (including deferred menus) in Classic
 //! units while Luau widgets continue to use the toolkit's scale.
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Window, px,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    Pixels, Window, px,
 };
 
 pub(super) struct NativeRegion(pub AnyElement);
 
 const CLASSIC_REM: f32 = 16.;
-
-impl IntoElement for NativeRegion {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
 
 impl Element for NativeRegion {
     type RequestLayoutState = ();

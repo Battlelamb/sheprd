@@ -73,6 +73,7 @@ import org.sheprd.model.AgentInteraction
 import org.sheprd.model.AgentMessage
 import org.sheprd.model.BubbleEffect
 import org.sheprd.model.ComponentFence
+import org.sheprd.model.DiagramFence
 import org.sheprd.model.HtmlFence
 import org.sheprd.model.InlineTextSize
 import org.sheprd.model.InteractionPayload
@@ -158,6 +159,7 @@ internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Uni
 
         is MarkdownBlock.Code -> when {
             HtmlFence.isHtml(block.language) -> HtmlFenceCard(block.text, onOpenLink)
+            DiagramFence.draws(block) -> DiagramFenceCard(block) { CodeBlock(block) }
             component != null && ComponentFence.runs(block) ->
                 ComponentFenceCard(ChatComponents.store, component, block.text, onOpenLink, settling) { CodeBlock(block) }
             else -> CodeBlock(block)

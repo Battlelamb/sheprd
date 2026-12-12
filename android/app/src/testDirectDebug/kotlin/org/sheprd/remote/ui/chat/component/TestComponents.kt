@@ -4,18 +4,18 @@ package org.sheprd.remote.ui.chat.component
 internal object TestComponents {
     /** A count, a filter, and a button that is off when nothing is picked. */
     const val MERGE = """
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 local prs = {
   { "#2101", "Issues: assigned-to-me scope", "Passed", "success", "11 min" },
   { "#2124", "Answer vault requests from the phone's lock screen", "Passed", "success", "18 min" },
   { "#2157", "Windows: install the update on quit", "Failed", "danger", "26 min" },
   { "#2194", "iOS deploy server sheet", "Running", "warning", "7 min" },
 }
-return herdr.mod {
+return sheprd.mod {
   init = function() return { picked = { true, true, false, false }, show = "All", how = "Merge", note = "" } end,
   update = function(state, msg)
     if msg == "go" then
-      return state, { herdr.send(state.how .. " the picked pull requests", { how = state.how, note = state.note }) }
+      return state, { sheprd.send(state.how .. " the picked pull requests", { how = state.how, note = state.note }) }
     elseif type(msg) == "number" then
       state.picked[msg] = not state.picked[msg]
     else
@@ -50,8 +50,8 @@ return herdr.mod {
 
     /** Controls outside a card. */
     const val PLAIN = """
-local ui = require("@herdr/ui")
-return herdr.mod {
+local ui = require("@sheprd/ui")
+return sheprd.mod {
   init = function() return { count = 2, on = true, name = "" } end,
   update = function(state, msg)
     if msg == "toggle" then state.on = not state.on elseif type(msg) == "table" then state[msg.id] = msg.value end

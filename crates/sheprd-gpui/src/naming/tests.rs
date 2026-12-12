@@ -15,8 +15,9 @@ fn requests_are_numbered_apart() {
 fn dropping_a_request_stops_its_work() {
     let cancelled = Arc::new(AtomicBool::new(false));
     drop(Running {
-        way: Way::Claude,
+        way: Way::Alone,
         request: 1,
+        current: String::new(),
         cancelled: cancelled.clone(),
     });
     assert!(cancelled.load(Ordering::Acquire));
@@ -94,4 +95,44 @@ fn roles_say_what_naming_may_do() {
     assert!(Role::ReadAndAsk.reads() && Role::ReadAndAsk.asks());
     assert!(Role::Read.reads() && !Role::Read.asks());
     assert!(!Role::Ask.reads() && Role::Ask.asks());
+}
+
+#[test]
+fn the_agent_working_there_names_alone_when_it_can() {
+    use sheprd_chat_protocol::Agent;
+    let alone = |names: &[&str]| work::alone(names.iter().copied());
+    assert_eq!(alone(&["Codex", "Claude"]), Agent::Codex);
+    assert_eq!(alone(&["codex"]), Agent::Codex);
+    assert_eq!(alone(&["Claude", "Codex"]), Agent::Claude);
+    // Agents that cannot run without tools, or unknown ones, leave it to Claude.
+    assert_eq!(alone(&["Gemini", "Codex"]), Agent::Claude);
+    assert_eq!(alone(&["droid"]), Agent::Claude);
+    assert_eq!(alone(&[]), Agent::Claude);
+}
+
+#[test]
+fn failures_name_the_agent_that_was_run() {
+    use sheprd_chat_protocol::Agent;
+    use sheprd_client::one_shot::Error as OneShot;
+    assert!(matches!(
+        work::unanswered(Agent::Claude, OneShot::NoAgent),
+        Error::Claude(OneShot::NoAgent)
+    ));
+    assert!(matches!(
+        work::unanswered(Agent::Codex, OneShot::Failed),
+        Error::NoName { agent } if agent == "Codex"
+    ));
+    assert!(matches!(
+        work::unanswered(Agent::Codex, OneShot::TimedOut),
+        Error::TimedOut { agent } if agent == "Codex"
+    ));
+    let fallback = Error::Fallback {
+        agent: "Codex".into(),
+        source: OneShot::NoAgent,
+    }
+    .to_string();
+    assert!(
+        fallback.starts_with("Codex gave no name, and Claude after it: Claude is not installed"),
+        "{fallback}"
+    );
 }

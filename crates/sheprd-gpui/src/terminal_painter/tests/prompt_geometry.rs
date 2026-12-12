@@ -28,9 +28,10 @@ fn separator_paths_share_absolute_grid_edges_at_rounding_ties(cx: &mut TestAppCo
                 let Ok(path) = separator.path(top_left, bottom_right) else {
                     panic!("simple separator path must tessellate");
                 };
-                assert_eq!(path.bounds.origin, top_left);
-                assert_eq!(path.bounds.right(), bottom_right.x);
-                assert_eq!(path.bounds.bottom(), bottom_right.y);
+                let extent = crate::path_extent::path_extent(&path);
+                assert_eq!(extent.origin, top_left);
+                assert_eq!(extent.right(), bottom_right.x);
+                assert_eq!(extent.bottom(), bottom_right.y);
             }
         }
     });

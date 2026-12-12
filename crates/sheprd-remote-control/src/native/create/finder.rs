@@ -1,5 +1,5 @@
-//! A phone's finder: a temporary chat that looks for what its search did not
-//! find, in a workspace of its own outside any project. The chat ends by
+//! A phone's finder or quick question: a temporary chat that looks for what
+//! its search did not find, or answers what it was asked, in a workspace of its own outside any project. The chat ends by
 //! itself once idle (`sheprd-acp --find-file`); its workspace goes with it.
 
 use crate::{
@@ -22,6 +22,9 @@ pub(super) struct Request {
     /// One line for each space and chat the phone lists, on any computer.
     #[serde(default)]
     places: String,
+    /// A quick question, not a search that found nothing.
+    #[serde(default)]
+    ask: bool,
 }
 
 impl Request {
@@ -40,6 +43,7 @@ impl Request {
         let find = Find {
             prompt: String::new(),
             places: self.places,
+            ask: self.ask,
         };
         let written = tokio::task::spawn_blocking(move || {
             let mut file = tempfile::Builder::new()

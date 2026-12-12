@@ -29,7 +29,7 @@ impl<E: Styled> StyledFont for E {}
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    /// gpui-pre-platform enables no features by default. Without `font-kit` the
+    /// gpui_platform enables no text features by default. Without `font-kit` the
     /// macOS platform uses a no-op text system, and without a Linux backend so
     /// does Linux: windows open but draw no text at all. The platform can only be
     /// built on the main thread, so check the manifest rather than a live one.

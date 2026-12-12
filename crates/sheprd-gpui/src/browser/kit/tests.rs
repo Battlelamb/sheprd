@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 
+mod names;
+
 #[test]
 fn only_the_kits_own_paths_are_answered() {
     let (css, kind) = asset("/.herdr/kit.css", "").unwrap();

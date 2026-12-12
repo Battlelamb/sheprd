@@ -2,6 +2,8 @@ use self::activity::Group;
 use super::*;
 
 mod automations;
+#[allow(clippy::unwrap_used)]
+mod merge_now;
 mod order;
 mod pull_requests;
 use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState, Transcript};

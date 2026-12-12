@@ -545,7 +545,7 @@ impl Pages {
             | Location::Machine { .. }
             | Location::RemoteMachine { .. } => None,
         };
-        // Only a local page, which the agent wrote, gets `herdr.send`.
+        // Only a local page, which the agent wrote, gets `sheprd.send`.
         let bridge = if root.is_some() {
             super::annotate::BRIDGE
         } else {

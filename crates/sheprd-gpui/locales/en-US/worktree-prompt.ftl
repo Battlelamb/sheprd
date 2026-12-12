@@ -1,0 +1,18 @@
+# The new worktree dialog's first prompt: what the chosen agent is asked
+# once the checkout exists.
+worktree-prompt-placeholder = What should the agent do first? (optional)
+# Names the field to assistive technology and captions it.
+worktree-prompt-label = First prompt
+# Why a typed prompt is not sent: the checkout is made on another host,
+# where the dialog starts no agent.
+worktree-prompt-elsewhere = Agents start only for checkouts made on this computer, so the prompt is not sent.
+# Why a typed prompt is not sent: tmux and T3 Code checkouts take no prompt.
+worktree-prompt-backend = Prompts go to agents on Herdr 1 or Herdr 2.
+# Why a typed prompt is not sent: no agent can start on this host.
+worktree-prompt-no-agent = No agent can start here, so the prompt is not sent.
+# Why a typed prompt is not sent: the shell is chosen rather than an agent.
+worktree-prompt-shell = Choose an agent below to send the prompt.
+# The dialog's create button once a prompt will be sent with the checkout.
+worktree-prompt-create = Create and send
+# The heading over the dialog's right column: where the checkout is made.
+worktree-prompt-where = Where

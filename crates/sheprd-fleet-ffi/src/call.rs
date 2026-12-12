@@ -100,6 +100,14 @@ pub enum Call {
         ops: Vec<String>,
         now_ms: u64,
     },
+    /// A chat's closed Mermaid or DOT fence (`language` is its info string)
+    /// as an SVG in the `dark` or light palette, as the desktop draws it.
+    Diagram {
+        language: String,
+        source: String,
+        #[serde(default)]
+        dark: bool,
+    },
 }
 
 /// What a phone may ask to sign.
@@ -236,6 +244,11 @@ pub(crate) fn refusal(error: &Error) -> Vec<u8> {
 
 fn handle(call: Call) -> Result<Value> {
     let value = match call {
+        Call::Diagram {
+            language,
+            source,
+            dark,
+        } => crate::diagram::render(&language, &source, dark)?,
         Call::VerifyRelayDirectory {
             directory,
             openpgp,

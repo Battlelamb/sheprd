@@ -10,7 +10,7 @@ fn go_to_shows_only_translated_text_under_en_xa() {
         let (view, cx) = cx.add_window_view(fixture_window);
         cx.simulate_resize(size(px(1400.), px(900.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.open_palette(Filter::Navigation, window, cx)

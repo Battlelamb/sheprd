@@ -2,13 +2,13 @@ use super::*;
 use sheprd_mods::Node;
 use std::time::{Duration, Instant};
 
-const COUNTER: &str = r#"local ui = require("@herdr/ui")
-return herdr.mod {
+const COUNTER: &str = r#"local ui = require("@sheprd/ui")
+return sheprd.mod {
   init = function() return { count = 0 } end,
   update = function(state, msg)
     if msg == "add" then state.count += 1 end
-    if msg == "pick" then return state, { herdr.send("Picked " .. state.count, { count = state.count }), herdr.send("Again") } end
-    if msg == "quit" then return state, { herdr.run("new_window") } end
+    if msg == "pick" then return state, { sheprd.send("Picked " .. state.count, { count = state.count }), sheprd.send("Again") } end
+    if msg == "quit" then return state, { sheprd.run("new_window") } end
     if msg == "boom" then error("boom") end
     return state
   end,
@@ -188,12 +188,12 @@ fn a_reload_ignores_what_the_earlier_run_still_reports() {
 
 #[test]
 fn only_a_click_sends_a_result_not_a_timer() {
-    let ticking: Arc<str> = r#"local ui = require("@herdr/ui")
-return herdr.mod {
+    let ticking: Arc<str> = r#"local ui = require("@sheprd/ui")
+return sheprd.mod {
   update = function(state, msg)
-    if msg == "start" then return state, { herdr.timer(1, "tick") } end
+    if msg == "start" then return state, { sheprd.timer(1, "tick") } end
     state.ticked = true
-    return state, { herdr.send("tick") }
+    return state, { sheprd.send("tick") }
   end,
   view = function(state) return ui.text(state.ticked and "ticked" or "idle") end,
 }"#

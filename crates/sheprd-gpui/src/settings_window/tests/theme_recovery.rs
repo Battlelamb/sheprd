@@ -9,9 +9,12 @@ fn a_recovered_shared_snapshot_is_the_saved_theme_expectation(cx: &mut TestAppCo
         let main = cx.add_window(crate::sidebar::layout_tests::fixture_window);
         let loads = Arc::new(AtomicUsize::new(0));
         let writes = Arc::new(Mutex::new(Vec::new()));
-        let settings = cx.update(|cx| {
+        cx.update(|cx| {
             let weak = main.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
             open_fixture(weak, cx);
+        });
+        cx.run_until_parked();
+        let settings = cx.update(|cx| {
             let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
             settings
                 .update(cx, |view, _, cx| {

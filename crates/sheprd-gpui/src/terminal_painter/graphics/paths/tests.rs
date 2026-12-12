@@ -24,7 +24,7 @@ fn rounded_corners_meet_the_straight_stroke_bands() -> anyhow::Result<()> {
                         panic!("missing rounded corner {symbol}");
                     };
                     assert_eq!((actual_right, actual_down), (right, down));
-                    let path = rounded_path(cell, scale, actual_right, actual_down)?;
+                    rounded_path(cell, scale, actual_right, actual_down)?;
                     let device = |value: Pixels| f32::from(value) * scale;
                     let edge_x = (if right {
                         device(cell.right())
@@ -38,17 +38,12 @@ fn rounded_corners_meet_the_straight_stroke_bands() -> anyhow::Result<()> {
                         device(cell.top())
                     })
                     .round();
-                    let mut end_y = Vec::new();
-                    let mut end_x = Vec::new();
-                    for vertex in &path.vertices {
-                        let p = vertex.xy_position;
-                        if (device(p.x) - edge_x).abs() < 0.001 {
-                            end_y.push(device(p.y));
-                        }
-                        if (device(p.y) - edge_y).abs() < 0.001 {
-                            end_x.push(device(p.x));
-                        }
-                    }
+                    let [side, arm] =
+                        RoundedCorner::new(cell, scale, actual_right, actual_down).ends();
+                    assert!(side.iter().all(|p| (device(p.x) - edge_x).abs() < 0.001));
+                    assert!(arm.iter().all(|p| (device(p.y) - edge_y).abs() < 0.001));
+                    let end_y = side.map(|p| device(p.y));
+                    let end_x = arm.map(|p| device(p.x));
                     for (ends, low, high) in [
                         (
                             end_y,
@@ -61,16 +56,11 @@ fn rounded_corners_meet_the_straight_stroke_bands() -> anyhow::Result<()> {
                             device(vertical[0].right()),
                         ),
                     ] {
-                        assert!(
-                            !ends.is_empty(),
-                            "{symbol} misses cell edge at scale {scale}"
-                        );
                         let min = ends.iter().copied().fold(f32::INFINITY, f32::min);
                         let max = ends.iter().copied().fold(f32::NEG_INFINITY, f32::max);
                         assert!((min - low).abs() < 0.001, "{symbol}: {min} != {low}");
                         assert!((max - high).abs() < 0.001, "{symbol}: {max} != {high}");
                     }
-                    assert!(!path.vertices.is_empty());
                 }
             }
         }

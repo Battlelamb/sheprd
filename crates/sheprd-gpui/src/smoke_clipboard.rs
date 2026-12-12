@@ -10,17 +10,19 @@ pub(super) async fn verify(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp
 }
 
 pub(super) async fn verify_remote(cx: &mut AsyncApp) -> Result<()> {
-    let handle = cx.update(|cx| {
-        open_window(
-            ConnectTarget::Ssh {
-                target: "clipboard-fixture.invalid".into(),
-                session: "default".into(),
-            },
-            updater::Updater::secondary(),
-            cx,
-            false,
-        )
-    })?;
+    let handle = cx
+        .update(|cx| {
+            open_window(
+                ConnectTarget::Ssh {
+                    target: "clipboard-fixture.invalid".into(),
+                    session: "default".into(),
+                },
+                updater::Updater::secondary(),
+                cx,
+                false,
+            )
+        })
+        .await?;
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let ready =

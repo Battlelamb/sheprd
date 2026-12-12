@@ -12,8 +12,9 @@ the app draws in the user's theme. Mods cannot touch files, the network, or
 processes; they read the app's state, keep their own, and run the app's own
 commands when the user clicks. Saving a file reloads the mod.
 
-The skill identifier, existing mod folder, `herdr.*` API and `@herdr/ui`
-module name remain stable so installed mods continue to work after the rename.
+The skill identifier and existing mod folder remain stable so installed mods
+continue to work after the rename. The API is `sheprd.*` and the UI module
+`@sheprd/ui`; their old names `herdr.*` and `@herdr/ui` still load.
 
 Mods work the same from a Herdr pane (`HERDR_ENV=1`) or a Herdr 2 terminal
 (`HC_TERMINAL_ID` is set): the workspaces and agents a mod reads include
@@ -31,7 +32,7 @@ Herdr 2's.
    the mod is valid. It runs the mod once without the app.
 4. Run `sheprd mod` to see that the app loaded it and drew it, with no
    error. For an app, `sheprd mod open NAME` shows it. Edits reload within a second; `sheprd mod reload NAME` forces
-   it. `sheprd mod logs NAME` shows what `herdr.log` wrote.
+   it. `sheprd mod logs NAME` shows what `sheprd.log` wrote.
 5. Tell the user where it appears. A mod is turned off with
    `sheprd config set mods.disabled '["NAME"]'`.
 
@@ -49,9 +50,9 @@ commands = [{ id = "names", title = "Show waiting agents' names" }]
 `main.luau`:
 
 ```lua
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 
-return herdr.mod({
+return sheprd.mod({
   watch = { "agents" },
   init = function() return { names = false } end,
   update = function(state, msg)
@@ -94,16 +95,16 @@ icon = "icon.svg"
 
 - `init()` returns the state (a table by default). `update(state, msg)` gets
   each message and returns the new state (nil keeps it), and optionally a
-  list of effects: `herdr.run("COMMAND")` runs an app command, as the
+  list of effects: `sheprd.run("COMMAND")` runs an app command, as the
   palette would (`sheprd commands` lists them; it runs only after a
-  click or palette pick, never from a timer), and `herdr.timer(seconds, msg)`
+  click or palette pick, never from a timer), and `sheprd.timer(seconds, msg)`
   sends `msg` once after 1 to 86400 seconds.
 - `view(state, app)` returns the tree, or `nil` to draw nothing. It runs when a watched topic changes
   or `update` ran.
 - A palette command declared in `mod.toml` sends `command:ID`.
 - A message is nil, a boolean, a number, a string, or a table of those;
   never a function.
-- `herdr.log(...)` writes to `sheprd mod logs NAME`; `herdr.now()` is
+- `sheprd.log(...)` writes to `sheprd mod logs NAME`; `sheprd.now()` is
   Unix seconds.
 - `require("./parts")` loads `parts.luau` from the same folder.
 
@@ -157,7 +158,7 @@ container is text, and `ui.text("x")` works too.
 ## What mods cannot do
 
 - No `os`, `io`, `print`, `load`, files, network, processes, or `require`
-  beyond `@herdr/ui` and the mod's own `.luau` files.
+  beyond `@sheprd/ui` and the mod's own `.luau` files.
 - Unknown elements and keys are errors, reported with their place in the
   tree, such as `view: column[2].button: unknown key` followed by the key.
 - Each call gets 2 million instruction checks and 16 MiB; a view has at most

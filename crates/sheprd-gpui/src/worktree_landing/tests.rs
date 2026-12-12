@@ -93,3 +93,22 @@ fn only_a_created_root_pane_is_landed_in() {
         "root_pane":{"pane_id":""}}});
     assert_eq!(root_pane(&blank), None);
 }
+
+/// The dialog's prompt rides to the agent the checkout lands in; a shell
+/// has nothing to ask, so its launch keeps none.
+#[test]
+fn a_launch_carries_the_prompt_only_to_an_agent() {
+    let mut chosen = picker(Landing::Agent(AgentKind::Claude));
+    chosen.prompt = Some("Fix the login".into());
+    assert_eq!(
+        Launch::new(&chosen).prompt.as_deref(),
+        Some("Fix the login")
+    );
+    chosen.chosen = Landing::Chat(Agent::Codex);
+    assert_eq!(
+        Launch::new(&chosen).prompt.as_deref(),
+        Some("Fix the login")
+    );
+    chosen.chosen = Landing::Terminal;
+    assert_eq!(Launch::new(&chosen).prompt, None);
+}

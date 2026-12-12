@@ -37,7 +37,7 @@ fn the_sessions_popup_and_its_dialogs_show_only_messages_under_en_xa() {
             cx.notify();
         });
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         open_sessions(&view, cx);
         draw(cx);
         assert_translated("Sessions", &recorder.take(), &names());

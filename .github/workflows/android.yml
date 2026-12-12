@@ -78,6 +78,16 @@ jobs:
       # The optimized release APK and the Play bundle build in `publish`, on
       # main. The tests above compile the release variants' sources, and their
       # merged manifests alone are what the policy check below reads.
+      - name: Build the Rust library for the app
+        # Draws Mermaid and DOT fences in chats and replays the fleet log
+        # with the same Rust code as every computer (android/tools/build-fleet-ffi.sh).
+        env:
+          ABIS: arm64-v8a x86_64
+        run: |
+          command -v rustup >/dev/null || { curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          cargo install --locked cargo-ndk
+          bash android/tools/build-fleet-ffi.sh
       - name: Build the direct debug APK and the release manifests
         working-directory: android
         run: ./gradlew :app:assembleDirectDebug :app:processDirectReleaseManifest :app:processPlayReleaseManifest --console=plain
@@ -144,6 +154,16 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build the Rust library for the app
+        # Draws Mermaid and DOT fences in chats and replays the fleet log
+        # with the same Rust code as every computer (android/tools/build-fleet-ffi.sh).
+        env:
+          ABIS: arm64-v8a armeabi-v7a x86_64
+        run: |
+          command -v rustup >/dev/null || { curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_NDK_LATEST_HOME}"
+          cargo install --locked cargo-ndk
+          bash android/tools/build-fleet-ffi.sh
       - name: Build installable Android release artifacts
         id: build
         env:

@@ -1,0 +1,13 @@
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:430px;background:#0f1012;font:13px/1.4 -apple-system,system-ui;color:#dcdee3;padding:14px}
+.old{opacity:.38}
+.new{outline:1.5px dashed #8ab4ff;outline-offset:3px;border-radius:10px;position:relative}
+.tag{position:absolute;right:-2px;top:-10px;background:#8ab4ff;color:#0f1012;font-size:9px;font-weight:800;padding:1px 6px;border-radius:6px;letter-spacing:.05em}
+.mut{color:#7d828b}.mono{font-family:"SF Mono",Menlo,monospace;font-size:10.5px;color:#8a8f98}
+.sec{font-size:10px;letter-spacing:.08em;color:#6c717a;margin:14px 4px 6px}
+.bd{display:inline-block;padding:1px 7px;border-radius:9px;font-size:10px;font-weight:600}
+.warning{background:#3a2f12;color:#f2c94c}.success{background:#173324;color:#6fcf97}.accent{background:#1b2a48;color:#8ab4ff}.muted{background:#26282d;color:#9a9fa8}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px}
+.btn{display:inline-block;padding:8px 12px;border-radius:8px;font-weight:600;font-size:12px;background:#2a2e35;color:#dde;text-align:center}
+.btn.p{background:#3b6fd8;color:#fff}.btn.r{background:#4a2326;color:#f6b1ab}
+.panel{background:#18191d;border:1px solid #2a2c33;border-radius:12px}

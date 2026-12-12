@@ -1,7 +1,7 @@
 --!strict
 -- An activity bar app: hosts, workspaces, and agents at a glance, with a
 -- share of agents waiting on you. Its icon opens it in the window's body.
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 
 local function count(list: { any }, status: string): number
 	local n = 0
@@ -13,7 +13,7 @@ local function count(list: { any }, status: string): number
 	return n
 end
 
-return herdr.mod({
+return sheprd.mod({
 	watch = { "hosts", "workspaces", "agents" },
 
 	init = function()
@@ -22,7 +22,7 @@ return herdr.mod({
 
 	update = function(state, msg)
 		if msg == "command:refresh" or msg == "reviewed" then
-			state.reviewed = herdr.now() or 0
+			state.reviewed = sheprd.now() or 0
 		end
 		return state
 	end,

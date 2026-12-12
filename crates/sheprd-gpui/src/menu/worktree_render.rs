@@ -20,12 +20,19 @@ use gpui::{prelude::*, *};
 enum Field {
     Search,
     Name,
+    Prompt,
     Branch,
     Base,
 }
 
 impl Field {
-    const ALL: &[Self] = &[Self::Search, Self::Name, Self::Branch, Self::Base];
+    const ALL: &[Self] = &[
+        Self::Search,
+        Self::Name,
+        Self::Prompt,
+        Self::Branch,
+        Self::Base,
+    ];
 }
 
 impl SheprdWindow {
@@ -435,6 +442,12 @@ impl SheprdWindow {
             Field::Search => Some(source.search.clone()),
             Field::Name => Some(source.name.clone()),
             Field::Branch => None,
+            Field::Prompt => {
+                let focus = source.prompt.read(cx).focus.clone();
+                window.focus(&focus, cx);
+                cx.notify();
+                return;
+            }
             Field::Base => {
                 let focus = source.base.focus().clone();
                 window.focus(&focus, cx);
@@ -466,6 +479,8 @@ impl SheprdWindow {
             Field::Search
         } else if self.worktree_name_focused(window, cx) {
             Field::Name
+        } else if self.worktree_prompt_focused(window, cx) {
+            Field::Prompt
         } else if self.worktree_base_focused(window) {
             Field::Base
         } else {
@@ -496,7 +511,9 @@ impl SheprdWindow {
         }
         // A composition in either text field owns Tab until it commits.
         if self.menu.worktree.as_ref().is_some_and(|source| {
-            source.search.read(cx).is_composing() || source.name.read(cx).is_composing()
+            source.search.read(cx).is_composing()
+                || source.name.read(cx).is_composing()
+                || source.prompt.read(cx).is_composing()
         }) {
             return false;
         }

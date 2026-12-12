@@ -67,7 +67,7 @@ public enum DemoData {
         {"type": "home", "home": {
           "api": 1, "computer": "Studio", "fingerprint": "\#(studio.fingerprint.hex)", "connected": true,
           "waiting": 1, "working": 2, "version": "demo",
-          "load": {"cores": 12, "cpu": 38, "load5_tenths": 31, "memory": 54, "memory_bytes": 68719476736},
+          "load": {"cores": 12, "cpu": 38, "load5_tenths": 31, "memory": 54, "memory_bytes": 68719476736, "disk": {"available": 40000000000, "total": 1000000000000}},
           "workspaces": [
             {"id": "w1", "label": "forecast", "labels": ["Widgets"], "branch": "main", "cwd": "/Users/demo/forecast", "session": "default",
              "worktree": {"key": "/Users/demo/forecast/.git", "label": "forecast", "is_linked_worktree": false},

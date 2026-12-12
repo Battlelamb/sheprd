@@ -2,6 +2,11 @@
 
 Native Android client for Sheprd's remote control (`sheprd-remote-control`), built with Jetpack Compose, Material 3 Expressive (Material You dynamic color), and a modular Kotlin/JVM core verified against the repository's Rust test vectors and v2 JSON fixtures.
 
+**Settings → Version** opens the changelog. Recent betas share one list
+above the production releases, newest first. Tap **View all** for the
+full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
+when promoting a build.
+
 ## Highlights (À la Android)
 
 - **Material 3 Expressive + Dynamic Color:** Adapts to the device wallpaper on Android 12+, supports Light / Dark / System appearance (terminals always stay dark), edge-to-edge drawing, and predictive back gestures.

@@ -79,7 +79,6 @@ fn pane(row: &Row) -> Option<&str> {
     match &row.open {
         Open::Pane { pane, .. } => Some(pane),
         Open::Core { terminal, .. } => Some(terminal.as_str()),
-        Open::Run(_) => None,
     }
 }
 

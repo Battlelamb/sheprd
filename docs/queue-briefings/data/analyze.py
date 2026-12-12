@@ -151,14 +151,27 @@ def fetch() -> None:
 
 def add_patches() -> None:
     """Add patch digests to the existing PR snapshot without changing
-    anything else in it (used once for the Dec 12 snapshot)."""
+    anything else in it (used once for the Dec 12 snapshot). A PR may have
+    changed since the snapshot, so a file gets a digest only when its
+    current added and deleted line counts still match the saved ones;
+    otherwise its digest stays null and the comparison falls back to the
+    saved line counts."""
     prs = json.load(gzip.open(HERE / "prs.json.gz", "rt"))
+    kept = changed = 0
     for p in prs:
-        digests = {f["filename"]: patch_digest(f.get("patch"))
-                   for f in api(f"repos/{REPO}/pulls/{p['number']}/files?per_page=100", ".[]")}
+        now = {f["filename"]: f for f in
+               api(f"repos/{REPO}/pulls/{p['number']}/files?per_page=100", ".[]")}
         for f in p["files"]:
-            f["patch"] = digests.get(f["path"])
+            cur = now.get(f["path"])
+            if cur and (cur["additions"], cur["deletions"]) == (f["additions"], f["deletions"]):
+                f["patch"] = patch_digest(cur.get("patch"))
+                kept += 1
+            else:
+                f["patch"] = None
+                changed += 1
     write_atomically({"prs.json.gz": [json.dumps(prs)]})
+    print(f"patch digests: {kept} files matched the snapshot, {changed} changed since and stay null",
+          file=sys.stderr)
 
 
 def is_linux(name: str) -> bool:

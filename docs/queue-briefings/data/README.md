@@ -33,7 +33,11 @@ python3 docs/queue-briefings/data/analyze.py --fetch
 
 Any failed request stops the fetch, and the snapshots are replaced only
 once every file has downloaded. `--add-patches` adds the patch digests to an
-existing PR snapshot without changing anything else in it.
+existing PR snapshot without changing anything else in it. A PR can change
+after the snapshot, so a file gets a digest only when its current line counts
+still match the saved ones; in this snapshot 4,324 of 4,553 files matched,
+and the other 229 (binary, too large, or changed since) keep a null digest and
+are compared by line counts.
 
 GitHub keeps run and job metadata long after the logs expire, but a re-run
 or a deleted run changes the totals slightly.

@@ -121,6 +121,7 @@ pub(super) fn home() -> Home {
         status: AgentStatus::Unknown,
     });
     let summary = Summary {
+        epoch: None,
         inbox: None,
         connected: true,
         standing: sheprd_chat_protocol::Standing::Asking,

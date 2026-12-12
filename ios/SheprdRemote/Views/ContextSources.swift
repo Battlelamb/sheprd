@@ -170,3 +170,48 @@ struct ContextScope {
         }
     }
 }
+
+/// Snapshot the selected row, even if the pane is reused while the sheet is open.
+struct PromptDestination: Hashable, Sendable {
+    let key: PaneKey
+    let pin: Fingerprint
+    let workspace: String
+    let epoch: String?
+
+    @MainActor
+    func checkedEpoch(current: Self?, outbox: PhoneOutbox) throws -> String {
+        guard self == current, let epoch, !epoch.isEmpty else {
+            throw ContextIssue("Reconnect or update the computer and select the chat again.")
+        }
+        guard outbox.canSendContext(key, pin) else {
+            throw ContextIssue("Check the outbox and send earlier messages first.")
+        }
+        return epoch
+    }
+}
+
+extension ChatItem {
+    var promptDestination: PromptDestination {
+        PromptDestination(key: key, pin: computer.fingerprint, workspace: workspace.id,
+                          epoch: chat.summary?.epoch)
+    }
+}
+
+extension Fleet {
+    func validateRecipient(_ recipient: PromptDestination) throws -> String {
+        let current = chatItems.first { $0.key == recipient.key }?.promptDestination
+        return try recipient.checkedEpoch(current: current, outbox: outbox)
+    }
+
+    func sendPrivatePrompt(_ text: String, to recipient: PromptDestination) async throws -> String? {
+        let epoch = try validateRecipient(recipient)
+        try await checkDestination(recipient.key, workspace: recipient.workspace, epoch: epoch)
+        return try await call(recipient.key.device) { client, token in
+            // Acquiring the session can suspend. Check the queue again after it returns.
+            try Task.checkCancellation()
+            let checked = try await self.validateRecipient(recipient)
+            return try await client.command(.prompt(text: text), pane: recipient.key.pane,
+                                            bearer: token, contextEpoch: checked)
+        }
+    }
+}

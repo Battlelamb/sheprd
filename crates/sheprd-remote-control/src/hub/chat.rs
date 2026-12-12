@@ -75,6 +75,8 @@ pub(crate) struct View {
 /// A chat as a list row shows it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Summary {
+    /// Only the writer that confirmed a cursor can accept a targeted prompt.
+    pub(crate) epoch: Option<uuid::Uuid>,
     pub(crate) inbox: Option<sheprd_chat_protocol::inbox::State>,
     pub(crate) connected: bool,
     pub(crate) status: sheprd_chat_protocol::Status,
@@ -358,6 +360,7 @@ impl Chat {
         let state = lock(&self.state);
         let transcript = &state.transcript;
         Summary {
+            epoch: state.connected_cursor().map(|cursor| cursor.epoch),
             connected: state.connected,
             inbox: transcript.inbox,
             standing: transcript.standing(),
@@ -707,12 +710,14 @@ mod tests {
         let _first = attach();
         snapshot(original);
         assert_eq!(chat.connected_cursor(), Some(original));
+        assert_eq!(chat.summary().epoch, Some(original.epoch));
 
         lock(&chat.state).set_writer(None);
         chat.set_connected(false, &chat.all);
         let second = attach();
         assert_eq!(chat.base().1, Some(original));
         assert_eq!(chat.connected_cursor(), None);
+        assert_eq!(chat.summary().epoch, None);
         let reject_old = || chat.command_for_epoch(Command::Cancel, Some(&old));
         assert!(matches!(
             tokio::time::timeout(Duration::from_secs(1), reject_old()).await,
@@ -721,6 +726,7 @@ mod tests {
         let replacement = Cursor::new_epoch();
         snapshot(replacement);
         assert_eq!(chat.connected_cursor(), Some(replacement));
+        assert_eq!(chat.summary().epoch, Some(replacement.epoch));
         assert!(matches!(reject_old().await, Err(Error::ChatUnavailable)));
         assert!(matches!(second.try_recv(), Err(mpsc::TryRecvError::Empty)));
 

@@ -292,6 +292,7 @@ data class Home(
         @SerialName("usage_percent") val usagePercent: Int? = null,
         /** Work its agent started that runs on past its turn, such as a background shell. */
         val running: Int = 0,
+        val epoch: String? = null,
     )
 
     /** What a chat is doing, or needs from the person, as the computer reads its transcript. */

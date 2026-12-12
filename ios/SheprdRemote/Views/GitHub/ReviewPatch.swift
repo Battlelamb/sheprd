@@ -96,7 +96,7 @@ struct ReviewLog: View {
     let checkouts: PullRequestCheckouts?
     @State private var prompt = ""
     @State private var ready = false
-    @State private var recipient: String?
+    @State private var recipient: PromptDestination?
     @State private var sending = false
     @State private var problem: String?
 
@@ -117,23 +117,25 @@ struct ReviewLog: View {
                         if chats.isEmpty { Text("Open a chat in a checkout of this pull request first.") }
                         ForEach(chats) { item in
                             Button {
-                                recipient = item.id
+                                recipient = item.promptDestination
                             } label: {
                                 HStack {
                                     Text("\(item.chat.title) · \(item.computer.name) · \(item.workspace.label)")
-                                    if recipient == item.id { Image(systemName: "checkmark") }
+                                    if recipient == item.promptDestination { Image(systemName: "checkmark") }
                                 }
                             }
                         }
                     }
-                    if let chat = chats.first(where: { $0.id == recipient }) {
-                        Button("Send privately to \(chat.chat.title)") { send(chat) }
+                    if let chat = chats.first(where: { $0.promptDestination == recipient }) {
+                        Button("Send privately to \(chat.chat.title)") { send(chat.promptDestination) }
                             .disabled(sending || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     if sending { ProgressView("Sending to agent…") }
                 }
                 if let problem { Text(problem) }
             }
+            .disabled(sending)
+            .interactiveDismissDisabled(sending)
             .navigationTitle(check.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Close") { dismiss() } }
@@ -152,16 +154,18 @@ struct ReviewLog: View {
         }
     }
 
-    private func send(_ item: ChatItem) {
+    private func send(_ destination: PromptDestination) {
+        guard !sending else { return }
+        problem = nil
         let text = prompt
         sending = true
         Task {
             defer { sending = false }
             do {
-                let rejected = try await model.fleet.call(item.computer.device) { client, token in
-                    try await client.command(.prompt(text: text), pane: item.chat.pane, bearer: token)
-                }
+                let rejected = try await model.fleet.sendPrivatePrompt(text, to: destination)
                 if let rejected { problem = rejected } else { dismiss() }
+            } catch let issue as ContextIssue {
+                problem = issue.localizedDescription
             } catch { problem = "Could not confirm delivery. Check the chat before resending." }
         }
     }

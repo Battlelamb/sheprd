@@ -33,6 +33,19 @@ class OutboxRecoveryTests {
         listOf(byteArrayOf(4, 5, 6)),
     )
 
+    @Test fun privatePromptsPinSelectionAndRecheckTheQueue() = runBlocking {
+        val pending = row("a", "1", uncertain = true)
+        val box = PhoneOutbox(disk(), this)
+        assertTrue(box.load())
+        val chosen = PromptDestination(pending.message.key, "pin", "w", "original")
+        assertEquals("original", chosen.checkedEpoch(box) { chosen })
+        assertTrue(runCatching { chosen.checkedEpoch(box) { chosen.copy(epoch = "replacement") } }.isFailure)
+        val legacy = chosen.copy(epoch = null)
+        assertTrue(runCatching { legacy.checkedEpoch(box) { legacy } }.isFailure)
+        assertTrue(box.enqueue(pending))
+        assertTrue(runCatching { chosen.checkedEpoch(box) { chosen } }.isFailure)
+    }
+
     @Test fun contextCannotOvertakeRestoredMessagesInTheSameChat() = runBlocking {
         val pending = row("a", "1", uncertain = true)
         disk().save(emptyList(), listOf(pending))

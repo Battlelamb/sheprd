@@ -569,7 +569,7 @@ private struct SendLogSheet: View {
     let check: PullRequestCheck
     @State private var excerpt = Loading<String>.waiting
     @State private var excerptOrigin: ReadOrigin?
-    @State private var pane: String?
+    @State private var recipient: PromptDestination?
     @State private var sendingNow = false
     @State private var problem: String?
 
@@ -598,8 +598,8 @@ private struct SendLogSheet: View {
                         Section { Text("Start a chat in this workspace to send it this log.").foregroundStyle(.secondary) }
                     } else {
                         Section("Send to") {
-                            Picker("Chat", selection: $pane) {
-                                ForEach(chats) { item in Text(item.chat.title).tag(Optional(item.chat.pane)) }
+                            Picker("Chat", selection: $recipient) {
+                                ForEach(chats) { item in Text(item.chat.title).tag(Optional(item.promptDestination)) }
                             }
                             .labelsHidden()
                             .pickerStyle(.inline)
@@ -615,6 +615,8 @@ private struct SendLogSheet: View {
                     if let problem { Section { Text(problem).foregroundStyle(.red) } }
                 }
             }
+            .disabled(sendingNow)
+            .interactiveDismissDisabled(sendingNow)
             .navigationTitle(check.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -629,11 +631,10 @@ private struct SendLogSheet: View {
     }
 
     private var ready: Bool {
-        if case .loaded = excerpt { pane != nil } else { false }
+        if case .loaded = excerpt { chats.contains { $0.promptDestination == recipient } } else { false }
     }
 
     private func load() async {
-        pane = pane ?? chats.first?.chat.pane
         guard let job = check.job else { return }
         let signOuts = GitHubDirect.shared.signOuts
         if excerptOrigin == .github {
@@ -654,6 +655,7 @@ private struct SendLogSheet: View {
                 Sourced(try await ask(), from: .computer(machine?.computer.name ?? ""))
             }
             guard !Task.isCancelled, signOuts == GitHubDirect.shared.signOuts else { return }
+            recipient = recipient ?? chats.first?.promptDestination
             excerpt = .loaded(read.value.excerpt)
             excerptOrigin = read.origin
         } catch {
@@ -663,17 +665,14 @@ private struct SendLogSheet: View {
     }
 
     private func send() {
-        guard case let .loaded(text) = excerpt, let pane else { return }
+        guard !sendingNow, case let .loaded(text) = excerpt, let recipient else { return }
         let prompt = checkPrompt(check: check.name, excerpt: text)
-        let device = key.device
         sendingNow = true
         problem = nil
         Task {
             defer { sendingNow = false }
             do {
-                let rejected = try await model.fleet.call(device) { client, token in
-                    try await client.command(.prompt(text: prompt), pane: pane, bearer: token)
-                }
+                let rejected = try await model.fleet.sendPrivatePrompt(prompt, to: recipient)
                 if let rejected { problem = rejected } else { dismiss() }
             } catch {
                 problem = error.localizedDescription

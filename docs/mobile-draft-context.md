@@ -14,6 +14,8 @@ Messages with context require a live connection. Send or remove earlier messages
 
 Before sending, the phone checks the attached file revisions, chat epochs, PR heads and destination. A file revision covers the exact document, including any changes outside the selected range. A stale quote stays visible alongside current lines where available. Reopen the file and select again, or remove the item. If the checkout moved, remove the old item and start from Files again. Review a new PR head before replacing it. Reselect a changed chat. If the computer is offline or an older version cannot verify the chat, reconnect or update it. Nothing is automatically retried. After a lost acknowledgement check the conversation before sending again.
 
+When asking about selected lines or sending a private CI log to an existing chat, the phone captures the computer fingerprint, workspace, pane and optional `summary.epoch` from the selected row. A missing epoch requires reconnecting or updating the computer and selecting the chat again. The phone checks for earlier outbox messages before preparing a send and again after validating the destination. The host enforces the original epoch through dispatch.
+
 File and GitHub checks are point-in-time reads. The prompt contains the frozen selection even if the host changes after validation or while queued. The destination epoch is checked again when the host dispatches the prompt.
 
 ## Integration contract

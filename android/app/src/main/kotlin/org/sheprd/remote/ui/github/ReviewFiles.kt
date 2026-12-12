@@ -13,11 +13,11 @@ import androidx.compose.ui.text.font.FontFamily
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.sheprd.github.*
-import org.sheprd.model.ChatCommand
 import org.sheprd.model.DiffLine
-import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.PromptDestination
+import org.sheprd.remote.data.promptDestination
 import org.sheprd.remote.ui.design.*
 
 @Composable
@@ -131,18 +131,14 @@ internal fun PrivateLogSheet(
     val state by fleet.state.collectAsState()
     val scope = rememberCoroutineScope()
     var text by remember(job) { mutableStateOf("") }
-    var pane by remember(job) { mutableStateOf<PaneKey?>(null) }
+    var selected by remember(job) { mutableStateOf<PromptDestination?>(null) }
     var loading by remember(job) { mutableStateOf(true) }
     var sending by remember(job) { mutableStateOf(false) }
     var error by remember(job) { mutableStateOf("") }
-    val chats = state.machines.flatMap { machine ->
-        machine.home?.workspaces.orEmpty().filter { ws ->
-            if (key != null) machine.computer.device == key.device && ws.id == key.workspace
-            else review != null && ws.hostedPull()?.id.equals(review.target.id, true)
-        }.flatMap { ws ->
-            ws.chats.map { PaneKey(machine.computer.device, it.pane) to "${it.title} · ${ws.label} · ${machine.computer.name}" }
-        }
-    }
+    val chats = state.chatItems.filter { item ->
+        if (key != null) item.key.device == key.device && item.workspace.id == key.workspace
+        else review != null && item.workspace.hostedPull()?.id.equals(review.target.id, true)
+    }.map { it.promptDestination to "${it.chat.title} · ${it.workspace.label} · ${it.computer.name}" }
     LaunchedEffect(job) {
         try {
             check(!state.demoMode)
@@ -159,35 +155,38 @@ internal fun PrivateLogSheet(
         catch (_: Exception) { error = "The log is unavailable or expired. Check Actions access." }
         finally { loading = false }
     }
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = { if (!sending) onClose() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(Tokens.Space.xl),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
             Text("Private log handoff", style = MaterialTheme.typography.titleLarge)
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error)
             if (!loading && (text.isNotEmpty() || error.isEmpty())) {
-                OutlinedTextField(text, { text = it }, label = { Text("Message and log excerpt") },
+                OutlinedTextField(text, { text = it }, enabled = !sending, label = { Text("Message and log excerpt") },
                     modifier = Modifier.fillMaxWidth(), maxLines = 12)
                 Text("Choose a chat. Nothing is published to GitHub.")
                 if (chats.isEmpty()) Text("Start a chat in a workspace linked to this pull request first.")
                 chats.forEach { (id, name) ->
-                    ListItem(headlineContent = { Text(name) }, leadingContent = { RadioButton(pane == id, { pane = id }) },
-                        modifier = Modifier.clickable { pane = id })
+                    ListItem(headlineContent = { Text(name) }, leadingContent = { RadioButton(selected == id, { selected = id }, enabled = !sending) },
+                        modifier = Modifier.clickable(enabled = !sending) { selected = id })
                 }
-                val recipient = chats.firstOrNull { it.first == pane }
+                val recipient = chats.firstOrNull { it.first == selected }
                 if (recipient != null) Text("Send to ${recipient.second}")
                 SheprdButton(if (sending) "Sending…" else "Send privately", {
                     val target = recipient?.first ?: return@SheprdButton
                     val prompt = text
                     sending = true
                     scope.launch {
-                        val problem = fleet.sendChatCommand(target, ChatCommand.Prompt(prompt))
-                        sending = false
-                        if (problem == null) onClose() else error = "Check the chat before retrying. $problem"
+                        try {
+                            val problem = target.send(fleet, prompt)
+                            if (problem == null) onClose() else error = "Check the chat before retrying. $problem"
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { error = e.message ?: "Check the chat before retrying." }
+                        finally { sending = false }
                     }
                 }, enabled = !sending && recipient != null && text.isNotBlank())
             }
-            TextButton(onClick = onClose) { Text("Close") }
+            TextButton(onClick = onClose, enabled = !sending) { Text("Close") }
         }
     }
 }

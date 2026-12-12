@@ -65,6 +65,23 @@ final class OutboxRecoveryTests: XCTestCase {
         XCTAssertThrowsError(try next.dispatchEpoch(outbox: box, pin: pending.fingerprint))
     }
 
+    func testPrivatePromptsPinSelectionAndRecheckTheQueue() async throws {
+        let f = try fixture()
+        let box = PhoneOutbox(disk: f.disk)
+        await box.load()
+        let pending = try prompt()
+        func target(_ epoch: String?) -> PromptDestination {
+            PromptDestination(key: pending.key, pin: pending.fingerprint, workspace: "w", epoch: epoch)
+        }
+        let chosen = target("original")
+        XCTAssertEqual(try chosen.checkedEpoch(current: chosen, outbox: box), "original")
+        XCTAssertThrowsError(try chosen.checkedEpoch(current: target("replacement"), outbox: box))
+        XCTAssertThrowsError(try target(nil).checkedEpoch(current: target(nil), outbox: box))
+        let saved = await box.enqueue(pending)
+        XCTAssertTrue(saved)
+        XCTAssertThrowsError(try chosen.checkedEpoch(current: chosen, outbox: box))
+    }
+
     func testContextCannotOvertakeRestoredMessagesInTheSameChat() async throws {
         let f = try fixture()
         let pending = try prompt()

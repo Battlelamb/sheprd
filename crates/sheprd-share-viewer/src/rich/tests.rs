@@ -26,11 +26,13 @@ fn buttons_make_one_row_across_blank_lines() {
                 buttons: vec![
                     Button {
                         label: "Install".into(),
-                        url: "https://a.example/ota".into()
+                        url: "https://a.example/ota".into(),
+                        expires: None
                     },
                     Button {
                         label: "Open the PR".into(),
-                        url: "https://github.com/o/r/pull/1".into()
+                        url: "https://github.com/o/r/pull/1".into(),
+                        expires: None
                     },
                 ]
             },
@@ -202,4 +204,13 @@ fn settings_end_where_prose_starts() {
         (diff.detail.as_str(), diff.body.as_str()),
         ("src/a.rs", "-old\n+new")
     );
+}
+
+#[test]
+fn a_button_keeps_its_expiry() {
+    let rich = read("::button[Install](https://x.example/ota){expires=2026-12-11T18:42:00Z}\n");
+    let Some(Block::Buttons { buttons }) = rich.blocks.first() else {
+        panic!("{rich:?}");
+    };
+    assert_eq!(buttons[0].expires, Some(1_797_014_520));
 }

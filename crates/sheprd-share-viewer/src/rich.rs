@@ -55,6 +55,9 @@ pub enum Block {
 pub struct Button {
     pub label: String,
     pub url: String,
+    /// When the link stops working, in seconds since 1970 (UTC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires: Option<u64>,
 }
 
 /// What the lines being read belong to.
@@ -109,11 +112,12 @@ impl Reader {
         self.prose.push('\n');
     }
 
-    fn button(&mut self, label: &str, url: &str) {
+    fn button(&mut self, label: &str, url: &str, expires: Option<u64>) {
         self.buttons += 1;
         let button = Button {
             label: label.to_owned(),
             url: url.to_owned(),
+            expires,
         };
         self.blanks = 0;
         // Button lines with only blank lines between them make one row.
@@ -137,7 +141,7 @@ impl Reader {
         }
         if let Some(button) = action_button::button_line(line) {
             if self.buttons < MAX_BUTTONS {
-                self.button(button.label, button.url);
+                self.button(button.label, button.url, button.expires);
             } else {
                 self.prose_line(&button.markdown());
             }

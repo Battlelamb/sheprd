@@ -154,6 +154,14 @@
   display: inline;
 }
 
+.rich-button-expired,
+.rich-button-expired:hover {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: default;
+}
+
 /* Interaction cards. */
 .rich-card {
   display: flex;

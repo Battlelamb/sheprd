@@ -98,7 +98,8 @@ messages. Screen effects and wizz play only for replies that arrive while the
 guest watches; a page joined, paged back, or reconnected shows them at rest,
 and reduced motion stops them. A guest only watches, so suggestions and a
 question's choices are not actions, and a button shows its label and host and
-copies its link rather than opening it. Sign-in, one-time code, and secret
+copies its link rather than opening it; one past its expiry draws muted and
+does nothing. Sign-in, one-time code, and secret
 cards keep their title and prose but never carry their link, code, key, or
 destination to the page.
 

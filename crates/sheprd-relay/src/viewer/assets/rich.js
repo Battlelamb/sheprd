@@ -40,8 +40,20 @@
   function buttons(block) {
     const row = el("div", "rich-buttons");
     block.buttons.forEach((button, index) => {
-      const pill = el("button", index === 0 ? "rich-button rich-button-primary" : "rich-button");
+      // A link past its expiry draws muted and does nothing, as in the apps.
+      const expired = button.expires != null && Date.now() / 1000 >= button.expires;
+      const pill = el(
+        "button",
+        expired ? "rich-button rich-button-expired" : index === 0 ? "rich-button rich-button-primary" : "rich-button"
+      );
       pill.type = "button";
+      if (expired) {
+        pill.disabled = true;
+        pill.title = "This link has expired";
+        pill.append(el("span", "rich-button-label", button.label));
+        row.append(pill);
+        return;
+      }
       pill.title = `${button.url}\nShared pages don't open links. Click to copy it.`;
       pill.append(el("span", "rich-button-label", button.label));
       const host = destination(button.url);

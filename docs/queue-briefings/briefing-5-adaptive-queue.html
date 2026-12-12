@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Briefing 5: a queue that adapts, and the hot-file split</title>
+<style>
+:root{--bg:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--line:#e6e6e6;--c1:#257de0;--c2:#f47230;--c4:#f2a600;--crit:#dc3c3d;--good:#008a17;--chip:#eef4fd;--panel:#f3f3f3}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2c2c2c;--c1:#338ced;--c2:#e76624;--c4:#d28e05;--crit:#eb6263;--good:#0aac23;--chip:#16263b;--panel:#222}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:960px;margin:0 auto;padding:24px 20px 40px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}
+.sub{color:var(--ink2);margin:0 0 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 16px}
+.note{color:var(--ink2);font-size:12px;margin:8px 0 0}code{font:12px ui-monospace,monospace;background:var(--chip);padding:1px 4px;border-radius:4px}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--ink2);font-weight:500}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.ctl{display:grid;grid-template-columns:1.4fr 1fr 44px;gap:6px 10px;align-items:center;font-size:12.5px}.ctl b{text-align:right;font-variant-numeric:tabular-nums}
+.out{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px}
+.out .row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}.out .row:last-child{border:0}.out .row span:last-child{color:var(--ink2);text-align:right;font-size:12px}
+.big{font-size:20px;font-weight:700}
+.warn{border-left:3px solid var(--c4);padding:6px 12px;background:var(--chip);border-radius:0 8px 8px 0;font-size:13px}
+.curve{display:flex;align-items:flex-end;gap:3px;height:90px;margin-top:8px}.curve i{flex:1;background:var(--c1);border-radius:3px 3px 0 0;min-height:2px}.curve i.cut{background:var(--line)}
+@media (max-width:760px){.two{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+<h1>Briefing 5: a queue that adapts, and the hot-file split</h1>
+<p class="sub">You asked for a queue that adjusts to how many PRs and agents are building at once, and for the hot-file split. The design doc (<code>docs/queue-plan.md</code>) now has both sections.</p>
+
+<div class="card"><h2>Correction to briefings 1–4</h2>
+ <div class="warn"><b><code>worktree_scripts/chat.rs</code> was not a real hot file.</b> All 19 PRs that touched it changed the same line (+1/−1): <code>start_space_shell</code> → <code>start_space_program</code>. That's one commit carried by many branches, not 19 features editing one file. So there's no reason to split it. The queue now compares <code>git patch-id</code>s, so a commit carried by several branches is merged once and blamed once.</div>
+</div>
+
+<div class="card"><h2>What the queue reads, every few seconds</h2>
+ <table><tr><th>Signal</th><th>Source</th></tr>
+  <tr><td>Ready PRs and their confidence scores</td><td>the queue's own checks</td></tr>
+  <tr><td>Agents still working toward <code>dev</code>, and how long each usually takes to submit</td><td>chat states (working / blocked / done) and the queue's history</td></tr>
+  <tr><td>Load on this computer: CPU, memory, how many <code>cargo</code>/<code>rustc</code> processes agents run</td><td><code>sysinfo</code>, already a dependency of <code>sheprd-automate</code></td></tr>
+  <tr><td>Self-hosted runners: queued and running jobs</td><td>Actions API</td></tr>
+  <tr><td>Recent pass rate per stage and area</td><td>the queue's history</td></tr>
+ </table>
+</div>
+
+<div class="card"><h2>Try it: how the queue decides</h2>
+ <div class="two"><div class="ctl" id="ctl"></div>
+  <div class="out" id="out"></div></div>
+ <h3 style="font-size:13px;margin:14px 0 0">Chance a group passes first time, by group size (at the failure rate set above)</h3>
+ <div class="curve" id="curve"></div>
+ <p class="note">Bars in gray are past the target, so the queue stops adding PRs there. The rule is: add ready PRs, highest score first, while the product of their scores stays at or above the target (default 50%). At a 13% failure rate that gives 4 PRs per group, at 5% 13, and at 2% 34. The slot check and the dev stage push the failure rate down over time, so groups grow on their own.</p>
+</div>
+
+<div class="card"><h2>The decisions</h2>
+ <table><tr><th>Decision</th><th>Rule</th></tr>
+  <tr><td>Group size</td><td>Fill while the predicted pass chance ≥ <code>queue.group_pass</code> (0.5), up to <code>queue.max_group</code> (24)</td></tr>
+  <tr><td>When to cut</td><td>At once if a slot is idle and something is ready. If every slot is busy, keep filling. If agents on the same tag are expected to finish within <code>queue.wait_for_agents</code> (10 min), wait for them so the theme lands together.</td></tr>
+  <tr><td>Slots</td><td>From the cores and memory left after the agents' own builds, up to <code>queue.slots</code> (3), at <code>nice</code> priority so your window stays responsive; <code>-j</code> follows the same budget</td></tr>
+  <tr><td>Building ahead</td><td>Build group N+1 on top of N only while N's pass chance is ≥ 0.7</td></tr>
+  <tr><td>Risky PRs</td><td>A PR you land from the inbox below the auto threshold runs in a group of its own</td></tr>
+  <tr><td>When <code>main</code> runs</td><td>When the runners are idle and <code>dev</code> is ahead, at most hourly; while they're busy, <code>dev</code> keeps collecting groups</td></tr>
+  <tr><td>Hotfix</td><td>The <code>hotfix</code> tag skips ahead and runs alone</td></tr>
+ </table>
+ <p class="note">The board shows the reason for each decision ("waiting 4 min for 3 mobile agents", "1 slot: agents are compiling"), and you can override any of them.</p>
+</div>
+
+<div class="card"><h2>Splitting the hot files</h2>
+ <p style="margin-top:0">Most changes to these files add a line or a section at the same place, so any two of them conflict. The fix is a layout where each new entry is a new file, or a line Git can merge on its own.</p>
+ <table><tr><th>File</th><th>What PRs do to it</th><th>Split</th></tr>
+  <tr><td><code>docs/cli.md</code><br><span class="note">1,379 lines, ~25 command groups</span></td><td>26 of 154 PRs; often +1 line</td><td>One file per command group in <code>docs/cli/</code> (<code>worktrees-and-agents.md</code>, <code>settings-and-services.md</code>, <code>fleet.md</code>…). <code>docs/cli.md</code> keeps the intro, options and an index. Large groups split again, one file per command.</td></tr>
+  <tr><td><code>android/README.md</code><br><span class="note">129 lines</span></td><td>21 PRs; most add 1–2 bullets at the top of "Highlights"</td><td><code>android/HIGHLIGHTS.md</code>, one bullet per line, with <code>merge=union</code> in <code>.gitattributes</code>, so when two PRs each add a bullet, Git keeps both. The queue merges with Git locally, so the attribute applies.</td></tr>
+  <tr><td><code>ios/README.md</code><br><span class="note">782 lines, 22 sections</span></td><td>17 PRs; most add 1–3 lines</td><td>The same highlights file for iOS. Long sections (push relay, Live Activity, sealed alerts) move to <code>ios/docs/&lt;topic&gt;.md</code>, linked from the README.</td></tr>
+  <tr><td><code>worktree_scripts/chat.rs</code></td><td>19 PRs, all the same line</td><td><b>No split.</b> One commit carried by many branches; patch IDs handle it.</td></tr>
+  <tr><td><code>remote-control/src/web.rs</code></td><td>19 PRs adding 6–15 lines each</td><td>Next candidate, once the queue's conflict counts confirm it.</td></tr>
+ </table>
+ <p class="note">Each split is its own PR with nothing else in it, and its links are checked.</p>
+</div>
+</div>
+<script>
+const P={p:{l:'Failure rate per PR at this stage',v:13,min:1,max:30,u:'%'},ready:{l:'PRs ready',v:9,min:0,max:30},agents:{l:'Agents still working (same tag)',v:4,min:0,max:30},eta:{l:'Their median time to submit (min)',v:6,min:1,max:60},agentCores:{l:'Cores used by agents\' builds',v:14,min:0,max:32},busy:{l:'Slots busy',v:1,min:0,max:3},runners:{l:'Self-hosted runner jobs queued',v:2,min:0,max:12}};
+const ctl=document.getElementById('ctl');
+Object.entries(P).forEach(([k,o])=>{const l=document.createElement('span');l.textContent=o.l;const r=document.createElement('input');r.type='range';r.min=o.min;r.max=o.max;r.value=o.v;const b=document.createElement('b');b.textContent=o.v+(o.u||'');r.oninput=()=>{o.v=+r.value;b.textContent=o.v+(o.u||'');run()};ctl.append(l,r,b)});
+function run(){const p=P.p.v/100,target=0.5,maxg=24;
+ const nmax=Math.max(1,Math.floor(Math.log(target)/Math.log(1-p)));const n=Math.min(P.ready.v,nmax,maxg);
+ const free=Math.max(0,32-P.agentCores.v);const slots=Math.max(1,Math.min(3,Math.floor(free/9)));const idle=Math.max(0,slots-P.busy.v);
+ let cut,why;
+ if(P.ready.v===0){cut='Nothing to cut';why='no PR is ready'}
+ else if(P.agents.v>0&&P.eta.v<=10&&P.ready.v<nmax){cut=`Wait ~${P.eta.v} min`;why=`${P.agents.v} agents on this tag usually submit within ${P.eta.v} min, and the group still has room (${P.ready.v} of ${nmax})`}
+ else if(idle>0){cut='Cut now';why=`a slot is idle and ${n} PR${n>1?'s are':' is'} ready`}
+ else {cut='Keep filling';why='every slot is busy'}
+ const pass=Math.pow(1-p,n);const ahead=pass>=0.7?'yes':'no, wait for the result';
+ const main=P.runners.v===0?'run main now (runners idle, at most hourly)':`hold: ${P.runners.v} jobs queued; dev keeps collecting`;
+ document.getElementById('out').innerHTML=`<div class="row"><span>Next group</span><span class="big">${n} PR${n===1?'':'s'}</span></div>
+ <div class="row"><span>Cap at this failure rate</span><span>${nmax} (pass chance ≥ 50%)</span></div>
+ <div class="row"><span>Group passes first time</span><span>${Math.round(pass*100)}%</span></div>
+ <div class="row"><span><b>${cut}</b></span><span>${why}</span></div>
+ <div class="row"><span>Slots</span><span>${slots} (${free} cores free after agents), ${idle} idle</span></div>
+ <div class="row"><span>Build the next group ahead</span><span>${ahead}</span></div>
+ <div class="row"><span>main</span><span>${main}</span></div>`;
+ const c=document.getElementById('curve');c.innerHTML='';for(let k=1;k<=30;k++){const i=document.createElement('i');i.style.height=(Math.pow(1-p,k)*100)+'%';if(k>nmax)i.className='cut';i.title=`${k} PRs: ${Math.round(Math.pow(1-p,k)*100)}%`;c.appendChild(i)}}
+run();
+</script></body></html>

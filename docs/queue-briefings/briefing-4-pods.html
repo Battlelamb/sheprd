@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sheprd train: the whole plan</title>
+<style>
+:root{--bg:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--line:#e6e6e6;--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--crit:#dc3c3d;--good:#008a17;--warn:#fbb315;--chip:#eef4fd;--panel:#f3f3f3}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2c2c2c;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--crit:#eb6263;--good:#0aac23;--warn:#fbb315;--chip:#16263b;--panel:#222}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:960px;margin:0 auto;padding:24px 20px 40px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}h3{font-size:13px;margin:0 0 6px}
+.sub{color:var(--ink2);margin:0 0 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 16px}
+.note{color:var(--ink2);font-size:12px;margin:8px 0 0}code{font:12px ui-monospace,monospace;background:var(--chip);padding:1px 4px;border-radius:4px}
+nav{position:sticky;top:0;z-index:2;background:var(--bg);padding:8px 0 10px;display:flex;gap:6px;flex-wrap:wrap}nav a{font-size:12px;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:14px;padding:3px 10px;background:var(--card)}nav a:hover{border-color:var(--c1)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.tile{border:1px solid var(--line);border-radius:10px;padding:12px}
+.tile b{display:block;font-size:22px;line-height:1.15}.tile span{color:var(--ink2);font-size:12px}
+.flow{display:grid;grid-template-columns:repeat(5,1fr)}.st{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--chip);margin-right:20px;position:relative;font-size:12px}
+.st:not(:last-child):after{content:"→";position:absolute;right:-17px;top:42%;font-size:17px;color:var(--ink2)}.st b{display:block;color:var(--c1);font-size:12.5px}.st .t{color:var(--ink2);font-size:11px;margin-top:4px}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--ink2);font-weight:500}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--line);white-space:nowrap}.ok{border-color:var(--good)}.mid{border-color:var(--c4)}.bad{border-color:var(--crit)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.ledger li{margin-bottom:4px}.ledger{margin:0;padding-left:18px;font-size:13px}
+/* rail mockup */
+.rail{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:12.5px}
+.ring{--p:92;width:74px;height:74px;border-radius:50%;background:conic-gradient(var(--good) calc(var(--p)*1%),var(--line) 0);display:grid;place-items:center;flex:none}
+.ring span{width:58px;height:58px;border-radius:50%;background:var(--panel);display:grid;place-items:center;font-weight:700;font-size:17px}
+.chk{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)}.chk:last-child{border:0}.chk em{font-style:normal;color:var(--ink2)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+/* board mockup */
+.board{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px}
+.col h4{margin:0 0 6px;font-size:11.5px;color:var(--ink2);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.pr{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:6px;font-size:11.5px;cursor:pointer}.pr:hover{border-color:var(--c1)}
+.pr .h{display:flex;justify-content:space-between;gap:4px}.pr .s{color:var(--ink2);font-size:10.5px}
+.inbox{border:1px solid var(--c4);border-radius:10px;padding:10px;margin-top:10px;font-size:12.5px}.inbox .q{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}.inbox .q:last-child{border:0}
+.inbox button,.btns button{font:inherit;font-size:12px;border:1px solid var(--c1);background:transparent;color:var(--ink);padding:4px 10px;border-radius:7px;cursor:pointer}
+.inbox button.p,.btns button:first-child{background:var(--c1);color:#fff}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.btns button{padding:7px 12px;font-size:13px}
+.slider{display:flex;align-items:center;gap:10px;font-size:12.5px;margin:6px 0}.slider input{flex:1}
+.bar{height:10px;border-radius:0 3px 3px 0;background:var(--c1)}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);font-size:12px;padding:6px 8px;border-radius:6px;opacity:0;max-width:260px}
+@media (max-width:760px){.tiles,.flow,.board,.two{grid-template-columns:1fr 1fr}}
+</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif">Correction (briefing 5): <code>worktree_scripts/chat.rs</code> was not a real hot file. Its 19 PRs all carried the same one-line commit, so it needs no split.</div><div class="wrap">
+<h1>The Sheprd train: everything in one plan</h1>
+<p class="sub">This merges briefings 1 and 2 with your latest ideas: local checks posted to the PR and the rail, slow CI chosen by how often each check finds failures, tests chosen from what the branch changed, a merge confidence score, one shared target dir, and a queue view in Sheprd. The data comes from Dec 11–12 Actions, the 154 PRs active then, and this computer.</p>
+<nav><a href="#flow">System</a><a href="#ev">Evidence</a><a href="#local">Local checks</a><a href="#sel">Test selection</a><a href="#target">Shared target</a><a href="#pods">Pods + locks</a><a href="#risk">Slow CI by failure rate</a><a href="#conf">Confidence</a><a href="#ui">Queue UI</a><a href="#build">Smaller build</a><a href="#farm">Mac farm</a><a href="#road">Roadmap</a></nav>
+
+<div class="card" id="flow"><h2>The system on one page</h2>
+ <div class="flow">
+  <div class="st"><b>1 · Agent worktree</b>draft PR against <code>dev</code>; <code>cargo check</code> only<div class="t">no CI</div></div>
+  <div class="st"><b>2 · Local check slot</b>warm build; fmt, clippy for each feature set, cross-target check, <b>tests chosen from the changes</b><div class="t">→ commit statuses + rail + confidence</div></div>
+  <div class="st"><b>3 · Group</b><code>train/&lt;tag&gt;-N</code>, <code>--no-ff</code> per PR; the fixer agent handles mechanical failures<div class="t">auto when confidence ≥ the auto-land threshold</div></div>
+  <div class="st"><b>4 · dev</b>full Linux suite on the slots and self-hosted Linux runners<div class="t">PRs show as merged here</div></div>
+  <div class="st"><b>5 · main</b>Mac minis, Windows, iOS, Android, hourly; releases<div class="t">a red run reverts the culprit</div></div>
+ </div>
+ <p class="note">Automatic by default. You only see an <b>inbox</b> item when the queue can't decide: confidence in the gray zone, more than one possible culprit, a proposed revert, or a conflict with two plausible resolutions.</p>
+ <h3 style="margin-top:14px">What's decided so far</h3>
+ <ul class="ledger">
+  <li>No CI on agent PRs. They stay drafts, and agents run <code>cargo check</code> locally.</li>
+  <li>Split <code>chat.rs</code>, <code>docs/cli.md</code> and the two mobile READMEs into one file per entry: <b>yes</b>.</li>
+  <li><code>sheprd queue</code>: go straight to v2, with groups, then <code>dev</code>, then <code>main</code>.</li>
+  <li>Put the 4 M4 Pro Mac minis to use, despite their small disks.</li>
+  <li><b>New:</b> local checks count as evidence on the PR and in the rail; slow CI is chosen by how often it finds failures; a confidence score; a queue view, mostly automated.</li>
+  <li><b>New:</b> <b>pods</b>: several agents work in one worktree on separate features, using <code>sheprd lock</code>; one PR per feature is cut out of the pod branch afterwards.</li>
+ </ul>
+</div>
+
+<div class="card" id="ev"><h2>Evidence</h2><div class="tiles">
+ <div class="tile"><b>~880 h</b><span>runner time in 2 days</span></div>
+ <div class="tile"><b style="color:var(--crit)">52%</b><span>of PR CI runs cancelled by a newer push</span></div>
+ <div class="tile"><b>72%</b><span>of failed CI runs also fail on Linux</span></div>
+ <div class="tile"><b>#1</b><span>failing step: clippy feature combinations (39 of 43 failed runs)</span></div>
+ <div class="tile"><b>54%</b><span>of the 19,172 tests live in <code>sheprd-gpui</code> (10,285)</span></div>
+ <div class="tile"><b>2–3</b><span>gpui modules touched by a typical PR (35 of 103 touch one)</span></div>
+ <div class="tile"><b>229 GB</b><span>in 9 worktree target dirs on this computer (ext4: no copy-on-write clones)</span></div>
+ <div class="tile"><b>1 blob</b><span>29 of 31 open PRs connected through shared modules</span></div>
+</div></div>
+
+<div class="card" id="local"><h2>Local checks as evidence on the PR</h2>
+ <div class="two"><div>
+  <p style="margin-top:0">The <b>Sheprd daemon</b> runs the checks in a warm <b>check slot</b> and posts the results to GitHub. The agent doesn't: an agent's claim that tests passed doesn't count. Each result is tied to the PR's head SHA and tree hash, so a new push makes old results stale.</p>
+  <table><tr><th>Status context</th><th>Runs</th></tr>
+   <tr><td><code>sheprd/local/lint</code></td><td>fmt, file size, keep-sorted, Fluent, tokens</td></tr>
+   <tr><td><code>sheprd/local/clippy</code></td><td>touched crates × default, no-default, all features</td></tr>
+   <tr><td><code>sheprd/local/cross</code></td><td><code>cargo check --target</code> macOS and Windows from Linux (stub C compiler)</td></tr>
+   <tr><td><code>sheprd/local/tests</code></td><td>tests chosen from the changes, e.g. "1,412 of 19,172 · 3m10s"</td></tr>
+   <tr><td><code>sheprd/confidence</code></td><td>the score as the description; it goes green above the threshold</td></tr>
+  </table>
+  <p class="note">Commit statuses work with your token; check runs would need a GitHub App. <b>Logs stay on this computer</b>, because terminal output can be private. The PR gets the summary and the names of failing tests, and the rail links to the full log.</p>
+ </div>
+ <div class="rail" id="railmock">
+  <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px">
+   <div class="ring" style="--p:92"><span>92%</span></div>
+   <div><b>Good to go</b><div style="color:var(--ink2);font-size:12px">#2326 feat(cli): list and search settings<br>head 4c1e9a0 · checked 2 min ago</div></div>
+  </div>
+  <div class="chk"><span><i class="dot" style="background:var(--good)"></i>lint</span><em>4s</em></div>
+  <div class="chk"><span><i class="dot" style="background:var(--good)"></i>clippy × 3 feature sets</span><em>48s</em></div>
+  <div class="chk"><span><i class="dot" style="background:var(--good)"></i>cross-check macOS, Windows</span><em>61s</em></div>
+  <div class="chk"><span><i class="dot" style="background:var(--good)"></i>tests 1,412 / 19,172 (cli, config, control)</span><em>3m10s</em></div>
+  <div class="chk"><span><i class="dot" style="background:var(--warn)"></i>not run here: macOS tests (cli caught 2 macOS-only failures in 30 days)</span><em>−4%</em></div>
+  <div class="chk"><span><i class="dot" style="background:var(--good)"></i>Greptile 5/5</span><em></em></div>
+  <div style="margin-top:8px;color:var(--ink2);font-size:11.5px">Mockup of the rail panel. Next: group <code>train/desktop-14</code>, about 12 min.</div>
+ </div></div>
+</div>
+
+<div class="card" id="sel"><h2>Choosing tests from the branch's changes</h2>
+ <p style="margin-top:0">Choosing by crate (<code>nextest -E 'rdeps(crate)'</code>) works for small crates but <b>does nothing for <code>sheprd-gpui</code></b>: touch it and all 10,285 of its tests run, and 103 of the 154 PRs touched it. Choosing by module does:</p>
+ <div class="two"><div>
+  <table><tr><th>gpui module</th><th class="n">tests</th><th style="width:45%"></th></tr><tbody id="modt"></tbody></table>
+ </div><div>
+  <table><tr><th>Level</th><th>How</th></tr>
+   <tr><td>1 · crates</td><td><code>rdeps()</code> of the changed crates other than gpui</td></tr>
+   <tr><td>2 · gpui modules</td><td><code>src/chat/**</code> changed → <code>-E 'test(/^chat::/)'</code>, plus modules that import it (from <code>use</code> statements)</td></tr>
+   <tr><td>3 · coverage map</td><td>a nightly per-test coverage run maps files to tests; it replaces level 2 once it exists</td></tr>
+   <tr><td>always</td><td>tests that failed recently, and tests for the files touched</td></tr>
+  </table>
+  <p class="note">Choosing by module is a heuristic: a change in <code>chat</code> can break <code>window</code>. That's acceptable because <b>dev runs the full Linux suite</b>, and the confidence score knows how much was skipped.</p>
+ </div></div>
+</div>
+
+<div class="card" id="target"><h2>One shared target dir for all worktrees?</h2>
+ <p style="margin-top:0"><b>Not a single shared one.</b> Here's why:</p>
+ <ul style="margin:0 0 10px;padding-left:18px;font-size:13px">
+  <li><b>The worktrees overwrite each other's build output.</b> Workspace crates get the same artifact hash in every worktree, because the path is relative to the workspace, so each build replaces the others' <code>sheprd-gpui</code>. Repo memory records cargo running a stale test binary from another tree this way.</li>
+  <li><b>Builds queue up.</b> Cargo locks the build directory, so 30 agents would build one at a time.</li>
+  <li><b>Different feature sets and branches</b> force rebuilds of the 906k-line crate for whichever worktree builds next.</li>
+ </ul>
+ <table><tr><th>Instead</th><th>What it gives</th></tr>
+  <tr><td><b>3 check slots</b>: persistent checkouts (<code>~/.sheprd/slots/1..3</code>), each with its own warm target dir, that switch to the branch under test</td><td>Third-party crates and unchanged workspace crates stay built; only what the branch changed is compiled, and incremental compilation helps here. All checks run in these slots.</td></tr>
+  <tr><td><b>Agent worktrees run check only</b></td><td>No codegen and no test binaries in 30 places; rust-analyzer and <code>cargo check</code> stay fast.</td></tr>
+  <tr><td><b>sccache for third-party crates</b> across worktrees and slots</td><td>A new worktree or slot starts warm.</td></tr>
+ </table>
+ <p class="note">Disk: 229 GB now in 9 target dirs, which scales to roughly 750 GB+ with 30 worktrees. With slots it's about 3 × 40 GB plus 30 check-only targets (size not measured yet). Cargo's <code>build.build-dir</code> setting can put intermediate files on a separate disk.</p>
+</div>
+
+<div class="card" id="pods"><h2>Pods: several agents in one worktree, coordinated with <code>sheprd lock</code></h2>
+ <p style="margin-top:0">Since 29 of the 31 open PRs are connected anyway, agents working on related features can <b>share one worktree</b>, a <b>pod</b>, instead of each having their own. Each agent claims the files it edits with <code>sheprd lock claim</code>; the pre-tool-use hook does this automatically, with deadlock detection. Each agent commits only its own files, with a <code>Sheprd-Feature:</code> trailer. When the work is done, the queue cuts <b>one PR per feature</b> out of the pod branch, so you can still review each feature on its own.</p>
+ <div class="two"><div>
+  <div class="rail">
+   <div style="display:flex;justify-content:space-between;margin-bottom:6px"><b>pod/mobile-polish · 4 agents</b><span style="color:var(--ink2);font-size:11.5px">1 target dir · warm</span></div>
+   <table style="font-size:12px">
+    <tr><th>Agent</th><th>Feature</th><th>Holds</th></tr>
+    <tr><td><i class="dot" style="background:var(--c1)"></i>agent A</td><td>hosts count</td><td><code>ios/…/RecentHeader.swift</code></td></tr>
+    <tr><td><i class="dot" style="background:var(--c2)"></i>agent B</td><td>share on X offline</td><td><code>android/…/share/</code></td></tr>
+    <tr><td><i class="dot" style="background:var(--c3)"></i>agent C</td><td>browser tabs</td><td><code>remote-control/src/web.rs</code></td></tr>
+    <tr><td><i class="dot" style="background:var(--c4)"></i>agent D</td><td>catalog shots</td><td><span style="color:var(--ink2)">waiting for web.rs · ~3 min</span></td></tr>
+   </table>
+   <div style="margin-top:8px;color:var(--ink2);font-size:11.5px">Mockup. Agent D wants a file agent C is editing, so D waits instead of the two clashing at merge time.</div>
+  </div>
+ </div><div>
+  <table><tr><th>What a pod changes</th><th>Effect</th></tr>
+   <tr><td><b>Conflicts are avoided, not merged</b></td><td>Two features touching <code>web.rs</code> become a few minutes of lock wait while they're being written, not a merge conflict an hour later.</td></tr>
+   <tr><td><b>The shared target dir works</b></td><td>Inside one worktree there's one checkout and one target dir, so nothing overwrites anything. Pods with 5–8 agents cut 30 target dirs to about 5.</td></tr>
+   <tr><td><b>The pod is the group</b></td><td>The pod branch already contains all of its features built together, so the pod's worktree acts as its check slot and the build is already warm.</td></tr>
+   <tr><td><b>Git writes are serialized</b></td><td>Agents share one index, so <code>git add</code> and <code>git commit</code> are locked too (<code>sheprd lock</code> already coordinates Git writes across tabs); each agent commits only the paths it holds.</td></tr>
+  </table>
+ </div></div>
+ <h3 style="margin-top:14px">From pod to reviewable PRs</h3>
+ <div class="flow" style="grid-template-columns:repeat(4,1fr)">
+  <div class="st"><b>1 · Commit</b>one feature per commit, with a <code>Sheprd-Feature: hosts-count</code> trailer; a commit may not touch files another agent holds</div>
+  <div class="st"><b>2 · Slice</b>the queue groups commits by trailer and cherry-picks each feature onto <code>dev</code>: <strong>independent PRs</strong> when they apply on their own, a <strong>stacked PR</strong> when one builds on another</div>
+  <div class="st"><b>3 · Check</b>the pod branch has already been tested as one unit; each sliced PR only needs a quick check that it applies and compiles on its own</div>
+  <div class="st"><b>4 · Land</b>one <code>--no-ff</code> merge per feature PR, with a git note naming the pod and the agent's chat</div>
+ </div>
+ <table style="margin-top:12px"><tr><th>Risk</th><th>Mitigation</th></tr>
+  <tr><td>An agent's half-finished edit breaks the build for the others</td><td>The build error points to the file, and the lock says who holds it, so the error goes to that agent. Others keep working on the last commit that compiled, or wait for that file's lock.</td></tr>
+  <tr><td>Features get tangled and can't be reverted separately</td><td>Commits must be one feature each, enforced by a commit hook that checks lock ownership and the trailer. A feature that can't be cut out cleanly is flagged as stacked.</td></tr>
+  <tr><td>A hot file serializes the whole pod</td><td>Split the hot files first (decided), and lock at function or section level later, using the one-file-per-entry layout.</td></tr>
+  <tr><td>Concurrent <code>cargo</code> runs in one target dir wait on its build lock</td><td>Agents in a pod run <code>cargo check</code> only, and the queue schedules the pod's test runs; 5–8 agents per pod keeps the wait short.</td></tr>
+ </table>
+ <p class="note">Pods and separate worktrees can coexist. Unrelated or risky work (a big refactor, a release fix) keeps its own worktree. Agents you start together on one theme ("10 agents on mobile") share a pod, which makes them one group and one review set.</p>
+</div>
+
+<div class="card" id="risk"><h2>Choosing slow CI by how often each check finds failures</h2>
+ <p style="margin-top:0">For each check, count how often it was the <b>only</b> one to catch a failure, and in which areas. A check moves to the stage that fits how often it catches something unique:</p>
+ <table><tr><th>Check</th><th>Unique catches (2 days)</th><th>Where it runs</th></tr>
+  <tr><td>Clippy feature combinations</td><td class="n">39 failed runs</td><td><span class="pill ok">local slot</span> on every push</td></tr>
+  <tr><td>Linux tests</td><td class="n">~31 Linux-visible failures</td><td><span class="pill ok">local slot</span> (selected) + <span class="pill mid">dev</span> (full)</td></tr>
+  <tr><td>fmt, file size, sorted, Fluent</td><td class="n">8</td><td><span class="pill ok">local slot</span></td></tr>
+  <tr><td>macOS tests</td><td class="n">6</td><td><span class="pill mid">main</span>; runs at <span class="pill ok">dev</span> when the PR touches areas where macOS failed before</td></tr>
+  <tr><td>Windows check, native GUI</td><td class="n">2</td><td><span class="pill mid">main</span></td></tr>
+  <tr><td>Release-mode performance budget</td><td class="n">1</td><td><span class="pill bad">nightly</span></td></tr>
+  <tr><td>Windows ARM, macOS all-features</td><td class="n">0</td><td><span class="pill bad">nightly</span></td></tr>
+  <tr><td>iOS / Android</td><td class="n">3 / 6 PR failures</td><td><span class="pill ok">local where possible</span>, otherwise <span class="pill mid">dev</span> when mobile files change</td></tr>
+ </table>
+ <p class="note">The queue updates this table from every run. A check that hasn't caught anything unique in 30 days moves to a later stage on its own, and moves back after it misses something. Two days is a small sample, so treat these numbers as a starting point.</p>
+</div>
+
+<div class="card" id="conf"><h2>The merge confidence score</h2>
+ <div class="two"><div>
+  <p style="margin-top:0">It estimates the chance that a PR passes the next stage. It starts from the base rate and adjusts for each piece of evidence. Every factor shows in the rail, so you can see why a PR scored what it did.</p>
+  <div id="sliders"></div>
+ </div><div>
+  <div style="display:flex;gap:14px;align-items:center">
+   <div class="ring" id="cring" style="--p:90"><span id="cval">90%</span></div>
+   <div><b id="cverdict">Auto-land</b><div class="note" style="margin:2px 0 0" id="cwhy"></div></div>
+  </div>
+  <table style="margin-top:10px"><tr><th>Score</th><th>What happens</th></tr>
+   <tr><td>≥ 88%</td><td>joins the next group automatically</td></tr>
+   <tr><td>70–88%</td><td>appears in your <b>inbox</b>: land, run more checks, or send back</td></tr>
+   <tr><td>&lt; 70%</td><td>goes back to its agent with the reasons</td></tr>
+  </table>
+  <p class="note">Calibration: the queue compares predicted with actual results at dev and main, and adjusts the weights. Thresholds are settings, so you can raise them for release weeks.</p>
+ </div></div>
+</div>
+
+<div class="card" id="ui"><h2>The queue view in Sheprd (mockup)</h2>
+ <div class="board">
+  <div class="col"><h4>Checking · 4</h4>
+   <div class="pr"><div class="h"><b>#2328</b><span>slot 1</span></div>record streamed devices<div class="s">tests 62%…</div></div>
+   <div class="pr"><div class="h"><b>#2327</b><span>slot 2</span></div>cascading submenus<div class="s">clippy…</div></div>
+   <div class="pr"><div class="h"><b>#2331</b><span>waiting</span></div>share on X offline<div class="s">queued</div></div></div>
+  <div class="col"><h4>Ready · 3</h4>
+   <div class="pr"><div class="h"><b>#2326</b><span style="color:var(--good)">92%</span></div>settings CLI<div class="s">desktop</div></div>
+   <div class="pr"><div class="h"><b>#2322</b><span style="color:var(--good)">90%</span></div>approve PR automation<div class="s">desktop</div></div>
+   <div class="pr"><div class="h"><b>#2321</b><span style="color:var(--c4)">81%</span></div>shared browser tabs<div class="s">mobile · inbox</div></div></div>
+  <div class="col"><h4>Group · train/desktop-14</h4>
+   <div class="pr"><div class="h"><b>5 PRs</b><span>dev tests</span></div>full Linux suite<div class="s">8m / ~12m</div></div></div>
+  <div class="col"><h4>dev → main</h4>
+   <div class="pr"><div class="h"><b>train/mobile-9</b><span>minis</span></div>macOS 3/3, iOS ✓<div class="s">Windows 18m left</div></div></div>
+  <div class="col"><h4>Landed today · 41</h4>
+   <div class="pr"><div class="h"><b>train/desktop-13</b><span style="color:var(--good)">✓</span></div>6 PRs<div class="s">11:40</div></div>
+   <div class="pr"><div class="h"><b>#2302</b><span style="color:var(--crit)">reverted</span></div>macOS only<div class="s">back to agent</div></div></div>
+ </div>
+ <div class="inbox"><b>Needs you · 2</b>
+  <div class="q"><span><b>#2321</b> at 81%: changes <code>remote-control/web</code>, where Android failed 3 times this week</span><span><button class="p" data-s="Land #2321">Land</button> <button data-s="Run Android for #2321 first">Run Android</button> <button data-s="Send #2321 back">Send back</button></span></div>
+  <div class="q"><span><b>train/mobile-9</b>: macOS test failure, either #2318 or #2320</span><span><button class="p" data-s="Split train/mobile-9 on the minis">Split on the minis</button> <button data-s="Revert both from train/mobile-9">Revert both</button></span></div>
+ </div>
+ <p class="note">Also: a <b>policy</b> panel for thresholds, group interval and which platforms run at dev vs main; a <b>Trains</b> history (group → PRs → diff, checks, agent chat in the Library); an iOS Live Activity for the train in flight. Each PR's rail panel is the one shown above.</p>
+</div>
+
+<div class="card" id="build"><h2>Making the build smaller</h2>
+ <table><tr><th>Move</th><th>Effect</th><th>Effort</th></tr>
+  <tr><td>No incremental on CI runners</td><td>−60% of target disk (24 of 40 GB)</td><td><span class="pill ok">S</span></td></tr>
+  <tr><td>sccache: local, then on the LAN for the minis</td><td>unchanged crates come from the cache</td><td><span class="pill ok">S</span></td></tr>
+  <tr><td>Fewer feature builds of <code>sheprd-gpui</code></td><td>3 copies of the 850 MB rlib → 1</td><td><span class="pill mid">M</span></td></tr>
+  <tr><td>One integration test binary per crate</td><td>fewer ~1 GB links</td><td><span class="pill ok">S</span></td></tr>
+  <tr><td>Dynamic linking for dev/test (as in Bevy)</td><td>test binaries from ~1 GB to tens of MB</td><td><span class="pill mid">M · experiment</span></td></tr>
+  <tr><td>Split <code>sheprd-gpui</code> (58% of the Rust code, 54% of tests)</td><td>per-crate caching and test selection, parallel codegen</td><td><span class="pill bad">L</span></td></tr>
+ </table>
+</div>
+
+<div class="card" id="farm"><h2>The Mac mini farm</h2>
+ <p style="margin:0">One mini builds and the other three run tests from a <code>nextest archive</code> with <code>--partition hash:k/3</code>, deleting it afterwards. The build cache lives on the Linux box and every runner checks out to the same path. The minis run the <b>main</b> stage, plus dev when the PR touches an area where macOS failed before. The builder rotates between minis; a 2 TB Thunderbolt NVMe drive on whichever is the builder covers the disk.</p>
+</div>
+
+<div class="card" id="road"><h2>Roadmap</h2>
+ <table><tr><th>Phase</th><th>What gets built</th><th>Finished when</th></tr>
+  <tr><td><b>0 · Measure</b></td><td>warm slot build + all tests on this box; macOS build on one mini with sccache; dylib prototype</td><td>real numbers replace the estimates here</td></tr>
+  <tr><td><b>1 · Evidence</b></td><td>split the hot files; check slots; local checks → commit statuses + rail panel; module-level test selection</td><td>every PR shows <code>sheprd/local/*</code> and a score</td></tr>
+  <tr><td><b>2 · Queue</b></td><td><code>sheprd queue</code>: groups, <b>pods</b> (shared worktree + locks + slicing by trailer), the <code>dev</code> branch, finding the culprit, fixer agent, git notes, inbox and queue view</td><td>a day of agent PRs lands with no manual merges</td></tr>
+  <tr><td><b>3 · Farm</b></td><td>Mac minis as builder + testers, sccache on the LAN, checks staged by failure rate, nightly runs for the rest</td><td>main stage under ~20 min, near-zero hosted minutes</td></tr>
+  <tr><td><b>4 · Shrink</b></td><td>fewer feature builds, one test binary per crate, splitting <code>sheprd-gpui</code>, coverage-based selection</td><td>a typical PR tested in under 3 min locally</td></tr>
+ </table>
+ <div class="btns">
+  <button data-s="Start phase 0: measure a warm slot build and full tests on this box">Start phase 0</button>
+  <button data-s="Split chat.rs, docs/cli.md and the mobile READMEs into one file per entry">Split the hot files</button>
+  <button data-s="Write the sheprd queue v2 design doc from briefing 3">Write the design doc</button>
+ </div>
+</div>
+<p class="note">Data: /tmp/ciq. Estimates are marked; the confidence weights are illustrative until calibrated.</p>
+</div><div id="tip"></div>
+<script>
+const send=s=>{if(window.herdr&&herdr.send)herdr.send(s,{pick:s})};
+document.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>send(b.dataset.s));
+// module table
+const mods=[['chat',1209],['menu',733],['window',720],['sidebar',566],['settings_window',470],['control',469],['core_terminals',437],['config',422],['browser',392]];
+document.getElementById('modt').innerHTML=mods.map(([m,n])=>`<tr><td><code>${m}</code></td><td class="n">${n.toLocaleString()}</td><td><div class="bar" style="width:${n/1209*100}%"></div></td></tr>`).join('')+'<tr><td colspan="3" class="note">10,285 tests in total across 80 modules</td></tr>';
+// confidence model (illustrative weights)
+const F=[
+ {id:'lin',l:'Selected Linux tests pass',on:true,w:+0.10},
+ {id:'cov',l:'Share of changed modules whose tests ran',v:80,min:0,max:100,w:0.06},
+ {id:'clip',l:'Clippy × feature sets + cross-target check pass',on:true,w:+0.06},
+ {id:'hub',l:'Touches a hub module (chat.rs, web.rs, control)',on:false,w:-0.05},
+ {id:'mac',l:'macOS-only failures in these areas (30 days)',v:1,min:0,max:6,w:-0.02},
+ {id:'size',l:'Changed lines (hundreds)',v:4,min:0,max:30,w:-0.003},
+ {id:'grep',l:'Greptile score',v:5,min:1,max:5,w:0.02},
+];
+const S=document.getElementById('sliders');
+F.forEach(f=>{const d=document.createElement('div');d.className='slider';
+ d.innerHTML=f.on!==undefined?`<label style="flex:1"><input type="checkbox" ${f.on?'checked':''}> ${f.l}</label>`:`<span style="flex:1.3">${f.l}</span><input type="range" min="${f.min}" max="${f.max}" value="${f.v}"><b style="width:28px;text-align:right">${f.v}</b>`;
+ const inp=d.querySelector('input');inp.oninput=()=>{if(f.on!==undefined)f.on=inp.checked;else{f.v=+inp.value;d.querySelector('b').textContent=f.v}calc()};S.appendChild(d)});
+function calc(){let p=0.72;const why=[];
+ F.forEach(f=>{let x=f.on!==undefined?(f.on?f.w:(f.w>0?-f.w:0)):(f.id==='cov'?(f.v/100-0.5)*2*f.w:f.id==='grep'?(f.v-3)*f.w:f.v*f.w);p+=x;if(Math.abs(x)>=0.015)why.push((x>0?'+':'')+Math.round(x*100)+' '+f.l.split(' (')[0].toLowerCase())});
+ p=Math.max(0.05,Math.min(0.99,p));const pc=Math.round(p*100);
+ const r=document.getElementById('cring');r.style.setProperty('--p',pc);r.style.background=`conic-gradient(${pc>=88?'var(--good)':pc>=70?'var(--c4)':'var(--crit)'} ${pc}%,var(--line) 0)`;
+ document.getElementById('cval').textContent=pc+'%';document.getElementById('cverdict').textContent=pc>=88?'Auto-land':pc>=70?'Ask you (inbox)':'Back to the agent';
+ document.getElementById('cwhy').textContent='starts at 72 before any local evidence (illustrative) · '+why.join(' · ');}
+calc();
+</script></body></html>

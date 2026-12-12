@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Briefing 6: suggested pods, and what other version control systems teach</title>
+<style>
+:root{--bg:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--line:#e6e6e6;--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--crit:#dc3c3d;--good:#008a17;--chip:#eef4fd;--panel:#f3f3f3}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2c2c2c;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--crit:#eb6263;--good:#0aac23;--chip:#16263b;--panel:#222}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:24px 20px 40px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}h3{font-size:13.5px;margin:12px 0 6px}
+.sub{color:var(--ink2);margin:0 0 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 16px}
+.note{color:var(--ink2);font-size:12px;margin:8px 0 0}code{font:12px ui-monospace,monospace;background:var(--chip);padding:1px 4px;border-radius:4px}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--ink2);font-weight:500}td.n{text-align:right;font-variant-numeric:tabular-nums}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--line);white-space:nowrap}.ok{border-color:var(--good)}.mid{border-color:var(--c4)}.bad{border-color:var(--crit)}
+.toast{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;box-shadow:0 4px 18px rgba(0,0,0,.08)}
+.toast .t{display:flex;gap:10px;align-items:flex-start}.toast .ic{width:28px;height:28px;border-radius:8px;background:var(--c1);color:#fff;display:grid;place-items:center;font-weight:700;flex:none}
+.toast .why{color:var(--ink2);font-size:12px;margin:4px 0 8px}.toast button{font:inherit;font-size:12px;border:1px solid var(--c1);background:transparent;color:var(--ink);padding:4px 10px;border-radius:7px;cursor:pointer;margin-right:6px}.toast button.p{background:var(--c1);color:#fff}
+.pod{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:12.5px}
+.pod .bar{display:flex;gap:0;border-bottom:1px solid var(--line);background:var(--card)}.pod .bar span{padding:7px 12px;border-right:1px solid var(--line);display:flex;gap:6px;align-items:center}.pod .bar span.on{background:var(--panel);font-weight:600}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%}
+.pod .body{display:grid;grid-template-columns:1.3fr 1fr}.pod .term{padding:10px;font:12px ui-monospace,monospace;color:var(--ink2);border-right:1px solid var(--line);min-height:150px}
+.pod .side{padding:10px}.pod .side div{display:flex;justify-content:space-between;padding:3px 0}
+.vcs{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}.v{border:1px solid var(--line);border-radius:10px;padding:12px;font-size:13px}.v h3{margin:0 0 4px}.v ul{margin:6px 0 0;padding-left:18px}.v .take{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:12.5px}
+.verdict{border-left:3px solid var(--c1);padding:8px 12px;background:var(--chip);border-radius:0 8px 8px 0;font-size:13.5px}
+@media (max-width:760px){.two,.vcs{grid-template-columns:1fr}}
+</style></head><body><div class="wrap">
+<h1>Briefing 6: Sheprd suggests pods, and what Mercurial, Sapling, GitButler and jj teach</h1>
+<p class="sub">You want Sheprd to notice when several worktrees should be one pod: one worktree, with one tab per agent so you can steer each of them. This briefing covers how Sheprd would detect that from your real worktrees today, what the suggestion looks like, and which ideas from other version control systems fit while we keep Git.</p>
+
+<div class="card"><h2>What Sheprd sees in your 10 worktrees right now</h2>
+ <table><tr><th>Worktrees</th><th class="n">Shared changed files</th><th>Where</th><th>Suggestion</th></tr>
+  <tr><td><code>worktree/lucky-cloud-830c</code> + <code>design/mobile-mcp-management</code></td><td class="n"><b>59</b></td><td>Android MCP settings (<code>McpSettingsPage.kt</code>, <code>SettingsHub.kt</code>, <code>RemoteClient.kt</code>), <code>sheprd-acp</code></td><td><span class="pill bad">likely the same work twice</span> merge them into one pod, or stop one</td></tr>
+  <tr><td><code>worktree/lucky-river-3504</code> + <code>feat/ios-simulators</code></td><td class="n">7</td><td><code>sheprd-commands</code> (<code>lib.rs</code>, <code>request.rs</code>, <code>tests.rs</code>)</td><td><span class="pill mid">pod</span></td></tr>
+  <tr><td><code>worktree/lucky-river-3504</code> + <code>fix/desktop-cascading-menus</code></td><td class="n">4</td><td><code>menus.rs</code>, <code>menus.ftl</code>, menu tests</td><td><span class="pill mid">pod</span></td></tr>
+  <tr><td><code>lucky-cloud-830c</code>, <code>mobile-mcp-management</code>, <code>quiet-cloud-7b4d</code></td><td class="n">2</td><td><code>sheprd-acp/src/app.rs</code>, <code>cli.rs</code></td><td><span class="pill ok">watch</span></td></tr>
+  <tr><td>4 worktrees</td><td class="n">1–2</td><td><code>control/client/help.rs</code></td><td><span class="pill ok">no pod</span>: a registry file, so split it (it joins the hot-file list)</td></tr>
+ </table>
+ <p class="note">Measured on Dec 12 from each worktree's <code>git diff origin/main...HEAD</code> plus uncommitted changes, ignoring docs, <code>CHANGELOG</code> and <code>Cargo.lock</code>. The first pair is a case the queue would only find at merge time, after both agents had finished. A pod suggestion catches it while they're still working.</p>
+</div>
+
+<div class="card"><h2>When Sheprd suggests a pod</h2>
+ <div class="two"><div>
+  <table><tr><th>Signal</th><th>Weight</th></tr>
+   <tr><td>Changed files shared between worktrees (committed + uncommitted), refreshed as agents edit</td><td>strong</td></tr>
+   <tr><td>Overlapping <code>sheprd lock</code> claims across checkouts (<code>lock list --all</code>)</td><td>strong</td></tr>
+   <tr><td>Started close together, from similar prompts (Sheprd already shows "chats started close together" to agents)</td><td>medium</td></tr>
+   <tr><td>Files the prompt names, and the modules the agent has read so far</td><td>medium, <b>before any edit</b></td></tr>
+   <tr><td>The same tag, or one person's batch of "start 10 agents on mobile"</td><td>strong</td></tr>
+   <tr><td>Registry files (<code>help.rs</code>, <code>cli.md</code>, READMEs)</td><td>ignored: they're split, not pooled</td></tr>
+  </table>
+  <p class="note">Two moments: <b>at launch</b>, when you start several agents on one theme, Sheprd offers a pod instead of N worktrees. <b>While they work</b>, when overlap crosses a threshold, Sheprd suggests merging them. Agents get the same suggestion through the chat note, and can ask for it with <code>sheprd-automate queue pod suggest</code>.</p>
+ </div><div>
+  <div class="toast"><div class="t"><div class="ic">⧉</div><div><b>Make these a pod?</b>
+   <div class="why"><code>lucky-cloud-830c</code> and <code>mobile-mcp-management</code> change 59 of the same files (Android MCP settings). They look like the same work.</div>
+   <button class="p" data-s="Merge lucky-cloud-830c and mobile-mcp-management into one pod">Make a pod</button><button data-s="Show the diff between lucky-cloud-830c and mobile-mcp-management">Compare</button><button data-s="Ignore the pod suggestion">Not now</button></div></div></div>
+  <div class="pod" style="margin-top:12px">
+   <div class="bar"><span class="on"><i class="dot" style="background:var(--c1)"></i>agent · MCP list</span><span><i class="dot" style="background:var(--c2)"></i>agent · MCP detail</span><span><i class="dot" style="background:var(--c3)"></i>agent · iOS parity</span><span style="color:var(--ink2)">+ tab</span></div>
+   <div class="body"><div class="term">› editing McpSettingsPage.kt<br>› holds: ui/settings/Mcp*<br>› cargo check ✓ · 14s<br><span style="color:var(--c4)">› waiting for RemoteClient.kt (MCP detail, ~2 min)</span></div>
+    <div class="side"><b>pod/mobile-mcp</b><div><span>branch</span><span>pod/mobile-mcp</span></div><div><span>features</span><span>3</span></div><div><span>locks held</span><span>7</span></div><div><span>build</span><span style="color:var(--good)">green</span></div><div><span>queue</span><span>3 PRs next cut</span></div></div></div>
+  </div>
+  <p class="note">Mockup: one worktree, one tab per agent so you can steer each, and the pod's locks and build on the side.</p>
+ </div></div>
+ <h3>Making a pod from two worktrees that already exist</h3>
+ <table><tr><th>Step</th><th>What happens</th></tr>
+  <tr><td>1 · Pick the host</td><td>The worktree with more work becomes the pod; the other agent's chat reopens in a new tab in it, resuming its conversation where the agent supports that (after its current turn ends)</td></tr>
+  <tr><td>2 · Bring the work over</td><td>The other branch's commits are cherry-picked onto the pod branch with their <code>Sheprd-Feature:</code> trailer added; uncommitted changes come over as a commit first. A conflict stops the merge and asks you</td></tr>
+  <tr><td>3 · Claim</td><td>Each agent claims what it was editing, so the locks start out matching the work</td></tr>
+  <tr><td>4 · Retire</td><td>The empty worktree is offered for deletion; its PR, if any, is closed in favour of the pod's</td></tr>
+ </table>
+</div>
+
+<div class="card"><h2>What other version control systems teach</h2>
+ <div class="vcs">
+  <div class="v"><h3>GitButler: parallel branches in one directory</h3>
+   <ul><li>Several branches stay applied to one checkout; every hunk and file belongs to a branch. A <code>gitbutler/workspace</code> merge commit stands for their union.</li>
+   <li>Claude Code hooks (<code>but claude pre-tool</code> / <code>post-tool</code> / <code>stop</code>) put each agent session's edits on its own branch, so <b>several agents share one directory</b>.</li>
+   <li><code>but absorb</code> folds a fix into the commit that owns those lines.</li>
+   <li>Their docs warn: "Parallel GitButler branches are not runtime isolation." On the same hunk they only say to call out the overlap; nothing resolves it automatically.</li></ul>
+   <div class="take"><b>Take:</b> the closest thing to pods that exists. Assigning by session through hooks is what our lock hooks already do; add <b>hunk-level assignment</b> so two agents can share a file. Our locks cover the gap they leave: two agents on one hunk.</div></div>
+  <div class="v"><h3>jj (Jujutsu): a Git-compatible VCS</h3>
+   <ul><li>The working copy is a commit, snapshotted on almost every command. <b>Change IDs</b> survive rewrites; since 0.30 they are written into Git commits as a <code>change-id</code> header, which a plain <code>git rebase</code> drops.</li>
+   <li>Lock-free <b>operation log</b>: concurrent operations fork and are merged three-way, so <code>jj undo</code> always works (the docs note the Git backend is not fully lock-free).</li>
+   <li>Conflicts are stored <b>in commits</b>, so a rebase never stops halfway.</li>
+   <li><b>Megamerge</b>: work in a commit on top of a merge of every feature branch, then <code>jj absorb</code> moves each hunk to the commit that last touched those lines. Hunks it can't place stay put. Only the feature branches are pushed.</li>
+   <li>Several <b>workspaces</b> share one repo, and a workspace goes "stale" when another rewrites its commit. In a colocated repo Git works alongside, but Git <b>worktrees are not supported</b>, HEAD stays detached, and Git's index is ignored.</li></ul>
+   <div class="take"><b>Take:</b> megamerge + absorb is the pod's commit model, done well. Change IDs are what the queue needs to follow a feature through rewrites.</div></div>
+  <div class="v"><h3>Sapling (Meta): stacks, not branches</h3>
+   <ul><li>Draft commits stack on public ones. <code>sl amend</code> rewrites a commit and restacks the ones above it.</li>
+   <li>Parallel agents: ezyang (March 2026) runs one worktree per position in a stack: top for end-to-end, middle for features, bottom for review and CI fixes. <code>sl follow</code> moves a worktree to a commit's newest version, keeping uncommitted changes when files don't overlap.</li>
+   <li>Meta's 2025 post on branching: keep history linear; "full-repo branches are all-or-nothing".</li></ul>
+   <div class="take"><b>Take:</b> <b>follow the newest version</b>. When the queue rebases a pod's feature, agents need to move with it without losing their work. Successor tracking needs change identity, which plain Git lacks: a trailer or jj's change ID.</div></div>
+  <div class="v"><h3>Mercurial: evolve, phases, absorb</h3>
+   <ul><li><b>Obsolescence markers</b> record "X' replaces X" instead of deleting X, and travel between repositories.</li>
+   <li><b>Phases</b> (secret, draft, public): only draft history can be rewritten.</li>
+   <li><code>hg absorb</code> came from Facebook and later shipped in Mercurial; it's the ancestor of <code>jj absorb</code>, <code>sl absorb</code> and <code>but absorb</code>.</li></ul>
+   <div class="take"><b>Take:</b> <b>phases</b> map onto the train (draft in the pod; public once on <code>dev</code>); the queue should refuse to rewrite anything past <code>dev</code>. Successor markers = the trailer the queue records when it cuts a feature.</div></div>
+ </div>
+</div>
+
+<div class="card"><h2>Should Sheprd use jj underneath?</h2>
+ <div class="verdict"><b>Recommendation: keep Git as the store, borrow jj's model, and offer jj as opt-in where it's installed.</b> Pods need four things, and plain Git with Sheprd can do each one:</div>
+ <table style="margin-top:10px"><tr><th>Pods need</th><th>With jj</th><th>With Git + Sheprd</th></tr>
+  <tr><td>A stable identity for each feature through rebases</td><td>change IDs</td><td>a <code>Sheprd-Feature:</code> trailer + a change ID trailer per commit (the queue records "X' replaces X" in <code>refs/notes/queue</code>, like Mercurial's markers)</td></tr>
+  <tr><td>Routing edits to the right feature</td><td>megamerge + <code>jj absorb</code></td><td>locks say who owns each path; <code>git absorb</code> (a small external tool) or Sheprd's own hunk routing by lock owner</td></tr>
+  <tr><td>Never stopping on a conflict</td><td>conflicts stored in commits</td><td>the queue cuts features in a scratch checkout; a conflict becomes an inbox item, and the pod keeps working</td></tr>
+  <tr><td>Undo for anything the queue did</td><td>operation log, <code>jj undo</code></td><td>the queue's own operation log of ref moves, kept in SQLite; undo = put the refs back</td></tr>
+ </table>
+ <h3>Why not jj as the default</h3>
+ <ul style="font-size:13px;margin:0;padding-left:18px">
+  <li><b>Sheprd's worktrees are Git worktrees, which jj doesn't support</b> in a colocated repo; jj has its own workspaces instead. Switching would touch how Herdr and Sheprd create every worktree.</li>
+  <li><b>Several agents in one working copy is undocumented in jj.</b> The docs cover concurrent operations and separate workspaces, not several processes snapshotting one directory. Locks would make every edit someone's, but the behavior would be jj's, outside our control.</li>
+  <li><b>Agents and tools assume Git.</b> Claude Code, Codex, <code>gh</code> and Greptile run <code>git</code>. In a colocated repo that mostly works, but Git sees a detached HEAD, conflicted commits show up as <code>.jjconflict-*</code> folders, and mixing the two can create divergent change IDs.</li>
+  <li><b>Another tool to install on every host</b> (Mac minis, SSH hosts, phones' paired computers).</li>
+ </ul>
+ <p class="note">Worth a spike in phase 3: a pod as a jj repo with <b>one jj workspace per agent</b> and a megamerge of their streams (the setup jj documents), compared with one shared Git worktree plus locks. If it holds up, offer "jj-backed pods" as an option. Sheprd stays a Git client, so GitHub, the queue and reviewers see plain branches either way.</p>
+</div>
+
+<div class="card"><h2>What changes in the plan</h2>
+ <table><tr><th>Addition</th><th>Where</th></tr>
+  <tr><td>Suggest pods at launch and while agents work, from shared files, lock overlap, timing, prompts and tags; <code>queue pod suggest</code> for agents</td><td>pods, phase 3</td></tr>
+  <tr><td>Merge two existing worktrees into a pod: move chats to tabs, cherry-pick with trailers, claim, retire</td><td>pods, phase 3</td></tr>
+  <tr><td>A change ID trailer per commit; the queue records successors in <code>refs/notes/queue</code></td><td>queue, phase 2</td></tr>
+  <tr><td>"Follow": when the queue rewrites a pod's feature, agents move to the new commits, keeping their uncommitted work</td><td>pods, phase 3</td></tr>
+  <tr><td>Hunk-level routing by lock owner (absorb), so two agents can share a file</td><td>pods, phase 4</td></tr>
+  <tr><td>Phases: never rewrite past <code>dev</code></td><td>queue, phase 2</td></tr>
+  <tr><td>A queue operation log with undo</td><td>queue, phase 2</td></tr>
+  <tr><td>Spike: jj-backed pods in a colocated repo</td><td>phase 3, optional</td></tr>
+  <tr><td><code>control/client/help.rs</code> joins the hot-file split</td><td>phase 1</td></tr>
+ </table>
+ <p class="note">Sources: <a href="https://docs.gitbutler.com/ai-agents/parallel-agents">GitButler parallel agents</a>, <a href="https://blog.gitbutler.com/parallel-claude-code">GitButler: parallel Claude Code</a>, <a href="https://trigger.dev/blog/parallel-agents-gitbutler">Trigger.dev on GitButler</a>, <a href="https://jj-vcs.github.io/jj/latest/technical/concurrency/">jj concurrency</a>, <a href="https://jj-vcs.github.io/jj/latest/git-compatibility/">jj Git compatibility</a>, <a href="https://v5.chriskrycho.com/journal/jujutsu-megamerges-and-jj-absorb/">Krycho: megamerges and jj absorb</a>, <a href="https://blog.ezyang.com/2026/03/parallel-agents-heart-sapling/">ezyang: Parallel Agents ❤ Sapling</a>, <a href="https://engineering.fb.com/2022/11/15/open-source/sapling-source-control-scalable/">Meta: Sapling</a>, <a href="https://engineering.fb.com/2025/10/16/developer-tools/branching-in-a-sapling-monorepo/">Meta: branching in a Sapling monorepo</a>, <a href="https://www.mercurial-scm.org/wiki/ChangesetEvolution">Mercurial changeset evolution</a>.</p>
+</div>
+</div>
+<script>document.querySelectorAll('button[data-s]').forEach(b=>b.onclick=()=>{if(window.herdr&&herdr.send)herdr.send(b.dataset.s,{pick:b.dataset.s})});</script>
+</body></html>

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sheprd CI briefing</title>
+<style>
+:root{--bg:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--line:#e6e6e6;--s1:#257de0;--s2:#f47230;--crit:#dc3c3d;--good:#008a17;--chip:#eef4fd}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2c2c2c;--s1:#338ced;--s2:#e76624;--crit:#eb6263;--good:#0aac23;--chip:#16263b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:24px 20px 40px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}.sub{color:var(--ink2);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 16px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.tile b{display:block;font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}.tile span{color:var(--ink2);font-size:12px}
+.bars{display:grid;grid-template-columns:230px 1fr 70px;gap:6px 10px;align-items:center}
+.bars .l{font-size:13px}.bars .v{font-size:13px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink2)}
+.track{height:16px;position:relative}.bar{height:16px;border-radius:0 4px 4px 0;background:var(--s1);display:flex}
+.bar i{display:block;height:100%}.bar i+i{margin-left:2px}
+.row:hover .bar{filter:brightness(1.1)}.row{display:contents;cursor:default}
+.tag{font-size:11px;padding:1px 6px;border-radius:9px;border:1px solid var(--crit);color:var(--ink);margin-left:6px;white-space:nowrap}
+.tag.ok{border-color:var(--good)}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--ink2);margin:0 0 10px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--ink2);font-weight:500}
+td.n{text-align:right;font-variant-numeric:tabular-nums}code{font:12px ui-monospace,monospace;background:var(--chip);padding:1px 4px;border-radius:4px}
+.tiers{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.tier{border:1px solid var(--line);border-radius:10px;padding:12px}
+.tier h3{font-size:13px;margin:0 0 2px}.tier .t{font-size:12px;color:var(--s1);font-weight:600;margin-bottom:6px}.tier ul{margin:0;padding-left:16px;font-size:12.5px}
+.flow{display:flex;gap:6px;align-items:stretch;flex-wrap:wrap;font-size:12.5px}.flow div{flex:1 1 140px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--chip)}
+.flow b{display:block;font-size:12px;color:var(--s1)}
+.note{color:var(--ink2);font-size:12px;margin-top:8px}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);font-size:12px;padding:6px 8px;border-radius:6px;opacity:0;transition:opacity .08s;max-width:280px}
+.btns{display:flex;gap:8px;flex-wrap:wrap}.btns button{font:inherit;border:1px solid var(--s1);background:transparent;color:var(--ink);padding:7px 12px;border-radius:8px;cursor:pointer}
+.btns button:first-child{background:var(--s1);color:#fff}
+ol{margin:0;padding-left:20px}ol li{margin-bottom:6px}
+@media (max-width:700px){.tiles,.tiers{grid-template-columns:1fr 1fr}.bars{grid-template-columns:140px 1fr 56px}}
+</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif">Correction (briefing 5): <code>worktree_scripts/chat.rs</code> was not a real hot file. Its 19 PRs all carried the same one-line commit, so it needs no split.</div><div class="wrap">
+
+<h1>CI briefing: a local merge queue for many agents</h1>
+<p class="sub">From sheprd-labs/sheprd Actions data for Dec 11–12, 2026: 1,644 workflow runs, 154 PRs, 112 merged. Runner time is estimated from 44 runs sampled at job level.</p>
+
+<div class="tiles">
+ <div class="tile"><b>~880 h</b><span>runner time in 2 days (~53k min)</span></div>
+ <div class="tile"><b style="color:var(--crit)">52%</b><span>of PR CI runs cancelled by a newer push</span></div>
+ <div class="tile"><b>3.0</b><span>pushes per PR branch on average (404 commits, 135 branches)</span></div>
+ <div class="tile"><b style="color:var(--good)">−65%</b><span>estimated runner time with draft PRs + queue</span></div>
+</div>
+
+<div class="card">
+ <h2>Where the runner time went</h2>
+ <div class="bars" id="spend"></div>
+ <p class="note">Cancelled runs had already used ~13.6k runner-minutes before the next push stopped them. Nobody reads their results.</p>
+</div>
+
+<div class="card">
+ <h2>Time per CI job on a PR (median of 6 runs)</h2>
+ <div class="legend"><span><i style="background:var(--s2)"></i>Waiting for a runner</span><span><i style="background:var(--s1)"></i>Running</span></div>
+ <div class="bars" id="jobs"></div>
+ <p class="note">The self-hosted Linux ARM pool makes jobs wait 9–16 min before they start. Any fast check has to run on hosted Ubuntu or on a runner reserved for it.</p>
+</div>
+
+<div class="card">
+ <h2>Quick checks that still run on every PR (target: under 1–2 min)</h2>
+ <table>
+  <tr><th>Check</th><th>Today</th><th>Where</th><th>Catches</th></tr>
+  <tr><td>Commit messages</td><td class="n">0.5 min</td><td>hosted, already a separate job</td><td>release-note subjects</td></tr>
+  <tr><td>Workflow security (zizmor), website/docs</td><td class="n">0.3 min</td><td>hosted, already separate jobs</td><td>workflow and docs breakage</td></tr>
+  <tr><td><code>cargo fmt --check</code>, file size, keep-sorted, Fluent, mobile tokens</td><td class="n">seconds</td><td>split out of “Source checks” (3 min); the Python release tests and nfpm stay in the batch run</td><td>the most common reasons agents push again</td></tr>
+  <tr><td><code>cargo check -p</code> on the crates the PR touched + their direct dependents</td><td class="n">not measured</td><td>a runner with a <b>warm, persistent target dir</b>. Restoring rust-cache alone takes about a minute, and the ARM pool's wait is 9–16 min</td><td>type errors and broken APIs in dependent crates</td></tr>
+  <tr><td>Optional: <code>cargo clippy -p</code> on the same crates</td><td class="n">≈ check time once warm</td><td>same runner</td><td>lint failures that would otherwise fail the batch</td></tr>
+ </table>
+ <p class="note">Running <code>cargo check</code> in a pre-push hook (<code>just hooks</code> already exists) would catch the same errors without using any CI. I haven't measured how long a <code>sheprd-gpui</code> check takes on a warm runner. 74 of the 154 PRs touched it, so measure that before relying on the 1-minute target.</p>
+</div>
+
+<div class="card">
+ <h2>The four levels of checking</h2>
+ <div class="tiers">
+  <div class="tier"><h3>1 · Agent, before push</h3><div class="t">seconds · local</div><ul><li><code>cargo check</code> on touched crates</li><li><code>nextest -E 'rdeps(crate)'</code></li><li>no full builds</li></ul></div>
+  <div class="tier"><h3>2 · Draft PR</h3><div class="t">&lt; 1–2 min · CI</div><ul><li>the quick checks above</li><li>you can read the diff, Greptile reviews it</li><li>no tests, no extra platforms</li></ul></div>
+  <div class="tier"><h3>3 · Batch, local</h3><div class="t">minutes · 32 cores</div><ul><li>merge PRs one at a time, send conflicts back</li><li>full Linux test run, warm target dir</li><li>split the batch to find a failing PR</li></ul></div>
+  <div class="tier"><h3>4 · Batch, CI</h3><div class="t">~1 run per batch</div><ul><li>full matrix: macOS, Windows, iOS, Android</li><li>a green tip fast-forwards main</li><li>main keeps a nightly full run</li></ul></div>
+ </div>
+</div>
+
+<div class="card">
+ <h2>The queue loop</h2>
+ <div class="flow">
+  <div><b>Collect</b>ready draft PRs in a lane (mobile, desktop…)</div>
+  <div><b>Build</b>main + PRs in order; a conflict goes straight back to its agent</div>
+  <div><b>Local run</b>Linux tests; split the batch to find what failed</div>
+  <div><b>CI run</b>one per batch, only the platforms the lane needs</div>
+  <div><b>Report</b>failing test + trimmed log + suspected file, sent as a prompt to the agent's pane and posted as a PR comment</div>
+  <div><b>Land</b>linear chain, fast-forward main, every PR shows as merged</div>
+ </div>
+ <p class="note">A PR that fails is removed and the rest of the batch still lands. With an hourly cycle, the 112 merges would have been 24 batches.</p>
+</div>
+
+<div class="card">
+ <h2>Lanes: which areas PRs touched</h2>
+ <div class="bars" id="lanes"></div>
+ <p class="note">31 of the 61 mobile PRs also changed <code>sheprd-gpui</code>, and 30 changed <code>sheprd-remote-control</code>. A lane groups the feedback and decides which CI platforms run, but all lanes land on main through <b>one train</b>: each lane's batch is built on the batch before it, which may still be in CI.</p>
+</div>
+
+<div class="card">
+ <h2>Files most often changed by PRs open at the same time</h2>
+ <p class="note" style="margin-top:0">697 of 3,711 pairs of PRs open at the same time changed the same file. In a batch of 30 PRs, these files will cause most of the merge conflicts.</p>
+ <div class="bars" id="hot"></div>
+ <p class="note">Every feature adds an entry to these files. Splitting them so each feature adds its own file (a <code>chat/</code> folder of prompt sections, <code>docs/cli/&lt;command&gt;.md</code>) would make batches merge cleanly.</p>
+</div>
+
+<div class="card">
+ <h2>Estimated savings</h2>
+ <table>
+  <tr><th></th><th>Now (2 days)</th><th>With drafts + queue</th></tr>
+  <tr><td>CI runs on PRs (incl. cancelled)</td><td class="n">~34k min</td><td class="n">~15.5k min <span class="note">(24 batches × 1.5 runs × ~430 min full matrix)</span></td></tr>
+  <tr><td>Quick checks on PRs</td><td class="n">—</td><td class="n">~0.5–1k min <span class="note">(404 pushes × ~1–2 min)</span></td></tr>
+  <tr><td>CI pushes to main</td><td class="n">~19k min</td><td class="n">~0 + nightly <span class="note">(the batch already tested the tip)</span></td></tr>
+  <tr><td><b>Total</b></td><td class="n"><b>~53k min</b></td><td class="n"><b>~17–21k min</b></td></tr>
+ </table>
+ <p class="note">Caveat: a single PR may not land sooner, because it waits for its batch and then a full-matrix run. What improves is how many PRs land per hour, agents no longer watching CI, and Linux failures coming back in minutes.</p>
+</div>
+
+<div class="card">
+ <h2>Suggested order</h2>
+ <ol>
+  <li><b>Draft PRs, plus a quick-check job that also runs on drafts.</b> Today every job skips drafts, so you'd add a small job that doesn't. This removes most of the ~13.6k cancelled minutes.</li>
+  <li><b>Split <code>chat.rs</code>, <code>docs/cli.md</code> and the two mobile READMEs</b> into one file per entry.</li>
+  <li><b><code>sheprd queue</code> v1</b>: build the batch, run it locally on Linux, one CI run per batch, find the failing PR from conflicts and crate ownership, send the report back, land as a chain.</li>
+  <li><b>v2</b>: lanes, local bisecting, flake quarantine, starting the next batch while CI runs.</li>
+ </ol>
+ <div class="btns" style="margin-top:14px">
+  <button data-s="Do step 1: draft PRs + quick-check job on drafts">Start with step 1</button>
+  <button data-s="Write the sheprd queue design doc">Write the queue design doc</button>
+  <button data-s="Measure a warm cargo check of sheprd-gpui">Measure warm cargo check</button>
+ </div>
+</div>
+<p class="note">Raw data: /tmp/ciq/all.jsonl, prs.json, jobs_sample.json</p>
+</div><div id="tip"></div>
+<script>
+const tip=document.getElementById('tip');
+function bars(id,rows,max,fmt,tagFn){const el=document.getElementById(id);
+ rows.forEach(r=>{const row=document.createElement('div');row.className='row';
+  const segs=r.segs||[{v:r.v,c:'var(--s1)'}];const tot=segs.reduce((a,s)=>a+s.v,0);
+  row.innerHTML=`<div class="l">${r.l}${r.tag?`<span class="tag ${r.tag[1]||''}">${r.tag[0]}</span>`:''}</div><div class="track"><div class="bar" style="width:${Math.max(.5,tot/max*100)}%;background:none">${segs.map(s=>`<i style="flex:${s.v};background:${s.c};border-radius:${s===segs[segs.length-1]?'0 4px 4px 0':'0'}"></i>`).join('')}</div></div><div class="v">${fmt(tot)}</div>`;
+  row.querySelectorAll('div').forEach(d=>{d.onmousemove=e=>{tip.textContent=r.tip||`${r.l}: ${fmt(tot)}`;tip.style.left=(e.clientX+12)+'px';tip.style.top=(e.clientY+12)+'px';tip.style.opacity=1};d.onmouseleave=()=>tip.style.opacity=0});
+  [...row.children].forEach(c=>el.appendChild(c));});}
+const k=v=>(v/1000).toFixed(1)+'k';
+bars('spend',[
+ {l:'CI pushes to main',v:19000,tip:'~105 CI + Nix runs on main, ~430 runner-min per full CI run'},
+ {l:'CI on PRs: finished',v:15900,tip:'182 runs (158 success, 24 failure), ~87 runner-min each'},
+ {l:'CI on PRs: cancelled',v:13600,tag:['wasted'],tip:'209 runs cancelled by a newer push, ~65 runner-min each'},
+ {l:'iOS + Android on PRs',v:3300,tip:'352 runs, ~9–12 runner-min each'},
+ {l:'Small PR workflows',v:1000,tip:'relay images, updater, supply chain: ~320 runs'}],19000,k);
+bars('jobs',[
+ ['Windows check (arm, default)',0,44.8],['Linux ARM all-features',9.3,23.5],['Windows check (x64, default)',0.1,28.4],['Linux ARM default',16.3,20.6],
+ ['Windows check (x64, all)',0.1,22.6],['macOS default',0.6,16.9],['Windows native GUI (x64)',0.1,13.8],['Source and script checks',0.1,3.0],['Commit messages',0.1,0.5]
+].map(([l,q,r])=>({l,segs:[{v:q,c:'var(--s2)'},{v:r,c:'var(--s1)'}],tip:`${l}: waits ${q} min, runs ${r} min`})),62,v=>v.toFixed(1)+' m');
+bars('lanes',[
+ {l:'Desktop only',v:40},{l:'Desktop + core crates',v:34},{l:'Mobile + desktop',v:32,tag:['crosses lanes']},
+ {l:'Mobile only',v:18},{l:'Core / infra only',v:15},{l:'Mobile + core crates',v:11},{l:'Docs only',v:4}],40,v=>v+' PRs');
+bars('hot',[
+ {l:'gpui/…/worktree_scripts/chat.rs',v:161},{l:'docs/cli.md',v:141},{l:'android/README.md',v:85},{l:'ios/README.md',v:84},
+ {l:'remote-control/src/web.rs',v:64},{l:'docs/rich-chat.md',v:58},{l:'android …/RemoteClient.kt',v:56}],161,v=>v+' pairs');
+document.querySelectorAll('.btns button').forEach(b=>b.onclick=()=>{if(window.herdr&&herdr.send)herdr.send(b.dataset.s,{pick:b.dataset.s})});
+</script></body></html>

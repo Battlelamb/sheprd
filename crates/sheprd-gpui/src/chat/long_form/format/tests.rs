@@ -88,3 +88,32 @@ fn offsets_inside_a_character_snap_to_its_start() {
     assert_eq!(out, "**é**");
     assert_eq!(range, 2..4);
 }
+
+#[test]
+fn a_second_code_block_press_takes_the_fences_off() {
+    let text = "say\nls -la\nok";
+    let (out, range) = apply(Mark::CodeBlock, text, 5..6);
+    let (back, picked) = run(Mark::CodeBlock, &out, range);
+    assert_eq!(back, text);
+    assert_eq!(picked, "ls -la");
+    // Selected with its fences too.
+    let (back, picked) = run(Mark::CodeBlock, "```\nls\n```", 0..10);
+    assert_eq!(back, "ls");
+    assert_eq!(picked, "ls");
+    // An empty block opened by mistake goes away.
+    let (out, range) = apply(Mark::CodeBlock, "", 0..0);
+    assert_eq!(apply(Mark::CodeBlock, &out, range).0, "");
+}
+
+#[test]
+fn a_second_link_press_leaves_the_words_alone() {
+    let (out, range) = apply(Mark::Link, "see docs here", 4..8);
+    let (back, range) = apply(Mark::Link, &out, range);
+    assert_eq!(back, "see docs here");
+    assert_eq!(range, 8..8);
+    let (back, picked) = run(Mark::Link, "see [docs](https://a.b) here", 5..9);
+    assert_eq!(back, "see docs here");
+    assert_eq!(picked, "docs");
+    let (out, range) = apply(Mark::Link, "", 0..0);
+    assert_eq!(apply(Mark::Link, &out, range).0, "");
+}

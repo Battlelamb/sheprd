@@ -6,8 +6,12 @@
 
 pub(crate) mod format;
 
-use crate::SheprdWindow;
+use crate::{
+    SheprdWindow,
+    release_notes::{self, Limits, Line},
+};
 use gpui::{Context, EntityInputHandler, Window};
+use std::{cell::RefCell, rc::Rc};
 
 /// What the long-form editor shows for one chat.
 #[derive(Default)]
@@ -18,11 +22,19 @@ pub(crate) struct LongForm {
     pub(crate) preview: bool,
     /// Words in the draft, as the poll last counted them.
     pub(crate) words: usize,
-    /// The draft waits to be written to disk.
-    pub(crate) saving: bool,
+    /// Where the draft stands on disk.
+    pub(crate) kept: super::drafts::Kept,
     /// The preview's lines, parsed again only when the draft changes.
-    pub(crate) prepared: crate::release_notes::Prepared,
+    preview_lines: RefCell<Option<(String, Rc<[Line]>)>>,
 }
+
+/// How much of a draft the preview draws: past the longest prompt a chat
+/// sends, and more lines than a message reads as, it says it stops.
+const PREVIEW: Limits = Limits {
+    body: sheprd_chat_protocol::MAX_PROMPT_SIZE,
+    lines: 4000,
+    line: 16 * 1024,
+};
 
 impl LongForm {
     pub(crate) fn close(&mut self) {
@@ -30,17 +42,32 @@ impl LongForm {
         self.preview = false;
     }
 
-    /// Follows the draft's words and whether it waits to be saved, which
+    /// Follows the draft's words and where it stands on disk, which
     /// typing does not redraw the window for. Whether either changed.
-    pub(crate) fn sync(&mut self, text: &str, saving: bool) -> bool {
-        if !self.open {
-            return false;
-        }
+    pub(crate) fn sync(&mut self, text: &str, kept: super::drafts::Kept) -> bool {
         let words = text.split_whitespace().count();
-        let changed = self.words != words || self.saving != saving;
+        let changed = self.words != words || self.kept != kept;
         self.words = words;
-        self.saving = saving;
+        self.kept = kept;
         changed
+    }
+
+    /// The preview's lines for `text`, ending with a note where the
+    /// preview stops short of a draft too long to draw in full.
+    pub(crate) fn preview(&self, text: &str) -> Rc<[Line]> {
+        let mut cached = self.preview_lines.borrow_mut();
+        if let Some((drawn, lines)) = cached.as_ref()
+            && drawn == text
+        {
+            return lines.clone();
+        }
+        let (mut lines, cut) = release_notes::parse_within(text, PREVIEW);
+        if cut {
+            lines.push(release_notes::note(&crate::i18n::fl!("chat-long-form-cut")));
+        }
+        let lines: Rc<[Line]> = lines.into();
+        *cached = Some((text.to_owned(), lines.clone()));
+        lines
     }
 }
 
@@ -66,8 +93,9 @@ impl SheprdWindow {
         let Some(input) = pane.composer.clone() else {
             return;
         };
-        let saving = super::drafts::Drafts::pending(cx);
-        pane.long_form.sync(input.read(cx).text(), saving);
+        let text = input.read(cx).text().to_owned();
+        pane.long_form
+            .sync(&text, super::drafts::Drafts::kept(cx, &text));
         input.update(cx, |input, cx| input.set_fill(open, cx));
         let focus = input.read(cx).focus.clone();
         window.focus(&focus, cx);

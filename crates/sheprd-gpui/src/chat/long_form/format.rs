@@ -81,20 +81,46 @@ fn inline(text: &str, selected: Range<usize>, mark: &str) -> (String, Range<usiz
 }
 
 /// `[selection](…)` with the caret where the address goes, or inside the
-/// brackets when nothing is selected.
+/// brackets when nothing is selected. Pressed again on the words or the
+/// empty address it just wrote, it leaves the words alone.
 fn link(text: &str, selected: Range<usize>) -> (String, Range<usize>) {
-    let inner = &text[selected.clone()];
-    let out = format!(
-        "{}[{inner}](){}",
+    let (before, inner, after) = (
         &text[..selected.start],
-        &text[selected.end..]
+        &text[selected.clone()],
+        &text[selected.end..],
     );
+    if before.ends_with('[')
+        && after.starts_with("](")
+        && let Some(close) = after.find(')')
+    {
+        let out = format!(
+            "{}{inner}{}",
+            &before[..before.len() - 1],
+            &after[close + 1..]
+        );
+        return (out, selected.start - 1..selected.end - 1);
+    }
+    if inner.is_empty()
+        && after.starts_with(')')
+        && let Some(words) = before.strip_suffix("](")
+        && let Some(open) = words.rfind('[')
+    {
+        let label = &words[open + 1..];
+        let out = format!("{}{label}{}", &words[..open], &after[1..]);
+        let caret = open + label.len();
+        return (out, caret..caret);
+    }
+    let out = format!("{before}[{inner}](){after}");
     let caret = if inner.is_empty() {
         selected.start + 1
     } else {
         selected.start + inner.len() + 3
     };
     (out, caret..caret)
+}
+
+fn is_fence(line: &str) -> bool {
+    line.trim_start().starts_with("```")
 }
 
 /// The whole lines the selection touches. A selection ending at the start
@@ -166,9 +192,38 @@ fn lines(
 }
 
 /// Fences the selection's lines as a code block, or opens an empty one.
+/// Pressed again inside a block, or on one with its fences, it takes the
+/// fences off.
 fn fence(text: &str, selected: Range<usize>) -> (String, Range<usize>) {
     let block = block(text, &selected);
     let body = &text[block.clone()];
+    // The fences on the lines around the selection.
+    if let Some(above_end) = block.start.checked_sub(1)
+        && block.end < text.len()
+    {
+        let above_start = text[..above_end].rfind('\n').map_or(0, |i| i + 1);
+        let below_start = block.end + 1;
+        let below_end = text[below_start..]
+            .find('\n')
+            .map_or(text.len(), |i| below_start + i);
+        if is_fence(&text[above_start..above_end]) && text[below_start..below_end].trim() == "```" {
+            let out = format!("{}{body}{}", &text[..above_start], &text[below_end..]);
+            return (out, above_start..above_start + body.len());
+        }
+    }
+    // The fences inside the selection.
+    if let (Some(first), Some(last)) = (body.find('\n'), body.rfind('\n'))
+        && is_fence(&body[..first])
+        && body[last + 1..].trim() == "```"
+    {
+        let inner = if first < last {
+            &body[first + 1..last]
+        } else {
+            ""
+        };
+        let out = format!("{}{inner}{}", &text[..block.start], &text[block.end..]);
+        return (out, block.start..block.start + inner.len());
+    }
     let out = format!(
         "{}```\n{body}\n```{}",
         &text[..block.start],

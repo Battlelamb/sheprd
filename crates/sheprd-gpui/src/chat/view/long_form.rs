@@ -3,7 +3,7 @@
 //! card, its word count, and the composer's own controls underneath.
 
 use super::{super::chats::ChatPane, layout::ComposerParts};
-use crate::chat::long_form::format::Mark;
+use crate::chat::{drafts::Kept, long_form::format::Mark};
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, release_notes};
 use gpui::{prelude::*, *};
@@ -148,8 +148,30 @@ impl SheprdWindow {
                     this.format_chat_long_form(&pane_id, mark, window, cx);
                 }))
         });
-        let status = (long_form.saving || long_form.words > 0).then(|| {
-            let saving = long_form.saving;
+        let status = (long_form.words > 0).then(|| {
+            let (icon, ink, label) = match long_form.kept {
+                Kept::Saving => (None, theme.muted, fl!("chat-long-form-saving")),
+                Kept::Saved => (
+                    Some("icons/check.svg"),
+                    theme.muted,
+                    fl!("chat-long-form-saved"),
+                ),
+                Kept::Partly => (
+                    Some("icons/error.svg"),
+                    theme.ink(theme.palette[3]),
+                    fl!("chat-long-form-partly"),
+                ),
+                Kept::Not => (
+                    Some("icons/error.svg"),
+                    theme.ink(theme.palette[1]),
+                    fl!("chat-long-form-not-saved"),
+                ),
+            };
+            let mark = if long_form.kept == Kept::Saved {
+                theme.ink(theme.palette[2])
+            } else {
+                ink
+            };
             div()
                 .debug_selector(|| "chat-long-form-status".into())
                 .flex_none()
@@ -157,25 +179,18 @@ impl SheprdWindow {
                 .items_center()
                 .gap(px(4.))
                 .text_size(small)
-                .text_color(rgb(theme.muted))
-                .when(!saving, |status| {
-                    status.child(
-                        svg()
-                            .path("icons/check.svg")
-                            .size(px(11.))
-                            .text_color(rgb(theme.ink(theme.palette[2]))),
-                    )
-                })
-                .child(if saving {
-                    fl!("chat-long-form-saving")
-                } else {
-                    fl!("chat-long-form-saved")
-                })
+                .text_color(rgb(ink))
+                .children(icon.map(|path| svg().path(path).size(px(11.)).text_color(rgb(mark))))
+                .child(label)
         });
+        // Too narrow for everything on one line, the buttons wrap onto more
+        // lines and the save state onto its own, so every button stays.
         let header = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(12.))
+            .gap_x(px(12.))
+            .gap_y(px(4.))
             .pb(px(8.))
             .border_b_1()
             .border_color(rgb(theme.active))
@@ -199,12 +214,13 @@ impl SheprdWindow {
             )
             .child(
                 div()
+                    .debug_selector(|| "chat-long-form-toolbar".into())
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(56.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(2.))
-                    .overflow_hidden()
                     .children(tools),
             )
             .children(status);
@@ -214,7 +230,7 @@ impl SheprdWindow {
                 .as_ref()
                 .map(|input| input.read(cx).text().to_owned())
                 .unwrap_or_default();
-            let lines = long_form.prepared.lines(&text);
+            let lines = long_form.preview(&text);
             div()
                 .id("chat-long-form-rendered")
                 .debug_selector(|| "chat-long-form-rendered".into())

@@ -136,3 +136,58 @@ fn the_toolbar_writes_markdown_and_preview_renders_it(cx: &mut TestAppContext) {
     cx.simulate_input("er");
     assert_eq!(composer_text(&view, cx), "## plan\n**louder**");
 }
+
+#[gpui::test]
+fn a_narrow_pane_keeps_every_toolbar_button_in_the_editor(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    // A narrow reading column, as a narrow pane gives.
+    view.update(cx, |view, _| view.config.chat.max_width = 300);
+    poll(&view, &program, cx);
+    click("chat-long-form", cx);
+    poll(&view, &program, cx);
+    cx.simulate_input("words to save");
+    poll(&view, &program, cx);
+    let editor = cx.debug_bounds("chat-long-form-editor").unwrap();
+    for id in [
+        "chat-long-form-heading",
+        "chat-long-form-bold",
+        "chat-long-form-italic",
+        "chat-long-form-code",
+        "chat-long-form-bullets",
+        "chat-long-form-numbers",
+        "chat-long-form-link",
+        "chat-long-form-code-block",
+        "chat-long-form-status",
+    ] {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} is drawn"));
+        assert!(
+            editor.contains(&bounds.origin) && editor.contains(&bounds.bottom_right()),
+            "{id} {bounds:?} stays inside {editor:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_preview_says_where_it_stops_for_a_draft_too_long(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+    let long = "line\n".repeat(5000);
+    let lines = view.read_with(cx, |view, _| {
+        let pane = view.chats.panes().next().unwrap();
+        pane.long_form.preview(&long)
+    });
+    let last = lines.last().unwrap();
+    assert_eq!(last.kind, crate::release_notes::Kind::Quote);
+    assert_eq!(last.text, crate::i18n::fl!("chat-long-form-cut"));
+    let short = view.read_with(cx, |view, _| {
+        let pane = view.chats.panes().next().unwrap();
+        pane.long_form.preview("just this")
+    });
+    assert_eq!(short.len(), 1);
+}

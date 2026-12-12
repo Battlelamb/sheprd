@@ -22,3 +22,9 @@ chat-long-form-bullets = Bulleted list
 chat-long-form-numbers = Numbered list
 chat-long-form-link = Link
 chat-long-form-code-block = Code block
+# Saved state when the draft is longer than drafts keep.
+chat-long-form-partly = Draft too long to keep in full
+# Saved state when drafts cannot be written on this computer.
+chat-long-form-not-saved = Draft not saved
+# The preview's last line when the draft is too long to draw in full.
+chat-long-form-cut = The preview stops here; the whole draft is sent.

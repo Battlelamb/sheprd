@@ -222,7 +222,6 @@ impl SheprdWindow {
         let theme = self.theme.clone();
         let shortcuts = crate::text_shortcuts::Store::current(cx);
         let resume = self.can_resume_chat();
-        let drafts_pending = super::drafts::Drafts::pending(cx);
         // What a composer about to be made starts with: the draft its chat
         // kept, read before the panes are borrowed.
         let drafts: Vec<(String, (String, u64))> = self
@@ -297,7 +296,11 @@ impl SheprdWindow {
             .then(|| pane.session.transcript().agent.clone());
             // The selected command shows as ghost text after the typed name.
             let text = composer.read(cx).text().to_owned();
-            changed |= pane.long_form.sync(&text, drafts_pending);
+            if pane.long_form.open {
+                changed |= pane
+                    .long_form
+                    .sync(&text, super::drafts::Drafts::kept(cx, &text));
+            }
             let send = pane.send_button(&text);
             if pane.send != send {
                 pane.send = send;
@@ -745,7 +748,8 @@ impl SheprdWindow {
                 }
                 None => return,
             },
-            "enter" if chosen == Some(super::shortcuts::Chosen::Resume) => {
+            // The long-form editor's Enter starts a new line.
+            "enter" if chosen == Some(super::shortcuts::Chosen::Resume) && !pane.long_form.open => {
                 self.open_chat_resume(pane_id, window, cx);
             }
             "up" | "down" if found > 0 => {

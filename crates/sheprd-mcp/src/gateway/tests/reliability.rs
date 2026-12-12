@@ -497,3 +497,80 @@ fn changing_process_sharing_reclaims_idle_slots_in_both_cleanup_paths() {
     host.prune();
     assert_eq!(host.session_count().unwrap(), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn idle_changes_refresh_shared_tools_only_for_subscribed_agents() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("settings"));
+    let mut record = server("updates");
+    record.server.agents = ["codex".into(), "claude".into()].into();
+    record.server.tools = ["new".into()].into();
+    record.server.args[1] = r#"
+        read -r init
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
+        read -r notification
+        read -r list
+        echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}'
+        while [ ! -f release ]; do sleep 0.02; done
+        echo '{"jsonrpc":"2.0","id":99,"result":false}'
+        echo '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}'
+        read -r refresh
+        echo '{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"new","inputSchema":{}},{"name":"hidden","inputSchema":{}}]}}'
+        read -r call
+        echo '{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"called"}]}}'
+        read -r done
+    "#.into();
+    cfg.edit(|s| s.put(None, record)).unwrap();
+    let host = Host::new(cfg);
+    let mut a = host.handler("codex".into(), root.path().into());
+    let mut b = host.handler("claude".into(), root.path().into());
+    let mut denied = host.handler("other".into(), root.path().into());
+    assert!(a.tools().is_empty());
+    assert!(b.tools().is_empty());
+    assert!(denied.tools().is_empty());
+    let previous = a.tools_revision();
+    let private = denied.tools_revision();
+    std::fs::write(root.path().join("release"), "").unwrap();
+    let start = Instant::now();
+    while a.tools_revision() == previous {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        thread::sleep(Duration::from_millis(10));
+    }
+    let changed = a.tools_revision();
+    let tools = a.tools();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "updates__new");
+    assert_eq!(a.tools_revision(), changed);
+    assert_ne!(b.tools_revision(), previous);
+    assert_eq!(denied.tools_revision(), private);
+    let call = Call {
+        name: "updates__new".into(),
+        arguments: Default::default(),
+        client: None,
+    };
+    assert_eq!(b.call_value(call).unwrap()["content"][0]["text"], "called");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unfinished_eighth_page_fails_instead_of_publishing_partial_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("settings"));
+    let mut record = server("pages");
+    record.server.args[1] = r#"
+        read -r init
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
+        read -r notification
+        for id in 2 3 4 5 6 7 8 9; do
+            read -r list
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"item%s","inputSchema":{}}],"nextCursor":"page%s"}}\n' "$id" "$id" "$id"
+        done
+        read -r done
+    "#.into();
+    cfg.edit(|s| s.put(None, record.clone())).unwrap();
+    let host = Host::new(cfg);
+    let result = host.with(&record, root.path().into(), |up| Ok(up.tools.len()));
+    assert!(matches!(result, Err(Error::Limit)), "{result:?}");
+    assert!(host.recent().unwrap().inventory.is_empty());
+}

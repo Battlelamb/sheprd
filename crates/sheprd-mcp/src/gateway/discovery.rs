@@ -3,6 +3,7 @@
 use super::{Host, Record, host::Access};
 use crate::Tool;
 use std::{
+    cell::Cell,
     path::PathBuf,
     sync::{
         Arc, Condvar, Mutex, OnceLock, Weak,
@@ -36,7 +37,24 @@ struct Job {
     record: Record,
     cwd: PathBuf,
     queued: Instant,
-    tools: OnceLock<Vec<Tool>>,
+    tools: OnceLock<Option<Snapshot>>,
+}
+struct Snapshot {
+    tools: Vec<Tool>,
+    version: (Arc<AtomicU64>, u64),
+}
+
+// A handler only watches the upstream sessions in its last visible listing.
+// Do not retain the session or hold its I/O lock while polling for changes.
+pub(super) struct Watch {
+    current: Arc<AtomicU64>,
+    seen: Cell<u64>,
+}
+impl Watch {
+    pub(super) fn changed(&self) -> bool {
+        let now = self.current.load(Ordering::Relaxed);
+        self.seen.replace(now) != now
+    }
 }
 impl Queue {
     fn enqueue(&mut self, record: &Record, cwd: PathBuf, access: Access) -> Option<Arc<Job>> {
@@ -71,6 +89,7 @@ impl Discovery {
         host: &Host,
         targets: impl Iterator<Item = (&'a Record, PathBuf, Access)>,
         revision: &Arc<AtomicU64>,
+        watches: &mut Vec<Watch>,
     ) -> Vec<Tool> {
         let Ok(mut queue) = self.queue.lock() else {
             return vec![];
@@ -105,8 +124,10 @@ impl Discovery {
         // after this point belong to the next listing, even during cloning.
         let mut ready = Vec::new();
         for job in &jobs {
-            if let Some(tools) = job.tools.get() {
-                ready.push((job, tools));
+            if let Some(result) = job.tools.get() {
+                if let Some(snapshot) = result {
+                    ready.push((job, snapshot));
+                }
             } else if let Some(pending) = queue.jobs.iter_mut().find(|p| Arc::ptr_eq(&p.job, job)) {
                 let listener = Arc::downgrade(revision);
                 pending
@@ -127,7 +148,14 @@ impl Discovery {
                     && current.visible(&j.record, &j.access.agent, j.access.folder.as_deref())
                     && current.partition(&j.record, &j.access.agent) == j.access.partition
             })
-            .flat_map(|(_, tools)| tools.iter().cloned())
+            .flat_map(|(_, snapshot)| {
+                let (current, listed) = &snapshot.version;
+                watches.push(Watch {
+                    current: current.clone(),
+                    seen: Cell::new(*listed),
+                });
+                snapshot.tools.iter().cloned()
+            })
             .collect()
     }
 
@@ -146,15 +174,19 @@ impl Discovery {
             };
             let tools = host
                 .with_access(&job.record, job.cwd.clone(), &job.access, |up| {
-                    Ok(up.tools.clone())
+                    Ok(Snapshot {
+                        tools: up.tools.clone(),
+                        version: up.watch(),
+                    })
                 })
-                .unwrap_or_default();
+                .ok();
             let Ok(mut queue) = self.queue.lock() else {
                 return;
             };
             if let Some(index) = queue.jobs.iter().position(|p| Arc::ptr_eq(&p.job, &job)) {
                 let pending = queue.jobs.remove(index);
-                if !tools.is_empty() {
+                // Even a successful empty list needs a watch on the next pass.
+                if tools.is_some() {
                     for client in pending.missed.iter().filter_map(Weak::upgrade) {
                         client.fetch_add(1, Ordering::Relaxed);
                     }

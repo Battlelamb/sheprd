@@ -120,6 +120,7 @@ impl Host {
                 && let Ok(guard) = slot.session.try_lock()
                 && let Some(upstream) = guard.as_ref()
                 && !upstream.stopped()
+                && !upstream.stale()
             {
                 let partition = settings.partition(&slot.record, &slot.partition);
                 if partition != slot.partition
@@ -178,6 +179,7 @@ impl Host {
         Gateway {
             host: self.clone(),
             revision: Arc::default(),
+            watches: Vec::new(),
             agent,
             cwd,
         }
@@ -276,7 +278,14 @@ impl Host {
                 *guard = None;
             }
         }
-        if guard.is_none() {
+        if let Some(up) = guard.as_mut() {
+            if up.stale()
+                && let Err(error) = up.refresh(&self.config, r)
+            {
+                *guard = None;
+                return Err(error);
+            }
+        } else {
             *guard = Some(Upstream::connect(&self.config, r, &cwd)?);
         }
         let current = self.config.read()?;
@@ -293,6 +302,7 @@ impl Host {
 }
 struct Gateway {
     revision: Arc<AtomicU64>,
+    watches: Vec<super::discovery::Watch>,
     host: Host,
     agent: String,
     cwd: PathBuf,
@@ -356,10 +366,16 @@ impl Handler for Gateway {
                 meta.modified().ok().hash(&mut hash);
             }
         }
+        for watch in &self.watches {
+            if watch.changed() {
+                self.revision.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         self.revision.load(Ordering::Relaxed).hash(&mut hash);
         Some(hash.finish())
     }
     fn tools(&mut self) -> Vec<Tool> {
+        self.watches.clear();
         let Ok(settings) = self.host.config.read() else {
             return vec![];
         };
@@ -374,9 +390,13 @@ impl Handler for Gateway {
                     self.access(&settings, r, folder.clone()),
                 )
             });
-        self.host
+        let mut watches = Vec::new();
+        let tools = self
+            .host
             .discovery
-            .list(&self.host, targets, &self.revision)
+            .list(&self.host, targets, &self.revision, &mut watches);
+        self.watches = watches;
+        tools
     }
     fn call(&mut self, call: Call) -> std::result::Result<ToolResult, UnknownTool> {
         self.call_value(call)

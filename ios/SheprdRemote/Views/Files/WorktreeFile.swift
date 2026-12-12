@@ -84,6 +84,35 @@ struct WorktreeDraft: Codable, Sendable {
     var previous: String?
 }
 
+/// Only offer recovery once the matching host read has finished. A failed
+/// read still permits recovering a deleted file as a separate copy.
+struct WorktreeRecovery {
+    private(set) var document: WorktreeDocument?
+    private(set) var offered: WorktreeDraft?
+    private(set) var path: String?
+    var latest: WorktreeDocument?
+
+    mutating func beginRead(_ path: String) {
+        self.path = path
+        install(nil)
+    }
+
+    mutating func install(_ file: WorktreeDocument?, saved: WorktreeDraft? = nil) {
+        if let file { path = file.path }
+        document = file
+        offered = saved
+        latest = nil
+    }
+
+    mutating func resume() -> WorktreeDraft? {
+        guard let saved = offered else { return nil }
+        let current = document
+        install(saved.base)
+        if current?.revision != saved.base.revision { latest = current }
+        return saved
+    }
+}
+
 /// Private device-only key. Never store source in navigation restoration,
 /// shared composer drafts, preferences, or a backup.
 actor FileDraftStore {

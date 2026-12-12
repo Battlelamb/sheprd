@@ -80,7 +80,10 @@ struct SourceScreen: View {
     let files: CheckoutFiles
     let target: SourceTarget
     var attach: AttachSource? = nil
-    @State private var doc: WorktreeDocument?
+    @State private var recovery = WorktreeRecovery()
+    private var doc: WorktreeDocument? { recovery.document }
+    private var path: String { recovery.path ?? target.path }
+    private var latest: WorktreeDocument? { recovery.latest }
     @State private var lines: [String] = []
     @State private var selection: ClosedRange<Int>?
     @State private var anchor: Int?
@@ -89,8 +92,6 @@ struct SourceScreen: View {
     @State private var draft = ""
     @State private var previous: String?
     @State private var showPrevious = false
-    @State private var offered: WorktreeDraft?
-    @State private var latest: WorktreeDocument?
     @State private var comparing = false
     @State private var deleted = false
     @State private var naming = false
@@ -108,13 +109,13 @@ struct SourceScreen: View {
 
     var body: some View {
         VStack(spacing: Tokens.Space.s) {
-            Text("\(files.branch) · \(doc?.path ?? target.path)").font(.caption).foregroundStyle(.secondary)
+            Text("\(files.branch) · \(path)").font(.caption).foregroundStyle(.secondary)
             if let progress { ProgressView(progress) }
             if let message { Text(message).font(.callout) }
             if let persistenceError { Text(persistenceError).foregroundStyle(.red) }
-            if let offered {
+            if recovery.offered != nil && progress == nil {
                 HStack {
-                    Button("Resume draft") { resume(offered) }
+                    Button("Resume draft") { resume() }
                     Button("Discard draft", role: .destructive) { discarding = true }
                 }
             }
@@ -127,6 +128,7 @@ struct SourceScreen: View {
                     }
                     Text(dirty ? "Unsaved draft" : "Unchanged").font(.caption)
                     CodeEditor(draft: $draft, view: editor)
+                        .id(ObjectIdentifier(editor))
                         .disabled(progress != nil)
                     EditorKeys(perform: key).disabled(progress != nil)
                 } else {
@@ -156,7 +158,7 @@ struct SourceScreen: View {
                 Spacer()
             }
         }
-        .navigationTitle(((doc?.path ?? target.path) as NSString).lastPathComponent)
+        .navigationTitle((path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if editing {
@@ -165,13 +167,13 @@ struct SourceScreen: View {
                     Button("Save a copy") { naming = true }
                     Button("Discard draft", role: .destructive) { discarding = true }
                 }.disabled(progress != nil)
-            } else if doc?.editable == true && offered == nil {
+            } else if doc?.editable == true && recovery.offered == nil && progress == nil {
                 Button("Edit") { draft = doc?.text ?? ""; editing = true }
             }
         }
         .task { if doc == nil { await load() } }
-        .onChange(of: draft) { if editing { persist() } }
-        .onChange(of: phase) { if $1 != .active && editing { persist(now: true) } }
+        .onChange(of: draft) { if editing && progress == nil { persist() } }
+        .onChange(of: phase) { if $1 != .active && editing && progress == nil { persist(now: true) } }
         .onDisappear { if editing && progress == nil { persist(now: true) } }
         .sheet(isPresented: $asking) {
             if let doc, let selection, let excerpt {
@@ -195,16 +197,24 @@ struct SourceScreen: View {
         }
         .alert("Discard local draft?", isPresented: $discarding) {
             Button("Discard draft", role: .destructive) {
+                guard progress == nil else { return }
+                progress = "Discarding draft"
+                let discarded = path
                 pending?.cancel()
                 Task {
+                    await pending?.value
                     do {
-                        try await FileDraftStore.shared.update(files.key, files.checkout, path: target.path, draft: nil)
+                        try await FileDraftStore.shared.update(files.key, files.checkout, path: discarded, draft: nil)
                         editing = false
                         previous = nil
-                        offered = nil
+                        persistenceError = nil
                         editor = UITextView()
+                        progress = nil
                         await load()
-                    } catch { message = error.localizedDescription }
+                    } catch {
+                        progress = nil
+                        message = error.localizedDescription
+                    }
                 }
             }
         }
@@ -266,8 +276,7 @@ struct SourceScreen: View {
                         previous = draft
                         draft = latest.text
                         editor = UITextView()
-                        doc = latest
-                        self.latest = nil
+                        recovery.install(latest)
                         comparing = false
                         message = "Latest version loaded. Reapply the edits you want to keep."
                         persist(now: true)
@@ -293,13 +302,13 @@ struct SourceScreen: View {
         }
     }
 
-    private func install(_ file: WorktreeDocument) async {
+    private func install(_ file: WorktreeDocument, saved: WorktreeDraft? = nil) async {
         let rows = await Task.detached { file.text.components(separatedBy: "\n") }.value
-        doc = file
+        recovery.install(file, saved: saved)
         lines = rows
         selection = nil
         anchor = nil
-        if let n = target.line, n > 0, n <= rows.count {
+        if file.path == target.path, let n = target.line, n > 0, n <= rows.count {
             if target.expected == nil || target.expected == rows[n - 1] {
                 selection = n...n
                 anchor = n
@@ -308,29 +317,31 @@ struct SourceScreen: View {
     }
 
     private func load() async {
+        guard progress == nil, !editing else { return }
+        let requested = path
+        recovery.beginRead(requested)
         progress = "Opening file"
         message = nil
         deleted = false
-        latest = nil
+        var saved: WorktreeDraft?
         defer { progress = nil }
         do {
-            offered = try await FileDraftStore.shared.load(files.key, files.checkout)[target.path]
-            let result = try await model.fleet.worktreeFiles(files.key, files.query(.read, target.path))
+            saved = try await FileDraftStore.shared.load(files.key, files.checkout)[requested]
+            let result = try await model.fleet.worktreeFiles(files.key, files.query(.read, requested))
             guard let current = result.document else { throw FileIssue.io }
-            await install(current)
+            await install(current, saved: saved)
         } catch {
+            recovery.install(nil, saved: saved)
             deleted = error as? FileIssue == .deleted
             message = error.localizedDescription
         }
     }
 
-    private func resume(_ saved: WorktreeDraft) {
-        latest = doc?.revision == saved.base.revision ? nil : doc
-        doc = saved.base
+    private func resume() {
+        guard progress == nil, let saved = recovery.resume() else { return }
         previous = saved.previous
         draft = saved.text
         editing = true
-        offered = nil
     }
 
     private var dirty: Bool {
@@ -368,10 +379,10 @@ struct SourceScreen: View {
             do {
                 let result = try await model.fleet.worktreeFiles(files.key, request)
                 guard let saved = result.document else { throw FileIssue.io }
+                await pending?.value
                 editing = false
                 previous = nil
                 editor = UITextView()
-                latest = nil
                 deleted = false
                 await install(saved)
                 message = "Saved on the computer"
@@ -380,7 +391,7 @@ struct SourceScreen: View {
                 message = error.localizedDescription
                 deleted = error as? FileIssue == .deleted
                 if error as? FileIssue == .conflict {
-                    latest = try? await model.fleet.worktreeFiles(files.key, files.query(.read, doc.path)).document
+                    recovery.latest = try? await model.fleet.worktreeFiles(files.key, files.query(.read, doc.path)).document
                     comparing = latest != nil
                 }
             }

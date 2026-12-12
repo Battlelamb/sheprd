@@ -122,13 +122,33 @@ struct State {
     cursor: Option<Cursor>,
     transcript: Transcript,
     connected: bool,
+    // The cached cursor survives a disconnect for replay. Welcome carries
+    // no epoch, so only a cursor received on this writer can guard a send.
+    writer: Option<SyncSender<ClientMessage>>,
+    cursor_confirmed: bool,
+}
+
+impl State {
+    fn set_writer(&mut self, writer: Option<SyncSender<ClientMessage>>) {
+        self.writer = writer;
+        self.cursor_confirmed = false;
+    }
+
+    fn confirm(&mut self, cursor: Cursor) {
+        self.cursor = Some(cursor);
+        self.cursor_confirmed = true;
+    }
+
+    fn connected_cursor(&self) -> Option<Cursor> {
+        self.cursor
+            .filter(|_| self.connected && self.writer.is_some() && self.cursor_confirmed)
+    }
 }
 
 pub(crate) struct Chat {
     pub(crate) pane: String,
     state: Mutex<State>,
     events: broadcast::Sender<Event>,
-    writer: Mutex<Option<SyncSender<ClientMessage>>>,
     acks: Mutex<HashMap<CommandId, oneshot::Sender<Option<sheprd_chat_protocol::Rejection>>>>,
     closed: AtomicBool,
     closer: Mutex<Option<Link>>,
@@ -235,7 +255,6 @@ impl Chat {
             pane,
             state: Mutex::new(State::default()),
             events,
-            writer: Mutex::new(None),
             acks: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
             closer: Mutex::new(None),
@@ -320,7 +339,10 @@ impl Chat {
     /// A phone can check a reference without downloading another chat's transcript.
     pub(crate) fn connected_cursor(&self) -> Option<Cursor> {
         let state = lock(&self.state);
-        state.cursor.filter(|_| state.connected)
+        if self.is_closed() {
+            return None;
+        }
+        state.connected_cursor()
     }
 
     /// Reads the transcript in place, for work that must not copy it.
@@ -383,12 +405,15 @@ impl Chat {
         let id = CommandId::random();
         let (sender, receiver) = oneshot::channel();
         {
-            let writer = lock(&self.writer);
-            let writer = writer.as_ref().ok_or(Error::ChatUnavailable)?;
+            // Keep the writer and its confirmed cursor under the same lock
+            // until enqueue, even if another snapshot resets the epoch.
+            let state = lock(&self.state);
+            let writer = state.writer.as_ref().ok_or(Error::ChatUnavailable)?;
             if let Some(expected) = epoch
-                && self
-                    .connected_cursor()
-                    .is_none_or(|c| c.epoch.to_string() != expected)
+                && (self.is_closed()
+                    || state
+                        .connected_cursor()
+                        .is_none_or(|c| c.epoch.to_string() != expected))
             {
                 return Err(Error::ChatUnavailable);
             }
@@ -478,14 +503,14 @@ impl Chat {
             *lock(&self.closer) = None;
             return;
         }
-        *lock(&self.writer) = Some(sender);
+        lock(&self.state).set_writer(Some(sender));
         let mut reader = BufReader::new(reader);
         while let Ok(Some(message)) = read_frame::<_, ServerMessage>(&mut reader) {
             if !self.receive(message, all) {
                 break;
             }
         }
-        *lock(&self.writer) = None;
+        lock(&self.state).set_writer(None);
         closer.close();
         *lock(&self.closer) = None;
         // Commands in flight end with the connection.
@@ -503,7 +528,7 @@ impl Chat {
                 let transcript = Arc::new(*transcript);
                 {
                     let mut state = lock(&self.state);
-                    state.cursor = Some(cursor);
+                    state.confirm(cursor);
                     state.transcript = Transcript::clone(&transcript);
                 }
                 self.publish(Event::Reset { transcript, cursor }, all);
@@ -521,7 +546,7 @@ impl Chat {
                         state.cursor = None;
                         return false;
                     }
-                    state.cursor = Some(delta.cursor);
+                    state.confirm(delta.cursor);
                     Arc::new(state.transcript.clone())
                 };
                 self.publish(
@@ -537,12 +562,14 @@ impl Chat {
                 let change = Arc::new(change);
                 {
                     let mut state = lock(&self.state);
-                    if state.transcript.apply(&change).is_err() {
+                    if state.cursor.is_none_or(|known| known.epoch != cursor.epoch)
+                        || state.transcript.apply(&change).is_err()
+                    {
                         // Start over from a snapshot.
                         state.cursor = None;
                         return false;
                     }
-                    state.cursor = Some(cursor);
+                    state.confirm(cursor);
                 }
                 self.publish(Event::Change { change, cursor }, all);
                 true
@@ -623,5 +650,76 @@ pub(crate) fn relays_guest(command: &Command) -> bool {
             origin.as_ref().is_some_and(|origin| origin.guest.is_some())
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn context_writer_waits_for_its_own_cursor_on_reconnect() {
+        let chat = Chat::dummy_for_test("pane");
+        let attach = || {
+            let (sender, queued) = mpsc::sync_channel(MAX_COMMANDS);
+            lock(&chat.state).set_writer(Some(sender));
+            assert!(chat.receive(
+                ServerMessage::Welcome {
+                    agent: "Agent".into(),
+                    pane: None,
+                    version: VERSION,
+                },
+                &chat.all
+            ));
+            queued
+        };
+        let snapshot = |cursor| {
+            assert!(chat.receive(
+                ServerMessage::Snapshot {
+                    cursor,
+                    transcript: Box::new(Transcript::new("Agent")),
+                },
+                &chat.all
+            ));
+        };
+        let original = Cursor::new_epoch();
+        let old = original.epoch.to_string();
+        let _first = attach();
+        snapshot(original);
+        assert_eq!(chat.connected_cursor(), Some(original));
+
+        lock(&chat.state).set_writer(None);
+        chat.set_connected(false, &chat.all);
+        let second = attach();
+        assert_eq!(chat.base().1, Some(original));
+        assert_eq!(chat.connected_cursor(), None);
+        let reject_old = || chat.command_for_epoch(Command::Cancel, Some(&old));
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), reject_old()).await,
+            Ok(Err(Error::ChatUnavailable))
+        ));
+        let replacement = Cursor::new_epoch();
+        snapshot(replacement);
+        assert_eq!(chat.connected_cursor(), Some(replacement));
+        assert!(matches!(reject_old().await, Err(Error::ChatUnavailable)));
+        assert!(matches!(second.try_recv(), Err(mpsc::TryRecvError::Empty)));
+
+        // A resumed stream can send a change instead of a snapshot.
+        let _third = attach();
+        assert_eq!(chat.connected_cursor(), None);
+        let next = Cursor {
+            seq: 1,
+            ..replacement
+        };
+        assert!(chat.receive(
+            ServerMessage::Change {
+                cursor: next,
+                change: sheprd_chat_protocol::Change::Clients { count: 1 },
+            },
+            &chat.all
+        ));
+        assert_eq!(chat.connected_cursor(), Some(next));
+        chat.close();
+        assert_eq!(chat.connected_cursor(), None);
     }
 }

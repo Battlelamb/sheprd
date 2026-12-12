@@ -92,11 +92,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_visible_text_can_enter_a_draft() {
-        let rows = visible_rows("test\x1b[8mprivate\x1b[0m\n\x1b[31mfailed\x1b[0m").unwrap();
+    fn only_visible_text_can_enter_a_draft() -> Result<(), ApiError> {
+        let rows = visible_rows("test\x1b[8mprivate\x1b[0m\n\x1b[31mfailed\x1b[0m")?;
         assert_eq!(rows[0], "test");
         assert_eq!(rows[1], "failed");
         assert!(visible_rows(&"x".repeat(128 * 1024 + 1)).is_err());
         assert!(visible_rows(&"row\n".repeat(501)).is_err());
+        Ok(())
     }
 }

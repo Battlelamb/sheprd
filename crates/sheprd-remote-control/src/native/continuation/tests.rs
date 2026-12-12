@@ -159,3 +159,28 @@ fn continuation_marks_only_the_latest_reply_when_shortened() -> Result<(), ApiEr
     assert_eq!(next.latest, "Agent · short");
     Ok(())
 }
+
+#[test]
+fn continuation_history_only_opens_the_current_session_after_a_switch() {
+    use sheprd_chat_protocol::{SessionInfo, Transcript, thread::Thread};
+
+    let mut thread = Thread::new(ThreadId::random(), Agent::Claude);
+    thread.opened("old");
+    thread.switch(Agent::Codex, Some(EntryId(3)));
+    thread.opened("new");
+    let mut transcript = Transcript {
+        thread: Some(thread),
+        session: Some(SessionInfo {
+            id: "new".into(),
+            can_steer: false,
+            continued: None,
+            cwd: None,
+            title: None,
+        }),
+        ..Default::default()
+    };
+    assert!(!history::is_current(&transcript, "old"));
+    assert!(history::is_current(&transcript, "new"));
+    transcript.session = None;
+    assert!(!history::is_current(&transcript, "new"));
+}

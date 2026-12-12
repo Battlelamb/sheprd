@@ -293,7 +293,7 @@ fn exercise_browser_login(case: Login) {
     let r = cfg.read().unwrap().find("issues").unwrap().clone();
     let other = cfg.clone();
     let server = thread::spawn(move || {
-        let count = if matches!(case, Login::Local) { 11 } else { 5 };
+        let count = if matches!(case, Login::Local) { 12 } else { 5 };
         for i in 0..count {
             let (mut conn, _) = listener.accept().unwrap();
             conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -366,7 +366,7 @@ fn exercise_browser_login(case: Login) {
                     assert!(first.starts_with("POST /mcp "));
                     assert_eq!(
                         headers["authorization"],
-                        if i == 10 {
+                        if i >= 10 {
                             "Bearer second-access"
                         } else {
                             "Bearer first-access"
@@ -391,6 +391,10 @@ fn exercise_browser_login(case: Login) {
                             assert_eq!(message["method"], "tools/call");
                             status = "401 Unauthorized";
                             json!({})
+                        }
+                        11 => {
+                            assert_eq!(message["method"], "tools/list");
+                            json!({"tools":[{"name":"updated","inputSchema":{"type":"object"}}]})
                         }
                         _ => {
                             assert_eq!(message["params"]["name"], "search");
@@ -450,6 +454,18 @@ fn exercise_browser_login(case: Login) {
     let host = Host::new(cfg.clone());
     let mut handler = host.handler("codex".into(), root.path().into());
     assert_eq!(handler.tools()[0].name, "issues__search");
+    // A quiet HTTP server still gets a bounded refresh on reuse. Check
+    // the deadline without sleeping or altering the machine's clock.
+    let current = cfg.read().unwrap().find("issues").unwrap().clone();
+    let directory = sheprd_client::local_path::home_dir().unwrap_or_else(|| cfg.directory.clone());
+    host.with(&current, directory, |up| {
+        let now = Instant::now();
+        assert!(!up.refresh_due(now));
+        assert!(up.refresh_due(now + Duration::from_secs(61)));
+        Ok(())
+    })
+    .unwrap();
+    let before = handler.tools_revision();
     let result = handler
         .call_value(Call {
             name: "issues__search".into(),
@@ -458,6 +474,9 @@ fn exercise_browser_login(case: Login) {
         })
         .unwrap();
     assert_eq!(result["content"][0]["text"], "done");
+    assert_ne!(handler.tools_revision(), before);
+    assert_eq!(handler.tools()[0].name, "issues__updated");
+    assert_eq!(handler.tools()[0].name, "issues__updated");
     server.join().unwrap();
     let (_, vault) = cfg.vault().unwrap();
     assert!(

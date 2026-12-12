@@ -2,7 +2,7 @@
 //! identifier is ever passed directly to a shell.
 use super::{ApiError, Shared, context};
 use serde::Serialize;
-use sheprd_chat_protocol::{Agent, restore};
+use sheprd_chat_protocol::{Agent, Transcript, restore};
 use sheprd_traces::{Session, Store};
 use std::path::{Path, PathBuf};
 
@@ -19,17 +19,19 @@ pub(super) struct Row {
     missing: bool,
 }
 
+// Switching agents preserves old segments in the same pane. Only the
+// current session can satisfy a request to open that exact conversation.
+pub(super) fn is_current(transcript: &Transcript, session: &str) -> bool {
+    transcript.session.as_ref().is_some_and(|s| s.id == session)
+}
+
 pub(super) fn running(state: &Shared, session: &str) -> Option<String> {
     state.hub.layout().chats().find_map(|row| {
-        state.hub.chat(&row.pane)?.read(|t| {
-            (t.session.as_ref().is_some_and(|s| s.id == session)
-                || t.thread.as_ref().is_some_and(|t| {
-                    t.segments
-                        .iter()
-                        .any(|s| s.session.as_deref() == Some(session))
-                }))
+        state
+            .hub
+            .chat(&row.pane)?
+            .read(|t| is_current(t, session))
             .then(|| row.pane.clone())
-        })
     })
 }
 

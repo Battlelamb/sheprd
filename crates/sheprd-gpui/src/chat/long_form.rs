@@ -26,8 +26,11 @@ pub(crate) struct LongForm {
     pub(crate) kept: super::drafts::Kept,
     /// The preview's lines, with the draft and the cut note they were
     /// parsed for, parsed again only when either changes.
-    preview_lines: RefCell<Option<(String, String, Rc<[Line]>)>>,
+    preview_lines: RefCell<Option<Drawn>>,
 }
+
+/// The draft and the cut note a preview was parsed for, and its lines.
+type Drawn = (String, String, Rc<[Line]>);
 
 /// How much of a draft the preview draws: past the longest prompt a chat
 /// sends, and more lines than a message reads as, it says it stops.

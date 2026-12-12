@@ -44,9 +44,10 @@ fn start() -> (oauth::PendingOAuth, Browser) {
         let own = own.lock().unwrap().clone();
         let reply = match path {
             "/.well-known/oauth-protected-resource" => {
-                json!({ "authorization_servers": [own], "scopes_supported": ["read"] })
+                json!({ "resource":own, "authorization_servers": [own], "scopes_supported": ["read"] })
             }
             "/.well-known/oauth-authorization-server" => json!({
+                "issuer": own,
                 "authorization_endpoint": format!("{own}/auth"),
                 "token_endpoint": format!("{own}/token"),
                 "registration_endpoint": format!("{own}/register"),
@@ -118,4 +119,21 @@ fn error_without_a_code_ends_after_the_grace_with_its_reason() {
         elapsed < Duration::from_millis(950),
         "the second error restarted the wait: {elapsed:?}"
     );
+}
+
+#[test]
+fn unrelated_error_callback_cannot_end_a_pending_sign_in() {
+    let (pending, browser) = start();
+    let pending = pending.with_error_grace(Duration::ZERO);
+    let visits = thread::spawn(move || {
+        let unrelated = Browser {
+            redirect_uri: browser.redirect_uri.clone(),
+            state: "different".into(),
+        };
+        unrelated.visit("error=access_denied");
+        browser.visit("code=the-code");
+    });
+    let credential = pending.wait_and_exchange(|| false).unwrap();
+    visits.join().unwrap();
+    assert_eq!(credential.bearer().expose_secret(), "signed-in");
 }

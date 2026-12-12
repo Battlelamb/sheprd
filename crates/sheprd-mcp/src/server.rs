@@ -51,7 +51,29 @@ where
             .map_err(Error::Spawn)?
     };
     let mut session = Session::new(info);
-    for request in queue {
+    let mut revision = handler.tools_revision();
+    loop {
+        let request = if revision.is_some() && session.initialized() {
+            match queue.recv_timeout(std::time::Duration::from_secs(1)) {
+                Ok(request) => request,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let current = handler.tools_revision();
+                    if current != revision {
+                        revision = current;
+                        write(
+                            &output,
+                            &json!({"jsonrpc":"2.0","method":"notifications/tools/list_changed"}),
+                        )?;
+                    }
+                    continue;
+                }
+            }
+        } else if let Ok(request) = queue.recv() {
+            request
+        } else {
+            break;
+        };
         let id = request.id.clone();
         // A request cancelled while it waited never runs: a tool that
         // changes something must not act for a call its client gave up on.

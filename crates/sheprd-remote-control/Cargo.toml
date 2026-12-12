@@ -16,6 +16,7 @@ workspace = true
 default = ["server", "tmux"]
 tmux = ["dep:sheprd-tmux"]
 server = [
+    "dep:sheprd-mcp",
     "dep:aes-gcm",
     "dep:axum",
     "dep:flate2",
@@ -72,6 +73,7 @@ path              = "src/main.rs"
 required-features = ["server"]
 
 [dependencies]
+sheprd-mcp = { optional = true, features = ["gateway"], workspace = true }
 # A borrowed GitHub token on the control socket, redacted in `Debug`.
 secrecy.workspace              = true
 sheprd-apns                    = { optional = true, workspace = true }

@@ -46,6 +46,7 @@ enum class SettingsPage(val title: String) {
     FLEET("Fleet"),
     RELAYS("Relays"),
     GITHUB("GitHub"),
+    MCP("MCP"),
     PROVIDERS("Usage"),
     NOTIFICATIONS("Notifications"),
     CHATS("Chats & Shortcuts"),
@@ -62,7 +63,7 @@ enum class SettingsPage(val title: String) {
     val agentPage: AgentSettingsPage?
         get() = when (this) {
             // The vault is not an agent-visible page: agents must not browse it.
-            HUB, FONT, VAULT -> null
+            HUB, FONT, VAULT, MCP -> null
             COMPUTERS -> AgentSettingsPage.COMPUTERS
             FLEET -> AgentSettingsPage.FLEET
             RELAYS -> AgentSettingsPage.RELAYS
@@ -117,8 +118,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val vault = remember(context) { SheprdApp.from(context).vault }
     val vaultState by vault.state.collectAsState()
-    var page by remember(initialPage) { mutableStateOf(initialPage) }
+    var page by androidx.compose.runtime.saveable.rememberSaveable(initialPage) { mutableStateOf(initialPage) }
     val pageStates = rememberSaveableStateHolder()
+    var mcpPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("home") }
     // The root view follows the page, for agents asking which is in front.
     LaunchedEffect(page) { onPageChange(page) }
     var hubScrollTrigger by remember { mutableIntStateOf(0) }
@@ -150,7 +152,9 @@ fun SettingsScreen(
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
     ) {
-        val leave: (() -> Unit)? = if (page != rootPage) ({ page = rootPage }) else onBack
+        val leave: (() -> Unit)? = if (page == SettingsPage.MCP && mcpPath != "home") {
+            { mcpPath = mcpPath.substringBeforeLast('/') }
+        } else if (page != rootPage) ({ page = rootPage }) else onBack
         if (leave != null) {
             TopAppBar(
                 title = {
@@ -222,6 +226,8 @@ fun SettingsScreen(
                     onUpdate = ::update,
                     onOpenDeployServer = onOpenDeployServer,
                 )
+
+                SettingsPage.MCP -> McpSettingsPage(fleet, state.machines, mcpPath) { mcpPath = it }
 
                 SettingsPage.GITHUB -> GitHubSettingsPage(
                     fleet = fleet,

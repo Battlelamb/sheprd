@@ -72,3 +72,26 @@ impl From<ureq::Error> for Error {
         Self::Transport(Box::new(error))
     }
 }
+
+impl From<sheprd_mcp::client::Error> for Error {
+    fn from(e: sheprd_mcp::client::Error) -> Self {
+        use sheprd_mcp::client::Error as Client;
+        match e {
+            Client::InvalidApiUrl => Self::InvalidApiUrl,
+            Client::Authentication => Self::Authentication,
+            Client::Cancelled => Self::Cancelled,
+            Client::OAuth(v) => Self::OAuth(v),
+            Client::TokenRejected(v) => Self::TokenRejected(v),
+            Client::OAuthTimeout => Self::OAuthTimeout,
+            Client::Json(v) => Self::Json(v),
+            Client::Read(v) => Self::Read(v),
+            Client::Size => Self::Size,
+            Client::Status(v) => Self::Status(v),
+            Client::Transport(v) => Self::Transport(v),
+            Client::InvalidResponse => Self::Mcp {
+                code: -32700,
+                message: "invalid MCP reply".into(),
+            },
+        }
+    }
+}

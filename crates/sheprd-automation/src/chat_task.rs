@@ -1,8 +1,9 @@
 //! A literal checkout and (optionally) one native conversation. Never expand
 //! trigger tokens in a destination or put an attach address in a script.
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use sheprd_chat_protocol::{EndpointId, Transcript};
+use sheprd_chat_protocol::{EndpointId, automation::endpoint_tag};
+#[cfg(test)]
+use sheprd_chat_protocol::{Transcript, automation::chat_key};
 use std::fmt;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -44,18 +45,6 @@ pub struct ChatTask {
     pub prompt: String,
 }
 
-fn digest_prefix(bytes: &[u8], count: usize) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .take(count)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-fn endpoint_tag(endpoint: &EndpointId) -> String {
-    digest_prefix(endpoint.as_str().as_bytes(), 8)
-}
-
 impl ChatTask {
     /// Filter terminal labels without attaching to unrelated conversations.
     /// The full key is verified again on the sending socket.
@@ -64,23 +53,6 @@ impl ChatTask {
             .as_ref()
             .is_some_and(|key| key.ends_with(&endpoint_tag(endpoint)))
     }
-}
-
-pub fn chat_key(endpoint: &EndpointId, transcript: &Transcript) -> Option<String> {
-    let session = &transcript.session.as_ref()?.id;
-    if session.is_empty() || transcript.read_only || transcript.delegation.is_some() {
-        return None;
-    }
-    let fields = (
-        endpoint.as_str(),
-        session,
-        &transcript.session.as_ref()?.cwd,
-        &transcript.agent,
-        transcript.auto_accept,
-        transcript.modes.as_ref().map(|m| &m.current),
-    );
-    let digest = digest_prefix(&serde_json::to_vec(&fields).ok()?, 24);
-    Some(format!("{digest}{}", endpoint_tag(endpoint)))
 }
 
 impl fmt::Display for ChatTask {

@@ -12,7 +12,7 @@ fn spawn_mock_chat(
     initial_status: Status,
     complete_turn: bool,
     prs: Vec<(&'static str, u64)>,
-) -> (UnixStream, thread::JoinHandle<Vec<String>>) {
+) -> (UnixStream, thread::JoinHandle<Vec<Command>>) {
     let (client, mut server) = UnixStream::pair().unwrap();
     let handle = thread::spawn(move || {
         let mut received = Vec::new();
@@ -57,12 +57,8 @@ fn spawn_mock_chat(
             },
         )
         .unwrap();
-        if let Ok(Some(ClientMessage::Command {
-            id,
-            command: Command::Prompt { text, .. },
-        })) = read_frame(&mut server)
-        {
-            received.push(text);
+        if let Ok(Some(ClientMessage::Command { id, command })) = read_frame(&mut server) {
+            received.push(command);
             write_frame(&mut server, &ServerMessage::Ack { id, rejected: None }).unwrap();
             if complete_turn {
                 write_frame(
@@ -142,7 +138,9 @@ fn send_prompt_respects_idle_only_and_waits_for_turn_completion() {
     )
     .unwrap();
     let prompts = idle_handle.join().unwrap();
-    assert_eq!(prompts, vec!["Make greptile 5/5"]);
+    assert!(
+        matches!(prompts.as_slice(), [Command::Prompt { text, .. }] if text == "Make greptile 5/5")
+    );
     assert!(!stop.load(Ordering::Relaxed));
 }
 
@@ -320,7 +318,9 @@ fn an_exited_chat_takes_a_prompt_only_when_it_restarts() {
     assert!(matches!(err, Error::Busy), "{err:?}");
     let _ = busy_handle.join();
     send_prompt_over(stream, state, "restarts", "keep going", false, false, until).unwrap();
-    assert_eq!(handle.join().unwrap(), vec!["keep going"]);
+    assert!(
+        matches!(handle.join().unwrap().as_slice(), [Command::Prompt { text, .. }] if text == "keep going")
+    );
 }
 
 #[test]
@@ -363,6 +363,19 @@ fn bound_delivery_checks_identity_and_queue_on_the_sending_connection() {
             until,
         );
         assert_eq!(answer.is_ok(), delivered);
-        assert_eq!(handle.join().unwrap().len(), usize::from(delivered));
+        let commands = handle.join().unwrap();
+        if delivered {
+            assert_eq!(
+                commands,
+                vec![Command::BoundPrompt {
+                    endpoint: endpoint.clone(),
+                    key,
+                    text: "Synthetic update".into(),
+                    idle_only: watch,
+                }]
+            );
+        } else {
+            assert!(commands.is_empty());
+        }
     }
 }

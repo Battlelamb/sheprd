@@ -133,6 +133,14 @@ pub enum ClientMessage {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
 pub enum Command {
+    /// Issued only over the chosen local attach socket. An older program
+    /// must reject this instead of accepting an unguarded prompt.
+    BoundPrompt {
+        endpoint: crate::EndpointId,
+        key: String,
+        idle_only: bool,
+        text: String,
+    },
     /// Only sent to a program advertising Transcript::prompt_delivery_v1.
     /// A distinct command prevents older programs ignoring the guard.
     DeliverPrompt {
@@ -420,6 +428,8 @@ pub enum Rejection {
     EmptyPrompt,
     #[error("the prompt is longer than the program accepts")]
     PromptTooLong,
+    #[error("the chat is busy, so the watch update was not submitted")]
+    WatchBusy,
     #[error("the agent cannot take prompts")]
     NotReady,
     #[error("no turn is running")]

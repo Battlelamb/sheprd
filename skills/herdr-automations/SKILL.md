@@ -98,7 +98,9 @@ phone’s **Watch for changes** flow. It generates an interval and a
 checkout, branch, workspace, chat and event choices when editing. Never guess
 a fingerprint or replace a missing chat with another agent. The same step
 without a watch pins a scheduled task to one open checkout and optionally a
-conversation. Check the full plan again and leave approval to the person.
+conversation. The chat must support guarded scheduled prompts. If it refuses
+one, check the destination and chat version before resuming. Never retry
+with an unguarded prompt. Check the full plan again and leave approval to the person.
 
 For work per pull request (keep a PR green, nudge its agent), declare the
 trigger with `for_each = "pr"` instead of looping: the handler runs once

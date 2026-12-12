@@ -43,7 +43,7 @@ mod vm;
 #[cfg(feature = "engine")]
 pub use caps::Caps;
 #[cfg(feature = "client")]
-pub use chat_task::{ChatTask, Watch, chat_key};
+pub use chat_task::{ChatTask, Watch};
 #[cfg(feature = "client")]
 pub use display::{invisible, visible};
 #[cfg(feature = "engine")]
@@ -58,6 +58,8 @@ pub use schedule::{
 };
 #[cfg(feature = "engine")]
 pub use script::{End, Script, Trigger};
+#[cfg(feature = "client")]
+pub use sheprd_chat_protocol::automation::chat_key;
 #[cfg(feature = "client")]
 pub use source::{MAX_SCRIPT_BYTES, Source};
 #[cfg(feature = "engine")]

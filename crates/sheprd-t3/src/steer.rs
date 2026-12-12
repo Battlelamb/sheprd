@@ -235,6 +235,7 @@ pub fn dispatch(
         Command::Inbox { .. }
         | Command::EditQueued { .. }
         | Command::AnswerWithFile { .. }
+        | Command::BoundPrompt { .. }
         | Command::DeliverPrompt { .. }
         | Command::SetDraft { .. }
         | Command::StartAuth { .. }

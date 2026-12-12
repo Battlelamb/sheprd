@@ -88,6 +88,41 @@ impl<R: FnMut(Update)> Session<R> {
             None => {}
         }
         let rejected = match command {
+            Command::BoundPrompt {
+                endpoint,
+                key,
+                idle_only,
+                text,
+            } => {
+                // No other command can run between this check and prompt().
+                // Also refuse mode changes awaiting an agent response.
+                let binding =
+                    sheprd_chat_protocol::automation::chat_key(&endpoint, &self.transcript);
+                if binding.as_deref() != Some(key.as_str())
+                    || self.pending_switch.is_some()
+                    || self.pending.values().any(|p| {
+                        matches!(
+                            p,
+                            Pending::SetMode(_) | Pending::SetOption | Pending::SetModel(_)
+                        )
+                    })
+                    || self.transcript.auth.is_some()
+                    || !self.ready
+                    || self.carrying()
+                    || !matches!(self.transcript.status, Status::Idle | Status::Working)
+                {
+                    Err(Rejection::NotReady)
+                } else if idle_only
+                    && (self.turn.is_some()
+                        || self.transcript.status != Status::Idle
+                        || self.transcript.is_blocked()
+                        || !self.transcript.queued.is_empty())
+                {
+                    Err(Rejection::WatchBusy)
+                } else {
+                    self.prompt(id, text, vec![], None)
+                }
+            }
             Command::DeliverPrompt {
                 target,
                 draft_editor,

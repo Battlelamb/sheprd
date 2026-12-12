@@ -202,7 +202,24 @@ fn send_bound_over(
         return Err(Error::Busy);
     }
     check_until(endpoint.as_str(), until)?;
-    send_prompt_over(stream, state, endpoint.as_str(), text, idle, false, until)
+    let command = Command::BoundPrompt {
+        endpoint: endpoint.clone(),
+        key: key.to_owned(),
+        idle_only: idle,
+        text: text.to_owned(),
+    };
+    match send_command_over(
+        stream,
+        state,
+        endpoint.as_str(),
+        command,
+        idle,
+        false,
+        until,
+    ) {
+        Err(Error::Rejected(Rejection::WatchBusy)) if idle => Err(Error::Busy),
+        result => result,
+    }
 }
 #[cfg(not(unix))]
 pub(crate) fn send_bound(_: &EndpointId, _: &str, _: &str, _: bool, _: Until<'_>) -> Result<()> {
@@ -454,10 +471,28 @@ enum WaitPhase {
 
 #[cfg(unix)]
 pub(crate) fn send_prompt_over(
-    mut stream: UnixStream,
+    stream: UnixStream,
     state: ChatState,
     endpoint: &str,
     text: &str,
+    idle_only: bool,
+    wait: bool,
+    until: Until<'_>,
+) -> Result<()> {
+    let command = Command::Prompt {
+        text: text.to_owned(),
+        attachments: Vec::new(),
+        origin: None,
+    };
+    send_command_over(stream, state, endpoint, command, idle_only, wait, until)
+}
+
+#[cfg(unix)]
+fn send_command_over(
+    mut stream: UnixStream,
+    state: ChatState,
+    endpoint: &str,
+    command: Command,
     idle_only: bool,
     wait: bool,
     until: Until<'_>,
@@ -486,17 +521,7 @@ pub(crate) fn send_prompt_over(
         return Err(Error::Busy);
     }
     let id = CommandId::random();
-    write_frame(
-        &mut stream,
-        &ClientMessage::Command {
-            id,
-            command: Command::Prompt {
-                text: text.to_owned(),
-                attachments: Vec::new(),
-                origin: None,
-            },
-        },
-    )?;
+    write_frame(&mut stream, &ClientMessage::Command { id, command })?;
     let mut acked = false;
     let mut phase = if state.status == Status::Working {
         WaitPhase::WaitingForOurTurn {

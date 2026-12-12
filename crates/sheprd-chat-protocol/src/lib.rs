@@ -6,6 +6,7 @@ pub mod agent_manage;
 mod agents;
 pub mod assist;
 pub mod auth;
+pub mod automation;
 pub mod brief;
 mod change;
 pub mod component;

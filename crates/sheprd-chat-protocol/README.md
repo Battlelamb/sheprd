@@ -6,6 +6,11 @@ terminal view and Sheprd. The program is the only ACP client of the agent;
 everything here is the conversation as it already projected it, so a client
 needs no ACP types and no per-agent knowledge.
 
+Local scheduled tasks use `Command::BoundPrompt` on the selected attach
+socket. The chat recomputes the approved identity immediately before
+acceptance. Only a definite `WatchBusy` refusal allows a watch to retry.
+There is no fallback to an ordinary prompt on older programs.
+
 ## Model
 
 `Transcript` is the whole conversation a client draws: entries (user, agent,

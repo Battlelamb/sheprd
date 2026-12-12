@@ -83,7 +83,12 @@ and WSL sessions because the scheduler cannot route tasks into them.
 A missing destination, changed branch, or changed
 chat session or permission mode pauses scheduling. Restore the original
 target and resume, or edit the destination and review the new revision.
-The host never picks a replacement chat. Older hosts without destination
+The host never picks a replacement chat. The chat checks the approved
+session, checkout, agent and permission settings again when accepting a
+scheduled prompt. A watch that finds the chat busy at that point waits
+for another idle opportunity. Older chat programs reject this guarded
+command, so update the computer and restart the chat before resuming.
+Older hosts without destination
 metadata still support the earlier form.
 
 ### Watch for changes

@@ -197,3 +197,62 @@ fn mobile_edit_preserves_held_order_and_rejects_stale_or_invalid_edits() {
     h.command(0, edit(current, vec![]));
     assert!(h.transcript().queued[0].attachments.is_empty());
 }
+
+fn bound(h: &Harness, idle_only: bool) -> Command {
+    let endpoint = sheprd_chat_protocol::EndpointId::random();
+    let key = sheprd_chat_protocol::automation::chat_key(&endpoint, h.transcript()).unwrap();
+    Command::BoundPrompt {
+        endpoint,
+        key,
+        idle_only,
+        text: "scheduled".into(),
+    }
+}
+
+#[test]
+fn scheduled_prompt_rechecks_approved_settings_at_receipt() {
+    for change in 0..5 {
+        let mut h = ready();
+        let command = bound(&h, false);
+        let t = &mut h.session.transcript;
+        match change {
+            0 => t.agent.push('!'),
+            1 => t.session.as_mut().unwrap().id.push('!'),
+            2 => t.modes.as_mut().unwrap().current = "plan".into(),
+            3 => t.auto_accept = !t.auto_accept,
+            _ => {
+                h.command(1, Command::SetMode { id: "plan".into() });
+            }
+        }
+        h.command(0, command);
+        assert_eq!(
+            h.session.handled.back().unwrap().1,
+            Some(Rejection::NotReady)
+        );
+        assert!(h.transcript().queued.is_empty());
+        assert!(h.session.turn.is_none());
+    }
+}
+
+#[test]
+fn watch_cannot_queue_behind_a_concurrent_prompt() {
+    let mut h = ready();
+    let watch = bound(&h, true);
+    let scheduled = bound(&h, false);
+    prompt(&mut h, 1, "concurrent");
+    h.command(0, watch);
+    assert_eq!(
+        h.session.handled.back().unwrap().1,
+        Some(Rejection::WatchBusy)
+    );
+    assert!(h.transcript().queued.is_empty());
+    h.command(0, scheduled);
+    assert_eq!(h.session.handled.back().unwrap().1, None);
+    assert_eq!(h.transcript().queued.len(), 1);
+
+    let mut h = ready();
+    let watch = bound(&h, true);
+    h.command(0, watch);
+    assert_eq!(h.session.handled.back().unwrap().1, None);
+    assert!(h.session.turn.is_some());
+}

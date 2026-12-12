@@ -1,0 +1,121 @@
+{
+  "data": {
+    "viewer": {
+      "login": "nia",
+      "id": "U1"
+    },
+    "repository": {
+      "nameWithOwner": "lumen/hourglass",
+      "viewerPermission": "WRITE",
+      "mergeCommitAllowed": true,
+      "rebaseMergeAllowed": false,
+      "squashMergeAllowed": true,
+      "viewerDefaultMergeMethod": "SQUASH",
+      "pullRequest": {
+        "id": "P1",
+        "number": 84,
+        "title": "Keep countdowns above zero",
+        "body": "Clamp timer values",
+        "state": "OPEN",
+        "headRefOid": "b713e8a000000000000000000000000000000000",
+        "baseRefOid": "0123456789012345678901234567890123456789",
+        "headRepository": { "nameWithOwner": "sol/hourglass" },
+        "baseRefName": "main",
+        "headRefName": "fix/timer",
+        "isCrossRepository": true,
+        "isDraft": false,
+        "viewerDidAuthor": false,
+        "viewerCanUpdate": true,
+        "viewerCanClose": true,
+        "viewerCanReopen": false,
+        "locked": false,
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "UNSTABLE",
+        "isInMergeQueue": false,
+        "pending": {
+          "totalCount": 0
+        },
+        "reviewRequests": {
+          "nodes": [
+            {
+              "requestedReviewer": {
+                "login": "kim"
+              }
+            }
+          ]
+        },
+        "files": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "path": "clock.ts",
+              "viewerViewedState": "UNVIEWED"
+            }
+          ]
+        },
+        "reviewThreads": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "id": "TH1",
+              "path": "clock.ts",
+              "line": 42,
+              "isResolved": false,
+              "isOutdated": false,
+              "viewerCanReply": true,
+              "viewerCanResolve": true,
+              "viewerCanUnresolve": false,
+              "comments": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "id": "C1",
+                    "state": "SUBMITTED",
+                    "body": "Negative?",
+                    "author": {
+                      "login": "kim"
+                    }
+                  },
+                  {
+                    "id": "C2",
+                    "state": "SUBMITTED",
+                    "body": "Clamp to zero.",
+                    "author": {
+                      "login": "sol"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": {
+                  "contexts": {
+                    "totalCount": 1,
+                    "nodes": [
+                      {
+                        "name": "Timer",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "detailsUrl": "https://github.com/lumen/hourglass/actions/runs/512/job/12345678901",
+                        "checkSuite": {
+                          "app": {
+                            "slug": "github-actions"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

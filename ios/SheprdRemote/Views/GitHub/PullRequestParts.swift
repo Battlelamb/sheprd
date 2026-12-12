@@ -11,6 +11,13 @@ struct PullRequestSummary: Hashable {
     var url: String?
     var look: PullRequestLook
     var author: String?
+    /// Only a direct Git publication has a pinned viewer and comparison.
+    var publication: GitPullHandoff?
+
+    init(publication: GitPullHandoff, title: String?) {
+        self.init(number: UInt64(clamping: publication.number), title: title, url: publication.url)
+        self.publication = publication
+    }
 
     init(number: UInt64, title: String? = nil, url: String? = nil, look: PullRequestLook = .unknown, author: String? = nil) {
         self.number = number

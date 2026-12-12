@@ -157,7 +157,9 @@ class FleetController(
         onHostPaired = { addComputer(it) },
     )
 
+    internal val reviewArchive = ReviewArchive(context)
     val githubAuth: GitHubCoordinator = GitHubCoordinator(
+        onReviewSignOut = { epoch -> scope.launch { runCatching { reviewArchive.clear(epoch) } } },
         scope = scope,
         repository = repository,
         settings = settings,
@@ -1024,17 +1026,6 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.getDisplayFrame(id, width, quality, since, bearer)
-        }
-    }
-
-    suspend fun sendFailingCheckLog(device: String, workspaceId: String, job: Long, targetPane: String): Result<Unit> {
-        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
-        return runCatching {
-            val (client, bearer) = sessionFor(device)
-            val excerpt = client.checkLog(job, workspaceId, bearer)
-            val prompt = "The CI check `${excerpt.name ?: "job #$job"}` failed. Here is the log excerpt:\n\n```\n${excerpt.excerpt}\n```\n\nPlease investigate and fix it."
-            client.sendCommand(ChatCommand.Prompt(prompt), targetPane, bearer)
-            Unit
         }
     }
 

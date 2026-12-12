@@ -25,6 +25,15 @@ struct SignInPrecedenceTests {
 
     private var authorizations: [String?] { transport.requests.map { $0.value(forHTTPHeaderField: "Authorization") } }
 
+    @Test func onlyThePhoneCredentialCanPopulateTheOfflineArchive() async throws {
+        try store.save(SignInFixtures.credential())
+        transport.enqueue(try GitHubFixtures.response("pr_detail"))
+        transport.enqueue(try PullRequestFilesTests.page(1))
+        let target = PullRequestTarget(host: GitHubFixtures.host, owner: "acme", repo: "app", number: 42)
+        let result = try #require(await reader().detail(target, source: source))
+        #expect(result.phoneCredential)
+    }
+
     @Test func theOwnSignInWins() async throws {
         try store.save(SignInFixtures.credential())
         lenders.answer("mac", GitHubFixtures.answer("lent"))

@@ -22,6 +22,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.sheprd.model.GitPullHandoff
 import org.sheprd.model.Home
 import org.sheprd.model.SheprdJson
 import java.util.concurrent.TimeUnit
@@ -48,6 +49,8 @@ data class GitHubPullSummary(
     val commentsCount: Int = 0,
     val updatedAt: String = "",
     val createdAt: String = "",
+    // Preserve the publication guard when restoring the navigation stack.
+    val publication: GitPullHandoff? = null,
 ) {
     val id: String get() = "$host/$owner/$repo#$number"
     val fullRepo: String get() = "$owner/$repo"
@@ -186,6 +189,8 @@ class GitHubClient(
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
 ) {
+    val reviews = HostedReviewApi(http)
+
     suspend fun fetchPullLists(token: String, host: String = "github.com"): PullRequestLists =
         withContext(Dispatchers.IO) {
             val query = """

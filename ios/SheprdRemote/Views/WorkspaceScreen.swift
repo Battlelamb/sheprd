@@ -1,3 +1,4 @@
+import SheprdGitHub
 import SheprdRemoteCore
 import SwiftUI
 
@@ -88,12 +89,23 @@ struct WorkspaceScreen: View {
                     } label: {
                         WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) }
                     }
-                } else if let pullRequest = workspace.pullRequest, let url = URL(string: pullRequest.url) {
-                    // Plain text and a chevron, like the rows below, not a
-                    // tinted web link.
-                    Link(destination: url) {
-                        WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) }
-                    }.tint(.primary)
+                } else if let pullRequest = workspace.pullRequest, let target = PullRequestTarget.badge(workspace) {
+                    let route = PullRequestRoute(
+                        host: target.host, owner: target.owner, repo: target.repo, number: target.number,
+                        url: PullRequestLink.https(pullRequest.url)
+                    )
+                    let title = GitHubDirect.shared.title(for: route)
+                    NavigationLink {
+                        PullRequestDetailScreen(
+                            target: target,
+                            summary: PullRequestSummary(number: pullRequest.number, title: title, url: pullRequest.url,
+                                                        look: PullRequestLook(tone: pullRequest.tone))
+                        ).makesRoomForConnectionToast()
+                    } label: {
+                        WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest, title: title) }
+                    }
+                } else if let pullRequest = workspace.pullRequest, let url = PullRequestLink.https(pullRequest.url) {
+                    Link(destination: url) { WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) } }.tint(.primary)
                 }
                 if workspace.branch != nil {
                     RouteLink(.changes(key)) {
@@ -743,10 +755,10 @@ private struct ComputerRow: View {
     }
 }
 
-/// The workspace's pull request: its number, its state as an icon, and
-/// a link to it, opened where Settings › Open Links In says.
+/// The workspace's pull request: its number, its state as an icon, and native detail destination.
 private struct PullRequestRow: View {
     var pullRequest: Home.PullRequest
+    var title: String?
 
     var body: some View {
         let tone = pullRequest.tone
@@ -754,8 +766,11 @@ private struct PullRequestRow: View {
             Image(systemName: "arrow.triangle.pull").font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(tone.color)
                 .frame(width: 28, height: 28).background(tone.color.opacity(0.15), in: .rect(cornerRadius: 28 * 0.28))
-            Text(verbatim: "Pull request #\(pullRequest.number)").foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+                Text(verbatim: "Pull request #\(pullRequest.number)").foregroundStyle(.primary)
+                if let title { Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             WorkspaceRowStatus {
                 Image(systemName: tone.symbol).foregroundStyle(tone.color).imageScale(.large)
             }

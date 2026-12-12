@@ -223,6 +223,7 @@ data class Home(
         val number: Long,
         val url: String,
         val tone: Tone,
+        val title: String = "",
     ) {
         @Serializable(with = Tone.Serializer::class)
         enum class Tone(val wire: String, val label: String) {

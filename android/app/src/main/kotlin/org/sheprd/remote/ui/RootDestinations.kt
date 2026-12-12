@@ -204,6 +204,7 @@ internal fun DetailContent(
             onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
             onOpenChanges = { onPush(DetailRoute.Changes(it)) },
+            onOpenPull = { onPush(DetailRoute.PullRequest(it)) },
             onOpenComputer = { onPush(DetailRoute.Computer(it)) },
         )
 
@@ -211,6 +212,7 @@ internal fun DetailContent(
             fleet = fleet,
             key = route.key,
             onBack = onBack,
+            onOpenPull = { onPush(DetailRoute.PullRequest(it)) },
             onOpenFile = { path, scope -> onPush(DetailRoute.Diff(route.key, path, scope)) },
         )
 
@@ -234,6 +236,8 @@ internal fun DetailContent(
             PullRequestDetailView(
                 fleet = fleet,
                 pr = route.pr,
+                onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
+                onOpenTerm = { onPush(DetailRoute.Term(it, "Terminal")) },
                 onBack = onBack,
                 onOpenBrowser = { openWebLink(context, route.pr.url, settings.linkOpening) },
             )

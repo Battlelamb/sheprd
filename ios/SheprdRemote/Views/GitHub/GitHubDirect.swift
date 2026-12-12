@@ -138,6 +138,7 @@ final class GitHubDirect {
     private func signInChanged(_ state: GitHubSignInState) {
         switch state {
         case let .signedIn(login, _):
+            if let ownLogin, ownLogin.lowercased() != login.lowercased() { forgetDirectReads() }
             ownLogin = login
         case .idle, .failed(.refreshRejected), .failed(.signedOut):
             guard ownLogin != nil else { return }
@@ -153,6 +154,8 @@ final class GitHubDirect {
     /// with whatever token is left.
     func forgetDirectReads() {
         signOuts += 1
+        let epoch = signOuts
+        Task { try? await ReviewArchive.shared.clear(epoch: epoch) }
         badges = DirectBadges()
         lists = .unread
         issueLists = .unread

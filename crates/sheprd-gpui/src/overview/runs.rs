@@ -2,12 +2,17 @@
 //! list rather than as agent rows: a run is not an agent, has no pane to
 //! open or reply to, and a stale one would otherwise ask for the user
 //! forever. Only runs that failed in the last [`RECENT`] are shown, and
-//! Dismiss hides one for the rest of the session. Open shows the section
-//! that lists the run's item: Pull requests, Issues, or Tasks.
+//! Dismiss hides one for the rest of the session. Open reveals the run's
+//! item on its list (Pull requests, Issues, or Tasks) past the section's
+//! filters, else shows the section that would list it.
 
 use super::{presets, view::pill};
 use crate::{
-    SheprdWindow, config::mix, devices_overview::Look, i18n::fl, orchestrator::RunState,
+    SheprdWindow,
+    config::mix,
+    devices_overview::Look,
+    i18n::fl,
+    orchestrator::{ItemKey, Provider, RunState},
     sidebar::ActivityPanel,
 };
 use gpui::{prelude::*, *};
@@ -28,6 +33,8 @@ const MESSAGE_LIMIT: usize = 200;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct FailedRun {
     pub id: String,
+    /// The canonical key of the run's item.
+    pub item_key: String,
     /// The item's identifier and title, such as `#2029 Fix the sidebar`.
     pub title: String,
     pub message: String,
@@ -47,6 +54,18 @@ pub(super) fn panel_of(native_id: &str, pull_request: bool, beads: bool) -> Acti
     } else {
         ActivityPanel::Issues
     }
+}
+
+/// The section listing the item `key`, a canonical item key, names; Issues
+/// when the key does not parse.
+pub(super) fn panel_of_key(key: &str) -> ActivityPanel {
+    key.parse::<ItemKey>().map_or(ActivityPanel::Issues, |key| {
+        panel_of(
+            &key.native_id,
+            false,
+            key.source.provider == Provider::Beads,
+        )
+    })
 }
 
 /// Whether a run that failed `at` is still worth showing at `now` and was
@@ -88,15 +107,27 @@ impl SheprdWindow {
                         || crate::orchestrator::key_label(&run.item_key),
                         |item| format!("{} {}", item.identifier, item.title),
                     );
-                    let panel = item.map_or(ActivityPanel::Issues, |item| {
-                        panel_of(
+                    let panel = match item {
+                        Some(item) => panel_of(
                             &item.key.native_id,
                             item.pull_request.is_some(),
-                            item.key.source.provider == crate::orchestrator::Provider::Beads,
-                        )
-                    });
+                            item.key.source.provider == Provider::Beads,
+                        ),
+                        // A run can outlive its listed item; its key still
+                        // says what the item is.
+                        None => panel_of_key(&run.item_key),
+                    };
+                    let panel = match panel {
+                        ActivityPanel::Tasks
+                            if !self.activity_panel_listed(ActivityPanel::Tasks) =>
+                        {
+                            ActivityPanel::Issues
+                        }
+                        panel => panel,
+                    };
                     runs.push(FailedRun {
                         id: run.id.clone(),
+                        item_key: run.item_key.clone(),
                         title,
                         message: run
                             .message
@@ -167,6 +198,7 @@ impl SheprdWindow {
         let color = look.status(AgentStatus::Blocked);
         let FailedRun {
             id,
+            item_key,
             title,
             message,
             host,
@@ -181,7 +213,11 @@ impl SheprdWindow {
         )
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
-            this.show_activity_panel(panel, window, cx);
+            // The item's row, revealed past the section's filters, else the
+            // section that would list it.
+            if !this.reveal_orchestrator_item(&item_key, window, cx) {
+                this.show_activity_panel(panel, window, cx);
+            }
         }));
         let dismissed = id.clone();
         let dismiss = pill(

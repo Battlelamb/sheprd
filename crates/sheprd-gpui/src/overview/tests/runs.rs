@@ -2,7 +2,7 @@
 
 use super::at;
 use crate::{
-    overview::runs::{RECENT, panel_of, shown},
+    overview::runs::{RECENT, panel_of, panel_of_key, shown},
     sidebar::ActivityPanel,
 };
 use std::collections::HashSet;
@@ -36,4 +36,21 @@ fn a_run_that_failed_long_ago_or_was_dismissed_is_not_shown() {
 #[test]
 fn a_run_dated_after_the_clock_is_still_shown() {
     assert!(shown("ahead", at(100), at(10), &HashSet::new()));
+}
+
+#[test]
+fn a_run_whose_item_is_no_longer_listed_opens_by_its_key() {
+    assert_eq!(
+        panel_of_key("github:github.com:sheprd-labs/sheprd:pr/2029"),
+        ActivityPanel::PullRequests
+    );
+    assert_eq!(
+        panel_of_key("beads:local:sheprd:sheprd-42"),
+        ActivityPanel::Tasks
+    );
+    assert_eq!(
+        panel_of_key("github:github.com:sheprd-labs/sheprd:2029"),
+        ActivityPanel::Issues
+    );
+    assert_eq!(panel_of_key("not a key"), ActivityPanel::Issues);
 }

@@ -35,7 +35,6 @@ pub(crate) struct Spawned {
 pub(crate) struct AgentProcess {
     child: Arc<Mutex<Child>>,
     stderr: Arc<Mutex<VecDeque<String>>>,
-    stopped: Arc<std::sync::Once>,
 }
 
 /// The app's sole cleanup owner. Startup errors must reap the exact child it
@@ -100,7 +99,6 @@ pub(crate) fn spawn(
         process: AgentProcess {
             child: Arc::new(Mutex::new(child)),
             stderr,
-            stopped: Arc::default(),
         },
     })
 }
@@ -125,15 +123,18 @@ impl AgentProcess {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-            if let Ok(raw) = i32::try_from(self.id())
-                && let Some(pid) = Pid::from_raw(raw)
-            {
-                let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-                match rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags)) {
-                    Ok(Some(_)) | Err(rustix::io::Errno::CHILD) => return self.lock().wait(),
-                    // A host may restrict waitid but still allow waitpid.
-                    _ => {}
+            let pid = {
+                let mut child = self.lock();
+                if let Some(status) = child.try_wait()? {
+                    return Ok(status);
                 }
+                Pid::from_child(&child)
+            };
+            let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+            match rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags)) {
+                Ok(Some(_)) | Err(rustix::io::Errno::CHILD) => return self.lock().wait(),
+                // A host may restrict waitid but still allow waitpid.
+                _ => {}
             }
         }
         loop {
@@ -154,46 +155,51 @@ impl AgentProcess {
             .collect()
     }
 
-    /// Asks the agent's process group to end, then kills what is left of it
-    /// after a grace period. The agent exiting is not enough: a tool it
-    /// started may ignore the request, so the wait lasts until the whole
-    /// group is gone.
-    pub(crate) fn stop(&self) {
-        // The startup guard can outlive a retired agent by days. Never
-        // signal its process group again after the PID could be reused.
-        self.stopped.call_once(|| self.stop_once());
-    }
-
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn can_hibernate(&self) -> bool {
         false
     }
 
-    fn stop_once(&self) {
+    /// The startup guard can outlive a reaped agent by days. Its numeric
+    /// process group is ours only while we still own the unreaped leader.
+    fn running(&self) -> Option<std::sync::MutexGuard<'_, Child>> {
+        let mut child = self.lock();
+        match child.try_wait() {
+            Ok(None) => Some(child),
+            _ => None,
+        }
+    }
+
+    /// Keep the child locked until the final signal so neither the waiter
+    /// nor another stop can reap it and release its PID in the meantime.
+    pub(crate) fn stop(&self) {
+        let Some(mut child) = self.running() else {
+            return;
+        };
         #[cfg(unix)]
         {
-            use rustix::process::{Signal, kill_process_group, test_kill_process_group};
-            let id = self.lock().id();
-            let group = i32::try_from(id)
-                .ok()
-                .and_then(rustix::process::Pid::from_raw);
-            if let Some(group) = group {
-                let _ = kill_process_group(group, Signal::TERM);
-            }
+            use rustix::process::{Pid, Signal, kill_process_group};
+            let group = Pid::from_child(&child);
+            let _ = kill_process_group(group, Signal::TERM);
             let deadline = std::time::Instant::now() + GRACE;
             while std::time::Instant::now() < deadline {
-                let agent_gone = matches!(self.lock().try_wait(), Ok(Some(_)) | Err(_));
-                let group_gone = group.is_none_or(|group| test_kill_process_group(group).is_err());
-                if agent_gone && group_gone {
-                    return;
+                // Give the agent time to shut down. Once it exits, finish
+                // any tools it left behind before releasing the group ID.
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                {
+                    use rustix::process::{WaitId, WaitIdOptions, waitid};
+                    let flags =
+                        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+                    match waitid(WaitId::Pid(group), flags) {
+                        Ok(Some(_)) => break,
+                        Err(rustix::io::Errno::CHILD) => return,
+                        _ => {}
+                    }
                 }
                 thread::sleep(POLL);
             }
-            if let Some(group) = group {
-                let _ = kill_process_group(group, Signal::KILL);
-            }
+            let _ = kill_process_group(group, Signal::KILL);
         }
-        let mut child = self.lock();
         let _ = child.kill();
         let _ = child.wait();
     }

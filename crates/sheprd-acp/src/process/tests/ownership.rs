@@ -46,4 +46,9 @@ fn waiting_collects_the_natural_exit_status() {
     )
     .unwrap();
     assert_eq!(spawned.process.wait().unwrap().code(), Some(17));
+    // Even the first stop (e.g. dropping the startup guard much later)
+    // must decline to signal this now reusable PID.
+    assert!(spawned.process.running().is_none());
+    drop(spawned.process.owned());
+    assert_eq!(spawned.process.wait().unwrap().code(), Some(17));
 }

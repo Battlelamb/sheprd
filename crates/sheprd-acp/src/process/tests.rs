@@ -10,11 +10,9 @@ mod ownership;
 fn stopping_ends_a_tool_that_ignores_term_after_the_agent_exits() {
     let dir = tempfile::tempdir().unwrap();
     let pid_file = dir.path().join("tool.pid");
-    let script = format!(
-        "(trap '' TERM; echo $$ > {path}; exec sleep 30) & \
-         while [ ! -s {path} ]; do sleep 0.01; done; exec sleep 30",
-        path = pid_file.display()
-    );
+    // A subshell's $$ is the original shell's PID. Start another shell so
+    // the test watches the tool that actually ignores TERM.
+    let script = r#"sh -c 'trap "" TERM; echo $$ > tool.pid; exec sleep 30' & exec sleep 30"#;
     let spawned = spawn(
         &OsString::from("/bin/sh"),
         &[OsString::from("-c"), OsString::from(script)],
@@ -35,6 +33,10 @@ fn stopping_ends_a_tool_that_ignores_term_after_the_agent_exits() {
         );
         thread::sleep(POLL);
     };
+    assert_ne!(
+        tool,
+        rustix::process::Pid::from_child(&spawned.process.lock())
+    );
     spawned.process.stop();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while rustix::process::test_kill_process(tool).is_ok() {

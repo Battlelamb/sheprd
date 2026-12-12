@@ -574,3 +574,13 @@ test("sign-in and secret fields never show, even after prose in the block", () =
   }
   assert.ok(root.textContent.includes("Open the page.") && root.textContent.includes("Paste it."));
 });
+
+test("a fence closes only as the desktop closes one", () => {
+  const { context } = createHarness();
+  assert.equal(context.isFenceClose("```", 3), true);
+  assert.equal(context.isFenceClose("   ````  ", 3), true);
+  assert.equal(context.isFenceClose("    ```", 3), false);
+  assert.equal(context.isFenceClose("```x", 3), false);
+  assert.equal(context.isFenceClose("~~~", 3, "~"), true);
+  assert.equal(context.isFenceClose("``", 3), false);
+});

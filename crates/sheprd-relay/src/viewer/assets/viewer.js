@@ -506,11 +506,14 @@
     return { count: match[1].length, marker: match[1][0], lang: match[2] };
   }
 
+  // A fence closes as the desktop reads it: at most three spaces, then at
+  // least as many of its marker, then only spaces or tabs.
   function isFenceClose(line, count, marker = "`") {
-    const trimmed = line.trim();
-    if (trimmed.length < count) return false;
-    for (let k = 0; k < trimmed.length; k++) {
-      if (trimmed[k] !== marker) return false;
+    const close = line.replace(/[ \t\r\n]+$/, "");
+    const run = close.replace(/^ +/, "");
+    if (close.length - run.length > 3 || run.length < count) return false;
+    for (let k = 0; k < run.length; k++) {
+      if (run[k] !== marker) return false;
     }
     return true;
   }

@@ -84,12 +84,16 @@ impl Fence {
         (length >= 3 && !(marker == '`' && info.contains('`'))).then_some(Self { marker, length })
     }
 
-    /// Whether `line` closes the fence: a run of its marker at least as
-    /// long, and nothing after it.
+    /// Whether `line` closes the fence as the desktop chat reads it
+    /// (`chat/rich/fence.rs`): at most three spaces, then at least as many
+    /// of its marker, then only spaces or tabs. Reading a fence as closed
+    /// where the owner's chat does not would end a private block early.
     fn closes(self, line: &str) -> bool {
-        let trimmed = line.trim_start_matches(' ');
-        let run = trimmed.chars().take_while(|c| *c == self.marker).count();
-        run >= self.length && trimmed[run..].trim().is_empty()
+        let close = line.trim_end_matches([' ', '\t', '\r', '\n']);
+        let run = close.trim_start_matches(' ');
+        close.len() - run.len() <= 3
+            && run.chars().count() >= self.length
+            && run.chars().all(|c| c == self.marker)
     }
 }
 
@@ -160,6 +164,8 @@ mod tests {
             ":::oauth Sign in\n:::modal Pick\ncode: SECRET\n:::",
             ":::secret Key\n:::loud\nkey: SECRET\n:::",
             ":::otp Code\n```\ncode: SECRET\n:::\nstill fenced",
+            ":::oauth Sign in\n```\n    ```\n:::\ncode: SECRET\nurl: https://SECRET.test",
+            ":::oauth Sign in\n```\n```x\n:::\ncode: SECRET",
         ] {
             let shared = private_fields(reply);
             assert!(!shared.contains("SECRET"), "{reply:?} -> {shared:?}");

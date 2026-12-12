@@ -684,6 +684,12 @@ impl<R: FnMut(Update)> Session<R> {
         self.resolve_all();
         self.projector.close();
         let tokens = result.as_ref().ok().and_then(project::tokens);
+        let patch = result
+            .as_ref()
+            .ok()
+            .and_then(|value| value.get("sheprdTurnPatch")?.as_str())
+            .filter(|patch| patch.len() <= project::MAX_ENTRY_TEXT)
+            .map(str::to_owned);
         let (end, tokens, error, needs_auth) =
             match result.map(serde_json::from_value::<wire::PromptResponse>) {
                 Ok(Ok(response)) => {
@@ -732,6 +738,7 @@ impl<R: FnMut(Update)> Session<R> {
             .map_or_else(now_ms, |turn| turn.started_ms);
         let ended = now_ms();
         let summary = self.projector.turn(TurnSummary {
+            patch,
             duration_ms: ended.saturating_sub(started),
             ended_ms: Some(ended),
             end,

@@ -34,6 +34,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 - **New Workspace** remembers **Create in background** on this device (off by default). Turn it on to stay on the current screen while the workspace starts. Tap **Open** on the completion notice to visit it. Older computers keep the form open until creation finishes.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
+- **[Review changes](../docs/mobile-design-system.md#reviewing-a-response):** Compare a completed response with other turns or browse live Git changes. Hide test files, quote lines into a draft, or send comments and up to four images in one prompt to that chat. Sending a review preserves the composer draft.
 - **Chat text:** an agent's replies are Markdown with the desktop's text sizes
   (`:big[…]` and the other steps) and message effects (`:::slam` bubbles,
   invisible ink revealed by a tap, and `::confetti` and the other screen

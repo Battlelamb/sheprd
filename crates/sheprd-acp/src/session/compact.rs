@@ -106,7 +106,7 @@ pub(crate) fn entry_size(entry: &Entry) -> usize {
                     })
                     .sum::<usize>()
         }
-        EntryKind::Turn(_) => 32,
+        EntryKind::Turn(summary) => 32 + summary.patch.as_ref().map_or(0, String::len),
         // What went ahead of the person's words travels with them.
         EntryKind::User { text, note, .. } => text.len() + note.as_ref().map_or(0, String::len),
         kind => kind.text().map_or(0, str::len),

@@ -59,6 +59,7 @@ final class ChatChromeState {
 @MainActor
 final class ChatTableController: UIViewController, UITableViewDelegate {
     struct Actions {
+        var review: (EntryId) -> Void = { _ in }
         var openURL: (URL) -> Void = { _ in }
         var togglePeek: (EntryId) -> Void = { _ in }
         var showFullHere: (EntryId, [ArraySlice<Entry>]) -> Void = { _, _ in }
@@ -327,9 +328,11 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             append("banner/truncated", .truncated, signature: 1)
         }
 
+        var hasReview = false
         for row in snapshot.rows {
             switch row.kind {
             case .divider:
+                hasReview = false
                 let id = Self.idString(row.id)
                 append(id, .divider, signature: config.filter.promptsOnly ? 1 : 0)
             case let .prompt(turnId, text, isLatest, collapsedMeta, spoken):
@@ -361,6 +364,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = Self.idString(row.id)
                 append(id, .markdownBlock(block), signature: block.hashValue)
             case let .changes(files):
+                if hasReview { continue }
                 let turnId = Self.entryID(from: row.id)
                 let expanded = expandedChanges.contains(turnId)
                 let id = "changes/\(turnId)"
@@ -377,7 +381,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 case let .agent(t): h.combine(2); h.combine(t)
                 case let .thought(t): h.combine(3); h.combine(t)
                 case let .tool(t): h.combine(4); h.combine(t.callId); h.combine(t.status); h.combine(t.title)
-                case let .turn(s): h.combine(5); h.combine(ChatTurns.footerLine(s))
+                case let .turn(s):
+                    hasReview = s.end == .done && !transcript.readOnly
+                    h.combine(5); h.combine(s.end); h.combine(s.durationMs); h.combine(s.endedMs); h.combine(s.tokens)
                 case let .notice(n): h.combine(6); h.combine(n.text); h.combine(n.details)
                 case .image: h.combine(7)
                 }
@@ -557,7 +563,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             expanded ? Self.hostedID : ChatChangesCollapsedCell.reuseID
         case let .entry(entry):
             switch entry.kind {
-            case .turn, .thought: ChatLabelCell.reuseID
+            case .thought: ChatLabelCell.reuseID
             default: Self.hostedID
             }
         case .problem:
@@ -687,11 +693,13 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         case let .entry(entry):
             switch entry.kind {
             case let .turn(summary):
-                let cell = table.dequeueReusableCell(withIdentifier: ChatLabelCell.reuseID, for: indexPath)
-                let font = UIFont.monospacedDigitSystemFont(ofSize: style.subheadlineFont.pointSize, weight: .regular)
-                let attr = NSAttributedString(string: ChatTurns.footerLine(summary), attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
-                (cell as? ChatLabelCell)?.show(attributed: attr, topPadding: 0, bottomPadding: gap)
-                return cell
+                return hostedCell(table, indexPath, id: id) {
+                    ReviewFooter(entry: entry.id, summary: summary, store: store, open: actions.review) { [weak self] in
+                        guard let self, !self.userScrolling, let path = self.dataSource?.indexPath(for: id),
+                              self.table.cellForRow(at: path) != nil else { return }
+                        self.table.scrollToRow(at: path, at: .none, animated: !UIAccessibility.isReduceMotionEnabled)
+                    }.id(entry.id)
+                }
             case let .thought(text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatLabelCell.reuseID, for: indexPath)
                 let attr = NSAttributedString(string: text, attributes: [.font: style.thoughtFont, .foregroundColor: UIColor.secondaryLabel])
@@ -855,10 +863,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
         case let .entry(entry):
             switch entry.kind {
-            case let .turn(summary):
-                let font = UIFont.monospacedDigitSystemFont(ofSize: style.subheadlineFont.pointSize, weight: .regular)
-                let attr = NSAttributedString(string: ChatTurns.footerLine(summary), attributes: [.font: font])
-                computed = style.measureTextView(attr, width: width) + gap
             case let .thought(text):
                 let attr = NSAttributedString(string: text, attributes: [.font: style.thoughtFont])
                 computed = min(ceil(style.thoughtFont.lineHeight) * 4, style.measureTextView(attr, width: width)) + gap

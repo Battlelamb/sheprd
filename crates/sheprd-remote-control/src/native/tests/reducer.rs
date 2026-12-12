@@ -161,6 +161,7 @@ fn entries() -> Vector {
             entry: entry(
                 6,
                 EntryKind::Turn(TurnSummary {
+                    patch: None,
                     ended_ms: None,
                     duration_ms: 6000,
                     end: TurnEnd::Done,

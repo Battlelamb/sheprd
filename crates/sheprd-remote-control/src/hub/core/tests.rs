@@ -161,13 +161,22 @@ mod socket {
             || (name.len() <= 32 && name.starts_with("sheprd-chat-"))
     }
 
-    /// A client that has gone away resets the socket rather than closing it
-    /// when it still held unread replies, which ends the fake as EOF would.
+    /// A client can close with replies still in flight. macOS can report
+    /// ENOTCONN on the final write, which ends the fake just like EOF.
     fn gone(error: &std::io::Error) -> bool {
+        use std::io::ErrorKind;
         matches!(
             error.kind(),
-            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+            ErrorKind::ConnectionReset | ErrorKind::BrokenPipe | ErrorKind::NotConnected
         )
+    }
+
+    #[test]
+    fn client_disconnect_ends_the_fake_but_other_io_errors_do_not() {
+        use std::io::ErrorKind;
+        assert!(gone(&ErrorKind::NotConnected.into()));
+        assert!(!gone(&ErrorKind::TimedOut.into()));
+        assert!(!gone(&ErrorKind::InvalidData.into()));
     }
 
     /// Writes a reply, or says the client has gone.

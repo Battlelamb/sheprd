@@ -430,6 +430,8 @@ struct ChatDocument: View {
     @State private var problem: String?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
+    @State private var review: ReviewSession?
+    @State private var reviewDraft = ReviewDraft()
     /// Scroll chrome published by `ChatTableController` only when a flag flips.
     @State private var chrome = ChatChromeState()
     /// Whether the title's prompt panel is open; its scrim covers the
@@ -454,6 +456,12 @@ struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
+        .sheet(isPresented: Binding(get: { review?.presented == true }, set: { review?.presented = $0 }), onDismiss: {
+            review?.turns = []
+            review?.loading = true
+        }) {
+            if let review { ReviewSheet(session: review, store: store) }
+        }
         .onChange(of: filter.promptsOnly) { _, now in
             chrome.showTopBars()
             if now {
@@ -524,7 +532,7 @@ struct ChatDocument: View {
                 Composer(
                     key: key,
                     store: store,
-                    transcript: composerTranscript,
+                    transcript: composerTranscript, reviewDraft: reviewDraft,
                     destination: terminal == nil ? .chat : .terminal,
                     credit: observer.credit,
                     problem: $problem
@@ -552,6 +560,17 @@ struct ChatDocument: View {
         let terminal = observer.terminal
         let openURL = openURL
         return ChatTableController.Actions(
+            review: { id in
+                guard let workspace = observer.workspacePill?.id else {
+                    problem = "Workspace unavailable. Reconnect to review changes."
+                    return
+                }
+                if review?.epoch != store.cursor?.epoch || review?.pane != key || review?.key.workspace != workspace {
+                    review = ReviewSession(store: store, draft: reviewDraft, observer: observer, workspace: workspace, selected: id)
+                }
+                review?.selected = id
+                review?.presented = true
+            },
             openURL: { openURL($0) },
             togglePeek: { turnId in
                 withAnimation(.snappy(duration: 0.34)) {

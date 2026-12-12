@@ -23,12 +23,16 @@ struct Composer: View {
     let key: PaneKey
     let store: ChatStore
     let transcript: Transcript
+    @Bindable var reviewDraft: ReviewDraft
     var destination = Destination.chat
     /// The chat's plan credit: the line under the field and a model
     /// suggested for the draft.
     var credit: ChatCreditFeed?
     @Binding var problem: String?
-    @State private var draft = ""
+    private var draft: String {
+        get { reviewDraft.text }
+        nonmutating set { reviewDraft.text = newValue }
+    }
     /// Tells this composer from another window's on the same chat.
     @State private var id = UUID()
     @State private var pictures: [Picture] = []
@@ -108,7 +112,7 @@ struct Composer: View {
             // dictation and the voice, send, or stop circle at its end.
             HStack(alignment: .bottom, spacing: 2) {
                 attachMenu
-                ComposerField(placeholder: "Message \(transcript.agent)", text: $draft, focused: $focused, composing: $composing) { images in
+                ComposerField(placeholder: "Message \(transcript.agent)", text: $reviewDraft.text, focused: $focused, composing: $composing) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
@@ -197,6 +201,13 @@ struct Composer: View {
         }
         .onChange(of: draft.isEmpty && pictures.isEmpty) { _, empty in
             model.fleet.composer(id, in: key, drafted: !empty)
+        }
+        .onChange(of: pictures.count, initial: true) { reviewDraft.photos = pictures.count }
+        .onChange(of: composing || dictation.active || destination != .chat, initial: true) {
+            reviewDraft.busy = composing || dictation.active || destination != .chat
+        }
+        .onChange(of: draft, initial: true) { _, value in
+            store.draftPreview = String(value.prefix(120))
         }
         // The app may be ended while in the background, with no
         // disappearing first.

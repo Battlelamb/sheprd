@@ -351,6 +351,8 @@ sealed class EntryKind {
         @SerialName("duration_ms") val durationMs: Long,
         val end: TurnEnd,
         val tokens: Tokens? = null,
+        @SerialName("ended_ms") val endedMs: Long? = null,
+        val patch: String? = null,
     ) : EntryKind()
 
     @Serializable

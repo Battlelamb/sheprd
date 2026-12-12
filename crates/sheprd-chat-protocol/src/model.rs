@@ -715,6 +715,10 @@ pub struct TurnSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,
     pub end: TurnEnd,
+    /// The provider's cumulative unified diff for this turn, when available.
+    /// An empty patch means no net changes. Absent on older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
     /// Tokens the turn used, when the agent reports them.
     #[serde(default)]
     pub tokens: Option<Tokens>,

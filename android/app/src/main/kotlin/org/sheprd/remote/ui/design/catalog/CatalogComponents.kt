@@ -335,6 +335,23 @@ private fun EdgeIndexExample() {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun ControlsPage() {
+    CatalogSection("Turn completion") {
+        val step = org.sheprd.model.EntryKind.ToolEntry("read", status = org.sheprd.model.ToolStatus.COMPLETED,
+            title = "Read retry.ts").toTool()
+        val ended = remember { System.currentTimeMillis() }
+        for (end in listOf(org.sheprd.model.TurnEnd.DONE, org.sheprd.model.TurnEnd.CANCELLED, org.sheprd.model.TurnEnd.FAILED)) {
+            org.sheprd.remote.ui.chat.TurnCompletion(
+                org.sheprd.model.EntryKind.TurnEntry(453_000, end, endedMs = ended), listOf(step),
+            )
+        }
+    }
+    CatalogSection("Review changes") {
+        org.sheprd.remote.ui.chat.ReviewChangesCard(3, 26, 5) {}
+        org.sheprd.remote.ui.chat.ReviewChangesCard(0, 0, 0) {}
+        var hidden by remember { mutableStateOf(false) }
+        org.sheprd.remote.ui.chat.ReviewFilter(hidden, 1, 1,
+            listOf(org.sheprd.model.ChangedFile("retry.ts", added = 10, removed = 3)), 2) { hidden = it }
+    }
     CatalogSection("Buttons") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             SheprdButton("Pair", onClick = {})

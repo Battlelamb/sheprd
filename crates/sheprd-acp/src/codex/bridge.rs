@@ -55,6 +55,7 @@ pub(super) struct Bridge {
     next_id: i64,
     next_request: i64,
     opening: Option<Opening>,
+    patch: Option<String>,
     pending: HashMap<i64, Pending>,
     /// A thread opened before `model/list` answered, finished once it has.
     opened: Option<(wire::RequestId, Value)>,
@@ -216,6 +217,7 @@ impl Bridge {
         self.prompt = Some(id);
         self.interrupting = false;
         self.tokens = None;
+        self.patch = None;
         let input: Vec<Value> = request.prompt.iter().filter_map(input).collect();
         let mut turn = self.settings.turn();
         turn.insert("threadId".to_owned(), json!(thread));
@@ -389,6 +391,7 @@ impl Bridge {
         };
         if self.turn.as_deref() != Some(turn) {
             self.commands.clear();
+            self.patch = None;
             self.turn = Some(turn.to_owned());
         }
         if std::mem::take(&mut self.interrupting) {
@@ -440,6 +443,19 @@ impl Bridge {
             "item/completed" => self.item_completed(params),
             "turn/started" => self.turn_started(params.pointer("/turn/id")),
             "turn/completed" if self.ends_turn(params) => self.turn_completed(params.get("turn")),
+            "turn/diff/updated" => {
+                // Each update replaces the entire patch. An oversized replacement
+                // must invalidate the previous one instead of showing a stale diff.
+                if self.prompt.is_some()
+                    && self.turn.is_some()
+                    && text("turnId") == self.turn.as_deref()
+                {
+                    self.patch = text("diff")
+                        .filter(|patch| patch.len() <= crate::project::MAX_ENTRY_TEXT)
+                        .map(str::to_owned);
+                }
+                Vec::new()
+            }
             "turn/plan/updated" => vec![out::update(
                 &session,
                 wire::SessionUpdate::Plan(items::plan(params)),
@@ -640,6 +656,9 @@ impl Bridge {
         };
         let result = match result {
             Ok(stop) => out::to_value(&wire::PromptResponse::new(stop)).map(|mut response| {
+                if let Some(patch) = self.patch.take() {
+                    response["sheprdTurnPatch"] = Value::String(patch);
+                }
                 if let Some(tokens) = self.tokens.take() {
                     response["usage"] = tokens;
                 }

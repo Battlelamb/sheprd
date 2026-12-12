@@ -292,9 +292,10 @@ public struct TurnSummary: Codable, Hashable, Sendable {
     public var endedMs: UInt64?
     public var end: TurnEnd
     public var tokens: Tokens?
+    public var patch: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case end, tokens
+        case end, tokens, patch
         case durationMs = "duration_ms"
         case endedMs = "ended_ms"
     }

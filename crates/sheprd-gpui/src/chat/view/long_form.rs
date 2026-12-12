@@ -51,9 +51,9 @@ impl SheprdWindow {
         let open = chat.long_form.open;
         let pane_id = chat.target.pane_id.clone();
         let (path, hint) = if open {
-            ("icons/window-restore.svg", fl!("chat-long-form-collapse"))
+            ("icons/collapse.svg", fl!("chat-long-form-collapse"))
         } else {
-            ("icons/window-maximize.svg", fl!("chat-long-form-expand"))
+            ("icons/expand.svg", fl!("chat-long-form-expand"))
         };
         self.chat_composer_action("chat-long-form", path, theme.subtext())
             .aria_label(SharedString::from(hint.clone()))

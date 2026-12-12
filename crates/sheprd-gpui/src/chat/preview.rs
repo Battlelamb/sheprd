@@ -105,6 +105,8 @@ struct Options {
     capture: Option<PathBuf>,
     /// Text in the composer's editable line.
     draft: Option<String>,
+    /// The composer shows as the long-form editor: `write` or `preview`.
+    long_form: Option<String>,
     /// A PNG the agent shows at the end of the conversation, with optional caption.
     picture: Option<PathBuf>,
     caption: Option<String>,
@@ -232,6 +234,7 @@ impl Options {
             case,
             capture: std::env::var_os("HERDR_TEST_RICH_CHAT_CAPTURE").map(PathBuf::from),
             draft: std::env::var("HERDR_TEST_RICH_CHAT_DRAFT").ok(),
+            long_form: std::env::var("HERDR_TEST_RICH_CHAT_LONG_FORM").ok(),
             picture: std::env::var_os("HERDR_TEST_RICH_CHAT_PICTURE").map(PathBuf::from),
             caption: std::env::var("HERDR_TEST_RICH_CHAT_CAPTION").ok(),
             hold: Duration::from_millis(hold),
@@ -760,6 +763,16 @@ fn install(
             }
             input
         });
+        if let Some(mode) = &options.long_form {
+            let text = options.draft.clone().unwrap_or_default();
+            input.update(cx, |input, cx| input.set_fill(true, cx));
+            if let Some(pane) = view.chats.pane_mut(PANE) {
+                pane.long_form.open = true;
+                pane.long_form.preview = mode == "preview";
+                // The fixture keeps no drafts on disk; show the saved state.
+                pane.long_form.sync(&text, super::drafts::Kept::Saved);
+            }
+        }
         if let Some(pane) = view.chats.pane_mut(PANE) {
             pane.composer = Some(input);
             pane.attachments = options.attach.clone();

@@ -74,7 +74,9 @@ doesn't grant any new permissions.
 The host checks the selection when checking and saving the draft and again
 on each firing. Herdr 1 identifies workspaces by ID and checkout. Herdr 2
 and tmux identify them by open checkout directory. Only unique registered
-checkouts are offered. A missing destination, changed branch, or changed
+checkouts are offered. The phone excludes additional named Herdr 1 sessions
+and WSL sessions because the scheduler cannot route tasks into them.
+A missing destination, changed branch, or changed
 chat session or permission mode pauses scheduling. Restore the original
 target and resume, or edit the destination and review the new revision.
 The host never picks a replacement chat. Older hosts without destination

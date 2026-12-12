@@ -214,16 +214,15 @@ fn bound_plans_are_single_destination_and_require_fresh_approval() {
     assert!(!dir.path().join(".herdr").exists());
 }
 
-#[test]
-fn queued_target_requires_the_same_host_workspace_branch_and_boot() {
-    let (_dir, status) = fixture();
+fn open_checkout() -> (tempfile::TempDir, Status, Layout) {
+    let (dir, status) = fixture();
     let repo = &status.repos[0];
     let git = sheprd_client::new_command("git")
         .args(["init", "--quiet", "-b", "topic", repo])
         .status()
         .unwrap();
     assert!(git.success());
-    let mut layout = Layout {
+    let layout = Layout {
         connected: true,
         boot: "boot1".into(),
         working: 0,
@@ -238,6 +237,25 @@ fn queued_target_requires_the_same_host_workspace_branch_and_boot() {
             terminals: vec![],
         }],
     };
+    (dir, status, layout)
+}
+
+#[test]
+fn destinations_exclude_named_sessions_even_when_the_checkout_is_unique() {
+    let (_dir, status, mut layout) = open_checkout();
+    assert_eq!(targets(&layout, &status.repos).len(), 1);
+    for id in ["herdr:work:w1", "herdr:work@Ubuntu:w1"] {
+        layout.workspaces[0].id = id.into();
+        assert!(targets(&layout, &status.repos).is_empty());
+    }
+    layout.workspaces[0].id = "core:w1".into();
+    assert_eq!(targets(&layout, &status.repos)[0].workspace, "core:w1");
+}
+
+#[test]
+fn queued_target_requires_the_same_host_workspace_branch_and_boot() {
+    let (_dir, status, mut layout) = open_checkout();
+    let repo = &status.repos[0];
     let target = targets(&layout, &status.repos).pop().unwrap();
     let space = report::ConfirmedSpace {
         target: target.id,

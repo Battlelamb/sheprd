@@ -194,8 +194,13 @@ fn targets(layout: &Layout, repos: &[String]) -> Vec<Target> {
         .take(256)
         .filter_map(|ws| {
             let cwd = ws.checkout_folder()?;
-            // The CLI resolves --space by path. Never guess between two open
-            // spaces with the same checkout.
+            // The scheduler only connects to its primary Herdr session.
+            // Stripping another session's prefix could select an unrelated
+            // workspace with the same local ID. This also excludes WSL.
+            if hub::split_workspace_id(&ws.id).0.is_some() || !Path::new(cwd).is_absolute() {
+                return None;
+            }
+            // Never guess between two open spaces with the same checkout.
             if layout
                 .workspaces
                 .iter()
@@ -204,9 +209,6 @@ fn targets(layout: &Layout, repos: &[String]) -> Vec<Target> {
                 .count()
                 != 1
             {
-                return None;
-            }
-            if !Path::new(cwd).is_absolute() || hub::wsl_distribution(&ws.id).is_some() {
                 return None;
             }
             let git = gix::open(cwd).ok()?;

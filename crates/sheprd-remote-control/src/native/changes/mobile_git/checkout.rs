@@ -112,7 +112,7 @@ fn parse(list: &str) -> Result<Vec<Entry>> {
 }
 
 impl Checkout {
-    fn command(&self, args: &[&str]) -> std::process::Command {
+    pub(super) fn command(&self, args: &[&str]) -> std::process::Command {
         let mut cmd = sheprd_client::new_command("git");
         cmd.args([
             "-C",
@@ -176,6 +176,9 @@ impl Checkout {
         Ok(Some(bytes))
     }
     pub(super) fn status(&self) -> Result<Status> {
+        self.read_status(false)
+    }
+    fn read_status(&self, owns_index_lock: bool) -> Result<Status> {
         let head = self.head()?;
         if !oid(&head) {
             return Err(Error::Checkout);
@@ -193,7 +196,8 @@ impl Checkout {
             "--ignore-submodules=none",
         ])?;
         let files = parse(&list)?;
-        let blocked = files.iter().any(|f| f.conflict)
+        let blocked = (!owns_index_lock && self.repo.git_dir.join("index.lock").exists())
+            || files.iter().any(|f| f.conflict)
             || [
                 "MERGE_HEAD",
                 "rebase-merge",
@@ -202,7 +206,6 @@ impl Checkout {
                 "REVERT_HEAD",
                 "sequencer",
                 "BISECT_START",
-                "index.lock",
             ]
             .iter()
             .any(|p| self.repo.git_dir.join(p).exists());
@@ -395,8 +398,8 @@ impl Checkout {
         }
         Ok(Reply::text(text))
     }
-    /// Pin the reviewed index while hooks/signing run. Another Git process
-    /// staging later edits must not silently enlarge the mobile commit.
+    /// Use Git's exclusive lock as the temporary index. Hooks stage into that
+    /// copy, and only a successful commit publishes it to the checkout.
     fn commit_index(&self, r: &Request) -> Result<Reply> {
         // run_bytes removes inherited Git variables. Never fall back to a
         // different index when the service itself inherited an override.
@@ -404,23 +407,28 @@ impl Checkout {
             return Err(Error::Checkout);
         }
         let index = self.repo.git_dir.join("index");
-        let mut copy = tempfile::NamedTempFile::new_in(&self.repo.git_dir)?;
-        let limit = 64 * 1024 * 1024;
-        let mut original = fs::File::open(&index)?.take(limit + 1);
-        if std::io::copy(&mut original, &mut copy)? > limit {
-            return Err(Error::Limit);
-        }
-        self.status()?.validate(&r.snapshot)?;
-        if fs::read(&index)? != fs::read(copy.path())? {
-            return Err(Error::Stale);
-        }
+        let mut lock = tempfile::Builder::new()
+            .prefix("index.lock")
+            .rand_bytes(0)
+            .tempfile_in(&self.repo.git_dir)?;
+        self.read_status(true)?.validate(&r.snapshot)?;
+        let original = copy_index(&index, &mut lock)?;
+        // Git replaces its index by rename. Close the original descriptor and
+        // persist the path, not the file that was open before the hooks ran.
+        let lock = lock.into_temp_path();
         let mut cmd = self.command(&["commit", "-m", &r.message]);
-        cmd.env("GIT_INDEX_FILE", copy.path());
+        cmd.env("GIT_INDEX_FILE", &lock);
         let (ok, _) = run_bytes(&mut cmd, self.deadline, &|| false, 256 * 1024)
             .map_err(|_| Error::Uncertain)?;
         if !ok {
             return Err(Error::Declined);
         }
+        // A writer that ignored index.lock must not lose its staged changes.
+        // HEAD has already moved, so any failure here needs manual inspection.
+        if copy_index(&index, &mut std::io::sink()).map_err(|_| Error::Uncertain)? != original {
+            return Err(Error::Uncertain);
+        }
+        lock.persist(&index).map_err(|_| Error::Uncertain)?;
         Ok(Reply::text(format!(
             "Committed {}",
             self.head().map_err(|_| Error::Uncertain)?
@@ -498,6 +506,22 @@ impl Checkout {
             Unstage => "Unstaged files".into(),
             _ => "Discarded unstaged edits".into(),
         }))
+    }
+}
+fn copy_index(index: &Path, output: &mut impl std::io::Write) -> Result<String> {
+    const LIMIT: usize = 64 * 1024 * 1024;
+    let mut file = fs::File::open(index)?;
+    let mut hash = Sha256::new();
+    let mut remaining = LIMIT;
+    let mut buf = [0; 16 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Ok(digest(hash.finalize()));
+        }
+        remaining = remaining.checked_sub(n).ok_or(Error::Limit)?;
+        hash.update(&buf[..n]);
+        output.write_all(&buf[..n])?;
     }
 }
 pub(super) fn oid(s: &str) -> bool {

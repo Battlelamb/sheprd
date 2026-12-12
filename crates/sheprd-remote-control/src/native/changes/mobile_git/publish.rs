@@ -4,6 +4,7 @@
 use super::*;
 use checkout::{Status, oid};
 use serde_json::{Value, json};
+use sheprd_github::pull_request::run_bytes;
 use sheprd_github::{Repo, Server, ServerToken, github_repo, pull_request::base_repository};
 
 const PROJECTION: &str = r#"query MobileGit($bo:String!,$br:String!,$ho:String!,$hr:String!,$b:String!,$h:String!,$name:String!){
@@ -102,6 +103,65 @@ fn pull(node: &Value, p: &Preview, branch: &str, base_id: &str, head_id: &str) -
 }
 
 impl Checkout {
+    /// A more specific `http.<url>` setting wins over a generic command-line
+    /// override. Pin the exact destination and reject custom trust roots
+    /// before adding credentials. Never return configuration values to a phone.
+    pub(super) fn https_command(&self, url: &str) -> Result<std::process::Command> {
+        let parsed = url::Url::parse(url).map_err(|_| Error::Destination)?;
+        if parsed.scheme() != "https"
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || url.contains(['\r', '\n', '='])
+        {
+            return Err(Error::Destination);
+        }
+        let target = url.trim_end_matches('/');
+        let verify = format!("http.{target}.sslVerify=true");
+        let redirects = format!("http.{target}.followRedirects=false");
+        let args = [
+            "-c",
+            "http.sslVerify=true",
+            "-c",
+            &verify,
+            "-c",
+            "http.followRedirects=false",
+            "-c",
+            &redirects,
+        ];
+        let mut probe = self.command(&args);
+        probe.args(["config", "-z", "--get-urlmatch", "http", target]);
+        let (ok, config) = run_bytes(&mut probe, self.deadline, &|| false, 128 * 1024)?;
+        if !ok {
+            return Err(Error::Destination);
+        }
+        let mut verified = false;
+        for entry in config.split(|b| *b == 0) {
+            match entry.split(|b| *b == b'\n').next() {
+                Some(b"http.sslcainfo" | b"http.sslcapath") => return Err(Error::Destination),
+                Some(b"http.sslverify") => verified = entry == b"http.sslverify\ntrue",
+                _ => {}
+            }
+        }
+        if !verified {
+            return Err(Error::Destination);
+        }
+        let mut cmd = self.command(&args);
+        // run_bytes also strips inherited GIT_* values. Cover curl and
+        // OpenSSL's own overrides and case-insensitive Windows environments.
+        for key in [
+            "GIT_SSL_NO_VERIFY",
+            "GIT_SSL_CAINFO",
+            "GIT_SSL_CAPATH",
+            "CURL_CA_BUNDLE",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        ] {
+            cmd.env_remove(key);
+        }
+        Ok(cmd)
+    }
+
     fn github_remote(&self, remote: &str) -> Result<Repo> {
         if remote.is_empty()
             || remote.starts_with('-')
@@ -156,19 +216,21 @@ impl Checkout {
             self.status()?.validate(&r.snapshot)?;
             current()?;
             let refs = format!("refs/heads/*:refs/remotes/{name}/*");
-            let (ok, _) = self
-                .run(
-                    &[
-                        "fetch",
-                        "--no-tags",
-                        "--no-recurse-submodules",
-                        "--no-write-fetch-head",
-                        "--refmap=",
-                        name,
-                        &refs,
-                    ],
-                    128 * 1024,
-                )
+            let mut cmd = if url.starts_with("https://") {
+                self.https_command(&url)?
+            } else {
+                self.command(&[])
+            };
+            cmd.args([
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--refmap=",
+                name,
+                &refs,
+            ]);
+            let (ok, _) = run_bytes(&mut cmd, self.deadline, &|| false, 128 * 1024)
                 .map_err(|_| Error::Uncertain)?;
             return if ok {
                 Ok(Reply::text(
@@ -373,14 +435,10 @@ impl Checkout {
         }
         let reference = format!("refs/heads/{}", p.head_ref);
         let refspec = format!("{}:{reference}", status.head);
-        let mut cmd = sheprd_client::new_command("git");
+        let mut cmd = self.https_command(&url)?;
         cmd.args([
-            "-C",
-            &self.repo.toplevel,
             "-c",
             "credential.helper=",
-            "-c",
-            "http.followRedirects=false",
             "-c",
             "http.extraHeader=",
             "--config-env=http.https://github.com/.extraHeader=SHEPRD_GIT_AUTH",
@@ -397,9 +455,8 @@ impl Checkout {
                 STANDARD.encode(format!("x-access-token:{}", token.token.expose_secret()))
             ),
         );
-        let (ok, _) =
-            sheprd_github::pull_request::run_bytes(&mut cmd, self.deadline, &|| false, 128 * 1024)
-                .map_err(Error::Unconfirmed)?;
+        let (ok, _) = run_bytes(&mut cmd, self.deadline, &|| false, 128 * 1024)
+            .map_err(Error::Unconfirmed)?;
         if !ok {
             return Err(Error::Uncertain);
         }

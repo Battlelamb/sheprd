@@ -19,8 +19,11 @@ bulk discard. Conflicts have their own read-only rows.
 
 Review commit lists the actual staged set. Write the message or use the local
 filename suggestion, then edit it. The commit uses a copy of the reviewed
-index. No automatic stage-all, push or retry occurs. Normal hooks and signing
-run on the computer. Handle hardware-key and credential prompts there.
+index under Git’s index lock. A successful commit installs the hook-updated
+index so formatting changes stay committed. If another writer bypasses the
+lock, Sheprd keeps that writer’s index and asks you to inspect the outcome.
+No automatic stage-all, push or retry occurs. Normal hooks and signing run
+on the computer. Handle hardware-key and credential prompts there.
 History pages contain up to 30 commits from the snapshot HEAD. Open a commit
 for its full message, statistics and patch.
 
@@ -43,6 +46,9 @@ those options. No sign-in or configuration change is performed by the phone.
 Push targets the configured tracking branch. Publish creates the same-named
 branch on origin, then sets tracking. These operations use GitHub.com HTTPS
 with the reviewed account, including for recognized GitHub SSH remotes.
+Mobile HTTPS fetch and push require certificate verification, refuse
+redirects and reject matching Git `sslCAInfo` or `sslCAPath` overrides.
+Use the computer for remotes requiring a custom certificate authority.
 Different fetch and push URLs, multiple URLs and unsupported providers are
 refused. A rejected or ambiguous remote write requires inspection. If the
 remote succeeded but the local tracking update failed, fetch and repair

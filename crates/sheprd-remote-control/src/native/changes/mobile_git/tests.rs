@@ -183,3 +183,113 @@ fn fast_forward_only_with_clean_worktree_and_reviewed_tip() {
     c.execute(&ff, &|| Ok(())).unwrap();
     assert_eq!(c.head().unwrap(), second);
 }
+
+#[cfg(unix)]
+fn commit_with_hook(body: &str) -> (tempfile::TempDir, Checkout, Result<Reply>) {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, c) = fixture();
+    fs::write(dir.path().join("reviewed"), "original\n").unwrap();
+    fs::write(dir.path().join("other"), "unrelated\n").unwrap();
+    c.git(&["add", "reviewed"]).unwrap();
+    let hooks = c.repo.git_dir.join("empty-hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let path = hooks.join("pre-commit");
+    fs::write(&path, format!("#!/bin/sh\nset -e\n{body}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut commit = request(&c, Action::Commit, &[]);
+    commit.message = "Reviewed".into();
+    let result = c.execute(&commit, &|| Ok(()));
+    assert!(!c.repo.git_dir.join("index.lock").exists());
+    (dir, c, result)
+}
+
+#[cfg(unix)]
+#[test]
+fn hook_stages_into_committed_index_and_excludes_competing_writer() {
+    let (_dir, c, result) = commit_with_hook(
+        r#"if (unset GIT_INDEX_FILE; git add other); then exit 1; fi
+echo formatted >reviewed
+git add reviewed"#,
+    );
+    result.unwrap();
+    assert_eq!(c.value(&["show", "HEAD:reviewed"]).unwrap(), "formatted");
+    assert_eq!(c.value(&["show", ":reviewed"]).unwrap(), "formatted");
+    assert_eq!(c.value(&["diff", "--cached", "--name-only"]).unwrap(), "");
+    assert_eq!(c.value(&["status", "--porcelain"]).unwrap(), "?? other");
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_hook_does_not_publish_index() {
+    let (_dir, c, result) = commit_with_hook("git add other\nexit 1");
+    assert!(matches!(result, Err(Error::Declined)));
+    assert_eq!(c.value(&["ls-files"]).unwrap(), "reviewed");
+    assert_eq!(c.value(&["log", "-1", "--format=%s"]).unwrap(), "initial");
+}
+
+#[cfg(unix)]
+#[test]
+fn unexpected_index_replacement_is_preserved_and_reported_as_uncertain() {
+    let (_dir, c, result) = commit_with_hook(
+        r#"cp .git/index .git/competitor
+GIT_INDEX_FILE="$PWD/.git/competitor" git add other
+mv .git/competitor .git/index"#,
+    );
+    assert!(matches!(result, Err(Error::Uncertain)));
+    assert_eq!(
+        c.value(&["diff", "--cached", "--name-only"]).unwrap(),
+        "other"
+    );
+    assert_eq!(c.value(&["log", "-1", "--format=%s"]).unwrap(), "Reviewed");
+}
+
+#[test]
+fn https_verifies_even_with_repository_specific_overrides() {
+    let (_dir, c) = fixture();
+    let url = "https://github.com/bird/nest.git";
+    for scope in [
+        "http".to_owned(),
+        "http.https://github.com/".into(),
+        format!("http.{url}"),
+    ] {
+        c.git(&["config", &format!("{scope}.sslVerify"), "false"])
+            .unwrap();
+        c.git(&["config", &format!("{scope}.followRedirects"), "true"])
+            .unwrap();
+    }
+    for (name, expected) in [
+        ("http.sslverify", "true"),
+        ("http.followredirects", "false"),
+    ] {
+        let mut cmd = c.https_command(url).unwrap();
+        cmd.args(["config", "--get-urlmatch", name, url]);
+        let (ok, out) =
+            sheprd_github::pull_request::run_bytes(&mut cmd, c.deadline, &|| false, 1024).unwrap();
+        assert!(ok);
+        assert_eq!(String::from_utf8(out).unwrap().trim(), expected);
+    }
+}
+
+#[test]
+fn push_and_fetch_refuse_matching_custom_trust_roots_before_network() {
+    let (_dir, c) = fixture();
+    let url = "https://github.com/bird/nest.git";
+    c.git(&["remote", "add", "origin", url]).unwrap();
+    c.git(&[
+        "config",
+        "http.https://elsewhere.invalid/.sslCAInfo",
+        "other",
+    ])
+    .unwrap();
+    c.https_command(url).unwrap();
+    for key in ["http.sslCAInfo", "http.https://github.com/bird/.sslCAPath"] {
+        c.git(&["config", key, "untrusted"]).unwrap();
+        assert!(matches!(c.https_command(url), Err(Error::Destination)));
+        let fetch = request(&c, Action::Fetch, &[]);
+        assert!(matches!(
+            c.execute(&fetch, &|| Ok(())),
+            Err(Error::Destination)
+        ));
+        c.git(&["config", "--unset", key]).unwrap();
+    }
+}

@@ -825,20 +825,30 @@ mod tests {
         let linuxbrew = std::path::Path::new("/home/linuxbrew/.linuxbrew/bin").is_dir();
         for os in ["Darwin", "Linux"] {
             let home = tempfile::tempdir().unwrap();
-            let bin = home.path().join(".local/bin");
+            let bin = home.path().join("bin");
             std::fs::create_dir_all(&bin).unwrap();
             let uname = bin.join("uname");
-            std::fs::write(&uname, format!("#!/bin/sh\necho {os}\n")).unwrap();
+            std::fs::write(
+                &uname,
+                format!("#!/bin/sh\n: > \"$HOME/probed\"\necho {os}\n"),
+            )
+            .unwrap();
             std::fs::set_permissions(&uname, std::os::unix::fs::PermissionsExt::from_mode(0o755))
                 .unwrap();
             let mut host = Host::new(&ConnectTarget::Local).unwrap();
+            // The OS probe runs before the prelude adds ~/.local/bin.
+            let initial_path = format!("{}:/usr/bin:/bin", bin.display());
             host.env = vec![
                 ("HOME".into(), home.path().to_string_lossy().into_owned()),
-                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("PATH".into(), initial_path.clone()),
             ];
             let path = host
                 .capture("printf '%s' \"$PATH\"", &AtomicBool::new(false))
                 .unwrap();
+            assert!(
+                home.path().join("probed").exists(),
+                "{os}: fake uname was skipped"
+            );
             let path = String::from_utf8(path).unwrap();
             assert_eq!(
                 path.split(':')
@@ -846,7 +856,7 @@ mod tests {
                 os == "Linux" && linuxbrew,
                 "{os}: {path}"
             );
-            assert!(path.ends_with(":/usr/bin:/bin"), "{os}: {path}");
+            assert!(path.ends_with(&initial_path), "{os}: {path}");
         }
     }
 

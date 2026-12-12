@@ -541,17 +541,20 @@ latest, and the Homebrew job is skipped. Betas take the next calendar version
 like any release. Release notes fold every unpromoted beta into the release after
 it, listing the changes since the newest non-beta tag.
 
-Because of that folding, consecutive betas' notes repeat each other. App Updates,
-which opens from the version in the status bar, lists the newest releases of the
-user's channel and shows each one's own changes: its notes' entries that no older
-listed release has, without those scoped to the phone apps, the website, CI, docs,
-or release tooling (`crates/sheprd-updater/src/release/changelog.rs`). A beta with
-none of its own says nothing changed in the desktop app. Releases published after
-the version that ran when the dialog was last opened carry a dot. The list is read
-from the public releases API when the dialog opens, and again after ten minutes or
-when an offered release is missing from it. A window under 600 by 420 points, or a
-list that cannot be read, gets the single-column dialog with the offered release's
-grouped notes.
+Open **App Updates** from the version in the status bar to see the latest
+production release. On the beta channel, **Recent** combines all newer betas into
+one entry, with the newest build's version, date, and GitHub link. Promotion
+moves the cutoff to the promoted version. **Recent** disappears until there is
+a newer beta. The reader removes repeated notes and skips changes scoped to
+phone apps, the website, CI, docs, or release tooling
+(`crates/sheprd-updater/src/release/changelog.rs`).
+
+A dot marks a section with changes whose version is newer than the one running
+when the dialog was last opened. The dialog reads the public releases API on
+opening and refreshes after ten minutes or when an offer falls outside the
+listed versions. A window under 600 by 420 points, or a list that cannot be
+read, gets the single-column dialog with the offered release's cumulative
+notes and any skipped production releases.
 
 `just release-promote VERSION` dispatches `promote.yml`. After checking that
 `vVERSION` is a published prerelease whose tag is still on `main` and that it is

@@ -1,6 +1,6 @@
 ---
 name: herdr-gpui-browser
-description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout. Use machine commands to reserve shared virtual Macs, borrow one when full, run installs and tests, take screenshots, control guest UI without touching the host desktop, and release reservations. Also use it for creating spaces (Herdr 1, Herdr 2, tmux), forgetting closed Spaces rows, files, change reviews, repository memory, chat files, agent and worktree labels for iOS, worktree notes, sidebar progress, panels and buttons in a chat's context pane (right sidebar), checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting agents, switching chat ACP providers or models, settings navigation, highlighting controls and guidance, themes, fonts, and keeping the machine awake. Use herdr for Herdr 1 panes."
+description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout. Use machine commands to reserve and release VMs, borrow a Mac, run installs and tests, drive Linux browsers, take screenshots and control guest UI without touching the host desktop. Also use it for creating spaces (Herdr 1, Herdr 2, tmux), forgetting closed Spaces rows, files, change reviews, repository memory, chat files, agent and worktree labels for iOS, worktree notes, sidebar progress, panels and buttons in a chat's context pane (right sidebar), checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting agents, switching chat ACP providers or models, settings navigation, highlighting controls and guidance, themes, fonts, and keeping the machine awake. Use herdr for Herdr 1 panes."
 ---
 <!-- herdr-gpui-managed-skill v1: Sheprd keeps this file up to date. Edit a copy under another name to keep your changes. -->
 
@@ -38,7 +38,7 @@ user used last or most; pass `--focus` only when asked, and `--backend
 herdr|herdr-core|tmux` only when the user names a backend). When creating a
 Herdr 1 worktree or terminal tab directly with `herdr`, pass `--no-focus`.
 
-## Working inside a virtual Mac
+## Working inside a virtual machine
 
 For work inside a Sheprd VM, use the guest control channel through
 `sheprd machine`. Keep the user's host desktop available to them. A request
@@ -64,10 +64,11 @@ requires a separate explicit request from the user.
 4. If the agent is unavailable or a required guest permission is missing,
    report the exact failure. Continue only work supported by the available
    guest commands (for example, exec can work without screenshot/input
-   permissions). For setup, use `sheprd machine setup NAME` and ask the user
-   to complete the indicated guest steps. Do not switch to host UI control
-   or work around the missing permission. Resume after the guest channel
-   reports the required capability.
+   permissions). On a new Ubuntu VM, allow several minutes for the reboot
+   and Wayland installation before checking the agent. On macOS, use
+   `sheprd machine setup NAME` and ask the user to complete the guest steps.
+   Do not switch to host UI control or work around the missing permission.
+   Resume after the guest channel reports the required capability.
 
 Run `sheprd machine --help` for supported commands and bounds. A blank VM
 tab alone does not prove the guest is broken: check its agent and guest
@@ -674,6 +675,7 @@ what Sheprd shows or keeps.
 | List virtual machines on this computer, open one, clone an image, or create a Linux/Windows/Custom VM on Linux KVM | `sheprd machine list`, `sheprd machine open NAME`, `sheprd machine new NAME --from IMAGE`, `sheprd machine create NAME --os linux\|windows\|custom [--iso PATH]` |
 | Reserve a shared virtual Mac, wait visibly while busy, then release it | `sheprd machine claim NAME --wait 60`, `sheprd machine release NAME` (see [Sharing the two macOS VMs](#sharing-the-two-macos-vms)) |
 | Get a virtual Mac ready for agents when `machine agent` does not answer: show the user the setup guide, then ask them to follow it | `sheprd machine setup NAME` |
+| Open a real browser in a Sheprd Ubuntu VM after `machine agent NAME --json` reports `desktop_ready` | `sheprd machine exec NAME -- systemd-run --user --collect epiphany-browser URL`, then `sheprd machine screenshot NAME /tmp/vm.png` |
 | Run a command inside a running virtual Mac (build, test, install an app) | `sheprd machine exec NAME --cwd ~/app -- xcodebuild test` |
 | Test a Mac app's UI in a virtual Mac: look at its screen, then click, type, or press keys | `sheprd machine screenshot NAME /tmp/s.png`, `sheprd machine click NAME X Y`, `sheprd machine type NAME TEXT`, `sheprd machine key NAME cmd+s` |
 | Check remote control and its daemon-host network interfaces, or pair a phone (Tailscale preferred; optionally choose an origin from status) | `sheprd remote status`, `sheprd remote pair [--address HTTPS_ORIGIN]` |

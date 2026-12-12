@@ -75,7 +75,7 @@ tried again from a view at most once a minute, and new work reports why it
 failed. A core with nothing in it, and nothing else answering, lists an
 empty **Herdr 2** workspace in the home folder, so a phone can start a chat
 or offer that folder for a new workspace. Where Herdr 1 is installed, moving to Herdr 2 stays
-the user's choice, and nothing is started.
+the user's choice. Choosing Herdr 2 in New Workspace can start it.
 
 Herdr 1 workspaces and chats keep their existing behavior.
 
@@ -166,12 +166,26 @@ The daemon keeps at most 16 shared core attachments and releases each after
 its size. When all 16 are held, the one idle longest gives way to a new pane if
 it has been idle for 5 seconds.
 
-While a core answers, new work from a phone starts there, even from a Herdr 1
-pane or workspace: new tabs, chats, and workspaces. Herdr 1 terminals stay listed
+Native New Workspace clients use `GET /api/v2/new` to list available
+`backends` (desktop worktree names) and `terminals` (installed terminal
+agents). Both creation routes accept an optional `backend`. An explicit
+choice overrides the host preference and repository owner. Herdr 2 can
+start the local core for this request. Only Herdr 1 accepts a session.
+With `opens: "shell"`, optional `terminal` names an installed agent.
+T3 Code requires a paired host and launches its own chat. The phone keeps
+the choice in the existing recent-workspace record after creation.
+
+`GET /api/v2/new/sources` includes `bases` with HEAD and up to 300 local
+branch tips. A new branch can use the displayed full commit ID as `base`.
+Checking out an existing branch keeps its current tip.
+
+Without an explicit choice, a repository already open in Herdr 1 keeps
+its worktrees there. Other new work follows the host preference and the
+available daemons. Herdr 1 terminals stay listed
 and keep working, and a failure is shown rather than retried on Herdr 1. New
 work carries workspace labels so it appears in the selected workspace or a new
 workspace for its folder. For a new chat on a branch, the daemon creates the Git
-worktree itself (`hub::core::create::Source::open_worktree_chat`), then starts the
+worktree itself (`hub::core::create::Source::open_worktree`), then starts the
 chat there. A failed start removes the checkout only when it is certain that
 nothing started; an ambiguous failure retains it. Without a core, new work goes
 to Herdr 1.

@@ -95,7 +95,12 @@ class ProjectTasksTests {
 
     @Test fun issueCreationCapabilityIsOptional() {
         assertFalse(SheprdJson.decodeFromString<NewOptions>("{}").issueTasks)
-        assertTrue(SheprdJson.decodeFromString<NewOptions>("""{"issue_tasks":true}""").issueTasks)
+        val options = SheprdJson.decodeFromString<NewOptions>(
+            """{"issue_tasks":true,"backends":["herdr-core"],"terminals":["claude"]}""",
+        )
+        assertTrue(options.issueTasks)
+        assertEquals(listOf("herdr-core"), options.offeredBackends.map { it.wire })
+        assertEquals(listOf("claude"), options.terminals)
     }
 
     @Test fun issueMatchStaysInRepository() {

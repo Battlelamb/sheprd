@@ -70,7 +70,7 @@ private struct CreationCapsule: View {
         case .fetching: "Fetching the pull request"
         case .checkingOut: "Git is checking out files"
         case .opening: "Opening the workspace"
-        case .startingChat: "Starting the chat"
+        case .startingChat: item.request.terminal == nil ? "Starting the chat" : "Waiting for the agent"
         case .done, .failed, .working: "Creating the workspace"
         }
     }

@@ -52,9 +52,11 @@ fn state() -> serde_json::Value {
             "rows": [{ "index": 0, "label": "HEAD (main)", "commit": "159b3c4", "chosen": true }],
         },
         "backends": [
-            { "key": "herdr", "label": "Herdr 1", "on": false, "enabled": true },
-            { "key": "core", "label": "Herdr 2", "on": true, "enabled": true },
+            { "key": "herdr", "label": "Herdr", "on": true, "enabled": true },
+            { "key": "t3code", "label": "T3 Code", "on": false, "enabled": true },
+            { "key": "tmux", "label": "tmux", "on": false, "enabled": true },
         ],
+        "backend_hint": "Install herdr-core",
         "t3_note": null,
         "landing": {
             "terminal": { "label": "Terminal", "tiles": [
@@ -96,7 +98,10 @@ fn the_mod_draws_the_form_from_sheprds_state() -> anyhow::Result<()> {
         "m4-pro-1",
         "7 more hosts",
         "HEAD (main)",
-        "Herdr 2",
+        "Herdr",
+        "T3 Code",
+        "tmux",
+        "Install herdr-core",
         "Create",
         "~/.herdr/worktrees/sheprd/brave-valley",
     ] {

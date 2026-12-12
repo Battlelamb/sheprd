@@ -155,6 +155,7 @@ fn a_created_worktree_offers_its_setup_script(cx: &mut gpui::TestAppContext) {
             std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).workspaces =
                 sidebar::layout_tests::snapshot(7).workspaces;
             view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
             view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
             view.submit_workspace_dialog(window, cx);
             assert!(view.menu.page.is_none());
@@ -217,6 +218,7 @@ fn a_setup_script_for_a_creation_the_user_left_runs_behind_them(cx: &mut gpui::T
                 digest: config.digest.clone(),
             });
             view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
             view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
             view.submit_workspace_dialog(window, cx);
         })

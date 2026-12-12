@@ -40,6 +40,7 @@ struct ShareView: View {
                 }
             }
             .disabled(model.sending)
+            .task(id: model.project) { await model.loadBases() }
             .safeAreaInset(edge: .bottom) {
                 if model.unlocked {
                     composerBar
@@ -155,6 +156,38 @@ struct ShareView: View {
 
                 switch model.worktreeMode {
                 case .createNew:
+                    if let backend = model.backend, let options = model.currentOptions {
+                        Picker("Backend", selection: Binding(
+                            get: { backend }, set: { model.preferredBackend = $0.rawValue }
+                        )) {
+                            ForEach(options.offeredBackends, id: \.self) { choice in
+                                Text(choice.label).tag(choice)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        if let hint = backend.availabilityHint {
+                            Text(hint).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if !model.terminals.isEmpty {
+                            Picker("Open in", selection: Binding(
+                                get: { model.terminal },
+                                set: {
+                                    model.preferredBackend = backend.rawValue
+                                    model.selectedTerminal = $0
+                                }
+                            )) {
+                                Text("Chat").tag(String?.none)
+                                ForEach(model.terminals, id: \.self) { id in
+                                    Text("Terminal · \(options.agents.first { $0.id == id }?.name ?? id)").tag(Optional(id))
+                                }
+                            }
+                        }
+                    } else if model.currentOptions != nil {
+                        LabeledContent("Backend", value: "Automatic")
+                        Text("Update Sheprd on this computer to choose a backend.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if let options = model.currentOptions, !options.folders.isEmpty {
                         NavigationLink {
                             ShareProjectPicker(options: options, selection: Binding(
@@ -243,63 +276,18 @@ struct ShareView: View {
                 }
             }
 
-            Section("Provider & LLM") {
-                if model.agents.isEmpty {
-                    TextField("Agent (e.g. claude, codex)", text: $model.selectedAgentId)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } else {
-                    Picker("Provider", selection: Binding(
-                        get: { model.selectedAgentId },
-                        set: { model.selectAgent($0) }
-                    )) {
-                        ForEach(model.agents) { agent in
-                            Text(agent.name).tag(agent.id)
-                        }
-                    }
-                }
-
-                if let agent = model.selectedAgent, !agent.models.isEmpty {
-                    Picker("LLM", selection: Binding(
-                        get: { model.selectedModelId },
-                        set: { model.selectModel($0) }
-                    )) {
-                        Text("Agent Default").tag("")
-                        ForEach(agent.models) { choice in
-                            Text(choice.name).tag(choice.id)
-                        }
-                    }
-                }
-
-                if let agent = model.selectedAgent, !agent.thoughtLevels.isEmpty {
-                    Picker("Thinking", selection: Binding(
-                        get: { model.selectedThoughtId },
-                        set: { model.selectThought($0) }
-                    )) {
-                        Text("Default").tag("")
-                        ForEach(agent.thoughtLevels) { choice in
-                            Text(choice.name).tag(choice.id)
-                        }
-                    }
-                }
-
-                if let agent = model.selectedAgent, !agent.modes.isEmpty {
-                    Picker("Mode", selection: Binding(
-                        get: { model.selectedModeId },
-                        set: { model.selectMode($0) }
-                    )) {
-                        Text("Agent Default").tag("")
-                        ForEach(agent.modes) { choice in
-                            Text(choice.name).tag(choice.id)
-                        }
-                    }
-                }
-
-                Toggle("Auto-accept tool calls", isOn: $model.autoAccept)
-            }
+            if model.usesProvider { providerSection }
 
             if model.worktreeMode == .createNew {
                 Section("New Worktree") {
+                    if let base = model.base {
+                        Picker("Base", selection: Binding(
+                            get: { base }, set: { model.selectedBase = $0 }
+                        )) {
+                            ForEach(model.bases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.navigationLink)
+                    }
                     HStack {
                         Text("Branch")
                             .foregroundStyle(.secondary)
@@ -312,6 +300,63 @@ struct ShareView: View {
                     TextField("Title (optional)", text: $model.title)
                 }
             }
+        }
+    }
+
+    private var providerSection: some View {
+        Section("Provider & LLM") {
+            if model.agents.isEmpty {
+                TextField("Agent (e.g. claude, codex)", text: $model.selectedAgentId)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } else {
+                Picker("Provider", selection: Binding(
+                    get: { model.selectedAgentId },
+                    set: { model.selectAgent($0) }
+                )) {
+                    ForEach(model.agents) { agent in
+                        Text(agent.name).tag(agent.id)
+                    }
+                }
+            }
+
+            if let agent = model.selectedAgent, !agent.models.isEmpty {
+                Picker("LLM", selection: Binding(
+                    get: { model.selectedModelId },
+                    set: { model.selectModel($0) }
+                )) {
+                    Text("Agent Default").tag("")
+                    ForEach(agent.models) { choice in
+                        Text(choice.name).tag(choice.id)
+                    }
+                }
+            }
+
+            if let agent = model.selectedAgent, !agent.thoughtLevels.isEmpty {
+                Picker("Thinking", selection: Binding(
+                    get: { model.selectedThoughtId },
+                    set: { model.selectThought($0) }
+                )) {
+                    Text("Default").tag("")
+                    ForEach(agent.thoughtLevels) { choice in
+                        Text(choice.name).tag(choice.id)
+                    }
+                }
+            }
+
+            if let agent = model.selectedAgent, !agent.modes.isEmpty {
+                Picker("Mode", selection: Binding(
+                    get: { model.selectedModeId },
+                    set: { model.selectMode($0) }
+                )) {
+                    Text("Agent Default").tag("")
+                    ForEach(agent.modes) { choice in
+                        Text(choice.name).tag(choice.id)
+                    }
+                }
+            }
+
+            Toggle("Auto-accept tool calls", isOn: $model.autoAccept)
         }
     }
 

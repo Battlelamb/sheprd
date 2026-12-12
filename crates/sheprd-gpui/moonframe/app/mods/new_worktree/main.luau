@@ -162,7 +162,7 @@ local function backends(nw: any, theme: any)
 		gap = "small",
 		caption(nw.captions.backend),
 		ui.row(row),
-		if nw.t3_note then ui.text { nw.t3_note, size = "small", tone = "muted" } else false,
+		if nw.backend_hint or nw.t3_note then ui.text { nw.backend_hint or nw.t3_note, size = "small", tone = "muted" } else false,
 	}
 end
 

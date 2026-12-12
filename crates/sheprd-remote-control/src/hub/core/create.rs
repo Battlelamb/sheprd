@@ -61,6 +61,25 @@ impl Source {
         })
     }
 
+    /// A prompt goes only to the freshly launched idle agent. An exit,
+    /// recovery shell or trust dialog must never receive the text.
+    pub(in crate::hub) fn prompt_new_agent(&self, pane: &str, prompt: &str) -> Result<()> {
+        use sheprd_core_client::{agent, wire::SendText};
+        let (core, terminal) = self.terminal(pane)?;
+        let until = agent::Until {
+            deadline: std::time::Instant::now() + agent::READY_TIMEOUT,
+            stop: &std::sync::atomic::AtomicBool::new(false),
+        };
+        agent::ready(&core, &terminal.address, until)?;
+        core.send(&SendText {
+            terminal: &terminal.address,
+            text: prompt,
+            only_if: Some("idle"),
+            ..SendText::default()
+        })?;
+        Ok(())
+    }
+
     /// A chat running `agent` in `cwd`, listed once the next poll sees it.
     pub(in crate::hub) fn open_chat(
         &self,
@@ -69,10 +88,30 @@ impl Source {
         cwd: &str,
         place: Option<Place<'_>>,
     ) -> Result<String> {
+        self.open_landing(&Landing::Chat(agent, launcher.clone()), cwd, place)
+    }
+
+    pub(in crate::hub) fn open_landing(
+        &self,
+        landing: &Landing,
+        cwd: &str,
+        place: Option<Place<'_>>,
+    ) -> Result<String> {
+        if let Landing::Agent(agent) = landing {
+            return self.run(&Run {
+                argv: &agent.start_argv(None),
+                cwd: Some(cwd),
+                keep: true,
+                labels: place_labels(place),
+                ..Run::default()
+            });
+        }
         let endpoint = EndpointId::random().to_string();
+        let Some(argv) = landing.chat_argv(&endpoint) else {
+            return self.open_shell(cwd, place);
+        };
         let mut labels = place_labels(place);
         labels.insert(TOKEN, endpoint.as_str());
-        let argv = launcher.argv(agent);
         self.run(&Run {
             argv: &argv,
             cwd: Some(cwd).filter(|cwd| !cwd.is_empty()),
@@ -85,19 +124,6 @@ impl Source {
             labels,
             ..Run::default()
         })
-    }
-
-    /// A chat with `agent`, or a shell, in `cwd`.
-    pub(in crate::hub) fn open_landing(
-        &self,
-        landing: &Landing,
-        cwd: &str,
-        place: Option<Place<'_>>,
-    ) -> Result<String> {
-        match landing {
-            Landing::Chat(agent, launcher) => self.open_chat(*agent, launcher, cwd, place),
-            Landing::Shell => self.open_shell(cwd, place),
-        }
     }
 
     /// [`Self::open_landing`] in a worktree of `new.repository` on

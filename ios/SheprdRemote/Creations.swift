@@ -242,6 +242,7 @@ extension AppModel {
         guard let item = creations.first(where: { $0.id == id }) else { return }
         if let choices = item.choices { remember(choices, asked: item.started) }
         noteAsked(created, of: item.request, device: item.device)
+        checkTerminalPrompt(item.request, created: created)
         if let issue = item.issue { rememberIssue(issue, created: created, device: item.device) }
         let recover = item.issue != nil && created.pane == nil && !created.prompted
             && item.request.opens != .shell && !item.request.prompt.isEmpty
@@ -276,6 +277,11 @@ extension AppModel {
             try? await Task.sleep(for: Self.creationReadyFor)
             dismissCreation(id)
         }
+    }
+
+    func checkTerminalPrompt(_ request: NewWorkspaceRequest, created: Created) {
+        guard request.terminal != nil, !request.prompt.isEmpty, !created.prompted else { return }
+        notice = "The terminal opened. Check whether the agent received your prompt before sending it again.\n\n\(request.prompt)"
     }
 
     /// Opens it now that it is made. `settled` when `finish` already kept

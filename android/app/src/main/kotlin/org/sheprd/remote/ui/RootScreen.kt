@@ -255,6 +255,9 @@ fun RootScreen(
         creations.forEach { item ->
             val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
             if (item.offered) return@forEach
+            if (item.request.terminal != null && item.request.prompt.isNotBlank() && !ready.created.prompted) {
+                scope.launch { snackbar.showSnackbar("Terminal opened. Check the agent before sending your prompt again.") }
+            }
             val workspace = ready.created.workspace
             val task = item.issue
             if (task != null && !ready.created.prompted && item.request.prompt.isNotBlank()) {

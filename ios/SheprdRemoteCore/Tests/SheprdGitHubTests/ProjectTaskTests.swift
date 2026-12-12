@@ -96,9 +96,14 @@ struct ProjectTaskTests {
 
     @Test func issueCreationCapabilityIsOptional() throws {
         let old = Data(#"{"agents":[],"recent":[],"roots":[]}"#.utf8)
-        let current = Data(#"{"agents":[],"recent":[],"roots":[],"issue_tasks":true}"#.utf8)
+        let current = Data(#"""
+        {"agents":[],"recent":[],"roots":[],"issue_tasks":true,"backends":["herdr-core"],"terminals":["claude"]}
+        """#.utf8)
         #expect(try JSONDecoder().decode(NewOptions.self, from: old).issueTasks == nil)
-        #expect(try JSONDecoder().decode(NewOptions.self, from: current).issueTasks == true)
+        let options = try JSONDecoder().decode(NewOptions.self, from: current)
+        #expect(options.issueTasks == true)
+        #expect(options.offeredBackends == [.core])
+        #expect(options.shareTerminals(backend: .core, hasPictures: false) == ["claude"])
     }
 
     @Test func returnLinkRequiresTheRightRepository() throws {

@@ -291,7 +291,11 @@ class CreationTracker(
                 "fetching" -> "Fetching the pull request"
                 "checking_out" -> "Git is checking out files"
                 "opening" -> "Opening the workspace"
-                "starting_chat" -> if (item.request.opens == "shell") "Opening the terminal" else "Starting the chat"
+                "starting_chat" -> when {
+                    item.request.terminal != null -> "Waiting for the agent"
+                    item.request.opens == "shell" -> "Opening the terminal"
+                    else -> "Starting the chat"
+                }
                 else -> "Creating the workspace"
             }
         }

@@ -364,6 +364,11 @@ fn lazy_media_strips_images_and_serves_load_media_while_legacy_gets_inline() {
         ))
     )));
 
+    // An idle chat releases cached bytes. Its live entry locations still
+    // serve both kinds of image to the same lazy client.
+    assert!(harness.session.media.get(&expected_a.0).is_some());
+    harness.session.media.release_cached_images();
+    assert!(harness.session.media.get(&expected_a.0).is_none());
     // Command::LoadMedia returns full bytes matching the content digest.
     let fetched_a = load_media(&mut harness, ConnId(2), &lazy_rx, &expected_a.0).unwrap();
     assert_eq!(fetched_a.data, PNG_A);

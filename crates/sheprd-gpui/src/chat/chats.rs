@@ -549,7 +549,17 @@ impl ChatPane {
         let polled = link.poll(POLL_BUDGET);
         let mut changed = false;
         let mut end = None;
+        // Text streamed into a hidden list changes no visible pixels. Keep
+        // its reducer current and defer drawing until sync_view catches up.
+        let mut hidden_text_only = !shown;
         for message in polled.messages {
+            hidden_text_only &= matches!(
+                &message,
+                sheprd_chat_protocol::ServerMessage::Change {
+                    change: sheprd_chat_protocol::Change::Append { .. },
+                    ..
+                }
+            );
             match self.session.receive(message) {
                 Ok(shown) => changed |= shown,
                 Err(error) => {
@@ -573,6 +583,7 @@ impl ChatPane {
         }
         if let Some(error) = end.or(polled.end) {
             self.fail(&error, now);
+            hidden_text_only = false;
             changed = true;
         }
         if changed && !shown {
@@ -587,6 +598,7 @@ impl ChatPane {
             self.rail_folds
                 .follow(transcript.running().total() > 0, crate::motion::now());
         }
+        changed &= !hidden_text_only;
         changed |= self.apply_received_media();
         self.flush_media_requests();
         if shown {
@@ -746,6 +758,7 @@ impl Chats {
     ) -> Result<()> {
         let mut pane = ChatPane::new(target);
         pane.preview = true;
+        pane.set_stream_priority(sheprd_chat_protocol::mux::Priority::High);
         pane.session.begin();
         pane.session
             .receive(sheprd_chat_protocol::ServerMessage::Welcome {
@@ -767,21 +780,6 @@ impl Chats {
         pane.rail = false;
         self.panes = vec![pane];
         Ok(())
-    }
-
-    /// Moves each list a frame's step toward its end while it follows a
-    /// reply, or with `smooth` off all the way there, and says whether to
-    /// draw another frame.
-    pub(crate) fn glide(&mut self, now: Instant, smooth: bool) -> bool {
-        let mut more = false;
-        for pane in &mut self.panes {
-            if pane.selection.is_selecting() {
-                more |= pane.tick_text_drag(now);
-            } else if pane.selection.is_empty() {
-                more |= pane.glide.tick(&pane.list, now, smooth);
-            }
-        }
-        more
     }
 
     /// Attaches to `targets` and detaches from every other pane, then

@@ -14,6 +14,9 @@ use std::{
 
 use crate::{Error, Result};
 
+#[cfg(target_os = "linux")]
+mod idle;
+
 /// Lines of the agent's standard error kept to explain a failure.
 const STDERR_LINES: usize = 20;
 const STDERR_LINE: usize = 400;
@@ -32,6 +35,7 @@ pub(crate) struct Spawned {
 pub(crate) struct AgentProcess {
     child: Arc<Mutex<Child>>,
     stderr: Arc<Mutex<VecDeque<String>>>,
+    stopped: Arc<std::sync::Once>,
 }
 
 /// The app's sole cleanup owner. Startup errors must reap the exact child it
@@ -96,6 +100,7 @@ pub(crate) fn spawn(
         process: AgentProcess {
             child: Arc::new(Mutex::new(child)),
             stderr,
+            stopped: Arc::default(),
         },
     })
 }
@@ -113,8 +118,24 @@ impl AgentProcess {
         self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits for the agent to exit, polling so that `stop` can still reach it.
+    /// Wait without holding the child lock: stop must still be able to signal
+    /// and reap it. NOWAIT leaves the status for Child to collect and cache,
+    /// even when stop wins the race to reap it.
     pub(crate) fn wait(&self) -> std::io::Result<ExitStatus> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+            if let Ok(raw) = i32::try_from(self.id())
+                && let Some(pid) = Pid::from_raw(raw)
+            {
+                let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+                match rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags)) {
+                    Ok(Some(_)) | Err(rustix::io::Errno::CHILD) => return self.lock().wait(),
+                    // A host may restrict waitid but still allow waitpid.
+                    _ => {}
+                }
+            }
+        }
         loop {
             if let Some(status) = self.lock().try_wait()? {
                 return Ok(status);
@@ -138,6 +159,17 @@ impl AgentProcess {
     /// started may ignore the request, so the wait lasts until the whole
     /// group is gone.
     pub(crate) fn stop(&self) {
+        // The startup guard can outlive a retired agent by days. Never
+        // signal its process group again after the PID could be reused.
+        self.stopped.call_once(|| self.stop_once());
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn can_hibernate(&self) -> bool {
+        false
+    }
+
+    fn stop_once(&self) {
         #[cfg(unix)]
         {
             use rustix::process::{Signal, kill_process_group, test_kill_process_group};

@@ -79,6 +79,16 @@ pub(crate) struct MediaIndex {
 }
 
 impl MediaIndex {
+    /// Retain the lightweight location hints used by resolve_media. A lazy
+    /// reference may outlive its source, so only discard recoverable copies.
+    pub(super) fn release_cached_images(&mut self) {
+        self.entries.retain(|id, _| {
+            !self.live_entries.contains_key(id) && !self.disk_entries.contains_key(id)
+        });
+        self.order.retain(|id| self.entries.contains_key(id));
+        self.bytes = self.entries.values().map(|image| image.data.len()).sum();
+    }
+
     /// Whether `media_id` is already tracked in `live_entries` or there is
     /// room to record a new live location without evicting any existing live ID.
     fn can_track_live(&self, media_id: &str) -> bool {

@@ -74,7 +74,26 @@ impl<R: FnMut(Update)> Session<R> {
                 }
             }
             self.config.settings = None;
-            self.remember_carried();
+            if let Some(expected) = self.idle.waking.take() {
+                // A resumed agent may have lost a model or permission mode.
+                // Never run the queued prompt under an unexpected setting.
+                let mode = self.transcript.modes.as_ref().map(|m| &m.current);
+                let mode_changed = expected.mode.as_ref().is_some_and(|id| Some(id) != mode);
+                let missing = expected.options.iter().any(|setting| {
+                    !self
+                        .transcript
+                        .options
+                        .iter()
+                        .any(|option| option.id == setting.id && holds(option, &setting.value))
+                });
+                if mode_changed || missing {
+                    self.hold_queue();
+                    self.notice(sheprd_chat_protocol::NoticeLevel::Warning,
+                        "Some settings could not be restored. Check the model and permission mode before sending.".into());
+                }
+            } else {
+                self.remember_carried();
+            }
             self.next_queued();
             return;
         }

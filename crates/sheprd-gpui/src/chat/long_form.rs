@@ -11,7 +11,10 @@ use crate::{
     release_notes::{self, Limits, Line},
 };
 use gpui::{Context, EntityInputHandler, Window};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 /// What the long-form editor shows for one chat.
 #[derive(Default)]
@@ -24,6 +27,11 @@ pub(crate) struct LongForm {
     pub(crate) words: usize,
     /// Where the draft stands on disk.
     pub(crate) kept: super::drafts::Kept,
+    /// The toolbar slot's width as last laid out, which decides how many
+    /// buttons show before the rest move under its "…" button.
+    pub(crate) toolbar: Rc<Cell<Option<f32>>>,
+    /// The "…" menu of the buttons that do not fit is open.
+    pub(crate) more: bool,
     /// The preview's lines, with the draft and the cut note they were
     /// parsed for, parsed again only when either changes.
     preview_lines: RefCell<Option<Drawn>>,
@@ -44,6 +52,7 @@ impl LongForm {
     pub(crate) fn close(&mut self) {
         self.open = false;
         self.preview = false;
+        self.more = false;
     }
 
     /// Follows the draft's words and where it stands on disk, which
@@ -128,6 +137,21 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    /// Opens or closes the menu of the toolbar's buttons that do not fit.
+    pub(in crate::chat) fn set_chat_long_form_more(
+        &mut self,
+        pane_id: &str,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pane) = self.chats.pane_mut(pane_id)
+            && pane.long_form.more != open
+        {
+            pane.long_form.more = open;
+            cx.notify();
+        }
+    }
+
     /// Applies a toolbar mark around the composer's selection.
     pub(in crate::chat) fn format_chat_long_form(
         &mut self,
@@ -140,6 +164,7 @@ impl SheprdWindow {
             return;
         };
         pane.long_form.preview = false;
+        pane.long_form.more = false;
         let Some(input) = pane.composer.clone() else {
             return;
         };

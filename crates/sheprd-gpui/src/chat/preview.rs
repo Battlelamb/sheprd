@@ -105,7 +105,8 @@ struct Options {
     capture: Option<PathBuf>,
     /// Text in the composer's editable line.
     draft: Option<String>,
-    /// The composer shows as the long-form editor: `write` or `preview`.
+    /// The composer shows as the long-form editor: `write`, `preview`, or
+    /// `more` (writing, with the toolbar's "…" menu open).
     long_form: Option<String>,
     /// A PNG the agent shows at the end of the conversation, with optional caption.
     picture: Option<PathBuf>,
@@ -769,6 +770,7 @@ fn install(
             if let Some(pane) = view.chats.pane_mut(PANE) {
                 pane.long_form.open = true;
                 pane.long_form.preview = mode == "preview";
+                pane.long_form.more = mode == "more";
                 // The fixture keeps no drafts on disk; show the saved state.
                 pane.long_form.sync(&text, super::drafts::Kept::Saved);
             }

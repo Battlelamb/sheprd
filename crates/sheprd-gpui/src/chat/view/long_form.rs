@@ -26,6 +26,10 @@ fn face(mark: Mark) -> (Option<&'static str>, Option<&'static str>, String) {
     }
 }
 
+/// A toolbar button's width, and the room between two.
+const TOOL: f32 = 28.;
+const TOOL_GAP: f32 = 2.;
+
 fn selector(mark: Mark) -> &'static str {
     match mark {
         Mark::Heading => "chat-long-form-heading",
@@ -77,6 +81,137 @@ impl SheprdWindow {
         }
     }
 
+    /// A mark's glyph or icon, as its toolbar button and menu row show it.
+    fn chat_long_form_glyph(
+        &self,
+        mark: Mark,
+        glyph: Option<&'static str>,
+        icon: Option<&'static str>,
+    ) -> Div {
+        let theme = &self.theme;
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(matches!(mark, Mark::Heading | Mark::Bold), |mark| {
+                mark.font_weight(FontWeight::BOLD)
+            })
+            .when(mark == Mark::Italic, |mark| mark.italic())
+            .children(glyph)
+            .children(icon.map(|path| {
+                svg()
+                    .path(path)
+                    .size(px(13.))
+                    .text_color(rgb(theme.subtext()))
+            }))
+    }
+
+    /// The "…" button holding the toolbar's buttons that do not fit, and
+    /// its menu while open.
+    fn render_chat_long_form_more(
+        &self,
+        chat: &ChatPane,
+        rest: &[Mark],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = &self.theme;
+        let open = chat.long_form.more;
+        let pane_id = chat.target.pane_id.clone();
+        let hint = fl!("chat-long-form-more");
+        let button = {
+            let pane_id = pane_id.clone();
+            div()
+                .id("chat-long-form-more")
+                .debug_selector(|| "chat-long-form-more".into())
+                .flex_none()
+                .w(px(TOOL))
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(corners::SMALL))
+                .cursor_pointer()
+                .when(open, |button| button.bg(rgb(theme.active)))
+                .hover(|button| button.bg(rgb(theme.active)))
+                .aria_label(SharedString::from(hint.clone()))
+                .tooltip(self.chat_hint(hint))
+                .child(
+                    svg()
+                        .path("icons/more.svg")
+                        .size(px(13.))
+                        .text_color(rgb(theme.subtext())),
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.set_chat_long_form_more(&pane_id, !open, cx);
+                }))
+        };
+        let rows: Vec<_> = rest
+            .iter()
+            .map(|&mark| {
+                let (glyph, icon, name) = face(mark);
+                let id = selector(mark);
+                let pane_id = pane_id.clone();
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(corners::SMALL))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(rgb(theme.active)))
+                    .child(
+                        div()
+                            .w(px(22.))
+                            .text_color(rgb(theme.subtext()))
+                            .child(self.chat_long_form_glyph(mark, glyph, icon)),
+                    )
+                    .child(name)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.format_chat_long_form(&pane_id, mark, window, cx);
+                    }))
+            })
+            .collect();
+        let menu = open.then(|| {
+            deferred(
+                anchored().snap_to_window_with_margin(px(8.)).child(
+                    div()
+                        .debug_selector(|| "chat-long-form-more-menu".into())
+                        .occlude()
+                        .mt(px(4.))
+                        .p(px(4.))
+                        .min_w(px(160.))
+                        .flex()
+                        .flex_col()
+                        .rounded(px(corners::CONTROL))
+                        .border_1()
+                        .border_color(rgb(theme.active))
+                        .bg(rgb(theme.surface))
+                        .shadow_md()
+                        .text_size(self.chat_small_text())
+                        .text_color(rgb(theme.foreground))
+                        .children(rows)
+                        .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                            this.set_chat_long_form_more(&pane_id, false, cx);
+                        })),
+                ),
+            )
+            .with_priority(1)
+        });
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(button)
+            .child(div().w_full().h(px(1.)).children(menu))
+    }
+
     /// The composer as the long-form editor, filling the height it is given.
     pub(super) fn render_chat_long_form(
         &self,
@@ -88,6 +223,19 @@ impl SheprdWindow {
         let small = self.chat_small_text();
         let long_form = &chat.long_form;
         let pane_id = chat.target.pane_id.clone();
+        // As many buttons as the slot holds; the rest go under "…".
+        // Until the first layout measures it, every button shows.
+        let slot = long_form.toolbar.get();
+        let fit = slot.map_or(Mark::ALL.len(), |slot| {
+            (((slot + TOOL_GAP) / (TOOL + TOOL_GAP)).floor()).max(0.) as usize
+        });
+        let shown = if fit >= Mark::ALL.len() {
+            Mark::ALL.len()
+        } else {
+            fit.saturating_sub(1)
+        };
+        let (front, rest) = Mark::ALL.split_at(shown);
+        let more = (!rest.is_empty()).then(|| self.render_chat_long_form_more(chat, rest, cx));
         let tab = |id: &'static str, label: String, on: bool, preview: bool| {
             let pane_id = pane_id.clone();
             div()
@@ -111,7 +259,7 @@ impl SheprdWindow {
                     this.set_chat_long_form_preview(&pane_id, preview, window, cx);
                 }))
         };
-        let tools = Mark::ALL.into_iter().map(|mark| {
+        let tools = front.iter().map(|&mark| {
             let (glyph, icon, hint) = face(mark);
             let id = selector(mark);
             let pane_id = pane_id.clone();
@@ -119,9 +267,8 @@ impl SheprdWindow {
                 .id(id)
                 .debug_selector(move || id.into())
                 .flex_none()
-                .min_w(px(26.))
+                .w(px(TOOL))
                 .h(px(22.))
-                .px(px(4.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -131,23 +278,28 @@ impl SheprdWindow {
                 .hover(|tool| tool.bg(rgb(theme.active)))
                 .aria_label(SharedString::from(hint.clone()))
                 .tooltip(self.chat_hint(hint))
-                .when(matches!(mark, Mark::Heading | Mark::Bold), |tool| {
-                    tool.font_weight(FontWeight::BOLD)
-                })
-                .when(mark == Mark::Italic, |tool| tool.italic())
-                .children(glyph)
-                .children(icon.map(|path| {
-                    svg()
-                        .path(path)
-                        .size(px(13.))
-                        .text_color(rgb(theme.subtext()))
-                }))
+                .child(self.chat_long_form_glyph(mark, glyph, icon))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     this.format_chat_long_form(&pane_id, mark, window, cx);
                 }))
         });
+        let measure = {
+            let toolbar = long_form.toolbar.clone();
+            canvas(
+                move |bounds, window, _| {
+                    let width = f32::from(bounds.size.width);
+                    if toolbar.get().is_none_or(|old| (old - width).abs() > 0.5) {
+                        toolbar.set(Some(width));
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
+        };
         let status = (long_form.words > 0).then(|| {
             let (icon, ink, label) = match long_form.kept {
                 Kept::Saving => (None, theme.muted, fl!("chat-long-form-saving")),
@@ -174,23 +326,28 @@ impl SheprdWindow {
             };
             div()
                 .debug_selector(|| "chat-long-form-status".into())
-                .flex_none()
+                // It gives up its words before the toolbar its buttons.
+                .flex_shrink(3.)
+                .min_w(px(14.))
+                .overflow_hidden()
                 .flex()
                 .items_center()
                 .gap(px(4.))
                 .text_size(small)
                 .text_color(rgb(ink))
-                .children(icon.map(|path| svg().path(path).size(px(11.)).text_color(rgb(mark))))
-                .child(label)
+                .children(icon.map(|path| {
+                    svg()
+                        .flex_none()
+                        .path(path)
+                        .size(px(11.))
+                        .text_color(rgb(mark))
+                }))
+                .child(div().min_w_0().truncate().child(label))
         });
-        // Too narrow for everything on one line, the buttons wrap onto more
-        // lines and the save state onto its own, so every button stays.
         let header = div()
             .flex()
-            .flex_wrap()
             .items_center()
-            .gap_x(px(12.))
-            .gap_y(px(4.))
+            .gap(px(12.))
             .pb(px(8.))
             .border_b_1()
             .border_color(rgb(theme.active))
@@ -215,13 +372,19 @@ impl SheprdWindow {
             .child(
                 div()
                     .debug_selector(|| "chat-long-form-toolbar".into())
-                    .flex_1()
-                    .min_w(px(56.))
+                    .relative()
+                    // Room for every button when there is; past that it
+                    // shrinks with the save state, keeping one for "…".
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .flex_basis(px(Mark::ALL.len() as f32 * (TOOL + TOOL_GAP)))
+                    .min_w(px(TOOL))
                     .flex()
-                    .flex_wrap()
                     .items_center()
-                    .gap(px(2.))
-                    .children(tools),
+                    .gap(px(TOOL_GAP))
+                    .child(measure)
+                    .children(tools)
+                    .children(more),
             )
             .children(status);
         let body = if long_form.preview {

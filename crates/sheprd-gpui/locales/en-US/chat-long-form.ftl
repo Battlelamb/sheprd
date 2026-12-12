@@ -28,3 +28,5 @@ chat-long-form-partly = Draft too long to keep in full
 chat-long-form-not-saved = Draft not saved
 # The preview's last line when the draft is too long to draw in full.
 chat-long-form-cut = The preview stops here; the whole draft is sent.
+# The toolbar button that lists the formatting buttons a narrow editor has no room for.
+chat-long-form-more = More formatting

@@ -137,38 +137,74 @@ fn the_toolbar_writes_markdown_and_preview_renders_it(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&view, cx), "## plan\n**louder**");
 }
 
+const TOOLS: [&str; 8] = [
+    "chat-long-form-heading",
+    "chat-long-form-bold",
+    "chat-long-form-italic",
+    "chat-long-form-code",
+    "chat-long-form-bullets",
+    "chat-long-form-numbers",
+    "chat-long-form-link",
+    "chat-long-form-code-block",
+];
+
 #[gpui::test]
-fn a_narrow_pane_keeps_every_toolbar_button_in_the_editor(cx: &mut TestAppContext) {
+fn a_narrow_pane_keeps_the_toolbar_on_one_row_with_the_rest_under_more(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, idle(), cx);
     // A narrow reading column, as a narrow pane gives.
-    view.update(cx, |view, _| view.config.chat.max_width = 300);
+    view.update(cx, |view, _| view.config.chat.max_width = 330);
     poll(&view, &program, cx);
     click("chat-long-form", cx);
     poll(&view, &program, cx);
     cx.simulate_input("words to save");
     poll(&view, &program, cx);
+    // The toolbar is measured in one frame and fitted in the next.
+    poll(&view, &program, cx);
     let editor = cx.debug_bounds("chat-long-form-editor").unwrap();
-    for id in [
-        "chat-long-form-heading",
-        "chat-long-form-bold",
-        "chat-long-form-italic",
-        "chat-long-form-code",
-        "chat-long-form-bullets",
-        "chat-long-form-numbers",
-        "chat-long-form-link",
-        "chat-long-form-code-block",
-        "chat-long-form-status",
-    ] {
-        let bounds = cx
-            .debug_bounds(id)
-            .unwrap_or_else(|| panic!("{id} is drawn"));
+    let write = cx.debug_bounds("chat-long-form-write").unwrap();
+    let more = cx.debug_bounds("chat-long-form-more").expect("a … button");
+    let shown: Vec<_> = TOOLS
+        .iter()
+        .filter_map(|id| cx.debug_bounds(id).map(|bounds| (*id, bounds)))
+        .collect();
+    assert!(!shown.is_empty() && shown.len() < TOOLS.len(), "{shown:?}");
+    for (id, bounds) in shown.iter().chain([&("more", more)]) {
         assert!(
-            editor.contains(&bounds.origin) && editor.contains(&bounds.bottom_right()),
-            "{id} {bounds:?} stays inside {editor:?}"
+            (bounds.center().y - write.center().y).abs() < gpui::px(4.),
+            "{id} on the tabs' row"
+        );
+        assert!(
+            editor.contains(&bounds.bottom_right()),
+            "{id} inside the editor"
         );
     }
+    // The rest open from the … button, and one applies its mark.
+    click("chat-long-form-more", cx);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-more-menu").is_some());
+    for id in &TOOLS[shown.len()..] {
+        assert!(cx.debug_bounds(id).is_some(), "{id} in the menu");
+    }
+    click("chat-long-form-code-block", cx);
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-more-menu").is_none());
+    assert_eq!(composer_text(&view, cx), "```\nwords to save\n```");
+}
+
+#[gpui::test]
+fn a_wide_pane_shows_every_toolbar_button_without_more(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+    click("chat-long-form", cx);
+    poll(&view, &program, cx);
+    for id in TOOLS {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+    assert!(cx.debug_bounds("chat-long-form-more").is_none());
 }
 
 #[gpui::test]

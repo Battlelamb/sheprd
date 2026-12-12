@@ -11,7 +11,9 @@ personal session is included.
 - [Preview, dark theme](preview-dark.png).
 - [Write, light theme](write-light.png).
 - [Preview, light theme](preview-light.png).
-- [Narrow window](narrow.png): the toolbar wraps instead of hiding buttons.
+- [Narrow window](narrow.png): the toolbar stays on one row; the buttons
+  that do not fit move under "…".
+- [Narrow window, "…" open](narrow-more.png).
 
 There is no before capture: the composer had no expanded editor.
 
@@ -23,7 +25,8 @@ cargo build --locked -p sheprd-gpui --bin sheprd --features integration-test,moc
 
 Run it with `HERDR_TEST_RICH_CHAT=conversation`,
 `HERDR_TEST_RICH_CHAT_DRAFT` set to the draft,
-`HERDR_TEST_RICH_CHAT_LONG_FORM=write` or `preview`,
+`HERDR_TEST_RICH_CHAT_LONG_FORM=write`, `preview`, or `more` (the "…" menu
+open),
 `HERDR_TEST_RICH_CHAT_CAPTURE=/absolute/output.png`, and `--sidebar-test`.
 Set `HERDR_TEST_RICH_CHAT_THEME=light` or `HERDR_TEST_RICH_CHAT_SIZE=narrow`
 for the other variants; the collapsed capture uses `HERDR_TEST_RICH_CHAT=user`

@@ -174,11 +174,11 @@ for attempt in 1 2 3 4 5; do
     echo "hdiutil create failed (attempt $attempt of 5); retrying in ${apple_retry_delay}s" >&2
     sleep "$apple_retry_delay"
 done
-# Installed updaters reject any release carrying an asset over 256 MiB.
+# Match sheprd-updater's per-asset limit before notarization and after stapling.
 check_dmg_size() {
     local size
     size=$(wc -c < "$tmp/Sheprd.dmg" | tr -d ' ')
-    ((size <= 268435456)) || fail "Disk image exceeds installed updaters' 256 MiB limit ($size bytes)"
+    ((size <= 1024 * 1024 * 1024)) || fail "Disk image exceeds the updater's 1 GiB limit ($size bytes)"
 }
 check_dmg_size
 sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$tmp/Sheprd.dmg"

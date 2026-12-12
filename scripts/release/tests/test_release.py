@@ -573,11 +573,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(update.exists())
         self.assertFalse(list(self.work.glob(".herdr-sign.*")))
         (app / ("x" * 101)).unlink()
-        # A DMG above installed updaters' 256 MiB limit fails before notarization.
+        # A DMG one byte over 1 GiB fails before notarization.
+        dmg_limit = 1024 ** 3
         before_oversized_hdiutil = len((self.work / "log").read_text().splitlines())
-        self.env["MOCK_HDIUTIL_SIZE"] = str(268435456 + 1)
+        self.env["MOCK_HDIUTIL_SIZE"] = str(dmg_limit + 1)
         result = self.run_script("sign-macos.sh", "20260920.3", app, self.work, success=False)
-        self.assertIn("256 MiB", result.stderr)
+        self.assertIn("1 GiB", result.stderr)
         self.assertFalse(output.exists())
         self.assertFalse(update.exists())
         self.assertFalse(list(self.work.glob(".herdr-sign.*")))
@@ -587,12 +588,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(
             any(c[:3] == ["xcrun", "notarytool", "submit"] and c[3].endswith(".dmg") for c in hdiutil_run_calls)
         )
-        # A DMG that fits after hdiutil but grows past 256 MiB during stapling is also rejected.
+        # Exactly 1 GiB reaches stapling, but the final image must still fit.
         before_oversized_staple = len((self.work / "log").read_text().splitlines())
-        self.env["MOCK_HDIUTIL_SIZE"] = str(268435456)
-        self.env["MOCK_STAPLER_DMG_SIZE"] = str(268435456 + 1)
+        self.env["MOCK_HDIUTIL_SIZE"] = str(dmg_limit)
+        self.env["MOCK_STAPLER_DMG_SIZE"] = str(dmg_limit + 1)
         result = self.run_script("sign-macos.sh", "20260920.3", app, self.work, success=False)
-        self.assertIn("256 MiB", result.stderr)
+        self.assertIn("1 GiB", result.stderr)
         self.assertFalse(output.exists())
         self.assertFalse(update.exists())
         self.assertFalse(list(self.work.glob(".herdr-sign.*")))

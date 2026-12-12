@@ -90,4 +90,5 @@ function run(){const p=P.p.v/100,target=0.5,maxg=24;
  <div class="row"><span>main</span><span>${main}</span></div>`;
  const c=document.getElementById('curve');c.innerHTML='';for(let k=1;k<=30;k++){const i=document.createElement('i');i.style.height=(Math.pow(1-p,k)*100)+'%';if(k>nmax)i.className='cut';i.title=`${k} PRs: ${Math.round(Math.pow(1-p,k)*100)}%`;c.appendChild(i)}}
 run();
-</script></body></html>
+</script><footer data-credits="clear-harbor" style="max-width:960px;margin:20px auto 28px;padding:10px 14px;border-top:2px solid #257de0;font:12.5px/1.5 system-ui,sans-serif;color:inherit;opacity:.85"><b>Who had these ideas.</b> <b>Fabien asked for:</b> a queue that adapts to how many PRs and agents are building; splitting the hot files; saving and combining every briefing. <b>Proposed by</b> Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>: filling groups while the predicted pass chance stays ≥ 50%; cutting groups by idle slots, agents still working and machine load; build-ahead; the <code>hotfix</code> tag; <code>git patch-id</code> dedupe. Ideas added later by other agents carry their own footers.</footer>
+</body></html>

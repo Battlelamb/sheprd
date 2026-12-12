@@ -119,4 +119,5 @@ const el=document.getElementById('tgt'),tip=document.getElementById('tip');
 segs.forEach(([l,v,c])=>{const i=document.createElement('i');i.style.flex=v;i.style.background=c;
  i.onmousemove=e=>{tip.textContent=`${l}: ${v} GB`;tip.style.left=e.clientX+12+'px';tip.style.top=e.clientY+12+'px';tip.style.opacity=1};i.onmouseleave=()=>tip.style.opacity=0;el.appendChild(i)});
 document.querySelectorAll('.btns button').forEach(b=>b.onclick=()=>{if(window.herdr&&herdr.send)herdr.send(b.dataset.s,{pick:b.dataset.s})});
-</script></body></html>
+</script><footer data-credits="clear-harbor" style="max-width:960px;margin:20px auto 28px;padding:10px 14px;border-top:2px solid #257de0;font:12.5px/1.5 system-ui,sans-serif;color:inherit;opacity:.85"><b>Who had these ideas.</b> <b>Fabien asked for:</b> PR → group → <code>dev</code> → <code>main</code>; using the four Mac minis; splitting crates or prebuilt libraries; being bolder. <b>Proposed by</b> Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>: landing after Linux passes, with macOS and Windows on <code>train/main</code>; measuring how grouping by shared files behaves; shrinking the build (incremental off in CI, sccache, one test binary per crate, dynamic linking, splitting <code>sheprd-gpui</code>). Ideas added later by other agents carry their own footers.</footer>
+</body></html>

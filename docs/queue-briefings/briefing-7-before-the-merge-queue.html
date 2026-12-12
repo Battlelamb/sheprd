@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Briefing 7 · Before the merge queue</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ed;color:#152c29;font:16px/1.5 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:38px 26px 64px}
+header,.row,.legend{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header,.k,small,output{font:600 12px/1.5 ui-monospace,monospace;letter-spacing:.04em}header{border-bottom:1px solid;padding-bottom:14px}.k,header{text-transform:uppercase}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(42px,6.5vw,76px);line-height:1.02;letter-spacing:-.062em;margin:34px 0 20px;max-width:800px}h2{font-size:clamp(24px,4vw,34px);letter-spacing:-.04em;line-height:1.15;margin:7px 0 14px}h3{font-size:19px;letter-spacing:-.025em;margin:5px 0 7px}
+p{max-width:75ch;color:#415653}b{color:#152c29}.lead{font-size:19px;max-width:68ch}section{margin-top:30px;padding:26px;border-radius:16px;background:#fff}.k,output{color:#007464}
+button{background:transparent;font:inherit;font-size:14px;cursor:pointer;border:1px solid #b7c6bf;color:inherit;border-radius:30px;padding:7px 14px}button:hover,button[aria-pressed=true]{background:#173e37;color:white;border-color:#173e37}.buttons{display:flex;flex-wrap:wrap;gap:7px;margin:20px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 32px}label{font-size:14px;font-weight:550}input{width:100%;display:block;margin:12px 0 4px;accent-color:#037765;cursor:pointer}output{float:right;font-size:14px}
+.big{display:block;font-size:clamp(32px,5vw,52px);letter-spacing:-.055em;font-weight:650;line-height:1.15;font-variant-numeric:tabular-nums}.results{margin:22px 0 12px;padding-top:18px;border-top:1px solid #dde2de}small,.legend,summary,details p{font-size:13px;font-weight:450;letter-spacing:0;color:#546763}small{font-family:inherit}summary{cursor:pointer;font-weight:600}details{margin-top:18px}details p{padding-top:8px}
+#dots{display:grid;grid-template-columns:repeat(43,1fr);gap:4px;padding:10px 0}#dots i{background:#df9c57;border-radius:3px;aspect-ratio:1/1.35}#dots .ok{background:#087968}.legend{justify-content:start;gap:18px}.legend span:before{content:'';display:inline-block;width:10px;height:10px;margin-right:6px;background:#df9c57;border-radius:2px}.legend span:first-child:before{background:#087968}
+.dark{background:#103731;color:white}.dark p,.dark small{color:#cee2dd}.dark output,.dark .k{color:#a9ecd5}.dark input{accent-color:#a9ecd5}.dark .grid{margin:22px 0 8px}.track{height:14px;background:#335c55;position:relative;margin:20px 0 10px;border-radius:3px}.track:after{content:'';position:absolute;left:55.5556%;height:26px;top:-6px;border-left:2px solid white}.track div{height:100%;border-radius:3px}
+article{padding:18px 0 5px;border-top:1px solid #dde2de;margin-top:15px}article p{font-size:15px}footer{margin-top:22px}a{color:#006859}
+@media(max-width:610px){main{padding:20px 13px}section{padding:18px}.grid{grid-template-columns:1fr;gap:16px}.results{grid-template-columns:1fr 1fr;gap:10px}#dots{gap:2px}#dots i{aspect-ratio:1/2}.lead{font-size:17px}header{font-size:10px}}
+.timeline{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:16px 0;font-size:14px}
+.timeline div{padding:12px;background:#e9f5ee;border-radius:8px}
+.timeline:not(.goals) div:nth-child(2){background:#fff0dd}
+.goals b{font-size:19px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:13px 0}
+th,td{text-align:right;border-bottom:1px solid #dde2de;padding:7px}
+th:first-child,td:first-child{text-align:left}
+pre{padding:14px;background:#f5f4ed;overflow:auto;font-size:12px}
+details p,footer{overflow-wrap:anywhere}
+@media(max-width:610px){.timeline{grid-template-columns:1fr}th,td{padding:4px}table{font-size:13px}}
+@media(prefers-color-scheme:dark){
+body{background:#10201e;color:#e9f6ee}section{background:#1a302d}
+p,b,small,.legend,summary,details p{color:#d2e6e1}.k,output{color:#8ee5cc}
+.timeline div,pre{background:#23443c}.timeline:not(.goals) div:nth-child(2){background:#58381d}
+button:hover,button[aria-pressed=true]{background:#a9ecd5;color:#173e37}
+}
+</style>
+<main>
+<header><span>Sheprd &nbsp; / &nbsp; Briefing 7 &nbsp; / &nbsp; Queue experiments</span><span>11–12 Dec 2026 &nbsp; • &nbsp; Offline</span></header>
+<p style="margin-top:18px"><b>Work faster and merge faster in a world of many agents, using less compute.</b></p>
+<h1>What if merging took zero seconds?</h1>
+<p class="lead">The median time from opening a PR to the first CI run on its last observed revision was <b>66 minutes</b>. Even an instant merge at that point would miss the one-hour median target. Could agents catch problems while they’re still writing?</p>
+<section>
+<div class="k">01 &nbsp; / &nbsp; 86 matched pull requests</div>
+<h2>Where could we win back an hour?</h2>
+<p>The median gap from the last observed revision to merge was 57 minutes. In 44 of 86 PRs, an earlier revision had already passed CI. Try shortening either interval. Each square represents one PR, ordered by modelled time.</p>
+<div class="buttons"><button data-a="0" data-b="0">Instant merge</button><button data-a="0" data-b="15">15 min queue</button><button data-a="35" data-b="15">Earlier feedback</button><button data-a="50" data-b="10">Stretch goal</button></div>
+<div class="grid"><label>Time saved before last revision <output id="av"></output><input id="a" type="range" min="0" max="80" step="5" value="0"></label>
+<label>Last revision to merge <output id="bv"></output><input id="b" type="range" min="0" max="60" step="1" value="0"></label></div>
+<div class="grid results" aria-live="polite"><div><span class="big" id="med"></span><small>Modelled median · actual 151 min</small></div><div><span class="big" id="under"></span><small>Under 1 hour · actual 20 of 86</small></div></div>
+<div id="dots" aria-hidden="true"></div><div class="legend"><span>Under an hour</span><span>One hour or more</span></div>
+<details><summary>How the sample and model work</summary><p>Of 112 PRs merged in the snapshot, 86 also opened in the window, had a unique branch name among all 154 PRs, and matched a pull_request CI run by branch during their lifetime. Use the first CI creation timestamp for the last observed head SHA. CI creation approximates when a revision appeared. It cannot isolate coding time or tell us the precise push time. The sample excludes older work. The reason for each revision is unknown.</p><p>For each PR, multiply the opening-to-head interval by the fraction retained, then add the selected fixed time to merge. These scenarios hold revision history fixed and ignore dependencies and scheduling. Medians for separate intervals need not add up to the median total.</p></details>
+<details><summary>How quickly did failures surface?</summary>
+<p>Across all PR CI runs, 42 had a failed Linux or source check, including 26 runs that ultimately showed as cancelled. Count the first such job to finish in each run, across all attempts. The clock starts at run creation and includes waiting for a runner.</p>
+<table><thead><tr><th>First failed check</th><th>Runs</th><th>Median</th><th>Under 10 min</th></tr></thead>
+<tbody><tr><td>Source checks</td><td>21</td><td>1.7 min</td><td>21</td></tr><tr><td>Ubuntu build jobs</td><td>21</td><td>19.4 min</td><td>7</td></tr></tbody></table>
+<p>Job completion is the earliest signal measured here. The snapshot cannot show when an agent saw the failure. Briefing 0’s 26.8 minutes measures successful PR runs from start to finish, a different interval.</p>
+</details>
+<details><summary>Reproduce the measurements from the snapshot</summary>
+<p>From <code>docs/queue-briefings/data/</code>, run this in Python 3 with the supplied <code>analyze.py</code> and three compressed data files. Each row stores the PR number, the two intervals in minutes and whether a different revision passed earlier.</p>
+<pre>from collections import Counter
+from statistics import median
+from analyze import load, WINDOW, minutes, is_linux
+
+runs, jobs, prs = load()
+ci = sorted((r for r in runs if r['name'] == 'CI' and
+             r['event'] == 'pull_request'), key=lambda r: r['created_at'])
+branches = Counter(p['headRefName'] for p in prs)
+rows = []
+for p in prs:
+    branch = p['headRefName']
+    start, end = p['createdAt'], p['mergedAt']
+    if not end or start &lt; WINDOW[0] or end &gt; WINDOW[1] or branches[branch] != 1:
+        continue
+    matches = [r for r in ci if r['head_branch'] == branch
+               and start &lt;= r['created_at'] &lt;= end]
+    if not matches:
+        continue
+    sha = matches[-1]['head_sha']
+    last = next(r['created_at'] for r in matches if r['head_sha'] == sha)
+    green = any(r['head_sha'] != sha and r['conclusion'] == 'success'
+                and r['updated_at'] &lt; last for r in matches)
+    rows.append([p['number'], round(minutes(start, last), 3),
+                 round(minutes(last, end), 3), green])
+
+print(len(rows), sum(green for _, x, y, green in rows))
+print([median(col) for col in zip(*[(x, y, x+y) for _, x, y, _ in rows])])
+print(sum(x+y &lt; 60 for _, x, y, _ in rows))
+cancelled = 0
+groups = {'source': [], 'ubuntu': []}
+for r in ci:
+    failed = [j for j in jobs[r['id']] if j['conclusion'] == 'failure'
+              and is_linux(j['name'])]
+    if failed:
+        cancelled += r['conclusion'] == 'cancelled'
+        first = min(failed, key=lambda j: j['completed_at'])
+        group = 'ubuntu' if 'ubuntu' in first['name'] else 'source'
+        groups[group].append(minutes(r['created_at'], first['completed_at']))
+print(cancelled)
+for name, times in groups.items():
+    print(name, len(times), median(times), sum(t &lt; 10 for t in times))
+</pre></details>
+</section>
+<section class="dark">
+<div class="k">02 &nbsp; / &nbsp; All 112 merges</div><h2>How often can we afford a full run?</h2>
+<p>At the plan’s defaults, 27,272 runner-minutes leave 728 before reaching 250 per merge. Two extra full runs would use that margin. Try changing the number of full groups and retries across the two-day sample.</p>
+<div class="grid"><label>Full platform groups <output id="cv"></output><input id="c" type="range" min="10" max="40" value="24"></label><label>Runs per group <output id="dv"></output><input id="d" type="range" min="1" max="2" step=".05" value="1.5"></label></div>
+<div class="row"><span class="big" id="cost"></span><span>runner-min / merged PR</span></div>
+<div class="track"><div id="bar"></div></div><div class="row"><small id="margin"></small><small>White line · target 250</small></div>
+<p style="margin-top:20px;font-size:14px">The plan keeps 13,369 runner-minutes and adds two nightlies. Estimate the full run cost including mobile by dividing the remaining 13,903 minutes by 38 runs (24 groups × 1.5 plus two nightlies). Actual merge timestamps grouped in 30, 60 and 90 minute windows give 38, 24 and 19 groups. Local builds are excluded. Track their CPU time separately.</p>
+</section>
+<section>
+<div class="k">03 &nbsp; / &nbsp; Ten proposals</div>
+<h2>What to try with 30 agents</h2>
+<p>Keep one PR per feature and the existing plan for <code>dev</code> and <code>main</code>. The experiments below change what happens while agents work. Start with the first three and record the events needed for the last one.</p>
+<article id="checkpoints">
+<div class="k">01 &nbsp; / &nbsp; Integration</div>
+<h3>Build a preview of the next merge while agents write code</h3>
+<p>Each agent offers a stable checkpoint. Combine compatible checkpoints in a disposable checkout. If two changes break each other, notify both authors while they still have the code in front of them.</p>
+<div class="timeline">
+  <div><b>First build</b><br>A1 + B1 pass</div>
+  <div><b>Next checkpoint</b><br>A1 + B1 + C1 fail</div>
+  <div><b>After a fix</b><br>A1 + B1 + C2 pass</div>
+</div>
+<p>Record the exact revisions and send back a reproducer. Only the required checks on the actual landing candidate can authorize a merge.</p>
+</article>
+<article id="pods">
+<div class="k">02 &nbsp; / &nbsp; Virtual pods</div>
+<h3>Share a build without moving anyone’s worktree</h3>
+<p>Try an alternative to the shared directory in briefing 4. Keep each agent’s branch, uncommitted edits and chat in place, even across hosts. Assemble their checkpoints in one warm slot. Dissolving a pod then means dropping its combined checkout. Compare lock waits, conflicts and builds per feature against a shared worktree.</p>
+</article>
+<article id="builds">
+<div class="k">03 &nbsp; / &nbsp; Compilation</div>
+<h3>Let agents request results from a shared scheduler</h3>
+<p>Two agents ask for chat tests and a third asks for protocol tests. If their candidate, toolchain, target and features match, build once and run the union of tests. Return a separate report to each chat. Label combined results explicitly and keep standalone checks where independence matters.</p>
+</article>
+<article id="apis">
+<div class="k">04 &nbsp; / &nbsp; API changes</div>
+<h3>Warn the agents using an interface that just changed</h3>
+<p>Suppose one agent changes a Rust connection method while another writes an iOS caller. Compare the proposed signature with active call sites and show both agents the exact mismatch and checkpoint. Try publishing an example request and response before either side starts implementing.</p>
+</article>
+<article id="duplicate">
+<div class="k">05 &nbsp; / &nbsp; Duplicate work</div>
+<h3>Offer the second implementer a different job</h3>
+<p>Briefing 6 found two worktrees touching 59 of the same files. If their goals also match, offer to split responsibility. One agent can finish Android MCP settings while the other tests failure cases and checks iOS parity. Keep both histories and ask before changing assignments.</p>
+</article>
+<article id="review">
+<div class="k">06 &nbsp; / &nbsp; Review</div>
+<h3>Turn review findings into regression tests that run early</h3>
+<p>Does reconnecting lose a recording? Link a reproducing test to the finding, the fix and the affected feature. On the next recording change, run it early even if the agent edited a different module. Count how many regressions this catches before the full suite.</p>
+</article>
+<article id="throughput">
+<div class="k">07 &nbsp; / &nbsp; Scheduling</div>
+<h3>Measure features landed per minute of compute</h3>
+<p>Briefing 5 stops adding PRs below a 50% chance of passing. Try optimising for throughput. If PRs pass independently with probability 0.9 and a failed group lands nothing on its first try, the expected first-pass yield is <code>n × 0.9ⁿ</code>.</p>
+<table><thead><tr><th>PRs</th><th>Group passes</th><th>Expected PRs landed on first try</th></tr></thead>
+<tbody><tr><td>4</td><td>65.6%</td><td>2.62</td></tr><tr><td>6</td><td>53.1%</td><td>3.19</td></tr><tr><td>10</td><td>34.9%</td><td>3.49</td></tr><tr><td>15</td><td>20.6%</td><td>3.09</td></tr></tbody></table>
+<p>Ten beats six in this example if attempts cost the same. Replay with measured build times, correlated failures, recovery costs and a limit on how long the oldest PR can wait.</p>
+</article>
+<article id="recovery">
+<div class="k">08 &nbsp; / &nbsp; Recovery</div>
+<h3>Race the fix against a smaller candidate</h3>
+<p>When a group of 12 fails, give the author the evidence. If a slot is free, test the group without the suspected change and its dependents. The remaining PRs can land once their candidate passes every required check. A passing subset alone cannot establish blame.</p>
+</article>
+<article id="preview">
+<div class="k">09 &nbsp; / &nbsp; Product review</div>
+<h3>Try tomorrow’s Sheprd today</h3>
+<p>Offer a separate preview of the latest combined build with a list of included PRs and platform results. Try recording a device while using a redesigned menu, then attach a reproducer to that exact combination with consent. Keep the preview isolated from normal app data and release publishing.</p>
+</article>
+<article id="replay">
+<div class="k">10 &nbsp; / &nbsp; Simulation</div>
+<h3>Replay a day of work before changing the queue</h3>
+<p>Record checkpoint arrivals, dependency edges, slot occupancy, CPU time and when agents are waiting. Replay the same day with shared builds, different batch sizes or half the machines. Run promising policies in observation mode and compare their predictions with what actually happened.</p>
+</article>
+</section>
+<section>
+<div class="k">04 &nbsp; / &nbsp; First trial</div>
+<h2>Would agents actually finish sooner?</h2>
+<p>Offer one spare warm slot to a small group of agents. Keep the normal merge path. Compare similar tasks with and without early integration, measuring time from the original prompt to a usable feature. Include local and runner CPU time so moving a build between machines cannot masquerade as a saving.</p>
+<div class="timeline goals">
+<div><b>Under 10 min</b><br>90th percentile to an actionable Linux failure</div>
+<div><b>Under 5%</b><br>Agent time blocked on builds</div>
+<div><b>50% less</b><br>Total CPU time per merged feature</div>
+</div>
+<small>Proposed targets. The snapshot lacks agent wait and CPU measurements. Collect those baselines before judging the trial.</small>
+</section>
+<footer><small>Source &nbsp;·&nbsp; Sheprd docs/queue-briefings/data/ &nbsp;·&nbsp; runs.jsonl.gz, jobs.jsonl.gz, prs.json.gz and analyze.py &nbsp;·&nbsp; Scenario controls run locally.</small></footer>
+</main>
+<script>
+// PR, minutes before and after the final observed revision, earlier successful revision.
+const rows = [
+  [2325, 13.55, 36.133, true],
+  [2324, 0.05, 11.967, false],
+  [2311, 11.533, 10.183, true],
+  [2306, 65.583, 84.267, false],
+  [2304, 6.4, 13.7, true],
+  [2302, 11.85, 181.717, false],
+  [2301, 66.467, 102.9, false],
+  [2300, 37.483, 72.617, false],
+  [2299, 0.067, 63.033, false],
+  [2297, 17.55, 21.133, true],
+  [2296, 44.883, 24.133, false],
+  [2295, 117.233, 59.717, true],
+  [2294, 74.017, 65.067, true],
+  [2293, 0.05, 16.25, false],
+  [2292, 0.05, 47.033, false],
+  [2289, 98.1, 115.717, true],
+  [2288, 2.067, 31.167, false],
+  [2287, 0.05, 19.833, false],
+  [2286, 1.283, 75.317, false],
+  [2285, 0.05, 48.433, false],
+  [2284, 0.05, 19.117, false],
+  [2283, 0.05, 14.05, false],
+  [2282, 774.2, 51.383, true],
+  [2281, 499.05, 92.833, true],
+  [2280, 28.833, 9.5, false],
+  [2279, 31.55, 9.767, false],
+  [2278, 50.2, 102.083, true],
+  [2277, 15.867, 57.533, false],
+  [2276, 673.25, 67.283, true],
+  [2275, 116.25, 118.3, true],
+  [2273, 92.3, 525.917, false],
+  [2272, 166.267, 101.7, false],
+  [2271, 21.317, 25.017, true],
+  [2270, 113.633, 46.8, true],
+  [2268, 168.617, 10.483, true],
+  [2267, 94.55, 82.333, true],
+  [2266, 387.067, 52.667, true],
+  [2265, 55.067, 49.317, true],
+  [2264, 66.833, 63.567, true],
+  [2263, 190.8, 16.117, false],
+  [2262, 147.683, 83.317, true],
+  [2261, 189.5, 54.85, true],
+  [2260, 202.083, 57.133, false],
+  [2259, 44.117, 40.417, true],
+  [2258, 254.267, 67.417, true],
+  [2257, 85.9, 50.783, false],
+  [2256, 150.75, 36.0, false],
+  [2255, 528.65, 562.417, true],
+  [2254, 542.65, 132.667, true],
+  [2251, 319.933, 52.067, true],
+  [2250, 4.417, 57.983, false],
+  [2249, 497.65, 93.9, true],
+  [2248, 410.917, 102.317, true],
+  [2247, 0.067, 47.033, false],
+  [2245, 36.583, 67.167, false],
+  [2244, 38.583, 65.8, false],
+  [2243, 26.9, 126.7, false],
+  [2242, 23.717, 41.533, false],
+  [2241, 102.65, 264.567, false],
+  [2240, 149.15, 231.1, true],
+  [2239, 691.783, 39.717, true],
+  [2238, 156.717, 268.383, true],
+  [2237, 70.017, 546.483, true],
+  [2236, 67.7, 97.25, true],
+  [2235, 704.017, 0.7, true],
+  [2234, 0.067, 8.75, false],
+  [2233, 84.4, 145.35, true],
+  [2231, 5.983, 86.767, false],
+  [2230, 599.283, 26.683, true],
+  [2229, 661.467, 25.567, true],
+  [2228, 832.817, 73.833, true],
+  [2227, 0.067, 160.0, false],
+  [2226, 1268.1, 69.683, false],
+  [2225, 19.133, 9.133, true],
+  [2224, 19.383, 5.733, true],
+  [2223, 0.067, 11.15, false],
+  [2222, 0.05, 117.817, false],
+  [2220, 31.517, 32.383, true],
+  [2219, 140.8, 102.733, true],
+  [2218, 246.5, 0.25, true],
+  [2216, 49.033, 75.2, false],
+  [2215, 39.333, 106.033, false],
+  [2214, 17.333, 52.9, false],
+  [2213, 0.067, 80.667, false],
+  [2212, 75.017, 14.867, true],
+  [2211, 224.867, 15.667, false]
+];
+const $ = id => document.getElementById(id);
+function draw() {
+  const saved = Number($('a').value);
+  const delay = Number($('b').value);
+  const groups = Number($('c').value);
+  const retries = Number($('d').value);
+  $('av').textContent = saved + '%';
+  $('bv').textContent = delay + ' min';
+  $('cv').textContent = groups;
+  $('dv').textContent = retries.toFixed(2);
+
+  const times = rows.map(([id, before, after, green]) => ({
+    id, green, actual: before + after, estimate: before * (1 - saved / 100) + delay
+  })).sort((p, q) => p.estimate - q.estimate);
+  const mid = (times.length - 1) / 2;
+  const median = (times[Math.floor(mid)].estimate + times[Math.ceil(mid)].estimate) / 2;
+  $('med').textContent = median.toFixed(1) + ' min';
+  $('under').textContent = times.filter(p => p.estimate < 60).length + ' / ' + times.length;
+  $('dots').replaceChildren(...times.map(p => {
+    const dot = document.createElement('i');
+    if (p.estimate < 60) dot.className = 'ok';
+    dot.title = '#' + p.id + ' · actual ' + Math.round(p.actual) + ' min · scenario ' +
+      p.estimate.toFixed(1) + ' min' + (p.green ? ' · earlier revision passed' : '');
+    return dot;
+  }));
+  for (const button of document.querySelectorAll('button')) {
+    const active = Number(button.dataset.a) === saved && Number(button.dataset.b) === delay;
+    button.setAttribute('aria-pressed', String(active));
+  }
+
+  // Rounded snapshot totals from analyze.py, including the two nightly runs.
+  const kept = 13369;
+  const perRun = (27272 - kept) / 38;
+  const cost = (kept + (groups * retries + 2) * perRun) / 112;
+  $('cost').textContent = cost.toFixed(1);
+  $('bar').style.width = (cost / 450 * 100) + '%';
+  $('bar').style.background = cost < 250 ? '#91e3c3' : '#f4b36f';
+  $('margin').textContent = Math.abs(250 - cost).toFixed(1) +
+    ' min ' + (cost < 250 ? 'under' : 'over') + ' target';
+}
+for (const button of document.querySelectorAll('button')) {
+  button.onclick = () => {
+    $('a').value = button.dataset.a;
+    $('b').value = button.dataset.b;
+    draw();
+  };
+}
+for (const input of document.querySelectorAll('input')) input.oninput = draw;
+draw();
+</script></html>

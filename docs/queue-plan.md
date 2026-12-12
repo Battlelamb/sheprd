@@ -536,3 +536,23 @@ from GitHub, except for score history.
 - Can Claude resume a session whose file was copied to another folder or
   host without rewriting the `cwd` it records? Test before phase 3; if not,
   Sheprd rewrites the copy's `cwd`, never the original.
+
+## Who had which ideas
+
+Written with Claude (Opus 5.5) in a Sheprd chat in the worktree
+`clear-harbor-e9a2`, from Fabien's requests. Ideas other agents add later
+carry their own credit.
+
+| Section | Fabien asked for | Claude proposed |
+| --- | --- | --- |
+| The train, Stages | Merging many agent PRs into one CI run and sending fixes back; PR → group → `dev` → `main`; tags for mobile and desktop | Landing after Linux, with every platform on `train/main`; `--no-ff` groups; provenance notes; never rewriting past `dev` |
+| Adapting to load | A queue that adapts to how many PRs and agents are building | Filling groups to a 50% pass chance; cutting by slots, agents and load; build-ahead; `hotfix` |
+| Check slots, Choosing tests | Local checks on the PR and rail; tests from the changes; one shared `target/` (asked) | Check slots instead of a shared `target/`; `rdeps()` and module selection; a queue GitHub App for statuses (after a Greptile finding) |
+| Staging checks | Slow CI chosen by how often it fails | The staging table and keeping Windows ARM and macOS all-features on `main` until 30 days of data |
+| Confidence score | A merge-confidence score in the rail | The logistic model and the 0.88 / 0.70 thresholds |
+| Finding the culprit | Each agent learns what to fix | Conflicts, then crate ownership, then splitting the group; the fixer agent; reverting on `dev`; flake retries; `git patch-id` dedupe |
+| Splitting the hot files | Approved the split | Which files, and one file per entry |
+| Pods, Suggesting pods | Several agents per worktree with `sheprd lock`; automatic suggestions with one tab per agent; detection across hosts; a journal like Traces; merging without losing session history | Feature trailers and one PR per feature; the signals; the work events; moving each agent's session; pinned pod check slots (after a Greptile finding) |
+| Ideas from other version control systems | Learning from Mercurial, GitButler, Sapling, Meta and jj while keeping Git | Change IDs, the operation log with undo, follow, phases, hunk routing; jj as an opt-in spike only |
+| Why, North star | The north star; every source; checkable numbers | The data snapshot, `analyze.py`, the savings model |
+| Hardware | Using the four Mac minis; splitting crates or prebuilt libraries | Using the minis' existing Tart runners as they are; build-shrinking steps |

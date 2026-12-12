@@ -81,7 +81,7 @@ fn most_agent_steps(steps: &[PlannedStep]) -> usize {
     };
     let own = usize::from(matches!(
         step.call.step.kind(),
-        Kind::Agent | Kind::IssueAgents | Kind::PrAgents | Kind::PromptAgent
+        Kind::Agent | Kind::IssueAgents | Kind::PrAgents | Kind::PrLand | Kind::PromptAgent
     ));
     let instead = match &step.on_failure {
         Failure::Branch(instead) => most_agent_steps(instead),

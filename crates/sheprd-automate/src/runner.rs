@@ -255,6 +255,7 @@ pub fn execute(
             store: &store,
             drive,
             gh: settings.gh.as_deref(),
+            sheprd: settings.sheprd.as_deref(),
             run: job.run,
             script_path: &job.path,
             script_name: &job.source.name,
@@ -265,6 +266,7 @@ pub fn execute(
             reserved: &reserved,
             reserve_agent: &reserve_agent,
             pr: (trigger.for_each == Some(InputKind::Pr) && !trigger.batch).then_some(&pr),
+            picked: job.input.is_some() && !job.on_pr,
             now,
         };
         let agents_before = agents.get();
@@ -328,7 +330,7 @@ pub fn execute(
                     None => resolved.call.to_string(),
                 };
                 let kind = call.step.kind().name();
-                if call.step.kind() == Kind::RailPanel {
+                if matches!(call.step.kind(), Kind::RailPanel | Kind::PrLand) {
                     progress.suppress();
                 } else {
                     let total_steps = pass_steps_done.saturating_add(walker.remaining().max(1));

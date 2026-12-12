@@ -213,3 +213,47 @@ fn bound_plans_are_single_destination_and_require_fresh_approval() {
     assert!(draft::check(&status, draft(&unbound), None).is_err());
     assert!(!dir.path().join(".herdr").exists());
 }
+
+#[test]
+fn queued_target_requires_the_same_host_workspace_branch_and_boot() {
+    let (_dir, status) = fixture();
+    let repo = &status.repos[0];
+    let git = sheprd_client::new_command("git")
+        .args(["init", "--quiet", "-b", "topic", repo])
+        .status()
+        .unwrap();
+    assert!(git.success());
+    let mut layout = Layout {
+        connected: true,
+        boot: "boot1".into(),
+        working: 0,
+        workspaces: vec![hub::Workspace {
+            id: "w1".into(),
+            label: "Lumen".into(),
+            cwd: repo.clone(),
+            branch: Some("topic".into()),
+            worktree: None,
+            session: None,
+            chats: vec![],
+            terminals: vec![],
+        }],
+    };
+    let target = targets(&layout, &status.repos).pop().unwrap();
+    let space = report::ConfirmedSpace {
+        target: target.id,
+        workspace: target.workspace,
+        repo: target.repo,
+        cwd: target.cwd,
+        branch: target.branch,
+        script_hash: "revision".into(),
+    };
+    assert!(still_current(&layout, &space));
+    layout.boot = "boot2".into();
+    assert!(!still_current(&layout, &space));
+    layout.boot = "boot1".into();
+    layout.workspaces[0].id = "w2".into();
+    assert!(!still_current(&layout, &space));
+    layout.workspaces[0].id = "w1".into();
+    std::fs::write(Path::new(repo).join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    assert!(!still_current(&layout, &space));
+}

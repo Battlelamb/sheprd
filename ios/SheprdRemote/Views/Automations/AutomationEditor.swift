@@ -98,7 +98,11 @@ struct AutomationEditor: View {
             TextField("Review documentation changes every weekday…", text: $draft.task, axis: .vertical)
                 .lineLimit(3...10)
             if let chat {
-                RouteLink(.chat(PaneKey(device: device, pane: chat), title: "Draft automation")) {
+                // This editor is a view destination. A value push would remove it.
+                NavigationLink {
+                    Route.chat(PaneKey(device: device, pane: chat), title: "Draft automation")
+                        .screen.makesRoomForConnectionToast().offStackPath()
+                } label: {
                     Label("Open drafting chat", systemImage: "bubble.left")
                 }
                 Text("Copy the Luau reply back here and review it. No agent can approve a script.").font(.caption)

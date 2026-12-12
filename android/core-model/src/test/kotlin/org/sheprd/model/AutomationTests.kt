@@ -45,4 +45,16 @@ class AutomationTests {
         assertEquals("true", wire.getValue("merged").jsonPrimitive.content)
         assertEquals("false", wire.getValue("reviews").jsonPrimitive.content)
     }
+
+    @Test
+    fun queuedRunWaitsForNewManualHistoryAndThenStopsPolling() {
+        val previous = AutomationRun(42, 1, "completed", "manual")
+        val scheduled = AutomationRun(43, 2, "running", "schedule")
+        val pending = requireNotNull(PendingAutomationRun(42).afterRefresh(listOf(previous, scheduled)))
+        assertTrue(pending.waiting)
+        assertNull(pending.afterRefresh(listOf(previous.copy(id = 44))))
+        var unresolved = pending
+        repeat(10) { unresolved = requireNotNull(unresolved.afterRefresh(emptyList())) }
+        assertFalse(unresolved.waiting)
+    }
 }

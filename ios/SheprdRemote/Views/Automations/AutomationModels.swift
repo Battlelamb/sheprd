@@ -71,6 +71,19 @@ struct AutomationRun: Decodable, Identifiable, Sendable {
     var date: Date { Date(timeIntervalSince1970: TimeInterval(started)) }
 }
 
+/// A successful submission acknowledges queueing. Only a newer manual run
+/// changes that state. Keep the baseline across reconnects and pull-to-refresh.
+struct PendingAutomationRun {
+    let previous: Int
+    var remaining = 10
+    var waiting: Bool { remaining > 0 }
+
+    func afterRefresh(_ runs: [AutomationRun]) -> Self? {
+        if runs.contains(where: { $0.id > previous && $0.reason == "manual" }) { return nil }
+        return Self(previous: previous, remaining: max(remaining - 1, 0))
+    }
+}
+
 struct AutomationRecord: Decodable, Sendable {
     let run: AutomationRun
     let steps: [Step]

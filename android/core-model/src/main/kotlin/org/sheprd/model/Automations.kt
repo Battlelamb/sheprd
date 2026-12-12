@@ -66,6 +66,14 @@ data class AutomationRun(
     val detail: String? = null, val trigger: String? = null,
 )
 
+/** Submission precedes the first history row. Scheduled runs are unrelated. */
+data class PendingAutomationRun(val previous: Long, val remaining: Int = 10) {
+    val waiting get() = remaining > 0
+    fun afterRefresh(runs: List<AutomationRun>): PendingAutomationRun? =
+        if (runs.any { it.id > previous && it.reason == "manual" }) null
+        else copy(remaining = (remaining - 1).coerceAtLeast(0))
+}
+
 @Serializable
 data class AutomationRecord(val run: AutomationRun, val steps: List<Step>) {
     @Serializable

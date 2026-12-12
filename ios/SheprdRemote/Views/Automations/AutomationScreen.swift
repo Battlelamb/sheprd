@@ -37,7 +37,9 @@ struct AutomationScreen: View {
     @State private var target = ""
     @State private var editor = false
     @State private var generation = UUID()
-    @State private var submitted = false
+    @State private var pending: PendingAutomationRun?
+    @State private var refresh = UUID()
+    private var waiting: Bool { pending?.waiting == true }
 
     private var machine: Fleet.Machine? { model.fleet.machines.first { $0.id == device } }
     private var online: Bool { machine.map { Fleet.isOnline($0.status) && !$0.stale } ?? false }
@@ -53,7 +55,15 @@ struct AutomationScreen: View {
                 if loading || busy { ProgressView(busy ? "Submitting to \(host)…" : "Reading automations…") }
                 if let message { Text(message) }
                 if let errorText { Text(errorText).foregroundStyle(Tokens.StatusInk.blocked) }
-                if errorText != nil || submitted {
+                if let pending {
+                    if pending.waiting {
+                        Text("Waiting for a new run in history…")
+                    } else {
+                        Text("Submission unresolved. Check history on this computer before running again.")
+                        Button("I checked history") { self.pending = nil; message = nil }.disabled(!fresh)
+                    }
+                }
+                if errorText != nil || pending != nil {
                     Button("Refresh history") { Task { await load() } }.disabled(!online || busy || loading)
                 }
             }
@@ -91,7 +101,7 @@ struct AutomationScreen: View {
         }
         .navigationTitle(watch != nil ? "Watch for changes" : scriptID == nil ? "Automations" : snapshot?.scripts.first?.name ?? "Automation")
         .refreshable { await load() }
-        .task(id: "\(online)-\(phase)-\(editor)-\(machine?.connectionID?.uuidString ?? "")") {
+        .task(id: "\(refresh)-\(online)-\(phase)-\(editor)-\(machine?.connectionID?.uuidString ?? "")") {
             generation = UUID()
             loading = false
             if machine == nil || machine?.status == .revoked { snapshot = nil }
@@ -101,8 +111,8 @@ struct AutomationScreen: View {
                 return
             }
             await load()
-            while !Task.isCancelled && snapshot?.scripts.contains(where: { $0.running != nil }) == true {
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            while !Task.isCancelled && errorText == nil && (waiting || snapshot?.scripts.contains(where: { $0.running != nil }) == true) {
+                do { try await Task.sleep(for: .seconds(waiting ? 2 : 5)) } catch { return }
                 if intent == nil && !busy { await load() }
                 if errorText != nil { return }
             }
@@ -255,7 +265,7 @@ struct AutomationScreen: View {
                 if chosen?.supportsRun == true {
                     Button("Run now", systemImage: "play") {
                         confirm("run", script, target: needsSpace ? target : nil)
-                    }.disabled(!data.ready || (needsSpace && !match) || submitted)
+                    }.disabled(!data.ready || (needsSpace && !match) || pending != nil)
                 } else { Text("Use desktop for this input type.") }
             }
             if let run = script.running {
@@ -300,12 +310,17 @@ struct AutomationScreen: View {
     private func submit(_ item: AutomationIntent) {
         guard fresh else { return }
         busy = true
-        if item.request.action == "run" { submitted = true }
+        let previous = snapshot?.scripts.first?.runs?.map(\.id).max() ?? 0
         Task {
-            do { message = try await model.fleet.automationAction(device, item).message }
-            catch { message = "\(error.localizedDescription) Check history before trying again." }
+            do {
+                message = try await model.fleet.automationAction(device, item).message
+                if item.request.action == "run" { pending = PendingAutomationRun(previous: previous) }
+            } catch {
+                message = "\(error.localizedDescription) Check history before trying again."
+                if item.request.action == "run" { pending = PendingAutomationRun(previous: previous, remaining: 0) }
+            }
             busy = false
-            await load()
+            refresh = UUID()
         }
     }
 
@@ -325,12 +340,16 @@ struct AutomationScreen: View {
                 }
                 selected = true
             }
-            if let row = data.scripts.first, row.running != nil || row.last?.id != snapshot?.scripts.first?.last?.id { submitted = false }
+            if let submission = pending {
+                pending = submission.afterRefresh(data.scripts.first?.runs ?? [])
+                if pending == nil { message = nil }
+            }
             snapshot = data
             observed = Date()
             errorText = nil
         } catch {
             if generation == current && !Task.isCancelled {
+                pending?.remaining = 0
                 errorText = "\(error.localizedDescription) Check that this computer supports mobile automations."
             }
         }

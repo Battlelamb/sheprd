@@ -14,7 +14,7 @@ Writing scripts:
 Running them on this host:
   approve FILE [--hash H]    Approve a script's exact text after reading its plan
   status | list              Scripts, their state and next firing, recent runs
-  run-now SCRIPT [--trigger NAME|N] [--space ID|PATH... | --pane ID... | --pr [REPO#]N... | --issue [REPO#]N... | --repo PATH... | --file PATH...]
+  run-now SCRIPT [--trigger NAME|N] [--space ID|PATH... | --confirmed-space JSON | --pane ID... | --pr [REPO#]N... | --issue [REPO#]N... | --repo PATH... | --file PATH...]
                              Start a trigger or action by hand on 1..N items
   pause|resume SCRIPT|--all  Stop or restart scheduling
   disable|enable SCRIPT      Turn a script off or back on

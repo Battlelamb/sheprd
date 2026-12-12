@@ -37,7 +37,12 @@ The Android app has the same actions in its workspace and computer menus.
   plans and logs as sensitive. An agent link requires a matching live pane
   and workspace on that computer.
 - **Run now** asks you to confirm the computer, script, trigger and plan.
-  Select one open workspace for a space trigger. A trigger without inputs
+  Select one open workspace for a space trigger. The host passes the selection
+  through `run-now --confirmed-space`. Before running, the scheduler checks
+  the script revision, repository, open workspace, checkout and branch again
+  with the host. If the host is unavailable or the target changed, review the
+  selection again. Update both host and scheduler for this check.
+  A trigger without inputs
   runs its full action. Use desktop for other inputs, ambiguous checkouts,
   or scripts that depend on worktree setup commands. Pause and disable affect
   future firings. Stopping the current run does not undo completed steps.
@@ -136,7 +141,9 @@ Use an updated computer with the automation tools installed. Demo mode
 and the sidebar opt-out block these calls. Offline summaries can be stale.
 No writes are queued on the phone. If the connection drops while submitting,
 refresh history or inspect the file on the computer before trying again.
-A submission acknowledges a request, not a completed run. The computer keeps
+After submission the detail screen checks history up to ten times for a newer
+manual run. It never retries the submission automatically. If the outcome is
+uncertain, check the host history before confirming another run. The computer keeps
 up to 4,096 device-scoped receipts for seven days. Repeating the same intent
 returns its recorded result or an uncertain outcome without resubmitting.
 A new confirmation is a new intent.

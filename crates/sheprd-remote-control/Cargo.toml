@@ -31,7 +31,7 @@ server = [
     "dep:listeners",
     "dep:maud",
     "dep:mdns-sd",
-    "dep:sheprd-automation",
+    "sheprd-automation/engine",
     "dep:sheprd-backend",
     "dep:sheprd-session",
     "dep:percent-encoding",
@@ -136,7 +136,7 @@ quinn          = { optional = true, workspace = true }
 rcgen          = { optional = true, workspace = true }
 resvg          = { optional = true, workspace = true }
 rustls         = { optional = true, workspace = true }
-sheprd-automation = { features = ["engine"], optional = true, workspace = true }
+sheprd-automation.workspace = true
 sheprd-backend = { optional = true, workspace = true }
 sheprd-core-client.workspace = true
 sheprd-session = { optional = true, workspace = true }

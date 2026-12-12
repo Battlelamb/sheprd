@@ -37,11 +37,15 @@ struct AutomationRunScreen: View {
                         if let agent = step.agent, problem == nil {
                             let key = PaneKey(device: device, pane: agent.pane)
                             if agent.chat && model.fleet.chatItems.contains(where: { $0.key == key && $0.workspace.id == agent.workspace }) {
-                                RouteLink(.chat(key, title: "Automation")) { Text("Open agent") }
+                                NavigationLink {
+                                    Route.chat(key, title: "Automation").screen.makesRoomForConnectionToast().offStackPath()
+                                } label: { Text("Open agent") }
                             } else if !agent.chat && model.fleet.terminalItems.contains(where: {
                                 $0.computer.device == device && $0.workspace.id == agent.workspace && $0.terminal.panes.contains { $0.pane == agent.pane }
                             }) {
-                                RouteLink(.term(key, title: "Automation")) { Text("Open terminal") }
+                                NavigationLink {
+                                    Route.term(key, title: "Automation").screen.makesRoomForConnectionToast().offStackPath()
+                                } label: { Text("Open terminal") }
                             } else { Text("Original agent no longer available.") }
                         } else if step.had_agent == true { Text("Original agent no longer available.") }
                     }

@@ -212,10 +212,19 @@ fn targets(layout: &Layout, repos: &[String]) -> Vec<Target> {
             let git = gix::open(cwd).ok()?;
             let common = git.common_dir().canonicalize().ok()?;
             let branch = git.head_name().ok()?.map(|name| name.shorten().to_string());
+            let detached = if branch.is_none() {
+                Some(git.head_id().ok()?.to_string())
+            } else {
+                None
+            };
             let (repo, _) = roots.iter().find(|(_, dir)| *dir == common)?;
             let id = digest(format!(
                 "{}\0{}\0{}\0{}\0{:?}",
-                layout.boot, ws.id, repo, cwd, branch
+                layout.boot,
+                ws.id,
+                repo,
+                cwd,
+                (&branch, detached, common)
             ));
             Some(Target {
                 id,
@@ -228,6 +237,17 @@ fn targets(layout: &Layout, repos: &[String]) -> Vec<Target> {
             })
         })
         .collect()
+}
+
+pub(crate) fn still_current(layout: &Layout, space: &report::ConfirmedSpace) -> bool {
+    targets(layout, std::slice::from_ref(&space.repo))
+        .iter()
+        .any(|target| {
+            target.id == space.target
+                && target.workspace == space.workspace
+                && target.cwd == space.cwd
+                && target.branch == space.branch
+        })
 }
 
 #[derive(Deserialize)]
@@ -509,7 +529,18 @@ fn dispatch(status: &Status, layout: &Layout, request: &Request) -> Result<Value
                         .into_iter()
                         .find(|x| x.id == *key && script.repo.as_ref().is_none_or(|r| r == &x.repo))
                         .ok_or_else(changed)?;
-                    args.extend(["--space".to_owned(), target.cwd]);
+                    let expected = report::ConfirmedSpace {
+                        target: target.id,
+                        workspace: target.workspace,
+                        cwd: target.cwd,
+                        repo: target.repo,
+                        branch: target.branch,
+                        script_hash: script.hash.clone(),
+                    };
+                    args.extend([
+                        "--confirmed-space".to_owned(),
+                        serde_json::to_string(&expected).map_err(|_| changed())?,
+                    ]);
                 }
                 _ => {
                     return Err(invalid(

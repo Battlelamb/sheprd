@@ -45,4 +45,18 @@ final class AutomationTests: XCTestCase {
         XCTAssertFalse(AutomationWatch(slug: "x/y", number: 1, checks: false, reviews: false,
                                        conflicts: false, merged: false).selected)
     }
+
+    func testQueuedRunWaitsForManualHistoryAndEventuallyStopsPolling() throws {
+        let previous = AutomationRun(id: 42, started: 1, state: "completed", reason: "manual",
+                                     step: nil, finished: nil, tokens: nil, detail: nil, trigger: nil)
+        let scheduled = AutomationRun(id: 43, started: 2, state: "running", reason: "schedule",
+                                      step: 1, finished: nil, tokens: nil, detail: nil, trigger: nil)
+        var pending = PendingAutomationRun(previous: 42)
+        pending = try XCTUnwrap(pending.afterRefresh([previous, scheduled]))
+        XCTAssertTrue(pending.waiting)
+        XCTAssertNil(pending.afterRefresh([AutomationRun(id: 44, started: 3, state: "completed", reason: "manual",
+                                                        step: nil, finished: 4, tokens: nil, detail: nil, trigger: nil)]))
+        for _ in 0..<10 { pending = try XCTUnwrap(pending.afterRefresh([])) }
+        XCTAssertFalse(pending.waiting)
+    }
 }

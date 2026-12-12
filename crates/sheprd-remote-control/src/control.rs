@@ -171,6 +171,10 @@ pub struct DeviceId(pub String);
 pub enum Request {
     /// Whether the daemon runs, where it listens, and who is connected.
     Status,
+    /// Recheck one phone-selected workspace immediately before a queued run.
+    VerifyAutomationSpace {
+        space: Box<sheprd_automation::report::ConfirmedSpace>,
+    },
     /// Starts a pairing, or rotates the token of the open one: the QR the
     /// dialog shows. Each call voids the previous token.
     Pair,

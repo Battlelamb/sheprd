@@ -50,7 +50,7 @@ internal fun AutomationScreen(
     var last by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var submitted by remember { mutableStateOf(false) }
+    var submission by remember(route) { mutableStateOf<PendingAutomationRun?>(null) }
     var confirm by remember { mutableStateOf<Confirmation?>(null) }
     var active by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -79,24 +79,27 @@ internal fun AutomationScreen(
                 } else {
                     val response = client.automations(bearer, route.script)
                     if (!isActive) return@LaunchedEffect
-                    if (response.scripts.firstOrNull()?.last?.id != inventory?.scripts?.firstOrNull()?.last?.id) submitted = false
+                    submission?.let {
+                        submission = it.afterRefresh(response.scripts.firstOrNull()?.runs.orEmpty())
+                        if (submission == null) message = null
+                    }
                     inventory = response
                     if (!selected) {
                         project = response.targets.firstOrNull { it.workspace == route.workspace }?.repo
                         selected = true
                     }
-                    if (response.scripts.firstOrNull()?.running != null) submitted = false
                 }
                 issue = null
                 last = DateFormat.getTimeInstance().format(Date())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                submission = submission?.copy(remaining = 0)
                 issue = "${e.message} · Check that this computer supports mobile automations."
                 break
             } finally { loading = false }
-            if (route.editing || (record?.run?.state != "running" && inventory?.scripts?.none { it.running != null } != false)) break
-            do { delay(5000) } while (busy || confirm != null)
+            if (route.editing || (submission?.waiting != true && record?.run?.state != "running" && inventory?.scripts?.none { it.running != null } != false)) break
+            do { delay(if (submission?.waiting == true) 2000L else 5000L) } while (busy || confirm != null)
         } while (isActive)
     }
     val data = inventory
@@ -140,6 +143,13 @@ internal fun AutomationScreen(
                 }
                 issue?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 message?.let { Text(it) }
+                submission?.let {
+                    if (it.waiting) Text("Waiting for a new run in history…")
+                    else {
+                        Text("Submission unresolved. Check history on this computer before running again.")
+                        TextButton(enabled = fresh, onClick = { submission = null; message = null }) { Text("I checked history") }
+                    }
+                }
                 if (data != null && !data.ready) Text(if (data.paused) "Scheduling paused on this computer" else "Scheduler stopped. Start it on the computer.")
             }
             when {
@@ -234,7 +244,7 @@ internal fun AutomationScreen(
                 }
                 script != null -> {
                     item {
-                        ScriptActions(data, script, route, fresh, submitted, push) { confirm = it }
+                        ScriptActions(data, script, route, fresh, submission != null, push) { confirm = it }
                         SectionHeader("Recent runs", count = script.runs.size)
                         if (script.runs.isEmpty()) Text("No runs yet")
                     }
@@ -257,13 +267,17 @@ internal fun AutomationScreen(
                         if (busy) return@Button
                         confirm = null
                         busy = true
-                        if (pending.start) submitted = true
+                        val previous = script?.runs?.maxOfOrNull { it.id } ?: 0L
                         scope.launch {
                             try {
                                 val (client, bearer) = fleet.sessionFor(route.device)
                                 message = client.automationAction(bearer, pending.body).message
+                                if (pending.start) submission = PendingAutomationRun(previous)
                             } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) { message = "${e.message} · Check history before trying again." }
+                            catch (e: Exception) {
+                                message = "${e.message} · Check history before trying again."
+                                if (pending.start) submission = PendingAutomationRun(previous, remaining = 0)
+                            }
                             finally { busy = false; refresh++ }
                         }
                     }) { Text(pending.label) }

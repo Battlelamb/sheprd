@@ -207,6 +207,7 @@ struct Arguments {
     trigger: Option<String>,
     panes: Vec<String>,
     spaces: Vec<String>,
+    confirmed_space: Option<String>,
     prs: Vec<String>,
     issues: Vec<String>,
     files: Vec<OsString>,
@@ -253,6 +254,10 @@ impl Arguments {
                 "--trigger" => parsed.trigger = Some(value()?),
                 "--pane" => parsed.panes.push(value()?),
                 "--space" => parsed.spaces.push(value()?),
+                "--confirmed-space" if parsed.confirmed_space.is_none() => {
+                    parsed.confirmed_space = Some(value()?)
+                }
+                "--confirmed-space" => return Err(Error::Unexpected(flag.into())),
                 "--pr" => parsed.prs.push(value()?),
                 "--issue" => parsed.issues.push(value()?),
                 "--step" => parsed.step = Some(value()?),
@@ -320,6 +325,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             "--trigger",
             "--pane",
             "--space",
+            "--confirmed-space",
             "--pr",
             "--issue",
             "--repo",
@@ -471,6 +477,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             input: parse_run_input(
                 parsed.panes,
                 parsed.spaces,
+                parsed.confirmed_space,
                 parsed.prs,
                 parsed.issues,
                 parsed.repos,
@@ -541,6 +548,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
 fn parse_run_input(
     panes: Vec<String>,
     spaces: Vec<String>,
+    confirmed: Option<String>,
     prs: Vec<String>,
     issues: Vec<String>,
     repos: Vec<OsString>,
@@ -554,6 +562,11 @@ fn parse_run_input(
         chosen = Some((flag, input));
         Ok(())
     };
+    if let Some(raw) = confirmed {
+        let space = serde_json::from_str(&raw)
+            .map_err(|_| Error::Unexpected("invalid --confirmed-space".into()))?;
+        take("--confirmed-space", RunInput::confirmed_space(space))?;
+    }
     if !panes.is_empty() {
         take("--pane", RunInput::panes(panes))?;
     }

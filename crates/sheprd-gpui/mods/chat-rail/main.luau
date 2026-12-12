@@ -251,7 +251,7 @@ local function pull_requests_section(state, chat)
 		return nil
 	end
 	local labels = chat.labels or {}
-	local folded = is_folded(state, "pull_requests", chat.busy)
+	local folded = is_folded(state, "pull_requests", false)
 	local section = ui.column({ gap = "small" })
 	table.insert(
 		section,

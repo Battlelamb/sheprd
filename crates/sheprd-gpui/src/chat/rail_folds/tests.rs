@@ -17,6 +17,25 @@ fn running_work_keeps_the_plan_open_and_folds_files_to_a_line() {
 }
 
 #[core::prelude::v1::test]
+fn pull_requests_stay_where_the_user_left_them_across_commands() {
+    let mut folds = RailFolds::default();
+    let section = RailSection::PullRequests;
+    let mut now = Instant::now();
+    folds.follow(false, now);
+    for (click, open) in [(false, true), (true, false), (true, true)] {
+        if click {
+            folds.toggle(section, false, now);
+        }
+        for busy in [true, false] {
+            folds.follow(busy, now);
+            assert_eq!(folds.is_open(section, busy), open);
+            now += std::time::Duration::from_millis(300);
+            assert_eq!(folds.shown(section, busy, now), if open { 1. } else { 0. });
+        }
+    }
+}
+
+#[core::prelude::v1::test]
 fn a_click_outlasts_the_work_changing() {
     let now = Instant::now();
     let mut folds = RailFolds::default();

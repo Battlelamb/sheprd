@@ -1,7 +1,6 @@
-//! Which sections of a chat's rail show. A section nobody clicked follows
-//! the work: the plan and what runs beside the conversation stay open, while
-//! changed files and pull requests fold to a line while work runs and open
-//! once it settles. A click decides for good.
+//! Which sections of a chat's rail show. Only changed files fold while
+//! work runs. Pull requests stay readable across short shell commands,
+//! including checks on the PR itself. A click overrides the default.
 
 use crate::motion::Toggle;
 use std::time::Instant;
@@ -52,6 +51,7 @@ impl RailSection {
             Self::MainCi
             | Self::Shared
             | Self::Plan
+            | Self::PullRequests
             | Self::Subagents
             | Self::Shells
             | Self::Monitors
@@ -59,7 +59,7 @@ impl RailSection {
             | Self::Automations => true,
             #[cfg(feature = "reviews")]
             Self::Reviews => true,
-            Self::Changed | Self::PullRequests => !busy,
+            Self::Changed => !busy,
         }
     }
 }

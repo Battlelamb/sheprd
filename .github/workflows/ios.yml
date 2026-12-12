@@ -17,6 +17,9 @@ on:
       - 'crates/sheprd-remote-control/src/native/**'
       # The fleet log the app links, built from Rust.
       - 'crates/sheprd-fleet-ffi/**'
+      - 'crates/sheprd-traces/src/**/card*'
+      - 'crates/sheprd-traces/src/**/card/**'
+      - 'assets/card-fonts/**'
       - 'crates/sheprd-remote-control/src/control/fleet.rs'
       - 'crates/sheprd-remote-control/src/control/fleet/**'
       # The relay's Swift client the app links, and the vectors it checks.
@@ -39,6 +42,9 @@ on:
       - 'crates/sheprd-remote-control/src/native/**'
       # The fleet log the app links, built from Rust.
       - 'crates/sheprd-fleet-ffi/**'
+      - 'crates/sheprd-traces/src/**/card*'
+      - 'crates/sheprd-traces/src/**/card/**'
+      - 'assets/card-fonts/**'
       - 'crates/sheprd-remote-control/src/control/fleet.rs'
       - 'crates/sheprd-remote-control/src/control/fleet/**'
       # The relay's Swift client the app links, and the vectors it checks.

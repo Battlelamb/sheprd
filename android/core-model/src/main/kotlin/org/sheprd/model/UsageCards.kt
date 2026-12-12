@@ -2,15 +2,20 @@ package org.sheprd.model
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.Base64
 import java.util.Locale
 
 /**
- * The computer-drawn cost card's looks (`POST /api/v2/usage/activity/card`).
+ * The cost card's looks (`POST /api/v2/usage/activity/card`).
  * [width] and [height] are the PNG's pixels.
  */
 enum class CostCardDesign(val wire: String, val label: String, val blurb: String, val width: Int, val height: Int) {
     CLASSIC("classic", "Classic", "The cost, tiles, a bar per day", 1200, 675),
     RECEIPT("receipt", "Receipt", "A token receipt, line by model", 1080, 1350),
+    STORY("story", "Story", "Cost recap for stories", 1080, 1920),
+    GRID("grid", "Grid", "Token activity by hour or day", 1200, 675),
     ;
 
     /** Width over height, for placeholders drawn at the card's shape. */
@@ -26,11 +31,17 @@ enum class CostCardDesign(val wire: String, val label: String, val blurb: String
 
 /** `POST /api/v2/usage/you/card`: draw [summary], as the phone shows it, in [design]. */
 @Serializable
-data class YouCardRequest(val design: String, val summary: YouSummary)
+data class YouCardRequest(
+    val design: String,
+    val summary: YouSummary,
+    val call: String? = null,
+    val frame: Int? = null,
+    val thumbnail: Boolean? = null,
+)
 
 /** `POST /api/v2/usage/activity/card`: draw [summary], as the phone shows it, in [design]. */
 @Serializable
-data class CostCardRequest(val design: String, val summary: UsageSummary)
+data class CostCardRequest(val design: String, val summary: UsageSummary, val call: String? = null)
 
 /**
  * The card request bodies. Unlike [SheprdJson] it writes every field, defaults included,
@@ -43,6 +54,21 @@ object UsageCardJson {
         encodeDefaults = true
         explicitNulls = false
     }
+
+    /** The local renderer accepts the same fields plus the fleet library call name. */
+    fun localYou(design: YouCardDesign, summary: YouSummary): String =
+        json.encodeToString(YouCardRequest.serializer(), YouCardRequest(design.wire, summary, "you_card"))
+
+    fun replayFrame(summary: YouSummary, frame: Int, thumbnail: Boolean = false): String =
+        json.encodeToString(YouCardRequest.serializer(), YouCardRequest(YouCardDesign.REPLAY.wire, summary, "you_card", frame, thumbnail))
+
+    fun localCost(design: CostCardDesign, summary: UsageSummary): String =
+        json.encodeToString(CostCardRequest.serializer(), CostCardRequest(design.wire, summary, "cost_card"))
+
+    fun png(answer: String): ByteArray? = runCatching {
+        val encoded = json.parseToJsonElement(answer).jsonObject["ok"]?.jsonObject?.get("png")?.jsonPrimitive?.content ?: return null
+        Base64.getDecoder().decode(encoded).takeIf { it.isNotEmpty() }
+    }.getOrNull()
 
     fun you(design: YouCardDesign, summary: YouSummary): String =
         json.encodeToString(YouCardRequest.serializer(), YouCardRequest(design.wire, summary))

@@ -26,4 +26,23 @@ class AutomationTests {
         assertEquals("one", request["request"]!!.jsonObject["target"]!!.jsonPrimitive.content)
         assertNull(request["request"]!!.jsonObject["run"])
     }
+
+    @Test
+    fun watchRequiresTheExactChatAndSerializesEveryEvent() {
+        val chat = AutomationConversation("1234567890abcdef99", "p2", "codex", "Sync")
+        val space = AutomationTarget("one", "s1", "/repo", "Fix", "/repo/wt", "feature", listOf(chat))
+        val inventory = AutomationInventory(emptyList(), listOf(space), listOf("/repo"), true, false, 0, 1000, 1)
+        val watch = AutomationWatch("lumen/desktop", 482, true, false, true, true)
+        assertNull(inventory.watchDraft("p3", watch))
+        assertNull(inventory.copy(targets = listOf(space, space)).watchDraft("p2", watch))
+        assertNull(space.copy(branch = null).destination())
+        val draft = requireNotNull(inventory.watchDraft("p2", watch))
+        assertEquals("watch-1234567890abcdef-482", draft.name)
+        assertEquals(space.destination(chat.id, watch), draft.binding)
+        assertNull(space.destination()?.chat)
+        val body = SheprdJson.parseToJsonElement(automationIntent("check", draft = draft)).jsonObject
+        val wire = body.getValue("request").jsonObject.getValue("draft").jsonObject.getValue("binding").jsonObject.getValue("watch").jsonObject
+        assertEquals("true", wire.getValue("merged").jsonPrimitive.content)
+        assertEquals("false", wire.getValue("reviews").jsonPrimitive.content)
+    }
 }

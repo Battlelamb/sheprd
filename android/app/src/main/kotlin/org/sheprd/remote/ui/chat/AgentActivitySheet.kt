@@ -166,11 +166,12 @@ internal fun AgentActivitySheet(
     branchPullRequest: String?,
     pullRequests: PullRequestLists?,
     onDismiss: () -> Unit,
+    onWatch: (ChatPullRequest) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onStopActivity: suspend (String) -> String?,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        AgentActivityContent(transcript, pullRequests, onOpenPullRequest, onStopActivity, branchPullRequest = branchPullRequest)
+        AgentActivityContent(transcript, pullRequests, onOpenPullRequest, onStopActivity, branchPullRequest = branchPullRequest, onWatch = onWatch)
     }
 }
 
@@ -187,6 +188,7 @@ internal fun AgentActivityContent(
     onStopActivity: suspend (String) -> String?,
     modifier: Modifier = Modifier,
     branchPullRequest: String? = null,
+    onWatch: ((ChatPullRequest) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val shown = remember(transcript, branchPullRequest) { transcript.withPullRequest(branchPullRequest) }
@@ -249,6 +251,11 @@ internal fun AgentActivityContent(
                         val (own, mentioned) = shown.pullRequests(branchPullRequest)
                         if (own != null) {
                             item(key = "pulls") { PullRequestCard(listOf(own), pullRequests, mentioned = false, onOpenPullRequest) }
+                            if (!transcript.readOnly && onWatch != null) item(key = "watch") {
+                                androidx.compose.material3.TextButton(onClick = { onWatch(own) }) {
+                                    Text("Watch for changes · #${own.number}")
+                                }
+                            }
                         }
                         if (mentioned.isNotEmpty()) {
                             item(key = "mentioned") {

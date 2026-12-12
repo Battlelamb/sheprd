@@ -105,6 +105,7 @@ internal fun AutomationScreen(
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(when {
+                route.watch != null && route.script == null -> "Watch for changes"
                 route.editing -> if (route.script == null) "New automation" else "Edit automation"
                 route.run != null -> "Run #${route.run}"
                 route.script != null -> script?.name ?: "Automation"
@@ -114,7 +115,7 @@ internal fun AutomationScreen(
             actions = {
                 if (!route.editing) {
                     IconButton(enabled = online && !busy && !loading, onClick = { refresh++ }) { Icon(Icons.Default.Refresh, "Refresh") }
-                    if (route.script == null && route.run == null && !data?.repos.isNullOrEmpty()) {
+                    if (route.watch == null && route.script == null && route.run == null && !data?.repos.isNullOrEmpty()) {
                         IconButton(enabled = fresh, onClick = { push(route.copy(editing = true,
                             repo = project?.takeIf { it.isNotEmpty() })) }) {
                             Icon(Icons.Default.Add, "New automation")
@@ -178,6 +179,27 @@ internal fun AutomationScreen(
                 data == null -> Unit
                 route.editing -> item {
                     AutomationEditor(fleet, route, host, data, fresh, onBack, push)
+                }
+                route.watch != null && route.script == null -> item {
+                    val watch = route.watch
+                    val seed = data.watchDraft(route.watchPane.orEmpty(), watch)
+                    val existing = data.scripts.firstOrNull {
+                        val events = it.binding?.watch
+                        events != null && it.binding?.chat == seed?.binding?.chat &&
+                            events.number == watch.number && events.slug.equals(watch.slug, true)
+                    }
+                    when {
+                        seed == null -> Text("Connect an eligible chat in an open, registered checkout. Update the computer if needed.")
+                        existing != null -> {
+                            TextButton(enabled = fresh, onClick = { push(DetailRoute.Automations(route.device, script = existing.id)) }) {
+                                Text("Manage watch #${watch.number} · ${existing.state}")
+                            }
+                            existing.reason?.let { Text(it) }
+                        }
+                        else -> Button(enabled = fresh, onClick = { push(route.copy(editing = true)) }) {
+                            Text("Choose events for #${watch.number}")
+                        }
+                    }
                 }
                 route.script == null -> {
                     item {
@@ -257,7 +279,7 @@ private fun Status(script: AutomationScript) {
     val (tone, ink) = when (script.status) {
         "failed", "halted", "invalid", "stopped" -> Tokens.Status.blocked to Tokens.StatusInk.blocked
         "completed" -> Tokens.Status.done to Tokens.StatusInk.done
-        "running", "needs approval" -> Tokens.Status.working to Tokens.StatusInk.working
+        "running", "watching", "needs approval" -> Tokens.Status.working to Tokens.StatusInk.working
         else -> Tokens.Status.unknown to Tokens.StatusInk.unknown
     }
     Pill(script.status.replaceFirstChar { it.uppercase() }, tone = tone.current, toneInk = ink.current)
@@ -304,7 +326,13 @@ private fun ScriptActions(
             if (expanded) SelectionContainer { Text(it, fontFamily = FontFamily.Monospace) }
         }
         if (!script.verified) Text("Review changed source or worktree setup commands on desktop.")
-        if (script.canRun && chosen != null) {
+        val watch = script.binding?.watch
+        if (watch != null) {
+            Text("${watch.slug} #${watch.number}")
+            script.last?.detail?.let { Text(it) }
+            Text("Stop watching discards waiting updates. A message already sent continues.")
+        }
+        if (watch == null && script.canRun && chosen != null) {
             if (script.triggers.size > 1) {
                 val labels = script.triggers.map { "${it.index + 1} · ${it.label}" }
                 Choice("Trigger", labels[trigger], labels) { trigger = labels.indexOf(it) }
@@ -332,10 +360,11 @@ private fun ScriptActions(
                 confirm(Confirmation(label, "$identity\nOnly future triggers change. Missed firings are skipped.", automationIntent(action, script), false))
             }) { Text(label) }
         }
-        if (script.state == "disabled" || script.state == "active") {
+        if (script.state == "disabled" || script.state == "active" || (watch != null && script.state == "paused")) {
             val action = if (script.state == "disabled") "enable" else "disable"
-            val label = action.replaceFirstChar { it.uppercase() } + " script"
-            TextButton(enabled = fresh && data.ready && (script.state == "active" || script.verified), onClick = {
+            val label = if (watch == null) action.replaceFirstChar { it.uppercase() } + " script"
+                else if (action == "enable") "Restart watch" else "Stop watching"
+            TextButton(enabled = fresh && data.ready && (action == "disable" || script.verified), onClick = {
                 confirm(Confirmation(label, "$identity\nOnly future triggers change. Existing runs continue.", automationIntent(action, script), false))
             }) { Text(label) }
         }

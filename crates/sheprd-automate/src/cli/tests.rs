@@ -271,6 +271,7 @@ fn steps_lists_the_catalog() {
         .iter()
         .map(|kind| kind.name().to_owned())
         .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name == "chat_task"));
     assert_eq!(names, expected);
 }
 

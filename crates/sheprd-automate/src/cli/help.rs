@@ -4,6 +4,8 @@ sheprd-automate: scheduled and manual scripts for Sheprd
 Writing scripts:
   check FILE                 Load a script and print its plan, or what is wrong
   steps                      List the steps a script can call
+                             chat_task targets one checkout or native chat.
+                             Disable its script to stop a linked PR watch.
   samples                    List built-in sample automations
   install-sample ID [--repo PATH]
                              Copy a sample into PATH/.herdr/automations and register PATH,

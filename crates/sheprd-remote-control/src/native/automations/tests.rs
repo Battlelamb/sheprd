@@ -175,3 +175,41 @@ fn only_unchanged_templates_reopen_in_the_form_and_stale_edits_fail() {
     assert!(draft::check(&status, &edit, second["reviewed"].as_str()).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "-- another editor");
 }
+
+#[test]
+fn bound_plans_are_single_destination_and_require_fresh_approval() {
+    let (dir, status) = fixture();
+    let mut body = serde_json::to_value(request(&status.repos[0], "every", "1m")).unwrap();
+    let d = &mut body["request"]["draft"];
+    d["agent"] = json!("codex");
+    d["binding"] = json!({"workspace":"demo","cwd":"/projects/lumen","branch":"fix"});
+    let new: Body = serde_json::from_value(body.clone()).unwrap();
+    let plan = draft::check(&status, draft(&new), None).unwrap();
+    assert!(plan["plan"].as_str().unwrap().contains("new chat each run"));
+    assert!(!plan["source"].as_str().unwrap().contains("for_each"));
+    let d = &mut body["request"]["draft"];
+    d["name"] = json!("watch-aaaaaaaaaaaaaaaa-482");
+    d["binding"]["chat"] = json!("a".repeat(64));
+    d["binding"]["watch"] = json!({"slug":"lumen/app","number":482,"checks":true,"reviews":true,"conflicts":false,"merged":true});
+    let watch: Body = serde_json::from_value(body.clone()).unwrap();
+    let result = draft::check(&status, draft(&watch), None).unwrap();
+    assert!(result["plan"].as_str().unwrap().contains("lumen/app#482"));
+    assert!(result["plan"].as_str().unwrap().contains("new reviews"));
+    let path = dir.path().join("watch-aaaaaaaaaaaaaaaa-482.luau");
+    std::fs::write(&path, result["source"].as_str().unwrap()).unwrap();
+    let mut script:ScriptStatus=serde_json::from_value(json!({
+        "name":"watch-aaaaaaaaaaaaaaaa-482","repo":status.repos[0],"path":path,"state":"awaiting-approval",
+        "hash":result["hash"],"triggers":[]
+    })).unwrap();
+    let binding = draft::watch_binding(&script).unwrap();
+    assert_eq!(binding.watch.unwrap().number, 482);
+    script.hash = "stale".into();
+    assert!(draft::watch_binding(&script).is_none());
+    body["request"]["draft"]["binding"]["branch"] = json!("another");
+    let different: Body = serde_json::from_value(body.clone()).unwrap();
+    assert!(draft::check(&status, draft(&different), result["reviewed"].as_str()).is_err());
+    body["request"]["draft"]["binding"]["chat"] = Value::Null;
+    let unbound: Body = serde_json::from_value(body).unwrap();
+    assert!(draft::check(&status, draft(&unbound), None).is_err());
+    assert!(!dir.path().join(".herdr").exists());
+}

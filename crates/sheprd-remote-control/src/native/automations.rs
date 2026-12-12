@@ -1,5 +1,6 @@
 //! Paired phone access to this computer's automation reports. The host CLI
 //! remains the only writer of scheduling state. No approval or shell route.
+mod binding;
 mod draft;
 mod receipt;
 #[cfg(test)]
@@ -173,6 +174,8 @@ struct Target {
     repo: String,
     label: String,
     cwd: String,
+    branch: Option<String>,
+    chats: Vec<binding::Conversation>,
 }
 fn targets(layout: &Layout, repos: &[String]) -> Vec<Target> {
     if !layout.connected {
@@ -220,6 +223,8 @@ fn targets(layout: &Layout, repos: &[String]) -> Vec<Target> {
                 repo: (*repo).clone(),
                 label: format!("{} · {}", ws.label, branch.as_deref().unwrap_or("detached")),
                 cwd: cwd.to_owned(),
+                branch,
+                chats: Vec::new(),
             })
         })
         .collect()
@@ -240,7 +245,7 @@ pub(crate) async fn inventory(
 
 fn list(state: Shared, query: Selection) -> Result<Value> {
     let status = status()?;
-    let targets = targets(&state.hub.layout(), &status.repos);
+    let targets = binding::inventory(&state, &status);
     let mut scripts = Vec::new();
     for script in &status.scripts {
         let id = digest(&script.path);
@@ -254,13 +259,26 @@ fn list(state: Shared, query: Selection) -> Result<Value> {
             "caps": script.caps, "tokens": script.tokens_today, "triggers": script.triggers,
             "running": script.running, "last": script.last_run.as_ref().map(summary),
         });
+        if script.name.starts_with("watch-") {
+            row["binding"] = json!(draft::watch_binding(script));
+        }
         if query.script.is_some() {
             let runs: Vec<RunSummary> = cli(&["runs", &script.path])?;
             row["runs"] = Value::Array(runs.iter().map(summary).collect());
             row["plan"] = json!(script.plan);
             row["verified"] = json!(verify_source(script).is_ok());
             if let Some(source) = draft::editable(script) {
-                row["template"] = json!(draft::template(script, &source));
+                // Earlier clients would ignore a binding inside "template"
+                // and re-save a pinned task as a for_each schedule. Let them
+                // edit the literal source instead.
+                if let Some(form) = draft::template(script, &source) {
+                    let field = if form.binding.is_some() {
+                        "destinationTemplate"
+                    } else {
+                        "template"
+                    };
+                    row[field] = json!(form);
+                }
                 row["source"] = json!(source);
             }
         }
@@ -390,7 +408,9 @@ pub(crate) async fn action(
 ) -> Response {
     worker(state, move |state| {
         if let Request::Check { draft } = &body.request {
-            return draft::check(&status()?, draft, None);
+            let report = status()?;
+            draft.validate(&state, &report)?;
+            return draft::check(&report, draft, None);
         }
         let dir = state.auth().state_dir().join("automation-receipts");
         receipt::once(&dir, &device.0, &body, || {
@@ -400,6 +420,9 @@ pub(crate) async fn action(
                     StatusCode::FORBIDDEN,
                     "This device no longer has access.",
                 ));
+            }
+            if let Request::Save { draft, .. } = &body.request {
+                draft.validate(&state, &report)?;
             }
             dispatch(&report, &state.hub.layout(), &body.request)
         })
@@ -441,7 +464,11 @@ fn dispatch(status: &Status, layout: &Layout, request: &Request) -> Result<Value
             verify_source(script)?;
             args.extend(["enable".to_owned(), path.clone()]);
         }
-        Request::Disable { .. } if script.state == ScriptState::Active => {
+        Request::Disable { .. }
+            if script.state == ScriptState::Active
+                || (script.state == ScriptState::Paused
+                    && draft::watch_binding(script).is_some()) =>
+        {
             args.extend(["disable".to_owned(), path.clone()]);
         }
         Request::Pause { .. } if script.state == ScriptState::Active => {

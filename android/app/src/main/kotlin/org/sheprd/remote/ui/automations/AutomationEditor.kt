@@ -30,9 +30,16 @@ internal fun AutomationEditor(
         Text("Register a repository on $host first.")
         return
     }
+    val watch = route.watch
+    val seed = if (watch != null && route.script == null) {
+        inventory.watchDraft(route.watchPane.orEmpty(), watch) ?: run {
+            Text("Reconnect the original chat and refresh.")
+            return
+        }
+    } else null
     val returning = remember(route) { route.returningDraft }
     var draft by remember {
-        mutableStateOf(returning ?: script?.template ?: AutomationDraft(initialRepo, script?.name.orEmpty(), script?.hash, script?.source,
+        mutableStateOf(returning ?: seed ?: script?.form ?: AutomationDraft(initialRepo, script?.name.orEmpty(), script?.hash, script?.source,
             "", "notify", "at", "09:00", "weekdays", "", false))
     }
     var code by remember { mutableStateOf((returning?.source ?: script?.source).orEmpty()) }
@@ -49,11 +56,11 @@ internal fun AutomationEditor(
     val spaces = inventory.targets.filter { it.repo == draft.repo }
     val enabled = fresh && progress == null
     LaunchedEffect(route.device) {
-        authors = fleet.newOptions(route.device).getOrNull()?.agents.orEmpty()
+        if (draft.binding?.watch == null) authors = fleet.newOptions(route.device).getOrNull()?.agents.orEmpty()
     }
     fun send(reviewed: String?) {
         if (!enabled || progress != null) return
-        val body = automationIntent(if (reviewed == null) "check" else "save", draft = draft, reviewed = reviewed)
+        val body = automationIntent(if (reviewed == null) "check" else "save", draft = if (draft.source == null) draft else draft.copy(binding = null), reviewed = reviewed)
         issue = null
         progress = if (reviewed == null) "Checking every path…" else "Saving on $host…"
         scope.launch {
@@ -115,9 +122,14 @@ internal fun AutomationEditor(
                 Text("Save for desktop approval")
             }
             TextButton(enabled = enabled, onClick = { preview = null; agreed = false }) { Text("Revise draft") }
+        } else if (progress == null && draft.binding?.watch != null) {
+            val fixed = requireNotNull(draft.binding)
+            val events = requireNotNull(fixed.watch)
+            WatchOptions(inventory, draft, events) { draft = draft.copy(binding = fixed.copy(watch = it)) }
+            Button(enabled = enabled && events.selected, onClick = { send(null) }) { Text("Check and review plan") }
         } else if (progress == null) {
             if (script == null) {
-                Choice("Repository", draft.repo, inventory.repos) { draft = draft.copy(repo = it); workspace = "" }
+                Choice("Repository", draft.repo, inventory.repos) { draft = draft.copy(repo = it, binding = null); workspace = "" }
                 OutlinedTextField(draft.name, { draft = draft.copy(name = it) }, label = { Text("Filename without .luau") })
             } else Text("${script.repo} · ${script.name}")
             OutlinedTextField(draft.task, { draft = draft.copy(task = it) }, Modifier.fillMaxWidth(),
@@ -140,7 +152,7 @@ internal fun AutomationEditor(
                 TextButton(enabled = enabled && author.isNotEmpty() && spaces.any { it.workspace == workspace } && draft.task.isNotBlank(),
                     onClick = { asking = true }) { Text("Ask for a draft") }
             }
-            if (script == null || script.template != null) {
+            if (script == null || script.form != null) {
                 Row {
                     Checkbox(checked = draft.source != null, onCheckedChange = { draft = draft.copy(source = if (it) code else null) })
                     Text("Use Luau source")
@@ -151,13 +163,17 @@ internal fun AutomationEditor(
                     minLines = 8, label = { Text("Luau · Edit the trigger and time zone here") })
                 Text("For at and cron use tz = \"Europe/Paris\" or omit tz for host time. Preserve existing actions.")
             } else {
-                Choice("Action", draft.agent, listOf("notify", "claude", "codex")) { draft = draft.copy(agent = it) }
-                if (draft.agent != "notify") {
+                Choice("Action", draft.agent, listOf("notify", "claude", "codex")) { if (draft.agent != it) draft = draft.copy(agent = it, binding = null) }
+                if (draft.agent != "notify" && draft.kind in listOf("manual", "at", "every", "cron")) {
+                    AutomationDestination(spaces, draft) { draft = it }
+                }
+                if (draft.agent != "notify" && draft.binding == null) {
                     Row { Checkbox(draft.reuse, { draft = draft.copy(reuse = it) }); Text("Reuse this script’s chat") }
                     Text("Runs per open workspace. Busy reused chats queue the prompt. Limit of one agent per run.")
                 }
                 Choice("When", draft.kind, AutomationDraft.triggers.keys.toList()) {
-                    draft = draft.copy(kind = it, value = AutomationDraft.triggers.getValue(it))
+                    draft = draft.copy(kind = it, value = AutomationDraft.triggers.getValue(it),
+                        binding = if (it in listOf("commit","push","pr")) null else draft.binding)
                 }
                 if (draft.kind == "pr") {
                     Choice("PR event", draft.value, AutomationDraft.events) { draft = draft.copy(value = it) }

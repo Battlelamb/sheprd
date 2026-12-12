@@ -90,6 +90,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// What an opened native chat reports in its initial snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatState {
+    pub binding: Option<String>,
+    pub agent: String,
+    pub queued: bool,
     pub status: Status,
     pub blocked: bool,
     pub read_only: bool,
@@ -169,6 +172,43 @@ pub fn send_prompt(
     send_prompt_at(&address, endpoint.as_str(), text, idle_only, wait, until)
 }
 
+/// Check the approved identity on the same connection that receives the prompt.
+#[cfg(unix)]
+pub(crate) fn send_bound(
+    endpoint: &EndpointId,
+    key: &str,
+    text: &str,
+    idle: bool,
+    until: Until<'_>,
+) -> Result<()> {
+    let (stream, state) = connect_and_snapshot(&address_for(endpoint)?, endpoint.as_str(), until)?;
+    send_bound_over((stream, state), endpoint, key, text, idle, until)
+}
+
+#[cfg(unix)]
+fn send_bound_over(
+    connection: (UnixStream, ChatState),
+    endpoint: &EndpointId,
+    key: &str,
+    text: &str,
+    idle: bool,
+    until: Until<'_>,
+) -> Result<()> {
+    let (stream, state) = connection;
+    if state.binding.as_deref() != Some(key) {
+        return Err(Error::ReadOnly);
+    }
+    if idle && state.queued {
+        return Err(Error::Busy);
+    }
+    check_until(endpoint.as_str(), until)?;
+    send_prompt_over(stream, state, endpoint.as_str(), text, idle, false, until)
+}
+#[cfg(not(unix))]
+pub(crate) fn send_bound(_: &EndpointId, _: &str, _: &str, _: bool, _: Until<'_>) -> Result<()> {
+    Err(Error::UnsupportedPlatform)
+}
+
 fn address_for(endpoint: &EndpointId) -> Result<PathBuf> {
     endpoint_address(endpoint).ok_or_else(|| Error::NoAddress {
         endpoint: endpoint.to_string(),
@@ -237,6 +277,12 @@ pub(crate) fn handshake_stream(
                     .map(|pr| (pr.repo.clone(), pr.number))
                     .collect();
                 let state = ChatState {
+                    agent: transcript.agent.clone(),
+                    binding: endpoint
+                        .parse::<EndpointId>()
+                        .ok()
+                        .and_then(|id| sheprd_automation::chat_key(&id, &transcript)),
+                    queued: !transcript.queued.is_empty(),
                     status: transcript.status.clone(),
                     blocked: transcript.is_blocked(),
                     read_only: transcript.read_only,

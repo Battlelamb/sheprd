@@ -8,6 +8,7 @@ struct AutomationEditor: View {
     let inventory: AutomationInventory
     let repo: String?
     let script: AutomationScript?
+    var seed: AutomationDraft?
     @State private var draft = AutomationDraft(repo: "", name: "")
     @State private var preview: AutomationAnswer?
     @State private var checked: AutomationDraft?
@@ -43,39 +44,48 @@ struct AutomationEditor: View {
                     review(preview, checked)
                 } else {
                     Group {
-                        Section(host) {
-                            Picker("Repository", selection: $draft.repo) {
-                                ForEach(inventory.repos, id: \.self) { Text($0).tag($0) }
-                            }.disabled(script != nil)
-                            TextField("Filename without .luau", text: $draft.name)
-                                .autocorrectionDisabled().textInputAutocapitalization(.never).disabled(script != nil)
-                        }
-                        authoring
-                        if script == nil || script?.template != nil { Toggle("Use Luau source", isOn: $custom) }
-                        if custom {
-                            Section("Luau · Edit the trigger and time zone here") {
-                                TextEditor(text: $code).font(.body.monospaced()).frame(minHeight: 240)
-                                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                                Text("For at and cron use tz = \"Europe/Paris\" or omit tz for host time. Keep every existing action you want to retain.").font(.caption)
+                        if let watch = draft.binding?.watch {
+                            WatchOptions(inventory: inventory, draft: $draft, watch: Binding(
+                                get: { draft.binding?.watch ?? watch }, set: { draft.binding?.watch = $0 }))
+                        } else {
+                            Section(host) {
+                                Picker("Repository", selection: $draft.repo) {
+                                    ForEach(inventory.repos, id: \.self) { Text($0).tag($0) }
+                                }.disabled(script != nil).onChange(of: draft.repo) { old, _ in
+                                    if !old.isEmpty { draft.binding = nil; space = "" }
+                                }
+                                TextField("Filename without .luau", text: $draft.name)
+                                    .autocorrectionDisabled().textInputAutocapitalization(.never).disabled(script != nil)
                             }
-                        } else { schedule }
+                            authoring
+                            if script == nil || script?.form != nil { Toggle("Use Luau source", isOn: $custom) }
+                            if custom {
+                                Section("Luau · Edit the trigger and time zone here") {
+                                    TextEditor(text: $code).font(.body.monospaced()).frame(minHeight: 240)
+                                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                                    Text("For at and cron use tz = \"Europe/Paris\" or omit tz for host time. Keep every existing action you want to retain.").font(.caption)
+                                }
+                            } else { schedule }
+                        }
                         Button("Check and review plan") {
                             var copy = draft
                             copy.source = custom ? code : nil
+                            if custom { copy.binding = nil }
                             send(copy, token: nil)
-                        }.disabled(!online || draft.name.isEmpty || (custom ? code.isEmpty : draft.task.isEmpty))
+                        }.disabled(!online || draft.binding?.watch?.selected == false || draft.name.isEmpty || (custom ? code.isEmpty : draft.task.isEmpty))
                     }.disabled(progress != nil)
                 }
             }
         }
-        .navigationTitle(preview != nil ? "Review plan" : script == nil ? "New automation" : "Edit automation")
+        .navigationTitle(preview != nil ? "Review plan" : draft.binding?.watch != nil ? "Watch for changes" : script == nil ? "New automation" : "Edit automation")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             guard !initialized else { return }
             initialized = true
             let project = script?.repo ?? repo.flatMap { inventory.repos.contains($0) ? $0 : nil } ?? inventory.repos.first ?? ""
-            draft = script?.template ?? AutomationDraft(repo: project, name: script?.name ?? "", base: script?.hash)
-            if let source = script?.source { custom = script?.template == nil; code = source }
+            draft = seed ?? script?.form ?? AutomationDraft(repo: project, name: script?.name ?? "", base: script?.hash)
+            if let source = script?.source { custom = script?.form == nil; code = source }
+            guard draft.binding?.watch == nil else { return }
             authors = (try? await model.fleet.newOptions(device).agents) ?? []
         }
         .confirmationDialog("Start a chat with \(author) on \(host)? This sends your description and can spend tokens.", isPresented: $asking, titleVisibility: .visible) {
@@ -112,12 +122,19 @@ struct AutomationEditor: View {
 
     @ViewBuilder private var schedule: some View {
         Section("Action") {
-            Picker("Run on the computer", selection: $draft.agent) {
+            Picker("Run on the computer", selection: Binding(get: { draft.agent }, set: { agent in
+                guard agent != draft.agent else { return }
+                draft.agent = agent
+                draft.binding = nil
+            })) {
                 Text("Notify with this text").tag("notify")
                 Text("Claude chat").tag("claude")
                 Text("Codex chat").tag("codex")
             }
-            if draft.agent != "notify" {
+            if draft.agent != "notify" && ["every", "at", "cron", "manual"].contains(draft.kind) {
+                AutomationDestination(inventory: inventory, draft: $draft)
+            }
+            if draft.agent != "notify" && draft.binding == nil {
                 Toggle("Reuse this script’s chat", isOn: $draft.reuse)
                 Text("Runs per open workspace. Busy reused chats queue the prompt. Limit of one agent per run.").font(.caption)
             }
@@ -125,6 +142,7 @@ struct AutomationEditor: View {
         Section("Trigger") {
             Picker("When", selection: Binding(get: { draft.kind }, set: { kind in
                 guard draft.kind != kind else { return }
+                if ["pr", "commit", "push"].contains(kind) { draft.binding = nil }
                 draft.kind = kind
                 draft.value = AutomationDraft.initial(kind)
             })) {

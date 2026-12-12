@@ -56,6 +56,70 @@ The Android app has the same actions in its workspace and computer menus.
   need desktop editing. Each save adds a unique revision comment and requires
   fresh approval on the computer. Saving alone cannot start the script.
 
+### One workspace or conversation
+
+In the iOS or Android editor choose a Claude or Codex chat, then **Run in**
+for manual, interval, time or cron tasks. **Each open workspace** keeps the
+existing space trigger. Selecting a checkout pins the repository, folder
+and branch. Choose **New chat each run** or **Continue** with a particular
+connected native chat. A scheduled prompt can queue behind an active turn.
+A continued chat retains its permissions and context. Selecting a chat
+doesn't grant any new permissions.
+
+The host checks the selection when checking and saving the draft and again
+on each firing. Herdr 1 identifies workspaces by ID and checkout. Herdr 2
+and tmux identify them by open checkout directory. Only unique registered
+checkouts are offered. A missing destination, changed branch, or changed
+chat session or permission mode pauses scheduling. Restore the original
+target and resume, or edit the destination and review the new revision.
+The host never picks a replacement chat. Older hosts without destination
+metadata still support the earlier form.
+
+### Watch for changes
+
+In a native chat's activity panel, open Pull requests and choose **Watch
+for changes** for its linked PR. Choose events, review the computer, chat,
+checkout, exact prompt, costs and Luau plan, then save for desktop approval.
+This requires a current same-repository GitHub.com PR, matching local HEAD,
+and GitHub access on the computer. A PR mentioned in conversation alone
+doesn't authorize a watch. The prompt asks the agent to summarize and wait.
+This is an instruction to the agent, not a permissions sandbox.
+
+The phone generates a one-minute interval with one `chat_task` step. This
+uses the existing scheduler, budgets, history and GitHub check/conflict
+predicates. `sheprd.on_pr` still handles open PR conditions. It cannot
+distinguish individual new reviews or reliably report merger or closure.
+The watch reads one PR by number, including its explicit terminal state.
+
+- The first successful read establishes a baseline. A first failure, all
+  checks passing, a new conflict, or new submitted reviews from other
+  accounts can wake the chat. Only the latest 100 reviews for the PR are
+  examined, filtered to the current commit. Review bodies and logs stay
+  out of the prompt. Each update includes the PR number, SHA and status.
+- Repeated snapshots are silent. A busy or queued chat waits with one
+  combined update. A push discards obsolete pending results. The host
+  rechecks GitHub and waits for the checkout to match before sending an
+  open PR update. Closing ends the watch. Merging ends it after the
+  optional final message. It never merges the PR itself.
+- The phone can disconnect. The computer persists the last observations
+  and pending update across daemon restarts. GitHub failures back off
+  from one to fifteen minutes. Eight failed reads, ten consecutive
+  review-only wakes, changed account or uncertain delivery pause the
+  script. A delivery is claimed before sending. A crash can lose a wake
+  to avoid automatically sending it twice. Inspect the chat before resuming.
+- **Manage watch** opens the normal script history. **Stop watching**
+  disables future checks and discards pending events. A message already
+  sent continues. Restarting or resuming establishes a new baseline.
+  **Stop run** only interrupts the current firing. Offline phone actions
+  require reconnecting and confirming again.
+
+Inspect the plan with `sheprd-automate check FILE`, list the step contract
+with `sheprd-automate steps`, and inspect state with
+`sheprd-automate status --json`. Use `sheprd-automate disable SCRIPT` to
+stop a watch on its host. The paired API adds optional target branch and
+conversation metadata and an optional draft binding. Conversation IDs
+are opaque session fingerprints. Keep them and destination paths private.
+
 ### Phone API and recovery
 
 The paired device reads `GET /api/v2/automations` (optionally with
@@ -334,6 +398,7 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 | `notify("text")` | Post a notification |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open GitHub PRs that have an opened agent tab and prompt matching idle agents (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, or `any`) |
 | `pr_check("ci_passed", { wait?, check?, timeout? })` | In a `for_each = "pr"` trigger, check the pass's pull request: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`. With `wait = "30m"` it asks GitHub again every 30 seconds while the answer is pending (checks running, mergeability unknown, no Greptile review of the commit yet); pending at the end counts as failed. It refreshes `{failed_checks}` and `{greptile_score}` for the steps after it |
+| `chat_task { cwd, branch, workspace, harness, prompt, chat?, watch? }` | Pin one open checkout and optionally an exact native chat. The phone supplies the opaque chat fingerprint and the optional JSON PR watch selection. See [Watch for changes](#watch-for-changes). |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent pane, herdr-core terminal, or native chat |
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if it is dirty or has diverged |
 | `rail_panel { id, title, cwd?, badge?, pinned?, below_header?, body }` | Add or update a structured panel (progress bar, findings list, checklist, callout, actions, etc.) in the worktree's ACP chat right sidebar; `cwd` defaults to the current pass's worktree or repository |

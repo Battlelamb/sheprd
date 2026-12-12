@@ -1,5 +1,6 @@
 //! Drafts only target a registered repository. No API for granting approval.
 //! Always check the exact bytes again on save, including the revision nonce.
+use super::binding::Binding;
 use super::{Result, ScriptStatus, Status, Value, changed, digest, invalid, json};
 use serde::{Deserialize, Serialize};
 use sheprd_automation::{Limits, Plan, Source, report::ScriptState};
@@ -26,6 +27,26 @@ pub(crate) struct Draft {
     zone: String,
     #[serde(default)]
     reuse: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) binding: Option<Binding>,
+}
+
+impl Draft {
+    pub(super) fn validate(&self, state: &super::Shared, status: &Status) -> Result<()> {
+        if let Some(binding) = &self.binding {
+            binding.validate(state, status, &self.repo, &self.agent)?;
+        }
+        Ok(())
+    }
+}
+pub(super) fn watch_binding(script: &ScriptStatus) -> Option<Binding> {
+    let source = Source::read(&script.path).ok()?;
+    if source.hash != script.hash {
+        return None;
+    }
+    template(script, unmarked(&source.text))?
+        .binding
+        .filter(|b| b.watch.is_some())
 }
 
 const MARKER: &str = "-- Mobile revision ";
@@ -65,7 +86,12 @@ fn quote(input: &str) -> Result<String> {
 // desktop edit, including any added step, always opens in source mode.
 const SETTINGS: &str = "-- Mobile form v1 ";
 pub(super) fn template(script: &ScriptStatus, source: &str) -> Option<Draft> {
-    let fields = source.lines().next()?.strip_prefix(SETTINGS)?;
+    let mut lines = source.lines();
+    let fields = lines.next()?.strip_prefix(SETTINGS)?;
+    let binding = lines
+        .next()
+        .and_then(|line| line.strip_prefix("-- Destination "))
+        .and_then(|json| serde_json::from_str(json).ok());
     let (task, agent, kind, value, days, zone, reuse) = serde_json::from_str(fields).ok()?;
     let draft = Draft {
         repo: script.repo.clone()?,
@@ -79,6 +105,7 @@ pub(super) fn template(script: &ScriptStatus, source: &str) -> Option<Draft> {
         days,
         zone,
         reuse,
+        binding,
     };
     (generate(&draft).ok()? == source).then_some(draft)
 }
@@ -94,6 +121,15 @@ fn generate(draft: &Draft) -> Result<String> {
     let agent = match draft.agent.as_str() {
         "notify" => false,
         "codex" | "claude" => true,
+        // No harness is launched when a validated native conversation is
+        // selected. The session fingerprint pins the actual provider.
+        _ if draft
+            .binding
+            .as_ref()
+            .is_some_and(|b| b.chat.is_some() && b.watch.is_some()) =>
+        {
+            true
+        }
         _ => return Err(invalid("Choose a supported agent.")),
     };
     let zone = if draft.zone.trim().is_empty() {
@@ -102,7 +138,20 @@ fn generate(draft: &Draft) -> Result<String> {
         format!("tz = {}, ", quote(draft.zone.trim())?)
     };
     let value = quote(draft.value.trim())?;
-    let scope = if agent { "for_each = \"space\", " } else { "" };
+    if draft.binding.is_some()
+        && (!agent
+            || draft.reuse
+            || !matches!(draft.kind.as_str(), "at" | "cron" | "every" | "manual"))
+    {
+        return Err(invalid(
+            "Select an agent and a time, interval, cron or manual trigger.",
+        ));
+    }
+    let scope = if agent && draft.binding.is_none() {
+        "for_each = \"space\", "
+    } else {
+        ""
+    };
     let trigger = match draft.kind.as_str() {
         "manual" => format!("manual({{ {scope}}}, "),
         "at" => format!(
@@ -123,7 +172,40 @@ fn generate(draft: &Draft) -> Result<String> {
         }
         _ => return Err(invalid("Unknown trigger.")),
     };
-    let (agents, tokens, step) = if agent {
+    let mut marker = String::new();
+    let (agents, tokens, step) = if let Some(b) = &draft.binding {
+        let json = serde_json::to_string(b).map_err(|_| changed())?;
+        marker = format!("-- Destination {json}\n");
+        let mut args = format!(
+            "cwd = {}, branch = {}, workspace = {}, harness = {}, prompt = {task}",
+            quote(&b.cwd)?,
+            quote(&b.branch)?,
+            quote(&b.workspace)?,
+            quote(&draft.agent)?
+        );
+        if let Some(chat) = &b.chat {
+            args.push_str(&format!(", chat = {}", quote(chat)?));
+        }
+        if let Some(w) = &b.watch {
+            let id = b
+                .chat
+                .as_deref()
+                .and_then(|s| s.get(..16))
+                .ok_or_else(changed)?;
+            if !w.valid()
+                || draft.name != format!("watch-{id}-{}", w.number)
+                || draft.kind != "every"
+                || draft.value != "1m"
+            {
+                return Err(invalid("Invalid PR watch destination or events."));
+            }
+            args.push_str(&format!(
+                ", watch = {}",
+                quote(&serde_json::to_string(w).map_err(|_| changed())?)?
+            ));
+        }
+        (1, 500_000, format!("chat_task {{ {args} }}"))
+    } else if agent {
         (
             1,
             500_000,
@@ -146,7 +228,7 @@ fn generate(draft: &Draft) -> Result<String> {
     ))
     .map_err(|_| invalid("Invalid settings."))?;
     Ok(format!(
-        "{SETTINGS}{fields}\nsheprd.caps {{ agents_per_run = {agents}, tokens_per_day = {tokens}, wall_time = \"30m\" }}\n\nsheprd.{trigger}function(fire)\n  {step}\nend)\n"
+        "{SETTINGS}{fields}\n{marker}sheprd.caps {{ agents_per_run = {agents}, tokens_per_day = {tokens}, wall_time = \"30m\" }}\n\nsheprd.{trigger}function(fire)\n  {step}\nend)\n"
     ))
 }
 

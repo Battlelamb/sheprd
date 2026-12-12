@@ -30,6 +30,10 @@ use std::{
 pub enum Error {
     #[error("agent in pane {pane} is busy; skipped because idle_only is set")]
     AgentBusy { pane: String },
+    #[error("the approved workspace, conversation or pull request changed; scheduling paused")]
+    BoundTarget,
+    #[error("watch reset while checking the pull request")]
+    WatchReset,
     #[error("budget cap reached: {0}")]
     Budget(String),
     #[error(transparent)]
@@ -106,6 +110,7 @@ pub struct StepContext<'a> {
     pub gh: Option<&'a Path>,
     pub run: i64,
     pub script_path: &'a str,
+    pub source_hash: &'a str,
     pub script_name: &'a str,
     /// The repository a repository script runs against.
     pub repo: Option<&'a Path>,
@@ -157,6 +162,7 @@ pub fn execute(
         gh: context.gh,
         run: context.run,
         script_path: context.script_path,
+        source_hash: context.source_hash,
         script_name: context.script_name,
         repo: context.repo,
         worktree_cwd: context.worktree_cwd,
@@ -209,6 +215,7 @@ pub fn execute(
             },
             until,
         ),
+        Step::ChatTask { task } => agents::bound::execute(context, &log, position, task, until),
         Step::PromptAgent {
             target,
             prompt,

@@ -27,4 +27,22 @@ final class AutomationTests: XCTestCase {
         XCTAssertNil(payload["run"])
         XCTAssertNil(payload["draft"])
     }
+
+    func testWatchIsScopedToOneConversationAndNeverFallsBack() throws {
+        let chat = AutomationConversation(id: "1234567890abcdef99", pane: "p2", agent: "codex", label: "Sync")
+        let target = AutomationInventory.Target(id: "t", workspace: "s", repo: "/repo", label: "Lumen",
+            cwd: "/repo/wt", branch: "fix", chats: [chat])
+        let inventory = AutomationInventory(scripts: [], targets: [target], repos: ["/repo"],
+            running: true, paused: false, today: 0, limit: 1000, agents: 1)
+        let watch = AutomationWatch(slug: "lumen/desktop", number: 482, reviews: false)
+        XCTAssertNil(inventory.watchDraft(pane: "p1", watch: watch))
+        let draft = try XCTUnwrap(inventory.watchDraft(pane: "p2", watch: watch))
+        XCTAssertEqual(draft.name, "watch-1234567890abcdef-482")
+        XCTAssertEqual(draft.binding, target.destination(chat: chat.id, watch: watch))
+        XCTAssertNil(target.destination()?.chat)
+        let wire = try JSONEncoder().encode(draft)
+        XCTAssertEqual(try JSONDecoder().decode(AutomationDraft.self, from: wire), draft)
+        XCTAssertFalse(AutomationWatch(slug: "x/y", number: 1, checks: false, reviews: false,
+                                       conflicts: false, merged: false).selected)
+    }
 }

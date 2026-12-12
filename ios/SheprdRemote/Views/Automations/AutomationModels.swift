@@ -9,6 +9,8 @@ struct AutomationInventory: Decodable, Sendable {
 
     struct Target: Decodable, Sendable, Identifiable {
         let id, workspace, repo, label, cwd: String
+        let branch: String?
+        let chats: [AutomationConversation]?
     }
 
     func spaces(for script: AutomationScript) -> [Target] {
@@ -21,7 +23,9 @@ struct AutomationInventory: Decodable, Sendable {
 struct AutomationScript: Decodable, Identifiable, Sendable {
     let id, name, state, hash: String
     let repo, reason, plan, source: String?
-    let template: AutomationDraft?
+    let template, destinationTemplate: AutomationDraft?
+    var form: AutomationDraft? { destinationTemplate ?? template }
+    let binding: AutomationBinding?
     let verified: Bool?
     let running, tokens: Int?
     let caps: Caps?
@@ -49,7 +53,7 @@ struct AutomationScript: Decodable, Identifiable, Sendable {
     var status: String {
         if running != nil { return "Running" }
         switch state {
-        case "active": return last?.state.capitalized ?? "Active"
+        case "active": return binding?.watch != nil ? "Watching" : last?.state.capitalized ?? "Active"
         case "awaiting-approval": return "Needs approval"
         default: return state.capitalized
         }
@@ -94,6 +98,7 @@ struct AutomationDraft: Codable, Equatable, Sendable {
     var days = "weekdays"
     var zone = ""
     var reuse = false
+    var binding: AutomationBinding?
 
     static let triggers = ["manual", "at", "every", "cron", "commit", "push", "pr"]
     static let events = ["ci_failed", "check_failed", "ci_passed", "changes_requested", "approved", "conflicts"]
@@ -133,4 +138,46 @@ struct AutomationIntent: Encodable, Sendable, Identifiable {
 
 struct AutomationAnswer: Decodable, Sendable {
     let message, source, plan, reviewed, hash: String?
+}
+
+struct AutomationWatch: Codable, Equatable, Sendable {
+    let slug: String
+    let number: UInt64
+    var checks = true
+    var reviews = true
+    var conflicts = true
+    var merged = true
+    var selected: Bool { checks || reviews || conflicts || merged }
+}
+
+struct AutomationBinding: Codable, Equatable, Sendable {
+    let workspace, cwd, branch: String
+    var chat: String?
+    var watch: AutomationWatch?
+}
+
+struct AutomationConversation: Decodable, Identifiable, Sendable {
+    let id, pane, agent, label: String
+    var description: String { "\(label.isEmpty ? agent : label) · \(pane)" }
+}
+
+extension AutomationInventory.Target {
+    func destination(chat: String? = nil, watch: AutomationWatch? = nil) -> AutomationBinding? {
+        guard let branch, !branch.isEmpty else { return nil }
+        return AutomationBinding(workspace: workspace, cwd: cwd, branch: branch, chat: chat, watch: watch)
+    }
+}
+
+extension AutomationInventory {
+    func watchDraft(pane: String, watch: AutomationWatch) -> AutomationDraft? {
+        let found = targets.filter { $0.chats?.contains { $0.pane == pane } == true }
+        guard found.count == 1, let target = found.first,
+              let matches = target.chats?.filter({ $0.pane == pane }), matches.count == 1,
+              let chat = matches.first,
+              let binding = target.destination(chat: chat.id, watch: watch)
+        else { return nil }
+        return AutomationDraft(repo: target.repo, name: "watch-\(chat.id.prefix(16))-\(watch.number)",
+            task: "Summarize this update and wait for me. Do not edit, push, publish or merge.",
+            agent: chat.agent, kind: "every", value: "1m", binding: binding)
+    }
 }

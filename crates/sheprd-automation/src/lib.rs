@@ -56,7 +56,8 @@ pub use script::{End, Script, Trigger};
 pub use source::{MAX_SCRIPT_BYTES, Source};
 #[cfg(feature = "engine")]
 pub use step::{
-    AgentMode, Call, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, UsageWindow, Verdict,
+    AgentMode, Call, ChatTask, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, UsageWindow,
+    Verdict, Watch, chat_key,
 };
 #[cfg(feature = "engine")]
 pub use tokens::{

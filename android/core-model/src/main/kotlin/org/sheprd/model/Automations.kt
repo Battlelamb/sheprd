@@ -17,12 +17,15 @@ data class AutomationInventory(
 }
 
 @Serializable
-data class AutomationTarget(val id: String, val workspace: String, val repo: String, val label: String, val cwd: String)
+data class AutomationTarget(val id: String, val workspace: String, val repo: String, val label: String, val cwd: String,
+    val branch: String? = null, val chats: List<AutomationConversation> = emptyList())
 
 @Serializable
 data class AutomationScript(
     val id: String, val name: String, val hash: String, val state: String,
     val repo: String? = null, val reason: String? = null, val plan: String? = null, val source: String? = null,
+    val binding: AutomationBinding? = null,
+    val destinationTemplate: AutomationDraft? = null,
     val template: AutomationDraft? = null, val verified: Boolean = false,
     val running: Long? = null, val tokens: Long? = null, val caps: Caps? = null,
     val triggers: List<Trigger>, val last: AutomationRun? = null, val runs: List<AutomationRun> = emptyList(),
@@ -44,8 +47,10 @@ data class AutomationScript(
         val supported get() = input == null || input == "space"
     }
 
+    val form get() = destinationTemplate ?: template
     val status get() = when {
         running != null -> "running"
+        state == "active" && binding?.watch != null -> "watching"
         state == "active" -> last?.state ?: state
         state == "awaiting-approval" -> "needs approval"
         else -> state
@@ -86,6 +91,7 @@ data class AutomationDraft(
     val days: String,
     val zone: String,
     val reuse: Boolean,
+    val binding: AutomationBinding? = null,
 ) {
     val authorPrompt get() = "Draft a Sheprd automation using the herdr-automations skill. Reply only with the complete Luau source in one code block. Do not write files, register, approve or run anything. Include caps. The host will check the plan separately.\n$task"
     companion object {
@@ -116,3 +122,34 @@ fun automationIntent(
         reviewed?.let { put("reviewed", it) }
     })
 }.toString()
+
+@Serializable
+data class AutomationWatch(
+    val slug: String, val number: Long, val checks: Boolean, val reviews: Boolean,
+    val conflicts: Boolean, val merged: Boolean,
+) {
+    val selected get() = checks || reviews || conflicts || merged
+}
+
+@Serializable
+data class AutomationBinding(
+    val workspace: String, val cwd: String, val branch: String,
+    val chat: String? = null, val watch: AutomationWatch? = null,
+)
+
+@Serializable
+data class AutomationConversation(val id: String, val pane: String, val agent: String, val label: String) {
+    val description get() = "${label.ifBlank { agent }} · $pane"
+}
+
+fun AutomationTarget.destination(chat: String? = null, watch: AutomationWatch? = null): AutomationBinding? =
+    branch?.takeIf { it.isNotEmpty() }?.let { AutomationBinding(workspace, cwd, it, chat, watch) }
+
+fun AutomationInventory.watchDraft(pane: String, watch: AutomationWatch): AutomationDraft? {
+    val target = targets.singleOrNull { t -> t.chats.any { it.pane == pane } } ?: return null
+    val chat = target.chats.singleOrNull { it.pane == pane } ?: return null
+    val binding = target.destination(chat.id, watch) ?: return null
+    return AutomationDraft(target.repo, "watch-${chat.id.take(16)}-${watch.number}", null, null,
+        "Summarize this update and wait for me. Do not edit, push, publish or merge.",
+        chat.agent, "every", "1m", "weekdays", "", false, binding)
+}

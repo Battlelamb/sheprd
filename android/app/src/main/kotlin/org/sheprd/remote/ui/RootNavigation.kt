@@ -37,6 +37,8 @@ sealed class DetailRoute {
         val script: String? = null,
         val run: Long? = null,
         val editing: Boolean = false,
+        val watchPane: String? = null,
+        val watch: org.sheprd.model.AutomationWatch? = null,
         val repo: String? = null,
     ) : DetailRoute() {
         // Keep the draft while visiting the author chat. Never put its text

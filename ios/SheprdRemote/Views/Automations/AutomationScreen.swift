@@ -22,6 +22,8 @@ struct AutomationScreen: View {
     let device: String
     var workspace: String?
     var scriptID: String?
+    var watchPane: String?
+    var watch: AutomationWatch?
     @State private var snapshot: AutomationInventory?
     @State private var observed: Date?
     @State private var errorText: String?
@@ -61,11 +63,33 @@ struct AutomationScreen: View {
                 } else if snapshot.paused {
                     Label("All schedules paused on this computer", systemImage: "pause.circle")
                 }
-                if scriptID == nil { catalog(snapshot) }
+                if let watchPane, let watch {
+                    if let seed = snapshot.watchDraft(pane: watchPane, watch: watch) {
+                        if let existing = snapshot.scripts.first(where: {
+                            $0.binding?.chat == seed.binding?.chat && $0.binding?.watch?.number == watch.number &&
+                            $0.binding?.watch?.slug.lowercased() == watch.slug.lowercased()
+                        }) {
+                            NavigationLink {
+                                AutomationScreen(device: device, scriptID: existing.id)
+                            } label: {
+                                Label("Manage watch #\(watch.number) · \(existing.state)", systemImage: "eye")
+                            }
+                            if let reason = existing.reason { Text(reason) }
+                        } else {
+                            NavigationLink {
+                                AutomationEditor(device: device, host: host, inventory: snapshot,
+                                    repo: seed.repo, script: nil, seed: seed)
+                            } label: { Label("Choose events for #\(watch.number)", systemImage: "eye") }
+                            .disabled(!fresh)
+                        }
+                    } else {
+                        Text("Connect an eligible native chat in an open, registered checkout. Update the computer if needed.")
+                    }
+                } else if scriptID == nil { catalog(snapshot) }
                 else if let script = snapshot.scripts.first { details(script, snapshot) }
             }
         }
-        .navigationTitle(scriptID == nil ? "Automations" : snapshot?.scripts.first?.name ?? "Automation")
+        .navigationTitle(watch != nil ? "Watch for changes" : scriptID == nil ? "Automations" : snapshot?.scripts.first?.name ?? "Automation")
         .refreshable { await load() }
         .task(id: "\(online)-\(phase)-\(editor)-\(machine?.connectionID?.uuidString ?? "")") {
             generation = UUID()
@@ -84,7 +108,7 @@ struct AutomationScreen: View {
             }
         }
         .toolbar {
-            if scriptID == nil, let snapshot, !snapshot.repos.isEmpty {
+            if watch == nil, scriptID == nil, let snapshot, !snapshot.repos.isEmpty {
                 Button("New automation", systemImage: "plus") { editor = true }.disabled(!fresh)
             }
         }
@@ -174,7 +198,7 @@ struct AutomationScreen: View {
 
     private func status(_ script: AutomationScript) -> some View {
         let failed = ["Failed", "Stopped", "Halted", "Invalid"].contains(script.status)
-        let working = ["Running", "Needs approval"].contains(script.status)
+        let working = ["Running", "Watching", "Needs approval"].contains(script.status)
         let done = script.status == "Completed"
         return Pill(text: script.status,
                     color: failed ? Tokens.Status.blocked : working ? Tokens.Status.working : done ? Tokens.Status.done : Tokens.Status.unknown,
@@ -211,7 +235,12 @@ struct AutomationScreen: View {
             if script.verified == false {
                 Text("Review changed source or worktree setup commands on desktop.")
             }
-            if script.canRun {
+            if let watch = script.binding?.watch {
+                Label("\(watch.slug) #\(watch.number)", systemImage: "eye")
+                if let detail = script.last?.detail { Text(detail).font(.footnote) }
+                Text("Stop watching discards waiting updates. A message already sent continues.")
+            }
+            if script.binding?.watch == nil && script.canRun {
                 if script.triggers.count > 1 {
                     Picker("Trigger", selection: $trigger) {
                         ForEach(script.triggers) { Text($0.label).tag($0.index) }
@@ -238,9 +267,9 @@ struct AutomationScreen: View {
                     confirm(pause ? "pause" : "resume", script)
                 }.disabled(!data.ready || (!pause && script.verified != true))
             }
-            if script.state == "disabled" || script.state == "active" {
+            if script.state == "disabled" || script.state == "active" || (script.binding?.watch != nil && script.state == "paused") {
                 let enabling = script.state == "disabled"
-                Button(enabling ? "Enable script" : "Disable script") {
+                Button(script.binding?.watch != nil ? (enabling ? "Restart watch" : "Stop watching") : (enabling ? "Enable script" : "Disable script")) {
                     confirm(enabling ? "enable" : "disable", script)
                 }.disabled(!data.ready || (enabling && script.verified != true))
             }

@@ -455,7 +455,7 @@ private struct FileDiffScreen: View {
             if let review {
                 ReviewDiff(session: review, diff: diff, source: scope.rawValue)
             } else {
-                DiffView(diff: diff)
+                DiffView(diff: diff, filesKey: key)
             }
         }
     }
@@ -479,6 +479,10 @@ private struct FileDiffScreen: View {
 /// patches from GitHub.
 struct DiffView: View {
     let diff: FileDiff
+    var filesKey: WorkspaceKey?
+    @Environment(AppModel.self) private var model
+    @State private var fileAccess: CheckoutFiles?
+    @State private var selectedLine: DiffLine?
     /// The screen's width, which colored lines fill however short.
     @State private var width: CGFloat?
 
@@ -490,9 +494,30 @@ struct DiffView: View {
                     Label(note, systemImage: "scissors").font(.footnote).foregroundStyle(.secondary)
                         .padding(12).frame(width: width, alignment: .leading)
                 }
-                ForEach(Array(diff.lines.enumerated()), id: \.offset) { _, line in DiffLineRow(line: line) }
+                ForEach(Array(diff.lines.enumerated()), id: \.offset) { _, line in
+                    if fileAccess != nil, line.new != nil {
+                        Button { selectedLine = line } label: { DiffLineRow(line: line) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Select this line to open in Files")
+                    } else { DiffLineRow(line: line) }
+                }
             }
             .frame(minWidth: width, alignment: .leading)
+        }
+        .task(id: filesKey) {
+            guard let filesKey else { return }
+            let machine = model.fleet.machines.first { $0.id == filesKey.device }
+            let branch = machine?.home?.workspaces.first { $0.id == filesKey.workspace }?.branch
+            fileAccess = await model.fleet.fileAccess(filesKey, branch: branch)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let fileAccess, let line = selectedLine ?? diff.lines.first(where: { $0.new != nil }), let n = line.new {
+                NavigationLink {
+                    SourceScreen(files: fileAccess, target: SourceTarget(path: diff.path, line: Int(n), expected: line.text))
+                } label: {
+                    Label("Open line \(n) in Files", systemImage: "doc.text")
+                }.padding().background(.regularMaterial, in: Capsule())
+            }
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         // Both axes would otherwise center a diff shorter than the screen.

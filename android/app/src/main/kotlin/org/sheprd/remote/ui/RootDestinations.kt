@@ -69,7 +69,7 @@ internal fun agentFront(
         is DetailRoute.Diff -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
         is DetailRoute.PullRequest, is DetailRoute.Issue -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
         // No `control::phone::Screen` names the Library.
-        is DetailRoute.Library -> null
+        is DetailRoute.Library, is DetailRoute.Files -> null
     }
 }
 
@@ -203,10 +203,13 @@ internal fun DetailContent(
             onBack = onBack,
             onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onOpenFiles = { onPush(it) },
             onOpenChanges = { onPush(DetailRoute.Changes(it)) },
             onOpenPull = { onPush(DetailRoute.PullRequest(it)) },
             onOpenComputer = { onPush(DetailRoute.Computer(it)) },
         )
+
+        is DetailRoute.Files -> org.sheprd.remote.ui.workspaces.FilesScreen(fleet, route, onBack) { onPush(it) }
 
         is DetailRoute.Changes -> ChangesScreen(
             fleet = fleet,
@@ -221,6 +224,7 @@ internal fun DetailContent(
             key = route.key,
             path = route.path,
             scope = route.scope,
+            onOpenFiles = { onPush(it) },
             onBack = onBack,
         )
 

@@ -157,6 +157,7 @@ data class PullRequestDetail(
     val comments: List<PullRequestComment> = emptyList(),
     val checks: List<PullRequestCheckItem> = emptyList(),
     val changedFiles: Int = 0,
+    val headOid: String? = null,
 )
 
 @Serializable
@@ -231,6 +232,23 @@ class GitHubClient(
         )
     }
 
+    suspend fun contextPulls(token: String, host: String, owner: String, repo: String): List<GitHubPullSummary> =
+        withContext(Dispatchers.IO) {
+            val query = """
+                query(${'$'}owner: String!, ${'$'}repo: String!) {
+                  repository(owner: ${'$'}owner, name: ${'$'}repo) {
+                    pullRequests(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+                      nodes { number title url state headRefName }
+                    }
+                  }
+                }
+            """.trimIndent()
+            val root = graphql(host, token, query, buildJsonObject { put("owner", owner); put("repo", repo) })
+            val pulls = root["data"].asObj()?.get("repository").asObj()?.get("pullRequests").asObj()
+                ?: error("Repository unavailable")
+            pulls["nodes"].asArr().orEmpty().mapNotNull { it.asObj()?.let { node -> parsePrNode(node, host, owner, repo) } }
+        }
+
     suspend fun fetchPullDetail(
         token: String,
         host: String,
@@ -243,7 +261,7 @@ class GitHubClient(
               repository(owner: ${"$"}owner, name: ${"$"}repo) {
                 pullRequest(number: ${"$"}number) {
                   number title url body isDraft state additions deletions changedFiles updatedAt createdAt
-                  baseRefName headRefName mergeable reviewDecision mergeStateStatus
+                  baseRefName headRefName headRefOid mergeable reviewDecision mergeStateStatus
                   author { login }
                   comments(last: 30) {
                     totalCount
@@ -328,6 +346,7 @@ class GitHubClient(
         }
         PullRequestDetail(
             summary = summary,
+            headOid = pr["headRefOid"].asPrim()?.contentOrNull,
             body = pr["body"].asPrim()?.contentOrNull.orEmpty(),
             baseBranch = pr["baseRefName"].asPrim()?.contentOrNull ?: "main",
             headBranch = pr["headRefName"].asPrim()?.contentOrNull.orEmpty(),

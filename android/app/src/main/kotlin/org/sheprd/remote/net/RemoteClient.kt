@@ -220,11 +220,12 @@ class RemoteClient(
         }
     }
 
-    suspend fun sendCommand(command: ChatCommand, pane: String, bearer: String): String? {
+    suspend fun sendCommand(command: ChatCommand, pane: String, bearer: String, contextEpoch: String? = null): String? {
+        val guardQuery = contextEpoch?.let { "?context_epoch=" + q(it) }.orEmpty()
         @Serializable data class Answer(val rejected: String? = null)
         return send<Answer>(
             "POST",
-            "/api/chat/${seg(pane)}/command",
+            "/api/chat/${seg(pane)}/command$guardQuery",
             bodyJson = command.toJsonObject().toString(),
             bearer = bearer,
         ).rejected
@@ -481,6 +482,23 @@ class RemoteClient(
 
     suspend fun changes(workspace: String, scope: ChangeScope, bearer: String): ChangeList =
         send("GET", "/api/v2/workspaces/${seg(workspace)}/changes?scope=${scope.wire}", bearer = bearer, timeoutSec = 30)
+
+    suspend fun draftSource(workspace: String, pane: String, tab: String?, bearer: String): org.sheprd.model.ContextAnswer {
+        val fields = kotlinx.serialization.json.buildJsonObject {
+            put("kind", kotlinx.serialization.json.JsonPrimitive(if (tab == null) "chat" else "terminal"))
+            put("pane", kotlinx.serialization.json.JsonPrimitive(pane))
+            if (tab != null) put("tab", kotlinx.serialization.json.JsonPrimitive(tab))
+        }
+        return send("POST", "/api/v2/workspaces/${seg(workspace)}/context", bodyJson = fields.toString(),
+            bearer = bearer, timeoutSec = 15)
+    }
+
+    suspend fun files(workspace: String, query: org.sheprd.model.FileQuery, bearer: String): org.sheprd.model.FileAnswer =
+        withContext(Dispatchers.IO) {
+            send("POST", "/api/v2/workspaces/${seg(workspace)}/files",
+                bodyJson = SheprdJson.encodeToString(org.sheprd.model.FileQuery.serializer(), query),
+                bearer = bearer, timeoutSec = 30)
+        }
 
     suspend fun fileDiff(path: String, workspace: String, scope: ChangeScope, bearer: String): FileDiff =
         send("GET", "/api/v2/workspaces/${seg(workspace)}/changes/diff?path=${q(path)}&scope=${scope.wire}", bearer = bearer, timeoutSec = 30)

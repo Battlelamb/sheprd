@@ -232,3 +232,43 @@ async fn only_a_phone_that_reads_drafts_is_sent_them() {
     assert_eq!(changes[0].cursor.seq, current.seq + 1);
     assert!(matches!(changes[0].change, Change::Clients { .. }));
 }
+
+#[tokio::test]
+async fn draft_source_returns_only_the_epoch_and_rejects_a_reused_pane() {
+    use crate::web::tests::{post, send, signed_in};
+    use axum::http::header;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cursor = Cursor::new_epoch();
+    let (session, _burst) = linked(dir.path(), cursor).await;
+    let (_, token) = signed_in(&session.state, 5);
+    let authorized = |path: &str, body| {
+        let mut req = post(path, body);
+        req.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        req
+    };
+    let request = authorized(
+        "/api/v2/workspaces/w1/context",
+        json!({"kind":"chat", "pane":"p1"}),
+    );
+    let (status, _, body) = send(&session.state, request).await;
+    assert!(status.is_success(), "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        json!({"epoch":cursor.epoch.to_string()})
+    );
+
+    let request = authorized(
+        "/api/chat/p1/command?context_epoch=stale",
+        json!({"command":"prompt", "text":"synthetic"}),
+    );
+    let (status, _, _) =
+        tokio::time::timeout(Duration::from_secs(2), send(&session.state, request))
+            .await
+            .expect("a stale prompt must not reach the writer");
+    assert!(!status.is_success());
+}

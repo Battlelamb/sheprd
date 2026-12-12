@@ -382,6 +382,7 @@ class FleetController(
         hostLinks.forget(computer)
         shortcutSync.offline(computer.device)
         library.forget(computer.device)
+        scope.launch { runCatching { FileDraftStore(context, computer.device).forget() } }
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         if (repository.recentWorkspace?.device == computer.device) repository.recentWorkspace = null
@@ -559,12 +560,13 @@ class FleetController(
         }
     }.await()
 
-    suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
+    suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>, contextEpoch: String? = null, validate: suspend () -> Unit = {}): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
         return runCatching {
             val (client, bearer) = sessionFor(key.device)
             val ids = images.map { client.uploadChatImage(it, key.pane, bearer) }
-            client.sendCommand(withShortcutHints(ChatCommand.Prompt(text, ids)), key.pane, bearer)
+            validate()
+            client.sendCommand(withShortcutHints(ChatCommand.Prompt(text, ids)), key.pane, bearer, contextEpoch)
         }.getOrElse { it.message ?: "Could not send prompt" }
     }
 
@@ -1083,6 +1085,9 @@ class FleetController(
                 }
         }
     }
+
+    internal suspend fun contextPulls(repo: org.sheprd.model.Home.GitHubRepository) =
+        withGitHubRetry(repo.host) { github.contextPulls(it, repo.host, repo.owner, repo.name) }
 
     suspend fun loadPullRequestDetail(host: String, owner: String, repo: String, number: Long): Result<PullRequestDetail> {
         val token = resolveGitHubToken(host)

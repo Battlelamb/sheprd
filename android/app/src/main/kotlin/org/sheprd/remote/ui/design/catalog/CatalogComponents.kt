@@ -352,6 +352,17 @@ internal fun ControlsPage() {
         org.sheprd.remote.ui.chat.ReviewFilter(hidden, 1, 1,
             listOf(org.sheprd.model.ChangedFile("retry.ts", added = 10, removed = 3)), 2) { hidden = it }
     }
+    CatalogSection("Context tray") {
+        org.sheprd.remote.ui.chat.ContextTray(listOf(org.sheprd.model.DraftContext(
+            "sample", "demo", "example", org.sheprd.model.DraftContext.Kind.FILE,
+            "tides.ts", "Studio", first = 7, last = 10,
+        ))) {}
+    }
+    CatalogSection("Files · navigation, selection and editing") {
+        org.sheprd.remote.ui.workspaces.FileBreadcrumb("src/stations") {}
+        org.sheprd.remote.ui.workspaces.SourceSelection(20, 7..10) {}
+        org.sheprd.remote.ui.workspaces.EditorKeys {}
+    }
     CatalogSection("Buttons") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             SheprdButton("Pair", onClick = {})

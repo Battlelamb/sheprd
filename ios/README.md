@@ -77,6 +77,16 @@ commit, inspect checks, send a log privately, manage reviewers and merge.
 See [Pull requests on mobile](../docs/mobile-pull-requests.md) for confirmation,
 permissions, protected local drafts, offline patches and revision recovery.
 
+## Workspace Files
+
+Open Files beside Changes in a supported workspace to search the checkout,
+select source lines for an agent and edit small text files. See
+[Workspace Files](../docs/mobile-worktree-files.md) for access, local drafts,
+conflicts and limits.
+
+Use **+** in a chat or type `@` or `#` to collect
+[draft context](../docs/mobile-draft-context.md) before sending.
+
 ## Build and test
 
 Requires Xcode 27 or later (App Store uploads need the iOS 27 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).

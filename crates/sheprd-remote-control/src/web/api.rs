@@ -366,11 +366,17 @@ pub(super) async fn origins(State(state): State<Shared>, _device: Device) -> Jso
     Json(json!({ "origins": state.origins() }))
 }
 
+#[derive(Deserialize)]
+pub(super) struct CommandTarget {
+    context_epoch: Option<String>,
+}
+
 pub(super) async fn command(
     State(state): State<Shared>,
     device: Device,
     TypedFrom(origin): TypedFrom,
     Path(pane): Path<String>,
+    axum::extract::Query(target): axum::extract::Query<CommandTarget>,
     Json(command): Json<Command>,
 ) -> Result<Json<Value>, ApiError> {
     // A phone names only pictures it uploaded, never a path here, and the
@@ -388,7 +394,12 @@ pub(super) async fn command(
         },
         command => command,
     };
-    let rejected = state.hub.command(&pane, command).await?;
+    let rejected = if let Some(epoch) = target.context_epoch {
+        let chat = state.hub.chat(&pane).ok_or(ApiError::NotFound)?;
+        chat.command_for_epoch(command, Some(&epoch)).await?
+    } else {
+        state.hub.command(&pane, command).await?
+    };
     Ok(Json(
         json!({ "rejected": rejected.map(|rejection| rejection.to_string()) }),
     ))

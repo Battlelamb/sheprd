@@ -282,12 +282,19 @@ fun ChatScreen(
         fleet.setFavorite(target, !isFavorite)
     }
 
+    val picker = remember(key) { DraftPicker(key) }
+    val contexts = ChatDrafts[key].context
+    val contextScope = item?.takeIf { transcript?.readOnly == false && !fleet.state.value.demoMode }
+        ?.let { ContextScope(fleet, it, chatState.cursor?.epoch.orEmpty()) }
+
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
-    fun submit(text: String, uris: List<Uri>, onSent: () -> Unit) {
+    fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, onSent: () -> Unit) {
         sending = true
         sendError = null
         scope.launch {
-            val err = if (transcript?.readOnly == true) {
+            val err = if (includeContext) {
+                sendWithContext(context, picker, contextScope, text, uris, contexts)
+            } else if (transcript?.readOnly == true) {
                 fleet.sendTermPaste(key, text)
                 fleet.sendTermKeys(key, listOf("Enter"))
                 null
@@ -308,7 +315,7 @@ fun ChatScreen(
     }
 
     val dismissedNext = NextStepDismissals.of(key)
-    val composerEmpty = draft.isBlank() && pickedImages.isEmpty()
+    val composerEmpty = draft.isBlank() && pickedImages.isEmpty() && contexts.isEmpty()
     val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
     val composerIdle = composerEmpty && !dictation.active
     val nextStep = remember(transcript, composerIdle, dismissedNext) {
@@ -793,7 +800,10 @@ fun ChatScreen(
                             scope.launch { fleet.sendChatCommand(key, suggestion.command)?.let { sendError = it } }
                         }, modifier = Modifier.padding(bottom = 4.dp))
                     }
+                    if (contextScope != null) ContextPanel(contextScope, picker, sending, onOpenRoute, onOpenPullRequest)
+                    else if (contexts.isNotEmpty()) Text("Reconnect to this chat to inspect context.")
                     ChatComposer(
+                        context = picker.takeIf { contextScope != null && !sending },
                         draft = draft,
                         onDraftChange = { next ->
                             // Typing takes over from the voice, which would overwrite it.
@@ -834,7 +844,7 @@ fun ChatScreen(
                             // Sent at once into an empty, idle composer; otherwise added, so typed words and
                             // photos go with it. The draft was never touched, so nothing is cleared after the
                             // send: words typed while it is in flight stay.
-                            if (draft.isEmpty() && pickedImages.isEmpty() && !sending && !pasting) {
+                            if (draft.isEmpty() && pickedImages.isEmpty() && contexts.isEmpty() && !sending && !pasting) {
                                 submit(shortcut.expansion, emptyList()) {}
                             } else {
                                 draft = shortcut.appendedTo(draft)
@@ -859,7 +869,8 @@ fun ChatScreen(
                                     // Clears only what was sent: words and pictures added meanwhile stay.
                                     val sentDraft = draft
                                     val sentImages = pickedImages
-                                    submit(sentDraft.trim(), sentImages) {
+                                    submit(if (contexts.isEmpty()) sentDraft.trim() else sentDraft, sentImages, contexts.isNotEmpty()) {
+                                        if (contexts.isNotEmpty()) ChatDrafts.update(key) { it.copy(context = it.context - contexts.toSet()) }
                                         draft = draft.removePrefix(sentDraft)
                                         pickedImages = pickedImages - sentImages.toSet()
                                     }

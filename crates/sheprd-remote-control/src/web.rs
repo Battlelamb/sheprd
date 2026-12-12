@@ -91,6 +91,16 @@ use std::{
 
 /// Claiming a pairing and polling the claim, the calls any origin may make.
 const PAIR_CLAIM: &str = "/api/pair/claim";
+fn workspace_files() -> Router<Shared> {
+    let routes = Router::new();
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let routes = routes.route(
+        "/api/v2/workspaces/{workspace}/files",
+        post(crate::native::files::request).layer(DefaultBodyLimit::max(6 * 256 * 1024 + 8192)),
+    );
+    routes
+}
+
 /// The largest request body: a prompt at most 256 KiB, as JSON.
 const BODY_LIMIT: usize = 320 * 1024;
 
@@ -263,6 +273,7 @@ pub(crate) type Shared = Arc<State>;
 /// Every route, with security headers, CORS, and a body limit.
 pub(crate) fn router(state: Shared) -> Router {
     Router::new()
+        .merge(workspace_files())
         .route("/", get(assets::shell))
         .route("/board", get(assets::shell))
         .route("/chat/{pane}", get(assets::shell))
@@ -359,6 +370,10 @@ pub(crate) fn router(state: Shared) -> Router {
         .route(
             "/api/v2/agents/{agent}/auth/cancel",
             post(agents::auth_cancel),
+        )
+        .route(
+            "/api/v2/workspaces/{workspace}/context",
+            post(crate::native::context::request).layer(DefaultBodyLimit::max(4096)),
         )
         .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
         .route(

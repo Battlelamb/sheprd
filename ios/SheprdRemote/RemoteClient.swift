@@ -227,10 +227,11 @@ final class RemoteClient: Sendable {
     }
 
     /// Sends a chat command; answers why the chat refused it, if it did.
-    func command(_ command: ChatCommand, pane: String, bearer: String) async throws -> String? {
+    func command(_ command: ChatCommand, pane: String, bearer: String, contextEpoch: String? = nil) async throws -> String? {
+        let guardQuery = contextEpoch.map { "?context_epoch=" + Self.segment($0) } ?? ""
         struct Answer: Decodable { let rejected: String? }
         let answer: Answer = try await send(
-            "POST", "/api/chat/\(Self.segment(pane))/command", body: command, bearer: bearer
+            "POST", "/api/chat/\(Self.segment(pane))/command" + guardQuery, body: command, bearer: bearer
         )
         return answer.rejected
     }

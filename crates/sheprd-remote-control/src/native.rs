@@ -6,10 +6,13 @@
 pub(crate) mod browser_page;
 mod browsers;
 pub(crate) mod changes;
+pub(crate) mod context;
 mod convert;
 mod create;
 pub(crate) mod displays;
 pub(crate) mod drive;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod files;
 pub(crate) mod frames;
 pub(crate) mod github;
 mod home_changes;

@@ -75,6 +75,7 @@ internal fun agentFront(
 
 /** What a tab root may open, shared by the phone and split layouts. */
 internal class TabRootActions(
+    val onLabelChange: (String?) -> Unit,
     val onOpenChat: (PaneKey, String) -> Unit,
     val onOpenTerm: (PaneKey, String) -> Unit,
     val onOpenWorkspace: (WorkspaceKey) -> Unit,
@@ -100,6 +101,7 @@ internal class TabRootActions(
 
 @Composable
 internal fun TabRootContent(
+    agentLabel: String?,
     tab: RootTab,
     scrollToTopTrigger: Int,
     settingsPage: SettingsPage,
@@ -111,6 +113,8 @@ internal fun TabRootContent(
 ) {
     when (tab) {
         RootTab.HOME -> HomeScreen(
+            agentLabel = agentLabel,
+            onLabelChange = actions.onLabelChange,
             fleet = fleet,
             activity = activity,
             scrollToTopTrigger = scrollToTopTrigger,
@@ -166,6 +170,7 @@ internal fun TabRootContent(
 
 @Composable
 internal fun DetailContent(
+    onFilterLabel: (String) -> Unit,
     route: DetailRoute,
     fleet: FleetController,
     activity: FragmentActivity?,
@@ -198,6 +203,7 @@ internal fun DetailContent(
         )
 
         is DetailRoute.Workspace -> WorkspaceDetailScreen(
+            onFilterLabel = onFilterLabel,
             fleet = fleet,
             key = route.key,
             onBack = onBack,

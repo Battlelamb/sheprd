@@ -893,7 +893,7 @@ final class RemoteClient: Sendable {
         }
     }
 
-    private struct EmptyAnswer: Decodable {}
+    struct EmptyAnswer: Decodable {}
     private struct NoBody: Encodable {}
 
     func send<Answer: Decodable>(

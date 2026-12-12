@@ -416,6 +416,10 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/v2/hosts/{host}/pair", post(hosts::pair))
         .route("/api/v2/favorites", post(favorites::post))
+        .route(
+            "/api/v2/labels",
+            post(labels::post).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
         .route("/api/v2/read", post(read::post))
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
@@ -753,6 +757,8 @@ pub(crate) enum ApiError {
     #[error("{0}")]
     Invalid(&'static str),
     #[error(transparent)]
+    Labels(#[from] labels::Error),
+    #[error(transparent)]
     Library(#[from] library::Error),
     #[error("notifications are not available")]
     NoPush,
@@ -802,6 +808,11 @@ impl IntoResponse for ApiError {
             Self::GitHub(error) => error.status(),
             Self::GitWrite(error) => error.status(),
             Self::Refused(refusal) => refused_status(refusal.kind),
+            Self::Labels(labels::Error::Conflict) => StatusCode::CONFLICT,
+            Self::Labels(labels::Error::Unsaved(_) | labels::Error::Unreadable) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+            Self::Labels(_) => StatusCode::BAD_REQUEST,
             Self::Library(error) => error.status(),
             Self::Project(error) => error.status(),
             Self::Share(error) => error.status(),

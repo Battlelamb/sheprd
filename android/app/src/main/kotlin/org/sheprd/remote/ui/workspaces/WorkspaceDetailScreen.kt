@@ -89,6 +89,8 @@ import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
 import org.sheprd.remote.ui.components.MachineStatusBadge
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.model.HomeRow
+import org.sheprd.remote.ui.home.rememberLabelEditor
 import org.sheprd.remote.ui.design.ChatAgentRow
 import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.design.TagPill
@@ -108,6 +110,7 @@ private data class WorkspaceDetailSlice(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspaceDetailScreen(
+    onFilterLabel: (String) -> Unit,
     fleet: FleetController,
     key: WorkspaceKey,
     onBack: () -> Unit,
@@ -116,6 +119,7 @@ fun WorkspaceDetailScreen(
     onOpenChanges: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
 ) {
+    val manageLabels = rememberLabelEditor(fleet)
     // Scope observation strictly to this workspace so unrelated HomeEvent updates across the
     // rest of the fleet never recompose an open workspace detail screen.
     val detail by remember(key) {
@@ -268,6 +272,8 @@ fun WorkspaceDetailScreen(
                         showsWorkspace = false,
                         showsPullRequest = false,
                         onClick = { onOpenChat(item.key, chat.title) },
+                        onFilterLabel = onFilterLabel,
+                        onManageLabels = { manageLabels(HomeRow.Chat(item)) },
                         onToggleFavorite = { fleet.setFavorite(item.key, !item.favorite) },
                         onSummarize = { fleet.summarizeChat(item.key) },
                         onToggleRead = { fleet.setRead(key.device, listOf(chat.pane), item.unread) },
@@ -292,6 +298,8 @@ fun WorkspaceDetailScreen(
                                 if (item.opensAsChat) onOpenChat(paneKey, item.title)
                                 else onOpenTerm(paneKey, item.title)
                             },
+                            onFilterLabel = onFilterLabel,
+                            onManageLabels = favPane?.let { { manageLabels(HomeRow.AgentTerminal(item)) } },
                             onToggleFavorite = favPane?.let { targetPane ->
                                 { fleet.setFavorite(PaneKey(key.device, targetPane), !item.favorite) }
                             },

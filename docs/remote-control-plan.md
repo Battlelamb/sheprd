@@ -436,6 +436,19 @@ phone never disturbs the desktop's layout.
     (`Request::Favorites`) and a connected machine's by running
     `sheprd-remote-control favorites [--offer]` over SSH, with a change as
     JSON on standard input.
+- **Agent and worktree labels.** A paired phone sends `POST /api/v2/labels`
+  with `pane`, `workspace`, `cwd` and the agent’s opaque `label_target` from
+  Home as `target`. The editor keeps this identity from when it opened, even
+  for a worktree-only edit. A missing or changed target returns HTTP 409
+  before either section is written, including when a restart reuses a pane.
+  The phone sends only the sections it edited,
+  for example `"agent": {"before": ["Review"], "after": ["Ready"]}`.
+  The optional `worktree` section has the same shape. The daemon resolves
+  the agent and checkout, checks the original lists and saves both in one
+  write to the same store as `sheprd labels`. A changed target or conflicting
+  edit returns HTTP 409. Retrying an already saved edit succeeds. Home
+  subscribers receive the update. Phones suggest labels from the selected
+  computer's Home, including its other worktrees.
 - **Unread agents.** Each computer's daemon keeps what was read of its
   agents, by pane as favorites name them (`read.json`, at most 1024 panes,
   the oldest marks dropped first), so reading a chat on any phone or Sheprd

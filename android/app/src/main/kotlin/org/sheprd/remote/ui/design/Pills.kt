@@ -100,13 +100,14 @@ fun UnopenedPrPill(commits: Int, modifier: Modifier = Modifier) {
 /** A tag in its hashed repository tint. */
 @Composable
 fun TagPill(tag: String, modifier: Modifier = Modifier, selected: Boolean = false) {
+    val name = tag.lowercase()
     Pill(
         text = tag,
         modifier = modifier,
-        tone = Tokens.repoTint(tag).current,
+        tone = Tokens.repoTint(name).current,
         style = if (selected) PillStyle.FILLED else PillStyle.TINTED,
-        toneInk = Tokens.repoInk(tag).current,
-        toneSolid = Tokens.repoSolid(tag),
+        toneInk = Tokens.repoInk(name).current,
+        toneSolid = Tokens.repoSolid(name),
     )
 }
 

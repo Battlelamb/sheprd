@@ -35,7 +35,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
 .bar{height:10px;border-radius:0 3px 3px 0;background:var(--c1)}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);font-size:12px;padding:6px 8px;border-radius:6px;opacity:0;max-width:260px}
 @media (max-width:760px){.tiles,.flow,.board,.two{grid-template-columns:1fr 1fr}}
-</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif">Correction (briefing 5): <code>worktree_scripts/chat.rs</code> was not a real hot file. Its 19 PRs all carried the same one-line commit, so it needs no split.</div><div class="wrap">
+</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:9px 14px;border:2px solid #257de0;border-radius:10px;font:13.5px/1.45 system-ui,sans-serif"><b>North star:</b> work faster and merge faster in a world of many agents, using less compute. Every number here can be checked with <code>docs/queue-briefings/data/analyze.py</code>; see briefing 0 for each number&#39;s source.</div><div style="max-width:960px;margin:8px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif"><b>Corrected after checking every job:</b><ul style="margin:4px 0 0;padding-left:18px"><li>Tests, not clippy, failed most: 20 of 43 failed runs had a failing test step, 11 a clippy step (the earlier 39 counted jobs, not runs).</li><li>Runner time is 68,015 min measured; 70% of failed runs also failed on Linux.</li><li>The Windows ARM and macOS all-features legs failed in 3 and 4 runs (not 0), so they stay at main until unique catches are known.</li><li><code>worktree_scripts/chat.rs</code> was not a real hot file.</li></ul></div><div class="wrap">
 <h1>The Sheprd train: everything in one plan</h1>
 <p class="sub">This merges briefings 1 and 2 with your latest ideas: local checks posted to the PR and the rail, slow CI chosen by how often each check finds failures, tests chosen from what the branch changed, a merge confidence score, one shared target dir, and a queue view in Sheprd. The data comes from Dec 11–12 Actions, the 154 PRs active then, and this computer.</p>
 <nav><a href="#flow">System</a><a href="#ev">Evidence</a><a href="#local">Local checks</a><a href="#sel">Test selection</a><a href="#target">Shared target</a><a href="#risk">Slow CI by failure rate</a><a href="#conf">Confidence</a><a href="#ui">Queue UI</a><a href="#build">Smaller build</a><a href="#farm">Mac farm</a><a href="#road">Roadmap</a></nav>
@@ -60,10 +60,10 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
 </div>
 
 <div class="card" id="ev"><h2>Evidence</h2><div class="tiles">
- <div class="tile"><b>~880 h</b><span>runner time in 2 days</span></div>
- <div class="tile"><b style="color:var(--crit)">52%</b><span>of PR CI runs cancelled by a newer push</span></div>
- <div class="tile"><b>72%</b><span>of failed CI runs also fail on Linux</span></div>
- <div class="tile"><b>#1</b><span>failing step: clippy feature combinations (39 of 43 failed runs)</span></div>
+ <div class="tile"><b>~1,130 h</b><span>runner time in 2 days (68,015 min)</span></div>
+ <div class="tile"><b style="color:var(--crit)">53.5%</b><span>of PR CI runs cancelled by a newer push</span></div>
+ <div class="tile"><b>70%</b><span>of failed CI runs also failed on Linux (30 of 43)</span></div>
+ <div class="tile"><b>20 / 11</b><span>of the 43 failed runs had a failing test step / clippy step</span></div>
  <div class="tile"><b>54%</b><span>of the 19,172 tests live in <code>sheprd-gpui</code> (10,285)</span></div>
  <div class="tile"><b>2–3</b><span>gpui modules touched by a typical PR (35 of 103 touch one)</span></div>
  <div class="tile"><b>229 GB</b><span>in 9 worktree target dirs on this computer (ext4: no copy-on-write clones)</span></div>
@@ -128,15 +128,15 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
 </div>
 
 <div class="card" id="risk"><h2>Choosing slow CI by how often each check finds failures</h2>
- <p style="margin-top:0">For each check, count how often it was the <b>only</b> one to catch a failure, and in which areas. A check moves to the stage that fits how often it catches something unique:</p>
- <table><tr><th>Check</th><th>Unique catches (2 days)</th><th>Where it runs</th></tr>
-  <tr><td>Clippy feature combinations</td><td class="n">39 failed runs</td><td><span class="pill ok">local slot</span> on every push</td></tr>
-  <tr><td>Linux tests</td><td class="n">~31 Linux-visible failures</td><td><span class="pill ok">local slot</span> (selected) + <span class="pill mid">dev</span> (full)</td></tr>
-  <tr><td>fmt, file size, sorted, Fluent</td><td class="n">8</td><td><span class="pill ok">local slot</span></td></tr>
+ <p style="margin-top:0">For each check, count how often it was the <b>only</b> one to catch a failure, and in which areas. The counts below are failed runs from Dec 11–12, a starting point: two days can&#39;t show unique catches, so the queue records them from now on. A check moves to the stage that fits how often it catches something unique:</p>
+ <table><tr><th>Check</th><th>Failed runs, Dec 11–12</th><th>Where it runs</th></tr>
+  <tr><td>Clippy feature combinations</td><td class="n">11 failed runs</td><td><span class="pill ok">local slot</span> on every push</td></tr>
+  <tr><td>Linux tests</td><td class="n">20 failed runs (30 failed on Linux in all)</td><td><span class="pill ok">local slot</span> (selected) + <span class="pill mid">dev</span> (full)</td></tr>
+  <tr><td>fmt, file size, sorted, Fluent</td><td class="n">6 (fmt 4, file size 2)</td><td><span class="pill ok">local slot</span></td></tr>
   <tr><td>macOS tests</td><td class="n">6</td><td><span class="pill mid">main</span>; runs at <span class="pill ok">dev</span> when the PR touches areas where macOS failed before</td></tr>
-  <tr><td>Windows check, native GUI</td><td class="n">2</td><td><span class="pill mid">main</span></td></tr>
+  <tr><td>Windows check, native GUI</td><td class="n">3</td><td><span class="pill mid">main</span></td></tr>
   <tr><td>Release-mode performance budget</td><td class="n">1</td><td><span class="pill bad">nightly</span></td></tr>
-  <tr><td>Windows ARM, macOS all-features</td><td class="n">0</td><td><span class="pill bad">nightly</span></td></tr>
+  <tr><td>Windows ARM, macOS all-features</td><td class="n">3 and 4</td><td><span class="pill mid">main</span> for now: two days can&#39;t show whether they caught anything the other legs missed</td></tr>
   <tr><td>iOS / Android</td><td class="n">3 / 6 PR failures</td><td><span class="pill ok">local where possible</span>, otherwise <span class="pill mid">dev</span> when mobile files change</td></tr>
  </table>
  <p class="note">The queue updates this table from every run. A check that hasn't caught anything unique in 30 days moves to a later stage on its own, and moves back after it misses something. Two days is a small sample, so treat these numbers as a starting point.</p>

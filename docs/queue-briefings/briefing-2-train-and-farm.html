@@ -22,7 +22,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.btns button{font:inherit;border:1px solid var(--c1);background:transparent;color:var(--ink);padding:7px 12px;border-radius:8px;cursor:pointer}.btns button:first-child{background:var(--c1);color:#fff}
 #tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);font-size:12px;padding:6px 8px;border-radius:6px;opacity:0}
 @media (max-width:720px){.tiles,.pipe,.farm,.said{grid-template-columns:1fr 1fr}}
-</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif">Correction (briefing 5): <code>worktree_scripts/chat.rs</code> was not a real hot file. Its 19 PRs all carried the same one-line commit, so it needs no split.</div><div class="wrap">
+</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:9px 14px;border:2px solid #257de0;border-radius:10px;font:13.5px/1.45 system-ui,sans-serif"><b>North star:</b> work faster and merge faster in a world of many agents, using less compute. Every number here can be checked with <code>docs/queue-briefings/data/analyze.py</code>; see briefing 0 for each number&#39;s source.</div><div style="max-width:960px;margin:8px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif"><b>Corrected after checking every job:</b><ul style="margin:4px 0 0;padding-left:18px"><li>70% of failed CI runs also failed on Linux (30 of 43), not 72%.</li><li><code>worktree_scripts/chat.rs</code> was not a real hot file: 18 of its 19 PRs made the identical change.</li><li>The Mac minis already run CI in Tart VMs with warm target dirs (docs/self-hosted-runners.md); the plan uses them as they are, not as 1 builder + 3 testers.</li></ul></div><div class="wrap">
 <h1>Briefing 2: the train, the Mac mini farm, and a smaller build</h1>
 <p class="sub">Builds on briefing 1. New measurements: the 31 open PRs, one worktree's <code>target/</code>, and the 43 failed CI runs from Dec 11–12.</p>
 
@@ -37,7 +37,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
  <div class="tile"><b>1 blob</b><span>29 of the 31 open PRs are connected through shared modules, even with 16 hub modules excluded</span></div>
  <div class="tile"><b style="color:var(--crit)">60%</b><span>of a 40 GB target dir is <code>incremental/</code>, which CI doesn't need</span></div>
  <div class="tile"><b>~1 GB</b><span>per test binary; <code>sheprd-gpui</code>'s rlib is 850 MB, kept in 3 feature variants</span></div>
- <div class="tile"><b>72%</b><span>of failed CI runs also fail on Linux, so Linux is a good first gate</span></div>
+ <div class="tile"><b>70%</b><span>of failed CI runs also failed on Linux (30 of 43), so Linux is a good first gate</span></div>
 </div>
 
 <div class="card"><h2>Grouping by shared files gives one group</h2>

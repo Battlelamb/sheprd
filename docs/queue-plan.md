@@ -1,41 +1,64 @@
 # Plan: the queue, a local merge train for many agents
 
-**Design only; nothing here is built.** The queue lands the work of many
-agents at once with one build and one full test run per group, keeps one
-pull request per feature for review, and sends failures back to the agent
-that caused them. It runs mostly unattended, and asks the person only for
-decisions it cannot make.
+**Design only; nothing here is built.**
+
+**North star: work faster and merge faster in a world of many agents,
+using less compute.** Every part of this plan is judged on three measures:
+
+| Measure | Baseline, Dec 11–12, 2026 | Proposed target |
+| --- | --- | --- |
+| Merge faster: pull request opened → merged | 2.8 h median, 19.5 h p90 | under 1 h median |
+| Work faster: an agent learns its change is broken | 26.8 min median CI run, plus about 15 min waiting for a Linux ARM runner | Linux failures back in under 10 min |
+| Less compute: runner minutes per merged pull request | 607 | under 250 |
+
+The queue lands the work of many agents at once with one build and one full
+test run per group, keeps one pull request per feature for review, and
+sends failures back to the agent that caused them. It runs mostly
+unattended, and asks the person only for decisions it cannot make.
+
+Every number below can be recomputed: the raw data (every run and job of
+the window, and the pull requests) and `analyze.py` are in
+`docs/queue-briefings/data/`, whose README defines each number. The
+briefings in `docs/queue-briefings/` explain the reasoning; briefing 0 lists
+each number with its source.
 
 ## Why
 
-Measured on Dec 11–12, 2026 (1,644 Actions runs, 154 pull requests, 112
-merged; runner time estimated from 44 runs sampled by job):
+Measured on Dec 11–12, 2026 (1,644 Actions runs with every job of every
+attempt, 154 pull requests, 112 merged):
 
-- About 53,000 runner-minutes in two days. Pull request CI used about 34,000
-  of them, pushes to `main` about 19,000.
-- 52% of pull request CI runs were cancelled by a newer push: 135 branches
-  pushed 404 commits, about 3 each. Those runs used about 13,600
-  runner-minutes and nobody read them.
-- Of 43 failed CI runs, 31 (72%) also failed on Linux. 8 failed only on
-  macOS or Windows, 3 on checkout or setup, and 1 in a release build.
-- Clippy feature combinations were the step that failed most ("Lint without
-  default features" in 24 runs, "Lint every target and feature" in 15),
-  ahead of tests (34) and formatting (4).
+- 68,015 runner-minutes in two days. Pull request runs used 38,162 of them,
+  CI and Nix pushes to `main` 14,149, releases and mobile pushes 10,349.
+- 53.5% of pull request CI runs (209 of 391) were cancelled by a newer
+  push: 135 branches pushed 404 commits, about 3 each. Those cancelled runs
+  used 19,452 runner-minutes, 29% of all runner time, and nobody read them.
+- Of 43 failed CI runs, 30 (70%) also failed on Linux, 8 failed only on
+  macOS or Windows (6 with a macOS job, 3 with a Windows job), and 5 failed
+  only in checkout or install steps.
+- Tests failed most: 20 of the failed runs had a failing test step, 11 a
+  clippy step, 4 formatting.
 - Open pull requests overlap: 29 of the 31 open on Dec 12 share a module
   with another, even with the 16 most shared modules left out. 697 of the
   3,711 pairs open at the same time changed the same file, most often
   `docs/cli.md` (141 pairs) and the two mobile READMEs (about 85 each),
   where most changes add one or two lines at the same place. The pairs on
   `crates/sheprd-gpui/src/worktree_scripts/chat.rs` (161) are not real
-  contention: 19 branches carried the same one-line commit.
-- `sheprd-gpui` holds 906k of the workspace's 1.57M lines of Rust and 10,285
-  of its 19,172 tests; 103 of the 154 pull requests touched it.
-- One worktree's 40 GB `target/` is 24 GB `incremental/`, 7.2 GB rlibs
-  (three 850 MB `sheprd-gpui` rlibs, one per feature set), and 4.3 GB of
-  binaries. Nine worktrees on one computer held 229 GB.
+  contention: 18 of its 19 pull requests made the identical change.
+- `sheprd-gpui` holds 908,599 of the workspace's 1,571,177 lines of Rust
+  and 10,286 of its 19,173 test attributes; 103 of the 154 pull requests
+  changed one of its modules, 3 modules at the median.
+- On one developer computer, a worktree's 40 GB `target/` was 24 GB
+  `incremental/`, 7.2 GB rlibs (three 850 MB `sheprd-gpui` rlibs, one per
+  feature set), and 4.3 GB of binaries; nine worktrees held 229 GB.
 
 So most of the cost is building the same code again and again, and testing
 every push on every platform. Most failures show up on Linux.
+
+The model in `analyze.py` (24 groups for the 112 merges, 1.5 runs per
+group, the measured 339 runner-minutes of a full-matrix run, one nightly run
+a day; releases unchanged) brings the window from 68,015 to 26,267
+runner-minutes, 61% less, or 235 per merged pull request. Compute in the
+local check slots is not counted.
 
 ## Goals
 
@@ -149,7 +172,7 @@ What a slot runs, in order, stopping at the first failure:
 | Status | Runs | Notes |
 | --- | --- | --- |
 | `sheprd/local/lint` | `cargo fmt --check`, `just check-file-size`, `check-sorted`, `check-i18n`, `check-mobile-tokens` | seconds |
-| `sheprd/local/clippy` | clippy on the touched crates and their direct dependents, with default, no default, and all features | the step CI failed most |
+| `sheprd/local/clippy` | clippy on the touched crates and their direct dependents, with default, no default, and all features | failed in 11 of 43 failed CI runs |
 | `sheprd/local/cross` | `cargo check --target aarch64-apple-darwin` and `x86_64-pc-windows-gnu` from Linux, with stub C compilers | catches `cfg`-gated compile errors without a Mac |
 | `sheprd/local/tests` | tests chosen from the changes (below) | e.g. "1,412 of 19,172 · 3m10s" |
 | `sheprd/confidence` | the score as the description | `success` at or above the auto threshold |
@@ -251,17 +274,19 @@ records each run's result and whether a failure was **unique**: no check at
 an earlier stage failed for that change. A check runs at the earliest stage
 where it pays off:
 
-| Check | Unique catches, Dec 11–12 | Stage |
+| Check | Failed runs, Dec 11–12 | Stage |
 | --- | --- | --- |
-| Clippy feature combinations | 39 failed runs | slot |
-| fmt, file size, keep-sorted, Fluent | 8 | slot |
-| Linux tests | ~31 | slot (selected), `dev` (full) |
+| Clippy feature combinations | 11 failed runs | slot |
+| fmt, file size, keep-sorted, Fluent | 6 (fmt 4, file size 2) | slot |
+| Linux tests | 20 (30 runs failed on Linux in all) | slot (selected), `dev` (full) |
 | macOS tests | 6 | `main`; `dev` when the change touches an area where macOS failed in 30 days |
-| Windows check and native GUI | 2 | `main` |
-| Release-mode performance budget | 1 | nightly |
-| Windows ARM, macOS all features | 0 | nightly |
+| Windows check and native GUI | 3 | `main` |
+| Release-mode performance budget | 1 | nightly, once 30 days show it catches nothing earlier stages miss |
+| Windows ARM, macOS all features | 3 and 4 | `main` for now; this snapshot cannot tell whether they caught anything the other legs missed |
 
-A check that catches nothing unique in 30 days moves one stage later; one
+The numbers above count failed runs, not unique catches: two days cannot
+show which failures only one check would have found. The queue records
+that from now on. A check that catches nothing unique in 30 days moves one stage later; one
 that misses a failure a later stage catches moves back. Two days is a small
 sample; these numbers seed the table and nothing more.
 
@@ -320,9 +345,35 @@ work twice, which the queue would only have found at merge time.
 | Files the prompt names and modules the agent has read, before any edit | medium |
 | Registry files from "Splitting the hot files" | ignored: split, not pooled |
 
-Two moments: **at launch**, starting several agents on one theme offers a
-pod instead of separate worktrees; **while they work**, overlap past a
-threshold offers to merge them. The suggestion names the shared files and
+**Across hosts.** Worktrees of one repository often run on different
+computers: this one, the Mac minis, cloud machines. Detection reads every
+connected host, not just this one, so two agents on two computers doing the
+same work are caught as early as two on one. A repository is matched by its
+root commit and remote URL, not its path.
+
+**The work journal.** Detection reads a journal, not live scans. Traces
+already keeps one: a per-host database with a replica identity and an
+ordered change journal, replicated over existing host connections, with
+agent sessions' prompts and tool calls (see [Traces](traces.md)). The plan
+adds work events to the same journal and replication:
+
+| Event | Carries |
+| --- | --- |
+| Worktree created or removed | Repository identity, branch, host, the chat and agent started in it |
+| Files changed | Paths and a hash of each file's diff, committed or not; never contents |
+| Lock claimed or released | Paths and owner |
+| Commit, push, pull request | `git patch-id`, `Sheprd-Feature:` trailer, number |
+| Queue result | Group, stage, pass or fail, culprit |
+
+Agent sessions already in Traces add the files each agent has read and its
+first prompt, so overlap shows **before any edit**. The journal answers
+more than pods: why a group failed, which agent touched a file, what ran
+where. It stays private to the person's hosts like Traces today, keeps
+paths and hashes rather than code or terminal output, and is bounded by age.
+
+**At launch** and **while they work**: starting several agents on one theme
+offers a pod instead of separate worktrees; overlap past a threshold offers
+to merge them. The suggestion names the shared files and the hosts, and
 offers Make a pod, Compare, and Not now. Agents may suggest; only the
 person accepts.
 
@@ -330,17 +381,26 @@ A pod is one worktree with **one tab per agent**, so the person can steer
 each one; its side panel shows each agent's feature, the locks it holds,
 the build, and the next cut.
 
-Merging two existing worktrees into a pod:
+Merging worktrees into a pod is one action, **Make a pod**, and keeps every
+agent's conversation:
 
-1. The worktree with more work becomes the pod; the other agent's chat
-   reopens in a new tab in it after its current turn, resuming its
-   conversation where the agent supports that.
-2. The other branch's commits are cherry-picked onto the pod branch with
+1. The worktree with more work becomes the pod; on another host, the person
+   picks which host keeps it.
+2. Each other agent finishes its current turn. Its session is moved, not
+   restarted: Claude keeps sessions per folder, so Sheprd copies the session
+   file into the pod folder's project directory (and to the pod's host)
+   before `sheprd-acp --resume`; Codex resumes by id; agents with ACP
+   `session/load` load it. The chat reopens as a tab in the pod with its
+   full history. An agent that cannot resume starts a new session that
+   opens with a link to the old one, which stays readable in Traces.
+3. The other branch's commits are cherry-picked onto the pod branch with
    their `Sheprd-Feature:` trailer added; uncommitted changes are committed
-   first. A conflict stops the merge and asks.
-3. Each agent claims what it was editing.
-4. The emptied worktree is offered for deletion, and its pull request, if
-   any, is closed in favour of the pod's.
+   first, and a branch on another host is pushed or bundled over the host
+   connection. A conflict stops the merge and asks.
+4. Each agent claims what it was editing.
+5. The emptied worktree is kept until the moved chats have resumed, then
+   offered for deletion; its pull request, if any, is closed in favour of
+   the pod's. `queue undo` restores the worktrees, branches and chats.
 
 ## Ideas from other version control systems
 
@@ -395,8 +455,8 @@ requests:
 | `queue decide ITEM CHOICE` | Answer an inbox item |
 | `queue pause` / `queue resume` | Stop taking new groups; running stages finish |
 | `queue pod create TAG --agents N` | A shared worktree for N agents, with the commit hook |
-| `queue pod suggest [--json]` | Worktrees that should be pods, with the shared files and the reason |
-| `queue pod merge WORKTREE...` | Merge worktrees into one pod (asks the person in Sheprd) |
+| `queue pod suggest [--json]` | Worktrees on every connected host that should be pods, with the shared files, hosts and reason |
+| `queue pod merge [HOST:]WORKTREE...` | Merge worktrees, on any connected host, into one pod, moving each chat with its history (asks the person in Sheprd) |
 | `queue undo [OPERATION]` | Put back the refs an operation of the queue moved |
 | `queue log [--since DATE]` | Landed groups and their pull requests, from the notes |
 
@@ -438,7 +498,7 @@ from GitHub, except for score history.
 | 0 · Measure | Warm slot build and the full Linux suite on this computer; a warm macOS build on one Mac mini VM; whether a fast-forward to `dev` marks a draft pull request merged; whether the ruleset accepts the fast-forward | Real numbers replace the estimates above |
 | 1 · Evidence | Split the hot files; check slots; statuses; module-level test selection; the rail panel | Every agent pull request shows `sheprd/local/*` and a score |
 | 2 · Queue | Groups, `dev`, culprit finding, fixer agent, notes with successors, change trailers, the operation log and undo, inbox, board, CLI | A day of agent pull requests lands without a manual merge |
-| 3 · Pods and platforms | Pods, pod suggestions, merging worktrees into pods, follow; `train/main` on the Mac minis; check staging; nightly runs; the jj spike | `main` stage under ~20 minutes, hosted minutes near zero |
+| 3 · Pods and platforms | Pods, work events in the Traces journal, pod suggestions across hosts, merging worktrees into pods with their sessions, follow; `train/main` on the Mac minis; check staging; nightly runs; the jj spike | `main` stage under ~20 minutes, hosted minutes near zero |
 | 4 · Smaller build | Hunk-level routing in pods; one feature set per platform where possible; one test binary per crate; a dylib experiment for test builds; splitting `sheprd-gpui`; the coverage map | A typical pull request checks in under 3 minutes |
 
 ## Open questions
@@ -452,3 +512,9 @@ from GitHub, except for score history.
   as one pull request with two features?
 - How does the changelog generator treat a merge and its revert in the same
   release?
+- Should the journal's work events live in the Traces database, sharing its
+  replication, or in a sibling database on the same transport? Traces is
+  the default: one journal, one replication path.
+- Can Claude resume a session whose file was copied to another folder or
+  host without rewriting the `cwd` it records? Test before phase 3; if not,
+  Sheprd rewrites the copy's `cwd`, never the original.

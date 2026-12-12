@@ -16,12 +16,12 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
 .warn{border-left:3px solid var(--c4);padding:6px 12px;background:var(--chip);border-radius:0 8px 8px 0;font-size:13px}
 .curve{display:flex;align-items:flex-end;gap:3px;height:90px;margin-top:8px}.curve i{flex:1;background:var(--c1);border-radius:3px 3px 0 0;min-height:2px}.curve i.cut{background:var(--line)}
 @media (max-width:760px){.two{grid-template-columns:1fr}}
-</style></head><body><div class="wrap">
+</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:9px 14px;border:2px solid #257de0;border-radius:10px;font:13.5px/1.45 system-ui,sans-serif"><b>North star:</b> work faster and merge faster in a world of many agents, using less compute. Every number here can be checked with <code>docs/queue-briefings/data/analyze.py</code>; see briefing 0 for each number&#39;s source.</div><div style="max-width:960px;margin:8px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif"><b>Corrected after checking every job:</b><ul style="margin:4px 0 0;padding-left:18px"><li>18 of the 19 PRs on <code>chat.rs</code> made the identical change (not all 19).</li></ul></div><div class="wrap">
 <h1>Briefing 5: a queue that adapts, and the hot-file split</h1>
 <p class="sub">You asked for a queue that adjusts to how many PRs and agents are building at once, and for the hot-file split. The design doc (<code>docs/queue-plan.md</code>) now has both sections.</p>
 
 <div class="card"><h2>Correction to briefings 1–4</h2>
- <div class="warn"><b><code>worktree_scripts/chat.rs</code> was not a real hot file.</b> All 19 PRs that touched it changed the same line (+1/−1): <code>start_space_shell</code> → <code>start_space_program</code>. That's one commit carried by many branches, not 19 features editing one file. So there's no reason to split it. The queue now compares <code>git patch-id</code>s, so a commit carried by several branches is merged once and blamed once.</div>
+ <div class="warn"><b><code>worktree_scripts/chat.rs</code> was not a real hot file.</b> 18 of the 19 PRs that touched it made the same change (+1/−1): <code>start_space_shell</code> → <code>start_space_program</code>. That's one commit carried by many branches, not 19 features editing one file. So there's no reason to split it. The queue now compares <code>git patch-id</code>s, so a commit carried by several branches is merged once and blamed once.</div>
 </div>
 
 <div class="card"><h2>What the queue reads, every few seconds</h2>

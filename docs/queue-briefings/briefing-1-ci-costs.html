@@ -30,39 +30,39 @@ td.n{text-align:right;font-variant-numeric:tabular-nums}code{font:12px ui-monosp
 .btns button:first-child{background:var(--s1);color:#fff}
 ol{margin:0;padding-left:20px}ol li{margin-bottom:6px}
 @media (max-width:700px){.tiles,.tiers{grid-template-columns:1fr 1fr}.bars{grid-template-columns:140px 1fr 56px}}
-</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif">Correction (briefing 5): <code>worktree_scripts/chat.rs</code> was not a real hot file. Its 19 PRs all carried the same one-line commit, so it needs no split.</div><div class="wrap">
+</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:9px 14px;border:2px solid #257de0;border-radius:10px;font:13.5px/1.45 system-ui,sans-serif"><b>North star:</b> work faster and merge faster in a world of many agents, using less compute. Every number here can be checked with <code>docs/queue-briefings/data/analyze.py</code>; see briefing 0 for each number&#39;s source.</div><div style="max-width:960px;margin:8px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif"><b>Corrected after checking every job:</b><ul style="margin:4px 0 0;padding-left:18px"><li>Runner time is now measured from every job (68,015 min), not estimated from 44 sampled runs (~53k).</li><li>Cancelled PR runs used 19,452 min, not ~13.6k; 53.5% of PR CI runs were cancelled, not 52%.</li><li>Job medians now cover every finished PR run, not 6; the savings are modelled at −61% with a measured 339 runner-min full-matrix run, not −65%.</li><li><code>worktree_scripts/chat.rs</code> was not a real hot file: 18 of its 19 PRs made the identical change.</li></ul></div><div class="wrap">
 
 <h1>CI briefing: a local merge queue for many agents</h1>
-<p class="sub">From sheprd-labs/sheprd Actions data for Dec 11–12, 2026: 1,644 workflow runs, 154 PRs, 112 merged. Runner time is estimated from 44 runs sampled at job level.</p>
+<p class="sub">From sheprd-labs/sheprd Actions data for Dec 11–12, 2026: 1,644 workflow runs, 154 PRs, 112 merged. Runner time is measured from every job of every run (updated after the first version, which sampled 44 runs and estimated ~53k min).</p>
 
 <div class="tiles">
- <div class="tile"><b>~880 h</b><span>runner time in 2 days (~53k min)</span></div>
- <div class="tile"><b style="color:var(--crit)">52%</b><span>of PR CI runs cancelled by a newer push</span></div>
+ <div class="tile"><b>~1,130 h</b><span>runner time in 2 days (68,015 min, every job measured)</span></div>
+ <div class="tile"><b style="color:var(--crit)">53.5%</b><span>of PR CI runs cancelled by a newer push (209 of 391)</span></div>
  <div class="tile"><b>3.0</b><span>pushes per PR branch on average (404 commits, 135 branches)</span></div>
- <div class="tile"><b style="color:var(--good)">−65%</b><span>estimated runner time with draft PRs + queue</span></div>
+ <div class="tile"><b style="color:var(--good)">−61%</b><span>modelled runner time with the queue (see the savings table)</span></div>
 </div>
 
 <div class="card">
  <h2>Where the runner time went</h2>
  <div class="bars" id="spend"></div>
- <p class="note">Cancelled runs had already used ~13.6k runner-minutes before the next push stopped them. Nobody reads their results.</p>
+ <p class="note">Cancelled runs had already used 19,452 runner-minutes (29% of all runner time) before the next push stopped them. Nobody reads their results.</p>
 </div>
 
 <div class="card">
- <h2>Time per CI job on a PR (median of 6 runs)</h2>
+ <h2>Time per CI job on a PR (median over every finished PR run, 5 to 188 runs per job)</h2>
  <div class="legend"><span><i style="background:var(--s2)"></i>Waiting for a runner</span><span><i style="background:var(--s1)"></i>Running</span></div>
  <div class="bars" id="jobs"></div>
- <p class="note">The self-hosted Linux ARM pool makes jobs wait 9–16 min before they start. Any fast check has to run on hosted Ubuntu or on a runner reserved for it.</p>
+ <p class="note">The self-hosted Linux ARM pool makes jobs wait 15–16 min (median over 133 runs) before they start. Any fast check has to run on hosted Ubuntu or on a runner reserved for it.</p>
 </div>
 
 <div class="card">
  <h2>Quick checks that still run on every PR (target: under 1–2 min)</h2>
  <table>
   <tr><th>Check</th><th>Today</th><th>Where</th><th>Catches</th></tr>
-  <tr><td>Commit messages</td><td class="n">0.5 min</td><td>hosted, already a separate job</td><td>release-note subjects</td></tr>
+  <tr><td>Commit messages</td><td class="n">0.4 min</td><td>hosted, already a separate job</td><td>release-note subjects</td></tr>
   <tr><td>Workflow security (zizmor), website/docs</td><td class="n">0.3 min</td><td>hosted, already separate jobs</td><td>workflow and docs breakage</td></tr>
   <tr><td><code>cargo fmt --check</code>, file size, keep-sorted, Fluent, mobile tokens</td><td class="n">seconds</td><td>split out of “Source checks” (3 min); the Python release tests and nfpm stay in the batch run</td><td>the most common reasons agents push again</td></tr>
-  <tr><td><code>cargo check -p</code> on the crates the PR touched + their direct dependents</td><td class="n">not measured</td><td>a runner with a <b>warm, persistent target dir</b>. Restoring rust-cache alone takes about a minute, and the ARM pool's wait is 9–16 min</td><td>type errors and broken APIs in dependent crates</td></tr>
+  <tr><td><code>cargo check -p</code> on the crates the PR touched + their direct dependents</td><td class="n">not measured</td><td>a runner with a <b>warm, persistent target dir</b>. Restoring rust-cache alone takes about a minute, and the ARM pool's wait is 15–16 min</td><td>type errors and broken APIs in dependent crates</td></tr>
   <tr><td>Optional: <code>cargo clippy -p</code> on the same crates</td><td class="n">≈ check time once warm</td><td>same runner</td><td>lint failures that would otherwise fail the batch</td></tr>
  </table>
  <p class="note">Running <code>cargo check</code> in a pre-push hook (<code>just hooks</code> already exists) would catch the same errors without using any CI. I haven't measured how long a <code>sheprd-gpui</code> check takes on a warm runner. 74 of the 154 PRs touched it, so measure that before relying on the 1-minute target.</p>
@@ -105,21 +105,21 @@ ol{margin:0;padding-left:20px}ol li{margin-bottom:6px}
 </div>
 
 <div class="card">
- <h2>Estimated savings</h2>
+ <h2>Modelled savings</h2>
  <table>
-  <tr><th></th><th>Now (2 days)</th><th>With drafts + queue</th></tr>
-  <tr><td>CI runs on PRs (incl. cancelled)</td><td class="n">~34k min</td><td class="n">~15.5k min <span class="note">(24 batches × 1.5 runs × ~430 min full matrix)</span></td></tr>
-  <tr><td>Quick checks on PRs</td><td class="n">—</td><td class="n">~0.5–1k min <span class="note">(404 pushes × ~1–2 min)</span></td></tr>
-  <tr><td>CI pushes to main</td><td class="n">~19k min</td><td class="n">~0 + nightly <span class="note">(the batch already tested the tip)</span></td></tr>
-  <tr><td><b>Total</b></td><td class="n"><b>~53k min</b></td><td class="n"><b>~17–21k min</b></td></tr>
+  <tr><th></th><th>Measured (2 days)</th><th>With the queue (model)</th></tr>
+  <tr><td>PR runs, CI/Nix pushes to main, merge queue</td><td class="n">54,646 min</td><td class="n">12,220 min <span class="note">(24 groups × 1.5 runs × 339.4 min, the measured mean of a full-matrix run)</span></td></tr>
+  <tr><td>Nightly full run on main</td><td class="n">—</td><td class="n">679 min <span class="note">(2 × 339.4)</span></td></tr>
+  <tr><td>Releases, mobile and other pushes</td><td class="n">13,369 min</td><td class="n">13,369 min <span class="note">(unchanged)</span></td></tr>
+  <tr><td><b>Total</b></td><td class="n"><b>68,015 min</b></td><td class="n"><b>26,267 min (−61%)</b></td></tr>
  </table>
- <p class="note">Caveat: a single PR may not land sooner, because it waits for its batch and then a full-matrix run. What improves is how many PRs land per hour, agents no longer watching CI, and Linux failures coming back in minutes.</p>
+ <p class="note">Assumptions: 24 groups (one per hour that had merges) and 1.5 runs per group. Local check-slot compute on the developer's computer isn't counted. Recompute with <code>docs/queue-briefings/data/analyze.py</code> (the <code>model.*</code> lines). A single PR may not land sooner: what improves is how many PRs land per hour, agents no longer watching CI, and Linux failures coming back in minutes.</p>
 </div>
 
 <div class="card">
  <h2>Suggested order</h2>
  <ol>
-  <li><b>Draft PRs, plus a quick-check job that also runs on drafts.</b> Today every job skips drafts, so you'd add a small job that doesn't. This removes most of the ~13.6k cancelled minutes.</li>
+  <li><b>Draft PRs, plus a quick-check job that also runs on drafts.</b> Today every job skips drafts, so you'd add a small job that doesn't. This removes most of the 19,452 cancelled minutes.</li>
   <li><b>Split <code>chat.rs</code>, <code>docs/cli.md</code> and the two mobile READMEs</b> into one file per entry.</li>
   <li><b><code>sheprd queue</code> v1</b>: build the batch, run it locally on Linux, one CI run per batch, find the failing PR from conflicts and crate ownership, send the report back, land as a chain.</li>
   <li><b>v2</b>: lanes, local bisecting, flake quarantine, starting the next batch while CI runs.</li>
@@ -142,15 +142,18 @@ function bars(id,rows,max,fmt,tagFn){const el=document.getElementById(id);
   [...row.children].forEach(c=>el.appendChild(c));});}
 const k=v=>(v/1000).toFixed(1)+'k';
 bars('spend',[
- {l:'CI pushes to main',v:19000,tip:'~105 CI + Nix runs on main, ~430 runner-min per full CI run'},
- {l:'CI on PRs: finished',v:15900,tip:'182 runs (158 success, 24 failure), ~87 runner-min each'},
- {l:'CI on PRs: cancelled',v:13600,tag:['wasted'],tip:'209 runs cancelled by a newer push, ~65 runner-min each'},
- {l:'iOS + Android on PRs',v:3300,tip:'352 runs, ~9–12 runner-min each'},
- {l:'Small PR workflows',v:1000,tip:'relay images, updater, supply chain: ~320 runs'}],19000,k);
+ {l:'CI on PRs: cancelled',v:19452,tag:['wasted'],tip:'209 runs cancelled by a newer push: 19,452 runner-min, 29% of all runner time'},
+ {l:'CI + Nix pushes to main',v:14149,tip:'every platform on each push to main'},
+ {l:'CI on PRs: finished',v:13226,tip:'182 finished runs (158 success, 24 failure)'},
+ {l:'Releases + mobile pushes',v:10349,tip:'beta releases, iOS and Android builds on main'},
+ {l:'iOS + Android on PRs',v:3458,tip:'iOS and Android workflows on pull requests'},
+ {l:'Other workflows',v:3020,tip:'website, relay images, updater, cancel-merged and the rest'},
+ {l:'Merge queue',v:2335,tip:'6 merge_group runs'},
+ {l:'Small PR workflows',v:2026,tip:'relay images, updater, supply chain on PRs'}],19452,k);
 bars('jobs',[
- ['Windows check (arm, default)',0,44.8],['Linux ARM all-features',9.3,23.5],['Windows check (x64, default)',0.1,28.4],['Linux ARM default',16.3,20.6],
- ['Windows check (x64, all)',0.1,22.6],['macOS default',0.6,16.9],['Windows native GUI (x64)',0.1,13.8],['Source and script checks',0.1,3.0],['Commit messages',0.1,0.5]
-].map(([l,q,r])=>({l,segs:[{v:q,c:'var(--s2)'},{v:r,c:'var(--s1)'}],tip:`${l}: waits ${q} min, runs ${r} min`})),62,v=>v.toFixed(1)+' m');
+ ['Windows check (arm, default)',0,44.2],['Windows package and installer',0.1,36.6],['Windows check (x64, default)',0.1,28.0],['Windows check (x64, all)',0.1,27.1],
+ ['Linux ARM all-features',14.7,19.0],['Linux ARM default',15.6,18.2],['Windows native GUI (x64)',0.1,17.0],['macOS default',0,15.7],['Source and script checks',0.1,2.9],['Commit messages',0.1,0.4]
+].map(([l,q,r])=>({l,segs:[{v:q,c:'var(--s2)'},{v:r,c:'var(--s1)'}],tip:`${l}: waits ${q} min, runs ${r} min (median)`})),60,v=>v.toFixed(1)+' m');
 bars('lanes',[
  {l:'Desktop only',v:40},{l:'Desktop + core crates',v:34},{l:'Mobile + desktop',v:32,tag:['crosses lanes']},
  {l:'Mobile only',v:18},{l:'Core / infra only',v:15},{l:'Mobile + core crates',v:11},{l:'Docs only',v:4}],40,v=>v+' PRs');

@@ -119,6 +119,18 @@ pub(super) fn serve(
 pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request) -> Response {
     let now = now_ms();
     let result = match request {
+        Request::VerifyAutomationSpace { space } => {
+            return if !state.demo
+                && crate::native::automations::still_current(&state.hub.layout(), &space)
+            {
+                Response::Done
+            } else {
+                Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The confirmed workspace is no longer available.".into(),
+                }
+            };
+        }
         Request::Status => {
             // Sheprd asks this while it is open, whether or not it is
             // waiting for phones' questions yet.

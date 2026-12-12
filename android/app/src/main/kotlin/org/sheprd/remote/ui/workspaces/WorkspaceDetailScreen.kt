@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -122,6 +123,7 @@ fun WorkspaceDetailScreen(
     onOpenChat: (PaneKey, String) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenPull: (GitHubPullSummary) -> Unit,
+    onOpenAutomations: (WorkspaceKey) -> Unit,
     onOpenChanges: (WorkspaceKey) -> Unit,
     onOpenFiles: (org.sheprd.remote.ui.DetailRoute.Files) -> Unit,
     onOpenComputer: (String) -> Unit,
@@ -254,6 +256,11 @@ fun WorkspaceDetailScreen(
                                     modifier = Modifier.clickable { onOpenPull(pull) },
                                 )
                             }
+                            ListItem(
+                                headlineContent = { Text("Automations") },
+                                leadingContent = { Icon(Icons.Default.Bolt, contentDescription = null) },
+                                modifier = Modifier.clickable { onOpenAutomations(key) },
+                            )
                             if (workspace.branch != null) {
                                 ListItem(
                                     headlineContent = { Text("Review Changes") },

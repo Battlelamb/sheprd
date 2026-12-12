@@ -33,6 +33,7 @@ Use **+** in a chat or type `@` or `#` to collect
 
 ## Highlights (À la Android)
 
+- Open [Automations](../docs/automations.md#on-a-paired-phone) from a computer’s Workspaces menu or inside a workspace. Review runs, control scheduling and prepare scripts for approval on the computer.
 - **Material 3 Expressive + Dynamic Color:** Adapts to the device wallpaper on Android 12+, supports Light / Dark / System appearance (terminals always stay dark), edge-to-edge drawing, and predictive back gestures.
 - **Adaptive Phone, Foldable & Tablet UI:** a floating tab bar with a New Workspace button on compact phones, where Settings opens from the avatar in each tab's header; `NavigationRail` + split List/Detail layout on foldables, tablets, and desktop windows (`>= 600dp`).
 - **End-to-End Trust Model:** Pins each computer's self-signed CA certificate by SHA-256 (`PinnedTrustManager`), refuses cleartext HTTP and redirects, and keeps a hardware-backed EC P-256 `DeviceKey` in Android Keystore (StrongBox when available, TEE fallback).

@@ -28,6 +28,13 @@ fn spawn_mock_chat(
         )
         .unwrap();
         let mut transcript = Transcript::new("Claude");
+        transcript.session = Some(sheprd_chat_protocol::SessionInfo {
+            id: "test".into(),
+            title: None,
+            cwd: None,
+            continued: None,
+            can_steer: false,
+        });
         transcript.status = initial_status;
         transcript.pull_requests = prs
             .into_iter()
@@ -314,4 +321,48 @@ fn an_exited_chat_takes_a_prompt_only_when_it_restarts() {
     let _ = busy_handle.join();
     send_prompt_over(stream, state, "restarts", "keep going", false, false, until).unwrap();
     assert_eq!(handle.join().unwrap(), vec!["keep going"]);
+}
+
+#[test]
+fn bound_delivery_checks_identity_and_queue_on_the_sending_connection() {
+    let endpoint = EndpointId::random();
+    let stop = AtomicBool::new(false);
+    let until = Until {
+        deadline: Instant::now() + Duration::from_secs(5),
+        stop: &stop,
+    };
+    for (changed, queued, working, watch, delivered) in [
+        (true, false, false, true, false),
+        (false, true, false, true, false),
+        (false, false, true, true, false),
+        (false, false, true, false, true),
+        (false, false, false, true, true),
+    ] {
+        let (client, handle) = spawn_mock_chat(
+            if working {
+                Status::Working
+            } else {
+                Status::Idle
+            },
+            false,
+            vec![],
+        );
+        let (stream, mut state) = handshake_stream(client, endpoint.as_str(), until).unwrap();
+        state.queued = queued;
+        let key = if changed {
+            "another".to_owned()
+        } else {
+            state.binding.clone().unwrap()
+        };
+        let answer = send_bound_over(
+            (stream, state),
+            &endpoint,
+            &key,
+            "Synthetic update",
+            watch,
+            until,
+        );
+        assert_eq!(answer.is_ok(), delivered);
+        assert_eq!(handle.join().unwrap().len(), usize::from(delivered));
+    }
 }

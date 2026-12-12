@@ -159,3 +159,33 @@ async fn demo_mode_blocks_git_worktree_actions_and_browser_proxy() {
     let (status, _, _) = send(&state, authorized(get("/api/v2/browser/1/page"), &token)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn automation_reads_and_actions_require_a_paired_non_demo_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = demo_state(dir.path(), dir.path());
+    let (_, token) = signed_in(&state, 11);
+    let requests = || {
+        [
+            get("/api/v2/automations"),
+            get("/api/v2/automations/runs/42"),
+            post(
+                "/api/v2/automations/actions",
+                json!({
+                    "id": uuid::Uuid::new_v4(),
+                    "request": {"action": "pause", "script": "example", "hash": "revision"}
+                }),
+            ),
+        ]
+    };
+    for request in requests() {
+        assert_eq!(send(&state, request).await.0, StatusCode::UNAUTHORIZED);
+    }
+    for request in requests() {
+        assert_eq!(
+            send(&state, authorized(request, &token)).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert!(!dir.path().join("automation-receipts").exists());
+}

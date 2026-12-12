@@ -252,6 +252,19 @@ impl ItemRef {
     }
 }
 
+/// What the phone confirmed. The target digest also binds the layout boot
+/// and Git checkout. The worker asks the serving host to verify it again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmedSpace {
+    pub target: String,
+    pub workspace: String,
+    pub cwd: String,
+    pub repo: String,
+    pub branch: Option<String>,
+    pub script_hash: String,
+}
+
 /// What someone started an input-taking run for, limiting it to those items.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RunInput {
@@ -261,6 +274,8 @@ pub struct RunInput {
     /// Boxed: most inputs have none, and `RunInput` travels inside commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<Box<CommitRange>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<Box<ConfirmedSpace>>,
 }
 
 /// The commit an `on_commit` run is for, and where its review starts.
@@ -280,6 +295,7 @@ impl RunInput {
             kind,
             items,
             commit: None,
+            confirmed: None,
         }
     }
 
@@ -293,6 +309,17 @@ impl RunInput {
                 pane: Some(pane.into()),
             }],
         )
+    }
+
+    pub fn confirmed_space(space: ConfirmedSpace) -> Self {
+        let item = ItemRef::Space {
+            id: Some(space.workspace.clone()),
+            path: Some(space.cwd.clone()),
+            name: None,
+        };
+        let mut input = Self::new(InputKind::Space, vec![item]);
+        input.confirmed = Some(Box::new(space));
+        input
     }
 
     /// Spaces referenced by Herdr workspace ID.
@@ -350,6 +377,7 @@ impl<'de> Deserialize<'de> for RunInput {
                 items: Vec<ItemRef>,
                 #[serde(default)]
                 commit: Option<Box<CommitRange>>,
+                confirmed: Option<Box<ConfirmedSpace>>,
             },
             LegacyPane {
                 pane: String,
@@ -363,10 +391,12 @@ impl<'de> Deserialize<'de> for RunInput {
                 kind,
                 items,
                 commit,
+                confirmed,
             } => Self {
                 kind,
                 items,
                 commit,
+                confirmed,
             },
             Wire::LegacyPane { pane } => Self::pr_pane(pane),
             Wire::LegacySpaces { spaces } => Self::spaces(spaces),

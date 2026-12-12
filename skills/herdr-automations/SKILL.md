@@ -89,6 +89,14 @@ at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
 (unique). Times use the host's zone unless `tz` names one.
 
+For a single linked GitHub PR and a specific native chat, use the paired
+phone’s **Watch for changes** flow. It generates an interval and a
+`chat_task` with a host-issued session fingerprint. Preserve its literal
+checkout, branch, workspace, chat and event choices when editing. Never guess
+a fingerprint or replace a missing chat with another agent. The same step
+without a watch pins a scheduled task to one open checkout and optionally a
+conversation. Check the full plan again and leave approval to the person.
+
 For work per pull request (keep a PR green, nudge its agent), declare the
 trigger with `for_each = "pr"` instead of looping: the handler runs once
 per open PR that has an opened agent, or only for a chat's own PR when the

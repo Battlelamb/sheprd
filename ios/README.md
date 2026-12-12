@@ -20,6 +20,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- Open [Automations](../docs/automations.md#on-a-paired-phone) from a computer’s Workspaces menu or inside a workspace. Review runs, control scheduling and prepare scripts for approval on the computer.
 - **Tabs and Settings on iPhone:** Home, Workspaces, and GitHub, and Search
   apart at the bottom right: one search across your computers' workspaces,
   chats, messages, and terminals, then pull requests and issues. The avatar at

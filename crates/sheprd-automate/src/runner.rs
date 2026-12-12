@@ -303,6 +303,7 @@ pub fn execute(
             gh: settings.gh.as_deref(),
             run: job.run,
             script_path: &job.path,
+            source_hash: &job.source.hash,
             script_name: &job.source.name,
             repo: effective_repo,
             worktree_cwd: effective_worktree_cwd,
@@ -374,7 +375,8 @@ pub fn execute(
                     None => resolved.call.to_string(),
                 };
                 let kind = call.step.kind().name();
-                if call.step.kind() == Kind::RailPanel {
+                let watching = matches!(&call.step, sheprd_automation::Step::ChatTask { task } if task.watch.is_some());
+                if watching || call.step.kind() == Kind::RailPanel {
                     progress.suppress();
                 } else {
                     let total_steps = pass_steps_done.saturating_add(walker.remaining().max(1));
@@ -391,6 +393,9 @@ pub fn execute(
                     .timeout
                     .map_or(remaining, |timeout| timeout.min(remaining));
                 let result = steps::execute(&context, &resolved, position, timeout);
+                if watching && result.ok {
+                    notes.push(result.log_tail.clone());
+                }
                 progress.finish_step(
                     position,
                     result.ok,

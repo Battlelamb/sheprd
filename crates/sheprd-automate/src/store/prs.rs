@@ -112,3 +112,36 @@ impl Store {
         )
     }
 }
+
+impl Store {
+    // One cursor per approved binding. Replace it atomically, including any
+    // pending digest, without a schema change for older daemon builds.
+    pub(crate) fn linked_cursor(&self, path: &str, key: &str) -> Result<Option<String>> {
+        use rusqlite::OptionalExtension;
+        Ok(self.connection.query_row("SELECT fingerprint FROM dispatches WHERE script=?1 AND kind='linked-pr' AND item_key=?2",
+            params![path,key],|row|row.get(0)).optional()?)
+    }
+
+    // A pause or stop clears this row in the same transaction as the
+    // switch. An in-flight reader must never restore a discarded update.
+    pub(crate) fn save_linked_cursor(
+        &self,
+        path: &str,
+        key: &str,
+        previous: Option<&str>,
+        value: &str,
+        now: i64,
+    ) -> Result<bool> {
+        let tx = self.connection.unchecked_transaction()?;
+        if self.linked_cursor(path, key)?.as_deref() != previous {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM dispatches WHERE script=?1 AND kind='linked-pr' AND item_key=?2",
+            params![path, key],
+        )?;
+        tx.execute("INSERT INTO dispatches(script,kind,item_key,fingerprint,dispatched_at) VALUES(?1,'linked-pr',?2,?3,?4)",params![path,key,value,now])?;
+        tx.commit()?;
+        Ok(true)
+    }
+}

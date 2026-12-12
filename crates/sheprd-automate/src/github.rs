@@ -23,6 +23,7 @@ const MAX_PR_PAGES: usize = 6;
 const MAX_ISSUE_PAGES: usize = 10;
 
 mod pull;
+pub(crate) use pull::linked;
 
 #[cfg(test)]
 pub(crate) use pull::GreptileReview;

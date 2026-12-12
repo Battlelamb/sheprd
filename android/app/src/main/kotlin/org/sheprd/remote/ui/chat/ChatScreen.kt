@@ -151,6 +151,7 @@ fun ChatScreen(
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    onWatch: (org.sheprd.model.ChatPullRequest) -> Unit,
     onOpenRoute: (AgentRoute) -> Unit,
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
@@ -1006,6 +1007,7 @@ fun ChatScreen(
             branchPullRequest = workspace?.pullRequest?.url,
             pullRequests = pullRequests,
             onDismiss = { showActivityPanel = false },
+            onWatch = { showActivityPanel = false; onWatch(it) },
             onOpenPullRequest = { pull ->
                 showActivityPanel = false
                 onOpenPullRequest(pull)

@@ -438,7 +438,7 @@ pub(crate) fn screen(text: &str) -> (usize, Vec<Vec<Run>>) {
 }
 
 /// The pull request Sheprd found for `workspace` in the same boot.
-fn pull_request<'a>(
+pub(super) fn pull_request<'a>(
     pull_requests: &'a PullRequests,
     boot: &str,
     workspace: &hub::Workspace,

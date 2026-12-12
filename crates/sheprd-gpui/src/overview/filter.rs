@@ -63,6 +63,7 @@ fn row_matches(row: &Row, words: &[String]) -> bool {
     let fields = [
         pull.as_str(),
         row.title.as_str(),
+        row.said.as_deref().unwrap_or_default(),
         row.detail.as_str(),
         row.doing.as_deref().unwrap_or_default(),
         row.host.as_str(),

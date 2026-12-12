@@ -62,6 +62,11 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `Spikes/` | Phase 0 spikes (`docs/ios-spikes.md`) |
 | `tools/` | The simulator loop's control client and the TestFlight upload scripts |
 
+**Settings → Version** opens the changelog. Recent betas share one list
+above the production releases, newest first. Tap **View all** for the
+full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
+when promoting a build.
+
 ## Build and test
 
 Requires Xcode 27 or later (App Store uploads need the iOS 27 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).

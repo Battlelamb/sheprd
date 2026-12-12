@@ -63,6 +63,27 @@ fn a_workspace_herdr_named_no_repository_for_claims_no_checkout() {
 }
 
 #[test]
+fn a_chat_workspace_in_a_herdr_worktree_folder_names_its_repository() {
+    let mut shown = snapshot(6);
+    shown.agents[0].workspace_id = "w0".into();
+    shown.workspaces[0].new_workspace_cwd =
+        "/Users/me/.herdr/worktrees/herdr-gpui/worktree-lucky-river-8384".into();
+    let place = Place::of(&shown, &shown.agents[0]);
+    assert_eq!(place.repository.as_deref(), Some("herdr-gpui"));
+    assert_eq!(place.worktree(), Some("lucky-river-8384"));
+}
+
+#[test]
+fn a_folder_outside_the_worktree_layout_claims_no_repository() {
+    let mut shown = snapshot(6);
+    shown.agents[0].workspace_id = "w0".into();
+    shown.workspaces[0].new_workspace_cwd = "/Users/me/worktrees".into();
+    let place = Place::of(&shown, &shown.agents[0]);
+    assert_eq!(place.repository, None);
+    assert_eq!(place.checkout, None);
+}
+
+#[test]
 fn a_branch_named_after_its_worktree_is_not_repeated() {
     assert!(repeats("worktree/calm-forest", "calm-forest"));
     assert!(repeats("calm-forest", "calm-forest"));

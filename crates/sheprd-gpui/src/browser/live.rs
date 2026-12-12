@@ -260,6 +260,7 @@ pub(crate) fn perform(ask: Ask, cx: &mut App) -> Task<Answer> {
     let id = s.tab;
     let dialogs = s.dialogs.clone();
     let stamp = s.frame;
+    let displayed = s.hash;
     let expected = s.origin.clone();
     let action = &ask.command.action;
     let answer = match action {
@@ -354,7 +355,24 @@ pub(crate) fn perform(ask: Ask, cx: &mut App) -> Task<Answer> {
                     return Answer::Unavailable;
                 };
                 action["grant"] = serde_json::json!(grant);
-                let result = webkit::evaluate(&page, &expected, stamp, action, cx).await;
+                let result = async {
+                    if matches!(ask.command.action, Action::Tap { .. }) {
+                        // Check the actual rendered picture as well as the
+                        // synchronous hit-test guard. Do not renew the stamp.
+                        let (_, hash) = rendered(&page, cx).await?;
+                        if !cx.update(|cx| {
+                            expire(cx);
+                            current(cx).is_some_and(|s| matches(s, &ask) && s.grant == grant)
+                        }) {
+                            return Err(Answer::Ended);
+                        }
+                        if displayed != Some(hash) {
+                            return Err(Answer::Stale);
+                        }
+                    }
+                    webkit::evaluate(&page, &expected, stamp, action, cx).await
+                }
+                .await;
                 if let Some(dialog) = dialogs.as_ref().and_then(|d| d.shown(&expected)) {
                     return cx.update(|cx| {
                         expire(cx);
@@ -389,8 +407,13 @@ async fn picture(
     cx: &AsyncApp,
 ) -> Result<(String, [u8; 32]), Answer> {
     webkit::evaluate(page, origin, frame, serde_json::json!({"kind":"stamp"}), cx).await?;
-    let raw = webkit::capture(page, cx).await?;
+    let image = rendered(page, cx).await?;
     webkit::evaluate(page, origin, frame, serde_json::json!({"kind":"check"}), cx).await?;
+    Ok(image)
+}
+
+async fn rendered(page: &Page, cx: &AsyncApp) -> Result<(String, [u8; 32]), Answer> {
+    let raw = webkit::capture(page, cx).await?;
     cx.background_executor()
         .spawn(async move {
             use sha2::{Digest, Sha256};

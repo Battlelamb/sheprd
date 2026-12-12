@@ -20,3 +20,9 @@ data class BrowserReply(val state: String, val control: Boolean? = null, val fra
     val kind: String? = null, val origin: String? = null, val message: String? = null) {
     override fun toString() = "BrowserReply($state)"
 }
+
+// Unchanged polling replies also replace the stamp. Never retarget a touch.
+object BrowserInput {
+    fun accepts(start: Long, current: Long, inFlight: Boolean, queued: Boolean): Boolean =
+        start > 0 && start == current && !inFlight && !queued
+}

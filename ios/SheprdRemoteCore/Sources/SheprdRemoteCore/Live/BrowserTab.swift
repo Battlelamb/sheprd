@@ -230,3 +230,11 @@ public enum BrowserTabURL {
         return NSError(domain: bridged.domain, code: bridged.code, userInfo: info)
     }
 }
+
+/// Even an unchanged browser image receives a new, single-use frame number.
+/// A poll owns the input slot through decoding and publishing that number.
+public enum BrowserInput {
+    public static func accepts(_ start: UInt64, current: UInt64, inFlight: Bool, queued: Bool) -> Bool {
+        start != 0 && start == current && !inFlight && !queued
+    }
+}

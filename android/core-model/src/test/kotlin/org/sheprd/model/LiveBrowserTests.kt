@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveBrowserTests {
+    @Test fun inputRequiresTheOriginalFrameAndAnIdlePoller() {
+        assertTrue(BrowserInput.accepts(7, 7, inFlight = false, queued = false))
+        assertFalse(BrowserInput.accepts(7, 7, inFlight = true, queued = false))
+        assertFalse(BrowserInput.accepts(7, 8, inFlight = false, queued = false))
+        assertFalse(BrowserInput.accepts(7, 7, inFlight = false, queued = true))
+        assertFalse(BrowserInput.accepts(0, 0, inFlight = false, queued = false))
+    }
+
     @Test fun olderComputersHaveNoLiveRows() {
         val old = SheprdJson.decodeFromString<Home.Workspace>("""{"id":"w","cwd":"/tmp","label":"Sample"}""")
         assertTrue(old.browsers.isEmpty())

@@ -3,6 +3,14 @@ import Testing
 @testable import SheprdRemoteCore
 
 struct BrowserTabTests {
+    @Test func browserInputRequiresTheFrameAtTouchDownAndAnIdlePoller() {
+        #expect(BrowserInput.accepts(7, current: 7, inFlight: false, queued: false))
+        #expect(!BrowserInput.accepts(7, current: 7, inFlight: true, queued: false))
+        #expect(!BrowserInput.accepts(7, current: 8, inFlight: false, queued: false))
+        #expect(!BrowserInput.accepts(7, current: 7, inFlight: false, queued: true))
+        #expect(!BrowserInput.accepts(0, current: 0, inFlight: false, queued: false))
+    }
+
     private func workspace(_ extra: String) throws -> Home.Workspace {
         let json = #"{"id":"w1","label":"api","cwd":"/src","chats":[],"terminals":[]"# + extra + "}"
         return try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))

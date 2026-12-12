@@ -5,15 +5,40 @@
 use super::{Answer, Page};
 use crate::browser::{annotate::Rect, snapshot};
 use block2::RcBlock;
-use objc2::{MainThreadMarker, runtime::AnyObject};
+use objc2::{
+    ClassType, MainThreadMarker, msg_send,
+    rc::Retained,
+    runtime::{AnyClass, AnyObject},
+};
 use objc2_foundation::{NSError, NSString};
 use objc2_web_kit::WKContentWorld;
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     rc::Rc,
     time::{Duration, Instant},
 };
 use wry::WebViewExtMacOS as _;
+
+// Keep the same isolated world alive across stamp, capture and dispatch.
+// It is separate from page scripts and other WebKit API clients.
+thread_local! {
+    static WORLD: OnceCell<Retained<WKContentWorld>> = const { OnceCell::new() };
+}
+
+fn isolated_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
+    // SAFETY: these public selectors ship with WKContentWorldConfiguration
+    // (macOS 27). Look up the class at runtime to support earlier systems.
+    // Both branches create the world on WebKit's main thread.
+    unsafe {
+        if let Some(class) = AnyClass::get(c"WKContentWorldConfiguration") {
+            let config: Retained<AnyObject> = msg_send![class, new];
+            let _: () = msg_send![&*config, setAllowAccessingClosedShadowRoots: true];
+            msg_send![WKContentWorld::class(), worldWithConfiguration: &*config]
+        } else {
+            WKContentWorld::worldWithName(&NSString::from_str("Sheprd.LiveBrowser"), mtm)
+        }
+    }
+}
 
 async fn wait<T>(slot: &Cell<Option<T>>, cx: &gpui::AsyncApp) -> Result<T, Answer> {
     let start = Instant::now();
@@ -60,6 +85,7 @@ pub(super) async fn evaluate(
             _ => Err(Answer::Ended),
         }));
     });
+    let world = WORLD.with(|slot| slot.get_or_init(|| isolated_world(mtm)).clone());
     // SAFETY: live webview and content world on the main thread. WebKit
     // retains the completion block until its single main-thread call.
     unsafe {
@@ -67,7 +93,7 @@ pub(super) async fn evaluate(
             .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
                 &script,
                 None,
-                &WKContentWorld::defaultClientWorld(mtm),
+                &world,
                 Some(&handler),
             );
     }

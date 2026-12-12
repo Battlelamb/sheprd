@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.UUID
 import kotlinx.coroutines.*
 import org.sheprd.model.BrowserAction
+import org.sheprd.model.BrowserInput
 import org.sheprd.model.BrowserRequest
 import org.sheprd.model.Home
 import org.sheprd.model.WorkspaceKey
@@ -61,6 +62,7 @@ internal fun LiveBrowserDialog(
     var image by remember { mutableStateOf<ImageBitmap?>(null) }
     var frame by remember { mutableLongStateOf(0L) }
     var pending by remember { mutableStateOf<BrowserRequest?>(null) }
+    var touching by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
     var control by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -86,9 +88,12 @@ internal fun LiveBrowserDialog(
         draft = ""
         message = reason
     }
-    fun submit(action: BrowserAction) {
+    fun submit(action: BrowserAction, started: Long = frame) {
         val id = session ?: return
-        if (busy) return
+        if (!BrowserInput.accepts(started, frame, sending, pending != null)) {
+            message = "The view refreshed. Check it and try again."
+            return
+        }
         pending = BrowserRequest(id, key.workspace, frame, action)
         message = "Sending…"
     }
@@ -115,12 +120,11 @@ internal fun LiveBrowserDialog(
         try {
             while (isActive && session == id) {
                 val request = pending ?: BrowserRequest(id, key.workspace, frame, BrowserAction(if (first) "watch" else "frame"))
-                sending = pending != null
+                sending = true
                 pending = null
                 first = false
                 val answer = fleet.browserAction(key.device, tab.tab, request)
                 if (session != id) break
-                sending = false
                 when (answer.state) {
                     "waiting" -> {
                         waiting = true
@@ -169,12 +173,14 @@ internal fun LiveBrowserDialog(
                     "unavailable" -> stop("Page or action unavailable. Check the tab on the computer.")
                     else -> stop("Sharing ended. Request a fresh view.")
                 }
+                sending = false
                 val ticks = when {
                     answer.state == "waiting" || answer.state == "dialog" -> 25
                     frame == 0L -> 4
                     else -> (if (control) 7 else 12) + repeats * 3
                 }
                 repeat(ticks) { if (pending == null && session == id) delay(20) }
+                repeat(40) { if (touching && pending == null && session == id) delay(20) }
             }
         } catch (e: CancellationException) {
             throw e
@@ -216,7 +222,8 @@ internal fun LiveBrowserDialog(
                     CircularProgressIndicator()
                     Spacer(Modifier.weight(1f))
                 } else {
-                    BrowserViewport(bitmap, Modifier.weight(1f).fillMaxWidth(), control && !busy, ::submit)
+                    BrowserViewport(bitmap, Modifier.weight(1f).fillMaxWidth(), control,
+                        if (busy) 0L else frame, { touching = it }, ::submit)
                     BrowserControlBar(control, busy) { submit(BrowserAction(if (control) "release" else "claim")) }
                     Row {
                         IconButton({ submit(BrowserAction("back")) }, enabled = control && !busy) {
@@ -281,48 +288,56 @@ internal fun LiveBrowserDialog(
 }
 
 @Composable
-private fun BrowserViewport(image: ImageBitmap, modifier: Modifier, enabled: Boolean, submit: (BrowserAction) -> Unit) {
+private fun BrowserViewport(
+    image: ImageBitmap, modifier: Modifier, enabled: Boolean, frame: Long,
+    touching: (Boolean) -> Unit, submit: (BrowserAction, Long) -> Unit,
+) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     val send by rememberUpdatedState(submit)
-    val currentImage by rememberUpdatedState(image)
+    val currentFrame by rememberUpdatedState(frame)
     Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         Image(image, "Live desktop tab", Modifier.fillMaxSize()
             .pointerInput(image.width, image.height, enabled) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val startImage = currentImage
-                    val fit = minOf(size.width.toFloat() / image.width, size.height.toFloat() / image.height)
-                    if (fit <= 0f) return@awaitEachGesture
-                    var pinch = false
-                    var moved = false
-                    var distance = Offset.Zero
-                    do {
-                        val event = awaitPointerEvent()
-                        if (event.changes.any { it.isConsumed }) return@awaitEachGesture
-                        pinch = pinch || event.changes.size > 1
-                        val delta = event.calculatePan()
-                        distance += delta
-                        moved = moved || distance.getDistance() > viewConfiguration.touchSlop
-                        if (pinch || moved) {
-                            zoom = (zoom * event.calculateZoom()).coerceIn(1f, 3f)
-                            val dx = ((image.width * fit * zoom - size.width) / 2f).coerceAtLeast(0f)
-                            val dy = ((image.height * fit * zoom - size.height) / 2f).coerceAtLeast(0f)
-                            pan = Offset((pan.x + delta.x).coerceIn(-dx, dx), (pan.y + delta.y).coerceIn(-dy, dy))
-                            event.changes.forEach { it.consume() }
+                    val startFrame = currentFrame
+                    touching(true)
+                    try {
+                        val fit = minOf(size.width.toFloat() / image.width, size.height.toFloat() / image.height)
+                        if (fit <= 0f) return@awaitEachGesture
+                        var pinch = false
+                        var moved = false
+                        var distance = Offset.Zero
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.any { it.isConsumed }) return@awaitEachGesture
+                            pinch = pinch || event.changes.size > 1
+                            val delta = event.calculatePan()
+                            distance += delta
+                            moved = moved || distance.getDistance() > viewConfiguration.touchSlop
+                            if (pinch || moved) {
+                                zoom = (zoom * event.calculateZoom()).coerceIn(1f, 3f)
+                                val dx = ((image.width * fit * zoom - size.width) / 2f).coerceAtLeast(0f)
+                                val dy = ((image.height * fit * zoom - size.height) / 2f).coerceAtLeast(0f)
+                                pan = Offset((pan.x + delta.x).coerceIn(-dx, dx), (pan.y + delta.y).coerceIn(-dy, dy))
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                        // A pinch never becomes a page scroll. One drag sends one
+                        // bounded request, only if the displayed image survived.
+                        if (pinch || !enabled) return@awaitEachGesture
+                        if (moved) {
+                            val dy = (-distance.y / fit).toInt().coerceIn(-2000, 2000)
+                            if (zoom == 1f && dy != 0) send(BrowserAction("scroll", dy = dy), startFrame)
+                        } else {
+                            val x = (down.position.x - size.width / 2f - pan.x) / (image.width * fit * zoom) + .5f
+                            val y = (down.position.y - size.height / 2f - pan.y) / (image.height * fit * zoom) + .5f
+                            if (x >= 0f && y >= 0f && x < 1f && y < 1f)
+                                send(BrowserAction("tap", x = (x * 10000).toInt(), y = (y * 10000).toInt()), startFrame)
                         }
-                    } while (event.changes.any { it.pressed })
-                    // A pinch never becomes a page scroll. One drag sends one
-                    // bounded request, only if the displayed image survived.
-                    if (pinch || !enabled || currentImage !== startImage) return@awaitEachGesture
-                    if (moved) {
-                        val dy = (-distance.y / fit).toInt().coerceIn(-2000, 2000)
-                        if (zoom == 1f && dy != 0) send(BrowserAction("scroll", dy = dy))
-                    } else {
-                        val x = (down.position.x - size.width / 2f - pan.x) / (image.width * fit * zoom) + .5f
-                        val y = (down.position.y - size.height / 2f - pan.y) / (image.height * fit * zoom) + .5f
-                        if (x >= 0f && y >= 0f && x < 1f && y < 1f)
-                            send(BrowserAction("tap", x = (x * 10000).toInt(), y = (y * 10000).toInt()))
+                    } finally {
+                        touching(false)
                     }
                 }
             }

@@ -53,9 +53,21 @@ import WebKit
         try await Task.sleep(for: .milliseconds(50))
     }
     let code = try String(contentsOfFile: "crates/sheprd-gpui/src/browser/live/input.js", encoding: .utf8)
-    func read(_ js: String) async throws -> String {
+    let world: WKContentWorld
+    #if compiler(>=6.4)
+    if #available(macOS 27, *) {
+        let settings = WKContentWorld.Configuration()
+        settings.allowAccessingClosedShadowRoots = true
+        world = WKContentWorld(configuration: settings)
+    } else {
+        world = WKContentWorld.world(name: "Sheprd.LiveBrowser")
+    }
+    #else
+    world = WKContentWorld.world(name: "Sheprd.LiveBrowser")
+    #endif
+    func read(_ js: String, in context: WKContentWorld? = nil) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
-            tab.evaluateJavaScript(js, in: nil, in: .defaultClient) { result in
+            tab.evaluateJavaScript(js, in: nil, in: context ?? world) { result in
                 continuation.resume(with: result.map { String(describing: $0 ?? "") })
             }
         }
@@ -117,7 +129,62 @@ import WebKit
         """)
     try await verify(stamp)
     try await verify("{kind:'tap',x:500,y:700}", "unsupported")
-    _ = try await read("document.querySelector('input').type='password'")
+    _ = try await read("""
+        link.remove();
+        const scroller = document.createElement('div');
+        scroller.style = 'position:fixed;inset:0;height:60px;overflow:auto';
+        scroller.innerHTML = '<button style="height:100px">First</button><div style="height:200px"></div>';
+        document.body.append(scroller);
+        """)
+    try await verify(stamp)
+    _ = try await read("scroller.scrollTop = 40")
+    try await verify("{kind:'tap',x:500,y:700}", "stale")
+    _ = try await read("""
+        const style = document.createElement('style');
+        document.head.append(style);
+        """)
+    try await verify(stamp)
+    // CSSOM edits do not generate a mutation record.
+    _ = try await read("style.sheet.insertRule('button { transform: translateX(120px) }')")
+    try await verify("{kind:'tap',x:500,y:700}", "stale")
+    _ = try await read("scroller.remove(); style.remove()")
+    // A page or another client script cannot replace our guard's APIs.
+    for context in [WKContentWorld.page, .defaultClient] {
+        _ = try await read("""
+            document.querySelector = () => null;
+            Element.prototype.matches = () => false;
+            window.MutationObserver = class { observe() {} disconnect() {} };
+            void 0
+            """, in: context)
+    }
+    _ = try await read("""
+        const host = document.createElement('div');
+        document.body.append(host);
+        const child = document.createElement('span');
+        host.attachShadow({mode:'open'}).append(child);
+        const nested = child.attachShadow({mode:'open'});
+        """)
+    try await verify(stamp)
+    _ = try await read("nested.innerHTML = '<button>Changed</button>'")
+    try await verify("{kind:'check'}", "stale")
+    for field in ["type=password", "type=file", "autocomplete=cc-number", "autocomplete=one-time-code"] {
+        _ = try await read("nested.innerHTML = '<input \(field)>'; nested.firstChild.focus()")
+        try await verify(stamp, "private")
+    }
+    _ = try await read("nested.innerHTML = ''")
+    try await verify(stamp)
+    _ = try await read("nested.innerHTML = '<iframe></iframe>'")
+    try await verify("{kind:'check'}", "private")
+    if world.name == nil {
+        _ = try await read("""
+            const closed = document.createElement('div');
+            document.body.append(closed);
+            closed.attachShadow({mode:'closed'}).innerHTML = '<input type=password>';
+            """, in: .page)
+        try await verify(stamp, "private")
+        _ = try await read("closed.remove()", in: .page)
+    }
+    _ = try await read("host.remove(); document.querySelector('input').type='password'")
     try await verify(stamp, "private")
     panel.contentView?.addSubview(tab)
     try await Task.sleep(for: .milliseconds(100))

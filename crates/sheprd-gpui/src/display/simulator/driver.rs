@@ -253,10 +253,11 @@ impl Driver {
         ))
     }
 
-    pub(super) fn frame(&self, previous: Option<View>) -> Option<(View, Option<String>)> {
+    pub(super) fn frame(&self, previous: Option<View>) -> Option<(View, Option<String>, Instant)> {
         let (view, img) = self.snapshot(Instant::now() + Duration::from_secs(4))?;
+        let captured = Instant::now();
         if previous == Some(view) {
-            return Some((view, None));
+            return Some((view, None, captured));
         }
         let small = img.thumbnail(1200, 1200);
         let mut bytes = Vec::new();
@@ -269,6 +270,7 @@ impl Driver {
         Some((
             view,
             Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+            captured,
         ))
     }
 
@@ -284,7 +286,11 @@ impl Driver {
         }
         let id = self.target.serial();
         let ios = matches!(self.target, Target::Ios(_));
-        let (view, _) = self.snapshot(until)?;
+        let Some((view, _)) = self.snapshot(until) else {
+            // Nothing was dispatched. Ask for a fresh frame rather than
+            // revoking an approved visit on a slow verification capture.
+            return Some(false);
+        };
         if expected.is_some_and(|v| v != view) {
             return Some(false);
         }
@@ -324,7 +330,8 @@ impl Driver {
             &argv,
             &stdin,
             64 << 10,
-            Instant::now() + Duration::from_secs(2),
+            // Leave time for the reply within the six-second phone RPC.
+            (Instant::now() + Duration::from_secs(2)).min(until + Duration::from_millis(1500)),
         )?;
         Some(true)
     }

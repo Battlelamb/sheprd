@@ -123,9 +123,12 @@ impl Visit {
                 .picture
                 .is_some_and(|(_, time)| now.duration_since(time) < Duration::from_secs(2))
     }
-    fn take_frame(&mut self) -> Option<(View, Instant)> {
+    // Freshness gates admission. The comparison snapshot gets its own
+    // bounded budget, starting now, not when the phone picture was taken.
+    fn take_frame(&mut self, now: Instant) -> Option<(View, Instant)> {
         self.frame = 0;
-        self.picture.take()
+        let (view, _) = self.picture.take()?;
+        Some((view, now + Duration::from_secs(4)))
     }
 
     fn approve(&mut self, managed: bool, writing: bool) {
@@ -289,7 +292,7 @@ pub(crate) fn perform(ask: Ask, cx: &mut App) -> Task<Answer> {
                         return Answer::Ended;
                     };
                     match result {
-                        Some((view, jpeg)) => s.picture(view, jpeg, now),
+                        Some((view, jpeg, captured)) => s.picture(view, jpeg, captured),
                         None => {
                             finish(id, true, cx);
                             Answer::Unavailable
@@ -299,14 +302,14 @@ pub(crate) fn perform(ask: Ask, cx: &mut App) -> Task<Answer> {
             });
         }
         action if action.input() && s.may_drive(device.row.managed, device.writing, frame, now) => {
-            let Some((view, time)) = s.take_frame() else {
+            let Some((view, until)) = s.take_frame(now) else {
                 return Task::ready(Answer::Stale);
             };
             let allowed = s.allowed.clone();
             device.writing = true;
-            let work = cx.background_executor().spawn(async move {
-                driver.drive(&action, Some(view), &allowed, time + Duration::from_secs(2))
-            });
+            let work = cx
+                .background_executor()
+                .spawn(async move { driver.drive(&action, Some(view), &allowed, until) });
             return cx.spawn(async move |cx| {
                 let result = work.await;
                 cx.update(|cx| {
@@ -451,6 +454,28 @@ mod tests {
         assert!(!visit.fresh(0, Instant::now()));
     }
     #[test]
+    fn slow_frame_and_verification_have_independent_deadlines() {
+        let start = Instant::now();
+        let captured = start + Duration::from_secs(3);
+        let mut visit = Visit::new(&watch(), start);
+        visit.change(Phase::Control);
+        let view = super::driver::View::synthetic();
+        visit.picture(view, Some("fixture".into()), captured);
+        let stamp = visit.frame;
+        let received = captured + Duration::from_millis(1900);
+        assert!(visit.may_drive(true, false, stamp, received));
+        assert!(!visit.may_drive(true, false, stamp, captured + Duration::from_secs(2)));
+        let deadline = visit.take_frame(received).map(|(_, until)| until);
+        assert_eq!(deadline, Some(received + Duration::from_secs(4)));
+        assert!(!visit.may_drive(true, false, stamp, received));
+        visit.picture(view, Some("fixture".into()), received);
+        let stamp = visit.frame;
+        let refreshed = received + Duration::from_secs(3);
+        visit.picture(view, None, refreshed);
+        assert!(visit.may_drive(true, false, stamp, refreshed));
+    }
+
+    #[test]
     fn frame_tokens_are_consumed_and_never_survive_handback() {
         let now = Instant::now();
         let mut visit = Visit::new(&watch(), now);
@@ -465,9 +490,9 @@ mod tests {
         visit.picture(view, Some("changed".into()), now);
         assert!(!visit.may_drive(true, false, stamp, now));
         let consumed = visit.frame;
-        assert!(visit.take_frame().is_some());
+        assert!(visit.take_frame(now).is_some());
         assert!(!visit.may_drive(true, false, consumed, now));
-        assert!(visit.take_frame().is_none());
+        assert!(visit.take_frame(now).is_none());
         visit.picture(view, Some("new".into()), now);
         let fresh = visit.frame;
         visit.change(Phase::Watching);

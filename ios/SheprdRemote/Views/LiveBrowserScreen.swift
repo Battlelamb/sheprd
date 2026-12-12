@@ -77,6 +77,7 @@ struct LiveBrowserScreen: View {
     @State private var draft = ""
     @State private var zoom = 1.0
     @State private var sending = false
+    @State private var gestureFrame: UInt64?
 
     private var machine: Fleet.Machine? { model.fleet.machines.first { $0.id == key.device } }
     private var workspace: Home.Workspace? { machine?.home?.workspaces.first { $0.id == key.workspace } }
@@ -168,7 +169,7 @@ struct LiveBrowserScreen: View {
                 case .dialog: submit(.init(kind: "dialog", text: draft, accept: true))
                 }
                 draft = ""
-            }.disabled((mode != .dialog && draft.isEmpty) || draft.utf8.count > 2048)
+            }.disabled(busy || (mode != .dialog && draft.isEmpty) || draft.utf8.count > 2048)
         } message: { mode in
             Text(mode == .dialog ? ((dialog?.message ?? "") + (dialog?.kind == "prompt" ? "\nNever enter secrets here." : "")) : "The page runs on your computer. Never enter secrets here.")
         }
@@ -211,25 +212,39 @@ struct LiveBrowserScreen: View {
             ScrollView([.horizontal, .vertical]) {
                 Image(uiImage: image).resizable().frame(width: w, height: h)
                     .contentShape(Rectangle())
-                    .onTapGesture { point in
-                        guard control, w > 0, h > 0, point.x >= 0, point.y >= 0,
-                              point.x < w, point.y < h else { return }
-                        submit(.init(kind: "tap", x: min(9999, Int(point.x / w * 10000)),
-                                     y: min(9999, Int(point.y / h * 10000))))
-                    }
-                    .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { event in
-                        guard control, zoom == 1, fit > 0 else { return }
-                        let dy = Int(-event.translation.height / fit)
-                        if dy != 0 { submit(.init(kind: "scroll", dy: min(2000, max(-2000, dy)))) }
-                    })
+                    .simultaneousGesture(DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            if gestureFrame == nil { gestureFrame = control && !busy ? frame : 0 }
+                        }
+                        .onEnded { event in
+                            defer { gestureFrame = nil }
+                            guard control, let start = gestureFrame, w > 0, h > 0, fit > 0 else { return }
+                            let point = event.startLocation
+                            if hypot(event.translation.width, event.translation.height) < 12 {
+                                guard point.x >= 0, point.y >= 0, point.x < w, point.y < h else { return }
+                                submit(.init(kind: "tap", x: min(9999, Int(point.x / w * 10000)),
+                                             y: min(9999, Int(point.y / h * 10000))), started: start)
+                            } else if zoom == 1 {
+                                let dy = Int(-event.translation.height / fit)
+                                if dy != 0 {
+                                    submit(.init(kind: "scroll", dy: min(2000, max(-2000, dy))), started: start)
+                                }
+                            }
+                        })
                     .frame(minWidth: box.size.width, minHeight: box.size.height)
             }
-            .simultaneousGesture(MagnifyGesture().onEnded { zoom = min(3, max(1, zoom * $0.magnification)) })
+            .simultaneousGesture(MagnifyGesture()
+                .onChanged { _ in gestureFrame = 0 }
+                .onEnded { zoom = min(3, max(1, zoom * $0.magnification)) })
         }
     }
 
-    private func submit(_ action: PageAction) {
-        guard let session, !busy else { return }
+    private func submit(_ action: PageAction, started: UInt64? = nil) {
+        guard let session, phase == .active, available else { return }
+        guard BrowserInput.accepts(started ?? frame, current: frame, inFlight: sending, queued: pending != nil) else {
+            status = "The view refreshed. Check it and try again."
+            return
+        }
         pending = PageRequest(session: session, workspace: key.workspace, frame: frame, action: action)
         status = "Sending…"
     }
@@ -249,6 +264,7 @@ struct LiveBrowserScreen: View {
         dialog = nil
         draft = ""
         zoom = 1
+        gestureFrame = nil
         status = reason
     }
 
@@ -267,12 +283,11 @@ struct LiveBrowserScreen: View {
             while session == id && !Task.isCancelled {
                 let request = pending ?? PageRequest(session: id, workspace: key.workspace, frame: frame,
                                                      action: .init(kind: first ? "watch" : "frame"))
-                sending = pending != nil
+                sending = true
                 pending = nil
                 first = false
                 let answer = try await send(request)
                 guard session == id, !Task.isCancelled else { return }
-                sending = false
                 switch answer.state {
                 case "waiting":
                     waiting = true
@@ -321,8 +336,13 @@ struct LiveBrowserScreen: View {
                 case "unavailable": stop("The page or action is unavailable. Check the tab on the computer."); return
                 default: stop("Sharing ended. Request a fresh view."); return
                 }
+                sending = false
                 let ticks = (answer.state == "waiting" || answer.state == "dialog") ? 25 : frame == 0 ? 4 : (control ? 7 : 12) + repeats * 3
                 for _ in 0..<ticks where pending == nil { try await Task.sleep(for: .milliseconds(20)) }
+                // Give a drag time to finish without starving the heartbeat.
+                for _ in 0..<40 where gestureFrame != nil && pending == nil {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
             }
         } catch {
             if session == id { stop("Disconnected. The last action may have arrived. Nothing was retried.") }

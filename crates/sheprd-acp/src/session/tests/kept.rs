@@ -746,3 +746,80 @@ fn a_saved_output_that_cannot_be_read_back_is_said() {
         harness.notices()
     );
 }
+
+#[test]
+fn continuation_quotes_once_and_records_only_a_source_reference() {
+    use thread::continuation::{Launch, Parent};
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let parent = Parent {
+        thread: ThreadId::random(),
+        through: EntryId(4),
+    };
+    let mut harness = kept(dir.path(), id, None);
+    harness.session.continue_from(Launch {
+        fork: None,
+        parent: Some(parent.clone()),
+        agent: Agent::Claude,
+        cwd: work(),
+        quote: "distinct excerpt".into(),
+    });
+    assert!(record(dir.path(), &id).is_none());
+    let mut send = |text: &str| {
+        harness.command(
+            1,
+            Command::Prompt {
+                origin: None,
+                text: text.into(),
+                attachments: Vec::new(),
+            },
+        );
+        let request = harness.last_request("session/prompt");
+        harness.respond(
+            request["id"].as_i64().unwrap(),
+            json!({"stopReason":"end_turn"}),
+        );
+        request.to_string().contains("distinct excerpt")
+    };
+    assert!(send("next"));
+    assert!(!send("again"));
+    assert_eq!(record(dir.path(), &id).unwrap().thread.parent, Some(parent));
+}
+
+#[test]
+fn continuation_maps_provider_id_to_the_persisted_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut harness = harness_with(Config {
+        harness: Some(Agent::Codex),
+        cwd: work(),
+        thread: Some(reopen(dir.path(), id)),
+        ..config()
+    });
+    harness.session.start();
+    let init = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(init, json!({"protocolVersion":1,"agentCapabilities":{}}));
+    let open = harness.last_request("session/new")["id"].as_i64().unwrap();
+    let session = Uuid::new_v4();
+    harness.respond(open, json!({"sessionId":session}));
+    let prompt = prompt(&mut harness, 1, "question");
+    let native = Uuid::new_v4();
+    harness.respond(
+        prompt,
+        json!({"stopReason":"end_turn","sheprdCodexTurn":native}),
+    );
+    let thread = record(dir.path(), &id).unwrap().thread;
+    let saved = contents(dir.path(), &id);
+    let last = saved.entries.last().unwrap();
+    assert!(
+        matches!(&last.kind,EntryKind::Turn(summary) if summary.end==sheprd_chat_protocol::TurnEnd::Done)
+    );
+    assert_eq!(
+        thread.codex_points,
+        [thread::continuation::CodexPoint {
+            through: last.id,
+            session,
+            turn: native
+        }]
+    );
+}

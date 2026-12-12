@@ -204,3 +204,38 @@ fn mcp_servers_given_to_the_agent() {
     ));
     assert!(HELP.contains("--mcp-server JSON"));
 }
+
+#[test]
+fn gateway_context_is_bounded_and_reserved() {
+    assert!(
+        matches!(parse(args(&["mcp-gateway","codex"])),Ok(Parsed::Gateway(agent)) if agent=="codex")
+    );
+    assert!(parse(args(&["mcp-gateway", "bad/name"])).is_err());
+    assert!(parse(args(&["mcp-gateway", "codex", "extra"])).is_err());
+    assert!(
+        parse(args(&[
+            "--mcp-server",
+            r#"{"name":"sheprd-gateway","command":"x","args":[],"env":[]}"#,
+            "claude"
+        ]))
+        .is_err()
+    );
+}
+
+#[test]
+fn continuation_is_exclusive_to_fresh_chats() {
+    let id = sheprd_chat_protocol::thread::ThreadId::random();
+    let ticket = id.to_string();
+    assert_eq!(
+        run(&["--continuation", &ticket, "codex"]).continuation,
+        Some(id)
+    );
+    for other in [
+        &["--resume", "session"][..],
+        &["--acp"],
+        &["--load", "session"],
+    ] {
+        let argv = [&["--continuation", &ticket][..], other, &["codex"]].concat();
+        assert_eq!(parse(args(&argv)), Err(Error::Continuation));
+    }
+}

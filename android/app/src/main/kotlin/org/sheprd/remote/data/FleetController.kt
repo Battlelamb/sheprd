@@ -66,6 +66,7 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.RecentWorkspace
@@ -106,6 +107,7 @@ class FleetController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val nearby = NearbyDiscovery(context)
     val github = GitHubClient()
+    internal val issueLinks = LinkedHashMap<WorkspaceKey, NewWorkspaceRequest.IssueTask>()
     val push = PushCoordinator(context)
     val relayManager = RelayManager(context)
 
@@ -115,6 +117,8 @@ class FleetController(
     val settings: StateFlow<UserSettings> = repository.settingsFlow
         .stateIn(scope, SharingStarted.Eagerly, UserSettings())
 
+    private val _networkUnavailable = MutableStateFlow(false)
+    internal val networkUnavailable = _networkUnavailable.asStateFlow()
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
 
@@ -235,9 +239,15 @@ class FleetController(
     private fun registerNetworkMonitor() {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         runCatching {
+            _networkUnavailable.value = cm.activeNetwork == null
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
+                    override fun onLost(network: Network) {
+                        _networkUnavailable.value = cm.activeNetwork == null
+                    }
+
                     override fun onAvailable(network: Network) {
+                        _networkUnavailable.value = false
                         reconnectOffline(includeStalledConnecting = false)
                     }
                 },
@@ -831,11 +841,12 @@ class FleetController(
         device: String,
         req: NewWorkspaceRequest,
         origin: String?,
+        issue: NewWorkspaceRequest.IssueTask? = req.task,
         onMade: () -> Unit = {},
     ): Result<Boolean> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
-            creations.start(device, req, origin, onMade).also { started ->
+            creations.start(device, req, origin, issue, onMade).also { started ->
                 if (started && req.opens != "shell") recordRecentAgent(req.agent)
             }
         }.onFailure { if (it is CancellationException) throw it }
@@ -1052,6 +1063,19 @@ class FleetController(
         }
     }
 
+    // A rejected lease can be replaced on the next request. Never replay a write.
+    internal suspend fun <T> withProjectToken(operation: suspend (String) -> T): T {
+        check(!networkUnavailable.value) { "Reconnect to GitHub." }
+        check(!state.value.demoMode) { "GitHub Projects is unavailable in demo mode." }
+        val token = resolveGitHubToken("github.com")
+        return try {
+            operation(token)
+        } catch (e: org.sheprd.github.ProjectTasks.Unauthorized) {
+            githubAuth.evictLease("github.com", rejectedToken = token)
+            throw e
+        }
+    }
+
     private suspend fun resolveGitHubToken(host: String): String =
         githubAuth.resolveToken(host, _state.value.machines)
 
@@ -1103,6 +1127,12 @@ class FleetController(
         if (_state.value.demoMode) return@runCatching org.sheprd.model.DemoProviderUsage.forDevice(device) ?: ProviderUsage()
         val (client, bearer) = sessionFor(device)
         if (forceRefresh) client.refreshProviderUsage(bearer) else client.providerUsage(bearer)
+    }
+
+    internal suspend fun bots(device: String, body: String): org.sheprd.remote.net.BotPage {
+        check(!DemoData.owns(device)) { "Bots need a connected computer." }
+        val (client, bearer) = sessionFor(device)
+        return client.bots(body, bearer)
     }
 
     suspend fun loadComputerAgents(device: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
@@ -1207,6 +1237,8 @@ class FleetController(
         library.clear()
         _state.update { it.copy(notice = "Cache cleared") }
     }
+
+    internal var responseJump: Pair<PaneKey, Long>? = null
 
     internal suspend fun sessionFor(device: String): Pair<RemoteClient, String> {
         cachedSessions[device]?.let { return it }

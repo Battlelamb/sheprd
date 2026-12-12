@@ -2,6 +2,13 @@ import Foundation
 import SheprdRemoteCore
 import SwiftUI
 
+/// Survives dismissal of the creation toast when there is no pane to hold a draft.
+struct UnsentIssuePrompt: Identifiable {
+    let id: UUID
+    let name: String
+    let text: String
+}
+
 /// A new workspace its computer is making in the background
 /// (`POST /api/v2/creations`): the form closes as soon as the computer
 /// accepts it, and `CreationToast` follows each step until it is ready.
@@ -43,11 +50,12 @@ struct PendingCreation: Identifiable, Equatable {
     var waiting = false
     var outcome: Outcome?
     /// The person closed its toast while it was being made: it is followed
-    /// to the end only to remember its choices, or to give back a question.
+    /// to remember its choices, link its issue or give back a question.
     var closed = false
     /// Asked from the quick question composer, which gets its words back if
     /// it cannot be made.
     var question = false
+    var issue: IssueRoute?
 
     /// It looks for what a search missed, rather than a quick question.
     var searches: Bool { request.find.map { $0.ask != true } ?? false }
@@ -95,15 +103,21 @@ extension AppModel {
     /// when the person asked, if that was a while before this call.
     func startCreation(
         _ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil, moves: Int? = nil,
-        question: Bool = false, pictures: [Data] = [], openAutomatically: Bool = true
+        question: Bool = false, pictures: [Data] = [], openAutomatically: Bool = true, issue: IssueRoute? = nil
     ) async throws -> Bool {
         let accepted: CreationAccepted
         do {
             accepted = try await fleet.call(device) { client, token in
                 try await client.startCreation(request, bearer: token)
             }
-        } catch RemoteError.status(404, _) {
+        } catch RemoteError.status(404, _) where request.task == nil {
             return false
+        } catch RemoteError.status(let code, let message) where code < 500 {
+            throw RemoteError.status(code, message)
+        } catch {
+            guard let task = request.task else { throw error }
+            // A lost POST answer is never an invitation to POST again.
+            accepted = CreationAccepted(id: task.creationID, step: .working)
         }
         if request.opens != .shell, !request.agent.isEmpty {
             recentAgent = request.agent
@@ -112,7 +126,7 @@ extension AppModel {
             device: device, remote: accepted.id, request: request, pictures: pictures, tabTitle: tabTitle,
             started: .now, navigations: moves ?? navigations, openAutomatically: openAutomatically,
             choices: choices, step: accepted.step,
-            question: question
+            question: question, issue: issue
         )
         creations.append(item)
         Task {
@@ -138,6 +152,7 @@ extension AppModel {
                 open(created, of: item, settled: true)
             }
         case .failed:
+            guard item.issue == nil else { return }
             dismissCreation(id)
             Task {
                 do {
@@ -163,7 +178,7 @@ extension AppModel {
     /// Closes its toast. The computer still makes one that is under way.
     func closeCreation(_ id: PendingCreation.ID) {
         guard let item = creations.first(where: { $0.id == id }) else { return }
-        if item.outcome == nil, item.choices != nil || item.question {
+        if item.outcome == nil, item.choices != nil || item.question || item.issue != nil {
             update(id) { $0.closed = true }
         } else {
             dismissCreation(id)
@@ -227,6 +242,12 @@ extension AppModel {
         guard let item = creations.first(where: { $0.id == id }) else { return }
         if let choices = item.choices { remember(choices, asked: item.started) }
         noteAsked(created, of: item.request, device: item.device)
+        if let issue = item.issue { rememberIssue(issue, created: created, device: item.device) }
+        let recover = item.issue != nil && created.pane == nil && !created.prompted
+            && item.request.opens != .shell && !item.request.prompt.isEmpty
+        if recover {
+            unsentIssuePrompts.append(UnsentIssuePrompt(id: id, name: item.name, text: item.request.prompt))
+        }
         guard !item.closed else { return dismissCreation(id) }
         if item.openAutomatically, navigations == item.navigations {
             dismissCreation(id)
@@ -237,7 +258,11 @@ extension AppModel {
         // and the person still hears what did not go.
         if item.request.opens != .shell {
             recentAgent = item.request.agent
-            settle(created, prompt: item.request.prompt, pictures: item.pictures, start: item.request.start, device: item.device)
+            if recover {
+                if let problem = startProblem(created, start: item.request.start, device: item.device) { notice = problem }
+            } else {
+                settle(created, prompt: item.request.prompt, pictures: item.pictures, start: item.request.start, device: item.device)
+            }
         }
         update(id) { $0.outcome = .ready(created) }
         Task {
@@ -249,6 +274,13 @@ extension AppModel {
     /// Opens it now that it is made. `settled` when `finish` already kept
     /// its prompt and said what did not go.
     private func open(_ created: Created, of item: PendingCreation, settled: Bool = false) {
+        if item.issue != nil, created.pane == nil, let workspace = created.workspace {
+            pendingWorkspace = WorkspaceKey(device: item.device, workspace: workspace)
+            if !unsentIssuePrompts.contains(where: { $0.id == item.id }) {
+                notice = "Worktree created. Open a chat there to continue."
+            }
+            return
+        }
         if item.request.opens == .shell {
             if let pane = created.pane {
                 pendingRoute = .term(PaneKey(device: item.device, pane: pane), title: item.request.title ?? item.tabTitle)

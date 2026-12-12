@@ -73,7 +73,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                     .map_or_else(|| "Agent".to_owned(), |n| n.to_string_lossy().into_owned())
             }),
             // A custom command speaks ACP; the chat keeps no thread for it.
-            given: in_session(servers),
+            given: in_session(&crate::mcp::with_gateway(servers, "custom")),
             history: None,
             login_hint: None,
             start: Start {
@@ -109,6 +109,7 @@ fn builtin(
     pi_program: Option<PiProgram>,
 ) -> Agent {
     use crate::mcp::Given;
+    let servers = &crate::mcp::with_gateway(servers, agent.name());
     let path = search_path();
     let mut env = Vec::new();
     let mut history = None;
@@ -444,12 +445,37 @@ pub(crate) fn run_owned(
     let cwd = cwd
         .canonicalize()
         .with_context(|| format!("no directory {}", cwd.display()))?;
+    let continuation = if let Some(id) = options.continuation {
+        let dir = sheprd_chat_protocol::thread::threads_dir().context("no thread directory")?;
+        let launch = sheprd_chat_protocol::thread::continuation::Launch::take(&dir, id)?;
+        anyhow::ensure!(
+            launch.cwd == cwd
+                && matches!(options.agent, AgentChoice::Builtin {agent,..} if agent == launch.agent),
+            "continuation destination changed"
+        );
+        Some(launch)
+    } else {
+        None
+    };
+    // Serialize concurrent strict resumes across desktop and phone launches.
+    let _resume_lock = if options.require_load
+        && let Some(id) = options.load.as_ref().and_then(|s| s.parse().ok())
+        && let Some(dir) = sheprd_chat_protocol::thread::threads_dir()
+    {
+        Some(
+            sheprd_chat_protocol::thread::Lock::acquire(&dir.join("resuming"), &id)
+                .context("session is already being resumed or cannot be locked")?,
+        )
+    } else {
+        None
+    };
     // A built-in agent's chat is a thread, `--thread`'s or a new one,
     // which a restore continues.
     let thread_id = match &options.agent {
         AgentChoice::Builtin { .. } => Some(
             options
                 .thread
+                .or(options.continuation)
                 .unwrap_or_else(sheprd_chat_protocol::thread::ThreadId::random),
         ),
         AgentChoice::Command { .. } => None,
@@ -469,7 +495,17 @@ pub(crate) fn run_owned(
         .chain(chat.as_ref().and_then(crate::mcp::Server::rail))
         .chain(options.mcp_servers.iter().cloned())
         .collect();
-    let agent = agent(&options, &cwd, &servers);
+    let mut agent = agent(&options, &cwd, &servers);
+    if let Some(point) = continuation.as_ref().and_then(|start| start.fork) {
+        use crate::agents::Agent::Codex;
+        anyhow::ensure!(
+            agent.start.builtin == Some(Codex)
+                && matches!(crate::agents::launch(Codex, Some(&search_path()), adapter(&options), None),
+                Launch::Native(path) if path.as_os_str() == agent.start.program),
+            "Provider forks require native Codex"
+        );
+        agent.start.reach = crate::codex::fork(&agent.start.program, point)?;
+    }
     let (inputs, receiver) = bounded::<Input>(INPUTS);
     let sheprd_bin = crate::context::sheprd_executable();
     let first = start(
@@ -693,6 +729,9 @@ pub(crate) fn run_owned(
                     }
                 }
             });
+            if let Some(launch) = continuation {
+                session.continue_from(launch);
+            }
             if keep_history && let Some(dir) = sheprd_chat_protocol::restore::restore_dir() {
                 session.keep_history(dir.with_file_name("conversations"));
             }

@@ -22,13 +22,14 @@ fn requested_scopes(scopes: Option<Value>) -> (String, String) {
         let own = own.lock().unwrap().clone();
         let reply = match path {
             "/.well-known/oauth-protected-resource" => {
-                let mut prm = json!({ "authorization_servers": [own] });
+                let mut prm = json!({ "resource":own, "authorization_servers": [own] });
                 if let Some(scopes) = &scopes {
                     prm["scopes_supported"] = scopes.clone();
                 }
                 prm
             }
             "/.well-known/oauth-authorization-server" => json!({
+                "issuer": own,
                 "authorization_endpoint": format!("{own}/auth"),
                 "token_endpoint": format!("{own}/token"),
                 "registration_endpoint": format!("{own}/register"),

@@ -13,6 +13,7 @@ pub(crate) mod agents;
 mod api;
 mod assets;
 pub(crate) mod attention;
+mod bots;
 mod chat_credit;
 mod favorites;
 mod fleet;
@@ -25,6 +26,7 @@ pub(crate) mod labels;
 pub(crate) mod library;
 mod load_history;
 mod log;
+mod mcp;
 mod nearby;
 mod origins;
 mod pace;
@@ -104,10 +106,13 @@ pub(crate) struct State {
     /// `Auth::apps`: origins of apps installed from other computers.
     pub(crate) apps: Arc<RwLock<Vec<String>>>,
     pub(crate) auth: Mutex<Auth>,
+    pub(crate) bot_challenges: Mutex<bots::Challenges>,
     /// Present when the daemon issues its own certificates.
     pub(crate) authority: Option<Authority>,
     /// Phones' questions about workspaces, waiting for Sheprd.
     pub(crate) changes: crate::native::changes::Mailbox,
+    /// Device-bound previews and launch results for forks and session recovery.
+    pub(crate) continuations: crate::native::continuation::Requests,
     /// New workspaces phones asked for in the background.
     pub(crate) creations: crate::native::Creations,
     pub(crate) computer: String,
@@ -262,6 +267,7 @@ pub(crate) type Shared = Arc<State>;
 /// Every route, with security headers, CORS, and a body limit.
 pub(crate) fn router(state: Shared) -> Router {
     Router::new()
+        .merge(bots::routes())
         .route("/", get(assets::shell))
         .route("/board", get(assets::shell))
         .route("/chat/{pane}", get(assets::shell))
@@ -450,6 +456,19 @@ pub(crate) fn router(state: Shared) -> Router {
                 .delete(signing::forget)
                 .layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
         )
+        .route(
+            "/api/v2/mcp/manage",
+            get(mcp::manage::overview)
+                .post(mcp::manage::change)
+                .layer(DefaultBodyLimit::max(32768)),
+        )
+        .route("/api/v2/mcp/imports", get(mcp::manage::imports))
+        .route(
+            "/api/v2/mcp",
+            get(mcp::list)
+                .post(mcp::change)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
         .route("/api/v2/signing/requests", get(signing::requests))
         .route(
             "/api/v2/signing/requests/{id}",
@@ -476,6 +495,10 @@ pub(crate) fn router(state: Shared) -> Router {
             post(vault::remove).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
         )
         .route("/api/v2/vault/requests", get(vault::requests))
+        .route(
+            "/api/v2/continuations",
+            post(crate::native::continuation::handle).layer(DefaultBodyLimit::max(8192)),
+        )
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",

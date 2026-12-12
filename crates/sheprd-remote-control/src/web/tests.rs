@@ -16,6 +16,7 @@ use tower::ServiceExt;
 mod apns_delivery;
 mod apps;
 mod attention;
+mod bot_access;
 mod browser_pages;
 mod changes;
 mod changes_write;
@@ -112,6 +113,7 @@ pub(crate) fn state_lending(
         apps: auth.apps(),
         auth: Mutex::new(auth),
         changes: Default::default(),
+        continuations: Default::default(),
         creations: Default::default(),
         computer: "Studio".into(),
         connected: Mutex::new(HashMap::new()),
@@ -147,6 +149,7 @@ pub(crate) fn state_lending(
         launches: Default::default(),
         pushes: Default::default(),
         relay: None,
+        bot_challenges: Mutex::default(),
         reports: Mutex::new(report_limit()),
         seen: Mutex::new(seen),
         sharing: None,

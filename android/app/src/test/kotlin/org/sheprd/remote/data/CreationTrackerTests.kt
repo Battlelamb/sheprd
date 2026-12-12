@@ -32,6 +32,56 @@ class CreationTrackerTests {
         now = { testScheduler.currentTime },
     )
 
+    @Test fun unsentIssuePromptOutlivesWorkspaceToastWithoutPane() = runTest {
+        val issue = NewWorkspaceRequest.IssueTask("luma/atlas", 42, "0".repeat(32))
+        val edited = request.copy(prompt = "Edited\nprompt")
+        val made = Created(workspace = "w", pane = null, prompted = false)
+        val tracker = tracker(statuses = ArrayDeque(listOf({ CreationStatus("done", created = made) })))
+        tracker.start("mac", edited.copy(task = issue), origin = null)
+        advanceTimeBy(501)
+        tracker.dismiss(tracker.items.value.single().id)
+        tracker.made("other", edited, null, made, issue)
+        tracker.made("other", edited, null, made.copy(prompted = true), issue)
+        tracker.made("other", edited, null, made.copy(pane = "chat"), issue)
+        tracker.made("other", edited, null, made)
+        assertEquals(listOf("mac", "other"), tracker.unsent.value.map { it.device })
+        tracker.forget("other")
+        assertEquals(edited.prompt, tracker.unsent.value.single().text)
+        tracker.dismissPrompt(tracker.unsent.value.single().id)
+        assertTrue(tracker.unsent.value.isEmpty())
+    }
+
+    @Test
+    fun `older host keeps the issue link on the phone only`() = runTest {
+        val issue = NewWorkspaceRequest.IssueTask("luma/atlas", 42, "0".repeat(32))
+        val tracker = tracker(statuses = ArrayDeque())
+        assertTrue(tracker.start("mac", request, origin = null, issue = issue))
+        val item = tracker.items.value.single()
+        assertEquals(null, item.request.task)
+        assertEquals(issue, item.issue)
+        assertEquals("c1", item.remote)
+    }
+
+    @Test
+    fun `lost issue acknowledgement follows the client id without posting twice`() = runTest {
+        val task = NewWorkspaceRequest.IssueTask("luma/atlas", 42, "0".repeat(32))
+        var posts = 0
+        val tracker = tracker(
+            accept = {
+                posts++
+                throw java.io.IOException("lost acknowledgement")
+            },
+            statuses = ArrayDeque(listOf({ CreationStatus("done", created = Created(workspace = "w", pane = "p")) })),
+        )
+        assertTrue(tracker.start("mac", request.copy(task = task), origin = null))
+        assertEquals(task.creationId, tracker.items.value.single().remote)
+        advanceTimeBy(501L)
+        assertTrue(tracker.items.value.single().outcome is CreationOutcome.Ready)
+        assertEquals(task, tracker.items.value.single().issue)
+        assertFalse(tracker.items.value.single().shouldOpen("HOME", sheetShown = false))
+        assertEquals(1, posts)
+    }
+
     @Test
     fun `accepted creation follows each step until ready`() = runTest {
         val statuses = ArrayDeque<() -> CreationStatus>(

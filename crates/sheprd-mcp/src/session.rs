@@ -2,7 +2,7 @@
 //! server feeds requests in order and writes what comes back.
 
 use crate::{
-    Call, ClientInfo, Handler, MAX_MESSAGE, PROTOCOL_VERSIONS, ServerInfo, ToolResult,
+    Call, ClientInfo, Handler, MAX_MESSAGE, PROTOCOL_VERSIONS, ServerInfo, Tool, ToolResult,
     jsonrpc::{
         self, Failure, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, Request,
     },
@@ -17,11 +17,22 @@ pub(crate) struct Session {
     /// Set once `initialize` succeeded; `None` before. The client inside is
     /// `None` when it gave no name.
     client: Option<Option<ClientInfo>>,
+    // A late upstream must not shift page boundaries mid-list. Keep only
+    // one in-progress snapshot per client, released after its last page.
+    listing: Option<(u64, Vec<Tool>)>,
 }
 
 impl Session {
     pub(crate) fn new(info: ServerInfo) -> Self {
-        Self { info, client: None }
+        Self {
+            info,
+            client: None,
+            listing: None,
+        }
+    }
+
+    pub(crate) fn initialized(&self) -> bool {
+        self.client.is_some()
     }
 
     /// The response to `request`, encoded within [`MAX_MESSAGE`]: checked
@@ -49,7 +60,7 @@ impl Session {
             ("initialize", None) => self.initialize(&params, handler),
             ("initialize", Some(_)) => Err(Failure::new(INVALID_REQUEST, "Already initialized")),
             (_, None) => Err(Failure::new(INVALID_REQUEST, "Not initialized")),
-            ("tools/list", Some(_)) => list(&params, handler),
+            ("tools/list", Some(_)) => list(&params, handler, &mut self.listing),
             ("tools/call", Some(client)) => call(params, client.clone(), handler),
             _ => Err(Failure::new(METHOD_NOT_FOUND, "Method not found")),
         }
@@ -82,7 +93,7 @@ impl Session {
         }
         let mut result = json!({
             "protocolVersion": version,
-            "capabilities": { "tools": { "listChanged": false } },
+            "capabilities": { "tools": { "listChanged": handler.tools_revision().is_some() } },
             "serverInfo": server,
         });
         if let Some(instructions) = handler.instructions() {
@@ -92,8 +103,54 @@ impl Session {
     }
 }
 
-fn list(params: &Map<String, Value>, handler: &mut impl Handler) -> Result<Value, Failure> {
-    // Every tool comes in one page, so no cursor of ours exists to continue.
+fn list(
+    params: &Map<String, Value>,
+    handler: &mut impl Handler,
+    listing: &mut Option<(u64, Vec<Tool>)>,
+) -> Result<Value, Failure> {
+    // A gateway can combine several upstream lists into more than one page.
+    if let Some(revision) = handler.tools_revision() {
+        let start = match params.get("cursor") {
+            None | Some(Value::Null) => 0,
+            Some(cursor) => cursor
+                .as_str()
+                .and_then(|s| s.split_once('/'))
+                .filter(|(rev, _)| rev.parse::<u64>() == Ok(revision))
+                .and_then(|(_, pos)| pos.parse::<usize>().ok())
+                .filter(|pos| *pos > 0)
+                .ok_or_else(|| Failure::new(INVALID_PARAMS, "Unknown or expired cursor"))?,
+        };
+        let all = if start == 0 {
+            *listing = None;
+            handler.tools()
+        } else {
+            let (_, tools) = listing
+                .take()
+                .filter(|(rev, tools)| *rev == revision && start < tools.len())
+                .ok_or_else(|| Failure::new(INVALID_PARAMS, "Unknown cursor"))?;
+            tools
+        };
+        let mut bytes = 1024;
+        let mut page = Vec::new();
+        for tool in all.iter().skip(start) {
+            bytes += encoded_len(&json!(tool)) + 1;
+            if bytes > MAX_MESSAGE {
+                if page.is_empty() {
+                    return Err(Failure::new(
+                        INTERNAL_ERROR,
+                        "The tool exceeds the message bound",
+                    ));
+                }
+                let result =
+                    json!({"tools":page, "nextCursor":format!("{revision}/{}", start+page.len())});
+                *listing = Some((revision, all));
+                return Ok(result);
+            }
+            page.push(tool);
+        }
+        return Ok(json!({"tools":page}));
+    }
+    // Static handlers always send one page.
     if params.get("cursor").is_some_and(|cursor| !cursor.is_null()) {
         return Err(Failure::new(INVALID_PARAMS, "Unknown cursor"));
     }
@@ -127,11 +184,9 @@ fn call(
         arguments,
         client,
     };
-    let result = handler
-        .call(call)
+    let mut value = handler
+        .call_value(call)
         .map_err(|_| Failure::new(INVALID_PARAMS, format!("Unknown tool: {quoted}")))?;
-    let mut value = serde_json::to_value(&result)
-        .map_err(|_| Failure::new(INTERNAL_ERROR, "Could not encode the result"))?;
     // Leave room for the envelope around the result.
     if encoded_len(&value) > MAX_MESSAGE - 1024 {
         let error = ToolResult::error(format!(

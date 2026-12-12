@@ -610,6 +610,7 @@ what Sheprd shows or keeps.
 
 | To | Run |
 | --- | --- |
+| List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
 | Show a file at a line, read-only | `sheprd code open src/main.rs:42` |
 | List, stream in chat, or screenshot remote host displays and ADB Android devices | `sheprd display list [--host HOST] --json`, `sheprd display open TARGET [--pane ID] [--host HOST]`, `sheprd display close [--pane ID]`, `sheprd display screenshot TARGET PATH [--host HOST]` |
 | Open the review of your uncommitted changes | `sheprd review` |
@@ -643,6 +644,7 @@ what Sheprd shows or keeps.
 | List the vulnerability reports outsiders filed and the open Dependabot alerts of your repositories, most severe first | `sheprd security --json` |
 | Show the user an alert's or a vulnerability report's page in Sheprd | `sheprd security open OWNER/NAME 42` or `... GHSA-xxxx-xxxx-xxxx` |
 | Ask the user to approve an automation script you wrote (the app shows its plan; the user approves) | `sheprd automation approve .herdr/automations/nightly.luau` |
+| Show personal bots, private chats and device invitations | `sheprd ui panel bots` |
 | Show the Automations section: every host's scripts and runs | `sheprd ui panel automations` |
 | Suggest the person a next step outside any chat, in the status bar's suggestions chip and their next Welcome back card (they take, hide, or dismiss it) | `sheprd suggest add "Review the deploy" --key deploy --reason "It finished" --prompt "Check the deploy logs"` or `--open usage`; `sheprd suggest` lists them |
 | Show the user one coordinator's sessions in the agents panel, or list the groups | `sheprd ui agent-group demo`, `sheprd ui agent-group` |
@@ -659,6 +661,7 @@ what Sheprd shows or keeps.
 | Put a panel with progress, findings, or buttons in a chat's context pane (right sidebar), and update or remove it (see [Adding a panel to the context pane](#adding-a-panel-to-the-context-pane)) | `sheprd chat rail add ID --title TEXT --progress 3/5 --button "LABEL=send:PROMPT"`, `sheprd chat rail list`, `sheprd chat rail remove ID` |
 | Run tests or other checks so the user sees them live in the right sidebar, green or red, with the tests that failed (output and exit status pass through) | `sheprd chat rail run --name "client tests" -- cargo test -p client`; one `run` per check, all in the same panel |
 | Move a terminal agent into a native chat, keeping its conversation (an agent that is idle, in another pane) | `sheprd chat convert --pane ID`, then `sheprd chat` for its status |
+| Continue from a particular completed response on mobile | Hold the answer and choose **Fork from this response**. Check the preview before sharing text with another agent. Both chats see current files. Use Agent history for links or recovery. |
 | Continue an earlier agent session of this project as a chat (a session a chat already runs is not started twice) | `sheprd chat resume` lists them, `sheprd chat resume SESSION` continues one |
 | Render existing Linux Codex/Claude conversations in their current panes | `sheprd config set chat.render_existing true` (needs `features.acp_chats`, on by default); `chat status --json` reports the session and input mode |
 | List or focus the app's windows and its own tabs | `sheprd window`, `sheprd tab`, `sheprd tab list --workspace`, `sheprd tab focus ID` |

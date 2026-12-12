@@ -80,6 +80,7 @@ enum Route: Codable, Hashable {
 @MainActor
 @Observable
 final class AppModel {
+    var responseJump: (PaneKey, EntryId)?
     private(set) var computers: [Computer] = [] {
         didSet {
             tokens.computers = computers
@@ -170,6 +171,8 @@ final class AppModel {
     var notice: String?
     /// New workspaces computers are making in the background.
     var creations: [PendingCreation] = []
+    var unsentIssuePrompts: [UnsentIssuePrompt] = []
+    var issueLinks: [WorkspaceKey: IssueRoute] = [:]
     /// Counts every move between screens, so a workspace made in the
     /// background knows whether the person moved since asking. Nothing
     /// draws it.
@@ -349,6 +352,7 @@ final class AppModel {
     /// again (`LinkNotice`).
     var dismissedNotices: Set<LinkNotice.Key> = []
     private let paths = NWPathMonitor()
+    private(set) var networkUnavailable = false
 
     init() {
         let sessions = Sessions()
@@ -446,8 +450,12 @@ final class AppModel {
         // At launch too: Spotlight may hold chats from before the lock.
         spotlight.update(WidgetSummary.load())
         WatchLink.shared.start()
-        paths.pathUpdateHandler = { [weak self] _ in
-            Task { @MainActor in self?.fleet.networkChanged() }
+        paths.pathUpdateHandler = { [weak self] path in
+            let unavailable = path.status == .unsatisfied
+            Task { @MainActor in
+                self?.networkUnavailable = unavailable
+                self?.fleet.networkChanged()
+            }
         }
         paths.start(queue: .main)
     }

@@ -39,6 +39,8 @@ pub enum Error {
     ChooseCommand,
     #[error("`{0}` is not a thread id")]
     InvalidThread(String),
+    #[error("--continuation needs a fresh built-in chat without a brief or adapter")]
+    Continuation,
     #[error("`--thread` continues a built-in agent's session named by `--load` or `--resume`")]
     ThreadWithoutLoad,
     #[error("terminal must be a nonempty local identifier without routing or whitespace")]
@@ -104,6 +106,7 @@ pub(crate) enum Parsed {
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
     /// Serve right-sidebar panel tools for a chat endpoint over MCP on stdio.
     RailMcp(sheprd_chat_protocol::EndpointId),
+    Gateway(String),
     /// Pop any pending hook-steered prompts from the active chat endpoint.
     SteerPop(crate::steer_hook::PopOptions),
     /// Install or remove this host's hook-based steering integration.
@@ -128,6 +131,7 @@ pub(crate) struct Options {
     /// Let a client switch to another installed agent until the first
     /// prompt reaches this one.
     pub choose: bool,
+    pub continuation: Option<sheprd_chat_protocol::thread::ThreadId>,
     pub cwd: Option<PathBuf>,
     /// A file holding a search that found nothing and what its client
     /// knows, which this program reads, removes, and looks with; the chat
@@ -161,6 +165,7 @@ impl Options {
             brief_file: None,
             brief_from: None,
             choose: false,
+            continuation: None,
             cwd: None,
             find_file: None,
             headless: false,
@@ -296,6 +301,8 @@ Usage:
   sheprd-acp library purge --before UNIX_MS [--dry-run]
                         Remove the kept copies of what was sent before a time,
                         or count them; their captions and thumbnails stay.
+  sheprd-acp mcp-gateway [AGENT]
+                        Forward MCP requests to this host’s gateway.
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
@@ -345,6 +352,7 @@ Options:
   --load ID      Continue the agent's session ID instead of starting a new one
   --resume ID    Continue session ID, and stop rather than start a new one
                  when the agent cannot (Sheprd restores chats with it)
+  --continuation ID  Start from a private one-use context prepared by Sheprd
   --thread ID    Keep the continued session in thread ID, its transcript
                  and agents, rather than a new thread
   --name NAME    The name to show for a custom command
@@ -467,6 +475,21 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
             args.next();
             return crate::thread_mcp::parse(args).map(Parsed::ThreadMcp);
         }
+        Some("mcp-gateway") => {
+            args.next();
+            let agent = match args.next() {
+                Some(a) if a == "--help" || a == "-h" => return Ok(Parsed::Help),
+                Some(a) if a.to_str().is_some_and(sheprd_mcp::gateway::valid_name) => {
+                    a.to_string_lossy().into_owned()
+                }
+                Some(a) => return Err(Error::UnknownOption(a)),
+                None => "external".into(),
+            };
+            if let Some(extra) = args.next() {
+                return Err(Error::UnknownOption(extra));
+            }
+            return Ok(Parsed::Gateway(agent));
+        }
         Some(crate::rail_mcp::COMMAND) => {
             args.next();
             return crate::rail_mcp::parse(args).map(Parsed::RailMcp);
@@ -514,6 +537,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                     return Err(Error::DuplicateMcpServer(server.name));
                 }
                 options.mcp_servers.push(server);
+            }
+            Some("--continuation") => {
+                let id = utf8(args.next(), "--continuation")?;
+                options.continuation = Some(id.parse().map_err(|_| Error::InvalidThread(id))?);
             }
             Some("--thread") => {
                 let id = utf8(args.next(), "--thread")?;
@@ -572,6 +599,16 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
 /// `options`, with agent switching enabled for every built-in agent and
 /// refused only for a custom command (`-- COMMAND`).
 fn choosable(mut options: Options) -> Result<Parsed, Error> {
+    if options.continuation.is_some()
+        && (options.load.is_some()
+            || options.thread.is_some()
+            || options.brief_file.is_some()
+            || options.find_file.is_some()
+            || options.adapter
+            || matches!(options.agent, AgentChoice::Command { .. }))
+    {
+        return Err(Error::Continuation);
+    }
     if options.thread.is_some()
         && (options.load.is_none() || matches!(options.agent, AgentChoice::Command { .. }))
     {

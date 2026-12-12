@@ -248,6 +248,7 @@ pub async fn run(options: Options) -> Result<()> {
         auth: Mutex::new(auth),
         authority,
         changes: Default::default(),
+        continuations: Default::default(),
         creations: Default::default(),
         computer: options.name.clone().unwrap_or_else(options::computer_name),
         connected: Mutex::new(HashMap::new()),
@@ -289,6 +290,7 @@ pub async fn run(options: Options) -> Result<()> {
         launches: Default::default(),
         pushes: Default::default(),
         relay,
+        bot_challenges: Mutex::default(),
         reports: Mutex::new(web::report_limit()),
         seen: Mutex::new(seen),
         sharing,
@@ -352,6 +354,9 @@ pub async fn run(options: Options) -> Result<()> {
     // copy started on the same state must not delete the first one's
     // pictures.
     state.uploads.remove_leftovers();
+    if !options.demo {
+        crate::fleet::spread::mcp::start(state.fleet.clone());
+    }
     tokio::spawn(notifier::run(state.clone()));
     if let Some(receiver) = push_relay_revocations {
         tokio::spawn(revoke_push_relay_handles(state.clone(), receiver));

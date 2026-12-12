@@ -90,9 +90,14 @@ ditto "$2" "$app"
 [[ $(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist") == 14.2 ]] || fail 'App minimum OS mismatch'
 [[ $(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist") == sheprd ]] || fail 'App executable mismatch'
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == so.pen.herdr-gpui ]] || fail 'App signing identity mismatch'
-helpers=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby
-    herdr-core herdr-acp herdr-remote-control herdr-automate herdr-nearby)
+# Sign each binary once. The bundle signature seals the legacy links.
+for helper in acp remote-control automate nearby; do
+    alias_path=$app/Contents/MacOS/herdr-$helper
+    [[ -L $alias_path && $(readlink "$alias_path") == "sheprd-$helper" ]] || fail "Invalid legacy helper link: herdr-$helper"
+done
+helpers=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby herdr-core)
 for executable in sheprd "${helpers[@]}"; do
+    [[ -f $app/Contents/MacOS/$executable && ! -L $app/Contents/MacOS/$executable ]] || fail "Regular executable required: $executable"
     for arch in arm64 x86_64; do
         lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch"
     done

@@ -363,8 +363,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse((app / "Contents/MacOS/Herdr").exists())
         self.assertFalse((app / "Contents/MacOS/sheprd").is_symlink())
         for helper in ("acp", "remote-control", "automate", "nearby"):
-            self.assertEqual((app / f"Contents/MacOS/herdr-{helper}").read_bytes(),
-                             (app / f"Contents/MacOS/sheprd-{helper}").read_bytes())
+            alias = app / f"Contents/MacOS/herdr-{helper}"
+            self.assertEqual(os.readlink(alias), f"sheprd-{helper}")
+            self.assertTrue(os.access(alias, os.X_OK))
         # sheprd-notify is newer than the rename: no legacy copy.
         self.assertFalse((app / "Contents/MacOS/herdr-notify").exists())
         self.assertEqual((app / "Contents/Resources/HERDR-CORE-LICENSES.txt").read_bytes(), b"herdr-core notices")
@@ -446,7 +447,7 @@ class ReleaseTests(unittest.TestCase):
         (app / "Contents/MacOS/sheprd-nearby").write_text("never run")
         (app / "Contents/MacOS/herdr-core").write_text("never run")
         for helper in ("acp", "remote-control", "automate", "nearby"):
-            (app / f"Contents/MacOS/herdr-{helper}").write_text("never run")
+            (app / f"Contents/MacOS/herdr-{helper}").symlink_to(f"sheprd-{helper}")
         (app / "Contents/Resources").mkdir()
         (app / "Contents/Resources/THIRD-PARTY-NOTICES.txt").write_bytes(self.notices.read_bytes())
         self.env.update(
@@ -520,7 +521,7 @@ class ReleaseTests(unittest.TestCase):
         (app / "Contents/MacOS/sheprd-nearby").write_text("never run")
         (app / "Contents/MacOS/herdr-core").write_text("never run")
         for helper in ("acp", "remote-control", "automate", "nearby"):
-            (app / f"Contents/MacOS/herdr-{helper}").write_text("never run")
+            (app / f"Contents/MacOS/herdr-{helper}").symlink_to(f"sheprd-{helper}")
         (app / "Contents/Resources").mkdir()
         (app / "Contents/Resources/THIRD-PARTY-NOTICES.txt").write_bytes(self.notices.read_bytes())
         self.env.update(
@@ -541,6 +542,11 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(update.exists(), accepted)
                 self.assertFalse(list(self.work.glob(".herdr-sign.*")))
         with tarfile.open(update) as archive:
+            for helper in ("acp", "remote-control", "automate", "nearby"):
+                alias = archive.getmember(f"Sheprd.app/Contents/MacOS/herdr-{helper}")
+                self.assertTrue(alias.issym())
+                self.assertEqual(alias.linkname, f"sheprd-{helper}")
+                self.assertTrue(archive.getmember(f"Sheprd.app/Contents/MacOS/sheprd-{helper}").isfile())
             self.assertEqual(archive.extractfile("Sheprd.app/Contents/MacOS/sheprd").read(), b"never run")
             self.assertEqual(archive.extractfile("Sheprd.app/Contents/_CodeSignature/CodeResources").read(), b"mock code signature")
             self.assertEqual(archive.extractfile("Sheprd.app/Contents/CodeResources").read(), b"mock stapled ticket")
@@ -627,6 +633,8 @@ class ReleaseTests(unittest.TestCase):
         # sheprd-notify, sheprd-nearby, and herdr-core are signed before the
         # app seals it, without the app's entitlements.
         targets = [c[-1].rsplit("/", 1)[-1] for c in signs]
+        for helper in ("acp", "remote-control", "automate", "nearby"):
+            self.assertNotIn(f"herdr-{helper}", targets)
         for nested in ("sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-notify", "sheprd-nearby",
                        "herdr-core"):
             self.assertLess(targets.index(nested), targets.index("Sheprd.app"))

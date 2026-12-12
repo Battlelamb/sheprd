@@ -183,12 +183,45 @@
     return btn;
   }
 
+  // Text an agent sets larger or smaller (`:big[text]`), as Sheprd's chat
+  // draws it (crates/sheprd-gpui/src/chat/rich/size.rs): only these steps,
+  // a span ends with its paragraph, and spans nest eight deep at most.
+  // Each step's size against the prose, whatever it sits in.
+  const SIZES = { small: 0.85, big: 1.35, huge: 2, giant: 3 };
+  const MAX_SIZE_DEPTH = 8;
+  // How far a span's closing bracket is looked for, and how many openings a
+  // paragraph may try, so crafted runs of `:big[` stay linear.
+  const MAX_SIZE_SCAN = 4096;
+  const MAX_SIZE_TRIES = 64;
+
+  // The step `text` opens at `at` (`:big[`), with where its text starts.
+  function sizeOpening(text, at) {
+    const before = at > 0 ? text[at - 1] : "";
+    if (before && (/[\p{L}\p{N}]/u.test(before) || before === "/")) return null;
+    for (const name of Object.keys(SIZES)) {
+      if (text.startsWith(name, at + 1) && text[at + 1 + name.length] === "[") {
+        return { name, start: at + name.length + 2 };
+      }
+    }
+    return null;
+  }
+
+  // Where the span whose text starts at `start` closes: its `]`, else the
+  // paragraph's end, as while it streams. -1 when neither is in reach.
+  function sizeClose(text, start) {
+    let depth = 1;
+    const end = Math.min(text.length, start + MAX_SIZE_SCAN);
+    for (let j = start; j < end; j += 1) {
+      if (text[j] === "[") depth += 1;
+      else if (text[j] === "]" && --depth === 0) return j;
+    }
+    return end === text.length ? end : -1;
+  }
+
   // Linear-time O(N) safe inline Markdown renderer with monotonic lookahead
   // cursors so crafted delimiter runs (e.g. 250k `[` chars) never backtrack.
   // Never creates <a>, <img>, or raw HTML nodes.
-  // `depth` counts the inline wrappers open around `text`, eight at most;
-  // `scale` is the size `text` reads at, as a multiple of the prose's.
-  function renderInline(parent, text, depth = 0, scale = 1) {
+  function renderInline(parent, text, depth = 0, budget = { tries: MAX_SIZE_TRIES }, scale = 1) {
     const len = text.length;
     const MAX_LINK_LABEL = 512;
     const MAX_LINK_URL = 1024;
@@ -201,13 +234,6 @@
     let nextStar = -2;
     let nextRBracket = -2;
     let nextRParen = -2;
-
-    // Bold, italic, and struck text read size marks inside them; inline
-    // code stays literal.
-    function wrapped(el, inner) {
-      if (depth < 8 && inner.includes(":")) renderInline(el, inner, depth + 1, scale);
-      else el.textContent = inner;
-    }
 
     function flush(end) {
       if (end > plainStart) {
@@ -232,33 +258,26 @@
 
     while (i < len) {
       const ch = text[i];
-      // `:big[text]` and the other steps (docs/rich-chat.md, Text size and
-      // effects): nested up to eight deep, ending with the text it is in.
-      const size = ch === ":" && depth < 8 && (i === 0 || !/[\p{L}\p{N}/]/u.test(text[i - 1]))
-        ? text.slice(i + 1, i + 8).match(/^(small|big|huge|giant)\[/)
-        : null;
-      if (size) {
-        const open = i + 1 + size[0].length;
-        let level = 1;
-        let end = open;
-        for (; end < len; end++) {
-          if (text[end] === "[") level += 1;
-          else if (text[end] === "]" && --level === 0) break;
+      if (ch === ":" && depth < MAX_SIZE_DEPTH && budget.tries > 0) {
+        const opening = sizeOpening(text, i);
+        if (opening) {
+          budget.tries -= 1;
+          const close = sizeClose(text, opening.start);
+          if (close !== -1) {
+            flush(i);
+            const span = document.createElement("span");
+            span.className = `text-size-${opening.name}`;
+            // Relative to the prose, not to an enclosing span.
+            const size = SIZES[opening.name];
+            span.style.fontSize = `${size / scale}em`;
+            renderInline(span, text.slice(opening.start, close), depth + 1, budget, size);
+            parent.appendChild(span);
+            i = close + 1;
+            plainStart = i;
+            continue;
+          }
         }
-        flush(i);
-        const span = document.createElement("span");
-        span.className = `text-size text-size-${size[1]}`;
-        // Each step is a multiple of the prose's size, never of an
-        // enclosing span's, as the desktop draws it.
-        const factor = { small: 0.85, big: 1.35, huge: 2, giant: 3 }[size[1]];
-        span.style.fontSize = `${+(factor / scale).toFixed(4)}em`;
-        renderInline(span, text.slice(open, end), depth + 1, factor);
-        parent.appendChild(span);
-        i = Math.min(end + 1, len);
-        plainStart = i;
-        continue;
-      }
-      if (ch === "`") {
+      } else if (ch === "`") {
         nextTick = findOnLine("`", i + 1, nextTick);
         const lim = lineLimit(i + 1);
         if (nextTick !== -1 && nextTick < lim && nextTick > i + 1) {
@@ -278,7 +297,7 @@
           flush(i);
           const strong = document.createElement("strong");
           strong.className = "font-semibold text-ink";
-          wrapped(strong, text.slice(i + 2, nextBold));
+          strong.textContent = text.slice(i + 2, nextBold);
           parent.appendChild(strong);
           i = nextBold + 2;
           plainStart = i;
@@ -290,7 +309,7 @@
         if (nextStrike !== -1 && nextStrike < lim && nextStrike > i + 2) {
           flush(i);
           const del = document.createElement("del");
-          wrapped(del, text.slice(i + 2, nextStrike));
+          del.textContent = text.slice(i + 2, nextStrike);
           parent.appendChild(del);
           i = nextStrike + 2;
           plainStart = i;
@@ -302,7 +321,7 @@
         if (nextStar !== -1 && nextStar < lim && nextStar > i + 1) {
           flush(i);
           const em = document.createElement("em");
-          wrapped(em, text.slice(i + 1, nextStar));
+          em.textContent = text.slice(i + 1, nextStar);
           parent.appendChild(em);
           i = nextStar + 1;
           plainStart = i;
@@ -497,23 +516,16 @@
     return /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$/.test(line.trim());
   }
 
-  // A fence opens with three or more backticks or tildes, indented by three
-  // spaces at most, as every other reader of a reply sees one; a backtick
-  // run with another backtick after it is inline code.
   function matchFenceOpen(line) {
-    const match = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (!match || (match[1][0] === "`" && match[2].includes("`"))) return null;
-    return { count: match[1].length, marker: match[1][0], lang: match[2] };
+    const match = line.match(/^(`{3,})([^\n`]*)$/);
+    return match ? { count: match[1].length, lang: match[2] } : null;
   }
 
-  // A fence closes as the desktop reads it: at most three spaces, then at
-  // least as many of its marker, then only spaces or tabs.
-  function isFenceClose(line, count, marker = "`") {
-    const close = line.replace(/[ \t\r\n]+$/, "");
-    const run = close.replace(/^ +/, "");
-    if (close.length - run.length > 3 || run.length < count) return false;
-    for (let k = 0; k < run.length; k++) {
-      if (run[k] !== marker) return false;
+  function isFenceClose(line, count) {
+    const trimmed = line.trim();
+    if (trimmed.length < count) return false;
+    for (let k = 0; k < trimmed.length; k++) {
+      if (trimmed[k] !== "`") return false;
     }
     return true;
   }
@@ -534,11 +546,10 @@
     };
   }
 
-  function isSpecialBlock(lines, idx, opts = null) {
+  function isSpecialBlock(lines, idx) {
     const line = lines[idx];
     return (
       matchFenceOpen(line) !== null ||
-      (opts?.directives === true && isDirectiveLine(line, opts.nested === true)) ||
       /^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim()) ||
       /^(#{1,6})\s+(.+)$/.test(line) ||
       /^>\s?/.test(line) ||
@@ -547,369 +558,11 @@
     );
   }
 
-  // Chat directives (docs/rich-chat.md, Text size and effects, Suggested next
-  // message, Action buttons), read line by line as every other client does:
-  // these mirror sheprd_chat_protocol::{directive, next_step, action_button}.
-  function directiveStart(line) {
-    const start = line.replace(/^ +/, "");
-    return line.length - start.length > 3 || start.startsWith("\t") ? null : start;
-  }
-
-  function directiveWord(text) {
-    const trimmed = text.replace(/^\s+/, "");
-    const at = trimmed.search(/[ \t]/);
-    return at < 0 ? [trimmed, ""] : [trimmed.slice(0, at), trimmed.slice(at + 1).trim()];
-  }
-
-  function directiveEnds(text) {
-    if (text === ":::") return "";
-    if (!text.endsWith(":::")) return null;
-    const before = text.slice(0, -3);
-    return /[ \t]$/.test(before) ? before.trimEnd() : null;
-  }
-
-  function bubbleEnd(line) {
-    return line.trim() === ":::" ? "" : directiveEnds(line.trimEnd());
-  }
-
-  function matchDirective(line) {
-    const bubbles = ["gentle", "ink", "loud", "slam"];
-    const screens = ["balloons", "celebration", "confetti", "echo", "fireworks", "lasers", "love", "spotlight", "wizz", "zap"];
-    const interactions = ["countdown", "diff", "drop", "modal", "oauth", "otp", "progress", "runbook", "secret", "spotlight", "urgent"];
-    const start = directiveStart(line);
-    if (start === null) return null;
-    const trimmed = start.trim();
-    if (trimmed.startsWith(":::")) {
-      const block = trimmed.slice(3);
-      if (!block) return { kind: "close" };
-      const [name, rest] = directiveWord(block);
-      if (interactions.includes(name)) return { kind: "interaction", name, title: rest };
-      if (!bubbles.includes(name)) return null;
-      let effect = name;
-      let text = rest;
-      const [second, after] = directiveWord(text);
-      if (bubbles.includes(second)) {
-        effect = second;
-        text = after;
-      }
-      const before = directiveEnds(text);
-      return { kind: "bubble", name: effect, text: before ?? text, closed: before !== null };
-    }
-    if (!trimmed.startsWith("::")) return null;
-    const name = trimmed.slice(2);
-    if (screens.includes(name)) return { kind: "screen", name };
-    const cue = name.startsWith("cue") ? name.slice(3) : "";
-    return /^[ \t]/.test(cue) && cue.trim() ? { kind: "cue", name: cue.trim() } : null;
-  }
-
-  function matchNextLine(line) {
-    const start = directiveStart(line);
-    if (start === null) return null;
-    const rest = start.trimEnd();
-    if (!rest.startsWith("::next")) return null;
-    const after = rest.slice(6);
-    return after === "" || /^[ \t]/.test(after) ? after.trim() : null;
-  }
-
-  function matchButton(line) {
-    const start = directiveStart(line);
-    if (start === null) return null;
-    let rest = start.trimEnd();
-    if (!rest.startsWith("::button[")) return null;
-    rest = rest.slice(9);
-    const split = rest.indexOf("](");
-    if (split < 0) return null;
-    const label = rest.slice(0, split).trim();
-    rest = rest.slice(split + 2);
-    let expires = null;
-    if (rest.endsWith("}")) {
-      const at = rest.lastIndexOf("){expires=");
-      const stamp = at < 0 ? "" : rest.slice(at + 10, -1);
-      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(stamp)) return null;
-      expires = Date.parse(stamp);
-      if (Number.isNaN(expires)) return null;
-      rest = rest.slice(0, at);
-    } else if (rest.endsWith(")")) {
-      rest = rest.slice(0, -1);
-    } else {
-      return null;
-    }
-    const url = rest.trim();
-    let bytes = 0;
-    for (const ch of url) {
-      const code = ch.codePointAt(0);
-      bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-    }
-    const labelChars = [...label].length;
-    const labelOk = labelChars >= 1 && labelChars <= 40 && !/[\u0000-\u001f\u007f-\u009f[\]]/.test(label);
-    const urlOk = bytes >= 1 && bytes <= 2048 && !/[\s\u0000-\u001f\u007f-\u009f()]/.test(url);
-    return labelOk && urlOk ? { label, url, expires } : null;
-  }
-
-  // Whether `line` starts a directive block in a reply that reads them;
-  // `nested` is inside a bubble or interaction block, which do not nest.
-  function isDirectiveLine(line, nested) {
-    if (matchNextLine(line) !== null || matchButton(line)) return true;
-    const directive = matchDirective(line);
-    if (!directive) return false;
-    return !nested || directive.kind === "screen" || directive.kind === "cue";
-  }
-
-  // An interaction block's settings and body, as the desktop's
-  // agent_interactions::parse reads them. Guests only read it: no answer,
-  // and never a sign-in URL or code, a secret's name, or where it goes.
-  function parseInteraction(name, title, inner) {
-    const titles = {
-      modal: "Agent needs your attention",
-      urgent: "Action required",
-      countdown: "Confirm scheduled action",
-      otp: "Enter 2FA code",
-      oauth: "Complete sign-in",
-      secret: "Provide secret securely",
-      progress: "Working…",
-      runbook: "Shared checklist",
-      drop: "Drop a file for the agent",
-      diff: "Approve change?",
-      spotlight: "Agent highlight"
-    };
-    const keys = ["scope", "spaces", "cue", "auto_clear", "preset", "choices", "reply", "quick_reply", "seconds", "url", "code", "key", "dest", "save_keychain", "percent", "step", "done", "accept", "file", "target"];
-    const block = { name, title: title.trim().slice(0, 160) || titles[name], choices: [], percent: null, step: "", done: false, file: "", steps: [], body: "" };
-    const body = [];
-    let headers = true;
-    for (const raw of inner) {
-      const trimmed = raw.trim();
-      const runbook = name === "runbook" && trimmed.match(/^[-*] \[([ xX])\] (?:(you|human|agent):)?\s*(.*)$/);
-      if (runbook && runbook[3].trim()) {
-        if (block.steps.length < 32) {
-          block.steps.push({ done: runbook[1] !== " ", agent: runbook[2] === "agent", label: runbook[3].trim() });
-        }
-        headers = false;
-        continue;
-      }
-      // The host leaves these out of what it shares (sharing/redact.rs);
-      // an older host may not, so never show them anywhere in the block.
-      if (["oauth", "otp", "secret"].includes(name) && /^\s*(url|code|key|dest)\s*:/.test(raw)) continue;
-      const header = headers && trimmed.match(/^([a-z_]+)\s*:(.*)$/);
-      if (header && keys.includes(header[1])) {
-        const value = header[2].trim();
-        if (header[1] === "choices") {
-          block.choices = value.split("|").map(c => c.trim()).filter(Boolean).slice(0, 8).map(c => c.slice(0, 80));
-        } else if (header[1] === "percent") {
-          const percent = Number.parseInt(value.replace(/%+$/, ""), 10);
-          if (/^\d+%*$/.test(value) && percent <= 255) block.percent = Math.min(percent, 100);
-        } else if (header[1] === "step" && name !== "spotlight") {
-          block.step = value.slice(0, 160);
-        } else if (header[1] === "done") {
-          block.done = ["true", "1", "yes"].includes(value);
-        } else if (header[1] === "file") {
-          block.file = value.slice(0, 256);
-        }
-        continue;
-      }
-      if (trimmed) headers = false;
-      body.push(raw);
-    }
-    block.body = body.join("\n").trim();
-    return block;
-  }
-
-  function renderInteraction(container, block, opts) {
-    const labels = {
-      modal: "Question",
-      urgent: "Action required",
-      countdown: "Countdown",
-      otp: "Code requested",
-      oauth: "Sign-in",
-      secret: "Secret requested",
-      progress: "Progress",
-      runbook: "Checklist",
-      drop: "File requested",
-      diff: "Change to approve",
-      spotlight: "Highlight"
-    };
-    const card = document.createElement("div");
-    card.className = "interaction";
-    card.dataset.interaction = block.name;
-    const kind = document.createElement("div");
-    kind.className = "interaction-kind";
-    kind.textContent = labels[block.name];
-    const title = document.createElement("div");
-    title.className = "interaction-title";
-    renderInline(title, block.title);
-    card.append(kind, title);
-    if (block.name === "progress") {
-      const percent = block.done ? 100 : block.percent;
-      if (percent !== null) {
-        const bar = document.createElement("div");
-        bar.className = "interaction-bar";
-        const fill = document.createElement("div");
-        fill.className = "interaction-bar-fill";
-        fill.style.width = `${percent}%`;
-        bar.appendChild(fill);
-        card.appendChild(bar);
-      }
-      if (block.step || block.done) {
-        const step = document.createElement("div");
-        step.className = "interaction-note";
-        step.textContent = block.done ? "Done" : block.step;
-        card.appendChild(step);
-      }
-    }
-    if (block.steps.length) {
-      const list = document.createElement("ul");
-      list.className = "interaction-steps";
-      for (const step of block.steps) {
-        const li = document.createElement("li");
-        li.dataset.done = step.done ? "true" : "false";
-        const mark = document.createElement("span");
-        mark.className = "interaction-check";
-        mark.textContent = step.done ? "✓" : "";
-        const who = document.createElement("span");
-        who.className = "interaction-who";
-        who.textContent = step.agent ? "Agent" : "Owner";
-        const label = document.createElement("span");
-        renderInline(label, step.label);
-        li.append(mark, label, who);
-        list.appendChild(li);
-      }
-      card.appendChild(list);
-    }
-    if (block.name === "diff" && block.body) {
-      renderCodeBlock(card, "diff", block.body, opts);
-    } else if (block.body) {
-      const body = document.createElement("div");
-      body.className = "interaction-body";
-      renderMarkdown(body, block.body, { ...opts, nested: true });
-      card.appendChild(body);
-    }
-    if (block.choices.length) {
-      const row = document.createElement("div");
-      row.className = "interaction-choices";
-      for (const choice of block.choices) {
-        const chip = document.createElement("span");
-        chip.className = "interaction-choice";
-        chip.textContent = choice;
-        row.appendChild(chip);
-      }
-      card.appendChild(row);
-    }
-    container.appendChild(card);
-  }
-
-  // Renders the directive block that starts at `lines[i]` in an agent's
-  // reply, and returns the index after it; `i` when the line is prose.
-  function renderDirective(container, lines, i, opts) {
-    const line = lines[i];
-    if (matchNextLine(line) !== null) return i + 1;
-    if (matchButton(line)) {
-      const row = document.createElement("div");
-      row.className = "action-buttons";
-      let j = i;
-      let last = i;
-      let placed = false;
-      while (j < lines.length) {
-        if (!lines[j].trim()) {
-          j += 1;
-          continue;
-        }
-        const button = matchButton(lines[j]);
-        if (!button) break;
-        if (opts.buttons.count < 8) {
-          opts.buttons.count += 1;
-          const pill = document.createElement("span");
-          pill.className = "action-button";
-          if (!row.children.length) pill.dataset.primary = "true";
-          if (button.expires !== null && Date.now() >= button.expires) pill.dataset.expired = "true";
-          pill.textContent = button.label;
-          row.appendChild(pill);
-        } else {
-          // Later buttons show as links, after the row, in written order.
-          if (row.children.length && !placed) {
-            container.appendChild(row);
-            placed = true;
-          }
-          const p = document.createElement("p");
-          renderInline(p, `[${button.label}](${button.url})`);
-          container.appendChild(p);
-        }
-        j += 1;
-        last = j;
-      }
-      if (row.children.length && !placed) container.appendChild(row);
-      return last;
-    }
-    const directive = matchDirective(line);
-    if (!directive) return i;
-    if (directive.kind === "screen" || directive.kind === "cue") return i + 1;
-    if (opts.nested) return i;
-    if (directive.kind === "close") return i + 1;
-    if (directive.kind === "interaction") {
-      const inner = [];
-      let fence = null;
-      let j = i + 1;
-      for (; j < lines.length; j++) {
-        const current = lines[j];
-        if (fence) {
-          if (isFenceClose(current, fence.count, fence.marker)) fence = null;
-        } else if (current.trim() === ":::") {
-          j += 1;
-          break;
-        } else if (matchNextLine(current) !== null) {
-          continue;
-        } else {
-          fence = matchFenceOpen(current);
-        }
-        inner.push(current);
-      }
-      renderInteraction(container, parseInteraction(directive.name, directive.title, inner), opts);
-      return j;
-    }
-    const inner = directive.text ? [directive.text] : [];
-    let j = i + 1;
-    if (!directive.closed) {
-      let fence = null;
-      for (; j < lines.length; j++) {
-        const current = lines[j];
-        if (fence) {
-          if (isFenceClose(current, fence.count, fence.marker)) fence = null;
-        } else {
-          const end = bubbleEnd(current);
-          if (end !== null) {
-            if (end) inner.push(end);
-            j += 1;
-            break;
-          }
-          fence = matchFenceOpen(current);
-        }
-        inner.push(current);
-      }
-    }
-    const nested = { ...opts, nested: true };
-    if (opts.bubbles.count >= 8) {
-      renderMarkdown(container, inner.join("\n"), nested);
-      return j;
-    }
-    opts.bubbles.count += 1;
-    const bubble = document.createElement("div");
-    bubble.className = `bubble bubble-${directive.name}`;
-    bubble.dataset.bubble = directive.name;
-    if (directive.name === "ink") {
-      bubble.tabIndex = 0;
-      bubble.title = "Hover or tap to read";
-    }
-    renderMarkdown(bubble, inner.join("\n"), nested);
-    container.appendChild(bubble);
-    return j;
-  }
-
   // Safe block + inline Markdown renderer matching Sheprd's rich chat typography.
   function renderMarkdown(container, rawText, opts = null) {
     const text = (rawText || "").replace(/\r\n/g, "\n");
     const lines = text.split("\n");
     let i = 0;
-    if (opts?.directives === true) {
-      opts = { ...opts, buttons: opts.buttons || { count: 0 }, bubbles: opts.bubbles || { count: 0 } };
-    }
 
     while (i < lines.length) {
       const line = lines[i];
@@ -919,21 +572,13 @@
       if (fence) {
         const codeLines = [];
         i += 1;
-        while (i < lines.length && !isFenceClose(lines[i], fence.count, fence.marker)) {
+        while (i < lines.length && !isFenceClose(lines[i], fence.count)) {
           codeLines.push(lines[i]);
           i += 1;
         }
         if (i < lines.length) i += 1;
         renderCodeBlock(container, fence.lang, codeLines.join("\n"), opts);
         continue;
-      }
-
-      if (opts?.directives === true) {
-        const after = renderDirective(container, lines, i, opts);
-        if (after > i) {
-          i = after;
-          continue;
-        }
       }
 
       if (!line.trim()) {
@@ -1064,7 +709,7 @@
           if (
             curLine.trim() &&
             /^[ \t]+/.test(curLine) &&
-            !isSpecialBlock(lines, i, opts)
+            !isSpecialBlock(lines, i)
           ) {
             const lead = curLine.match(/^[ \t]+/)[0];
             let ind = 0;
@@ -1101,7 +746,7 @@
       // Paragraph: always consume the unmatched current line so progress is guaranteed.
       const para = [lines[i]];
       i += 1;
-      while (i < lines.length && lines[i].trim() && !isSpecialBlock(lines, i, opts)) {
+      while (i < lines.length && lines[i].trim() && !isSpecialBlock(lines, i)) {
         para.push(lines[i]);
         i += 1;
       }
@@ -1162,6 +807,13 @@
     let historyLoading = false;
     let historyFailed = false;
     const entryJson = new WeakMap();
+    // Effects play once, as a reply arrives while the guest watches: an
+    // entry's id maps to how many of its bubbles have played, and the
+    // replies whose screen effect and wizz played. A page loaded, paged, or
+    // reconnected shows its replies at rest.
+    const bubblesPlayed = new Map();
+    const screensPlayed = new Set();
+    let effectsReady = false;
 
     // The host only updates the live window: a tool outside it that has not
     // finished would show "Running" forever, so it says it is not followed.
@@ -1174,6 +826,9 @@
     }
 
     function resetHistory() {
+      bubblesPlayed.clear();
+      screensPlayed.clear();
+      effectsReady = false;
       older = [];
       olderFull = false;
       epochShown = null;
@@ -1293,6 +948,10 @@
 
     function clearConversation() {
       conversationEl.replaceChildren();
+      // The suggestions are the conversation's text too.
+      const nextSteps = byId("next-steps");
+      nextSteps.replaceChildren();
+      nextSteps.hidden = true;
       rendered.clear();
       expandedTools.clear();
       markdownSourceBlocks.clear();
@@ -1639,22 +1298,41 @@
       } else {
         const prose = document.createElement("div");
         prose.className = "prose-entry text-[14.5px] leading-[1.6] text-ink";
-        renderMarkdown(prose, kind.text || "", {
+        const markdownOpts = {
           epoch: ctx.epoch,
           entryId: entry.id,
           blockCounter: { count: 0 },
           markdownSourceBlocks,
-          depth: 0,
-          // Only an agent's reply plays directives; a person's message
-          // shows them as written, though its size spans still apply.
-          directives: kind.type === "agent"
-        });
+          depth: 0
+        };
+        const rich = kind.type === "agent" ? kind.rich : null;
+        if (rich && window.SheprdRich) {
+          prose.classList.add("flex", "flex-col", "gap-3");
+          const played = bubblesPlayed.get(entry.id) || 0;
+          let bubble = 0;
+          window.SheprdRich.render(
+            prose,
+            rich,
+            (node, text) => renderMarkdown(node, text, markdownOpts),
+            index => {
+              if (rich.blocks[index].type !== "bubble") return false;
+              bubble += 1;
+              return ctx.playing && bubble > played && !window.SheprdRich.reducedMotion.matches;
+            }
+          );
+          bubblesPlayed.set(entry.id, Math.max(played, bubble));
+        } else {
+          renderMarkdown(prose, kind.text || "", markdownOpts);
+        }
         body.appendChild(prose);
 
         if (kind.type === "agent" && (kind.text || "").trim()) {
           const foot = document.createElement("div");
           foot.className = "flex items-center gap-2 -ml-1.5 opacity-70 hover:opacity-100 transition-opacity";
-          foot.appendChild(copyButton(() => kind.text || "", "Copy", true));
+          // What the reply shows, without the lines only Sheprd reads.
+          foot.appendChild(
+            copyButton(() => (rich && window.SheprdRich ? window.SheprdRich.plain(rich) : kind.text) || "", "Copy", true)
+          );
           body.appendChild(foot);
         }
       }
@@ -1819,14 +1497,24 @@
         }
 
         mutated = true;
+        const playing = effectsReady && !prepended && currentState === "live";
         const nextEl = buildEntryElement(entry, {
           epoch: epochShown,
           agent: agentName,
           side: thisSide,
           speaker,
           hasPrev,
-          hasNext
+          hasNext,
+          playing
         });
+        const rich = entry.kind.type === "agent" && entry.kind.rich;
+        if (rich && (rich.screen || rich.wizz) && !screensPlayed.has(entry.id)) {
+          screensPlayed.add(entry.id);
+          if (playing && window.SheprdRich) {
+            if (rich.screen) window.SheprdRich.screen(scroller.parentElement, rich.screen);
+            if (rich.wizz) window.SheprdRich.wizz(scroller.parentElement);
+          }
+        }
         if (existing) {
           existing.el.replaceWith(nextEl);
         } else {
@@ -1834,6 +1522,15 @@
           conversationEl.insertBefore(nextEl, refNode);
         }
         rendered.set(entry.id, { signature, el: nextEl });
+      }
+
+      if (!prepended) effectsReady = true;
+      const latest = visible[visible.length - 1];
+      if (window.SheprdRich) {
+        window.SheprdRich.next(
+          byId("next-steps"),
+          !isWorking && latest && latest.kind.type === "agent" && latest.kind.rich ? latest.kind.rich.next : null
+        );
       }
 
       const workingRow = byId("working-row");

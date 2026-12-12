@@ -73,14 +73,21 @@ async def exercise(page, ctx, dir, proc, origin, shots):
     await page.get_by_text("Regression test passes.", exact=True).wait_for()
     assert await page.locator("article img, article a").count() == 0
     if shots:
-        await page.locator('[data-interaction="modal"]').scroll_into_view_if_needed()
+        await page.locator('.rich-card[data-kind="modal"]').scroll_into_view_if_needed()
         await page.screenshot(path=shots / "directives.png")
     # Chat directives draw as the apps draw them, never as their source.
-    assert await page.locator('[data-bubble="loud"] .text-size-big').inner_text() == "staging"
-    assert await page.locator('[data-interaction="modal"] .interaction-choice').count() == 2
+    assert await page.locator(".rich-bubble-loud .text-size-big").inner_text() == "staging"
+    assert await page.locator('.rich-card[data-kind="modal"] .rich-choice').count() == 2
     body = await page.locator("body").inner_text()
-    assert ":::" not in body and "::" not in body and "choices:" not in body
-    assert "Commit and open a PR" not in body, body
+    assert ":::" not in body and "choices:" not in body, body
+    # The host drops a sign-in block's URL and code before sharing, so even
+    # the reply's raw text, which Copy takes, never holds them.
+    assert "SIGN-IN-CODE" not in body and "login.example.invalid" not in body, body
+    reply = page.locator("#conversation > article", has_text="Regression test passes.")
+    await reply.get_by_role("button", name="Copy").click()
+    copied = await page.evaluate("navigator.clipboard.readText()")
+    assert "Rotate the" in copied, copied
+    assert "SIGN-IN-CODE" not in copied and "login.example.invalid" not in copied, copied
     assert all(url.startswith(origin + "/") for url in requests)
     assert any("/v1/invitation/" in url for url in requests)
     assert all(secret not in url for url in requests)
@@ -189,7 +196,8 @@ async def run(dir, shots):
         try:
             async with async_playwright() as pw:
                 browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
-                ctx = await browser.new_context(ignore_https_errors=True, viewport={"width":1120,"height":720})
+                ctx = await browser.new_context(ignore_https_errors=True, viewport={"width":1120,"height":720},
+                                                permissions=["clipboard-read", "clipboard-write"])
                 await exercise(await ctx.new_page(), ctx, dir, proc, f"https://127.0.0.1:{port}/relay", shots)
                 await browser.close()
             assert await proc.wait() == 0

@@ -797,13 +797,16 @@ class FleetController(
         }
     }
 
-    suspend fun createWorkspace(device: String, req: NewWorkspaceRequest): Result<PaneKey?> {
+    suspend fun createWorkspace(device: String, req: NewWorkspaceRequest): Result<PaneKey?> =
+        createWorkspaceResult(device, req).map { created -> created.pane?.let { PaneKey(device, it) } }
+
+    suspend fun createWorkspaceResult(device: String, req: NewWorkspaceRequest): Result<Created> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
             val (client, bearer) = sessionFor(device)
             val created = client.createWorkspace(req, bearer)
             if (req.opens != "shell") recordRecentAgent(req.agent)
-            created.pane?.let { PaneKey(device, it) }
+            created
         }
     }
 
@@ -827,7 +830,7 @@ class FleetController(
     suspend fun startCreation(
         device: String,
         req: NewWorkspaceRequest,
-        origin: String,
+        origin: String?,
         onMade: () -> Unit = {},
     ): Result<Boolean> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))

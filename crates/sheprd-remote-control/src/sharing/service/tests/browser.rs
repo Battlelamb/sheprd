@@ -122,6 +122,7 @@ async fn browser_share_fixture() {
             transcript.entries.push(Entry { id:EntryId(5),kind:EntryKind::Agent {
                 text:"**Regression test passes.**\n![image](https://example.invalid/image)\n<img src=x>\n\n\
                     :::loud Rotate the :big[staging] key. :::\n\n:::modal Ship it?\nchoices: Yes | No\n:::\n\n\
+                    :::oauth Sign in\nurl: https://login.example.invalid/device\ncode: SIGN-IN-CODE\n:::\n\n\
                     ::confetti\n::next Commit and open a PR".into()
             }});
             cursor.seq += 1;

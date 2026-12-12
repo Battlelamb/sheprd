@@ -750,8 +750,9 @@ final class RemoteClient: Sendable {
     }
 
     /// The relay a new share of `pane` would use and its active shares.
-    func shareOverview(pane: String, bearer: String) async throws -> SessionShare.Overview {
-        try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share", bearer: bearer)
+    func shareOverview(pane: String, relay: String?, bearer: String) async throws -> SessionShare.Overview {
+        let query = relay.map { "?" + Self.query(["relay": $0]) } ?? ""
+        return try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share\(query)", bearer: bearer)
     }
 
     /// Exactly what a guest of `pane` would see under `choice`, with its card

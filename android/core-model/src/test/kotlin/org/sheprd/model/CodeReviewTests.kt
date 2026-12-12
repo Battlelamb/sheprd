@@ -131,4 +131,34 @@ class CodeReviewTests {
         assertEquals(listOf("valid"), turn.files.map { it.path })
         assertTrue(turn.files.single().truncated && turn.files.single().lines.isEmpty())
     }
+
+    @Test fun unifiedPatchCountsLinesBeforeStartingTheNextFile() {
+        val patch = """
+            --- a/first
+            +++ b/first
+            @@ -1,2 +1,2 @@
+             context
+            --- old heading
+            \ No newline at end of file
+            +++ new heading
+            \ No newline at end of file
+            --- /dev/null
+            +++ "b/next\tfile"
+            @@ -0,0 +1 @@
+            +second
+            --- a/last
+            +++ /dev/null
+            @@ -9 +0,0 @@
+            -removed
+        """.trimIndent()
+        val turn = ReviewTurn.history(listOf(Entry(1, EntryKind.TurnEntry(1, TurnEnd.DONE, patch = patch)))).single()
+        assertFalse(turn.files.any { it.truncated })
+        assertEquals(listOf("first", "next\tfile", "last"), turn.files.map { it.path })
+        assertEquals(listOf("modified", "added", "deleted"), turn.changes.files.map { it.status })
+        assertEquals(listOf("HUNK", "CONTEXT", "REMOVED", "META", "ADDED", "META"), turn.files[0].lines.map { it.kind.name })
+        assertEquals("++ new heading", turn.files[0].lines[4].text)
+        val note = requireNotNull(ReviewComment.select(turn.files[1], "Turn 1", 1, 1))
+        assertEquals("next\tfile · Turn 1 · Line 1\n    1 + second", note.quote)
+        assertEquals(9, turn.files[2].lines.last().old)
+    }
 }

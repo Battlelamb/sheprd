@@ -148,4 +148,35 @@ struct CodeReviewTests {
         #expect(turn.files.map(\.path) == ["valid"])
         #expect(turn.incomplete && turn.files[0].lines.isEmpty)
     }
+
+    @Test func unifiedPatchCountsLinesBeforeStartingTheNextFile() throws {
+        let patch = #"""
+        --- a/first
+        +++ b/first
+        @@ -1,2 +1,2 @@
+         context
+        --- old heading
+        \ No newline at end of file
+        +++ new heading
+        \ No newline at end of file
+        --- /dev/null
+        +++ "b/next\tfile"
+        @@ -0,0 +1 @@
+        +second
+        --- a/last
+        +++ /dev/null
+        @@ -9 +0,0 @@
+        -removed
+        """#
+        let summary = TurnSummary(durationMs: 1, end: .done, patch: patch)
+        let turn = try #require(ReviewTurn.history([Entry(id: 1, kind: .turn(summary))]).first)
+        #expect(!turn.incomplete)
+        #expect(turn.files.map(\.path) == ["first", "next\tfile", "last"])
+        #expect(turn.changes.files.map(\.status) == [.modified, .added, .deleted])
+        #expect(turn.files[0].lines.map(\.kind) == [.hunk, .context, .removed, .meta, .added, .meta])
+        #expect(turn.files[0].lines[4].text == "++ new heading")
+        let note = try #require(ReviewComment(file: turn.files[1], source: "Turn 1", start: 1, end: 1, text: "Fix"))
+        #expect(note.quote == "next\tfile · Turn 1 · Line 1\n    1 + second")
+        #expect(turn.files[2].lines.last?.old == 9)
+    }
 }

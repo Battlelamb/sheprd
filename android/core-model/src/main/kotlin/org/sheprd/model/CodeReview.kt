@@ -98,57 +98,93 @@ private class ReviewPatch {
     private fun split(text: String): List<String> =
         if (text.isEmpty()) emptyList() else text.removeSuffix("\n").split('\n')
 
+    private class Range(var next: Int, var remaining: Int) {
+        fun take(): Int {
+            remaining--
+            return next++
+        }
+    }
+
+    private fun range(field: String?, sign: Char): Range? {
+        if (field == null || !field.startsWith(sign)) return null
+        val start = field.drop(1).substringBefore(',').toIntOrNull() ?: return null
+        val count = field.substringAfter(',', "1").toIntOrNull() ?: return null
+        if (start !in 0..Int.MAX_VALUE - 6001 || count < 0) return null
+        return Range(start, count)
+    }
+
     fun read(patch: String, fixed: String? = null) {
         var header = ReviewPatchHeader(fixed)
-        var old = 0
-        var new = 0
-        var inHunk = false
+        var old = Range(0, 0)
+        var new = Range(0, 0)
         var pending = false
+        var sawMarkers = false
         for (line in split(patch.replace("\r\n", "\n"))) {
             val path = header.path
             if (budget == 0) {
                 incomplete = true
                 break
             }
+            val inHunk = old.remaining > 0 || new.remaining > 0
             when {
                 line.startsWith("diff --git ") -> {
+                    if (inHunk) incomplete = true
                     if (pending) finish(header)
                     header = ReviewPatchHeader()
                     header.read(line)
                     pending = true
-                    inHunk = false
+                    sawMarkers = false
+                    old.remaining = 0
+                    new.remaining = 0
                 }
                 line.startsWith("@@ ") -> {
+                    if (inHunk) incomplete = true
                     val parts = line.split(" ", limit = 5)
-                    val a = parts.getOrNull(1)?.takeIf { it.startsWith("-") }?.drop(1)?.substringBefore(',')?.toIntOrNull()
-                    val b = parts.getOrNull(2)?.takeIf { it.startsWith("+") }?.drop(1)?.substringBefore(',')?.toIntOrNull()
-                    if (path == null || parts.getOrNull(3) != "@@" || a == null || b == null ||
-                        a !in 0..Int.MAX_VALUE - 6001 || b !in 0..Int.MAX_VALUE - 6001
-                    ) {
+                    val a = range(parts.getOrNull(1), '-')
+                    val b = range(parts.getOrNull(2), '+')
+                    if (path.isNullOrEmpty() || path.length > 4096 || parts.getOrNull(3) != "@@" || a == null || b == null) {
                         incomplete = true
-                        inHunk = false
+                        old.remaining = 0
+                        new.remaining = 0
                         continue
                     }
-                    inHunk = true
                     old = a
                     new = b
+                    sawMarkers = true
                     append(path, DiffLine(DiffLine.Kind.HUNK, text = line))
                 }
+                path != null && sawMarkers && line.startsWith("\\ ") ->
+                    append(path, DiffLine(DiffLine.Kind.META, text = line))
                 path != null && inHunk -> {
+                    // Header-like lines are still code until both ranges run out.
                     val text = line.drop(1)
-                    append(path, when (line.firstOrNull()) {
-                        '+' -> DiffLine(DiffLine.Kind.ADDED, new = new++, text = text)
-                        '-' -> DiffLine(DiffLine.Kind.REMOVED, old = old++, text = text)
-                        ' ' -> DiffLine(DiffLine.Kind.CONTEXT, old++, new++, text)
-                        else -> DiffLine(DiffLine.Kind.META, text = line)
+                    append(path, when {
+                        line.startsWith('+') && new.remaining > 0 -> DiffLine(DiffLine.Kind.ADDED, new = new.take(), text = text)
+                        line.startsWith('-') && old.remaining > 0 -> DiffLine(DiffLine.Kind.REMOVED, old = old.take(), text = text)
+                        line.startsWith(' ') && old.remaining > 0 && new.remaining > 0 ->
+                            DiffLine(DiffLine.Kind.CONTEXT, old.take(), new.take(), text)
+                        else -> {
+                            incomplete = true
+                            old.remaining = 0
+                            new.remaining = 0
+                            continue
+                        }
                     })
                 }
-                fixed == null -> {
+                line.startsWith("--- ") || line.startsWith("+++ ") -> {
+                    // Plain unified patches repeat the marker pair without diff --git.
+                    if (sawMarkers && line.startsWith("--- ")) {
+                        if (pending) finish(header)
+                        header = ReviewPatchHeader()
+                    }
+                    pending = true
+                    sawMarkers = true
                     header.read(line)
-                    pending = pending || line.startsWith("--- ") || line.startsWith("+++ ")
                 }
+                !sawMarkers && fixed == null -> header.read(line)
             }
         }
+        if (old.remaining > 0 || new.remaining > 0) incomplete = true
         if (pending) finish(header)
     }
 

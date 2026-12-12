@@ -112,42 +112,80 @@ private struct ReviewPatch {
         return lines
     }
 
+    private struct Range {
+        var next: UInt32
+        var remaining: UInt32
+
+        init?(_ field: Substring, sign: Character) {
+            guard field.first == sign else { return nil }
+            let parts = field.dropFirst().split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let first = parts.first, let start = UInt32(first), start < UInt32.max - 6001,
+                  let count = parts.count == 2 ? UInt32(parts[1]) : 1 else { return nil }
+            next = start
+            remaining = count
+        }
+
+        mutating func take() -> UInt32? {
+            guard remaining > 0 else { return nil }
+            remaining -= 1
+            defer { next += 1 }
+            return next
+        }
+    }
+
     mutating func read(_ patch: String, path fixed: String? = nil) {
         var header = ReviewPatchHeader(path: fixed)
-        var old: UInt32?, new: UInt32?
-        var pending = false
+        var old: Range?, new: Range?
+        var pending = false, sawMarkers = false
         for line in split(patch.replacingOccurrences(of: "\r\n", with: "\n")) {
             if budget == 0 { incomplete = true; break }
+            let inHunk = (old?.remaining ?? 0) > 0 || (new?.remaining ?? 0) > 0
             if line.hasPrefix("diff --git ") {
+                if inHunk { incomplete = true }
                 if pending { finish(header) }
                 header = ReviewPatchHeader()
                 old = nil; new = nil
-                pending = true
+                pending = true; sawMarkers = false
                 header.read(line)
             } else if line.hasPrefix("@@ ") {
-                let parts = line.split(separator: " ")
-                guard let path = header.path, parts.count >= 4, parts[3] == "@@",
-                      parts[1].first == "-", parts[2].first == "+",
-                      let a = UInt32(parts[1].dropFirst().prefix { $0 != "," }),
-                      let b = UInt32(parts[2].dropFirst().prefix { $0 != "," }),
-                      a < UInt32.max - 6001, b < UInt32.max - 6001 else {
+                if inHunk { incomplete = true }
+                let parts = line.split(separator: " ", maxSplits: 4)
+                guard let path = header.path, !path.isEmpty, path.utf8.count <= 4096,
+                      parts.count >= 4, parts[3] == "@@",
+                      let a = Range(parts[1], sign: "-"), let b = Range(parts[2], sign: "+") else {
                     old = nil; new = nil; incomplete = true; continue
                 }
                 old = a; new = b
+                sawMarkers = true
                 append(path, DiffLine(kind: .hunk, text: line))
-            } else if let path = header.path, let a = old, let b = new {
+            } else if let path = header.path, old != nil, line.hasPrefix("\\ ") {
+                append(path, DiffLine(kind: .meta, text: line))
+            } else if inHunk, let path = header.path {
+                // Header-like lines are still code until both ranges run out.
                 let text = String(line.dropFirst())
                 switch line.first {
-                case "+": append(path, DiffLine(kind: .added, new: b, text: text)); new = b + 1
-                case "-": append(path, DiffLine(kind: .removed, old: a, text: text)); old = a + 1
-                case " ": append(path, DiffLine(kind: .context, old: a, new: b, text: text)); old = a + 1; new = b + 1
-                default: append(path, DiffLine(kind: .meta, text: line))
+                case "+" where new?.remaining != 0: append(path, DiffLine(kind: .added, new: new?.take(), text: text))
+                case "-" where old?.remaining != 0: append(path, DiffLine(kind: .removed, old: old?.take(), text: text))
+                case " " where old?.remaining != 0 && new?.remaining != 0:
+                    append(path, DiffLine(kind: .context, old: old?.take(), new: new?.take(), text: text))
+                default:
+                    incomplete = true
+                    old = nil; new = nil
                 }
-            } else if fixed == nil {
+            } else if line.hasPrefix("--- ") || line.hasPrefix("+++ ") {
+                // Plain unified patches repeat the marker pair without diff --git.
+                if sawMarkers && line.hasPrefix("--- ") {
+                    if pending { finish(header) }
+                    header = ReviewPatchHeader()
+                }
+                old = nil; new = nil
+                pending = true; sawMarkers = true
                 header.read(line)
-                pending = pending || line.hasPrefix("--- ") || line.hasPrefix("+++ ")
+            } else if !sawMarkers && fixed == nil {
+                header.read(line)
             }
         }
+        if (old?.remaining ?? 0) > 0 || (new?.remaining ?? 0) > 0 { incomplete = true }
         if pending { finish(header) }
     }
 

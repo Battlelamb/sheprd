@@ -13,15 +13,17 @@ data class RecentWorkspace(
     val folder: String,
     /** The repository of [folder], by the name every computer knows it by. */
     val project: String = "",
-    /** What it started from: [START_FOLDER], [START_NEW_BRANCH], or one only iOS offers. */
+    /** What it started from: [START_FOLDER], [START_NEW_BRANCH], or a repository source. */
     val start: String = "",
-    /** What its first pane ran: `chat`, or `shell`, which only iOS offers. */
+    /** What its first pane ran: `chat`, or `shell`. */
     val opens: String = "",
     val agent: String = "",
     /** The computer was chosen for its room, which only iOS offers. */
     @SerialName("least_busy") val leastBusy: Boolean = false,
     /** When it was made: by the computer's clock once it has answered. */
     @SerialName("updated_ms") val updatedMs: Long = 0,
+    val backend: String? = null,
+    val terminal: String? = null,
 ) {
     /** A workspace made on one computer, by the id this phone has there: the phone's own, so computers are not told it. */
     @Serializable
@@ -53,6 +55,19 @@ data class RecentWorkspace(
             val told = homes.mapNotNull { (device, home) -> home?.recentWorkspace?.let { Made(device, it) } }
             return (told + listOfNotNull(local)).maxByOrNull { it.workspace.updatedMs }
         }
+
+        /** Both New Workspace and the share target use the choices actually sent. */
+        fun fromRequest(device: String, request: NewWorkspaceRequest, home: Home?, start: String, preferred: String?) =
+            Made(device, RecentWorkspace(
+                folder = request.cwd,
+                project = project(request.cwd, home),
+                start = start,
+                opens = request.opens ?: OPENS_CHAT,
+                backend = request.backend ?: preferred,
+                terminal = request.terminal,
+                agent = request.agent,
+                updatedMs = System.currentTimeMillis(),
+            ))
 
         /** The name of the repository in [folder], as [home] knows it, else the folder's own. */
         fun project(folder: String, home: Home?): String =

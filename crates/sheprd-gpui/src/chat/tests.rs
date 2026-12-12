@@ -65,6 +65,7 @@ mod lazy_media;
 mod link;
 mod list;
 mod loading;
+mod long_form;
 mod luau;
 mod machine_viewer;
 mod menus;

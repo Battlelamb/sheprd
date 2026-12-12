@@ -142,6 +142,7 @@ impl SheprdWindow {
                             .turn(),
                     ),
                     title,
+                    said: None,
                     detail: name.clone(),
                     identity: Some(name),
                     workspace,

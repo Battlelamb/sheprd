@@ -187,6 +187,8 @@ async fn posted_summaries_draw_the_card_asked_for_within_bounds() {
         ),
         (cost, "receipt", json!({"totals": {"processed": 5}})),
         (cost, "classic", json!({})),
+        (cost, "story", json!({})),
+        (cost, "grid", json!({})),
     ] {
         let (status, headers, body) =
             card(path, json!({"design": design, "summary": summary})).await;
@@ -205,7 +207,7 @@ async fn posted_summaries_draw_the_card_asked_for_within_bounds() {
     for (path, body) in [
         (you, json!({"summary": {"days": days}})),
         (cost, json!({"summary": {"series": points}})),
-        (cost, json!({"design": "story", "summary": {}})),
+        (cost, json!({"design": "poster", "summary": {}})),
         (you, json!({"design": "poster"})),
         (you, json!({"summary": {"totals": "many"}})),
         (cost, json!({"summary": {}, "padding": padding})),

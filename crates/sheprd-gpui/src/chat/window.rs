@@ -185,6 +185,7 @@ impl SheprdWindow {
         // Painted chats, the host layout's among them, prepare their views.
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll_targets(now, shown_target);
+        self.poll_home_launches(window, cx);
         self.flush_chat_cache_writes(now, cx);
         let flushed_uses = self.chats.take_flushed_shortcut_uses();
         if !flushed_uses.is_empty() {
@@ -296,6 +297,11 @@ impl SheprdWindow {
             .then(|| pane.session.transcript().agent.clone());
             // The selected command shows as ghost text after the typed name.
             let text = composer.read(cx).text().to_owned();
+            if pane.long_form.open {
+                changed |= pane
+                    .long_form
+                    .sync(&text, super::drafts::Drafts::kept(cx, &text));
+            }
             let send = pane.send_button(&text);
             if pane.send != send {
                 pane.send = send;
@@ -383,6 +389,13 @@ impl SheprdWindow {
         }
         if let Some(focus) = pane.reader_focus(window, cx) {
             return Some(focus);
+        }
+        // Preview holds the keyboard in place of the long-form field.
+        if pane.long_form.open
+            && pane.long_form.preview
+            && let Some(focus) = &pane.long_form.preview_focus
+        {
+            return Some(focus.clone());
         }
         pane.input_focus(cx)
     }
@@ -573,12 +586,19 @@ impl SheprdWindow {
                         .is_some_and(|input| input.read(cx).is_composing())
             })
             && self.step_message_file(pane_id, None, event.keystroke.modifiers.shift, window, cx)
+            || self.chat_mode_key(pane_id, event, window, cx)
         {
             cx.stop_propagation();
             window.prevent_default();
             return;
         }
         if self.chat_reader_key(pane_id, event, window, cx) {
+            return;
+        }
+        if self.chat_long_form_key(pane_id, event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            cx.notify();
             return;
         }
         let resume = self.can_resume_chat();
@@ -740,10 +760,14 @@ impl SheprdWindow {
                 }
                 None => return,
             },
-            "enter" if chosen == Some(super::shortcuts::Chosen::Suggestions) => {
+            // The long-form editor's Enter starts a new line.
+            "enter"
+                if chosen == Some(super::shortcuts::Chosen::Suggestions)
+                    && !pane.long_form.open =>
+            {
                 self.open_chat_suggestions(pane_id, window, cx);
             }
-            "enter" if chosen == Some(super::shortcuts::Chosen::Resume) => {
+            "enter" if chosen == Some(super::shortcuts::Chosen::Resume) && !pane.long_form.open => {
                 self.open_chat_resume(pane_id, window, cx);
             }
             "up" | "down" if found > 0 => {
@@ -790,6 +814,16 @@ impl SheprdWindow {
             return true;
         }
         if self.chat_reader_focused(pane_id, window) {
+            return true;
+        }
+        // The long-form preview holds the keyboard but takes no text, and
+        // nothing it is handed may reach the terminal beneath the chat.
+        if self.chats.pane(pane_id).is_some_and(|pane| {
+            pane.long_form
+                .preview_focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+        }) {
             return true;
         }
         // An inert mirror focus still belongs to the chat. Consume Paste so

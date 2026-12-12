@@ -123,9 +123,9 @@ final class AppModel {
     /// What the New Workspace form was last created with on this phone,
     /// for computers too old to keep it (`recentWorkspace`). Kept across
     /// launches.
-    @ObservationIgnored var ownRecentWorkspace = UserDefaults.standard.data(forKey: "recentWorkspace")
-        .flatMap({ try? JSONDecoder().decode(RecentWorkspace.Made.self, from: $0) }) {
-        didSet { UserDefaults.standard.set(ownRecentWorkspace.flatMap { try? JSONEncoder().encode($0) }, forKey: "recentWorkspace") }
+    var ownRecentWorkspace: RecentWorkspace.Made? {
+        get { ShareOptionsCache.recentWorkspace }
+        set { ShareOptionsCache.recentWorkspace = newValue }
     }
     /// Agents picked while a chat's agent answered, which each chat switches
     /// to once that turn ends.

@@ -1081,6 +1081,13 @@ differences:
 The phone web app draws neither, so `phone.md` does not mention them and only
 `phone-app.md`, which follows it for the iPhone and iPad app, does.
 
+A [shared session's web page](session-sharing/implementation.md) draws sizes,
+bubble effects, interaction cards, action buttons, and the latest reply's
+suggested next messages, and plays screen effects and wizz for replies that
+arrive while a guest watches. Its buttons copy their links rather than open
+them, and its sign-in, code, and secret cards leave out what only the owner
+should see.
+
 In the iPhone and iPad app and the desktop chat, an agent's answer may also
 link a screen of its own computer, so the person opens a workspace, worktree,
 tab, or agent the agent just made with a tap or a click: `sheprd://workspace/WORKSPACE`,

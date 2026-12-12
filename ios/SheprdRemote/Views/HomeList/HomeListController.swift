@@ -780,13 +780,13 @@ final class HomeHeaderView: UITableViewHeaderFooterView {
         text.append(NSAttributedString(string: section.title, attributes: [.font: font, .foregroundColor: color]))
         let count = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
         text.append(NSAttributedString(
-            string: "  \(section.count.formatted())",
+            string: "  \(section.countLabel)",
             attributes: [.font: count, .foregroundColor: UIColor.tertiaryLabel]
         ))
         configuration.attributedText = text
-        configuration.textProperties.numberOfLines = 1
+        configuration.textProperties.numberOfLines = section.recentCounts == nil ? 1 : 0
         contentConfiguration = configuration
-        accessibilityLabel = String(localized: "\(section.folded ? "Expand" : "Collapse") \(section.title), \(section.count)")
+        accessibilityLabel = String(localized: "\(section.folded ? "Expand" : "Collapse") \(section.title), \(section.countLabel)")
     }
 
     /// A status as a filled round icon, idle included.

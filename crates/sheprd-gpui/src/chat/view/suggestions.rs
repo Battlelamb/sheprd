@@ -37,6 +37,10 @@ impl SheprdWindow {
         );
         pane.completion = 0;
         pane.history.stop();
+        // The picker sits above the composer and needs the editor's space.
+        if pane.long_form.open {
+            self.toggle_chat_long_form(pane_id, window, cx);
+        }
         input.update(cx, |input, cx| input.clear(cx));
         self.toggle_chat_menu(pane_id, Menu::Suggestions(rows.into()), window, cx);
     }

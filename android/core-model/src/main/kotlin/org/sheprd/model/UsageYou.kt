@@ -173,7 +173,7 @@ data class YouDaily(
 )
 
 /**
- * The computer-drawn share card's looks (`GET /api/v2/usage/you/card?design=…`).
+ * The You picker. Square and Replay are rendered exclusively on the phone.
  * [width] and [height] are the PNG's pixels; older computers ignore the design and draw [CLASSIC].
  */
 enum class YouCardDesign(val wire: String, val label: String, val blurb: String, val width: Int, val height: Int) {
@@ -181,6 +181,8 @@ enum class YouCardDesign(val wire: String, val label: String, val blurb: String,
     RECEIPT("receipt", "Receipt", "A till receipt of your span", 1080, 1350),
     STORY("story", "Story", "Portrait, for stories", 1080, 1920),
     GRID("grid", "Grid", "A square per day", 1200, 675),
+    SQUARE("square", "Square", "Me vs. my agents", 1080, 1080),
+    REPLAY("replay", "Replay", "6s video · Me vs. my agents", 720, 1280),
     ;
 
     /** Width over height, for placeholders drawn at the card's shape. */

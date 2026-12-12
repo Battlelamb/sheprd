@@ -1,10 +1,10 @@
-use super::*;
 use crate::system_load::{
-    home_volume,
+    Source,
     render::{storage, uptime},
-    sample::Disk,
+    sample::{Disk, parse},
+    tests::{LINUX, MACOS},
 };
-use std::path::Path;
+use crate::usage::Host;
 
 const LINUX_DISK: &str = "uptime 3226283.57 12345678.90
 disk /dev/nvme0n1p2 976284628 763817104 162789060      83% /
@@ -74,22 +74,6 @@ fn spaces_in_the_filesystem_or_the_mount_keep_the_reading() {
         let answer = parse(&format!("{LINUX}disk {row}\n"), None).unwrap();
         assert_eq!(answer.sample.disk, expected, "{row}");
     }
-}
-
-#[test]
-fn the_home_volume_is_the_deepest_mount_holding_home() {
-    let mounts = [
-        Path::new("/"),
-        Path::new("/home"),
-        Path::new("/home2"),
-        Path::new("/boot"),
-    ];
-    assert_eq!(home_volume(Path::new("/home/penso"), mounts), Some(1));
-    assert_eq!(home_volume(Path::new("/Users/penso"), mounts), Some(0));
-    assert_eq!(
-        home_volume(Path::new("/Users/penso"), [Path::new("/Volumes/USB")]),
-        None
-    );
 }
 
 #[test]

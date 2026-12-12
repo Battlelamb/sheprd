@@ -1,12 +1,14 @@
 //! The calls the app makes, each on the log bytes it keeps.
 
 use crate::{Error, Result};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sheprd_remote_control::control::fleet::{
     self, Body, Inserted, Link, Log, MemberId, Op, OpId, Reason, Remove, View, phone::Linked,
     saved, sync,
 };
+use sheprd_traces::{habits, usage};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Operations one sync may carry: a member daemon refuses more.
@@ -33,6 +35,12 @@ pub enum Call {
         ed25519: Option<String>,
         now: u64,
         kept: Option<u64>,
+    },
+    /// The site's 64-byte Ed25519 signature followed by the JSON, together
+    /// in one base64url field so network and cache use the same check.
+    VerifyChangelog {
+        file: String,
+        platform: sheprd_announcements::Platform,
     },
     /// Checks the downloaded announcements with the same verifier as
     /// desktop and answers the one message this phone shows: the newest
@@ -99,6 +107,18 @@ pub enum Call {
         log: String,
         ops: Vec<String>,
         now_ms: u64,
+    },
+    /// Usage cards drawn locally from the same summary as the post text.
+    CostCard {
+        design: String,
+        summary: Box<usage::summary::Summary>,
+    },
+    YouCard {
+        design: String,
+        frame: Option<u8>,
+        #[serde(default)]
+        thumbnail: bool,
+        summary: Box<habits::Summary>,
     },
     /// A chat's closed Mermaid or DOT fence (`language` is its info string)
     /// as an SVG in the `dark` or light palette, as the desktop draws it.
@@ -244,6 +264,36 @@ pub(crate) fn refusal(error: &Error) -> Vec<u8> {
 
 fn handle(call: Call) -> Result<Value> {
     let value = match call {
+        Call::CostCard { design, summary } => {
+            let design = usage::card::Design::parse(&design).ok_or(Error::Design)?;
+            let bounded = summary.bounded().map_err(|_| Error::Bounds)?;
+            json!({ "png": STANDARD.encode(usage::card::mobile_png(&bounded, design)?) })
+        }
+        Call::YouCard {
+            design,
+            frame,
+            thumbnail,
+            summary,
+        } => {
+            use habits::card::multiplier::{self, LAST_FRAME};
+            let bounded = summary.bounded().map_err(|_| Error::Bounds)?;
+            if thumbnail && (design != "replay" || frame.is_none()) {
+                return Err(Error::Design);
+            }
+            let png = match (design.as_str(), frame) {
+                ("replay", None | Some(0..=LAST_FRAME)) => {
+                    multiplier::replay(&bounded, frame.unwrap_or(LAST_FRAME), thumbnail)?
+                }
+                ("replay", _) => return Err(Error::Bounds),
+                (_, Some(_)) => return Err(Error::Design),
+                ("square", None) => multiplier::square(&bounded)?,
+                (name, None) => {
+                    let design = habits::card::Design::parse(name).ok_or(Error::Design)?;
+                    habits::card::mobile_png(&bounded, design)?
+                }
+            };
+            json!({ "png": STANDARD.encode(png) })
+        }
         Call::Diagram {
             language,
             source,
@@ -281,6 +331,29 @@ fn handle(call: Call) -> Result<Value> {
                 })
                 .collect();
             json!({ "relays": relays, "serial": list.serial, "expires": list.expires })
+        }
+        Call::VerifyChangelog { file, platform } => {
+            use sheprd_announcements::Platform;
+            use sheprd_relay_directory::signed::{Signatures, signer};
+            let file = sync::bytes(&file)?;
+            if !(65..=64 + 512 * 1024).contains(&file.len()) {
+                return Err(Error::Bounds);
+            }
+            // Bind both the purpose and platform to the signature. The same
+            // key signs the relay list, announcements and the other app's feed.
+            let prefix = match platform {
+                Platform::Ios => "sheprd-ios-changelog-v1\n",
+                Platform::Android => "sheprd-android-changelog-v1\n",
+                _ => return Err(Error::Bounds),
+            };
+            let (signature, data) = file.split_at(64);
+            let message = [prefix.as_bytes(), data].concat();
+            let signatures = Signatures {
+                openpgp: None,
+                ed25519: Some(signature),
+            };
+            // Only OpenPGP needs a verification time.
+            json!({ "verified": signer(&message, signatures, 0).is_some() })
         }
         Call::CurrentAnnouncement {
             file,

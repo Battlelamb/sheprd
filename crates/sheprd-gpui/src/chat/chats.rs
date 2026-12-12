@@ -10,6 +10,7 @@ mod history;
 mod input;
 mod launcher;
 mod media;
+mod menu;
 mod origin_pull;
 mod remeasure;
 mod retry;
@@ -21,6 +22,7 @@ pub(crate) use connect::connect;
 pub(in crate::chat) use history::HISTORY_PAGE_LIMIT;
 pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
+pub(crate) use menu::Menu;
 pub(crate) use room::{RowPreview, Seen};
 #[cfg(test)]
 pub(in crate::chat) use schedule::{MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE};
@@ -51,26 +53,6 @@ pub(crate) const LOCAL_LOADING_GRACE: Duration = Duration::from_millis(100);
 pub(crate) type Connect<'a> =
     dyn FnMut(&Target, Option<Cursor>, Vec<ClientMessage>) -> Result<Link> + 'a;
 
-/// The menu open over a chat's header.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Menu {
-    /// The agents the chat may still switch to.
-    Agent,
-    /// The agent's older list of session modes.
-    Modes,
-    /// The choices of one setting, by id.
-    Setting(String),
-    /// Every setting the header has no button for.
-    Settings,
-    /// The person's text shortcuts, from the composer's button.
-    Shortcuts,
-    /// The automations that can run on this chat's pull request.
-    Automations,
-    /// Earlier sessions of the chat's project, from `/resume`.
-    Resume,
-    Suggestions(std::rc::Rc<[super::next_steps::Suggestion]>),
-}
-
 pub(crate) struct ChatPane {
     /// Whether each prompt shows what was sent to the agent ahead of it.
     pub(crate) as_sent: bool,
@@ -91,6 +73,8 @@ pub(crate) struct ChatPane {
     /// The agent message whose `::next` suggestions the person put away.
     pub(crate) next_dismissed: Option<EntryId>,
     pub(crate) composer: Option<Entity<MultilineInput>>,
+    /// The composer grown into a long-form Markdown editor.
+    pub(crate) long_form: super::long_form::LongForm,
     /// When the current connection was started, and the snapshots applied
     /// by then, until it is live: what the log times attaching by.
     dialed: Option<(Instant, u64)>,
@@ -124,8 +108,8 @@ pub(crate) struct ChatPane {
     pub(crate) list: ListState,
     list_history: super::session::HistoryState,
     list_keys: Vec<(EntryId, u64)>,
-    /// Where the pointer holds the scrollbar's thumb, from its top.
-    pub(crate) thumb_grab: f32,
+    /// The scrollbar's hold and the column its track runs down.
+    pub(crate) thumb: super::view::scrollbar::Hold,
     list_snapshots: u64,
     pub(crate) menu: Option<Menu>,
     /// The search field over a long menu while one is open, with the
@@ -155,6 +139,7 @@ pub(crate) struct ChatPane {
     /// the default of opening the first failed one.
     pub(crate) rail_ci_toggled: HashSet<u64>,
     pub(crate) rail_state: super::rail_state::RailPanelState,
+    pub(super) place: super::home::Place,
     /// The `/resume` picker's project folders, found when it opens.
     pub(crate) resume: super::resume::Picker,
     /// A read-only overlay owns the keyboard without installing an input handler.
@@ -210,20 +195,6 @@ impl ChatPane {
         !self.attachments.is_empty() || self.uploading > 0 || !self.uploads.is_empty()
     }
 
-    /// What the composer's round button does with `text` in the field: as in
-    /// the phone app, it stops a running turn while nothing is written or
-    /// attached, and sends only once something is.
-    pub(crate) fn send_button(&self, text: &str) -> SendButton {
-        let drafted = !text.trim().is_empty() || !self.attachments.is_empty() || self.uploading > 0;
-        let status = &self.session.transcript().status;
-        match (drafted, status) {
-            (false, sheprd_chat_protocol::Status::Working) => SendButton::Stop,
-            (true, status) if status.accepts_prompts() => SendButton::Send,
-            (true, _) if super::view::sign_in::wants_code(self) => SendButton::Send,
-            _ => SendButton::Off,
-        }
-    }
-
     /// Whether a callback made for `target` at `cursor` still applies: the
     /// same binding and the same transcript epoch, not a replacement session.
     pub(crate) fn is_current(&self, target: &Target, cursor: Option<Cursor>) -> bool {
@@ -258,6 +229,7 @@ impl ChatPane {
             .map(|input| input.read(cx).focus.clone())
             .chain(self.read_only_focus.iter().cloned())
             .chain(self.text_focus.iter().cloned())
+            .chain(self.long_form.preview_focus.iter().cloned())
             .chain(self.viewer.iter().map(|viewer| viewer.focus().clone()))
             .chain(self.voice.iter().map(|talk| talk.focus().clone()))
     }
@@ -305,6 +277,7 @@ impl ChatPane {
             completion: 0,
             next_dismissed: None,
             composer: None,
+            long_form: Default::default(),
             composer_typed: None,
             dialed: None,
             draft_seen: None,
@@ -313,7 +286,7 @@ impl ChatPane {
             error: None,
             expanded: HashSet::new(),
             failures: 0,
-            thumb_grab: 0.,
+            thumb: Default::default(),
             generation: 0,
             glide,
             history: Default::default(),
@@ -334,6 +307,7 @@ impl ChatPane {
             #[cfg(feature = "integration-test")]
             preview: false,
             rail: true,
+            place: Default::default(),
             resume: Default::default(),
             rail_folds: Default::default(),
             rail_ci_toggled: HashSet::new(),
@@ -632,6 +606,7 @@ enum SelectedRoute {
 /// Every chat pane of the window's daemon, in its snapshot's order.
 #[derive(Default)]
 pub(crate) struct Chats {
+    pub(super) home: super::home::Cache,
     /// Visual workers running, including those of panes since hidden or gone.
     pub(crate) active_visual_jobs: usize,
     /// The agents installed on each host new chats may start on.
@@ -884,7 +859,10 @@ impl Chats {
             let Some(cursor) = pane.session.since() else {
                 continue;
             };
-            if !self.auto_accepted.insert(cursor.epoch) || pane.session.transcript().auto_accept {
+            if !self.auto_accepted.insert(cursor.epoch)
+                || pane.session.transcript().auto_accept
+                || self.home.carrying(&pane.target.endpoint)
+            {
                 continue;
             }
             pane.error = pane

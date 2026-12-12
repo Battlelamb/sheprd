@@ -4,42 +4,121 @@ use crate::{SheprdWindow, config::TerminalBackend, dispatch::Destination, i18n::
 use gpui::{prelude::*, *};
 use sheprd_session::Keeper;
 
+pub(super) mod installed;
+
 pub(crate) use sheprd_backend::WorktreeBackend as Backend;
 
 impl SheprdWindow {
-    /// The backend the open dialog creates on: the one picked in it, else
-    /// the one the last worktree was created on where this destination can
-    /// run it, else the destination's own default.
-    pub(crate) fn worktree_backend(&self) -> Backend {
-        let form = self.menu.worktree.as_ref();
-        if let Some(choice) = form.and_then(|form| form.backend) {
-            return choice;
-        }
-        let destination = self
-            .menu
+    fn worktree_destination(&self) -> Option<Destination<'_>> {
+        self.menu
             .dispatch
             .as_ref()
             .filter(|_| !self.worktree_listing())
-            .map(|p| p.destination());
-        if let Some(last) = form
-            .and_then(|form| form.last_backend)
-            .filter(|last| self.worktree_backend_serves(*last, destination.as_ref()))
-        {
-            return last;
+            .map(|picker| picker.destination())
+    }
+
+    fn worktree_destination_index(&self, destination: Option<&Destination>) -> Option<usize> {
+        match destination {
+            Some(Destination::Host(host)) => self
+                .endpoints
+                .iter()
+                .position(|endpoint| endpoint.id == host.endpoint_id),
+            Some(Destination::Sandbox(_)) => None,
+            _ => Some(self.selected_endpoint),
         }
-        let keeps = match destination {
-            Some(Destination::Host(host)) => self.dispatch_keeps(&host.endpoint_id),
-            Some(Destination::Sandbox(_)) => self.new_workspaces_use_core(),
-            _ => self
+    }
+
+    /// Resolve the Herdr segment against the destination every time. A saved
+    /// choice or a host change must never pin the old daemon version.
+    pub(in crate::menu) fn dialog_backends(&self) -> impl Iterator<Item = Backend> + use<> {
+        use crate::core_terminals::{Error, Host, State, TmuxState};
+        let destination = self.worktree_destination();
+        let serves = |backend| self.worktree_backend_serves(backend, destination.as_ref());
+        let installed = self.installed_worktree_backends();
+        let host = self
+            .worktree_destination_index(destination.as_ref())
+            .map(|i| Host::of(&crate::browser::scope(&self.endpoints[i])));
+        let hub = host
+            .as_ref()
+            .and_then(|host| self.core_terminals.hub_of(host));
+        let core = match hub.map(|hub| hub.state()) {
+            Some(State::Ready(_)) => true,
+            Some(State::Unavailable(error)) if matches!(**error, Error::NotBundled) => false,
+            _ => installed
+                .and_then(|found| found.core)
+                .unwrap_or_else(|| serves(Backend::CORE)),
+        };
+        let checking = self.checking_worktree_backends();
+        let herdr = if checking {
+            None
+        } else if core {
+            Some(Backend::CORE)
+        } else {
+            serves(Backend::HERDR).then_some(Backend::HERDR)
+        };
+        let tmux = !checking
+            && serves(Backend::TMUX)
+            && host
+                .as_ref()
+                .is_none_or(|host| match self.core_terminals.tmux_state(host) {
+                    TmuxState::Available => true,
+                    TmuxState::Unknown => installed.is_none_or(|found| found.tmux),
+                    TmuxState::Unavailable | TmuxState::Unsupported => false,
+                });
+        let t3 = !checking
+            && self.config.features.acp_chats
+            && installed.is_none_or(|found| found.t3)
+            && if self.config.terminal_backend == TerminalBackend::Tmux {
+                tmux
+            } else {
+                core
+            };
+        [
+            herdr,
+            t3.then_some(Backend::T3),
+            tmux.then_some(Backend::TMUX),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    pub(crate) fn worktree_backend(&self) -> Backend {
+        let Some(form) = &self.menu.worktree else {
+            return if self
                 .menu
                 .target
                 .as_ref()
-                .is_some_and(|t| t.keeper == Keeper::App),
+                .is_some_and(|t| t.keeper == Keeper::App)
+            {
+                self.kept_worktree_backend()
+            } else {
+                Backend::HERDR
+            };
         };
-        if keeps {
-            self.kept_worktree_backend()
-        } else {
-            Backend::HERDR
+        let preferred = form.backend.or(form.last_backend);
+        // When the saved Herdr version is absent, the first option is the
+        // version this destination supports, or the next available backend.
+        let mut offered = self.dialog_backends().peekable();
+        let first = offered.peek().copied().unwrap_or(Backend::CORE);
+        offered
+            .find(|&choice| Some(choice) == preferred)
+            .unwrap_or(first)
+    }
+
+    pub(in crate::menu) fn worktree_backend_available(&self) -> bool {
+        self.dialog_backends().next().is_some()
+    }
+
+    pub(in crate::menu) fn worktree_backend_hint(&self) -> Option<String> {
+        if self.checking_worktree_backends() {
+            return Some(fl!("workspace-dialog-backend-checking"));
+        }
+        match self.worktree_backend() {
+            Backend::HERDR => Some(fl!("workspace-dialog-herdr-fallback")),
+            Backend::CORE if !self.worktree_backend_available() => {
+                Some(fl!("workspace-dialog-no-backend"))
+            }
+            _ => None,
         }
     }
 
@@ -53,14 +132,7 @@ impl SheprdWindow {
         backend: Backend,
         destination: Option<&Destination>,
     ) -> bool {
-        let index = match destination {
-            Some(Destination::Host(host)) => self
-                .endpoints
-                .iter()
-                .position(|endpoint| endpoint.id == host.endpoint_id),
-            Some(Destination::Sandbox(_)) => None,
-            Some(Destination::Here) | None => Some(self.selected_endpoint),
-        };
+        let index = self.worktree_destination_index(destination);
         let host = index.map(|index| {
             crate::core_terminals::Host::of(&crate::browser::scope(&self.endpoints[index]))
         });
@@ -204,24 +276,17 @@ impl SheprdWindow {
         }
     }
 
-    /// The backends the dialog offers, each with its label and whether it
-    /// can be chosen now. A build without tmux cannot run it, so it does not
-    /// offer it; T3 Code runs through the chat program.
-    pub(in crate::menu) fn worktree_backend_choices(&self) -> Vec<(Backend, String, bool)> {
-        [Backend::HERDR, Backend::CORE, Backend::TMUX, Backend::T3]
-            .into_iter()
-            .filter(|choice| *choice != Backend::TMUX || cfg!(feature = "tmux"))
-            .map(|choice| {
-                let label = match choice {
-                    Backend::HERDR => fl!("settings-tabs-backend-herdr"),
-                    Backend::CORE => fl!("settings-tabs-backend-core"),
-                    Backend::TMUX => fl!("settings-tabs-backend-tmux"),
-                    Backend::T3 => fl!("workspace-dialog-backend-t3"),
-                };
-                let offered = choice != Backend::T3 || self.config.features.acp_chats;
-                (choice, label, offered)
-            })
-            .collect()
+    pub(in crate::menu) fn worktree_backend_choices(
+        &self,
+    ) -> impl Iterator<Item = (Backend, String)> {
+        self.dialog_backends().map(|choice| {
+            let label = match choice {
+                Backend::HERDR | Backend::CORE => fl!("workspace-dialog-backend-herdr"),
+                Backend::TMUX => fl!("settings-tabs-backend-tmux"),
+                Backend::T3 => fl!("workspace-dialog-backend-t3"),
+            };
+            (choice, label)
+        })
     }
 
     pub(in crate::menu) fn render_worktree_backend(
@@ -238,14 +303,18 @@ impl SheprdWindow {
             .gap(px(4.))
             .role(Role::RadioGroup)
             .aria_label(fl!("workspace-dialog-backend"));
-        for (choice, label, offered) in self.worktree_backend_choices() {
+        for (choice, label) in self.worktree_backend_choices() {
             let on = selected == choice;
-            let enabled = !busy && offered;
+            let enabled = !busy;
+            let id = match choice {
+                Backend::HERDR | Backend::CORE => "Herdr",
+                _ => choice.label(),
+            };
             row = row.child(
                 crate::accessibility::disabled(
                     div()
-                        .id(choice.label())
-                        .debug_selector(move || format!("worktree-backend-{}", choice.label()))
+                        .id(id)
+                        .debug_selector(move || format!("worktree-backend-{id}"))
                         .role(Role::RadioButton)
                         .aria_label(label.clone())
                         .aria_toggled(if on { Toggled::True } else { Toggled::False }),
@@ -273,7 +342,18 @@ impl SheprdWindow {
                 .child(label),
             );
         }
-        row
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(row)
+            .children(self.worktree_backend_hint().map(|hint| {
+                div()
+                    .debug_selector(|| "worktree-backend-hint".into())
+                    .text_size(px(self.config.ui.size * 0.85))
+                    .text_color(rgb(theme.subtext()))
+                    .child(hint)
+            }))
     }
 
     /// Resolve the source separately from the new workspace's keeper. In
@@ -365,6 +445,14 @@ impl SheprdWindow {
     /// Queue the daemon request for a picked row, under the same fences a
     /// typed branch submission uses.
     pub(in crate::menu) fn submit_pick(&mut self, pending: &Pending, cx: &mut Context<Self>) {
+        if !pending.opens() && !self.worktree_backend_available() {
+            if let Some(source) = &mut self.menu.worktree {
+                source.pending = None;
+            }
+            self.menu.error = self.worktree_backend_hint();
+            cx.notify();
+            return;
+        }
         let from_kept = self.kept_checkout().is_some();
         if (pending.opens() && from_kept)
             || (!pending.opens() && self.worktree_backend() != Backend::HERDR)

@@ -125,6 +125,9 @@ impl SheprdWindow {
             } => {
                 let terminal = info.id.clone();
                 let keeps_output = super::tabs::keeps_output(&info.labels);
+                let setup = info
+                    .labels
+                    .contains_key(crate::worktree_scripts::SETUP_LABEL);
                 let location = Location::core_terminal(Panes::single(info.id), false);
                 let Some(id) = Store::update(cx, |store| {
                     store.open(scope.clone(), &workspace, Some(location), None)
@@ -153,6 +156,23 @@ impl SheprdWindow {
                 // as finished, and no longer listed at all.
                 if keeps_output && let Some(shown) = self.core_terminals.tabs.get_mut(&id) {
                     shown.keeps_output.insert(terminal.clone());
+                }
+                // An unfocused setup needs a live view to collect its exit.
+                if setup
+                    && !self
+                        .core_terminals
+                        .views
+                        .contains_key(&(id, terminal.clone()))
+                {
+                    self.attach_core_views(
+                        vec![(
+                            id,
+                            terminal.clone(),
+                            sheprd_backend::Role::Active,
+                            host.clone(),
+                        )],
+                        cx,
+                    );
                 }
                 if focus {
                     self.show_browser_tab_in(group, id, window, cx);

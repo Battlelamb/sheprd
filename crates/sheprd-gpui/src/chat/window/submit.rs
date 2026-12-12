@@ -72,6 +72,12 @@ impl SheprdWindow {
             pane.error = Some(fl!("chat-prompt-too-long"));
             return;
         }
+        if self.route_home_prompt(pane_id, &text, cx) {
+            return;
+        }
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
         if !text.trim().is_empty() {
             pane.history.push(&text, pane.session.transcript());
         }
@@ -97,7 +103,12 @@ impl SheprdWindow {
                     pane.shortcuts.set(false, crate::motion::now(), false);
                 }
                 let used = std::mem::take(&mut pane.pending_shortcut_uses);
-                input.update(cx, |input, cx| input.clear(cx));
+                // A sent message folds the long-form editor back.
+                pane.long_form.close();
+                input.update(cx, |input, cx| {
+                    input.clear(cx);
+                    input.set_fill(false, cx);
+                });
                 if !used.is_empty() {
                     crate::text_shortcuts::Store::record_uses(cx, &used);
                 }

@@ -71,6 +71,7 @@ impl SheprdWindow {
             .text_size(px(frame.look.ui.size))
             .child(self.overview_summary(&frame.look, &base, window, cx))
             .child(self.render_overview_hosts(&frame.look, &every, cx))
+            .children(self.render_overview_runs(&frame.look, frame.now, cx))
             .children(self.overview_batch(&frame.look, &sections, cx))
             .child(
                 div()
@@ -849,12 +850,14 @@ pub(super) fn tag(look: &Look, text: String) -> Div {
 
 pub(super) fn pr_chip(look: &Look, pr: super::model::Pr) -> Div {
     let theme = look.theme;
-    let color = match pr.checks {
-        Some(Outcome::Failed) => Some(look.status(AgentStatus::Blocked)),
-        Some(Outcome::Pending) => Some(look.status(AgentStatus::Working)),
-        Some(Outcome::Passed) => Some(theme.ink(theme.palette[2])),
+    // The checks' outcome, said in a mark as well as a color.
+    let checks = match pr.checks {
+        Some(Outcome::Failed) => Some(("✕", look.status(AgentStatus::Blocked))),
+        Some(Outcome::Pending) => Some(("◌", look.status(AgentStatus::Working))),
+        Some(Outcome::Passed) => Some(("✓", theme.ink(theme.palette[2]))),
         Some(Outcome::Skipped) | None => None,
     };
+    let border = checks.map_or(theme.active, |(_, color)| mix(theme.background, color, 40));
     div()
         .flex_none()
         .flex()
@@ -863,7 +866,10 @@ pub(super) fn pr_chip(look: &Look, pr: super::model::Pr) -> Div {
         .px(px(5.))
         .rounded(px(corners::SMALL))
         .border_1()
-        .border_color(rgb(theme.active))
+        .border_color(rgb(border))
+        .when_some(checks, |chip, (_, color)| {
+            chip.bg(rgb(mix(theme.background, color, 8)))
+        })
         .child(
             svg()
                 .path("icons/pull-request.svg")
@@ -872,7 +878,7 @@ pub(super) fn pr_chip(look: &Look, pr: super::model::Pr) -> Div {
                 .text_color(rgb(theme.muted)),
         )
         .child(look.mono(format!("#{}", pr.number)))
-        .when_some(color, |chip, color| {
-            chip.child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(color)))
+        .when_some(checks, |chip, (mark, color)| {
+            chip.child(look.mono(mark).text_color(rgb(color)))
         })
 }

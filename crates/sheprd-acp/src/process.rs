@@ -33,8 +33,24 @@ pub(crate) struct Spawned {
 /// A handle that can stop the agent from any thread.
 #[derive(Clone)]
 pub(crate) struct AgentProcess {
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<Leader>>,
+    pid: u32,
     stderr: Arc<Mutex<VecDeque<String>>>,
+}
+
+/// Only the unreaped leader pins its process group ID. All paths that
+/// collect its status retire the right to signal that group under one lock.
+enum Leader {
+    Owned(Child),
+    Reaped(ExitStatus),
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn exited(child: &Child) -> rustix::io::Result<bool> {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let pid = Pid::from_child(child);
+    rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags)).map(|status| status.is_some())
 }
 
 /// The app's sole cleanup owner. Startup errors must reap the exact child it
@@ -97,7 +113,8 @@ pub(crate) fn spawn(
         input,
         output,
         process: AgentProcess {
-            child: Arc::new(Mutex::new(child)),
+            pid: child.id(),
+            child: Arc::new(Mutex::new(Leader::Owned(child))),
             stderr,
         },
     })
@@ -105,41 +122,46 @@ pub(crate) fn spawn(
 
 impl AgentProcess {
     pub(crate) fn id(&self) -> u32 {
-        self.lock().id()
+        self.pid
     }
 
     pub(crate) fn owned(&self) -> OwnedAgent {
         OwnedAgent(self.clone())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Child> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Leader> {
         self.child.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Wait without holding the child lock: stop must still be able to signal
-    /// and reap it. NOWAIT leaves the status for Child to collect and cache,
-    /// even when stop wins the race to reap it.
+    /// Block without the lock so stop can still run. NOWAIT leaves the
+    /// leader in place until we have cleaned up tools from a natural exit.
     pub(crate) fn wait(&self) -> std::io::Result<ExitStatus> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-            let pid = {
-                let mut child = self.lock();
-                if let Some(status) = child.try_wait()? {
-                    return Ok(status);
-                }
-                Pid::from_child(&child)
+            let pid = match &*self.lock() {
+                Leader::Reaped(status) => return Ok(*status),
+                Leader::Owned(child) => Pid::from_child(child),
             };
             let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-            match rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags)) {
-                Ok(Some(_)) | Err(rustix::io::Errno::CHILD) => return self.lock().wait(),
-                // A host may restrict waitid but still allow waitpid.
-                _ => {}
+            if let Ok(Some(_)) = rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags)) {
+                return self.finish();
             }
+            // A concurrent stop may already have collected the status.
+            // Some hosts also restrict waitid but still allow waitpid.
         }
         loop {
-            if let Some(status) = self.lock().try_wait()? {
-                return Ok(status);
+            {
+                let mut leader = self.lock();
+                match &mut *leader {
+                    Leader::Reaped(status) => return Ok(*status),
+                    Leader::Owned(child) => {
+                        if let Some(status) = child.try_wait()? {
+                            *leader = Leader::Reaped(status);
+                            return Ok(status);
+                        }
+                    }
+                }
             }
             thread::sleep(POLL);
         }
@@ -160,26 +182,22 @@ impl AgentProcess {
         false
     }
 
-    /// The startup guard can outlive a reaped agent by days. Its numeric
-    /// process group is ours only while we still own the unreaped leader.
-    fn running(&self) -> Option<std::sync::MutexGuard<'_, Child>> {
-        let mut child = self.lock();
-        match child.try_wait() {
-            Ok(None) => Some(child),
-            _ => None,
-        }
+    pub(crate) fn stop(&self) {
+        let _ = self.finish();
     }
 
-    /// Keep the child locked until the final signal so neither the waiter
-    /// nor another stop can reap it and release its PID in the meantime.
-    pub(crate) fn stop(&self) {
-        let Some(mut child) = self.running() else {
-            return;
+    /// A natural exit and an explicit stop have the same cleanup duty.
+    /// Keep the leader locked and unreaped through the last group signal.
+    fn finish(&self) -> std::io::Result<ExitStatus> {
+        let mut leader = self.lock();
+        let child = match &mut *leader {
+            Leader::Reaped(status) => return Ok(*status),
+            Leader::Owned(child) => child,
         };
         #[cfg(unix)]
         {
             use rustix::process::{Pid, Signal, kill_process_group};
-            let group = Pid::from_child(&child);
+            let group = Pid::from_child(child);
             let _ = kill_process_group(group, Signal::TERM);
             let deadline = std::time::Instant::now() + GRACE;
             while std::time::Instant::now() < deadline {
@@ -187,12 +205,11 @@ impl AgentProcess {
                 // any tools it left behind before releasing the group ID.
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 {
-                    use rustix::process::{WaitId, WaitIdOptions, waitid};
-                    let flags =
-                        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-                    match waitid(WaitId::Pid(group), flags) {
-                        Ok(Some(_)) => break,
-                        Err(rustix::io::Errno::CHILD) => return,
+                    match exited(child) {
+                        Ok(true) => break,
+                        Err(rustix::io::Errno::CHILD) => {
+                            return Err(rustix::io::Errno::CHILD.into());
+                        }
                         _ => {}
                     }
                 }
@@ -201,7 +218,9 @@ impl AgentProcess {
             let _ = kill_process_group(group, Signal::KILL);
         }
         let _ = child.kill();
-        let _ = child.wait();
+        let status = child.wait()?;
+        *leader = Leader::Reaped(status);
+        Ok(status)
     }
 }
 

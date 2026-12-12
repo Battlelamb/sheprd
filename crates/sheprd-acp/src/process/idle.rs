@@ -4,13 +4,13 @@
 
 use std::{fs, io::Read, path::Path};
 
-use super::AgentProcess;
+use super::{AgentProcess, Leader, exited};
 
 impl AgentProcess {
     pub(crate) fn can_hibernate(&self) -> bool {
         let pid = self.id();
         only_helpers(pid, Path::new("/proc")).unwrap_or(false)
-            && matches!(self.lock().try_wait(), Ok(None))
+            && matches!(&*self.lock(), Leader::Owned(child) if exited(child) == Ok(false))
     }
 }
 

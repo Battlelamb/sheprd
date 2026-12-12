@@ -11,9 +11,9 @@ fn an_early_startup_return_reaps_only_the_agent_it_created() {
     )
     .unwrap();
     let owner = spawned.process.owned();
-    assert!(spawned.process.lock().try_wait().unwrap().is_none());
+    assert!(matches!(*spawned.process.lock(), Leader::Owned(_)));
     drop(owner);
-    assert!(spawned.process.lock().try_wait().unwrap().is_some());
+    assert!(matches!(*spawned.process.lock(), Leader::Reaped(_)));
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn waiting_collects_the_natural_exit_status() {
     assert_eq!(spawned.process.wait().unwrap().code(), Some(17));
     // Even the first stop (e.g. dropping the startup guard much later)
     // must decline to signal this now reusable PID.
-    assert!(spawned.process.running().is_none());
+    assert!(matches!(*spawned.process.lock(), Leader::Reaped(_)));
     drop(spawned.process.owned());
     assert_eq!(spawned.process.wait().unwrap().code(), Some(17));
 }

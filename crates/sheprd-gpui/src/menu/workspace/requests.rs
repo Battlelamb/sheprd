@@ -288,7 +288,7 @@ impl SheprdWindow {
         }
         // A base a command asked for is chosen once it is listed; creating
         // before then would start from `HEAD` instead.
-        if new_form && self.worktree_base_pending() {
+        if new_form && (self.worktree_base_pending() || !self.worktree_backend_available()) {
             return;
         }
         if action == WorkspaceAction::OpenWorktree

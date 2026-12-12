@@ -61,6 +61,25 @@ impl Source {
         })
     }
 
+    /// A prompt goes only to the freshly launched idle agent. An exit,
+    /// recovery shell or trust dialog must never receive the text.
+    pub(in crate::hub) fn prompt_new_agent(&self, pane: &str, prompt: &str) -> Result<()> {
+        use sheprd_core_client::{agent, wire::SendText};
+        let (core, terminal) = self.terminal(pane)?;
+        let until = agent::Until {
+            deadline: std::time::Instant::now() + agent::READY_TIMEOUT,
+            stop: &std::sync::atomic::AtomicBool::new(false),
+        };
+        agent::ready(&core, &terminal.address, until)?;
+        core.send(&SendText {
+            terminal: &terminal.address,
+            text: prompt,
+            only_if: Some("idle"),
+            ..SendText::default()
+        })?;
+        Ok(())
+    }
+
     /// A chat running `agent` in `cwd`, listed once the next poll sees it.
     pub(in crate::hub) fn open_chat(
         &self,
@@ -69,28 +88,62 @@ impl Source {
         cwd: &str,
         place: Option<Place<'_>>,
     ) -> Result<String> {
-        self.start_conversation(agent, launcher, cwd, place, None)
+        self.open_landing(&Landing::Chat(agent, launcher.clone()), cwd, place)
     }
 
-    pub(in crate::hub) fn start_conversation(
+    pub(in crate::hub) fn open_landing(
+        &self,
+        landing: &Landing,
+        cwd: &str,
+        place: Option<Place<'_>>,
+    ) -> Result<String> {
+        if let Landing::Agent(agent) = landing {
+            return self.run(&Run {
+                argv: &agent.start_argv(None),
+                cwd: Some(cwd),
+                keep: true,
+                labels: place_labels(place),
+                ..Run::default()
+            });
+        }
+        let endpoint = EndpointId::random().to_string();
+        let Some(argv) = landing.chat_argv(&endpoint) else {
+            return self.open_shell(cwd, place);
+        };
+        self.run_chat(&argv, &endpoint, cwd, place)
+    }
+
+    /// A moved chat gets its own workspace and keeps the incoming thread.
+    pub(in crate::hub) fn receive_chat(
         &self,
         agent: Agent,
         launcher: &Launcher,
         cwd: &str,
-        place: Option<Place<'_>>,
-        incoming: Option<sheprd_chat_protocol::thread::ThreadId>,
+        thread: sheprd_chat_protocol::thread::ThreadId,
     ) -> Result<String> {
-        let endpoint = EndpointId::random().to_string();
-        let mut labels = place_labels(place);
-        labels.insert(TOKEN, endpoint.as_str());
         let mut argv = launcher.argv(agent);
-        if let Some(id) = incoming {
-            argv.splice(1..1, ["--thread".to_owned(), id.to_string()]);
-        }
+        argv.splice(1..1, ["--thread".to_owned(), thread.to_string()]);
+        self.run_chat(
+            &argv,
+            &EndpointId::random().to_string(),
+            cwd,
+            Some(Place::New { cwd, title: None }),
+        )
+    }
+
+    fn run_chat(
+        &self,
+        argv: &[String],
+        endpoint: &str,
+        cwd: &str,
+        place: Option<Place<'_>>,
+    ) -> Result<String> {
+        let mut labels = place_labels(place);
+        labels.insert(TOKEN, endpoint);
         self.run(&Run {
-            argv: &argv,
+            argv,
             cwd: Some(cwd).filter(|cwd| !cwd.is_empty()),
-            env: BTreeMap::from([(ENDPOINT_ENV, endpoint.as_str()), (PANE_ENV, "")]),
+            env: BTreeMap::from([(ENDPOINT_ENV, endpoint), (PANE_ENV, "")]),
             // Keep the tab and folder after an unexpected loss, as on desktop.
             // Core still ends normal exits and explicit kills. Chat projection
             // checks the foreground program, so a recovery shell is a terminal,
@@ -99,19 +152,6 @@ impl Source {
             labels,
             ..Run::default()
         })
-    }
-
-    /// A chat with `agent`, or a shell, in `cwd`.
-    pub(in crate::hub) fn open_landing(
-        &self,
-        landing: &Landing,
-        cwd: &str,
-        place: Option<Place<'_>>,
-    ) -> Result<String> {
-        match landing {
-            Landing::Chat(agent, launcher) => self.open_chat(*agent, launcher, cwd, place),
-            Landing::Shell => self.open_shell(cwd, place),
-        }
     }
 
     /// [`Self::open_landing`] in a worktree of `new.repository` on

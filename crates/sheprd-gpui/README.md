@@ -2657,8 +2657,10 @@ process details or agent sessions, which is why Teleport uses the CLI.
 ## Where A New Worktree Opens
 
 In **New worktree**, **Backend** shows the selection for this checkout. Choose
-**Herdr 1**, **Herdr 2**, **tmux** (in tmux-enabled builds), or **T3 Code**
-before creating it. For T3 Code, pair once on the destination host with
+**Herdr**, **T3 Code**, or **tmux** when available on the destination host.
+Sheprd remembers the last choice and defaults to Herdr. Herdr uses Herdr 2
+when available. A muted note explains when Sheprd falls back to Herdr 1.
+For T3 Code, pair once on the destination host with
 `sheprd-t3 pair --token-file ~/.sheprd-t3-token`. Sheprd starts a T3 thread
 in the new checkout and opens it as a chat. The dialog choice applies to this
 creation and leaves the terminal preference in Settings intact.

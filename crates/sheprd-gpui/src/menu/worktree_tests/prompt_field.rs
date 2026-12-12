@@ -11,8 +11,6 @@ fn prompt(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
 fn choose(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, landing: Landing) {
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.menu.worktree.as_mut().unwrap().backend =
-                Some(crate::menu::worktree_backend::Backend::HERDR);
             // The fixture's host is never looked at, so the picker is set.
             let host = crate::teleport::host_for(&sheprd_client::ConnectTarget::Local).unwrap();
             let mut picker = crate::worktree_landing::Picker::new(host, landing, false);
@@ -31,6 +29,11 @@ fn choose(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, landing: Land
 fn the_prompt_field_keeps_its_keys(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(760.)));
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
+        })
+    });
     open_dialog(&view, cx, false, Tab::New);
     choose(&view, cx, Landing::Terminal);
     let proposal = cx.update(|_, cx| view.read(cx).menu.input.as_ref().unwrap().text.clone());

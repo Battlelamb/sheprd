@@ -62,13 +62,12 @@ impl SheprdWindow {
         let selected = self.worktree_backend();
         let backends: Vec<Value> = self
             .worktree_backend_choices()
-            .into_iter()
-            .map(|(choice, label, offered)| {
+            .map(|(choice, label)| {
                 json!({
                     "key": choice.name(),
                     "label": label,
                     "on": choice == selected,
-                    "enabled": offered && !creating,
+                    "enabled": !creating,
                 })
             })
             .collect();
@@ -119,13 +118,14 @@ impl SheprdWindow {
                     .collect::<Vec<_>>(),
             },
             "backends": backends,
+            "backend_hint": self.worktree_backend_hint(),
             "t3_note": (selected == Backend::T3).then(|| fl!("workspace-dialog-t3-pair")),
             "landing": self.hosted_new_worktree_landing(destination),
             "folder": self.new_worktree_folder(destination),
             "creates": self.new_worktree_creates(destination),
             "create": super::workspace::create_label(destination).to_string(),
             "create_send": fl!("worktree-prompt-create"),
-            "armed": !creating && !self.worktree_base_pending(),
+            "armed": !creating && !self.worktree_base_pending() && self.worktree_backend_available(),
             "waiting": waiting,
             "error": self.menu.error,
         })
@@ -276,12 +276,9 @@ impl SheprdWindow {
             NewWorktreeEdit::BaseList => self.toggle_worktree_base(window, cx),
             NewWorktreeEdit::Base(row) => self.choose_worktree_base(row, window, cx),
             NewWorktreeEdit::Backend(key) => {
-                let offered = self
-                    .worktree_backend_choices()
-                    .into_iter()
-                    .any(|(choice, _, offered)| offered && Some(choice) == Backend::parse(&key));
-                if let (true, Some(source), Some(choice)) =
-                    (offered, &mut self.menu.worktree, Backend::parse(&key))
+                if let Some(choice) = Backend::parse(&key)
+                    && self.dialog_backends().any(|offered| offered == choice)
+                    && let Some(source) = &mut self.menu.worktree
                 {
                     source.backend = Some(choice);
                     self.menu.error = None;

@@ -62,6 +62,20 @@ class UsageCardsTest {
     }
 
     @Test
+    fun localCardsUseTheSelectedSummaryAndDesign() {
+        val cost = UsageSummary(totals = UsageTotals(processed = 99L))
+        val you = YouSummary(totals = YouTotals(prompts = 7L))
+        val costRequest = UsageCardJson.localCost(CostCardDesign.RECEIPT, cost)
+        val youRequest = UsageCardJson.localYou(YouCardDesign.GRID, you)
+        assertEquals(CostCardRequest("receipt", cost, "cost_card"), SheprdJson.decodeFromString<CostCardRequest>(costRequest))
+        assertEquals(YouCardRequest("grid", you, "you_card"), SheprdJson.decodeFromString<YouCardRequest>(youRequest))
+        assertFalse("call" in SheprdJson.parseToJsonElement(UsageCardJson.cost(CostCardDesign.CLASSIC, cost)).jsonObject)
+        assertTrue(byteArrayOf(1, 2, 3).contentEquals(UsageCardJson.png("""{"ok":{"png":"AQID"}}""")))
+        assertNull(UsageCardJson.png("""{"error":{"kind":"bounds"}}"""))
+        assertNull(UsageCardJson.png("""{"ok":{"png":"*"}}"""))
+    }
+
+    @Test
     fun costCardDesigns() {
         assertEquals(listOf("classic", "receipt"), CostCardDesign.entries.map { it.wire })
         assertEquals(1200 to 675, CostCardDesign.CLASSIC.width to CostCardDesign.CLASSIC.height)

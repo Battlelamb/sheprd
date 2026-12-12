@@ -1,8 +1,7 @@
 //! The image a person posts about what their tokens cost, in one of two
 //! designs: a landscape card X shows whole in a timeline, and a till
 //! receipt itemizing models. One renderer draws them for the command line
-//! and the phones (which post the summary they show to their computer), so
-//! every platform shares the same cards. They hold totals, the series, and
+//! and the phones. They hold totals, the series, and
 //! model and agent names, never a project or session; a name comes from
 //! the summary, so every one is escaped and fitted before it is drawn.
 
@@ -57,6 +56,12 @@ pub fn svg(summary: &Summary, design: Design) -> String {
 /// The card as PNG. Blocking: reads the system's fonts once, then draws.
 pub fn png(summary: &Summary, design: Design) -> Result<Vec<u8>, Error> {
     crate::card::png(&svg(summary, design), design.size())
+}
+
+/// The same card drawn with the mobile apps' bundled fonts. Blocking.
+#[cfg(feature = "mobile-card")]
+pub fn mobile_png(summary: &Summary, design: Design) -> Result<Vec<u8>, Error> {
+    crate::card::mobile_png(&svg(summary, design), design.size())
 }
 
 /// Each point's cost, oldest first.

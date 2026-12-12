@@ -14,11 +14,6 @@ enum YouSource: Hashable {
         case .all(let devices): devices
         }
     }
-
-    /// Whether it is one computer's own summary, not a sum of computers.
-    var isOne: Bool {
-        if case .one = self { true } else { false }
-    }
 }
 
 /// You summaries read from each computer, kept per computer, range, and

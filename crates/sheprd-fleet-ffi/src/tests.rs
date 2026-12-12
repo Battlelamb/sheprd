@@ -14,6 +14,7 @@ mod announcements;
 mod diagram;
 mod drafting;
 mod replica;
+mod usage_cards;
 mod vectors;
 
 /// A fixed "now": 2027-01-15.

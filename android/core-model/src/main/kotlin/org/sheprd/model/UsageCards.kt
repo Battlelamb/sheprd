@@ -2,10 +2,13 @@ package org.sheprd.model
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.Base64
 import java.util.Locale
 
 /**
- * The computer-drawn cost card's looks (`POST /api/v2/usage/activity/card`).
+ * The cost card's looks (`POST /api/v2/usage/activity/card`).
  * [width] and [height] are the PNG's pixels.
  */
 enum class CostCardDesign(val wire: String, val label: String, val blurb: String, val width: Int, val height: Int) {
@@ -26,11 +29,11 @@ enum class CostCardDesign(val wire: String, val label: String, val blurb: String
 
 /** `POST /api/v2/usage/you/card`: draw [summary], as the phone shows it, in [design]. */
 @Serializable
-data class YouCardRequest(val design: String, val summary: YouSummary)
+data class YouCardRequest(val design: String, val summary: YouSummary, val call: String? = null)
 
 /** `POST /api/v2/usage/activity/card`: draw [summary], as the phone shows it, in [design]. */
 @Serializable
-data class CostCardRequest(val design: String, val summary: UsageSummary)
+data class CostCardRequest(val design: String, val summary: UsageSummary, val call: String? = null)
 
 /**
  * The card request bodies. Unlike [SheprdJson] it writes every field, defaults included,
@@ -43,6 +46,18 @@ object UsageCardJson {
         encodeDefaults = true
         explicitNulls = false
     }
+
+    /** The local renderer accepts the same fields plus the fleet library call name. */
+    fun localYou(design: YouCardDesign, summary: YouSummary): String =
+        json.encodeToString(YouCardRequest.serializer(), YouCardRequest(design.wire, summary, "you_card"))
+
+    fun localCost(design: CostCardDesign, summary: UsageSummary): String =
+        json.encodeToString(CostCardRequest.serializer(), CostCardRequest(design.wire, summary, "cost_card"))
+
+    fun png(answer: String): ByteArray? = runCatching {
+        val encoded = json.parseToJsonElement(answer).jsonObject["ok"]?.jsonObject?.get("png")?.jsonPrimitive?.content ?: return null
+        Base64.getDecoder().decode(encoded).takeIf { it.isNotEmpty() }
+    }.getOrNull()
 
     fun you(design: YouCardDesign, summary: YouSummary): String =
         json.encodeToString(YouCardRequest.serializer(), YouCardRequest(design.wire, summary))

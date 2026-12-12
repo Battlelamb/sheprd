@@ -10,6 +10,8 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.sheprd.fleetlog.FleetLogNative
+import org.sheprd.model.UsageCardJson
 import org.sheprd.model.YouCardDesign
 import org.sheprd.model.YouFormat
 import org.sheprd.model.YouRange
@@ -87,11 +89,21 @@ internal suspend fun postToFirst(targets: List<String>, post: suspend (device: S
 /** The answers of a computer from before an endpoint: not found, or not allowed (only GET there). */
 private val NOT_THERE = setOf(404, 405)
 
-/**
- * The You card of [summary], exactly as the phone shows it, in [design]: posted to the first of
- * [targets] that draws it, or the bundled sample in demo mode. A [single] computer from before
- * the post draws its own summary for [range] instead, as it always did.
- */
+// A story needs an eight-megabyte pixel buffer before encoding.
+private val cardRenderer = Dispatchers.Default.limitedParallelism(1)
+
+/** Draw on the phone. Only developer builds without the native library need a computer. */
+internal suspend fun localCard(request: () -> String): YouCardResult? = withContext(cardRenderer) {
+    if (!FleetLogNative.isAvailable) return@withContext null
+    try {
+        UsageCardJson.png(FleetLogNative.call(request()))?.let { YouCardResult.Image(it) }
+            ?: YouCardResult.Failure(YouShareFailure.Failed("Could not draw the card"))
+    } catch (_: IllegalArgumentException) {
+        YouCardResult.Failure(YouShareFailure.Failed("Could not read the usage summary"))
+    }
+}
+
+/** The You card of the summary shown, with the original remote fallback for builds without JNI. */
 internal suspend fun fetchYouCard(
     context: Context,
     fleet: FleetController,
@@ -102,6 +114,7 @@ internal suspend fun fetchYouCard(
     summary: YouSummary,
 ): YouCardResult {
     if (fleet.state.value.demoMode) return YouCardResult.Image(demoYouCard(context, design))
+    localCard { UsageCardJson.localYou(design, summary) }?.let { return it }
     return when (val posted = postToFirst(targets) { fleet.postUsageYouCard(it, design, summary) }) {
         is PostedCard.Image -> YouCardResult.Image(posted.bytes)
         is PostedCard.Failure -> YouCardResult.Failure(posted.failure)

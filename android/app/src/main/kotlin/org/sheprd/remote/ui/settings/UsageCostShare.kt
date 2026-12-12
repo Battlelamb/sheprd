@@ -3,7 +3,6 @@ package org.sheprd.remote.ui.settings
 import android.content.Context
 import androidx.annotation.RawRes
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -14,17 +13,15 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.model.CostCardDesign
 import org.sheprd.model.CostFormat
+import org.sheprd.model.UsageCardJson
 import org.sheprd.model.UsageRange
 import org.sheprd.model.UsageSummary
 import org.sheprd.remote.R
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.data.MachineLinkState
-import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.data.postUsageCostCard
 import org.sheprd.remote.ui.design.CardDesignOption
 import org.sheprd.remote.ui.design.CardDesignPickerSheet
@@ -54,10 +51,7 @@ private fun demoCostCardRes(design: CostCardDesign): Int = when (design) {
 internal suspend fun demoCostCard(context: Context, design: CostCardDesign): ByteArray =
     withContext(Dispatchers.IO) { context.resources.openRawResource(demoCostCardRes(design)).use { it.readBytes() } }
 
-/**
- * The cost card of [summary], exactly as the phone shows it, in [design]: posted to the first
- * of [targets] that draws it, or the bundled sample in demo mode.
- */
+/** Draw the snapshot locally, with a remote fallback for builds without JNI. */
 internal suspend fun fetchCostCard(
     context: Context,
     fleet: FleetController,
@@ -66,6 +60,7 @@ internal suspend fun fetchCostCard(
     summary: UsageSummary,
 ): YouCardResult {
     if (fleet.state.value.demoMode) return YouCardResult.Image(demoCostCard(context, design))
+    localCard { UsageCardJson.localCost(design, summary) }?.let { return it }
     return when (val posted = postToFirst(targets) { fleet.postUsageCostCard(it, design, summary) }) {
         is PostedCard.Image -> YouCardResult.Image(posted.bytes)
         is PostedCard.Failure -> YouCardResult.Failure(posted.failure)
@@ -73,63 +68,38 @@ internal suspend fun fetchCostCard(
     }
 }
 
-/**
- * The cost card's share sheet: what the Cost or Tokens tab shows for [range] and [host], on one
- * computer or every computer added up, drawn by the computer that read it or the first that can.
- */
+/** Hold the same snapshot for every preview and the accompanying text. */
 @Composable
-internal fun UsageCostShareSheet(fleet: FleetController, range: UsageRange, host: String?, onDismiss: () -> Unit) {
+internal fun UsageCostShareSheet(fleet: FleetController, range: UsageRange, shown: CostShown, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state by fleet.state.collectAsState()
-    val entries by UsageActivityStore.entries.collectAsState()
-    fun isOnline(machine: MachineState) = state.demoMode || machine.status == MachineLinkState.ONLINE
-    val shown = costShown(entries, state.machines, range, host, ::isOnline)
-    val name = shown?.name ?: "this computer"
+    val summary = shown.summary
+    val name = shown.name
     var design by remember { mutableStateOf(savedCostDesign(context)) }
-    val cards = remember(range, host) { mutableStateMapOf<CostCardDesign, CardState>() }
+    val cards = remember { mutableStateMapOf<CostCardDesign, CardState>() }
     var sharing by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
 
-    /** What the tab shows once every read it needs settled. */
-    suspend fun settled(): CostShown? {
-        fun of(now: Map<UsageActivityKey, UsageActivityEntry>): CostShown? {
-            val fleetNow = fleet.state.value
-            return costShown(now, fleetNow.machines, range, host) { fleetNow.demoMode || it.status == MachineLinkState.ONLINE }
-        }
-        return of(UsageActivityStore.entries.first { of(it)?.settled != false })
-    }
-
-    // One fetch per design at a time, shared by its preview and the Share button; a failed one is tried again.
-    val fetches = remember(range, host) { mutableMapOf<CostCardDesign, Deferred<Pair<CardState, UsageSummary?>>>() }
-    fun cardAsync(of: CostCardDesign): Deferred<Pair<CardState, UsageSummary?>> {
+    val fetches = remember { mutableMapOf<CostCardDesign, Deferred<CardState>>() }
+    fun cardAsync(of: CostCardDesign): Deferred<CardState> {
         fetches[of]?.takeIf { !it.isCompleted || cards[of] is CardState.Ready }?.let { return it }
         cards[of] = CardState.Loading
         return scope.async {
-            val now = settled()
-            val summary = now?.summary
-            val next = if (summary == null) {
-                CardState.Failed(YouShareFailure.Failed("Your usage could not be read"))
-            } else {
-                when (val result = fetchCostCard(context, fleet, now.targets, of, summary)) {
-                    is YouCardResult.Image -> previewOf(result.bytes)?.let { CardState.Ready(result.bytes, it) }
-                        ?: CardState.Failed(YouShareFailure.Failed("The card could not be read"))
-                    is YouCardResult.Failure -> CardState.Failed(result.failure)
-                }
+            val next = when (val result = fetchCostCard(context, fleet, shown.targets, of, summary)) {
+                is YouCardResult.Image -> previewOf(result.bytes)?.let { CardState.Ready(result.bytes, it) }
+                    ?: CardState.Failed(YouShareFailure.Failed("The card could not be read"))
+                is YouCardResult.Failure -> CardState.Failed(result.failure)
             }
             cards[of] = next
-            next to summary
+            next
         }.also { fetches[of] = it }
     }
 
     val tooOld = cards.values.any { (it as? CardState.Failed)?.failure == YouShareFailure.TooOld }
-    val summary = shown?.summary
-    val unread = shown?.settled == true && summary == null
-    val empty = summary?.isEmpty == true
+    val empty = summary.isEmpty
     val note = when {
         tooOld -> "Update Sheprd on $name to share this card."
         failure != null -> failure
-        unread -> "Your usage could not be read. Pull to refresh the Cost tab and try again."
         empty -> "No token usage on $name in the last ${range.label} to share."
         else -> null
     }
@@ -165,10 +135,10 @@ internal fun UsageCostShareSheet(fleet: FleetController, range: UsageRange, host
             saveCostDesign(context, chosen)
             scope.launch {
                 try {
-                    val (card, drawn) = cardAsync(chosen).await()
+                    val card = cardAsync(chosen).await()
                     when (card) {
                         is CardState.Ready -> {
-                            val text = CostFormat.shareText(drawn ?: return@launch, range)
+                            val text = CostFormat.shareText(summary, range)
                             when (val why = shareCardImage(context, card.bytes, "sheprd-cost-${range.wire}-${chosen.wire}.png", text)) {
                                 null -> onDismiss()
                                 is YouShareFailure.Failed -> failure = "Couldn't share: ${why.message}"
@@ -186,9 +156,9 @@ internal fun UsageCostShareSheet(fleet: FleetController, range: UsageRange, host
                 }
             }
         },
-        shareEnabled = shown != null && !tooOld && !empty && !unread,
+        shareEnabled = !tooOld && !empty,
         sharing = sharing,
         note = note,
-        noteIsWarning = failure != null || unread,
+        noteIsWarning = failure != null,
     )
 }

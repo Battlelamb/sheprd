@@ -229,6 +229,9 @@ val stageRobolectricSdk = tasks.register<Sync>("stageRobolectricSdk") {
     into(layout.buildDirectory.dir("robolectric-sdk"))
 }
 
+// The card fonts themselves are embedded in the native library.
+android.sourceSets["main"].assets.srcDir(rootDir.resolve("../assets/card-fonts/notices"))
+
 // The Design Catalog, in debug builds only, runs the components both apps and
 // the desktop are tested on.
 val stageFixtures = tasks.register<Sync>("stageComponentFixtures") {

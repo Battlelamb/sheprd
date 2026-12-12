@@ -276,27 +276,25 @@ struct UsageScreen: View {
     @ViewBuilder
     private var shareButton: some View {
         if tab.metric != nil {
-            let summary = combining ? store.combined(range, devices: model.shownComputers.map(\.device)).summary : displayed
-            let computers = cardComputers(combining ? model.shownComputers : selectedComputer.map { [$0] } ?? [])
-            UsageShareButton(enabled: summary != nil && !computers.isEmpty, hint: "Shares a card of what your agents spent") {
+            let summary = combining ? store.combined(range, devices: model.shownComputers.map(\.device)).summary
+                : key.flatMap { store.entries[$0]?.summary }
+            let demo = model.shownComputers.contains { DemoFleet.owns($0.device) }
+            UsageShareButton(enabled: summary != nil, hint: "Shares a card of what your agents spent") {
                 if let summary {
-                    CostShareSheet(summary: summary, source: costCardSource, computers: computers)
+                    CostShareSheet(summary: summary, source: costCardSource, demo: demo)
                 }
             }
         } else {
-            let computers = cardComputers(model.shownComputers.filter { youSource?.devices.contains($0.device) ?? false })
-            UsageShareButton(enabled: youSource != nil && !computers.isEmpty, hint: "Shares a card of your use of Sheprd") {
+            let online = model.shownComputers.filter {
+                youSource?.devices.contains($0.device) == true && ProviderUsageCache.isOnline($0, in: model)
+            }.map(\.device)
+            let cached = youSource.flatMap { you.summary($0, range: youRange) }
+            UsageShareButton(enabled: cached != nil || !online.isEmpty, hint: "Shares a card of your use of Sheprd") {
                 if let youSource {
-                    YouShareSheet(source: youSource, range: youRange, computers: computers)
+                    YouShareSheet(source: youSource, range: youRange, online: online)
                 }
             }
         }
-    }
-
-    /// The online ones of `computers`, as cards name them.
-    private func cardComputers(_ computers: [Computer]) -> [CardComputer] {
-        computers.filter { ProviderUsageCache.isOnline($0, in: model) }
-            .map { CardComputer(device: $0.device, name: model.displayName($0)) }
     }
 
     /// Who drew the cost summary shown and of what, for the card store.

@@ -1,4 +1,4 @@
-//! What every share card is drawn with: the system's fonts, SVG to PNG,
+//! What every share card is drawn with: fonts, SVG to PNG,
 //! Sheprd's mark, the receipt's torn paper, and fitting text that comes
 //! from a posted summary (a model's name) into the room it has. The You
 //! cards ([`crate::habits::card`]) and the cost cards
@@ -83,9 +83,41 @@ fn fonts() -> Result<Arc<fontdb::Database>, Error> {
 
 /// `svg` drawn as a PNG of `width` by `height`. Blocking: reads the
 /// system's fonts once, then draws.
-pub(crate) fn png(svg: &str, (width, height): (u32, u32)) -> Result<Vec<u8>, Error> {
+pub(crate) fn png(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, Error> {
+    render(svg, size, fonts()?)
+}
+
+/// Mobile sandboxes have no portable system font directory. Use the same
+/// faces on both platforms and in tests, including the apps' Fira Code
+/// for fixed-width receipts.
+#[cfg(feature = "mobile-card")]
+pub(crate) fn mobile_png(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, Error> {
+    static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        let faces: &[&[u8]] = &[
+            include_bytes!("../../../assets/card-fonts/NotoSans-Regular.latin-subset.ttf"),
+            include_bytes!("../../../assets/card-fonts/NotoSans-Bold.latin-subset.ttf"),
+            include_bytes!("../../../ios/SheprdRemote/Fonts/FiraCode-Regular.ttf"),
+            include_bytes!("../../../ios/SheprdRemote/Fonts/FiraCode-Bold.ttf"),
+        ];
+        for face in faces {
+            db.load_font_data(face.to_vec());
+        }
+        db.set_sans_serif_family("Noto Sans");
+        db.set_monospace_family("Fira Code");
+        Arc::new(db)
+    });
+    render(svg, size, Arc::clone(fonts))
+}
+
+fn render(
+    svg: &str,
+    (width, height): (u32, u32),
+    fontdb: Arc<fontdb::Database>,
+) -> Result<Vec<u8>, Error> {
     let options = usvg::Options {
-        fontdb: fonts()?,
+        fontdb,
         ..usvg::Options::default()
     };
     let tree =

@@ -8,8 +8,8 @@ import SwiftUI
 struct YouShareSheet: View {
     let source: YouSource
     let range: YouSummary.Range
-    /// The online computers that may draw the card, in the order to try.
-    let computers: [CardComputer]
+    /// Only needed when the phone has no summary yet.
+    let online: [String]
 
     @Environment(AppModel.self) private var model
     @State private var content: CardContent?
@@ -20,8 +20,9 @@ struct YouShareSheet: View {
     private var you: YouSummaryStore { YouSummaryStore.shared }
 
     var body: some View {
+        let demo = source.devices.contains { DemoFleet.owns($0) }
         Group {
-            if case .one(let device) = source, you.tooOld.contains(device), summary == nil {
+            if case .one(let device) = source, you.tooOld.contains(device), you.summary(source, range: range) == nil, summary == nil {
                 EmptyState(
                     symbol: "arrow.down.circle",
                     title: "Update Sheprd",
@@ -37,11 +38,9 @@ struct YouShareSheet: View {
                     readingNote: "Reading your history…",
                     designKey: Self.designKey,
                     reload: { await read(force: true) },
-                    fetch: { [summary, computers, model, source] design in
+                    fetch: { [summary, demo] design in
                         guard let summary else { throw CancellationError() }
-                        return try await UsageCardFetch.you(
-                            design, summary: summary, ofOneComputer: source.isOne, on: computers, model: model
-                        )
+                        return try await UsageCardFetch.you(design, summary: summary, demo: demo)
                     }
                 )
             }
@@ -63,16 +62,20 @@ struct YouShareSheet: View {
         }
     }
 
-    /// Keeps the first whole summary read: for all computers, only once
-    /// every read it waits on has ended.
-    private func take(_ shown: YouSummary?) {
-        guard summary == nil, let shown, !you.loading(source, range: range) else { return }
+    /// Keep what the tab already showed, even during a background refresh.
+    /// For a first read, allow the individual computers to finish loading.
+    private func take(_ shown: YouSummary?, cached: Bool = false) {
+        guard summary == nil, let shown, cached || !you.loading(source, range: range) else { return }
         summary = shown
         content = CardContent(shown, text: YouFormat.shareText)
     }
 
     private func read(force: Bool) async {
-        await you.load(source, range: range, online: computers.map(\.device), model: model, force: force)
+        if !force, let cached = you.summary(source, range: range) {
+            take(cached, cached: true)
+            return
+        }
+        await you.load(source, range: range, online: online, model: model, force: force)
         take(you.summary(source, range: range))
     }
 }

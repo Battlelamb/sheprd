@@ -237,7 +237,10 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
   and the move says to wait.
 - `load` is the computer's CPU and memory in whole percentages, read
   every five seconds; it is absent until the first reading and from older
-  daemons. A home goes out again when either figure moves by a point.
+  daemons. Optional `load.disk` gives `total` and `available` bytes on the
+  volume holding the home folder. Available space is rounded down to whole
+  MiB unless less than one remains. Settings → Computers shows the used
+  percentage and space left. Disk is live only, outside the CPU and memory history.
 - `worktree` is Herdr's `ClientShellWorktree`: every checkout of one
   repository shares `key`, and `label` is the repository's name. The
   Workspaces tab lists a repository's own checkouts, then its linked

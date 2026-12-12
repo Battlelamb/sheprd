@@ -180,6 +180,7 @@ pub(super) fn home() -> Home {
             load5_tenths: Some(42),
             memory: 67,
             memory_bytes: Some(34_359_738_368),
+            disk: None,
         }),
         summaries: [("p1".to_owned(), summary)].into(),
         pull_requests: &pull_requests,

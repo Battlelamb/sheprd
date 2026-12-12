@@ -6,6 +6,7 @@
 use super::Error;
 use super::gpu::{self, Gpu};
 use crate::Result;
+pub(crate) use sheprd_remote_control::disk::Disk;
 
 /// Bytes of memory in use: total less available on Linux and Windows;
 /// active, wired, compressed and speculative pages on macOS.
@@ -21,24 +22,6 @@ impl Memory {
             return 0.;
         }
         (self.used as f64 / self.total as f64 * 100.).clamp(0., 100.) as f32
-    }
-}
-
-/// The filesystem holding the user's home directory, where checkouts live:
-/// space left to the user and the whole volume, in bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Disk {
-    pub available: u64,
-    pub total: u64,
-}
-
-impl Disk {
-    pub fn used_percent(self) -> f32 {
-        if self.total == 0 {
-            return 0.;
-        }
-        let used = self.total.saturating_sub(self.available);
-        (used as f64 / self.total as f64 * 100.).clamp(0., 100.) as f32
     }
 }
 

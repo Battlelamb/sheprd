@@ -1,14 +1,15 @@
-//! This computer's CPU and memory, which the phone shows above its
-//! workspaces. A thread of its own samples them through `sysinfo` and
+//! This computer's CPU, memory and home disk for the phone.
+//! A thread of its own samples them through `sysinfo` and
 //! publishes whole percentages and a load average in tenths, so a home goes
 //! out again only when a figure moves by a step, and at most once per
 //! [`INTERVAL`]. The core count and load average let a phone rank computers
 //! by spare cores, as the desktop's dispatch does, and with the memory
-//! total they show on the computer's page. Every sample also goes into the
+//! total they show on the computer's page. CPU and memory also go into the
 //! [`history`] a phone charts.
 
 pub(crate) mod history;
 
+use crate::disk::{Disk, HomeDisk};
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, thread, time::Duration, time::SystemTime};
 use tokio::sync::watch;
@@ -31,6 +32,9 @@ pub(crate) struct Load {
     /// Total memory in bytes; older daemons leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) memory_bytes: Option<u64>,
+    /// Space on the home volume, absent on older hosts or failed readings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) disk: Option<Disk>,
 }
 
 impl Load {
@@ -42,6 +46,7 @@ impl Load {
         total: u64,
         cores: usize,
         load5: Option<f64>,
+        disk: Option<Disk>,
     ) -> Option<Self> {
         (total > 0).then(|| Self {
             cores: u32::try_from(cores).ok().filter(|cores| *cores > 0),
@@ -49,6 +54,14 @@ impl Load {
             load5_tenths: load5.map(tenths),
             memory: whole(used as f64 / total as f64 * 100.),
             memory_bytes: Some(total),
+            // Small writes should not keep waking a phone on an idle host.
+            disk: disk.map(|mut disk| {
+                const MIB: u64 = 1 << 20;
+                if disk.available >= MIB {
+                    disk.available = disk.available / MIB * MIB;
+                }
+                disk
+            }),
         })
     }
 }
@@ -72,6 +85,7 @@ pub(crate) fn start(history: Arc<history::Store>) -> watch::Receiver<Option<Load
         .name("herdr-remote-load".into())
         .spawn(move || {
             let mut system = sysinfo::System::new();
+            let mut disk = HomeDisk::open();
             // CPU use is measured between two refreshes.
             system.refresh_cpu_usage();
             thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
@@ -84,6 +98,7 @@ pub(crate) fn start(history: Arc<history::Store>) -> watch::Receiver<Option<Load
                     system.total_memory(),
                     system.cpus().len(),
                     load5(),
+                    disk.sample(),
                 );
                 if let Some(load) = load {
                     history.record(SystemTime::now(), load.cpu, load.memory);

@@ -18,6 +18,20 @@ struct RepositoriesTests {
         #expect(home.workspaces[2].worktree?.linked == true)
     }
 
+    @Test func homeDiskSpace() throws {
+        let json = #"{"cpu":10,"memory":50,"disk":{"available":40000000000,"total":1000000000000}}"#
+        let load = try JSONDecoder().decode(Home.Load.self, from: Data(json.utf8))
+        let disk = try #require(load.disk)
+        #expect(disk.usedPercent == 96)
+        #expect(disk.freeSpace.hasPrefix("40"))
+        #expect(Home.Load.Disk(available: 0, total: 1000).usedPercent == 100)
+        #expect(Home.Load.Disk(available: 1, total: 1000).usedPercent == 99)
+        #expect(Home.Load.Disk(available: 1000, total: 1000).usedPercent == 0)
+        #expect(Home.Load.Disk(available: 0, total: 0).usedPercent == nil)
+        #expect(Home.Load.Disk(available: 2, total: 1).usedPercent == nil)
+        #expect(Home.Load.Disk(available: -1, total: 1).usedPercent == nil)
+    }
+
     @Test func groupsTheFixturesWorktreesUnderTheirRepository() throws {
         guard case let .home(home) = try WireTests.event("home") else { Issue.record("not home"); return }
         let repositories = home.repositories

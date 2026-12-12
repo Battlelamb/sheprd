@@ -312,9 +312,27 @@ public struct Home: Codable, Hashable, Sendable {
         public var memory: Int
         /// Total memory in bytes.
         public var memoryBytes: Int64? = nil
+        /// The volume holding the computer's home folder, when reported.
+        public var disk: Disk? = nil
+
+        public struct Disk: Codable, Hashable, Sendable {
+            public var available: Int64
+            public var total: Int64
+
+            /// Reserve 100% for a disk with no space left.
+            public var usedPercent: Int? {
+                guard total > 0, (0...total).contains(available) else { return nil }
+                if available == 0 { return 100 }
+                return min(99, Int(Double(total - available) * 100 / Double(total)))
+            }
+
+            public var freeSpace: String {
+                ByteCountFormatter.string(fromByteCount: available, countStyle: .file)
+            }
+        }
 
         enum CodingKeys: String, CodingKey {
-            case cores, cpu, memory
+            case cores, cpu, memory, disk
             case load5Tenths = "load5_tenths"
             case memoryBytes = "memory_bytes"
         }

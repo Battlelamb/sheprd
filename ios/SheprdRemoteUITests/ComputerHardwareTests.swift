@@ -88,6 +88,9 @@ final class ComputerHardwareTests: XCTestCase {
         )).firstMatch
         XCTAssertTrue(studioRow.waitForExistence(timeout: 5))
         XCTAssertTrue(laptopRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(studioRow.label.contains("Disk 96 percent used, 40"))
+        XCTAssertTrue(studioRow.label.contains("GB free"))
+        XCTAssertFalse(laptopRow.label.contains("percent used,"))
 
         let listingShot = XCTAttachment(screenshot: app.screenshot())
         listingShot.name = "Computers listing compact total usage"

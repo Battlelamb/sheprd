@@ -14,6 +14,8 @@ pub mod control;
 pub mod core_target;
 #[cfg(feature = "server")]
 pub mod desktop;
+#[cfg(feature = "disk")]
+pub mod disk;
 mod error;
 #[cfg(feature = "server")]
 pub mod fleet;

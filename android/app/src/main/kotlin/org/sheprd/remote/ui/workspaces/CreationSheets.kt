@@ -70,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -197,7 +198,7 @@ fun NewWorkspaceSheet(
     val recent = remember { fleet.recentWorkspace() }
 
     var selectedDevice by remember { mutableStateOf(defaultComputer(initialDevice, recent, state.machines)) }
-    var options by remember { mutableStateOf<NewOptions?>(null) }
+    var options by remember(selectedDevice) { mutableStateOf<NewOptions?>(null) }
     // The computer [options] came from, which has proven it answers.
     var loadedFrom by remember { mutableStateOf<String?>(null) }
     var loadingOptions by remember { mutableStateOf(false) }
@@ -296,7 +297,6 @@ fun NewWorkspaceSheet(
     // Read again once the computer connects, if it did not answer before.
     LaunchedEffect(selectedDevice, selectedOnline) {
         if (selectedDevice.isNotEmpty() && loadedFrom != selectedDevice) {
-            options = null
             loadingOptions = true
             error = null
             val loaded = fleet.newOptions(selectedDevice)
@@ -678,8 +678,9 @@ fun NewWorkspaceSheet(
                             }
 
                             if (backend != null) {
-                                WorkspaceMenu("Backend", backend.label, options?.offeredBackends.orEmpty(), !busy,
-                                    { it.label }) { preference = it.wire }
+                                BackendSegments(options?.offeredBackends.orEmpty(), backend, !busy) {
+                                    preference = it.wire
+                                }
                             } else if (options != null) {
                                 Text("Update Sheprd on this computer to choose a backend.",
                                     style = MaterialTheme.typography.bodySmall)
@@ -746,6 +747,31 @@ fun NewWorkspaceSheet(
                             onCreate = ::submit,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BackendSegments(
+    choices: List<WorktreeBackend>,
+    selected: WorktreeBackend,
+    enabled: Boolean,
+    select: (WorktreeBackend) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionCaption("Backend")
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            choices.forEachIndexed { index, choice ->
+                SegmentedButton(
+                    selected = choice == selected,
+                    onClick = { select(choice) },
+                    enabled = enabled,
+                    shape = SegmentedButtonDefaults.itemShape(index, choices.size),
+                    icon = {},
+                ) {
+                    Text(choice.label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                 }
             }
         }

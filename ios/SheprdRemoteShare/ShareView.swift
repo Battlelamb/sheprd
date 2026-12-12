@@ -164,6 +164,8 @@ struct ShareView: View {
                                 Text(choice.label).tag(choice)
                             }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                         if !model.terminals.isEmpty {
                             Picker("Open in", selection: Binding(
                                 get: { model.terminal },

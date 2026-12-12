@@ -7,6 +7,21 @@ import org.junit.Test
 
 class WorkspaceBackendTests {
     @Test
+    fun backendSegmentsFollowTheDestinationInDisplayOrder() {
+        val options = NewOptions(backends = listOf("tmux", "herdr-core", "future", "herdr", "tmux", "t3code"))
+        assertEquals(
+            listOf(WorktreeBackend.HERDR, WorktreeBackend.CORE, WorktreeBackend.T3, WorktreeBackend.TMUX),
+            options.offeredBackends,
+        )
+        assertEquals(WorktreeBackend.CORE, options.backend(null))
+        assertEquals(WorktreeBackend.HERDR, options.backend("herdr"))
+        val other = NewOptions(backends = listOf("tmux", "t3code"))
+        assertEquals(listOf(WorktreeBackend.T3, WorktreeBackend.TMUX), other.offeredBackends)
+        assertEquals(WorktreeBackend.T3, other.backend("herdr"))
+        assertNull(NewOptions(backends = listOf("future")).backend(null))
+    }
+
+    @Test
     fun lastAvailableThenCoreThenFirstSupported() {
         val options = NewOptions(backends = listOf("future", "herdr", "herdr-core", "tmux", "t3code"))
         assertNull(NewOptions().backend("tmux"))

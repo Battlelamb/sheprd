@@ -1,8 +1,8 @@
 import Foundation
 
 /// Wire names shared with the desktop worktree dialog.
-public enum WorktreeBackend: String, Codable, Sendable, Hashable {
-    case herdr, core = "herdr-core", tmux, t3 = "t3code"
+public enum WorktreeBackend: String, CaseIterable, Codable, Sendable, Hashable {
+    case herdr, core = "herdr-core", t3 = "t3code", tmux
 
     public var label: String {
         switch self {
@@ -32,7 +32,7 @@ public struct NewOptions: Codable, Hashable, Sendable {
     public var terminals: [String]?
 
     public var offeredBackends: [WorktreeBackend] {
-        (backends ?? []).compactMap(WorktreeBackend.init(rawValue:))
+        WorktreeBackend.allCases.filter { backends?.contains($0.rawValue) == true }
     }
 
     /// Older computers route work themselves. Never send a choice they ignore.

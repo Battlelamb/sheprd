@@ -71,6 +71,7 @@ import org.sheprd.github.GitHubTextSanitizer
 import org.sheprd.model.NewSources
 import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.WorktreeBackend
+import org.sheprd.remote.ui.workspaces.BackendSegments
 import org.sheprd.remote.ui.workspaces.WorkspaceMenu
 import org.sheprd.model.ChatStart
 import org.sheprd.model.Home
@@ -637,8 +638,9 @@ class ShareTargetActivity : FragmentActivity() {
                                     usesProvider = usesProvider,
                                     newWorktreeOptions = {
                                         if (backend != null) {
-                                            WorkspaceMenu("Backend", backend.label, options.offeredBackends, !sending,
-                                                { it.label }) { preference = it.wire }
+                                            BackendSegments(options.offeredBackends, backend, !sending) {
+                                                preference = it.wire
+                                            }
                                             if (terminals.isNotEmpty()) {
                                                 val label: (String?) -> String = { id ->
                                                     if (id == null) "Chat" else "Terminal · $id"

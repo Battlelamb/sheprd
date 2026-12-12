@@ -16,10 +16,11 @@ struct NewWorkspaceSheet: View {
     /// the desktop's ranking settles, so the form does not move under the
     /// person with every sample.
     @State private var automatic = false
-    @State private var options: NewOptions?
+    @State private var loadedOptions: NewOptions?
     /// The computer `options` came from. The form reappears after the
     /// folder picker, which restarts `load`; this keeps the chosen folder.
     @State private var loadedFrom: String?
+    private var options: NewOptions? { loadedFrom == device ? loadedOptions : nil }
     @State private var folder: String?
     /// Always a new branch when the form opens, whatever the last
     /// workspace started from: a workspace in the folder itself shares its
@@ -201,7 +202,8 @@ struct NewWorkspaceSheet: View {
                         Text(choice.label).tag(choice)
                     }
                 }
-                .pickerStyle(.menu)
+                .pickerStyle(.segmented)
+                .labelsHidden()
             } else if options != nil {
                 LabeledContent("Backend", value: "Automatic")
             }
@@ -390,7 +392,7 @@ struct NewWorkspaceSheet: View {
         let project = repository
         let name = folder.map { URL(filePath: $0).lastPathComponent }
         loadedFrom = nil
-        options = nil
+        loadedOptions = nil
         folder = nil
         problem = nil
         do {
@@ -399,7 +401,7 @@ struct NewWorkspaceSheet: View {
             if let fp = model.fleet.machines.first(where: { $0.id == device })?.computer.fingerprint.hex {
                 ShareOptionsCache.recordOptions(loaded, forComputer: fp)
             }
-            options = loaded
+            loadedOptions = loaded
             loadedFrom = device
             let home = model.fleet.machines.first { $0.id == device }?.home
             let checkout = project.flatMap { home?.checkout(ofRepository: $0) }

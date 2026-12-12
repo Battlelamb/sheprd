@@ -4,6 +4,19 @@ import Testing
 
 /// The new workspace and new chat answers, from the daemon's own types.
 @Suite struct CreateTests {
+    @Test func backendSegmentsFollowTheDestinationInDisplayOrder() {
+        var options = NewOptions(agents: [], recent: [], roots: [])
+        options.backends = ["tmux", "herdr-core", "future", "herdr", "tmux", "t3code"]
+        #expect(options.offeredBackends == [.herdr, .core, .t3, .tmux])
+        #expect(options.backend(preferring: nil) == .core)
+        #expect(options.backend(preferring: "herdr") == .herdr)
+        options.backends = ["tmux", "t3code"]
+        #expect(options.offeredBackends == [.t3, .tmux])
+        #expect(options.backend(preferring: "herdr") == .t3)
+        options.backends = ["future"]
+        #expect(options.backend(preferring: nil) == nil)
+    }
+
     @Test func backendDefaultsAndWorkspaceRequest() throws {
         var options = NewOptions(agents: [], recent: [], roots: [])
         #expect(options.backend(preferring: "tmux") == nil)

@@ -130,6 +130,53 @@ fn new_space_opens_only_the_briefed_chat_and_preserves_focus(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+fn failed_launch_forgets_its_space_after_the_caller_stops_waiting(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let shown = view.update(cx, |view, cx| {
+        view.live.snapshot = None;
+        view.live.missing_installation = true;
+        view.core_terminals.pause_spawns_for_test();
+        view.config.features.acp_chats = true;
+        view.chats.program = crate::chat::Program::Found("/opt/sheprd-acp".into());
+        let scope = scope(&view.endpoints[0]);
+        let id = view
+            .keep_workspace_in(&scope, Some("Original"), Some(Path::new("/src")), cx)
+            .unwrap();
+        view.focus_kept_workspace(&id, cx);
+        id
+    });
+    let started = cx.cx.update(|cx| {
+        start_new(
+            &Caller::default(),
+            Some("codex".into()),
+            Destination::Space("Abandoned".into()),
+            None,
+            cx,
+        )
+    });
+    let Started::Opening(opening) = started else {
+        panic!("expected a pending chat space");
+    };
+    // The caller hangs up or times out: its watch, and so its wait, is dropped.
+    drop(opening);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let (Purpose::Tab { workspace, .. }, _) =
+                view.core_terminals.last_wanted_for_test().unwrap()
+            else {
+                panic!("expected tab");
+            };
+            let doomed = workspace.clone();
+            assert!(view.is_kept_workspace(&doomed));
+            view.finish_wanted_for_test(Err(sheprd_core_client::Error::Busy), window, cx);
+            assert!(view.core_terminals.last_wanted_for_test().is_none());
+            assert!(!view.is_kept_workspace(&doomed));
+            assert_eq!(view.kept_in_front(), Some(shown.as_str()));
+        })
+    });
+}
+
+#[gpui::test]
 fn refused_new_space_never_leaves_a_shell_or_empty_space(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(fixture_window);
     let count = view.update(cx, |view, cx| {

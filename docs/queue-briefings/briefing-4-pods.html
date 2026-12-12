@@ -81,7 +81,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
    <tr><td><code>sheprd/local/tests</code></td><td>tests chosen from the changes, e.g. "1,412 of 19,172 · 3m10s"</td></tr>
    <tr><td><code>sheprd/confidence</code></td><td>the score as the description; it goes green above the threshold</td></tr>
   </table>
-  <p class="note">Commit statuses work with your token; check runs would need a GitHub App. <b>Logs stay on this computer</b>, because terminal output can be private. The PR gets the summary and the names of failing tests, and the rail links to the full log.</p>
+  <p class="note">Statuses come from a queue GitHub App whose key agents can't read (agents already hold your GitHub CLI token, so a status posted with it would prove nothing); the rulesets require that app as the source. <b>Logs stay on this computer</b>, because terminal output can be private. The PR gets the summary and the names of failing tests, and the rail links to the full log.</p>
  </div>
  <div class="rail" id="railmock">
   <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px">
@@ -146,7 +146,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
   <table><tr><th>What a pod changes</th><th>Effect</th></tr>
    <tr><td><b>Conflicts are avoided, not merged</b></td><td>Two features touching <code>web.rs</code> become a few minutes of lock wait while they're being written, not a merge conflict an hour later.</td></tr>
    <tr><td><b>The shared target dir works</b></td><td>Inside one worktree there's one checkout and one target dir, so nothing overwrites anything. Pods with 5–8 agents cut 30 target dirs to about 5.</td></tr>
-   <tr><td><b>The pod is the group</b></td><td>The pod branch already contains all of its features built together, so the pod's worktree acts as its check slot and the build is already warm.</td></tr>
+   <tr><td><b>The pod is the group</b></td><td>The pod branch already contains all of its features built together, so its check slot, a separate checkout pinned to the pod's candidate commit, stays warm between cuts. Checks never build the worktree agents are still editing.</td></tr>
    <tr><td><b>Git writes are serialized</b></td><td>Agents share one index, so <code>git add</code> and <code>git commit</code> are locked too (<code>sheprd lock</code> already coordinates Git writes across tabs); each agent commits only the paths it holds.</td></tr>
   </table>
  </div></div>

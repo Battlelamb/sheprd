@@ -82,13 +82,13 @@ pull requests from forks (they keep today's CI and review path).
 | --- | --- |
 | Branches | `dev` and `main`. Agent pull requests target `dev`. A group lands on `dev` after the full Linux suite passes; `dev` fast-forwards to `main` after every platform passes. Releases are cut from `main` only. |
 | Pull request CI | None on agent pull requests: they stay drafts, which every workflow already skips (`ci.yml`'s `zizmor` and `commits` gates, and the `draft != true` check in `android`, `ios`, `nix`, `supply-chain`, `updater`, and both relay image workflows). |
-| Evidence on a pull request | Commit statuses posted by the queue daemon from checks it ran itself, never an agent's claim: `sheprd/local/lint`, `sheprd/local/clippy`, `sheprd/local/cross`, `sheprd/local/tests`, and `sheprd/confidence`. Each names the head SHA and tree hash it checked. Commit statuses need only the person's token; check runs would need a GitHub App. |
+| Evidence on a pull request | Commit statuses posted by the queue daemon from checks it ran itself, never an agent's claim: `sheprd/local/lint`, `sheprd/local/clippy`, `sheprd/local/cross`, `sheprd/local/tests`, and `sheprd/confidence`. Each names the head SHA and tree hash it checked. They are posted by a queue GitHub App whose key agents cannot read (see "Safety and bounds"), and the rulesets require that app as the statuses' source. |
 | Logs | Stay on the computer that ran them, as terminal output may be private. GitHub gets a summary and the names of failing tests; the rail links to the full log. |
 | Where checks build | **Check slots**: two or three persistent checkouts on this computer, each with its own warm `target/`, that switch to the branch under test. Agent worktrees run `cargo check` only. Never one `target/` for several worktrees: workspace crates get the same artifact hash in each (repo memory records a stale test binary run this way), and Cargo's build lock would make them build one at a time. |
 | Groups | By tag: agents started together on one theme share a tag and form one group. Otherwise by area. A group is a review unit and decides which platforms run early. The code is one connected component, so groups do not build in parallel: they land through one train. |
 | Group size and timing | Adaptive, not fixed: the queue fills a group until its predicted chance of passing falls to a target, and cuts it early or late from how many agents are still working, how loaded this computer is, and how busy the runners are (see "Adapting to load"). |
 | The same commit on several branches | Counted once: the queue compares patch IDs (`git patch-id`), so a commit two branches both carry is neither merged twice nor blamed twice. |
-| Pods | Several agents share one worktree, one tab each, coordinated by `sheprd lock`; Sheprd suggests pods when worktrees overlap (see "Suggesting pods"). Each commit carries a `Sheprd-Feature:` trailer and touches only paths its agent holds. The queue cuts one pull request per feature out of the pod branch. A pod's worktree is its group's check slot. |
+| Pods | Several agents share one worktree, one tab each, coordinated by `sheprd lock`; Sheprd suggests pods when worktrees overlap (see "Suggesting pods"). Each commit carries a `Sheprd-Feature:` trailer and touches only paths its agent holds. The queue cuts one pull request per feature out of the pod branch. A pod's checks run in its own check slot, a separate checkout pinned to the pod's candidate commit and kept warm between cuts, never in the worktree agents are editing. |
 | Finding the culprit | Merge conflict while building the group; then crate and module ownership of the failing test; then splitting the group on the warm build. A test that fails only together with another change goes to both agents, naming the other. |
 | Mechanical failures | Fixed on the group branch by a fixer agent the queue starts (formatting, `clippy --fix`, conflicts in one-entry-per-file folders); only failures that need a real code change go back to the feature's agent. |
 | Flakes | Retried once. A quarantine list, seeded from the flaky tests repo memory names; a quarantined test never counts against a pull request. |
@@ -239,9 +239,18 @@ on `dev` (`Revert "…"` with the original subject), sends it back to its
 agent, and runs again. A test known to be flaky on that platform is retried
 first.
 
-`ci.yml` needs `train/main` added to its `push` branches with the same full
-matrix as `main`, and `main`'s own push run becomes redundant for commits
-the train already verified. Keep a nightly full run on `main`.
+Setup, all in phase 3:
+
+- `ci.yml`: add `train/main` to the `push` branches, and add
+  `github.ref == 'refs/heads/train/main'` beside `refs/heads/main` in each
+  job's `if:` gate. Those gates also require pushes by `penso`; the queue
+  pushes `train/main` as the person, so they still hold.
+- `ios.yml` and `android.yml`: add `train/main` to their `push` branches
+  and drop their path filters for it, so every train gets both apps' tests.
+  Their publishing jobs (`testflight`, `publish`, `play-internal`,
+  `play-alpha`) keep their `refs/heads/main` gate and never run on a train.
+- `main`'s own push run becomes redundant for commits the train already
+  verified. Keep a nightly full run on `main`.
 
 ## Finding the culprit
 
@@ -484,7 +493,15 @@ from GitHub, except for score history.
 - `dev` and `main` are protected by rulesets that require the queue's
   statuses. GitHub applies required status checks to pushes, so the queue
   can fast-forward without a bypass; confirm this in phase 0.
-- Only checks the daemon ran produce statuses. An agent cannot post one.
+- Only checks the daemon ran produce statuses. Agents already hold the
+  person's GitHub CLI credentials, so a status posted with that token
+  proves nothing: an agent could post the same name. The queue's statuses
+  come from a **queue GitHub App** instead, and the rulesets on `dev` and
+  `main` require each status from that app. The app's private key lives
+  where agents and checked code cannot read it: on macOS a keychain item
+  whose access list names only the daemon binary; on Linux a separate user
+  that runs the daemon. Until that exists, `sheprd/local/*` is a convention
+  the rail shows, not a gate.
 - Pull requests from forks never enter the queue; they keep today's CI.
 - At most `slots` builds at once on this computer, and one job per runner.
 - Closing Sheprd's window leaves the daemon running; a running stage
@@ -496,7 +513,7 @@ from GitHub, except for score history.
 | Phase | Builds | Done when |
 | --- | --- | --- |
 | 0 · Measure | Warm slot build and the full Linux suite on this computer; a warm macOS build on one Mac mini VM; whether a fast-forward to `dev` marks a draft pull request merged; whether the ruleset accepts the fast-forward | Real numbers replace the estimates above |
-| 1 · Evidence | Split the hot files; check slots; statuses; module-level test selection; the rail panel | Every agent pull request shows `sheprd/local/*` and a score |
+| 1 · Evidence | Split the hot files; check slots; the queue GitHub App and its statuses; module-level test selection; the rail panel | Every agent pull request shows `sheprd/local/*` and a score |
 | 2 · Queue | Groups, `dev`, culprit finding, fixer agent, notes with successors, change trailers, the operation log and undo, inbox, board, CLI | A day of agent pull requests lands without a manual merge |
 | 3 · Pods and platforms | Pods, work events in the Traces journal, pod suggestions across hosts, merging worktrees into pods with their sessions, follow; `train/main` on the Mac minis; check staging; nightly runs; the jj spike | `main` stage under ~20 minutes, hosted minutes near zero |
 | 4 · Smaller build | Hunk-level routing in pods; one feature set per platform where possible; one test binary per crate; a dylib experiment for test builds; splitting `sheprd-gpui`; the coverage map | A typical pull request checks in under 3 minutes |

@@ -17,6 +17,16 @@ struct MobileRelease: Decodable, Identifiable, Sendable {
     static var versionName: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
     static var buildNumber: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "" }
 
+    /// Where to name the installed build when no release row can carry the
+    /// Installed badge: in the beta header, or on its own once betas are promoted.
+    enum InstalledLabel: Equatable { case none, beta, alone }
+
+    static func installedLabel(_ releases: [Self], build: String) -> InstalledLabel {
+        guard let first = releases.first else { return .none }
+        if releases.contains(where: { $0.version != nil && $0.build == build }) { return .none }
+        return first.builds == nil ? .alone : .beta
+    }
+
     static func decode(_ data: Data) throws -> [Self] {
         guard data.count <= limit else { throw URLError(.dataLengthExceedsMaximum) }
         let releases = try JSONDecoder().decode([Self].self, from: data)
@@ -77,6 +87,10 @@ struct ChangelogView: View {
                 ProgressView("Loading release notes…")
             }
             let production = releases.filter { $0.version != nil }
+            let installed = MobileRelease.installedLabel(releases, build: MobileRelease.buildNumber)
+            if installed == .alone {
+                Section { installedText }
+            }
             if let beta = releases.first, let builds = beta.builds {
                 Section {
                     HStack(spacing: Tokens.Space.l) {
@@ -90,10 +104,7 @@ struct ChangelogView: View {
                             let count = builds == 1 ? "1 build" : "\(builds) builds"
                             Text(production.first?.version.map { "\(count) since \($0)" } ?? count)
                                 .font(.subheadline).foregroundStyle(.secondary)
-                            if !production.contains(where: { $0.build == MobileRelease.buildNumber }) {
-                                Text("Installed · \(MobileRelease.versionName) (\(MobileRelease.buildNumber))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
+                            if installed == .beta { installedText }
                         }
                     }
                     notes(beta)
@@ -135,6 +146,11 @@ struct ChangelogView: View {
                 if !Task.isCancelled { failed = true }
             }
         }
+    }
+
+    private var installedText: some View {
+        Text("Installed · \(MobileRelease.versionName) (\(MobileRelease.buildNumber))")
+            .font(.caption).foregroundStyle(.secondary)
     }
 
     @ViewBuilder private func notes(_ release: MobileRelease) -> some View {

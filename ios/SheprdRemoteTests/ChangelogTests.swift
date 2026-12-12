@@ -22,4 +22,14 @@ final class ChangelogTests: XCTestCase {
         }
         XCTAssertThrowsError(try MobileRelease.decode(Data(repeating: 32, count: 512 * 1024 + 1)))
     }
+
+    func testInstalledBuildStaysLabelledAfterItsBetasArePromoted() throws {
+        let both = try MobileRelease.decode(Data("[\(beta),\(stable)]".utf8))
+        let promoted = try MobileRelease.decode(Data("[\(stable)]".utf8))
+        XCTAssertEqual(MobileRelease.installedLabel(both, build: "41"), .beta)
+        XCTAssertEqual(MobileRelease.installedLabel(promoted, build: "41"), .alone)
+        XCTAssertEqual(MobileRelease.installedLabel(both, build: "42"), .none)
+        XCTAssertEqual(MobileRelease.installedLabel(promoted, build: "42"), .none)
+        XCTAssertEqual(MobileRelease.installedLabel([], build: "41"), .none)
+    }
 }

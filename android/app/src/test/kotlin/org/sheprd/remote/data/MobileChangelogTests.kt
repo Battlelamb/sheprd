@@ -27,4 +27,15 @@ class MobileChangelogTests {
         }
         assertThrows(IllegalArgumentException::class.java) { MobileChangelog.decode(ByteArray(512 * 1024 + 1)) }
     }
+
+    @Test
+    fun installedBuildStaysLabelledAfterItsBetasArePromoted() {
+        val both = MobileChangelog.decode("[$beta,$stable]".encodeToByteArray())
+        val promoted = MobileChangelog.decode("[$stable]".encodeToByteArray())
+        assertEquals(InstalledLabel.BETA, MobileChangelog.installedLabel(both, "20261210.540"))
+        assertEquals(InstalledLabel.ALONE, MobileChangelog.installedLabel(promoted, "20261210.540"))
+        assertEquals(InstalledLabel.NONE, MobileChangelog.installedLabel(both, "20261211.550"))
+        assertEquals(InstalledLabel.NONE, MobileChangelog.installedLabel(promoted, "20261211.550"))
+        assertEquals(InstalledLabel.NONE, MobileChangelog.installedLabel(emptyList(), "20261210.540"))
+    }
 }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.sheprd.remote.BuildConfig
 import org.sheprd.remote.R
+import org.sheprd.remote.data.InstalledLabel
 import org.sheprd.remote.data.MobileChange
 import org.sheprd.remote.data.MobileChangelog
 import org.sheprd.remote.data.MobileRelease
@@ -89,7 +90,14 @@ internal fun ChangelogPage() {
             item { Text("Loading release notes…") }
         }
         val latest = releases.firstOrNull { it.version != null }
-        val installedRelease = releases.any { it.version == BuildConfig.VERSION_NAME }
+        val installed = MobileChangelog.installedLabel(releases, BuildConfig.VERSION_NAME)
+        if (installed == InstalledLabel.ALONE) {
+            item {
+                SettingsCardItem(SettingsItemPosition.SINGLE) {
+                    InstalledText(Modifier.padding(Tokens.Space.xl))
+                }
+            }
+        }
         releases.forEachIndexed { index, release ->
             val open = release.id in expanded
             val changes = release.changes
@@ -100,7 +108,7 @@ internal fun ChangelogPage() {
                     position = SettingsItemPosition.FIRST,
                     modifier = if (index > 0 && release !== latest) Modifier.padding(top = Tokens.Space.xl) else Modifier,
                 ) {
-                    ReleaseHeader(release, latest?.version, previous, installedRelease)
+                    ReleaseHeader(release, latest?.version, previous, installed == InstalledLabel.BETA)
                 }
             }
             if (total == 0) {
@@ -141,7 +149,7 @@ internal fun ChangelogPage() {
 }
 
 @Composable
-private fun ReleaseHeader(release: MobileRelease, latest: String?, previous: String?, installedRelease: Boolean) {
+private fun ReleaseHeader(release: MobileRelease, latest: String?, previous: String?, showInstalled: Boolean) {
     val type = MaterialTheme.typography
     val colors = MaterialTheme.colorScheme
     Row(
@@ -158,9 +166,7 @@ private fun ReleaseHeader(release: MobileRelease, latest: String?, previous: Str
                 Text("Recent betas", style = type.titleLarge)
                 val count = if (release.builds == 1) "1 build" else "${release.builds} builds"
                 Text(if (latest == null) count else "$count since $latest", style = type.bodySmall, color = colors.onSurfaceVariant)
-                if (!installedRelease) {
-                    Text("Installed · ${BuildConfig.VERSION_NAME}", style = type.labelMedium, color = colors.onSurfaceVariant)
-                }
+                if (showInstalled) InstalledText()
             }
         } else {
             Column(Modifier.weight(1f)) {
@@ -173,6 +179,16 @@ private fun ReleaseHeader(release: MobileRelease, latest: String?, previous: Str
             }
         }
     }
+}
+
+@Composable
+private fun InstalledText(modifier: Modifier = Modifier) {
+    Text(
+        "Installed · ${BuildConfig.VERSION_NAME}",
+        modifier,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

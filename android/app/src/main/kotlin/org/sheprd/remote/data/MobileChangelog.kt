@@ -24,11 +24,21 @@ internal data class MobileRelease(
     val id: String get() = version ?: "beta"
 }
 
+/** Where to name the installed build when no release row can carry the Installed badge. */
+internal enum class InstalledLabel { NONE, BETA, ALONE }
+
 internal object MobileChangelog {
     private const val FILE = "android-changelog.json"
     private const val LIMIT = 512 * 1024
     private val http by lazy {
         OkHttpClient.Builder().followRedirects(false).callTimeout(10, TimeUnit.SECONDS).build()
+    }
+
+    /** In the beta header, or on its own once the betas around it are promoted. */
+    fun installedLabel(releases: List<MobileRelease>, version: String): InstalledLabel {
+        val first = releases.firstOrNull() ?: return InstalledLabel.NONE
+        if (releases.any { it.version == version }) return InstalledLabel.NONE
+        return if (first.builds == null) InstalledLabel.ALONE else InstalledLabel.BETA
     }
 
     fun decode(data: ByteArray): List<MobileRelease> {

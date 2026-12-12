@@ -137,6 +137,7 @@ private data class ChatScreenMeta(
     val hostName: String? = null,
     val linkDiagnostic: String? = null,
     val secrets: List<Home.Secret> = emptyList(),
+    val devices: List<org.sheprd.model.Simulator> = emptyList(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -173,6 +174,7 @@ fun ChatScreen(
                 computerName = computer?.computer?.name.orEmpty(),
                 hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
                 linkDiagnostic = computer?.diagnostic,
+                devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
                 secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
             )
         }.distinctUntilChanged()
@@ -215,6 +217,10 @@ fun ChatScreen(
     // The agent picked while this chat's agent answered, switched to once that turn ends.
     val nextAgents by fleet.agentPicks.next.collectAsState()
     var showActivityPanel by remember { mutableStateOf(false) }
+    var showDevices by remember(key) { mutableStateOf(false) }
+    if (showDevices) {
+        DeviceViewer(fleet, key, meta.devices, meta.computerName, meta.link == MachineLinkState.ONLINE) { showDevices = false }
+    }
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
     val liveMachineState = remember(key) { LiveMachineViewerState() }
@@ -519,6 +525,11 @@ fun ChatScreen(
                             Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
                         }
                     }
+                    if (meta.devices.isNotEmpty()) {
+                        IconButton(onClick = { showDevices = true }) {
+                            DeviceCount(meta.devices.size)
+                        }
+                    }
                     if (activeMachine != null) {
                         LiveMachineToolbarAction(
                             machine = activeMachine,
@@ -592,7 +603,7 @@ fun ChatScreen(
             ChatLinkBanner(meta.link, meta.computerName.ifBlank { "this computer" }, meta.linkDiagnostic)
 
             // Live VM session preview card (zero frames fetched while collapsed)
-            if (showLiveMachine && activeMachine != null) {
+            if (showLiveMachine && !showDevices && activeMachine != null) {
                 LiveMachineCard(
                     fleet = fleet,
                     device = key.device,

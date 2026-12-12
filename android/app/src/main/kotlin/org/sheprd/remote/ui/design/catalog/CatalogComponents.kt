@@ -367,6 +367,17 @@ internal fun ControlsPage() {
         org.sheprd.remote.ui.design.InboxSelectionBar(3, 2, 2, 0, false) {}
         org.sheprd.remote.ui.design.InboxSelectionBar(0, 0, 0, 2, true) {}
     }
+    CatalogSection("Browser control") {
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, false) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(true, false) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, true) {}
+    }
+    CatalogSection("Device control") {
+        org.sheprd.remote.ui.chat.DeviceCount(2)
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, false, device = true) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(true, false, device = true) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, true, device = true) {}
+    }
     CatalogSection("Buttons") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             SheprdButton("Pair", onClick = {})

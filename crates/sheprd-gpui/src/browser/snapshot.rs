@@ -28,6 +28,20 @@ pub(crate) use macos::{capture, ready};
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{capture, ready};
 
+#[cfg(target_os = "macos")]
+pub(super) fn phone_jpeg(capture: Capture) -> Option<String> {
+    use base64::Engine as _;
+    let image = macos::decode(&capture.0.0)?
+        .thumbnail(1280, 1280)
+        .into_rgb8();
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 70)
+        .encode_image(&image)
+        .ok()?;
+    (bytes.len() <= sheprd_remote_control::control::machines::MAX_FRAME_JPEG_BYTES)
+        .then(|| base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 /// Turns a main-thread capture into PNG bytes, scaled down to at most
 /// [`MAX_SIDE`] pixels a side. Decoding and encoding belong on a background
 /// thread.

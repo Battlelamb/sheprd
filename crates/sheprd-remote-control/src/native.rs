@@ -5,7 +5,7 @@
 
 pub(crate) mod automations;
 pub(crate) mod browser_page;
-mod browsers;
+pub(crate) mod browsers;
 pub(crate) mod changes;
 pub(crate) mod chat_moves;
 pub(crate) mod context;

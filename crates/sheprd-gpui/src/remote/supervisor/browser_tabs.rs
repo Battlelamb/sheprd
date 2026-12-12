@@ -40,6 +40,7 @@ impl SheprdWindow {
             .filter(|css| css.len() <= MAX_THEME_BYTES)
             .unwrap_or_default();
         let update = BrowserTabs {
+            live: cfg!(target_os = "macos"),
             boot_id,
             tabs,
             theme_css,

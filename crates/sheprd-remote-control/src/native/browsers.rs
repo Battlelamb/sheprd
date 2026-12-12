@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Browser {
     /// The desktop's tab id.
     pub(crate) tab: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) live: Option<bool>,
     pub(crate) title: String,
     pub(crate) kind: BrowserKind,
     /// A web page's address, as the desktop shows it.
@@ -41,14 +43,14 @@ impl Home {
                 .tabs
                 .iter()
                 .filter(|tab| tab.workspace_id == workspace.id)
-                .map(Browser::of)
+                .map(|tab| Browser::of(tab, tabs.live))
                 .collect();
         }
     }
 }
 
 impl Browser {
-    fn of(tab: &BrowserTab) -> Self {
+    fn of(tab: &BrowserTab, live: bool) -> Self {
         let (kind, url, start, fallback) = match &tab.page {
             TabPage::File { entry, .. } => {
                 let name = entry.rsplit('/').next().unwrap_or(entry).to_owned();
@@ -75,6 +77,7 @@ impl Browser {
         };
         Self {
             tab: tab.id.to_string(),
+            live: (live && kind == BrowserKind::Web).then_some(true),
             title,
             kind,
             url,
@@ -94,4 +97,67 @@ fn file_start(entry: &str) -> String {
         .split('/')
         .map(|part| format!("/{}", percent_encoding::utf8_percent_encode(part, SEGMENT)))
         .collect()
+}
+
+use crate::{
+    control::{
+        browser_live::{Answer, Ask, Command},
+        changes::AskId,
+    },
+    web::{Device, Shared},
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+
+/// Session commands are never forwarded to a page. Device identity and the
+/// tab's current workspace come from the authenticated host, not the client.
+pub(crate) async fn live(
+    State(state): State<Shared>,
+    Device(device): Device,
+    Path(tab): Path<u64>,
+    Json(command): Json<Command>,
+) -> Result<Json<Answer>, StatusCode> {
+    if !command.valid() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let boot = state.hub.layout().boot.clone();
+    {
+        let tabs = state.browser_tabs.borrow();
+        if state.demo
+            || !tabs.live
+            || tabs.boot_id != boot
+            || !tabs.get(tab).is_some_and(|page| {
+                page.workspace_id == command.workspace && matches!(page.page, TabPage::Web { .. })
+            })
+        {
+            return Err(StatusCode::NOT_FOUND);
+        }
+    }
+    let name = state
+        .auth()
+        .devices()
+        .get(&device)
+        .ok_or(StatusCode::FORBIDDEN)?
+        .name
+        .clone();
+    let mut pending = state
+        .changes
+        .ask_browser(Ask {
+            id: AskId(0),
+            boot,
+            tab,
+            device,
+            name,
+            command,
+        })
+        .map_err(|e| e.status())?;
+    tokio::time::timeout(std::time::Duration::from_secs(3), pending.answer())
+        .await
+        .ok()
+        .flatten()
+        .map(Json)
+        .ok_or(StatusCode::GATEWAY_TIMEOUT)
 }

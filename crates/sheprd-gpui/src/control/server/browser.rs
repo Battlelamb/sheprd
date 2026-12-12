@@ -300,6 +300,13 @@ pub(super) fn reload(caller: &Caller, cx: &mut App) -> Response {
         .try_global::<crate::browser::Store>()
         .map(|store| store.opened_by(&pane).map(|tab| tab.id).collect())
         .unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    if tabs
+        .iter()
+        .any(|id| crate::browser::live::controlled(*id, cx))
+    {
+        return Response::error(ErrorCode::Busy, "A phone is controlling this tab");
+    }
     for handle in main_windows(cx) {
         let _ = handle.update(cx, |view, _, _| view.reload_browser_tabs(&tabs));
     }

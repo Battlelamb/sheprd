@@ -45,6 +45,17 @@ struct CatalogControls: View {
                     IconCircleButton(systemImage: "stop.fill", label: "Stop", prominent: true, tint: Home.AgentStatus.blocked.color) {}
                 }
             }
+            CatalogSection(title: "Browser control", note: "The active controller stays visible.") {
+                BrowserControlBar(control: false, busy: false) {}
+                BrowserControlBar(control: true, busy: false) {}
+                BrowserControlBar(control: false, busy: true) {}
+            }
+            CatalogSection(title: "Device control", note: "A separate grant is required for input.") {
+                DeviceCount(count: 2)
+                BrowserControlBar(control: false, busy: false, device: true) {}
+                BrowserControlBar(control: true, busy: false, device: true) {}
+                BrowserControlBar(control: false, busy: true, device: true) {}
+            }
             CatalogSection(title: "Filters", note: "Chips combine; a segmented control picks one of 2–4 views.") {
                 PillFlow {
                     ForEach(["Unread", "studio", "air", "Favorites"], id: \.self) { name in

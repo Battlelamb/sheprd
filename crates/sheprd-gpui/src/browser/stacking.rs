@@ -274,6 +274,26 @@ impl Router {
         }
     }
 
+    /// A hidden WKWebView can still become first responder through a DOM
+    /// focus event. Keep the very same view out of the responder chain for
+    /// the entire phone lease. The router stays in the window for restoration.
+    pub(super) fn set_phone_control(&self, active: bool) {
+        let RouterIvars { page, gpui, .. } = self.ivars();
+        if active {
+            self.release_keyboard();
+            page.removeFromSuperview();
+        } else if page.window().is_none() {
+            // SAFETY: read the live router's parent on the AppKit thread.
+            if let Some(parent) = unsafe { self.superview() } {
+                parent.addSubview_positioned_relativeTo(
+                    page,
+                    NSWindowOrderingMode::Below,
+                    Some(gpui),
+                );
+            }
+        }
+    }
+
     pub(crate) fn remove(&self) {
         self.removeFromSuperview();
     }

@@ -871,6 +871,7 @@ impl Render for SheprdWindow {
             // After every chat and mounted region, reconcile hosted state.
             root.extend(self.hosted_frame_sweeps(cx));
         }
+        root.extend(self.device_banner(cx).map(IntoElement::into_any_element));
         root.extend(
             crate::agent_guidance::banner(&self.agent_guidance, &self.theme, window, cx)
                 .map(IntoElement::into_any_element),

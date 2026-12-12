@@ -32,6 +32,13 @@ fn no_pages() -> Response {
 /// The tab `id`, if it is a page: a web address or a local file.
 fn page_tab(id: u64, cx: &App) -> Result<Tab, Response> {
     let tab = find(id, cx)?;
+    #[cfg(target_os = "macos")]
+    if crate::browser::live::controlled(tab.id, cx) {
+        return Err(Response::error(
+            ErrorCode::Busy,
+            "A phone is controlling this tab",
+        ));
+    }
     if !kind(&tab).is_page() {
         return Err(Response::error(
             ErrorCode::InvalidRequest,

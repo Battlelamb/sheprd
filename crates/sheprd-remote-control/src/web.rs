@@ -434,8 +434,16 @@ pub(crate) fn router(state: Shared) -> Router {
             get(crate::native::machines::frame),
         )
         .route(
+            "/api/v2/simulators/{id}/live",
+            post(crate::native::displays::device_live).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
             "/api/v2/displays/{id}/frame",
             get(crate::native::displays::frame),
+        )
+        .route(
+            "/api/v2/browser/{tab}/live",
+            post(crate::native::browsers::live).layer(DefaultBodyLimit::max(12 * 1024)),
         )
         .route(
             "/api/v2/browser/{tab}/page",

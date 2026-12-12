@@ -11,6 +11,7 @@ struct WorkspaceScreen: View {
     @Environment(\.stackPush) private var stackPush
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let key: WorkspaceKey
+    @State private var liveTab: Home.Browser?
     @State private var agents: [AgentChoice] = []
     /// What a tap is starting: an agent's id, or `terminal`.
     @State private var starting: String?
@@ -166,7 +167,17 @@ struct WorkspaceScreen: View {
                     }
                 }
                 ForEach(workspace.browserTabs) { browser in
-                    if browser.served {
+                    if browser.live == true && browser.kind == .web {
+                        Button { liveTab = browser } label: {
+                            WorkspaceRowLabel {
+                                HStack {
+                                    BrowserRowLabel(browser: browser)
+                                    Spacer()
+                                    Image(systemName: "desktopcomputer")
+                                }
+                            }
+                        }.tint(.primary)
+                    } else if browser.served {
                         RouteLink(.browser(BrowserKey(device: key.device, tab: browser.tab), title: browser.title)) {
                             WorkspaceRowLabel(showsDisclosure: opener == nil) { BrowserRowLabel(browser: browser) }
                         }
@@ -191,6 +202,11 @@ struct WorkspaceScreen: View {
         }
         // Tabs the computer opens or closes slide in and out, and the
         // count rolls, rather than the rows jumping into place.
+        .fullScreenCover(item: $liveTab) { tab in
+            NavigationStack {
+                LiveBrowserScreen(key: key, tab: tab)
+            }
+        }
         .animation(reduceMotion ? nil : .snappy, value: chats.map(\.id) + terminals.map(\.id) + workspace.browserTabs.map { "browser \($0.tab)" })
         // The iPad shows this screen in a sheet, which the app's own link
         // browsing cannot open over.

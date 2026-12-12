@@ -12,7 +12,7 @@ overview-snoozed = Snoozed
 overview-settled = Settled
 overview-closed = Closed
 overview-alerts = Recent alerts
-# The row agents idle for over an hour fold into.
+# The row agents idle for over half an hour fold into.
 overview-long-idle = +{ $count } idle
 # A row's third line when the agent's integration says nothing of what it
 # does: its name, then its state, as "pi · blocked".
@@ -43,6 +43,16 @@ overview-wakes = Wakes { $time }
 overview-woke = Woke
 # A failed orchestrator run; $title is its issue or pull request.
 overview-run-failed = Run failed: { $title }
+# Hides a failed run's notice for the rest of the session.
+overview-run-dismiss = Dismiss
+# Under the failed runs' notice, when more failed than it lists.
+overview-runs-more = { $count ->
+        [one] +{ $count } more failed run
+       *[other] +{ $count } more failed runs
+    }
+# The Fleet Strip's pill that hosts out of reach fold into.
+overview-hosts-offline = +{ $count } offline
+overview-hosts-offline-hide = Hide offline
 
 # Commits the branch is ahead of and behind its upstream.
 overview-inspector-drift = ↑{ $ahead } ↓{ $behind }

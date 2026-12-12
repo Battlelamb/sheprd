@@ -39,6 +39,15 @@ class WorkspaceBackendTests {
     }
 
     @Test
+    fun terminalPromptWaitComesAfterCheckoutAndLeavesTimeToPollTheResult() {
+        val request = NewWorkspaceRequest(cwd = "/a", agent = "codex", prompt = "hello")
+        assertEquals(90_000L, request.shareCreationTimeoutMs)
+        val terminal = request.copy(opens = "shell", backend = "herdr-core", terminal = "claude")
+        assertEquals(210_000L, terminal.shareCreationTimeoutMs)
+        assertEquals(90_000L, terminal.copy(prompt = " ").shareCreationTimeoutMs)
+    }
+
+    @Test
     fun shareTerminalsOnlyAcceptHerdr2Text() {
         val options = NewOptions(terminals = listOf("codex", "claude"))
         assertEquals(options.terminals, options.shareTerminals(WorktreeBackend.CORE, false))

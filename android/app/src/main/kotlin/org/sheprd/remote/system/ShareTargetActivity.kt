@@ -638,7 +638,7 @@ class ShareTargetActivity : FragmentActivity() {
                                     usesProvider = usesProvider,
                                     newWorktreeOptions = {
                                         if (backend != null) {
-                                            BackendSegments(options.offeredBackends, backend, !sending) {
+                                            BackendSegments(options?.offeredBackends.orEmpty(), backend, !sending) {
                                                 preference = it.wire
                                             }
                                             if (terminals.isNotEmpty()) {

@@ -322,6 +322,12 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         self.find = find
     }
 
+    /// Keep the checkout budget, then allow 90s for agent readiness and 30s for delivery and polling.
+    public var shareCreationTimeout: Duration {
+        terminal != nil && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? .seconds(210) : .seconds(90)
+    }
+
     /// The name of a workspace in no project: the title typed, or else the
     /// first prompt's first line, shortened, as its home folder's name
     /// would say nothing of it; nil when both are blank. Tabs and other

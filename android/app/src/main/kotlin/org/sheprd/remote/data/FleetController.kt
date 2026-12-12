@@ -914,7 +914,7 @@ class FleetController(
             val created = try {
                 val accepted = client.startCreation(built, bearer)
                 onStep(accepted.step)
-                awaitCreation(client, bearer, accepted.id, onStep)
+                awaitCreation(client, bearer, accepted.id, built.shareCreationTimeoutMs, onStep)
             } catch (e: org.sheprd.remote.net.RemoteStatusException) {
                 if (e.statusCode == 404) client.createWorkspace(built, bearer) else throw e
             }
@@ -944,11 +944,12 @@ class FleetController(
         client: RemoteClient,
         bearer: String,
         id: String,
+        timeoutMs: Long,
         onStep: (String) -> Unit,
-    ): org.sheprd.model.Created {
-        val deadlineMs = System.currentTimeMillis() + 90_000L
+    ): Created {
+        val deadlineMs = android.os.SystemClock.elapsedRealtime() + timeoutMs
         var lastStep: String? = null
-        while (System.currentTimeMillis() < deadlineMs) {
+        while (android.os.SystemClock.elapsedRealtime() < deadlineMs) {
             val status = client.creationStatus(id, bearer)
             if (status.step != lastStep) {
                 lastStep = status.step

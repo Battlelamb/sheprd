@@ -144,6 +144,7 @@ enum BackgroundCommands {
             onStep?(accepted.step)
             created = try await awaitCreation(
                 id: accepted.id,
+                timeout: built.shareCreationTimeout,
                 client: session.client,
                 bearer: session.token,
                 onStep: onStep
@@ -170,11 +171,12 @@ enum BackgroundCommands {
 
     private static func awaitCreation(
         id: String,
+        timeout: Duration,
         client: RemoteClient,
         bearer: String,
         onStep: (@Sendable (CreationStep) -> Void)?
     ) async throws -> Created {
-        let deadline = ContinuousClock.now + .seconds(90)
+        let deadline = ContinuousClock.now + timeout
         var lastStep: CreationStep?
         while ContinuousClock.now < deadline {
             try Task.checkCancellation()

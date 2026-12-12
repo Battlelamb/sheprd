@@ -578,6 +578,10 @@ data class NewWorkspaceRequest(
     val base: String? = null,
     val terminal: String? = null,
 ) {
+    /** Keep the checkout budget, then allow 90s for agent readiness and 30s for delivery and polling. */
+    val shareCreationTimeoutMs: Long
+        get() = if (terminal != null && prompt.isNotBlank()) 210_000L else 90_000L
+
     @Serializable
     data class Source(
         val kind: String,

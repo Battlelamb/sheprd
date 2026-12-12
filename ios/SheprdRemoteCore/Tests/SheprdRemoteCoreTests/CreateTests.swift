@@ -37,6 +37,17 @@ import Testing
         #expect(object["terminal"] == "claude")
     }
 
+    @Test func terminalPromptWaitComesAfterCheckoutAndLeavesTimeToPollTheResult() {
+        var request = NewWorkspaceRequest(cwd: "/a", agent: "codex", prompt: "hello")
+        #expect(request.shareCreationTimeout == .seconds(90))
+        request.opens = .shell
+        request.backend = .core
+        request.terminal = "claude"
+        #expect(request.shareCreationTimeout == .seconds(210))
+        request.prompt = " "
+        #expect(request.shareCreationTimeout == .seconds(90))
+    }
+
     @Test func shareUsesTerminalOnlyForHerdr2Text() {
         var options = NewOptions(agents: [], recent: [], roots: [])
         options.terminals = ["codex", "claude"]

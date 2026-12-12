@@ -84,16 +84,38 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(kept[:-1], rows[:len(kept) - 1])
 
     @patch.object(notes, "api")
-    def test_dispatch_in_progress_requires_completed_upload(self, api):
-        api.side_effect = [
-            {"workflow_runs": [{"event": "push", "head_sha": "fresh", "id": 1},
-                               {"event": "workflow_dispatch", "head_sha": "pending", "id": 2}]},
-            {"jobs": [{"name": "TestFlight upload", "conclusion": "success"}]},
-            {"jobs": [{"name": "TestFlight upload", "conclusion": None}]},
-            {"workflow_runs": [{"event": "push", "head_sha": "prior"}, {"event": "pull_request"}]},
-        ]
-        self.assertEqual(notes.ios_builds(), ["fresh", "prior"])
+    def test_upload_counts_even_when_the_rest_of_the_run_did_not_succeed(self, api):
+        runs = [{"event": "push", "head_sha": "fresh", "id": 1, "conclusion": None},
+                {"event": "workflow_dispatch", "head_sha": "pending", "id": 2, "conclusion": None},
+                {"event": "push", "head_sha": "dispatch-failed", "id": 3, "conclusion": "failure"},
+                {"event": "push", "head_sha": "cancelled", "id": 4, "conclusion": "cancelled"},
+                {"event": "push", "head_sha": "promoted", "id": 5, "conclusion": "failure"},
+                {"event": "push", "head_sha": "prior", "id": 6, "conclusion": "success"},
+                {"event": "pull_request", "head_sha": "fork", "id": 7, "conclusion": "success"}]
+        uploads = {1: "success", 2: None, 3: "success", 4: "skipped"}
+        def reply(path):
+            if path.startswith("workflows/"):
+                return {"workflow_runs": runs}
+            run = int(path.split("/")[1])
+            return {"jobs": [{"name": "TestFlight upload", "conclusion": uploads[run]}]}
+        api.side_effect = reply
+        candidates = {"fresh", "pending", "dispatch-failed", "cancelled"}
+        self.assertEqual(notes.ios_builds(candidates), ["fresh", "dispatch-failed", "prior"])
+        # Promoted commits are never fetched job by job.
+        self.assertNotIn(("runs/5/jobs",), [call.args for call in api.call_args_list])
 
+    def test_unreleased_commits_follow_the_newest_promotion(self):
+        first = self.commit("feat(ios): one")
+        second = self.commit("feat(ios): two")
+        self.assertEqual(notes.unreleased([self.release("1.0", first)], self.root), {second})
+        self.assertEqual(notes.unreleased([], self.root), {first, second})
+
+    def test_linked_relay_client_fixes_reach_ios_notes(self):
+        first = self.commit("feat(ios): show the list")
+        fix = self.commit("fix(relay): send concurrent messages in order",
+                          "crates/sheprd-relay/swift/Sources/SheprdRelay/Client.swift")
+        feed = notes.history("ios", [self.release("1.0", first)], [fix], self.root)
+        self.assertEqual(feed[0]["changes"], [{"kind": "Fixed", "text": "Send concurrent messages in order"}])
 
 if __name__ == "__main__":
     unittest.main()

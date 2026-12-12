@@ -20,7 +20,7 @@ from testflight_notes import SUBJECT, entry
 PATHS = {
     "ios": ["ios/SheprdRemote", "ios/Shared", "ios/Luau", "ios/SheprdRemoteCore/Sources",
             "ios/SheprdRemoteWatch", "ios/SheprdRemoteWidgets", "ios/SheprdRemoteShare",
-            "ios/SheprdRemoteNotifications"],
+            "ios/SheprdRemoteNotifications", "crates/sheprd-relay/swift/Sources"],
     "android": ["android/app/src/main", "android/app/src/play", "android/app/src/direct",
                 ":(glob)android/core-*/src/main/**"],
 }
@@ -95,19 +95,30 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", "repos/{owner}/{repo}/actions/" + path], timeout=30))
 
 
-def ios_builds():
-    # An iOS workflow can still be running its final website dispatch when
-    # the deploy starts. Only count it if the upload job already succeeded.
+def unreleased(releases, root=ROOT):
+    """Commits on main after the newest store promotion: the only possible betas."""
+    revision = f"{releases[0]['source']}..HEAD" if releases else "HEAD"
+    return set(git("rev-list", "--first-parent", revision, root=root).splitlines())
+
+
+def uploaded(run):
+    jobs = api(f"runs/{run['id']}/jobs")["jobs"]
+    return any(job["name"] == "TestFlight upload" and job["conclusion"] == "success" for job in jobs)
+
+
+def ios_builds(candidates):
+    # A build reached TestFlight once its upload job succeeded, whatever the
+    # rest of the run did: the website dispatch after it can still be running,
+    # fail, or be cancelled. Only unpromoted commits need their jobs checked.
     path = "workflows/ios.yml/runs?branch=main&per_page=100"
     sources = []
-    for run in api(path + "&status=in_progress")["workflow_runs"]:
-        if run["event"] in ("push", "workflow_dispatch"):
-            jobs = api(f"runs/{run['id']}/jobs")["jobs"]
-            if any(job["name"] == "TestFlight upload" and job["conclusion"] == "success" for job in jobs):
-                sources.append(run["head_sha"])
     for page in range(1, 11):
-        runs = api(f"{path}&status=success&page={page}")["workflow_runs"]
-        sources.extend(run["head_sha"] for run in runs if run["event"] in ("push", "workflow_dispatch"))
+        runs = api(f"{path}&page={page}")["workflow_runs"]
+        for run in runs:
+            if run["event"] not in ("push", "workflow_dispatch"):
+                continue
+            if run["conclusion"] == "success" or (run["head_sha"] in candidates and uploaded(run)):
+                sources.append(run["head_sha"])
         if len(runs) < 100:
             break
     return sources
@@ -144,7 +155,8 @@ def main():
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     releases = json.loads((ROOT / "website/mobile-releases.json").read_text())
-    for platform, builds in (("android", android_builds()), ("ios", ios_builds())):
+    ios = ios_builds(unreleased(releases["ios"]))
+    for platform, builds in (("android", android_builds()), ("ios", ios)):
         feed = history(platform, releases[platform], builds)
         (args.output / f"{platform}-changelog.json").write_bytes(encode(feed))
 

@@ -264,7 +264,7 @@ fun RootScreen(
                     org.sheprd.remote.ui.chat.ChatDrafts.update(key) { draft ->
                         if (draft.isEmpty) draft.copy(text = item.request.prompt) else draft
                     }
-                    scope.launch {
+                    if (!item.hidden) scope.launch {
                         snackbar.showSnackbar("Worktree created. Check the chat before sending the first prompt.")
                     }
                 }
@@ -274,7 +274,9 @@ fun RootScreen(
                 if (links.size >= 256) links.remove(links.keys.first())
                 links[WorkspaceKey(item.device, workspace)] = task
             }
-            if (item.shouldOpen(nav.place, sheetShown())) {
+            if (item.hidden) {
+                fleet.creations.dismiss(item.id)
+            } else if (item.shouldOpen(nav.place, sheetShown())) {
                 openCreation(item, ready.created)
             } else {
                 fleet.creations.offer(item.id, ready.created)
@@ -283,10 +285,10 @@ fun RootScreen(
     }
     @Composable
     fun Creations(modifier: Modifier) = CreationToasts(
-        items = creations,
+        items = creations.filterNot { it.hidden },
         onOpen = { item -> (item.outcome as? CreationOutcome.Ready)?.let { openCreation(item, it.created) } },
         onRetry = { item -> fleet.creations.retry(item.id, nav.place) },
-        onDismiss = { item -> fleet.creations.dismiss(item.id) },
+        onDismiss = { item -> fleet.creations.closeNotice(item.id) },
         modifier = modifier,
     )
 

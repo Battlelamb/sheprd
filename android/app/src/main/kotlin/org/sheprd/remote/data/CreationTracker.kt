@@ -36,11 +36,13 @@ data class PendingCreation(
     val outcome: CreationOutcome? = null,
     /** The screen chose not to open it at once, so it is offered instead. */
     val offered: Boolean = false,
+    /** Hide progress without abandoning an issue launch or its first prompt. */
+    val hidden: Boolean = false,
     /** Also kept locally for hosts that cannot accept a task in the request. */
     val issue: NewWorkspaceRequest.IssueTask? = request.task,
 ) {
     fun shouldOpen(place: String, sheetShown: Boolean): Boolean =
-        !offered && origin == place && !sheetShown
+        !hidden && !offered && origin == place && !sheetShown
 }
 
 sealed interface CreationOutcome {
@@ -190,6 +192,15 @@ class CreationTracker(
         _items.value.filter { it.device == device }.forEach { dismiss(it.id) }
     }
 
+    fun closeNotice(id: Long) {
+        val item = _items.value.firstOrNull { it.id == id } ?: return
+        if (item.issue != null && item.outcome == null) {
+            update(id) { it.copy(hidden = true) }
+        } else {
+            dismiss(id)
+        }
+    }
+
     fun dismiss(id: Long) {
         whenMade.remove(id)
         _items.update { list -> list.filterNot { it.id == id } }
@@ -255,8 +266,13 @@ class CreationTracker(
         }
     }
 
-    private fun fail(id: Long, message: String, retryable: Boolean = true) =
-        update(id) { it.copy(outcome = CreationOutcome.Failed(message, retryable)) }
+    private fun fail(id: Long, message: String, retryable: Boolean = true) {
+        if (_items.value.any { it.id == id && it.hidden }) {
+            dismiss(id)
+        } else {
+            update(id) { it.copy(outcome = CreationOutcome.Failed(message, retryable)) }
+        }
+    }
 
     private fun update(id: Long, change: (PendingCreation) -> PendingCreation) {
         _items.update { list -> list.map { if (it.id == id) change(it) else it } }

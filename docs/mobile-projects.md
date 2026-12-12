@@ -60,7 +60,11 @@ descriptions and comments stay out of the generated prompt.
 
 **Create in background** leaves the issue open. Otherwise the chat or
 terminal opens if you stayed where you started. The creation toast tracks
-progress. Open the issue again from the workspace or chat. The phone keeps
+progress. Hiding it keeps the issue launch running without opening the
+workspace. If the first prompt was unsent, look in the new chat’s composer.
+When the computer returns no chat, the phone offers the text to copy.
+
+Open the issue again from the workspace or chat. The phone keeps
 up to 256 confirmed links per app session, keyed by computer and workspace.
 A matching repository and a workspace label starting with an exact `#42`
 token also give a return link. The issue list retains its existing branch

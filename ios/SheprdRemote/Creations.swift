@@ -248,7 +248,14 @@ extension AppModel {
         if recover {
             unsentIssuePrompts.append(UnsentIssuePrompt(id: id, name: item.name, text: item.request.prompt))
         }
-        guard !item.closed else { return dismissCreation(id) }
+        if item.closed {
+            // Closing progress suppresses navigation and notices, but the chat still owns its draft.
+            if item.issue != nil, item.request.opens != .shell, created.pane != nil {
+                settle(created, prompt: item.request.prompt, pictures: item.pictures,
+                       start: item.request.start, device: item.device, notify: false)
+            }
+            return dismissCreation(id)
+        }
         if item.openAutomatically, navigations == item.navigations {
             dismissCreation(id)
             open(created, of: item)

@@ -32,6 +32,48 @@ class CreationTrackerTests {
         now = { testScheduler.currentTime },
     )
 
+    @Test fun hiddenIssueStillRecoversThePromptWithoutOpening() = runTest {
+        val issue = NewWorkspaceRequest.IssueTask("luma/atlas", 42, "0".repeat(32))
+        val edited = request.copy(task = issue, prompt = "Edited prompt")
+        for (pane in listOf(null, "chat")) {
+            val made = Created(workspace = "w", pane = pane, prompted = false)
+            val tracker = tracker(statuses = ArrayDeque(listOf(
+                { error("offline") },
+                { CreationStatus("done", created = made) },
+            )))
+            tracker.start("mac", edited, origin = "issue")
+            advanceTimeBy(501)
+            val waiting = tracker.items.value.single()
+            assertTrue(waiting.waiting)
+            tracker.closeNotice(waiting.id)
+            advanceTimeBy(500)
+            val item = tracker.items.value.single()
+            assertTrue(item.hidden)
+            assertFalse(item.shouldOpen("issue", false))
+            assertEquals(CreationOutcome.Ready(made), item.outcome)
+            if (pane == null) {
+                assertEquals(edited.prompt, tracker.unsent.value.single().text)
+            } else {
+                assertTrue(tracker.unsent.value.isEmpty())
+                assertEquals(edited.prompt, item.request.prompt)
+            }
+        }
+    }
+
+    @Test fun hiddenIssueStopsTrackingOnFailureOrForget() = runTest {
+        val issue = NewWorkspaceRequest.IssueTask("luma/atlas", 42, "0".repeat(32))
+        val statuses = ArrayDeque(listOf({ CreationStatus("failed") }))
+        val tracker = tracker(statuses = statuses)
+        for (device in listOf("failed", "forgotten")) {
+            tracker.start(device, request.copy(task = issue), origin = "issue")
+            tracker.closeNotice(tracker.items.value.last().id)
+        }
+        tracker.forget("forgotten")
+        advanceTimeBy(501)
+        assertTrue(tracker.items.value.isEmpty())
+        assertTrue(tracker.unsent.value.isEmpty())
+    }
+
     @Test fun unsentIssuePromptOutlivesWorkspaceToastWithoutPane() = runTest {
         val issue = NewWorkspaceRequest.IssueTask("luma/atlas", 42, "0".repeat(32))
         val edited = request.copy(prompt = "Edited\nprompt")

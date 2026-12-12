@@ -204,11 +204,15 @@ extension AppModel {
     /// Keeps a first prompt that did not go in the chat's composer, its
     /// pictures (JPEG) too, and tells the person, whether or not the chat
     /// opens now.
-    func settle(_ created: Created, prompt: String, pictures: [Data] = [], start: ChatStart?, device: String) {
+    func settle(
+        _ created: Created, prompt: String, pictures: [Data] = [], start: ChatStart?, device: String,
+        notify: Bool = true
+    ) {
         let unsent = !(prompt.isEmpty && pictures.isEmpty) && !created.prompted
         if unsent, let pane = created.pane {
             fleet.save(draft: Cache.Draft(text: prompt, pictures: pictures), for: PaneKey(device: device, pane: pane))
         }
+        guard notify else { return }
         let unset = startProblem(created, start: start, device: device)
         guard unsent else {
             if let unset { notice = unset }

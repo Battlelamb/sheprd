@@ -320,6 +320,36 @@ fn agent_text_is_cut_at_a_sentence_end() {
 }
 
 #[test]
+fn a_suggested_shortcut_becomes_its_text_or_goes() {
+    use crate::control::shortcuts::{TextShortcut, TextShortcuts};
+    let shortcut = |id: &str, text: String| TextShortcut {
+        id: id.into(),
+        title: "Title".into(),
+        text,
+        uses: 0,
+        pinned: false,
+    };
+    let shortcuts = TextShortcuts::new(
+        [
+            shortcut("ship", "  Commit and open a PR\n".into()),
+            shortcut("long", "x".repeat(500)),
+        ],
+        1,
+    );
+    let alert = Notification {
+        next: vec![
+            "shortcut:ship".into(),
+            "Run it".into(),
+            "shortcut:long".into(),
+            "shortcut:gone".into(),
+        ],
+        ..Notification::new(&CHAT, Kind::TurnEnded, "done".into(), String::new())
+    }
+    .with_shortcuts(&shortcuts);
+    assert_eq!(alert.next, ["Commit and open a PR", "Run it"]);
+}
+
+#[test]
 fn inbox_defer_skips_routine_finish_but_not_questions() {
     let mut before = transcript_with_answer("done");
     before.inbox = Some(sheprd_chat_protocol::inbox::State {

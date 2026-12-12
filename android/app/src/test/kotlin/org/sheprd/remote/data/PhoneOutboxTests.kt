@@ -6,6 +6,8 @@ import org.junit.Test
 import org.sheprd.model.Cursor
 import org.sheprd.model.PaneKey
 import org.sheprd.model.SheprdJson
+import org.sheprd.model.Transcript
+import org.sheprd.model.TranscriptStatus
 
 class PhoneOutboxTests {
     private fun message() = PhonePrompt(
@@ -19,6 +21,25 @@ class PhoneOutboxTests {
         val rows = listOf(first, second)
         assertNotEquals(first.id, second.id)
         assertEquals(rows, SheprdJson.decodeFromString<List<PhonePrompt>>(SheprdJson.encodeToString(rows)))
+    }
+
+    @Test fun automaticDeliveryRequiresAnUnchangedIdleConversation() {
+        val saved = SavedPrompt(message(), emptyList())
+        val live = saved.message.cursor
+        val chat = Transcript(agent = "Agent", status = TranscriptStatus.Idle, promptDelivery = true)
+        assertTrue(saved.mayResume(chat, live, 5_000))
+        assertFalse(saved.mayResume(chat, live, 30_001))
+        assertFalse(saved.copy(message = message().copy(created = 0)).mayResume(chat, live, 5_000))
+        assertFalse(saved.mayResume(chat, live.copy(seq = 4), 5_000))
+        assertFalse(saved.mayResume(chat, live.copy(epoch = "new"), 5_000))
+        assertFalse(saved.mayResume(chat.copy(agent = "Other"), live, 5_000))
+        assertFalse(saved.mayResume(chat.copy(autoAccept = true), live, 5_000))
+        assertFalse(saved.mayResume(chat.copy(promptDelivery = false), live, 5_000))
+        assertFalse(saved.mayResume(chat.copy(status = TranscriptStatus.Working), live, 5_000))
+        assertFalse(saved.copy(pictures = listOf(byteArrayOf(1))).mayResume(chat, live, 5_000))
+        for (msg in listOf(message().copy(uncertain = true), message().copy(refusal = "full"), message().copy(text = "/reset"))) {
+            assertFalse(saved.copy(message = msg).mayResume(chat, live, 5_000))
+        }
     }
 
     @Test fun limitsApplyPerConversationAndAcrossComputers() {

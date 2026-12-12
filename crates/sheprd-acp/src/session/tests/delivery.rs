@@ -24,7 +24,7 @@ fn delivery(harness: &Harness) -> Command {
 fn guarded_delivery_rechecks_destination_before_queueing() {
     let mut h = ready();
     prompt(&mut h, 0, "working");
-    for field in 0..5 {
+    for field in 0..6 {
         let mut command = delivery(&h);
         let Command::DeliverPrompt { target, text, .. } = &mut command else {
             unreachable!()
@@ -34,6 +34,7 @@ fn guarded_delivery_rechecks_destination_before_queueing() {
             1 => target.model = Some("changed".into()),
             2 => target.epoch = Uuid::new_v4(),
             3 => target.auto_accept = !target.auto_accept,
+            4 => target.seq = Some(h.session.cursor().seq),
             _ => *text = " /reset".to_owned(),
         }
         h.command(0, command);
@@ -51,6 +52,20 @@ fn guarded_delivery_rechecks_destination_before_queueing() {
     h.command(0, command);
     assert_eq!(h.transcript().queued.len(), 2);
     assert!(h.transcript().queued.iter().all(|row| !row.steered));
+}
+
+#[test]
+fn automatic_delivery_requires_the_original_cursor() {
+    let mut h = ready();
+    for stale in [true, false] {
+        let mut command = delivery(&h);
+        let Command::DeliverPrompt { target, .. } = &mut command else {
+            unreachable!()
+        };
+        target.seq = Some(h.session.cursor().seq + u64::from(stale));
+        h.command(0, command);
+        assert_eq!(matches!(h.transcript().status, Status::Idle), stale);
+    }
 }
 
 #[test]

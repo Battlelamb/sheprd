@@ -372,7 +372,12 @@ impl DeliveryTarget {
             && chat.auth.is_none()
             && chat.permissions.is_empty()
             && self.epoch == cursor.epoch
-            && self.seq.is_none_or(|seq| seq == cursor.seq)
+            && self.seq.is_none_or(|seq| {
+                seq == cursor.seq
+                    && matches!(chat.status, crate::Status::Idle)
+                    && !chat.auto_accept
+                    && chat.queued.is_empty()
+            })
             && self.agent == chat.agent
             && self.auto_accept == chat.auto_accept
             && self.model.as_deref() == chat.current_choice(crate::OptionCategory::Model)

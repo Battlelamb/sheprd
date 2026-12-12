@@ -7,7 +7,16 @@ message. If copying or storing a picture fails, the draft stays put. The
 computer's own queued messages continue to offer **Steer now**, or **Send
 now** for a held message.
 
-On reconnect, inspect the computer, agent and model, then send the waiting
+If the same chat stays open in the foreground through a brief interruption,
+one new typed text prompt can resume automatically. A five-second countdown
+offers **Hold**. The interruption must still be under 30 seconds at dispatch.
+The chat must be idle, unchanged, with no pending questions, sign-in, queued
+turns or auto-accept. The session checks the exact cursor again. Pictures,
+batches, edits, retries and restored messages require review. This applies to
+new user prompts only. The app does not interpret natural language as a
+safety policy. Use Hold or Remove for an instruction you no longer want run.
+
+For review, inspect the computer, agent and model, then send the waiting
 batch. A changed epoch (chat restart or replacement) cannot be overridden.
 A new model, agent or auto-accept setting is shown before sending. Resolve
 sign-in or permission requests in the live chat. The outbox never stores

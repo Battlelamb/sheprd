@@ -26,6 +26,45 @@ final class PhoneOutboxTests: XCTestCase {
         XCTAssertEqual(restored[0].pictures, first.pictures)
     }
 
+    func testSubmittingDoesNotPublishAnEmptyDraft() {
+        let old = Draft(text: "submitted", editor: UUID())
+        var sync = DraftSync(afterSubmitting: old)
+        XCTAssertNil(sync.observe(old, typed: ""))
+        XCTAssertNil(sync.edited(""))
+        let other = Draft(text: "newer", editor: UUID())
+        XCTAssertEqual(sync.observe(other, typed: ""), "newer")
+        XCTAssertNotNil(sync.edited("next message"))
+    }
+
+    func testAutomaticDeliveryRechecksTheLiveSession() throws {
+        var item = try message()
+        item.pictures = []
+        var live = item.cursor
+        var chat = Transcript(agent: "Agent")
+        chat.status = .idle
+        chat.promptDelivery = true
+        func resumes() -> Bool { item.mayResume(chat: chat, live: live, secondsOffline: 5) }
+        XCTAssertTrue(resumes())
+        XCTAssertFalse(item.mayResume(chat: chat, live: live, secondsOffline: 31))
+        item.created = Date(timeIntervalSinceNow: -31)
+        XCTAssertFalse(resumes())
+        item.created = Date()
+        live.seq += 1
+        XCTAssertFalse(resumes())
+        live = item.cursor
+        item.uncertain = true
+        XCTAssertFalse(resumes())
+        item.uncertain = false
+        chat.autoAccept = true
+        XCTAssertFalse(resumes())
+        chat.autoAccept = false
+        chat.agent = "Someone else"
+        XCTAssertFalse(resumes())
+        chat.agent = "Agent"
+        item.text = "/reset"
+        XCTAssertFalse(resumes())
+    }
+
     func testOutboxLimitsAndExpiry() throws {
         var item = try message()
         XCTAssertTrue(PhonePrompt.valid(Array(repeating: item, count: 10)))

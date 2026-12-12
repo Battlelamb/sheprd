@@ -246,6 +246,7 @@ fun ChatScreen(
     val draftImages = remember(key) { ChatDrafts.images(key) }
     var draft by draftText
     var pickedImages by draftImages
+    var recent by remember(key) { mutableStateOf<String?>(null) }
     val saved by fleet.outbox.rows.collectAsState()
     val waiting = saved.filter { it.message.key == key && it.message.pin == meta.pin && !it.expired }
     val online = meta.link == MachineLinkState.ONLINE && chatState.connected
@@ -298,7 +299,7 @@ fun ChatScreen(
     }
 
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
-    fun submit(text: String, uris: List<Uri>, onSent: () -> Unit) {
+    fun submit(text: String, uris: List<Uri>, typed: Boolean = false, onSent: () -> Unit) {
         if (sending) return
         sending = true
         sendError = null
@@ -329,6 +330,7 @@ fun ChatScreen(
                         val message = org.sheprd.remote.data.PhonePrompt(key, pin, cursor, target, text)
                         val row = org.sheprd.remote.data.SavedPrompt(message, imgs)
                         if (fleet.outbox.enqueue(row)) {
+                            recent = row.id.takeIf { typed && !online && waiting.isEmpty() }
                             if (online && waiting.isEmpty() && transcript.promptDelivery) {
                                 scope.launch {
                                     if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
@@ -802,7 +804,7 @@ fun ChatScreen(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     if (meta.pin != null) {
-                        OutboxPanel(fleet, key, waiting, chatState, online, meta.hostName ?: meta.computerName)
+                        OutboxPanel(fleet, key, waiting, chatState, online, meta.hostName ?: meta.computerName, recent)
                     }
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
                     val shownNext = nextStep?.takeUnless { sending }
@@ -908,7 +910,7 @@ fun ChatScreen(
                                     // Clears only what was sent: words and pictures added meanwhile stay.
                                     val sentDraft = draft
                                     val sentImages = pickedImages
-                                    submit(sentDraft.trim(), sentImages) {
+                                    submit(sentDraft.trim(), sentImages, typed = true) {
                                         draft = draft.removePrefix(sentDraft)
                                         pickedImages = pickedImages - sentImages.toSet()
                                     }

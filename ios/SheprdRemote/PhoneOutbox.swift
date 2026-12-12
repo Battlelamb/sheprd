@@ -45,6 +45,16 @@ struct PhonePrompt: Codable, Identifiable, Sendable {
     var expired: Bool { Date().timeIntervalSince(created) >= 7 * 86400 }
     var size: Int { text.utf8.count + pictures.reduce(0) { $0 + $1.count } }
 
+    // The view separately requires an uninterrupted foreground visit and a
+    // fresh Send from its own composer. Never infer eligibility on reload.
+    func mayResume(chat: Transcript, live: Cursor, secondsOffline: TimeInterval) -> Bool {
+        (0...30).contains(secondsOffline) && (0...30).contains(Date().timeIntervalSince(created)) &&
+            !uncertain && refusal == nil && pictures.isEmpty &&
+            cursor == live && target == Target(chat, live) && !target.autoAccept &&
+            chat.promptDelivery && !chat.readOnly && chat.auth == nil && chat.permissions.isEmpty &&
+            chat.status == .idle && chat.queued.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+    }
+
     static func valid(_ rows: [Self]) -> Bool {
         rows.count <= 50 && rows.reduce(0) { $0 + $1.size } <= 32 * 1024 * 1024 &&
             Dictionary(grouping: rows, by: \.key).values.allSatisfy { $0.count <= 10 } &&
@@ -188,7 +198,7 @@ final class PhoneOutbox {
     }
 
     func deliver(_ batch: [PhonePrompt], store: ChatStore, fleet: Fleet, target: PhonePrompt.Target,
-                 shortcuts: [ShortcutHint], check: Bool = false) async {
+                 shortcuts: [ShortcutHint], check: Bool = false, automatic: Bool = false) async {
         let key = store.key
         guard progress[key] == nil else { return }
         progress[key] = "Checking delivery…"
@@ -226,7 +236,9 @@ final class PhoneOutbox {
                         }
                     }), items(key, row.fingerprint).first?.id == row.id,
                     UIApplication.shared.applicationState == .active, !Task.isCancelled else { return }
-                    let body = Body(target: target, draft_editor: row.draftEditor, prompt: .prompt(text: row.text, attachments: ids, shortcuts: shortcuts))
+                    var guarded = target
+                    if automatic { guarded.seq = row.cursor.seq }
+                    let body = Body(target: guarded, draft_editor: row.draftEditor, prompt: .prompt(text: row.text, attachments: ids, shortcuts: shortcuts))
                     answer = try await fleet.call(key.device) { client, token in
                         guard client.fingerprint == row.fingerprint else { throw CancellationError() }
                         return try await client.send("POST", path, body: body, bearer: token)

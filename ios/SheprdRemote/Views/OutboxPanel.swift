@@ -34,6 +34,10 @@ struct OutboxPanel: View {
     @Environment(\.scenePhase) private var phase
     let store: ChatStore
     let online: Bool
+    var recent: UUID?
+    @State private var disconnected: Date?
+    @State private var countdown: Int?
+    @State private var held: UUID?
     @State private var editing: PhonePrompt?
     @State private var removing: PhonePrompt?
     @State private var duplicate: PhonePrompt?
@@ -43,7 +47,7 @@ struct OutboxPanel: View {
     private var key: PaneKey { store.key }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if let machine = model.fleet.machines.first(where: { $0.id == key.device }) {
                 let rows = box.items(key, machine.computer.fingerprint)
                 if let head = rows.first, !LockState.shared.hidesNames {
@@ -54,7 +58,7 @@ struct OutboxPanel: View {
                                     Divider()
                                     OutboxRow(number: offset + 1, text: item.text, pictures: item.pictures.count,
                                               locked: item.uncertain || box.progress[key] != nil,
-                                              edit: { editing = item }, remove: { removing = item })
+                                              edit: { held = head.id; countdown = nil; editing = item }, remove: { held = head.id; countdown = nil; removing = item })
                                 }
                             }
                             .frame(maxHeight: 168)
@@ -63,7 +67,24 @@ struct OutboxPanel: View {
                             Label("On this phone · \(rows.count)", systemImage: "iphone")
                                 .font(.subheadline.bold())
                         }
-                        controls(rows, head, model.displayName(machine.computer))
+                        VStack { controls(rows, head, model.displayName(machine.computer)) }
+                            .task(id: candidate(rows)) {
+                                guard let id = candidate(rows), let start = disconnected else { return }
+                                defer { if held != id { countdown = nil } }
+                                for remaining in (1...5).reversed() {
+                                    countdown = remaining
+                                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                                    guard !Task.isCancelled, held != id, candidate(rows) == id else { return }
+                                }
+                                countdown = nil
+                                held = id
+                                guard Date().timeIntervalSince(start) <= 30 else { return }
+                                let shortcuts = model.shortcuts.hints
+                                Task {
+                                    await box.deliver([head], store: store, fleet: model.fleet, target: head.target,
+                                                      shortcuts: shortcuts, automatic: true)
+                                }
+                            }
                     }
                     .padding(Tokens.Space.l)
                     .background(.quaternary, in: .rect(cornerRadius: Tokens.Radius.md))
@@ -73,6 +94,15 @@ struct OutboxPanel: View {
                 }
             }
         }
+        .onChange(of: expanded) { _, shown in if !shown { held = recent; countdown = nil } }
+        .onChange(of: online) { wasOnline, isOnline in
+            if wasOnline && !isOnline {
+                held = recent
+                disconnected = Date()
+            }
+        }
+        .onChange(of: phase) { _, value in if value != .active { disconnected = nil } }
+        .onDisappear { disconnected = nil }
         .task(id: phase) {
             if phase == .active { await box.load() }
         }
@@ -93,9 +123,25 @@ struct OutboxPanel: View {
         } message: { _ in Text("The first message might already be running. Check the chat first.") }
     }
 
+    private func candidate(_ rows: [PhonePrompt]) -> UUID? {
+        guard let recent, held != recent, let disconnected, phase == .active, online, expanded,
+              editing == nil, removing == nil, duplicate == nil, box.progress[key] == nil,
+              rows.count == 1, let row = rows.first, row.id == recent,
+              !LockState.shared.hidesNames, let chat = store.transcript, let live = store.cursor,
+              row.mayResume(chat: chat, live: live, secondsOffline: Date().timeIntervalSince(disconnected))
+        else { return nil }
+        return recent
+    }
+
     @ViewBuilder private func controls(_ rows: [PhonePrompt], _ head: PhonePrompt, _ name: String) -> some View {
         if let step = box.progress[key] {
             ProgressView(step).font(.footnote)
+        } else if let countdown, candidate(rows) != nil {
+            HStack {
+                Text("Sending to \(name) in \(countdown)s").font(.footnote)
+                Spacer()
+                Button("Hold") { held = head.id; self.countdown = nil }.buttonKind(.secondary)
+            }
         } else if head.uncertain {
             Text("Delivery unknown. The next message will wait.").font(.footnote)
             HStack {

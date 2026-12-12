@@ -45,6 +45,7 @@ struct Composer: View {
     /// Counts sends, for the haptic.
     @State private var sends = 0
     @State private var saving = false
+    @State private var recent: UUID?
     private var online: Bool {
         if case .online = model.fleet.status(of: key.device) { return !store.stale && store.connected }
         return false
@@ -90,7 +91,7 @@ struct Composer: View {
     var body: some View {
         VStack(spacing: 8) {
             if destination == .chat, !model.fleet.demo {
-                OutboxPanel(store: store, online: online)
+                OutboxPanel(store: store, online: online, recent: recent)
                 if saving { ProgressView("Saving on this phone…") }
             }
             if let suggestion {
@@ -190,6 +191,7 @@ struct Composer: View {
             credit?.draftChanged(draft)
         }
         .onDisappear {
+            recent = nil
             shareDraft()
             if !draft.isEmpty || !pictures.isEmpty {
                 model.drafts[key] = ComposerDraft(text: draft, pictures: pictures)
@@ -211,6 +213,7 @@ struct Composer: View {
         // The app may be ended while in the background, with no
         // disappearing first.
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { recent = nil }
             guard phase == .background else { return }
             shareDraft()
             saveDraft()
@@ -268,7 +271,7 @@ struct Composer: View {
         } else {
             Button {
                 if !stopping {
-                    sendPrompt()
+                    sendPrompt(typed: true)
                     return
                 }
                 Feedback.shared.touch(.stop)
@@ -521,7 +524,7 @@ struct Composer: View {
 
     /// Clears the composer and shows the prompt as sending at once; the
     /// pictures still uploading finish before the prompt goes out.
-    private func sendPrompt() {
+    private func sendPrompt(typed: Bool = false) {
         guard !saving else { return }
         let text = draft
         let sentPictures = pictures
@@ -556,13 +559,14 @@ struct Composer: View {
                 let previousDraft = draftSend
                 Task {
                     guard await outbox.enqueue(item) else { saving = false; return }
+                    recent = typed && !direct && !waiting ? item.id : nil
                     if draft.hasPrefix(text) { draft.removeFirst(text.count) }
                     pictures.removeAll { picture in sentPictures.contains { $0.id == picture.id } }
                     dictation.reset()
                     saving = false
                     saveDraft()
-                    shared = DraftSync()
-                    shared.restored(draft)
+                    shared = DraftSync(afterSubmitting: current.draft)
+                    observeSharedDraft()
                     if direct {
                         await previousDraft?.value
                         await outbox.deliver([item], store: store, fleet: model.fleet, target: target, shortcuts: model.shortcuts.hints)

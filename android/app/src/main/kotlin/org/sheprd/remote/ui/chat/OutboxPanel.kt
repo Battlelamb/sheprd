@@ -75,10 +75,15 @@ internal fun OutboxPanel(
     chatState: ChatViewState,
     online: Boolean,
     name: String,
+    recent: String? = null,
 ) {
     val box = fleet.outbox
     val scope = rememberCoroutineScope()
     var job by remember(key) { mutableStateOf<Job?>(null) }
+    var liveVisit by remember(key) { mutableStateOf(false) }
+    var disconnected by remember(key) { mutableStateOf<Long?>(null) }
+    var countdown by remember(key) { mutableStateOf<Int?>(null) }
+    var held by remember(key) { mutableStateOf<String?>(null) }
     var expanded by remember(key) { mutableStateOf(true) }
     var editing by remember(key) { mutableStateOf<SavedPrompt?>(null) }
     var removing by remember(key) { mutableStateOf<SavedPrompt?>(null) }
@@ -87,7 +92,21 @@ internal fun OutboxPanel(
     val error by box.error.collectAsState()
     LifecycleResumeEffect(key) {
         scope.launch { box.load() }
-        onPauseOrDispose { job?.cancel() }
+        liveVisit = online
+        onPauseOrDispose {
+            job?.cancel()
+            disconnected = null
+            liveVisit = false
+            countdown = null
+        }
+    }
+    LaunchedEffect(key, online) {
+        if (online) liveVisit = true
+        else if (liveVisit) {
+            held = recent
+            disconnected = android.os.SystemClock.elapsedRealtime()
+            liveVisit = false
+        }
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     val first = rows.firstOrNull() ?: return
@@ -95,23 +114,50 @@ internal fun OutboxPanel(
     val chat = chatState.transcript
     val cursor = chatState.cursor
     val step = progress[key]
+    val lostAt = disconnected
+    val resume = online && expanded && rows.size == 1 && head.id == recent && head.id != held &&
+        editing == null && removing == null && duplicate == null && step == null &&
+        chat != null && cursor != null && lostAt != null &&
+        first.mayResume(chat, cursor, android.os.SystemClock.elapsedRealtime() - lostAt)
+    LaunchedEffect(key, resume, head.id) {
+        countdown = null
+        if (resume) {
+            for (seconds in 5 downTo 1) {
+                countdown = seconds
+                kotlinx.coroutines.delay(1_000)
+            }
+            countdown = null
+            if (held != head.id && disconnected == lostAt && android.os.SystemClock.elapsedRealtime() - lostAt <= 30_000L) {
+                held = head.id
+                job = scope.launch {
+                    box.deliver(fleet, rows, head.target, automatic = true) {
+                        disconnected == lostAt && android.os.SystemClock.elapsedRealtime() - lostAt <= 30_000L
+                    }
+                }
+            }
+        }
+    }
     Surface(
         shape = RoundedCornerShape(Tokens.Radius.md),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.l)) {
-            TextButton(onClick = { expanded = !expanded }) {
+            TextButton(onClick = { expanded = !expanded; held = head.id }) {
                 Text("On this phone · ${rows.size}  " + if (expanded) "⌃" else "⌄")
             }
             if (expanded) Column(Modifier.heightIn(max = 168.dp).verticalScroll(rememberScrollState())) {
                 rows.forEachIndexed { index, row ->
                     HorizontalDivider()
                     OutboxRow(index + 1, row.message.text, row.pictures.size, row.message.uncertain || step != null,
-                        { editing = row }, { removing = row })
+                        { held = head.id; editing = row }, { held = head.id; removing = row })
                 }
             }
             when {
                 step != null -> Text(step)
+                resume && countdown != null -> Row {
+                    Text("Sending to $name in ${countdown}s", modifier = Modifier.weight(1f))
+                    TextButton(onClick = { held = head.id; countdown = null }) { Text("Hold") }
+                }
                 head.uncertain -> {
                     Text("Delivery unknown. The next message will wait.")
                     TextButton(onClick = { job = scope.launch { box.deliver(fleet, listOf(first), head.target, true) } }) {

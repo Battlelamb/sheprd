@@ -34,6 +34,7 @@ import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
 import org.sheprd.model.SheprdJson
 import org.sheprd.model.Transcript
+import org.sheprd.model.TranscriptStatus
 import org.sheprd.model.hints
 
 @Serializable
@@ -78,6 +79,13 @@ internal data class SavedPrompt(val message: PhonePrompt, val pictures: List<Byt
     val size get() = message.text.toByteArray().size + pictures.sumOf { it.size }
     val expired get() = message.age >= 7 * 86_400_000L
     val id get() = message.id
+
+    fun mayResume(chat: Transcript, live: Cursor, offlineMillis: Long): Boolean =
+        offlineMillis in 0L..30_000L && message.age in 0L..30_000L &&
+            !message.uncertain && message.refusal == null && pictures.isEmpty() &&
+            message.cursor == live && message.target == DeliveryTarget.of(chat, live) && !chat.autoAccept &&
+            chat.promptDelivery && !chat.readOnly && chat.auth == null && chat.permissions.isEmpty() &&
+            chat.status == TranscriptStatus.Idle && chat.queued.isEmpty() && !message.text.trimStart().startsWith("/")
 }
 
 internal fun List<SavedPrompt>.withinLimits(): Boolean =
@@ -233,7 +241,14 @@ internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) 
         }
     }
 
-    suspend fun deliver(fleet: FleetController, batch: List<SavedPrompt>, target: DeliveryTarget, checkOnly: Boolean = false, active: () -> Boolean = { true }) {
+    suspend fun deliver(
+        fleet: FleetController,
+        batch: List<SavedPrompt>,
+        target: DeliveryTarget,
+        checkOnly: Boolean = false,
+        automatic: Boolean = false,
+        active: () -> Boolean = { true },
+    ) {
         val key = batch.first().message.key
         val before = progress.value
         if (key in before || !progress.compareAndSet(before, before + (key to "Checking delivery…"))) return
@@ -257,7 +272,8 @@ internal class PhoneOutbox(context: Context, private val scope: CoroutineScope) 
                     ChatCommand.Prompt(msg.text, ids, fleet.settings.value.shortcuts.hints())
                 }
                 if (!active()) return
-                val reply = client.delivery(key.pane, msg.id, bearer, SheprdJson.encodeToJsonElement(target), command)
+                val guarded = if (automatic) target.copy(seq = msg.cursor.seq) else target
+                val reply = client.delivery(key.pane, msg.id, bearer, SheprdJson.encodeToJsonElement(guarded), command)
                 when (reply.status) {
                     "accepted" -> if (!change { rows -> rows.filterNot { it.id == msg.id } }) return
                     "rejected", "full", "unsupported", "gone" -> {

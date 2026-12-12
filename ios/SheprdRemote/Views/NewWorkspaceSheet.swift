@@ -213,7 +213,7 @@ struct NewWorkspaceSheet: View {
             Text("Computer")
         } footer: {
             if let hint = backend?.availabilityHint {
-                Text(hint)
+                Text(hint).font(.footnote).foregroundStyle(.secondary)
             } else if options != nil, backend == nil {
                 Text("Update Sheprd on this computer to choose a backend.")
             }

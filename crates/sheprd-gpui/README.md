@@ -2643,7 +2643,7 @@ process details or agent sessions, which is why Teleport uses the CLI.
 In **New worktree**, **Backend** shows the selection for this checkout. Choose
 **Herdr**, **T3 Code**, or **tmux** when available on the destination host.
 Sheprd remembers the last choice and defaults to Herdr. Herdr uses Herdr 2
-when available, otherwise Herdr 1 with a hint to install herdr-core.
+when available. A muted note explains when Sheprd falls back to Herdr 1.
 For T3 Code, pair once on the destination host with
 `sheprd-t3 pair --token-file ~/.sheprd-t3-token`. Sheprd starts a T3 thread
 in the new checkout and opens it as a chat. The dialog choice applies to this

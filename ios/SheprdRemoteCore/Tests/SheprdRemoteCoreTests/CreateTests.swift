@@ -16,7 +16,7 @@ import Testing
         #expect(options.offeredBackends == [.herdr, .tmux])
         #expect(options.backend(preferring: "herdr-core") == .herdr)
         #expect(options.backend(preferring: nil)?.label == "Herdr")
-        #expect(options.backend(preferring: nil)?.availabilityHint?.contains("herdr-core") == true)
+        #expect(options.backend(preferring: nil)?.availabilityHint == "Using Herdr 1 because Herdr 2 is unavailable on this computer.")
         #expect(options.backend(preferring: "tmux")?.availabilityHint == nil)
         options.backends = ["tmux", "t3code"]
         #expect(options.offeredBackends == [.t3, .tmux])

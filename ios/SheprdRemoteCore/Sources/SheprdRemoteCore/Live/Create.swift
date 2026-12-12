@@ -13,7 +13,7 @@ public enum WorktreeBackend: String, CaseIterable, Codable, Sendable, Hashable {
     }
 
     public var availabilityHint: String? {
-        self == .herdr ? "Herdr 2 is unavailable. Install herdr-core on this computer." : nil
+        self == .herdr ? "Using Herdr 1 because Herdr 2 is unavailable on this computer." : nil
     }
 }
 

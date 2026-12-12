@@ -82,6 +82,6 @@ workspace-dialog-backend = Backend
 workspace-dialog-backend-herdr = Herdr
 workspace-dialog-backend-t3 = T3 Code
 workspace-dialog-backend-checking = Checking available backends…
-workspace-dialog-herdr-fallback = Herdr 2 is unavailable. Install herdr-core on the selected host.
+workspace-dialog-herdr-fallback = Using Herdr 1 because Herdr 2 is unavailable on this computer.
 workspace-dialog-no-backend = No backend is available on the selected host.
 workspace-dialog-t3-pair = T3 Code opens a thread in this checkout. Pair on the selected host with sheprd-t3 pair --token-file ~/.sheprd-t3-token.

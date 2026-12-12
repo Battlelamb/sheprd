@@ -779,7 +779,7 @@ internal fun BackendSegments(
         }
         if (selected == WorktreeBackend.HERDR) {
             Text(
-                "Herdr 2 is unavailable. Install herdr-core on this computer.",
+                "Using Herdr 1 because Herdr 2 is unavailable on this computer.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

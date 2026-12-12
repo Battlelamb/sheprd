@@ -29,6 +29,7 @@ class BackendSegmentsTests {
 
     @Test
     fun oneTapSelectsAnAvailableBackendAndSendingLocksTheChoice() {
+        val fallback = "Using Herdr 1 because Herdr 2 is unavailable on this computer."
         var preference by mutableStateOf<String?>(null)
         var enabled by mutableStateOf(true)
         var host by mutableStateOf(NewOptions(backends = listOf("tmux", "herdr-core")))
@@ -44,11 +45,14 @@ class BackendSegmentsTests {
         compose.runOnIdle { host = NewOptions(backends = listOf("herdr", "herdr-core")) }
         compose.onNodeWithText("tmux").assertDoesNotExist()
         compose.onNodeWithText("Herdr").assertIsSelected()
-        compose.onNodeWithText("herdr-core", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(fallback).assertDoesNotExist()
         compose.runOnIdle { host = NewOptions(backends = listOf("herdr")) }
         compose.onNodeWithText("Herdr").assertIsSelected()
-        compose.onNodeWithText("herdr-core", substring = true).assertIsDisplayed()
+        compose.onNodeWithText(fallback).assertIsDisplayed()
         compose.runOnIdle { enabled = false }
         compose.onNodeWithText("Herdr").assertIsNotEnabled()
+        compose.runOnIdle { host = NewOptions(backends = listOf("herdr-core", "herdr")) }
+        compose.onNodeWithText("Herdr").assertIsSelected()
+        compose.onNodeWithText(fallback).assertDoesNotExist()
     }
 }

@@ -60,6 +60,6 @@ workspace-dialog-backend = 后端
 workspace-dialog-backend-herdr = Herdr
 workspace-dialog-backend-t3 = T3 Code
 workspace-dialog-backend-checking = 正在检查可用的后端…
-workspace-dialog-herdr-fallback = Herdr 2 不可用。请在所选主机上安装 herdr-core。
+workspace-dialog-herdr-fallback = 此电脑上无法使用 Herdr 2，将使用 Herdr 1。
 workspace-dialog-no-backend = 所选主机上没有可用的后端。
 workspace-dialog-t3-pair = T3 Code 会在此工作树中打开一个会话。在所选主机上运行 sheprd-t3 pair --token-file ~/.sheprd-t3-token 完成配对。

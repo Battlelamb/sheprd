@@ -1,0 +1,98 @@
+import Foundation
+import Testing
+@testable import SheprdRemoteCore
+
+struct CodeReviewTests {
+    @Test func filterAndQuoteWithOrderedImages() throws {
+        for path in ["__tests__/a.js", "src/androidTest/X.kt", "UI/FlowTests.swift", "a.test.ts", "b.spec.ts", "a_test.go", "test_a.py"] {
+            #expect(ChangedFile(path: path, status: .added, shown: .text).isTestFile)
+        }
+        for path in ["contest.rs", "latest/view.ts", "src/testing.ts"] {
+            #expect(!ChangedFile(path: path, status: .added, shown: .text).isTestFile)
+        }
+        let file = FileDiff(path: "a", shown: .text, lines: [DiffLine(kind: .removed, old: 7, text: "gone")], truncated: false)
+        var a = try #require(ReviewComment(file: file, source: "Turn 2", start: 0, end: 0))
+        #expect(a.appendingQuote(to: "Keep  ") == "Keep  \n\na · Turn 2 · Line old 7\n    old 7 - gone")
+        #expect(a.appendingQuote(to: String(repeating: "🧪", count: 65536)) == nil)
+        a.text = "First"
+        a.images = [Data([1]), Data([2])]
+        var b = a
+        b.text = "Second"
+        let prompt = try #require(ReviewComment.prompt([a, b]))
+        #expect(prompt.contains("Second\nSee attached image 3.\nSee attached image 4."))
+        #expect(ReviewComment.prompt([a, b, a]) == nil)
+        #expect(!a.quote.contains("First"))
+    }
+
+    @Test func snapshotsAndRanges() throws {
+        let patch = """
+        diff --git a/a file b/a file
+        --- a/a file
+        +++ b/a file
+        @@ -41,2 +41,3 @@
+         before
+        -old
+        +one
+        +two
+        @@ -60 +61 @@
+        -later
+        +last
+        diff --git a/b b/b
+        --- a/b
+        +++ /dev/null
+        @@ -1 +0,0 @@
+        -gone
+        """
+        let turn = TurnSummary(durationMs: 1, end: .done, patch: patch)
+        let entries = [Entry(id: 1, kind: .user(text: "Do it", files: 0)), Entry(id: 2, kind: .turn(turn)),
+                       Entry(id: 3, kind: .turn(TurnSummary(durationMs: 0, end: .done)))]
+        let turns = ReviewTurn.history(entries)
+        #expect(turns.map(\.id) == [3, 2])
+        #expect(turns[0].files.isEmpty)
+        #expect(turns[1].changes.files.last?.status == .deleted)
+        let files = turns[1].files
+        #expect(files.map(\.path) == ["a file", "b"])
+        let a = try #require(ReviewComment(file: files[0], source: "Turn 1", start: 4, end: 3, text: "fix"))
+        #expect(a.range == "Lines 42–43")
+        #expect(ReviewComment(file: files[0], source: "Turn 1", start: 3, end: 6) == nil)
+        let b = try #require(ReviewComment(file: files[1], source: "Turn 1", start: 1, end: 1, text: "restore"))
+        let prompt = try #require(ReviewComment.prompt([a, b]))
+        #expect(prompt.contains("42 + one") && prompt.contains("old 1 - gone"))
+        #expect(!prompt.contains("later"))
+        #expect(ReviewComment.prompt(Array(repeating: a, count: 33)) == nil)
+        #expect(ReviewComment.prompt([]) == nil)
+    }
+
+    @Test func reportedEditsAreScopedAndFailuresExcluded() throws {
+        let entries = try JSONDecoder().decode([Entry].self, from: Data("""
+        [{"id":1,"kind":{"type":"tool","call_id":"a","title":"edit","status":"completed","content":[
+          {"type":"diff","path":"a","old":"x","new":"y"},{"type":"diff","path":"a","old":"y","new":"z"}]}},
+         {"id":2,"kind":{"type":"tool","call_id":"b","title":"edit","status":"failed","content":[
+          {"type":"diff","path":"b","new":"z"}]}},
+         {"id":3,"kind":{"type":"turn","duration_ms":1,"end":"done"}}]
+        """.utf8))
+        let turn = try #require(ReviewTurn.history(entries).first)
+        #expect(turn.reportedEdits)
+        #expect(turn.files.map(\.path) == ["a"])
+        #expect(turn.changes.files.first?.added == 2)
+    }
+
+    @Test func latestPromptLabelsTheTurnAndEmptyPatchOverridesToolEdits() throws {
+        let entries = try JSONDecoder().decode([Entry].self, from: Data("""
+        [{"id":1,"kind":{"type":"user","text":"First request","files":0}},
+         {"id":2,"kind":{"type":"tool","call_id":"a","title":"edit","status":"completed","content":[
+          {"type":"diff","path":"a","old":"x","new":"y"}]}},
+         {"id":3,"kind":{"type":"user","text":"Undo that","files":0}},
+         {"id":4,"kind":{"type":"turn","duration_ms":1,"end":"done","patch":""}}]
+        """.utf8))
+        let turn = try #require(ReviewTurn.history(entries, only: 4).first)
+        #expect(turn.title == "Undo that")
+        #expect(!turn.reportedEdits && turn.files.isEmpty)
+        #expect(turn.attribution == "No changes in this turn")
+        #expect(ReviewTurn.history([Entry(id: 5, kind: .turn(TurnSummary(durationMs: 1, end: .done)))])
+            .first?.attribution == "Turn diff unavailable")
+        var fallback = entries
+        fallback[3].kind = .turn(TurnSummary(durationMs: 1, end: .done))
+        #expect(ReviewTurn.history(fallback).first?.files.first?.path == "a")
+    }
+}

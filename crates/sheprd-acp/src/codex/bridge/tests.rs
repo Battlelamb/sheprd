@@ -10,6 +10,7 @@ mod background;
 mod command_output;
 mod launch_policy;
 mod steering;
+mod turn_patch;
 
 const THREAD: &str = "01a160d5-4de7-7262-b413-0ce5180918ce";
 

@@ -143,6 +143,15 @@ completing the agent's slash commands, recalling earlier prompts, and stepping
 a setting or the agent. `display` formats durations, token counts, costs, and turn
 summaries alike in every client.
 
+A turn entry can carry an optional `patch` string containing the provider's
+cumulative unified diff. The Codex bridge keeps the latest matching
+`turn/diff/updated` and includes it once when the turn finishes. An empty
+string records no net change. Omission means no patch is available, including
+an update larger than the 256 KiB entry limit. Both the transcript and
+history pages count these bytes toward their limits. Old senders omit the
+field and old readers ignore it. Review clients may show successful tool
+edits separately when the field is absent.
+
 ## Wire
 
 Frames are a little-endian `u32` byte length and a JSON payload, at most

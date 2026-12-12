@@ -16,7 +16,16 @@ struct ChangesScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
     let key: WorkspaceKey
+    var review: ReviewSession?
     @State private var scope = ChangeScope.uncommitted
+    @State private var showingTurn = true
+    private var turnMode: Bool { review != nil && showingTurn }
+    private var comparison: Binding<ChangeScope?> {
+        Binding(get: { turnMode ? nil : scope }, set: { value in
+            showingTurn = value == nil
+            if let value { scope = value }
+        })
+    }
     @State private var files = Loading<ChangeList>.waiting
     @State private var readChecks: PullRequestChecks?
     /// The branch's pull request when GitHub answered: title, state, review.
@@ -58,7 +67,7 @@ struct ChangesScreen: View {
     /// as a phone waking from sleep still shows the address it had and the
     /// first try there fails.
     private struct Reading: Equatable {
-        var scope: ChangeScope
+        var scope: ChangeScope?
         var status: LinkStatus?
     }
 
@@ -91,7 +100,10 @@ struct ChangesScreen: View {
     var body: some View {
         List {
             Section {
-                Picker("Compare", selection: $scope) {
+                Picker("Compare", selection: comparison) {
+                    if let review {
+                        Text(review.isLatest ? "Latest turn" : review.label).tag(nil as ChangeScope?)
+                    }
                     Text("Uncommitted").tag(ChangeScope.uncommitted)
                     Text("Branch").tag(ChangeScope.branch)
                 }
@@ -99,7 +111,10 @@ struct ChangesScreen: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
-            if scope == .branch, let checks {
+            if turnMode, let review {
+                ReviewTurnFiles(session: review)
+            }
+            if !turnMode, scope == .branch, let checks {
                 PullRequestHeader(checks: checks, pullRequest: pullRequest, workspace: workspace, origin: checksOrigin) {
                     sending = $0
                 }
@@ -117,7 +132,10 @@ struct ChangesScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            filesSection
+            if !turnMode { filesSection }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let review { ReviewButton(session: review) }
         }
         .navigationTitle("Changes")
         .navigationBarTitleDisplayMode(.inline)
@@ -126,7 +144,7 @@ struct ChangesScreen: View {
         // sheet that the app's own link browsing cannot open over.
         .browsesLinks(othersToSystem: true)
         .refreshable { await reload() }
-        .task(id: Reading(scope: scope, status: machine?.status)) { await loadFiles() }
+        .task(id: Reading(scope: turnMode ? nil : scope, status: machine?.status)) { await loadFiles() }
         .task(id: ChecksReading(status: machine?.status, number: workspace?.pullRequest?.number,
                                branch: workspace?.branch, cwd: workspace?.cwd,
                                github: workspace?.github, lenders: lenderKeys,
@@ -170,14 +188,15 @@ struct ChangesScreen: View {
     /// A refresh runs outside the task keyed on the comparison, so switching
     /// does not cancel it: its answer counts only for what is still shown.
     private func loadFiles() async {
+        guard !turnMode else { return }
         let (device, id, scope) = (key.device, key.workspace, scope)
         files = .waiting
         do {
             let list = try await model.fleet.changes(device, workspace: id, scope: scope)
-            guard !Task.isCancelled, scope == self.scope else { return }
+            guard !Task.isCancelled, !turnMode, scope == self.scope else { return }
             files = .loaded(list)
         } catch {
-            guard !Task.isCancelled, scope == self.scope else { return }
+            guard !Task.isCancelled, !turnMode, scope == self.scope else { return }
             files = .failed(error.localizedDescription)
         }
     }
@@ -248,12 +267,17 @@ struct ChangesScreen: View {
                                        systemImage: "checkmark.circle")
             }
         case let .loaded(list):
+            if let review {
+                @Bindable var session = review
+                ReviewFilter(hideTests: $session.hideTests, changes: list) { review.count($0, source: scope.rawValue) }
+            }
             Section {
-                ForEach(list.files) { file in
+                ForEach(list.files.filter { review?.hideTests != true || !$0.isTestFile }) { file in
                     NavigationLink {
-                        FileDiffScreen(key: key, scope: scope, file: file).makesRoomForConnectionToast()
+                        FileDiffScreen(key: key, scope: scope, file: file, review: review).makesRoomForConnectionToast()
                     } label: {
                         FileRow(file: file)
+                        if let review { ReviewCount(session: review, path: file.path, source: scope.rawValue) }
                     }
                 }
                 if list.unlisted > 0 {
@@ -261,7 +285,8 @@ struct ChangesScreen: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } header: {
-                Text(header(list))
+                if review != nil { ReviewFileHeader(changes: list, title: header(list)) }
+                else { Text(header(list)) }
             }
         }
     }
@@ -401,6 +426,7 @@ private struct FileDiffScreen: View {
     let key: WorkspaceKey
     let scope: ChangeScope
     let file: ChangedFile
+    var review: ReviewSession?
     @State private var diff = Loading<FileDiff>.waiting
 
     var body: some View {
@@ -419,7 +445,11 @@ private struct FileDiffScreen: View {
         case let .loaded(diff) where diff.lines.isEmpty:
             ContentUnavailableView("Nothing to show", systemImage: "doc.text", description: Text(diff.note ?? ""))
         case let .loaded(diff):
-            DiffView(diff: diff)
+            if let review {
+                ReviewDiff(session: review, diff: diff, source: scope.rawValue)
+            } else {
+                DiffView(diff: diff)
+            }
         }
     }
 
@@ -463,8 +493,10 @@ struct DiffView: View {
     }
 }
 
-private struct DiffLineRow: View {
+struct DiffLineRow: View {
     var line: DiffLine
+    var selectable = false
+    var selected = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -478,7 +510,8 @@ private struct DiffLineRow: View {
         .font(.system(.caption, design: .monospaced))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8).padding(.vertical, 1)
-        .background(background)
+        .frame(minHeight: selectable ? Tokens.Size.tapTargetIOS : nil)
+        .background(selected ? Color.accentColor.opacity(0.2) : background)
     }
 
     private var number: String {

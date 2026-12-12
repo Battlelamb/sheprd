@@ -115,6 +115,7 @@ fn turn(id: u64, end: sheprd_chat_protocol::TurnEnd) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(sheprd_chat_protocol::TurnSummary {
+            patch: None,
             duration_ms: 2_000,
             ended_ms: None,
             end,

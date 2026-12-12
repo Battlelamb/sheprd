@@ -108,6 +108,7 @@ fn ended_after(entries: Vec<EntryKind>, privacy: Privacy) -> Notification {
         entry: Entry {
             id: EntryId(100),
             kind: EntryKind::Turn(TurnSummary {
+                patch: None,
                 ended_ms: None,
                 duration_ms: 1_000,
                 end: TurnEnd::Done,

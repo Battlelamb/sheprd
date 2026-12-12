@@ -8,6 +8,7 @@ struct CatalogControls: View {
     @State private var query = ""
     @State private var filters: Set<String> = ["Unread"]
     @State private var view = "Pull requests"
+    @State private var hideTests = false
     @State private var draft = ""
     @State private var focused = false
 
@@ -47,6 +48,25 @@ struct CatalogControls: View {
                     Text("Issues").tag("Issues")
                 }
                 .pickerStyle(.segmented)
+            }
+            CatalogSection(title: "Turn completion", note: "Tap the duration for timing and steps.") {
+                if let last = Transcript.sample.entries.last, case .turn(let summary) = last.kind {
+                    TurnCompletion(summary: summary, tools: ChatTurns.steps(endingAt: last.id, in: Transcript.sample.entries))
+                    ForEach([TurnEnd.cancelled, .failed], id: \.self) { end in
+                        let example = { var copy = summary; copy.end = end; return copy }()
+                        TurnCompletion(summary: example, tools: [])
+                    }
+                }
+            }
+            CatalogSection(title: "Review changes", note: "Opens the completed response’s changes.") {
+                ReviewChangesCard(changes: ChangeList(files: [
+                    ChangedFile(path: "upload.ts", status: .modified, added: 26, removed: 5, shown: .text)
+                ], total: 1)) {}
+                ReviewChangesCard(changes: nil) {}
+                ReviewFilter(hideTests: $hideTests, changes: ChangeList(files: [
+                    ChangedFile(path: "retry.ts", status: .modified, added: 10, removed: 3, shown: .text),
+                    ChangedFile(path: "retry.test.ts", status: .added, added: 12, removed: 0, shown: .text)
+                ], total: 2)) { _ in 1 }
             }
             CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {
                 HStack(alignment: .bottom, spacing: 2) {

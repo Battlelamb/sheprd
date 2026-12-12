@@ -31,9 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
@@ -45,11 +42,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +79,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -111,9 +104,6 @@ import org.sheprd.model.ScreenEffect
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
-import org.sheprd.model.Tool
-import org.sheprd.model.ToolContent
-import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.displayName
@@ -205,6 +195,7 @@ fun ChatScreen(
     val favoriteKey = item?.key ?: terminal?.let { t -> t.agent?.pane?.let { PaneKey(t.computer.device, it) } }
     val isFavorite = item?.favorite ?: terminal?.favorite ?: false
     val transcript = chatState.transcript
+    val review = rememberReview(fleet, chatState, workspace, title) { chatFlow.value }
 
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
@@ -651,12 +642,13 @@ fun ChatScreen(
                                     }
 
                                     is ChatListItem.TurnFooter -> {
-                                        Text(
-                                            text = row.text,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(bottom = 4.dp),
-                                        )
+                                        if (review != null && row.summary.end == org.sheprd.model.TurnEnd.DONE) {
+                                            TurnReviewCard(row, transcript.entries) {
+                                                review.open(row.turnId, transcript.entries)
+                                            }
+                                        } else {
+                                            TurnCompletion(row.summary, row.steps)
+                                        }
                                     }
                                 }
                             }
@@ -923,60 +915,5 @@ fun ChatScreen(
             file = shared,
             onDismiss = { activeSharedFile = null },
         )
-    }
-}
-
-@Composable
-private fun ToolStepsCard(tools: List<Tool>) {
-    var toolsExpanded by remember { mutableStateOf(false) }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth().clickable { toolsExpanded = !toolsExpanded },
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(
-                    if (tools.size == 1) tools.first().title else "${tools.size} tool steps · ${tools.last().title}",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(if (toolsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
-            }
-            if (toolsExpanded) {
-                HorizontalDivider()
-                tools.forEach { tool ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val statusColor = when (tool.status) {
-                                ToolStatus.COMPLETED -> SheprdColors.StatusDone
-                                ToolStatus.FAILED -> SheprdColors.StatusBlocked
-                                else -> SheprdColors.StatusWorking
-                            }
-                            Text("●", color = statusColor)
-                            Text(tool.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        }
-                        tool.content.forEach { content ->
-                            when (content) {
-                                is ToolContent.Text -> Text(
-                                    content.text.take(400),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                is ToolContent.Diff -> Text(
-                                    "diff: ${content.path}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                else -> {}
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }

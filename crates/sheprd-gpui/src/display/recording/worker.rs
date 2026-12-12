@@ -1,0 +1,189 @@
+//! The stream producer never waits on encoding, disk, or a full queue.
+//! Disconnecting the sender drains the bounded tail, even on viewer close.
+use super::{
+    Error,
+    mp4::{MAX_SECONDS, Movie},
+};
+#[cfg(target_os = "linux")]
+use gpui::RenderImage;
+use sheprd_chat_protocol::screen::jpeg_sof_dimensions;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        mpsc::{self, Receiver, SyncSender},
+    },
+    time::{Duration, Instant},
+};
+
+#[derive(Clone)]
+pub(super) enum Frame {
+    Jpeg(Arc<[u8]>),
+    #[cfg(target_os = "linux")]
+    Bgra(Arc<RenderImage>),
+}
+
+impl Frame {
+    fn jpeg(self) -> Result<Arc<[u8]>, Error> {
+        match self {
+            Self::Jpeg(bytes) => Ok(bytes),
+            #[cfg(target_os = "linux")]
+            Self::Bgra(image) => {
+                let size = image.size(0);
+                let mut rgb =
+                    Vec::with_capacity(size.width.0 as usize * size.height.0 as usize * 3);
+                for pixel in image.as_bytes(0).ok_or(Error::Frame)?.chunks_exact(4) {
+                    rgb.extend([pixel[2], pixel[1], pixel[0]]);
+                }
+                let mut bytes = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90).encode(
+                    &rgb,
+                    size.width.0 as u32,
+                    size.height.0 as u32,
+                    image::ExtendedColorType::Rgb8,
+                )?;
+                Ok(bytes.into())
+            }
+        }
+    }
+}
+
+type Sample = (u32, Frame);
+pub(super) type Outcome = Result<PathBuf, Error>;
+
+pub(super) fn folder() -> Result<PathBuf, Error> {
+    let home = std::env::home_dir().ok_or(Error::NoHome)?;
+    Ok(home
+        .join(if cfg!(target_os = "macos") {
+            "Movies"
+        } else {
+            "Videos"
+        })
+        .join("Sheprd"))
+}
+
+pub(super) struct Session {
+    started: Instant,
+    end: OnceLock<u32>,
+    tx: Mutex<Option<SyncSender<Sample>>>,
+}
+
+impl Session {
+    pub(super) fn start(
+        initial: Frame,
+        destination: impl FnOnce() -> Result<PathBuf, Error> + Send + 'static,
+    ) -> Result<(Arc<Self>, Receiver<Outcome>), Error> {
+        // A KVM framebuffer is much larger than a compressed stream frame.
+        let capacity = if matches!(initial, Frame::Jpeg(_)) {
+            4
+        } else {
+            1
+        };
+        let (tx, rx) = mpsc::sync_channel(capacity);
+        let session = Arc::new(Self {
+            started: Instant::now(),
+            end: OnceLock::new(),
+            tx: Mutex::new(Some(tx)),
+        });
+        let writer = session.clone();
+        let (done, result) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("sheprd-record".into())
+            .spawn(move || {
+                let result = destination().and_then(|folder| write(&folder, initial, &writer, rx));
+                writer.stop();
+                let _ = done.send(result);
+            })?;
+        Ok((session, result))
+    }
+
+    pub(super) fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.end.get().is_none()
+    }
+
+    pub(super) fn stop(&self) {
+        self.end.get_or_init(|| ticks(self.elapsed()));
+        self.tx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+    }
+
+    pub(super) fn send(&self, frame: Frame) {
+        if let Some(tx) = self
+            .tx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            let _ = tx.try_send((ticks(self.elapsed()), frame));
+        }
+    }
+}
+
+fn ticks(elapsed: Duration) -> u32 {
+    ((elapsed.as_micros() * 60 + 500_000) / 1_000_000).min(u128::from(MAX_SECONDS * 60)) as u32
+}
+
+fn write(folder: &Path, initial: Frame, session: &Session, rx: Receiver<Sample>) -> Outcome {
+    std::fs::create_dir_all(folder)?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(".sheprd-")
+        .tempfile_in(folder)?;
+    let mut movie = Movie::new(temp.as_file_mut())?;
+    let first = initial.jpeg()?;
+    let mut size = jpeg_sof_dimensions(&first).ok_or(Error::Frame)?;
+    movie.push(0, &first)?;
+    drop(first);
+    let limit = Duration::from_secs(MAX_SECONDS.into());
+    while let Ok((at, frame)) = rx.recv_timeout(limit.saturating_sub(session.elapsed())) {
+        if at >= MAX_SECONDS * 60 {
+            break;
+        }
+        let bytes = frame.jpeg()?;
+        let next = jpeg_sof_dimensions(&bytes).ok_or(Error::Frame)?;
+        // Reconfiguration can leave old preview packets in flight. Replace
+        // that provisional prefix on an early resolution upgrade, preserving
+        // the time origin. Finish on later resizes or rotation instead of
+        // mixing geometries in one track.
+        if next != size {
+            if at > 5 * 60
+                || next.0 <= size.0
+                || next.1 <= size.1
+                || next.0.cmp(&next.1) != size.0.cmp(&size.1)
+            {
+                break;
+            }
+            drop(movie);
+            temp.as_file_mut().set_len(0)?;
+            std::io::Seek::rewind(temp.as_file_mut())?;
+            movie = Movie::new(temp.as_file_mut())?;
+            movie.push(0, &bytes)?;
+            size = next;
+        } else {
+            movie.push(at, &bytes)?;
+        }
+    }
+    session.stop();
+    movie.finish(session.end.get().copied().unwrap_or(1), size)?;
+    temp.as_file().sync_all()?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string();
+    let suffix = temp
+        .path()
+        .file_name()
+        .ok_or(Error::NoHome)?
+        .to_string_lossy();
+    let path = folder.join(format!(
+        "Recording {stamp} {}.mp4",
+        suffix.trim_start_matches(".sheprd-")
+    ));
+    temp.persist_noclobber(&path).map_err(|e| e.error)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests;

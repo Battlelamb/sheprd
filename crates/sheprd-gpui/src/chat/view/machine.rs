@@ -45,6 +45,8 @@ const STREAM_LEASE_TTL: Duration = Duration::from_secs(3);
 const AUTO_SURFACE_WINDOW: Duration = Duration::from_secs(6);
 
 struct Watch {
+    recorder: crate::display::recording::Recorder,
+    polling: crate::display::recording::Feed,
     machine: String,
     remote: Option<(String, String)>,
     open: bool,
@@ -69,6 +71,8 @@ struct Watch {
 impl Watch {
     fn new(machine: String, remote: Option<(String, String)>) -> Self {
         Self {
+            recorder: Default::default(),
+            polling: Default::default(),
             machine,
             remote,
             open: false,
@@ -97,6 +101,8 @@ impl Watch {
     ) -> Option<Arc<RenderImage>> {
         let mut retired = None;
         if self.machine != machine || self.remote != remote {
+            self.recorder.bind(None);
+            self.polling = Default::default();
             self.machine = machine;
             self.remote = remote;
             retired = self.picture.clear();
@@ -164,6 +170,18 @@ fn stream_spec(mode: StreamMode, tall: bool) -> StreamSpec {
 }
 
 impl SheprdWindow {
+    pub(crate) fn machine_recorder(
+        &self,
+        pane_id: &str,
+        cx: &App,
+    ) -> Option<crate::display::recording::Recorder> {
+        self.chats.pane(pane_id)?;
+        cx.try_global::<ChatMachineWatches>()?
+            .0
+            .get(pane_id)
+            .map(|w| w.recorder.clone())
+    }
+
     fn chat_bound_machine(&self, chat: &ChatPane, cx: &App) -> Option<BoundMachine> {
         let workspace_id = self.browser_key().map(|(_, workspace)| workspace);
         live::for_chat(
@@ -382,6 +400,7 @@ impl SheprdWindow {
                 let start_poll = remote.is_some() && !std::mem::replace(&mut watch.running, true);
                 (start_poll, None, retired)
             } else {
+                watch.recorder.bind(None);
                 (false, Some(watch.machine.clone()), retired)
             }
         };
@@ -409,6 +428,7 @@ impl SheprdWindow {
         let machine = {
             let watches = cx.default_global::<ChatMachineWatches>();
             watches.0.get_mut(pane_id).map(|watch| {
+                watch.recorder.bind(None);
                 watch.open = false;
                 watch.dismissed = true;
                 watch.machine.clone()
@@ -447,6 +467,7 @@ impl SheprdWindow {
             watch.cadence.set_mode(next);
             watch.drawn = Instant::now();
             if next == StreamMode::Paused {
+                watch.recorder.bind(None);
                 (false, Some(watch.machine.clone()))
             } else {
                 let start_poll = watch.open
@@ -516,7 +537,11 @@ impl SheprdWindow {
                         watch.running = false;
                         return None;
                     }
-                    let (width, quality) = watch.cadence.params(watch.tall);
+                    let (width, quality) = if watch.recorder.active() {
+                        (1920, 85)
+                    } else {
+                        watch.cadence.params(watch.tall)
+                    };
                     let name = watch.machine.clone();
                     let since = watch.hash.clone();
                     let tall = watch.tall;
@@ -582,12 +607,14 @@ impl SheprdWindow {
                             watch.frame_size = (captured.width, captured.height);
                             if let Some(bytes) = captured.jpeg {
                                 watch.frame_bytes = bytes.len();
+                                watch.polling.jpeg(bytes);
                             }
                             let changed = decoded.is_some();
                             retired = decoded.and_then(|frame| watch.picture.show(frame));
                             changed
                         }
                         Err(failure) => {
+                            watch.recorder.bind(None);
                             watch.problem = Some(failure.to_string());
                             false
                         }

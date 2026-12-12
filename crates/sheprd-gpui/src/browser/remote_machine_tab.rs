@@ -64,6 +64,24 @@ enum Step {
 }
 
 impl SheprdWindow {
+    pub(crate) fn tab_recorder(
+        &self,
+        id: TabId,
+        cx: &App,
+    ) -> Option<crate::display::recording::Recorder> {
+        if !self.live_pages(cx).contains(&id) {
+            return None;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(recorder) = super::machine_display::recorder(id, cx) {
+            return Some(recorder);
+        }
+        cx.try_global::<Watches>()?
+            .watches
+            .get(&id)
+            .map(|watch| watch.recorder.clone())
+    }
+
     /// The host `endpoint`'s connection and label, while the window has it.
     fn remote_machine_host(&self, endpoint: &str) -> Option<(Host, String)> {
         let endpoint = self.endpoints.iter().find(|known| known.id == endpoint)?;
@@ -99,6 +117,8 @@ impl SheprdWindow {
             .took
             .filter(|took| *took > std::time::Duration::from_secs(1));
         let focus = watch.focus.clone();
+        let recorder = watch.recorder.clone();
+        recorder.bind((problem.is_none() && frame.is_some()).then_some(&watch.feed));
         if start {
             self.watch_remote_machine(id, endpoint.clone(), name.to_string(), cx);
         }
@@ -182,6 +202,7 @@ impl SheprdWindow {
                         None => fl!("machine-remote-badge", host = label.clone()),
                     }),
             )
+            .child(recorder.tab_controls(format!("remote-{}", u64::from(id)), self, cx))
             .when_some(problem, |tab, problem| tab.child(banner(problem)))
             .into_any_element()
     }
@@ -225,6 +246,7 @@ impl SheprdWindow {
                         cx.update(|cx| {
                             if let Some(watch) = cx.default_global::<Watches>().watches.get_mut(&id)
                             {
+                                watch.recorder.bind(None);
                                 watch.running = false;
                             }
                         });

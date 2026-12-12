@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,6 +75,7 @@ import org.sheprd.remote.data.FleetController
  * Adaptive low-bandwidth live VM preview state for one chat screen.
  */
 class LiveMachineViewerState {
+    val recording = StreamRecording()
     private var targetKey: String? = null
     var bitmap by mutableStateOf<ImageBitmap?>(null)
     var lastHash by mutableStateOf<String?>(null)
@@ -89,6 +92,7 @@ class LiveMachineViewerState {
     fun syncTarget(device: String, machine: Home.Machine?) {
         val nextKey = keyFor(device, machine)
         if (targetKey == nextKey) return
+        recording.reset()
         targetKey = nextKey
         bitmap = null
         lastHash = null
@@ -108,6 +112,7 @@ class LiveMachineViewerState {
     }
 
     fun togglePause() {
+        recording.stop()
         pacer.togglePause()
         mode = pacer.mode
         unchangedStreak = pacer.unchangedStreak
@@ -167,6 +172,7 @@ fun LiveMachineCard(
     onExpand: () -> Unit,
     onClose: () -> Unit,
 ) {
+    DisposableEffect(state) { onDispose { state.recording.stop() } }
     LiveMachineLoop(
         fleet = fleet,
         device = device,
@@ -199,6 +205,7 @@ fun LiveMachineCard(
                 Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dotColor))
                 Text(
                     machine.name,
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -228,6 +235,7 @@ fun LiveMachineCard(
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh", modifier = Modifier.size(16.dp))
                     }
                 }
+                RecordingAction(state, machine)
                 IconButton(onClick = { state.togglePause() }, modifier = Modifier.size(28.dp)) {
                     Icon(
                         if (state.mode == MachineStreamMode.PAUSED) Icons.Default.PlayArrow else Icons.Default.Pause,
@@ -325,6 +333,7 @@ fun LiveMachineFullScreenDialog(
             ) {
                 Text(
                     machine.name,
+                    modifier = Modifier.weight(1f),
                     color = Color.White,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -353,6 +362,7 @@ fun LiveMachineFullScreenDialog(
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color.White)
                     }
                 }
+                RecordingAction(state, machine)
                 IconButton(onClick = { state.togglePause() }) {
                     Icon(
                         if (state.mode == MachineStreamMode.PAUSED) Icons.Default.PlayArrow else Icons.Default.Pause,
@@ -413,6 +423,27 @@ fun LiveMachineFullScreenDialog(
 }
 
 @Composable
+private fun RecordingAction(state: LiveMachineViewerState, machine: Home.Machine) {
+    val context = LocalContext.current
+    val clip = state.recording
+    TextButton(
+        enabled = clip.recording || (clip.ready && !clip.saving && state.problem == null &&
+            machine.isRunning && state.mode != MachineStreamMode.PAUSED),
+        onClick = { clip.toggle(context) },
+    ) {
+        Text(
+            when {
+                clip.recording -> "■ Stop"
+                clip.saving -> "Saving…"
+                else -> "Record"
+            },
+            color = if (clip.recording) MaterialTheme.colorScheme.error else androidx.compose.material3.LocalContentColor.current,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
 private fun LiveMachineLoop(
     fleet: FleetController,
     device: String,
@@ -426,12 +457,18 @@ private fun LiveMachineLoop(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) resumed = true
-            if (event == Lifecycle.Event.ON_PAUSE) resumed = false
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                state.recording.stop()
+                resumed = false
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(machine.isRunning) {
+        if (!machine.isRunning) state.recording.stop()
+    }
     val actionTrigger = if (state.mode == MachineStreamMode.ON_ACTION) machine.actionSeq else 0L
     val manualTrigger = if (state.mode == MachineStreamMode.ON_ACTION) state.refreshToken else 0
 
@@ -442,7 +479,7 @@ private fun LiveMachineLoop(
             delay(220L)
         }
         while (isActive) {
-            val (width, quality) = state.pacer.requestParams(expanded)
+            val (width, quality) = state.recording.request ?: state.pacer.requestParams(expanded)
             val started = System.currentTimeMillis()
             val result = if (machine.displayId != null) {
                 fleet.loadDisplayFrame(device, machine.displayId!!, width, quality, state.lastHash)
@@ -461,7 +498,12 @@ private fun LiveMachineLoop(
                             val decoded = withContext(Dispatchers.Default) {
                                 safeDecodeMachineBitmap(frame.jpeg)
                             }
-                            if (decoded != null) state.bitmap = decoded
+                            if (decoded != null) {
+                                state.bitmap = decoded
+                                state.recording.accept(frame.jpeg, decoded.width, decoded.height, width to quality)
+                            } else {
+                                state.recording.stop()
+                            }
                             true
                         }
                         is MachineFrameResult.Unchanged -> false
@@ -471,6 +513,7 @@ private fun LiveMachineLoop(
                     next
                 },
                 onFailure = { err ->
+                    state.recording.stop()
                     state.problem = err.message ?: "Unable to reach virtual machine"
                     val next = state.pacer.record(changed = false, rttMs = 1000L, expanded = expanded)
                     state.unchangedStreak = state.pacer.unchangedStreak

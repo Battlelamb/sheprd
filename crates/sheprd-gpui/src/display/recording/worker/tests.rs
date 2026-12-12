@@ -1,0 +1,128 @@
+#![allow(clippy::unwrap_used)]
+use super::*;
+
+fn frame(w: u32, h: u32) -> Frame {
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+        .encode_image(&image::RgbImage::new(w, h))
+        .unwrap();
+    Frame::Jpeg(bytes.into())
+}
+
+fn session() -> (Session, Receiver<Sample>) {
+    let (tx, rx) = mpsc::sync_channel(4);
+    (
+        Session {
+            started: Instant::now(),
+            end: OnceLock::new(),
+            tx: Mutex::new(Some(tx)),
+        },
+        rx,
+    )
+}
+
+fn table<'a>(bytes: &'a [u8], kind: &[u8; 4]) -> &'a [u8] {
+    let offset = bytes.windows(4).position(|v| v == kind).unwrap();
+    &bytes[offset + 4..]
+}
+
+fn word(bytes: &[u8], index: usize) -> u32 {
+    u32::from_be_bytes(bytes[index * 4..][..4].try_into().unwrap())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn kvm_converts_bgra_to_jpeg_in_rgb_order() {
+    let bgra = image::RgbaImage::from_pixel(32, 24, image::Rgba([0, 0, 255, 255]));
+    let frame = Frame::Bgra(Arc::new(RenderImage::new(vec![image::Frame::new(bgra)])));
+    let rgb = image::load_from_memory(&frame.jpeg().unwrap())
+        .unwrap()
+        .into_rgb8();
+    assert_eq!(rgb.dimensions(), (32, 24));
+    let pixel = rgb.get_pixel(0, 0);
+    assert!(pixel[0] > 245 && pixel[2] < 10);
+}
+
+#[test]
+fn queue_drops_overflow_and_stop_closes_even_when_full() {
+    let (session, rx) = session();
+    let jpeg = frame(32, 48);
+    for _ in 0..100 {
+        session.send(jpeg.clone());
+    }
+    session.stop();
+    session.send(jpeg);
+    assert!(!session.active());
+    assert_eq!(rx.iter().count(), 4);
+}
+
+#[test]
+fn recording_keeps_sixty_hz_timing_idle_gaps_and_a_static_tail() {
+    let folder = tempfile::tempdir().unwrap();
+    let (session, rx) = session();
+    for at in [1, 1, 90] {
+        session
+            .tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send((at, frame(32, 48)))
+            .unwrap();
+    }
+    session.end.set(120).unwrap();
+    session.stop();
+    let path = write(folder.path(), frame(32, 48), &session, rx).unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    let stts = table(&bytes, b"stts");
+    assert_eq!(word(stts, 1), 3);
+    assert_eq!(
+        [word(stts, 3), word(stts, 5), word(stts, 7)],
+        [1000, 89_000, 30_000]
+    );
+    assert_eq!(word(table(&bytes, b"mvhd"), 4), 120_000);
+    assert_eq!(word(table(&bytes, b"stsz"), 2), 3);
+    assert_eq!(ticks(Duration::from_micros(16_667)), 1);
+}
+
+#[test]
+fn a_late_preview_packet_does_not_lock_in_its_size_or_stop_capture() {
+    let folder = tempfile::tempdir().unwrap();
+    let (session, rx) = session();
+    for (at, w, h) in [(2, 16, 32), (5, 32, 64), (8, 32, 64), (12, 64, 32)] {
+        session
+            .tx
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .send((at, frame(w, h)))
+            .unwrap();
+    }
+    session.stop();
+    let path = write(folder.path(), frame(16, 32), &session, rx).unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    assert_eq!(word(table(&bytes, b"mp4v"), 6), 32 << 16 | 64);
+    assert_eq!(word(table(&bytes, b"stsz"), 2), 2);
+}
+
+#[test]
+fn idle_stream_saves_one_sample_and_failed_writes_leave_no_partial_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let (session, rx) = session();
+    session.stop();
+    let path = write(folder.path(), frame(32, 48), &session, rx).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(word(table(&bytes, b"stsz"), 2), 1);
+    let (_, rx) = self::session();
+    assert!(matches!(
+        write(&path, frame(32, 48), &session, rx),
+        Err(Error::Io(_))
+    ));
+    let (_, rx) = self::session();
+    assert!(matches!(
+        write(folder.path(), Frame::Jpeg(Arc::from([])), &session, rx),
+        Err(Error::Frame)
+    ));
+    assert_eq!(folder.path().read_dir().unwrap().count(), 1);
+}

@@ -128,6 +128,17 @@ fn directives_in_code_stay_as_written() {
 }
 
 #[test]
+fn inline_backticks_leave_later_directives_active() {
+    let rich = read("```literal```\n::button[Open](https://x.example)\n::next Continue");
+    assert_eq!(rich.blocks[0], markdown("```literal```\n"));
+    assert!(matches!(rich.blocks[1], Block::Buttons { .. }));
+    assert_eq!(rich.next, ["Continue"]);
+
+    let fenced = "~~~with `backticks`\n::next Keep as code\n~~~\n";
+    assert_eq!(read(fenced).blocks, vec![markdown(fenced)]);
+}
+
+#[test]
 fn a_fence_inside_a_bubble_does_not_end_it() {
     let rich = read(":::gentle\n```\n:::\n```\nafter\n:::\n");
     assert_eq!(

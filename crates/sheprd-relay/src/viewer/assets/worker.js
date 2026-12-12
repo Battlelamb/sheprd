@@ -156,28 +156,31 @@ async function fetchStatic(landing, id) {
 
 // Agent replies carry how the page draws Sheprd's chat markup (effects,
 // buttons, suggested next messages), read by the rules Sheprd's own chat
-// uses. Replies repeat on every poll, so each text is read once.
-const richRead = new Map();
-function annotate(entries) {
+// uses. Reuse unchanged replies, retaining only the current transcript's
+// texts. One-off history pages get their own temporary map.
+function annotate(entries, previous) {
+  const current = new Map();
   for (const entry of entries || []) {
     const kind = entry && entry.kind;
     if (!kind || kind.type !== "agent" || typeof kind.text !== "string") continue;
-    let rich = richRead.get(kind.text);
+    let rich = current.get(kind.text);
+    if (rich === undefined) rich = previous?.get(kind.text);
     if (rich === undefined) {
       try {
         rich = JSON.parse(richText(kind.text));
       } catch {
         rich = null;
       }
-      if (richRead.size >= 4000) richRead.clear();
-      richRead.set(kind.text, rich);
     }
+    current.set(kind.text, rich);
     kind.rich = rich;
   }
+  return current;
 }
 
 // The main thread acknowledges each transcript and asks for older pages.
 let rendered = null;
+let richRead;
 let wantOlder = false;
 function listen({ data }) {
   if (data === "rendered") rendered?.();
@@ -196,7 +199,7 @@ function present(transcript, state, epoch) {
       rendered = null;
       resolve();
     };
-    annotate(transcript && transcript.entries);
+    richRead = annotate(transcript?.entries, richRead);
     postMessage({ state, transcript, epoch, ts: Date.now() });
   });
 }

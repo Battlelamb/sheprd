@@ -75,7 +75,11 @@ fn fence(line: &str) -> Option<(char, usize)> {
     }
     let mark = trimmed.chars().next().filter(|c| *c == '`' || *c == '~')?;
     let count = trimmed.chars().take_while(|c| *c == mark).count();
-    (count >= 3).then_some((mark, count))
+    // A backtick in a backtick fence's info string means inline code.
+    if count < 3 || (mark == '`' && trimmed[count..].contains('`')) {
+        return None;
+    }
+    Some((mark, count))
 }
 
 /// Whether `line` closes the fence `open` started.

@@ -40,27 +40,34 @@
   function buttons(block) {
     const row = el("div", "rich-buttons");
     block.buttons.forEach((button, index) => {
-      // A link past its expiry draws muted and does nothing, as in the apps.
-      const expired = button.expires != null && Date.now() / 1000 >= button.expires;
-      const pill = el(
-        "button",
-        expired ? "rich-button rich-button-expired" : index === 0 ? "rich-button rich-button-primary" : "rich-button"
-      );
+      const pill = el("button", index === 0 ? "rich-button rich-button-primary" : "rich-button");
       pill.type = "button";
-      if (expired) {
-        pill.disabled = true;
-        pill.title = "This link has expired";
-        pill.append(el("span", "rich-button-label", button.label));
-        row.append(pill);
-        return;
-      }
       pill.title = `${button.url}\nShared pages don't open links. Click to copy it.`;
       pill.append(el("span", "rich-button-label", button.label));
       const host = destination(button.url);
       if (host) pill.append(el("span", "rich-button-host", host));
       const hint = el("span", "rich-button-hint", "Copy link");
       pill.append(hint);
-      pill.addEventListener("click", () => copyText(button.url, pill, hint));
+      // A link past its expiry draws muted and does nothing, as in the apps,
+      // including while the page stays open past it.
+      const expired = () => button.expires != null && Date.now() / 1000 >= button.expires;
+      const expire = () => {
+        pill.className = "rich-button rich-button-expired";
+        pill.disabled = true;
+        pill.title = "This link has expired";
+        pill.replaceChildren(el("span", "rich-button-label", button.label));
+      };
+      pill.addEventListener("click", () => {
+        if (expired()) expire();
+        else copyText(button.url, pill, hint);
+      });
+      if (expired()) {
+        expire();
+      } else if (button.expires != null) {
+        const wait = button.expires * 1000 - Date.now();
+        // Timers past about 24 days fire at once; the click checks those.
+        if (wait < 2 ** 31 - 1) setTimeout(expire, wait);
+      }
       row.append(pill);
     });
     return row;

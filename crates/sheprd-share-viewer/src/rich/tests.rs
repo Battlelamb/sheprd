@@ -214,3 +214,17 @@ fn a_button_keeps_its_expiry() {
     };
     assert_eq!(buttons[0].expires, Some(1_797_014_520));
 }
+
+#[test]
+fn a_button_in_a_bubble_is_a_link() {
+    let rich = read(
+        ":::slam\nShipped.\n::button[Open](https://x.example/pr)\n```\n::button[Kept](https://x.example)\n```\n:::\n",
+    );
+    assert_eq!(
+        rich.blocks,
+        vec![Block::Bubble {
+            effect: "slam",
+            text: "Shipped.\n[Open](https://x.example/pr)\n```\n::button[Kept](https://x.example)\n```\n".into(),
+        }]
+    );
+}

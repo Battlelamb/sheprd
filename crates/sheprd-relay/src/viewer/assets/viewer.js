@@ -186,7 +186,8 @@
   // Text an agent sets larger or smaller (`:big[text]`), as Sheprd's chat
   // draws it (crates/sheprd-gpui/src/chat/rich/size.rs): only these steps,
   // a span ends with its paragraph, and spans nest eight deep at most.
-  const SIZES = ["small", "big", "huge", "giant"];
+  // Each step's size against the prose, whatever it sits in.
+  const SIZES = { small: 0.85, big: 1.35, huge: 2, giant: 3 };
   const MAX_SIZE_DEPTH = 8;
   // How far a span's closing bracket is looked for, and how many openings a
   // paragraph may try, so crafted runs of `:big[` stay linear.
@@ -197,7 +198,7 @@
   function sizeOpening(text, at) {
     const before = at > 0 ? text[at - 1] : "";
     if (before && (/[\p{L}\p{N}]/u.test(before) || before === "/")) return null;
-    for (const name of SIZES) {
+    for (const name of Object.keys(SIZES)) {
       if (text.startsWith(name, at + 1) && text[at + 1 + name.length] === "[") {
         return { name, start: at + name.length + 2 };
       }
@@ -205,7 +206,8 @@
     return null;
   }
 
-  // Where the span whose text starts at `start` closes, or -1.
+  // Where the span whose text starts at `start` closes: its `]`, else the
+  // paragraph's end, as while it streams. -1 when neither is in reach.
   function sizeClose(text, start) {
     let depth = 1;
     const end = Math.min(text.length, start + MAX_SIZE_SCAN);
@@ -213,13 +215,13 @@
       if (text[j] === "[") depth += 1;
       else if (text[j] === "]" && --depth === 0) return j;
     }
-    return -1;
+    return end === text.length ? end : -1;
   }
 
   // Linear-time O(N) safe inline Markdown renderer with monotonic lookahead
   // cursors so crafted delimiter runs (e.g. 250k `[` chars) never backtrack.
   // Never creates <a>, <img>, or raw HTML nodes.
-  function renderInline(parent, text, depth = 0, budget = { tries: MAX_SIZE_TRIES }) {
+  function renderInline(parent, text, depth = 0, budget = { tries: MAX_SIZE_TRIES }, scale = 1) {
     const len = text.length;
     const MAX_LINK_LABEL = 512;
     const MAX_LINK_URL = 1024;
@@ -265,7 +267,10 @@
             flush(i);
             const span = document.createElement("span");
             span.className = `text-size-${opening.name}`;
-            renderInline(span, text.slice(opening.start, close), depth + 1, budget);
+            // Relative to the prose, not to an enclosing span.
+            const size = SIZES[opening.name];
+            span.style.fontSize = `${size / scale}em`;
+            renderInline(span, text.slice(opening.start, close), depth + 1, budget, size);
             parent.appendChild(span);
             i = close + 1;
             plainStart = i;
@@ -943,6 +948,10 @@
 
     function clearConversation() {
       conversationEl.replaceChildren();
+      // The suggestions are the conversation's text too.
+      const nextSteps = byId("next-steps");
+      nextSteps.replaceChildren();
+      nextSteps.hidden = true;
       rendered.clear();
       expandedTools.clear();
       markdownSourceBlocks.clear();

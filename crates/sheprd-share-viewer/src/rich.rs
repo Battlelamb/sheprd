@@ -211,7 +211,12 @@ impl Reader {
                     self.open = Open::Prose;
                 }
                 None => {
-                    text.push_str(line);
+                    // A bubble draws Markdown only, so a button in it is a
+                    // link, as the desktop chat shows it.
+                    match action_button::button_line(line) {
+                        Some(button) => text.push_str(&button.markdown()),
+                        None => text.push_str(line),
+                    }
                     text.push('\n');
                 }
             },

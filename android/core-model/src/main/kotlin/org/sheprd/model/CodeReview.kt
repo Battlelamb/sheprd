@@ -8,7 +8,7 @@ data class ReviewTurn(
     val files: List<FileDiff>,
     val reportedEdits: Boolean,
     val noChanges: Boolean = false,
-    private val statuses: Map<String, String> = emptyMap(),
+    private val headers: Map<String, ChangedFile> = emptyMap(),
 ) {
     val attribution get() = when {
         noChanges -> "No changes in this turn"
@@ -18,8 +18,11 @@ data class ReviewTurn(
         else -> "Patch reported by agent"
     }
     val changes = ChangeList(total = files.size, files = files.map { file ->
-        ChangedFile(file.path, status = statuses[file.path] ?: "modified", added = file.lines.count { it.kind == DiffLine.Kind.ADDED },
-            removed = file.lines.count { it.kind == DiffLine.Kind.REMOVED })
+        val header = headers[file.path] ?: ChangedFile(file.path)
+        if (file.shown == DiffShown.BINARY) header else header.copy(
+            added = file.lines.count { it.kind == DiffLine.Kind.ADDED },
+            removed = file.lines.count { it.kind == DiffLine.Kind.REMOVED },
+        )
     })
 
     companion object {
@@ -36,7 +39,7 @@ data class ReviewTurn(
                         if (kind.end == TurnEnd.DONE && (only == null || entry.id == only)) {
                             val patch = ReviewPatch()
                             if (kind.patch != null) patch.read(kind.patch) else tools.forEach(patch::read)
-                            turns += ReviewTurn(entry.id, title ?: "Completed response", kind.endedMs, patch.files, kind.patch == null, kind.patch == "", patch.statuses)
+                            turns += ReviewTurn(entry.id, title ?: "Completed response", kind.endedMs, patch.files, kind.patch == null, kind.patch == "", patch.headers)
                             if (only != null) return turns
                         }
                         tools.clear()
@@ -52,10 +55,10 @@ data class ReviewTurn(
 
 private class ReviewPatch {
     private val rows = linkedMapOf<String, MutableList<DiffLine>>()
-    val statuses = mutableMapOf<String, String>()
+    val headers = mutableMapOf<String, ChangedFile>()
     private var budget = 6000
     private var incomplete = false
-    val files get() = rows.map { (path, lines) -> FileDiff(path, lines = lines, truncated = incomplete) }
+    val files get() = rows.map { (path, lines) -> FileDiff(path, shown = headers[path]?.shown ?: DiffShown.TEXT, lines = lines, truncated = incomplete) }
 
     private fun append(path: String, line: DiffLine) {
         if (budget == 0 || path.isEmpty() || path.length > 4096) {
@@ -96,30 +99,24 @@ private class ReviewPatch {
         if (text.isEmpty()) emptyList() else text.removeSuffix("\n").split('\n')
 
     fun read(patch: String, fixed: String? = null) {
-        var path = fixed
+        var header = ReviewPatchHeader(fixed)
         var old = 0
         var new = 0
         var inHunk = false
-        var added = false
-        for (line in split(patch)) {
+        var pending = false
+        for (line in split(patch.replace("\r\n", "\n"))) {
+            val path = header.path
             if (budget == 0) {
                 incomplete = true
                 break
             }
             when {
                 line.startsWith("diff --git ") -> {
-                    path = null
-                    added = false
+                    if (pending) finish(header)
+                    header = ReviewPatchHeader()
+                    header.read(line)
+                    pending = true
                     inHunk = false
-                }
-                fixed == null && !inHunk && (line.startsWith("--- ") || line.startsWith("+++ ")) -> {
-                    val name = line.drop(4).substringBefore('\t')
-                    if (name == "/dev/null") {
-                        if (line.startsWith("--- ")) added = true else path?.let { statuses[it] = "deleted" }
-                        continue
-                    }
-                    path = if (name.startsWith("a/") || name.startsWith("b/")) name.drop(2) else name
-                    if (added) statuses[path] = "added"
                 }
                 line.startsWith("@@ ") -> {
                     val parts = line.split(" ", limit = 5)
@@ -146,8 +143,30 @@ private class ReviewPatch {
                         else -> DiffLine(DiffLine.Kind.META, text = line)
                     })
                 }
+                fixed == null -> {
+                    header.read(line)
+                    pending = pending || line.startsWith("--- ") || line.startsWith("+++ ")
+                }
             }
         }
+        if (pending) finish(header)
+    }
+
+    private fun finish(header: ReviewPatchHeader) {
+        val path = header.path
+        if (path.isNullOrEmpty() || path.length > 4096) {
+            incomplete = true
+            return
+        }
+        if (path !in rows) {
+            if (budget == 0) {
+                incomplete = true
+                return
+            }
+            rows[path] = mutableListOf()
+            budget--
+        }
+        headers[path] = ChangedFile(path, oldPath = header.oldPath, status = header.status, shown = header.shown)
     }
 }
 

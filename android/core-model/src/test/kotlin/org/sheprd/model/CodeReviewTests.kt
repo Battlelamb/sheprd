@@ -79,4 +79,56 @@ class CodeReviewTests {
         assertTrue(turn.files.isEmpty())
         assertEquals("a", ReviewTurn.history(entries + Entry(4, summary.copy(patch = null))).single().files.single().path)
     }
+
+    @Test fun metadataOnlyFilesAndQuotedPaths() {
+        val patch = """
+            diff --git a/a file b/a file
+            old mode 100644
+            new mode 100755
+            diff --git a/before "b/after\tname"
+            similarity index 100%
+            rename from before
+            rename to "after\tname"
+            diff --git "a/tab\t\303\251\"\\.rs" "b/tab\t\303\251\"\\.rs"
+            --- "a/tab\t\303\251\"\\.rs"
+            +++ "b/tab\t\303\251\"\\.rs"
+            @@ -1 +1 @@
+            -before
+            +after
+            diff --git "a/img\303\251.png" "b/img\303\251.png"
+            Binary files "a/img\303\251.png" and "b/img\303\251.png" differ
+            diff --git a/old b/old
+            deleted file mode 100644
+            diff --git a/empty b/empty
+            new file mode 100644
+        """.trimIndent()
+        val turn = ReviewTurn.history(listOf(Entry(1, EntryKind.TurnEntry(1, TurnEnd.DONE, patch = patch)))).single()
+        val name = "tab\té\"\\.rs"
+        assertEquals(listOf("a file", "after\tname", name, "imgé.png", "old", "empty"), turn.files.map { it.path })
+        assertEquals(listOf("modified", "renamed", "modified", "modified", "deleted", "added"), turn.changes.files.map { it.status })
+        assertEquals("before", turn.changes.files[1].oldPath)
+        assertEquals(DiffShown.BINARY, turn.files[3].shown)
+        assertNull(turn.changes.files[3].added)
+        assertEquals(5, turn.files.count { it.lines.isEmpty() && it.note != null })
+        assertTrue(turn.files[5].note.orEmpty().contains("empty"))
+        val comment = requireNotNull(ReviewComment.select(turn.files[2], "Turn 1", 2, 2)).copy(text = "Fix")
+        assertTrue(ReviewComment.prompt(listOf(comment)).orEmpty().contains("\n$name · Turn 1 · Line 1"))
+    }
+
+    @Test fun malformedQuotedPathDoesNotMisattributeCode() {
+        val patch = """
+            diff --git a/valid b/valid
+            old mode 100644
+            new mode 100755
+            diff --git a/bad b/bad
+            --- a/bad
+            +++ "b/\777"
+            @@ -1 +1 @@
+            -before
+            +after
+        """.trimIndent()
+        val turn = ReviewTurn.history(listOf(Entry(1, EntryKind.TurnEntry(1, TurnEnd.DONE, patch = patch)))).single()
+        assertEquals(listOf("valid"), turn.files.map { it.path })
+        assertTrue(turn.files.single().truncated && turn.files.single().lines.isEmpty())
+    }
 }

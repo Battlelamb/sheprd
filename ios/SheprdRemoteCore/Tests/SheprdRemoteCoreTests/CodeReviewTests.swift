@@ -95,4 +95,57 @@ struct CodeReviewTests {
         fallback[3].kind = .turn(TurnSummary(durationMs: 1, end: .done))
         #expect(ReviewTurn.history(fallback).first?.files.first?.path == "a")
     }
+
+    @Test func metadataOnlyFilesAndQuotedPaths() throws {
+        let patch = #"""
+        diff --git a/a file b/a file
+        old mode 100644
+        new mode 100755
+        diff --git a/before "b/after\tname"
+        similarity index 100%
+        rename from before
+        rename to "after\tname"
+        diff --git "a/tab\t\303\251\"\\.rs" "b/tab\t\303\251\"\\.rs"
+        --- "a/tab\t\303\251\"\\.rs"
+        +++ "b/tab\t\303\251\"\\.rs"
+        @@ -1 +1 @@
+        -before
+        +after
+        diff --git "a/img\303\251.png" "b/img\303\251.png"
+        Binary files "a/img\303\251.png" and "b/img\303\251.png" differ
+        diff --git a/old b/old
+        deleted file mode 100644
+        diff --git a/empty b/empty
+        new file mode 100644
+        """#
+        let summary = TurnSummary(durationMs: 1, end: .done, patch: patch)
+        let turn = try #require(ReviewTurn.history([Entry(id: 1, kind: .turn(summary))]).first)
+        let name = "tab\té\"\\.rs"
+        #expect(turn.files.map(\.path) == ["a file", "after\tname", name, "imgé.png", "old", "empty"])
+        #expect(turn.changes.files.map(\.status) == [.modified, .renamed, .modified, .modified, .deleted, .added])
+        #expect(turn.changes.files[1].oldPath == "before")
+        #expect(turn.files[3].shown == .binary && turn.changes.files[3].added == nil)
+        #expect(turn.files.filter { $0.lines.isEmpty }.compactMap(\.note).count == 5)
+        #expect(turn.files[5].note?.contains("empty") == true)
+        let comment = try #require(ReviewComment(file: turn.files[2], source: "Turn 1", start: 2, end: 2, text: "Fix"))
+        #expect(ReviewComment.prompt([comment])?.contains("\n\(name) · Turn 1 · Line 1") == true)
+    }
+
+    @Test func malformedQuotedPathDoesNotMisattributeCode() throws {
+        let patch = #"""
+        diff --git a/valid b/valid
+        old mode 100644
+        new mode 100755
+        diff --git a/bad b/bad
+        --- a/bad
+        +++ "b/\777"
+        @@ -1 +1 @@
+        -before
+        +after
+        """#
+        let summary = TurnSummary(durationMs: 1, end: .done, patch: patch)
+        let turn = try #require(ReviewTurn.history([Entry(id: 1, kind: .turn(summary))]).first)
+        #expect(turn.files.map(\.path) == ["valid"])
+        #expect(turn.incomplete && turn.files[0].lines.isEmpty)
+    }
 }

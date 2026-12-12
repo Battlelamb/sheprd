@@ -702,7 +702,7 @@ data class FileDiff(
     val note: String?
         get() = shown.note ?: when {
             truncated -> "This change is too large to show in full. The rest is on the computer."
-            lines.isEmpty() -> "Nothing to show: only the file's name or mode changed."
+            lines.isEmpty() -> "No text changes to show. The file may be empty, renamed, or have different permissions."
             else -> null
         }
 }

@@ -19,11 +19,11 @@ public struct ReviewTurn: Identifiable, Sendable {
 
     public let changes: ChangeList
 
-    private static func changes(for files: [FileDiff], statuses: [String: ChangedFile.Status]) -> ChangeList {
+    private static func changes(for files: [FileDiff], headers: [String: ReviewPatchHeader]) -> ChangeList {
         ChangeList(files: files.map { file in
-            ChangedFile(path: file.path, status: statuses[file.path] ?? .modified,
-                        added: file.lines.count { $0.kind == .added },
-                        removed: file.lines.count { $0.kind == .removed }, shown: file.shown)
+            ChangedFile(path: file.path, oldPath: headers[file.path]?.oldPath, status: headers[file.path]?.status ?? .modified,
+                        added: file.shown == .binary ? nil : file.lines.count { $0.kind == .added },
+                        removed: file.shown == .binary ? nil : file.lines.count { $0.kind == .removed }, shown: file.shown)
         }, total: files.count)
     }
 
@@ -48,13 +48,13 @@ public struct ReviewTurn: Identifiable, Sendable {
                     for tool in tools { parser.read(tool) }
                 }
                 let files = parser.paths.map {
-                    FileDiff(path: $0, shown: .text, lines: parser.rows[$0] ?? [], truncated: parser.incomplete)
+                    FileDiff(path: $0, shown: parser.headers[$0]?.shown ?? .text, lines: parser.rows[$0] ?? [], truncated: parser.incomplete)
                 }
                 result.append(Self(id: entry.id, title: prompt ?? "Completed response",
                                    ended: summary.interval?.end, files: files,
                                    reportedEdits: summary.patch == nil, incomplete: parser.incomplete,
                                    noChanges: summary.patch == "",
-                                   changes: changes(for: files, statuses: parser.statuses)))
+                                   changes: changes(for: files, headers: parser.headers)))
                 if wanted != nil { return result }
             default: break
             }
@@ -65,7 +65,7 @@ public struct ReviewTurn: Identifiable, Sendable {
 
 private struct ReviewPatch {
     var paths: [String] = []
-    var statuses: [String: ChangedFile.Status] = [:]
+    var headers: [String: ReviewPatchHeader] = [:]
     var rows: [String: [DiffLine]] = [:]
     var incomplete = false
     private var budget = 6000
@@ -113,25 +113,20 @@ private struct ReviewPatch {
     }
 
     mutating func read(_ patch: String, path fixed: String? = nil) {
-        var path = fixed, old: UInt32?, new: UInt32?
-        var added = false
-        for line in split(patch) {
+        var header = ReviewPatchHeader(path: fixed)
+        var old: UInt32?, new: UInt32?
+        var pending = false
+        for line in split(patch.replacingOccurrences(of: "\r\n", with: "\n")) {
             if budget == 0 { incomplete = true; break }
             if line.hasPrefix("diff --git ") {
-                path = nil; old = nil; new = nil; added = false
-            } else if old == nil && fixed == nil && (line.hasPrefix("--- ") || line.hasPrefix("+++ ")) {
-                var name = String(line.dropFirst(4).prefix { $0 != "\t" })
-                if name == "/dev/null" {
-                    if line.hasPrefix("--- ") { added = true }
-                    else if let path { statuses[path] = .deleted }
-                    continue
-                }
-                if name.hasPrefix("a/") || name.hasPrefix("b/") { name.removeFirst(2) }
-                path = name
-                if added { statuses[name] = .added }
+                if pending { finish(header) }
+                header = ReviewPatchHeader()
+                old = nil; new = nil
+                pending = true
+                header.read(line)
             } else if line.hasPrefix("@@ ") {
                 let parts = line.split(separator: " ")
-                guard let path, parts.count >= 4, parts[3] == "@@",
+                guard let path = header.path, parts.count >= 4, parts[3] == "@@",
                       parts[1].first == "-", parts[2].first == "+",
                       let a = UInt32(parts[1].dropFirst().prefix { $0 != "," }),
                       let b = UInt32(parts[2].dropFirst().prefix { $0 != "," }),
@@ -140,7 +135,7 @@ private struct ReviewPatch {
                 }
                 old = a; new = b
                 append(path, DiffLine(kind: .hunk, text: line))
-            } else if let path, let a = old, let b = new {
+            } else if let path = header.path, let a = old, let b = new {
                 let text = String(line.dropFirst())
                 switch line.first {
                 case "+": append(path, DiffLine(kind: .added, new: b, text: text)); new = b + 1
@@ -148,8 +143,23 @@ private struct ReviewPatch {
                 case " ": append(path, DiffLine(kind: .context, old: a, new: b, text: text)); old = a + 1; new = b + 1
                 default: append(path, DiffLine(kind: .meta, text: line))
                 }
+            } else if fixed == nil {
+                header.read(line)
+                pending = pending || line.hasPrefix("--- ") || line.hasPrefix("+++ ")
             }
         }
+        if pending { finish(header) }
+    }
+
+    private mutating func finish(_ header: ReviewPatchHeader) {
+        guard let path = header.path, !path.isEmpty, path.utf8.count <= 4096 else { incomplete = true; return }
+        if rows[path] == nil {
+            guard budget > 0 else { incomplete = true; return }
+            paths.append(path)
+            rows[path] = []
+            budget -= 1
+        }
+        headers[path] = header
     }
 }
 

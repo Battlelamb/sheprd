@@ -30,6 +30,10 @@ overview-no-matches = 이 필터에 맞는 에이전트가 없습니다
 overview-wakes = { $time }에 깨어남
 overview-woke = 깨어남
 overview-run-failed = 실행 실패: { $title }
+overview-run-dismiss = 닫기
+overview-runs-more = 실패한 실행 { $count }개 더 있음
+overview-hosts-offline = 오프라인 +{ $count }
+overview-hosts-offline-hide = 오프라인 숨기기
 # 브랜치가 업스트림보다 앞선 커밋 수와 뒤처진 커밋 수입니다.
 overview-inspector-drift = ↑{ $ahead } ↓{ $behind }
 overview-reopen = 다시 열기

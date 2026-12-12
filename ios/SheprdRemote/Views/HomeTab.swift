@@ -53,7 +53,8 @@ struct HomeTab: View {
     static func sections(_ model: AppModel, sort: AgentSort, unreadOnly: Bool) -> ([AgentSort.Section<HomeRow>], [PaneKey]) {
         let listed = model.agentListFilter()
         let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) }
-        let agents = model.fleet.agentTerminals.filter { listed($0.computer, $0.workspace) }
+        // A terminal with nothing to open contributes neither a row nor a host.
+        let agents = model.fleet.agentTerminals.filter { listed($0.computer, $0.workspace) && $0.route != nil }
         let unread = (chats.map(HomeRow.chat) + agents.map(HomeRow.agent))
             .compactMap(\.readTarget).filter(\.unread).map(\.key)
         let sections = HomeRow.sections(

@@ -76,6 +76,7 @@ fn sleeping_preserves_the_pane_and_waits_for_the_old_writer_on_fast_wake() {
                 {"id":"default","name":"Default"},{"id":"plan","name":"Plan"}]}
         }),
     );
+    assert_eq!(chat.transcript().status, Status::Starting);
     let settings = requests(&agent);
     assert_eq!(settings.len(), 1);
     assert_eq!(settings[0]["method"], "session/set_mode");

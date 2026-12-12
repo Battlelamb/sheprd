@@ -547,6 +547,34 @@ impl SheprdWindow {
         Scrollbar::new(pane, self.cell_width, self.config.terminal.line_height())
     }
 
+    /// Widens a pane's thumb while the pointer is over its track or holds
+    /// it, redrawing only when that changes.
+    pub(crate) fn hover_scrollbar(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let held = self.scrollbar_drag.as_ref().filter(|drag| drag.held);
+        let local = position - self.bounds.origin;
+        let cell_height = self.config.terminal.line_height();
+        let hot = self
+            .live
+            .surface
+            .as_deref()
+            .filter(|surface| surface.popup.is_none())
+            .and_then(|surface| {
+                surface.panes.iter().find_map(|pane| {
+                    let bar = Scrollbar::new(pane, self.cell_width, cell_height)?;
+                    let hot = match held {
+                        Some(drag) => drag.pane == pane.pane_id,
+                        None => bar.track.contains(&local),
+                    };
+                    pane.scrollbar_rect.filter(|_| hot)
+                })
+            });
+        let mut painter = self.painter.borrow_mut();
+        if painter.hot_scrollbar != hot {
+            painter.hot_scrollbar = hot;
+            cx.notify();
+        }
+    }
+
     /// Grabs the thumb where pressed, or jumps it under the pointer when the
     /// press lands on the track.
     pub(crate) fn scrollbar_mouse_down(
@@ -585,6 +613,7 @@ impl SheprdWindow {
             held: true,
             want: None,
         });
+        self.hover_scrollbar(event.position, cx);
         self.drag_scrollbar(event.position, cx);
         cx.stop_propagation();
         true
@@ -595,15 +624,18 @@ impl SheprdWindow {
         event: &MouseMoveEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(drag) = self.scrollbar_drag.as_mut().filter(|drag| drag.held) else {
-            return false;
-        };
-        if event.pressed_button != Some(MouseButton::Left) {
+        // A move without the button can be the first sign of a missed release.
+        if let Some(drag) = &mut self.scrollbar_drag
+            && event.pressed_button != Some(MouseButton::Left)
+        {
             drag.held = false;
-            return false;
         }
-        self.drag_scrollbar(event.position, cx);
-        true
+        self.hover_scrollbar(event.position, cx);
+        let held = self.scrollbar_drag.as_ref().is_some_and(|drag| drag.held);
+        if held {
+            self.drag_scrollbar(event.position, cx);
+        }
+        held
     }
 
     pub(crate) fn scrollbar_mouse_up(
@@ -619,6 +651,7 @@ impl SheprdWindow {
             return false;
         };
         drag.held = false;
+        self.hover_scrollbar(event.position, cx);
         self.flush_scrollbar(cx);
         true
     }

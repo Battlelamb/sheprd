@@ -180,13 +180,16 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
                 "Waiting for permission to push branch", // i18n: data
                 AgentStatus::Blocked,
             ),
-            agent(
-                "p2",
-                "w2",
-                "claude",
-                "Fix relay reconnect race on wake", // i18n: data
-                "Tests pass (38/38); ready for review", // i18n: data
-                AgentStatus::Done,
+            prompted(
+                agent(
+                    "p2",
+                    "w2",
+                    "claude",
+                    "Fix relay reconnect race on wake", // i18n: data
+                    "Tests pass (38/38); ready for review", // i18n: data
+                    AgentStatus::Done,
+                ),
+                "Commit, push and open a PR if not done yet", // i18n: data
             ),
             agent(
                 "p3",
@@ -250,13 +253,16 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
                 "Done — 1 lint check failed on CI",       // i18n: data
                 AgentStatus::Done,
             ),
-            agent(
-                "p11",
-                "w11",
-                "claude",
-                "Improved tool card collapse animation", // i18n: data
-                "Fixing clippy: needless borrow in tool_card.rs", // i18n: data
-                AgentStatus::Working,
+            prompted(
+                agent(
+                    "p11",
+                    "w11",
+                    "claude",
+                    "Improved tool card collapse animation", // i18n: data
+                    "Fixing clippy: needless borrow in tool_card.rs", // i18n: data
+                    AgentStatus::Working,
+                ),
+                "Monitor CI and fix any failures", // i18n: data
             ),
         ],
     )));
@@ -455,6 +461,14 @@ fn ws(
         focused: false,
         agent_status: status,
     }
+}
+
+/// `agent` with `prompt` as its terminal's title, as a coding agent shows
+/// the latest prompt there while its integration keeps the task's title.
+fn prompted(mut agent: ClientShellAgent, prompt: &str) -> ClientShellAgent {
+    agent.terminal_title = Some(prompt.into());
+    agent.terminal_title_stripped = Some(prompt.into());
+    agent
 }
 
 fn agent(

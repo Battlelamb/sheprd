@@ -38,6 +38,22 @@ data class ReviewDraft(
             stale = stale + notes.map { Orphan(it, revision.substringAfterLast('\u0000')) })
     }
 
+    /** Combine edits made on a lease with a phone draft once, before autosave. */
+    fun restoring(saved: ReviewDraft?, review: HostedReview): ReviewDraft? {
+        val live = reconcile(review) ?: return null
+        val disk = saved?.reconcile(review) ?: return live
+        val combined = live.notes.toMutableList()
+        val displaced = (live.stale + disk.stale).toMutableSet()
+        for (note in disk.notes) {
+            if (note in combined) continue
+            if (combined.any { it.path == note.path && it.side == note.side && it.line == note.line }) {
+                displaced += Orphan(note, review.head)
+            } else combined += note
+        }
+        return live.copy(notes = combined, stale = displaced.toList(), uncertain = live.uncertain || disk.uncertain,
+            summary = listOf(disk.summary, live.summary).filter { it.isNotEmpty() }.distinct().joinToString("\n\n"))
+    }
+
     fun attach(old: Orphan, anchor: InlineComment, current: HostedReview): ReviewDraft? {
         if (old !in stale || viewer != current.viewer || pull != current.id || revision != current.revision ||
             anchor.path !in current.files || anchor.line <= 0 || anchor.side !in setOf("LEFT", "RIGHT") ||

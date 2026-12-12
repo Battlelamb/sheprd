@@ -34,6 +34,53 @@ public struct ReviewDraft: Codable, Sendable, Equatable {
     public var hasFeedback: Bool { !notes.isEmpty || !stale.isEmpty || !summary.isEmpty }
 }
 
+/// A lease can identify a reviewer without having read their phone archive.
+/// Once restored, the live draft stays authoritative across credential changes.
+public struct ReviewDraftSession: Sendable {
+    public private(set) var owner: String?
+    private var pullID: String?
+    private var loaded = false
+    public init() {}
+
+    public func belongs(to review: HostedReview) -> Bool {
+        owner == review.viewerID && pullID == review.id
+    }
+
+    public func needsRestore(for review: HostedReview) -> Bool {
+        !loaded || !belongs(to: review)
+    }
+
+    public mutating func bind(
+        _ review: HostedReview, current: ReviewDraft, persistent: Bool, restored: ReviewDraft?
+    ) -> ReviewDraft {
+        var next = belongs(to: review) ? current : ReviewDraft()
+        if !belongs(to: review) { loaded = false }
+        owner = review.viewerID
+        pullID = review.id
+        next.reconcile(with: review)
+        next.revision = review.revision
+        guard persistent, !loaded else { return next }
+        loaded = true
+        guard var saved = restored else { return next }
+        saved.reconcile(with: review)
+        next.uncertain = next.uncertain || saved.uncertain
+        if !saved.summary.isEmpty, saved.summary != next.summary {
+            next.summary = next.summary.isEmpty ? saved.summary : saved.summary + "\n\n" + next.summary
+        }
+        for old in saved.stale where !next.stale.contains(old) { next.stale.append(old) }
+        for note in saved.notes where !next.notes.contains(note) {
+            if next.notes.contains(where: { $0.path == note.path && $0.side == note.side && $0.line == note.line }) {
+                // Two different comments cannot occupy the same anchor.
+                let old = ReviewDraft.Orphan(note: note, head: review.head)
+                if !next.stale.contains(old) { next.stale.append(old) }
+            } else {
+                next.notes.append(note)
+            }
+        }
+        return next
+    }
+}
+
 public struct ReviewSnapshot: Codable, Sendable {
     public let review: HostedReview
     public let files: PullRequestFiles?

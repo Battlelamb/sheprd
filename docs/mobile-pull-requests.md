@@ -25,7 +25,10 @@ With the phone's own sign-in, **Save pending comment** and the summary
 field save a local draft. Reopen the PR with that account to resume.
 **Hide viewed files** hides only VIEWED entries. Dismissed views reappear
 as **Changed since viewed**. Unsaved line editor text, replies and metadata
-edits stay temporary. Reviews read through a computer lease are session-only.
+edits stay temporary. Feedback written with a computer lease stays in
+memory until the phone signs in as the same reviewer. Before saving, the
+app combines the phone draft and any session edits. If two different
+comments share a line, choose a new line for the saved comment.
 
 Offline, reopen the PR to see its last saved comparison and age. Android
 downloads patches on opening Files changed. iOS reads them with PR detail.

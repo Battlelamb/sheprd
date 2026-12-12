@@ -79,7 +79,7 @@ struct PullRequestDetailScreen: View {
             if draftUnavailable {
                 Section { Text("Cannot open the protected draft. Unlock the phone and refresh. The draft was left untouched.") }
             }
-            if let hosted, drafts.owner == hosted.viewerID, reviewEpoch == GitHubDirect.shared.signOuts {
+            if let hosted, drafts.session.belongs(to: hosted), reviewEpoch == GitHubDirect.shared.signOuts {
                 HostedReviewSections(
                     review: hosted, files: reading?.files ?? savedFiles, checkouts: checkouts,
                     drafts: drafts, busy: $reviewBusy, merging: merging, reload: reloadAfterReview
@@ -272,7 +272,7 @@ struct PullRequestDetailScreen: View {
             }
             guard reads.accepts(read), signOuts == GitHubDirect.shared.signOuts, !Task.isCancelled else { return }
             draftUnavailable = false
-            if !drafts.belongs(to: cached.review) { drafts = ReviewDrafts() }
+            if !drafts.session.belongs(to: cached.review) { drafts = ReviewDrafts() }
             drafts.bind(cached.review, restored: restored, persistent: true, epoch: signOuts)
             drafts.blocked = published?.matches(cached.review) == false
             drafts.saved = cached.saved
@@ -290,7 +290,7 @@ struct PullRequestDetailScreen: View {
         }
         let persistent = phone && login != nil && login?.lowercased() == tools?.login.lowercased()
         var restored: ReviewDraft?
-        if let tools, persistent, drafts.owner == nil || !drafts.belongs(to: tools) {
+        if let tools, persistent, drafts.session.needsRestore(for: tools) {
             do { restored = try await ReviewArchive.shared.load(tools, epoch: signOuts) }
             catch {
                 guard reads.accepts(read), signOuts == GitHubDirect.shared.signOuts, !Task.isCancelled else { return }
@@ -309,12 +309,11 @@ struct PullRequestDetailScreen: View {
         // A failed refresh keeps what was read before, unless that was read
         // before a sign-out.
         if let answer {
-            if let old = held?.reading, !old.sameViewer(as: answer) { drafts = ReviewDrafts() }
             if let tools, held?.reading.detail.state != .merged || tools.state == "MERGED",
                tools.id == answer.detail.id, tools.head == answer.detail.merge?.headOid,
                tools.base == answer.detail.baseRef, tools.baseOid == answer.detail.merge?.baseOid,
                tools.branch == answer.detail.headRef, tools.state.lowercased() == answer.detail.state.rawValue.lowercased() {
-                if !drafts.belongs(to: tools) { drafts = ReviewDrafts() }
+                if !drafts.session.belongs(to: tools) { drafts = ReviewDrafts() }
                 draftUnavailable = false
                 drafts.bind(tools, restored: restored, persistent: persistent, epoch: signOuts)
                 drafts.blocked = published?.matches(tools) == false
@@ -331,6 +330,7 @@ struct PullRequestDetailScreen: View {
                     }
                 } else { drafts.warning = "Session only. Sign in on this phone to save drafts and patches." }
             } else {
+                if let old = held?.reading, !old.sameViewer(as: answer) { drafts = ReviewDrafts() }
                 hosted = nil
                 savedFiles = nil
                 drafts.blocked = true

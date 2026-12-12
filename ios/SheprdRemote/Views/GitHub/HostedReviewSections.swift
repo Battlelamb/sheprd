@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class ReviewDrafts {
-    var owner: String?
+    private(set) var session = ReviewDraftSession()
     var stale = false
     var blocked = false
     var saved: Date?
@@ -23,28 +23,28 @@ final class ReviewDrafts {
         set { data.uncertain = newValue }
     }
     private var bound: HostedReview?
-    private var pullID: String?
     private var currentRevision: String?
-    func belongs(to review: HostedReview) -> Bool {
-        owner == nil || (owner == review.viewerID && pullID == review.id)
-    }
     private var epoch = 0
     private var version = 0
 
     func bind(_ review: HostedReview, restored: ReviewDraft?, persistent: Bool, epoch: Int) {
-        if currentRevision != review.revision { verdict = .comment }
+        let firstRestore = persistent && session.needsRestore(for: review)
+        if currentRevision != review.revision || firstRestore { verdict = .comment }
+        let returning = bound == nil && persistent
         currentRevision = review.revision
-        pullID = review.id
-        var next = owner == nil ? restored ?? ReviewDraft() : data
-        next.reconcile(with: review)
-        next.revision = review.revision
+        let next = session.bind(review, current: data, persistent: persistent, restored: restored)
         self.epoch = epoch
-        owner = review.viewerID
         // An empty first bind must never delete a draft after a failed read.
         bound = nil
-        if next != data { data = next }
+        let changed = next != data
+        if changed { data = next }
         bound = persistent ? review : nil
-        if next.hasFeedback && next != restored { persist() }
+        if returning { warning = nil }
+        if firstRestore {
+            if next != restored && (next.hasFeedback || next.uncertain) { persist() }
+        } else if changed || returning {
+            persist()
+        }
     }
 
     private func persist() {
@@ -116,7 +116,7 @@ struct HostedReviewSections: View {
             if let saved = drafts.saved {
                 Text("Saved \(saved, style: .relative) ago · \(files?.files.filter { !$0.diff.lines.isEmpty }.count ?? 0) patches")
             }
-            if !drafts.data.stale.isEmpty { Text("Revision changed. Choose new lines in Submit review.") }
+            if !drafts.data.stale.isEmpty { Text("Some comments need new lines in Submit review.") }
             if let warning = drafts.warning { Text(warning) }
             if drafts.blocked { Text("This account or comparison differs from the published pull request. Open the latest review from GitHub.") }
             if busy { ProgressView("Checking revision and updating GitHub…") }

@@ -36,6 +36,28 @@ class ReviewDraftTests {
         }
     }
 
+    @Test fun leaseEditsAndPhoneFeedbackSurviveFirstRestore() {
+        val pr = sample()
+        val line = InlineComment("clock.ts", "RIGHT", 42, "Original")
+        val disk = ReviewDraft(pr.viewer, pr.id, pr.revision, listOf(line), emptyList(), "Phone", true)
+        val empty = disk.copy(notes = emptyList(), summary = "", uncertain = false)
+        assertEquals(disk, empty.restoring(disk, pr))
+        val live = empty.copy(notes = listOf(line.copy(body = "Different")), summary = "Session")
+        val combined = checkNotNull(live.restoring(disk, pr))
+        assertEquals("Phone\n\nSession", combined.summary)
+        assertEquals(live.notes, combined.notes)
+        assertEquals(listOf(Orphan(line, pr.head)), combined.stale)
+        assertTrue(combined.uncertain)
+        assertEquals(live, live.restoring(disk.copy(viewer = "other"), pr))
+        assertEquals(live, live.restoring(disk.copy(pull = "other"), pr))
+        assertNull(live.restoring(disk, sample(fixture.replace("U1", "U2"))))
+        val moved = sample(fixture.replace("01234567", "fedcba98"))
+        val next = checkNotNull(live.restoring(live, moved))
+        assertTrue(next.notes.isEmpty())
+        assertEquals(live.summary, next.summary)
+        assertEquals(live.notes.single(), next.stale.single().note)
+    }
+
     @Test fun savedPatchAndDraftStayScoped() {
         val pr = sample()
         val snap = ReviewSnapshot(pr, mapOf("clock.ts" to listOf(DiffLine(new = 42, text = "code"))))

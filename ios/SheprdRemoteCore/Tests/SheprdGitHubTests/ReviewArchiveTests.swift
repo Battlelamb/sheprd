@@ -50,6 +50,63 @@ struct ReviewArchiveTests {
         #expect(try Data(contentsOf: file) == unreadable)
     }
 
+    @Test func firstPhoneReadRestoresAfterLeaseWithoutPatch() async throws {
+        let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let disk = ReviewArchive(directory: dir)
+        let pr = try sample()
+        var saved = ReviewDraft()
+        saved.revision = pr.revision
+        saved.notes = [.init(path: "clock.ts", line: 42, side: "RIGHT", body: "Original")]
+        saved.summary = "Phone"
+        saved.uncertain = true
+        try await disk.save(saved, for: pr, epoch: 0)
+        #expect(try await disk.snapshot(target, login: "nia", epoch: 0) == nil)
+
+        var session = ReviewDraftSession()
+        var live = session.bind(pr, current: ReviewDraft(), persistent: false, restored: nil)
+        #expect(session.belongs(to: pr))
+        #expect(session.needsRestore(for: pr))
+        let restored = try await disk.load(pr, epoch: 0)
+        var empty = session
+        #expect(empty.bind(pr, current: live, persistent: true, restored: restored) == saved)
+
+        live.notes = [.init(path: "clock.ts", line: 42, side: "RIGHT", body: "Different")]
+        live.summary = "Session"
+        let combined = session.bind(pr, current: live, persistent: true, restored: restored)
+        #expect(combined.summary == "Phone\n\nSession")
+        #expect(combined.uncertain)
+        #expect(combined.notes == live.notes)
+        #expect(combined.stale.map(\.note) == saved.notes)
+        #expect(!session.needsRestore(for: pr))
+        try await disk.save(combined, for: pr, epoch: 0)
+        #expect(try await disk.load(pr, epoch: 0) == combined)
+
+        // Later refreshes must not resurrect removed comments or repeat the summary.
+        let cleared = session.bind(pr, current: ReviewDraft(), persistent: false, restored: nil)
+        #expect(!session.needsRestore(for: pr))
+        #expect(!session.bind(pr, current: cleared, persistent: true, restored: combined).hasFeedback)
+        let other = try sample("U1", "U2")
+        #expect(session.needsRestore(for: other))
+        #expect(!session.bind(other, current: combined, persistent: true, restored: nil).hasFeedback)
+    }
+
+    @Test func changedComparisonReconcilesBothDraftsBeforeCombining() throws {
+        let pr = try sample()
+        var session = ReviewDraftSession()
+        var live = session.bind(pr, current: ReviewDraft(), persistent: false, restored: nil)
+        live.summary = "Same"
+        live.notes = [.init(path: "clock.ts", line: 3, side: "LEFT", body: "One")]
+        var saved = live
+        saved.notes.append(.init(path: "clock.ts", line: 5, side: "RIGHT", body: "Two"))
+        let moved = try sample("01234567", "fedcba98")
+        let next = session.bind(moved, current: live, persistent: true, restored: saved)
+        #expect(next.summary == "Same")
+        #expect(next.notes.isEmpty)
+        #expect(next.stale.map(\.note) == saved.notes)
+        #expect(next.revision == moved.revision)
+    }
+
     @Test func patchEvictionKeepsDrafts() async throws {
         let dir = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -72,6 +72,9 @@ internal class ReviewTools : ViewModel() {
     var replacing by mutableStateOf<Orphan?>(null)
     private var persistence: Job? = null
     private var persistent = false
+    // Knowing the viewer from a computer lease does not imply we read the phone archive.
+    private var archiveLoaded = false
+    private var leaseDraft: ReviewDraft? = null
     private var epoch = 0L
 
     fun draft(current: HostedReview) = ReviewDraft(current.viewer, current.id, current.revision,
@@ -89,12 +92,15 @@ internal class ReviewTools : ViewModel() {
     private suspend fun bind(fleet: FleetController, latest: HostedReview, login: String?, ticket: Int) {
         val previous = review
         val own = latest.login.equals(login, true)
-        val saved = if (own && previous?.samePull(latest) != true) {
+        val samePull = previous?.samePull(latest) == true
+        val firstRestore = own && (!samePull || !archiveLoaded)
+        val saved = if (firstRestore) {
             try { fleet.reviewArchive.load(latest, epoch) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 if (ticket == generation) {
-                    clear()
+                    if (previous != null && !samePull) clear()
+                    stale = true
                     notice = "Cannot open the protected draft. Unlock the phone and refresh. The draft was left untouched."
                 }
                 return
@@ -102,15 +108,20 @@ internal class ReviewTools : ViewModel() {
         } else null
         coroutineContext.ensureActive()
         if (ticket != generation) return
-        if (previous?.samePull(latest) == false) clear()
-        if (previous?.matchesRevision(latest) != true) {
-            patches = null
+        if (previous != null && !samePull) clear()
+        persistence?.cancel()
+        if (previous?.matchesRevision(latest) != true) patches = null
+        if (firstRestore || previous?.matchesRevision(latest) != true) {
             replacing = null
             verdict = Verdict.COMMENT
-            (saved ?: previous?.let { draft(it).reconcile(latest) })?.let(::restore)
+            val live = if (samePull && previous != null) draft(previous)
+                else leaseDraft?.reconcile(latest) ?: draft(latest)
+            live.restoring(saved, latest)?.let(::restore)
+            leaseDraft = null
         }
-        persistence?.cancel()
+        if (own && !persistent) warning = ""
         persistent = own
+        archiveLoaded = own || (samePull && archiveLoaded)
         revision = latest.revision
         review = latest
         if (!own) {
@@ -148,10 +159,26 @@ internal class ReviewTools : ViewModel() {
         summary = ""
     }
 
+    fun changeAccount(fleet: FleetController, account: String) {
+        val settings = fleet.settings.value
+        // Signing in changes the UI account key even for the same leased viewer.
+        // Keep only their draft, then verify both node IDs before displaying it.
+        val pending = review?.takeIf {
+            !archiveLoaded && epoch == fleet.githubAuth.signOuts.value &&
+                it.login.equals(settings.githubLogin, true) &&
+                it.target.host.equals(settings.githubHost.ifBlank { "github.com" }, true)
+        }?.let(::draft)
+        clear()
+        leaseDraft = pending
+        accountKey = account
+    }
+
     fun clear() {
         generation++
+        leaseDraft = null
         persistence?.cancel()
         persistent = false
+        archiveLoaded = false
         patches = null
         savedAt = null
         warning = ""
@@ -260,10 +287,7 @@ internal class ReviewTools : ViewModel() {
 internal fun rememberReviewTools(fleet: FleetController, pr: GitHubPullSummary, account: String, refresh: Int, published: GitPullHandoff?): ReviewTools {
     val tools: ReviewTools = viewModel(key = "pull-" + pr.id)
     LaunchedEffect(pr.id, account, refresh, published) {
-        if (tools.accountKey != account) {
-            tools.clear()
-            tools.accountKey = account
-        }
+        if (tools.accountKey != account) tools.changeAccount(fleet, account)
         tools.blocked = published != null && tools.review?.let { published.matches(it) } != true
         if (!tools.busy) tools.load(fleet, pr, published)
     }
@@ -309,7 +333,7 @@ internal fun HostedReviewPanel(fleet: FleetController, tools: ReviewTools, refre
             tools.savedAt?.let { Text("Saved " + android.text.format.DateUtils.getRelativeTimeSpanString(it) + " · " + tools.patches.orEmpty().size + " patches") }
             if (tools.blocked) Text("Account or revision changed since publication. Open the latest review from GitHub.")
             if (tools.warning.isNotEmpty()) Text(tools.warning)
-            if (tools.outdated.isNotEmpty()) Text("Revision changed. Choose new lines in Submit review.")
+            if (tools.outdated.isNotEmpty()) Text("Some comments need new lines in Submit review.")
         }
         pages.forEach { (dest, description) ->
             ListItem(

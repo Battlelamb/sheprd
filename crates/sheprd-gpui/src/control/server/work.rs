@@ -14,7 +14,7 @@ mod mute;
 mod notes;
 mod progress;
 mod remote;
-mod spaces;
+pub(super) mod spaces;
 #[cfg(test)]
 mod tests;
 mod worktrees;

@@ -19,7 +19,7 @@ pub struct BrowserTabs {
     pub tabs: Vec<BrowserTab>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live: bool,
-    /// The desktop's theme for `/.herdr/theme.css`, so a mockup looks on a
+    /// The desktop's theme for `/.sheprd/theme.css`, so a mockup looks on a
     /// phone as it does beside the chat.
     #[serde(default)]
     pub theme_css: String,

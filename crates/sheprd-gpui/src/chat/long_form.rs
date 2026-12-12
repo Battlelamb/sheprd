@@ -24,8 +24,9 @@ pub(crate) struct LongForm {
     pub(crate) words: usize,
     /// Where the draft stands on disk.
     pub(crate) kept: super::drafts::Kept,
-    /// The preview's lines, parsed again only when the draft changes.
-    preview_lines: RefCell<Option<(String, Rc<[Line]>)>>,
+    /// The preview's lines, with the draft and the cut note they were
+    /// parsed for, parsed again only when either changes.
+    preview_lines: RefCell<Option<(String, String, Rc<[Line]>)>>,
 }
 
 /// How much of a draft the preview draws: past the longest prompt a chat
@@ -53,20 +54,23 @@ impl LongForm {
     }
 
     /// The preview's lines for `text`, ending with a note where the
-    /// preview stops short of a draft too long to draw in full.
+    /// preview stops short of a draft too long to draw in full. The note
+    /// follows the app's language, so a change of language parses again.
     pub(crate) fn preview(&self, text: &str) -> Rc<[Line]> {
+        let note = crate::i18n::fl!("chat-long-form-cut");
         let mut cached = self.preview_lines.borrow_mut();
-        if let Some((drawn, lines)) = cached.as_ref()
+        if let Some((drawn, noted, lines)) = cached.as_ref()
             && drawn == text
+            && *noted == note
         {
             return lines.clone();
         }
         let (mut lines, cut) = release_notes::parse_within(text, PREVIEW);
         if cut {
-            lines.push(release_notes::note(&crate::i18n::fl!("chat-long-form-cut")));
+            lines.push(release_notes::note(&note));
         }
         let lines: Rc<[Line]> = lines.into();
-        *cached = Some((text.to_owned(), lines.clone()));
+        *cached = Some((text.to_owned(), note, lines.clone()));
         lines
     }
 }

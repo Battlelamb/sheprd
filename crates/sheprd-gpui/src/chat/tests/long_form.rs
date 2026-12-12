@@ -239,10 +239,22 @@ fn preview_keeps_escape_and_the_send_key(cx: &mut TestAppContext) {
     cx.simulate_input("draft");
     click("chat-long-form-preview", cx);
     poll(&view, &program, cx);
-    // Typing in Preview never edits the hidden draft, and Enter adds nothing.
+    // Typing or pasting in Preview never edits the hidden draft, and Enter
+    // adds nothing.
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into()));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-shift-v"
+    });
     cx.simulate_input("x");
     cx.simulate_keystrokes("enter");
     assert_eq!(composer_text(&view, cx), "draft");
+    // The chat takes the paste, so the terminal beneath never sees it.
+    let pane = view.read_with(cx, |view, _| {
+        view.chats.panes().next().unwrap().target.pane_id.clone()
+    });
+    assert!(cx.update(|window, cx| view.update(cx, |view, cx| view.chat_paste(&pane, window, cx))));
     cx.simulate_keystrokes("escape");
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-long-form-write").is_none());

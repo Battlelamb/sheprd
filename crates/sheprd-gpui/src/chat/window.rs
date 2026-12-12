@@ -807,6 +807,16 @@ impl SheprdWindow {
         if self.chat_reader_focused(pane_id, window) {
             return true;
         }
+        // The long-form preview holds the keyboard but takes no text, and
+        // nothing it is handed may reach the terminal beneath the chat.
+        if self.chats.pane(pane_id).is_some_and(|pane| {
+            pane.long_form
+                .preview_focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+        }) {
+            return true;
+        }
         // An inert mirror focus still belongs to the chat. Consume Paste so
         // the terminal's action handler cannot paste beneath the overlay.
         if self.chats.pane(pane_id).is_some_and(|pane| {

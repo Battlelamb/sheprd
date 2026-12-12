@@ -23,7 +23,7 @@ use sheprd_automation::{
     report::{self, Done, InputKind, RunDetail, RunSummary, ScriptState, ScriptStatus, Status},
 };
 use sheprd_traces::redact::Redactor;
-use std::{path::Path, process::Command, sync::atomic::AtomicBool, time::Duration};
+use std::{path::Path, sync::atomic::AtomicBool, time::Duration};
 
 type Error = (StatusCode, Json<Value>);
 type Result<T> = std::result::Result<T, Error>;
@@ -112,7 +112,7 @@ fn cli<T: DeserializeOwned>(args: &[&str]) -> Result<T> {
         .iter()
         .find_map(|p| hub::locate(&format!("{p}{}", std::env::consts::EXE_SUFFIX)))
         .ok_or_else(unavailable)?;
-    let mut command = Command::new(program);
+    let mut command = sheprd_client::new_command(program);
     command.args(args).arg("--json");
     let mut output = Vec::new();
     let limits = sheprd_client::ScriptLimits {

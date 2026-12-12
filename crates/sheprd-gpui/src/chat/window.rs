@@ -390,6 +390,13 @@ impl SheprdWindow {
         if let Some(focus) = pane.reader_focus(window, cx) {
             return Some(focus);
         }
+        // Preview holds the keyboard in place of the long-form field.
+        if pane.long_form.open
+            && pane.long_form.preview
+            && let Some(focus) = &pane.long_form.preview_focus
+        {
+            return Some(focus.clone());
+        }
         pane.input_focus(cx)
     }
 

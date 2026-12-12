@@ -397,6 +397,9 @@ impl SheprdWindow {
             div()
                 .id("chat-long-form-rendered")
                 .debug_selector(|| "chat-long-form-rendered".into())
+                .when_some(long_form.preview_focus.as_ref(), |body, focus| {
+                    body.track_focus(focus)
+                })
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()

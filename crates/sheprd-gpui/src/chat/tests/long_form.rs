@@ -227,3 +227,31 @@ fn the_preview_says_where_it_stops_for_a_draft_too_long(cx: &mut TestAppContext)
     });
     assert_eq!(short.len(), 1);
 }
+
+#[gpui::test]
+fn preview_keeps_escape_and_the_send_key(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+    click("chat-long-form", cx);
+    poll(&view, &program, cx);
+    cx.simulate_input("draft");
+    click("chat-long-form-preview", cx);
+    poll(&view, &program, cx);
+    // Typing in Preview never edits the hidden draft, and Enter adds nothing.
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(composer_text(&view, cx), "draft");
+    cx.simulate_keystrokes("escape");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-write").is_none());
+    assert_eq!(composer_text(&view, cx), "draft");
+
+    click("chat-long-form", cx);
+    poll(&view, &program, cx);
+    click("chat-long-form-preview", cx);
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes(send_key());
+    assert_eq!(prompt_text(&mut stream), "draft");
+}

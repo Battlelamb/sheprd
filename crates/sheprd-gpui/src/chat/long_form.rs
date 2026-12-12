@@ -30,6 +30,9 @@ pub(crate) struct LongForm {
     /// The toolbar slot's width as last laid out, which decides how many
     /// buttons show before the rest move under its "…" button.
     pub(crate) toolbar: Rc<Cell<Option<f32>>>,
+    /// What holds the keyboard while Preview shows, so its keys still
+    /// reach the editor with the field off screen.
+    pub(crate) preview_focus: Option<gpui::FocusHandle>,
     /// The "…" menu of the buttons that do not fit is open.
     pub(crate) more: bool,
     /// The preview's lines, with the draft and the cut note they were
@@ -130,7 +133,14 @@ impl SheprdWindow {
             return;
         };
         pane.long_form.preview = preview;
-        if !preview && let Some(input) = pane.composer.clone() {
+        if preview {
+            let focus = pane
+                .long_form
+                .preview_focus
+                .get_or_insert_with(|| cx.focus_handle())
+                .clone();
+            window.focus(&focus, cx);
+        } else if let Some(input) = pane.composer.clone() {
             let focus = input.read(cx).focus.clone();
             window.focus(&focus, cx);
         }
@@ -197,7 +207,14 @@ impl SheprdWindow {
         let Some(input) = pane.composer.clone() else {
             return false;
         };
-        if input.read(cx).is_composing() || !input.read(cx).focus.is_focused(window) {
+        let in_field = input.read(cx).focus.is_focused(window);
+        let in_preview = pane.long_form.preview
+            && pane
+                .long_form
+                .preview_focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window));
+        if input.read(cx).is_composing() || !(in_field || in_preview) {
             return false;
         }
         let modifiers = event.keystroke.modifiers;
@@ -210,11 +227,13 @@ impl SheprdWindow {
             "enter" if send && !modifiers.shift && !modifiers.alt => {
                 self.submit_chat_prompt(pane_id, &input, cx);
             }
-            "enter" if !modifiers.modified() || modifiers == shift() => {
+            "enter" if in_field && (!modifiers.modified() || modifiers == shift()) => {
                 input.update(cx, |input, cx| {
                     input.replace_text_in_range(None, "\n", window, cx)
                 });
             }
+            // Preview has nothing to write a line into; Enter never sends.
+            "enter" if !in_field => {}
             "escape" if !modifiers.modified() => self.toggle_chat_long_form(pane_id, window, cx),
             _ => return false,
         }

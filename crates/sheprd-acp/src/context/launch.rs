@@ -57,12 +57,18 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          or open a visible split or panel when they ask you to show it.\n\
          To work on another branch without disturbing this checkout, never run `git worktree \
          add` or switch this checkout's branch: run `{sheprd} worktree create BRANCH --base BASE \
-         --yes --json`, with BASE the local branch to start from (usually the default branch), \
-         which makes a worktree Sheprd shows in its sidebar, and work in the `path` it prints.\n\
-         When the person asks you to start another agent, such as in a new Herdr workspace, \
-         tab, or worktree, start a chat like this one unless they ask for another kind: \
-         create the workspace or tab with `herdr` and `--no-focus`, then run `{sheprd} chat new --pane PANE` \
-         with the id of a pane in it. With no agent named, that starts {agent} with this \
+         --yes --json`, with BASE the branch to start from (usually the default branch; \
+         `origin/main`, a tag, or a commit work too), which makes a worktree Sheprd shows in \
+         its sidebar, and work in the `path` it prints. It branches this chat's workspace's \
+         repository whatever the current directory; for another repository add `--cwd DIR` \
+         with a folder of it.\n\
+         When the person asks you to start another agent, start a chat like this one unless \
+         they ask for another kind. For a new space in this checkout, run `{sheprd} chat new \
+         --new-space NAME --json` directly. It creates the space in the background with only \
+         the chat tab and returns workspace and pane. Do not create a space or terminal first. \
+         For another tab here, run `{sheprd} chat new`. To add a tab in an existing space, run \
+         `{sheprd} chat new --pane PANE` with the id of a pane in it. With no agent named, \
+         that starts {agent} with this \
          chat's model, thinking, and permission mode. Name another agent \
          (`{sheprd} chat new codex --pane PANE`) only when asked to, and do not run an \
          agent's terminal command there instead. For delegated work, pass --prompt or \

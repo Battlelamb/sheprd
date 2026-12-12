@@ -61,7 +61,8 @@ data class SecretCardState(
 
 /**
  * Answers one pending secret request on computer [device] from the card for a
- * `:::secret` block in [pane] asking for [key] at [dest]. Every action marks its
+ * `:::secret` block in [pane] asking for [key] at [dest], or for the command's request
+ * [requestId]. Every action marks its
  * step before its first suspension, so the card responds on the next frame. A value
  * stays only in memory, and only while a retry or "Write anyway" may need it.
  */
@@ -73,6 +74,7 @@ class SecretRequestModel(
     private val daemon: VaultDaemon,
     private val vault: VaultController,
     private val scope: CoroutineScope,
+    private val requestId: String? = null,
 ) {
     private val mutableState = MutableStateFlow(SecretCardState())
     val state: StateFlow<SecretCardState> = mutableState.asStateFlow()
@@ -91,7 +93,7 @@ class SecretRequestModel(
         if (current.phase !is SecretCardPhase.Ready) mutableState.update { it.copy(phase = SecretCardPhase.Loading) }
         scope.launch {
             val phase = try {
-                VaultMatching.request(daemon.requests(device), pane, key, dest)
+                VaultMatching.request(daemon.requests(device), pane, key, dest, requestId)
                     ?.let { SecretCardPhase.Ready(it) }
                     ?: SecretCardPhase.Answered
             } catch (e: VaultDaemonException) {

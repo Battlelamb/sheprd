@@ -73,7 +73,7 @@ private fun TileGrid(tiles: List<YouTile>) {
     }
 }
 
-/** Leverage, hours, prompts, worktrees, and streak. */
+/** Leverage, hours, prompts, worktrees, streak, and your average day. */
 @Composable
 internal fun YouHeadlineTiles(summary: YouSummary, range: YouRange) {
     val totals = summary.totals
@@ -90,7 +90,18 @@ internal fun YouHeadlineTiles(summary: YouSummary, range: YouRange) {
                 YouFormat.days(summary.streak.current),
                 "Longest ${YouFormat.count(summary.streak.longest)} · ${YouFormat.count(totals.activeDays)} active days",
             ),
-        ),
+        ) + listOfNotNull(dailyTile(summary)),
+    )
+}
+
+/** Your average day since your history began, or null without history. */
+private fun dailyTile(summary: YouSummary): YouTile? {
+    val daily = summary.daily
+    if (daily.days <= 0L) return null
+    return YouTile(
+        "A day with Sheprd",
+        YouFormat.perDay(daily.activeMs),
+        "Agents ${YouFormat.perDay(daily.agentMs)} · over ${YouFormat.days(daily.days)}",
     )
 }
 
@@ -101,7 +112,8 @@ internal fun YouPromptsCard(summary: YouSummary) {
     UsageCard("Your prompts") {
         StatPairs(
             listOf(
-                "Words per prompt" to YouFormat.count(summary.medianWords),
+                // A sum of computers only estimates it from each one's median.
+                "Words per prompt" to (if (summary.medianIsEstimate) "~" else "") + YouFormat.count(summary.medianWords),
                 "Words written" to YouFormat.count(totals.words),
                 "From the phone" to YouFormat.count(totals.phonePrompts),
                 "With an image" to YouFormat.count(totals.imagePrompts),

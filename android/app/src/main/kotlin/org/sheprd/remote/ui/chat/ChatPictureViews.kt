@@ -1,7 +1,9 @@
 package org.sheprd.remote.ui.chat
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.net.Uri
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -111,6 +113,14 @@ internal fun decodePicture(bytes: ByteArray, maxSide: Int): Bitmap? = decodePict
 
 /** Decodes a picture `file`, as [decodePicture] does its bytes. */
 internal fun decodePicture(file: File, maxSide: Int): Bitmap? = decodePicture(ImageDecoder.createSource(file), maxSide)
+
+/** Decodes the picture at `uri`, as [decodePicture] does its bytes. */
+internal fun decodePicture(context: Context, uri: Uri, maxSide: Int): Bitmap? = try {
+    decodePicture(ImageDecoder.createSource(context.contentResolver, uri), maxSide)
+} catch (_: SecurityException) {
+    // A picked photo stops being readable once the app that shared it takes it back.
+    null
+}
 
 private fun decodePicture(source: ImageDecoder.Source, maxSide: Int): Bitmap? {
     return try {

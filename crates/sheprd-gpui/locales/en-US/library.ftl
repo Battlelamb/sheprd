@@ -36,9 +36,9 @@ library-today = Today
 library-yesterday = Yesterday
 
 library-video = Video
-library-live-page = Live page
+library-live-page = HTML
 library-untitled-picture = Picture
-library-untitled-page = Page
+library-untitled-page = HTML page
 
 # The selected item. Back returns to the list in a narrow window.
 library-back = Back

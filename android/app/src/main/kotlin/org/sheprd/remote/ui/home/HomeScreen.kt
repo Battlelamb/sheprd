@@ -660,6 +660,7 @@ fun HomeScreen(
                                 onToggle = {
                                     collapsedSections = if (isFolded) collapsedSections - sectionKey else collapsedSections + sectionKey
                                 },
+                                modifier = Modifier.animateItem(),
                             )
                         }
 
@@ -695,68 +696,72 @@ fun HomeScreen(
                                     !nextRegular -> GroupRowPosition.LAST
                                     else -> GroupRowPosition.MIDDLE
                                 }
-                                when (row) {
-                                    is HomeRow.Chat -> {
-                                        val question = row.item.question
-                                        if (question != null) {
-                                            Box(modifier = Modifier.padding(vertical = 5.dp)) {
-                                                AnswerCard(
+                                // Rows slide to their new place when the list reorders, and fade
+                                // in and out as they come and go, as iOS's table animates its moves.
+                                Box(Modifier.animateItem()) {
+                                    when (row) {
+                                        is HomeRow.Chat -> {
+                                            val question = row.item.question
+                                            if (question != null) {
+                                                Box(modifier = Modifier.padding(vertical = 5.dp)) {
+                                                    AnswerCard(
+                                                        item = row.item,
+                                                        question = question,
+                                                        activity = activity,
+                                                        onOpenChat = { onOpenChat(row.item.key, row.item.chat.title) },
+                                                        onAnswer = { opt ->
+                                                            fleet.sendChatCommand(row.item.key, ChatCommand.Answer(question.id, opt.id))
+                                                        },
+                                                        onAnswerQuestion = { answers ->
+                                                            fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
+                                                        },
+                                                        showsComputer = showsComputer,
+                                                    )
+                                                }
+                                            } else {
+                                                ChatListCard(
                                                     item = row.item,
-                                                    question = question,
-                                                    activity = activity,
-                                                    onOpenChat = { onOpenChat(row.item.key, row.item.chat.title) },
-                                                    onAnswer = { opt ->
-                                                        fleet.sendChatCommand(row.item.key, ChatCommand.Answer(question.id, opt.id))
-                                                    },
-                                                    onAnswerQuestion = { answers ->
-                                                        fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
-                                                    },
                                                     showsComputer = showsComputer,
+                                                    showsWorkspace = showsWorkspace,
+                                                    position = position,
+                                                    titleLines = RowLines.clamp(settings.titleLines),
+                                                    detailLines = RowLines.clamp(settings.detailLines),
+                                                    onClick = { onOpenChat(row.item.key, row.item.chat.title) },
+                                                    onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
+                                                    onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
+                                                    onSummarize = { fleet.summarizeChat(row.item.key) },
+                                                    onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
+                                                    onRestart = { fleet.restartAgent(row.item.key) },
+                                                    onAskClose = { closing = it },
                                                 )
                                             }
-                                        } else {
-                                            ChatListCard(
+                                        }
+
+                                        is HomeRow.AgentTerminal -> {
+                                            val favPane = row.item.agent?.pane
+                                            AgentTerminalCard(
                                                 item = row.item,
                                                 showsComputer = showsComputer,
                                                 showsWorkspace = showsWorkspace,
                                                 position = position,
                                                 titleLines = RowLines.clamp(settings.titleLines),
                                                 detailLines = RowLines.clamp(settings.detailLines),
-                                                onClick = { onOpenChat(row.item.key, row.item.chat.title) },
-                                                onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
-                                                onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
-                                                onSummarize = { fleet.summarizeChat(row.item.key) },
+                                                onClick = {
+                                                    val pane = row.item.paneId ?: return@AgentTerminalCard
+                                                    val key = PaneKey(row.item.computer.device, pane)
+                                                    if (row.item.opensAsChat) onOpenChat(key, row.item.title)
+                                                    else onOpenTerm(key, row.item.title)
+                                                },
+                                                onToggleFavorite = favPane?.let { pane ->
+                                                    { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
+                                                },
                                                 onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
-                                                onRestart = { fleet.restartAgent(row.item.key) },
+                                                onToggleRead = favPane?.let { pane ->
+                                                    { fleet.setRead(row.item.computer.device, listOf(pane), row.item.unread) }
+                                                },
                                                 onAskClose = { closing = it },
                                             )
                                         }
-                                    }
-
-                                    is HomeRow.AgentTerminal -> {
-                                        val favPane = row.item.agent?.pane
-                                        AgentTerminalCard(
-                                            item = row.item,
-                                            showsComputer = showsComputer,
-                                            showsWorkspace = showsWorkspace,
-                                            position = position,
-                                            titleLines = RowLines.clamp(settings.titleLines),
-                                            detailLines = RowLines.clamp(settings.detailLines),
-                                            onClick = {
-                                                val pane = row.item.paneId ?: return@AgentTerminalCard
-                                                val key = PaneKey(row.item.computer.device, pane)
-                                                if (row.item.opensAsChat) onOpenChat(key, row.item.title)
-                                                else onOpenTerm(key, row.item.title)
-                                            },
-                                            onToggleFavorite = favPane?.let { pane ->
-                                                { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
-                                            },
-                                            onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
-                                            onToggleRead = favPane?.let { pane ->
-                                                { fleet.setRead(row.item.computer.device, listOf(pane), row.item.unread) }
-                                            },
-                                            onAskClose = { closing = it },
-                                        )
                                     }
                                 }
                             }

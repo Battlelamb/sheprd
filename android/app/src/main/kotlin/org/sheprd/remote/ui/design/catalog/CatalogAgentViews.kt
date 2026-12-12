@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import org.sheprd.model.ComponentFence
+import org.sheprd.model.DiagramFence
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
 import org.sheprd.model.MarkdownBlock
@@ -18,6 +19,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.model.Transcript
 import org.sheprd.model.TranscriptStatus
 import org.sheprd.remote.ui.chat.CodeBlock
+import org.sheprd.remote.ui.chat.DiagramFenceCard
 import org.sheprd.remote.ui.chat.component.ComponentFenceCard
 import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.chat.component.ComponentStore
@@ -46,6 +48,10 @@ internal fun AgentViewsPage() {
     CatalogSection("Eight columns, scrolling sideways") { Sample(store, "wide", AgentViewSamples.WIDE) }
     CatalogSection("Elements without a card") { Sample(store, "plain", AgentViewSamples.LOOSE) }
     CatalogSection("Stopped") { Sample(store, "stopped", AgentViewSamples.BROKEN) }
+    CatalogSection("Diagram · flowchart") { Diagram(DiagramSamples.FLOWCHART) }
+    CatalogSection("Diagram · sequence") { Diagram(DiagramSamples.SEQUENCE) }
+    CatalogSection("Diagram · while it streams") { Diagram(DiagramSamples.FLOWCHART, closed = false) }
+    CatalogSection("Diagram · a kind not drawn") { Diagram(DiagramSamples.PIE) }
     val assets = LocalContext.current.assets
     val fixtures = remember(assets) {
         assets.list(FIXTURES).orEmpty().sorted().map { name -> name to assets.open("$FIXTURES/$name").bufferedReader().use { it.readText() } }
@@ -64,6 +70,41 @@ private fun Sample(store: ComponentStore, name: String, source: String) {
     }
 }
 
+/** A mermaid fence as a chat routes it: drawn when [DiagramFence.draws] and the library draws it, else code. */
+@Composable
+private fun Diagram(source: String, closed: Boolean = true) {
+    val block = MarkdownBlock.Code("mermaid", source, closed)
+    if (DiagramFence.draws(block)) {
+        DiagramFenceCard(block) { CodeBlock(block) }
+    } else {
+        CodeBlock(block)
+    }
+}
+
+/** Diagrams as an agent writes them; iOS's `DiagramSamples` holds the same, so the pictures compare. */
+internal object DiagramSamples {
+    const val FLOWCHART = """flowchart TD
+  P[iPhone app] -->|prompt| R(Relay)
+  R --> D{Desktop}
+  D -->|diagram call| F[sheprd-fleet-ffi]
+  F -->|SVG| P
+  D --> T[Terminal]"""
+
+    const val SEQUENCE = """sequenceDiagram
+  participant Phone
+  participant Computer
+  participant Agent
+  Phone->>Computer: Prompt with a screenshot
+  Computer->>Agent: Prompt and picture path
+  Agent-->>Computer: Answer with a diagram
+  Computer-->>Phone: Transcript"""
+
+    const val PIE = """pie title Time in CI
+  "Tests" : 62
+  "Build" : 30
+  "Lint" : 8"""
+}
+
 /** Components as an agent writes them; the looks, [LOOSE], and [BROKEN] are iOS's `ComponentSamples`, so the pictures compare. */
 internal object AgentViewSamples {
     val looks = listOf("card", "quiet", "tiles", "instrument")
@@ -71,19 +112,19 @@ internal object AgentViewSamples {
     fun release(look: String): String = RELEASE.replace("LOOK", look)
 
     private const val RELEASE = """
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 local prs = {
   { number = "#2201", title = "Voice notes keep their timing", ci = "Passed", tone = "success", size = "+214" },
   { number = "#2203", title = "Faster sync on slow links", ci = "Running", tone = "warning", size = "+1,092" },
   { number = "#2206", title = "Status marks in the sidebar", ci = "Failed", tone = "danger", size = "+87" },
 }
-return herdr.mod {
+return sheprd.mod {
   init = function() return { picked = { true, false, false }, how = "Merge", note = "", tab = "Open" } end,
   update = function(state, msg)
     if msg == "go" then
       local chosen = {}
       for i, pr in prs do if state.picked[i] then table.insert(chosen, pr.number) end end
-      return state, { herdr.send(state.how .. " " .. table.concat(chosen, ", "), { prs = chosen, how = state.how, note = state.note }) }
+      return state, { sheprd.send(state.how .. " " .. table.concat(chosen, ", "), { prs = chosen, how = state.how, note = state.note }) }
     elseif type(msg) == "number" then state.picked[msg] = not state.picked[msg]
     else state[msg.id] = msg.value end
     return state
@@ -114,8 +155,8 @@ return herdr.mod {
 """
 
     const val CHARTS = """
-local ui = require("@herdr/ui")
-return herdr.mod { view = function()
+local ui = require("@sheprd/ui")
+return sheprd.mod { view = function()
   return ui.card { title = "This week", icon = "chart",
     ui.chart { label = "Minutes per job", unit = "min", points = {
       { label = "Lint", value = 4 }, { label = "Windows tests", value = 26, tone = "danger" }, { label = "iOS", value = 11.5 } } },
@@ -130,8 +171,8 @@ end }
 """
 
     const val WIDE = """
-local ui = require("@herdr/ui")
-return herdr.mod { view = function()
+local ui = require("@sheprd/ui")
+return sheprd.mod { view = function()
   return ui.card { title = "Runners",
     ui.table { columns = { "Host", "What it runs", "State", { title = "CPU", align = "end" }, { title = "Memory", align = "end" }, "Region", "Since", "Owner" }, rows = {
       { "m4-01", "Release builds for macOS and iOS", ui.badge { text = "Running", tone = "warning" }, "82%", "41 GB", "Paris", "09:12", "release" },
@@ -141,8 +182,8 @@ end }
 """
 
     const val LOOSE = """
-local ui = require("@herdr/ui")
-return herdr.mod {
+local ui = require("@sheprd/ui")
+return sheprd.mod {
   init = function() return { count = 3, on = true } end,
   update = function(state, msg)
     if msg == "toggle" then state.on = not state.on else state[msg.id] = msg.value end
@@ -161,8 +202,8 @@ return herdr.mod {
 """
 
     const val BROKEN = """
-local ui = require("@herdr/ui")
-return herdr.mod {
+local ui = require("@sheprd/ui")
+return sheprd.mod {
   view = function()
     return ui.text { text = missing.name }
   end,

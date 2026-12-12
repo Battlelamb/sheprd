@@ -7,6 +7,7 @@ pub(crate) mod error;
 #[cfg(target_os = "linux")]
 mod hud_linux;
 pub(crate) mod hud_window;
+mod offered;
 pub(crate) mod parse;
 pub(crate) mod render_window;
 pub(crate) mod vault;
@@ -168,6 +169,9 @@ pub(crate) struct ActiveInteraction {
     pub(crate) expires_at: Option<Instant>,
     /// Transient status line shown after a user clicks an action or vault submit.
     pub(crate) feedback: Option<String>,
+    /// For `sheprd modal secret` run in a chat: what phones may answer,
+    /// until someone does (`offered`).
+    pub(crate) offered: Option<offered::Offered>,
 }
 
 impl ActiveInteraction {
@@ -314,6 +318,7 @@ impl InteractionStore {
             snoozed_until: None,
             expires_at,
             feedback: None,
+            offered: None,
         });
         while self.items.len() > MAX_ACTIVE {
             self.items.remove(0);

@@ -71,7 +71,7 @@ fn popover(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, workspace: &
 fn the_workspace_popover_and_its_dialogs_show_only_messages_under_en_xa() {
     under_en_xa("workspace popover en-XA leak", |cx, recorder| {
         let (view, cx) = window(cx);
-        recorder.take();
+        recorder.baseline();
         // A main checkout, then a linked worktree, which offers deletion.
         for workspace in ["w3", "w4"] {
             popover(&view, cx, workspace);
@@ -101,7 +101,7 @@ fn the_workspace_popover_and_its_dialogs_show_only_messages_under_en_xa() {
             ("w4", WorkspaceAction::DeleteWorktree),
         ] {
             popover(&view, cx, workspace);
-            recorder.take();
+            recorder.baseline();
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
                     view.open_workspace_dialog(action, window, cx)
@@ -118,7 +118,7 @@ fn the_workspace_popover_and_its_dialogs_show_only_messages_under_en_xa() {
 fn opening_a_link_or_a_checkout_asks_only_in_messages_under_en_xa() {
     under_en_xa("open link en-XA leak", |cx, recorder| {
         let (view, cx) = window(cx);
-        recorder.take();
+        recorder.baseline();
         let path = "/tmp/checkout";
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {

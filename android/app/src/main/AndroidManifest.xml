@@ -45,6 +45,10 @@
     <!-- Lets "Share on X" on the Usage You page hand the card straight to the X app when installed. -->
     <queries>
         <package android:name="com.twitter.android" />
+        <!-- Without this, Android 11 and later hide the speech recognizer from the app. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <application

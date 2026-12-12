@@ -10,6 +10,7 @@ reviews-rail-triggering = 대기열에 넣는 중…
 reviews-rail-refresh = 새로 고침
 reviews-rail-more = +{ $count }개 더
 reviews-rail-sources = 보고한 곳: { $services }
+reviews-rail-resolved = { $count }개 해결됨
 reviews-trigger-queuing = PR #{ $number }의 리뷰를 대기열에 넣는 중…
 reviews-trigger-queued = PR #{ $number }의 { $service } 리뷰를 대기열에 넣었습니다.
 reviews-trigger-no-pr = 이 채팅의 GitHub나 GitLab 풀 리퀘스트를 찾지 못했습니다.

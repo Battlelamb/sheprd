@@ -18,7 +18,7 @@ fn browser_tabs_show_only_messages_under_en_xa() {
     under_en_xa("browser en-XA leak", |cx, recorder| {
         let (view, cx) = window(cx);
         draw(cx);
-        recorder.take();
+        recorder.baseline();
 
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {

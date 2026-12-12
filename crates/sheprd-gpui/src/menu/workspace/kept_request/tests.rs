@@ -39,6 +39,20 @@ fn a_named_base_starts_from_that_local_branch() {
 }
 
 #[test]
+fn a_resolved_base_is_a_full_branch_ref_or_a_commit_id() {
+    let target = kept("feat/busy", false);
+    assert_eq!(
+        cli_ask(&target, "feat/new".into(), Some("refs/heads/release/1")).unwrap(),
+        create("feat/new", "refs/heads/release/1")
+    );
+    let id = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(
+        cli_ask(&target, "feat/new".into(), Some(id)).unwrap(),
+        create("feat/new", id)
+    );
+}
+
+#[test]
 fn head_as_the_base_starts_from_the_checked_out_commit() {
     let target = kept("feat/busy", false);
     assert_eq!(
@@ -77,6 +91,8 @@ fn an_invalid_branch_or_base_is_refused_before_git_runs() {
         ("feat/new", Some("-flag")),
         ("feat/new", Some("a..b")),
         ("feat/new", Some("")),
+        ("feat/new", Some("refs/heads/-flag")),
+        ("feat/new", Some("refs/heads/")),
     ] {
         assert!(
             cli_ask(&target, branch.into(), base).is_err(),

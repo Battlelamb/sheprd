@@ -10,6 +10,7 @@ mod buttons;
 pub(crate) use automations::chat_cwd;
 mod composer;
 mod copy;
+mod credit;
 pub(crate) mod diagram;
 mod disclosure;
 mod display;
@@ -20,14 +21,18 @@ mod entries;
 mod files;
 pub(super) mod guest;
 mod history;
+mod home;
 mod jump;
 mod layout;
+mod live_screen;
 mod loading;
 mod luau;
 mod machine;
 mod next_steps;
 #[cfg(feature = "integration-test")]
 pub(super) use machine::seed_preview as seed_machine_preview;
+#[cfg(test)]
+pub(super) use machine::shown_for_test as machine_shown_for_test;
 mod pane_menu;
 mod panels;
 mod pinned;
@@ -41,6 +46,7 @@ pub(crate) mod selection;
 mod sent;
 mod settings;
 mod shortcuts;
+pub(super) mod sign_in;
 mod spoken;
 mod summary;
 mod text;
@@ -331,7 +337,10 @@ impl SheprdWindow {
         let pane_id = chat.target.pane_id.clone();
         chat.text_geometry.begin_frame();
         chat.prepared.visuals.begin_frame();
-        let entries = if chat.session.synced() && chat.session.transcript().entries.is_empty() {
+        let home = chat.shows_home();
+        let entries = if home {
+            self.chat_home_heading().into_any_element()
+        } else if chat.session.synced() && chat.session.transcript().entries.is_empty() {
             self.render_chat_empty(chat).into_any_element()
         } else {
             let pane_id = pane_id.clone();
@@ -455,7 +464,7 @@ impl SheprdWindow {
             .children(self.chat_ground())
             .children(self.chat_pages_check(chat))
             .child(self.render_chat_header(chat, rail::fits(bounds), cx))
-            .children(self.render_chat_machine_panel(chat, cx))
+            .children(self.render_chat_machine_unplaced(chat, cx))
             .children(self.render_chat_display_panel(chat, cx))
             .child(
                 div()
@@ -506,6 +515,10 @@ impl SheprdWindow {
                                     .map(|content| self.chat_column(content)),
                             )
                             .children(
+                                self.render_chat_sign_in(chat, cx)
+                                    .map(|content| self.chat_column(content)),
+                            )
+                            .children(
                                 self.render_chat_permissions(chat, cx)
                                     .into_iter()
                                     .map(|content| self.chat_column(content)),
@@ -522,6 +535,7 @@ impl SheprdWindow {
                             .when(chat.input() != ChatInput::Terminal, |view| {
                                 view.pb(self.backend_label_height())
                                     .child(self.chat_column(self.render_chat_composer(chat, cx)))
+                                    .when(home, |view| view.child(self.chat_home_footer(chat, cx)))
                             }),
                     )
                     .children(self.render_chat_rail(chat, bounds, cx)),

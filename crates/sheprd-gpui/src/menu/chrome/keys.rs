@@ -124,6 +124,11 @@ impl SheprdWindow {
         {
             return;
         }
+        // The prompt edits itself; Enter creates and Shift-Enter breaks the
+        // line there, so only Escape is left for the dialog.
+        if self.worktree_prompt_focused(window, cx) && self.worktree_prompt_key(event, window, cx) {
+            return;
+        }
         // The name field edits itself; only Escape and Enter are left
         // for the dialog, and neither may reach the branch draft.
         let naming = self.worktree_name_focused(window, cx);
@@ -137,7 +142,13 @@ impl SheprdWindow {
         {
             return;
         }
-        if let Some(input) = self.menu.input.as_mut().filter(|_| !listing && !naming) {
+        let prompting = self.worktree_prompt_focused(window, cx);
+        if let Some(input) = self
+            .menu
+            .input
+            .as_mut()
+            .filter(|_| !listing && !naming && !prompting)
+        {
             if input.key(&event.keystroke, cx) {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -203,6 +214,10 @@ impl SheprdWindow {
         }
         if self.menu.page == Some(Page::ShareSession) {
             self.share_session_key(event, window, cx);
+            return;
+        }
+        if self.menu.page == Some(Page::ContinueShare) {
+            self.continue_share_key(event, window, cx);
             return;
         }
         if self.menu.page == Some(Page::DeviceRoute) {
@@ -357,6 +372,9 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::OverviewReply) => {
                 self.submit_overview_reply(window, cx)
             }
+            "up" | "down" if self.menu.page == Some(Page::AppUpdate) => {
+                self.step_changelog(event.keystroke.key == "down", cx)
+            }
             "up" | "down" if self.menu.page == Some(Page::PrMerge) => {
                 self.cycle_merge_method(event.keystroke.key == "down", cx)
             }
@@ -456,7 +474,7 @@ impl SheprdWindow {
                 self.act_on_version_mismatch(window, cx);
             }
             "enter" if self.menu.page == Some(Page::Install) => {
-                cx.open_url(crate::about::WEBSITE);
+                cx.open_url(crate::constants::HERDR_WEBSITE);
             }
             "enter"
                 if self.menu.page == Some(Page::Keybinds)

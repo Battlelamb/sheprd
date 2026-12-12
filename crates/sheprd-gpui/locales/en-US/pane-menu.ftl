@@ -12,6 +12,10 @@ pane-menu-move-to-new-tab = Move to New Tab
 pane-menu-move-to-new-workspace = Move to New Workspace
 # Opens the list of every place the pane can move to.
 pane-menu-move-to = Move to…
+pane-menu-move-right = Move to Right
+pane-menu-move-left = Move to Left
+pane-menu-move-up = Move Up
+pane-menu-move-down = Move Down
 pane-menu-edit-scrollback = Open Scrollback in Editor
 # Right-clicks currently reach the pane's program; the row gives them back to
 # this menu.

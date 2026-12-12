@@ -56,6 +56,9 @@ enum StableMenuLook: Equatable {
     case toolbar
     /// A bold symbol in a glass circle of `diameter` points.
     case glassCircle(diameter: CGFloat)
+    /// A plain symbol in a square of `side` points, inside a field that
+    /// draws the glass around it.
+    case inline(side: CGFloat)
 }
 
 /// A button that opens a UIKit menu of `entries`, replaced only when the
@@ -101,8 +104,11 @@ struct StableMenu: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIButton, context: Context) -> CGSize? {
-        if case let .glassCircle(diameter) = look { return CGSize(width: diameter, height: diameter) }
-        return uiView.intrinsicContentSize
+        switch look {
+        case let .glassCircle(diameter): CGSize(width: diameter, height: diameter)
+        case let .inline(side): CGSize(width: side, height: side)
+        case .toolbar: uiView.intrinsicContentSize
+        }
     }
 
     private static func configuration(_ look: StableMenuLook) -> UIButton.Configuration {
@@ -112,6 +118,12 @@ struct StableMenu: UIViewRepresentable {
             configuration.baseForegroundColor = .label
             configuration.contentInsets = .zero
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
+            return configuration
+        case .inline:
+            var configuration = UIButton.Configuration.plain()
+            configuration.baseForegroundColor = .label
+            configuration.contentInsets = .zero
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .title3)
             return configuration
         case .glassCircle:
             var configuration = UIButton.Configuration.glass()

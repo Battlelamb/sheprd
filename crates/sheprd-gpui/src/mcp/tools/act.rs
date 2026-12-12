@@ -321,6 +321,8 @@ pub(super) const TOOLS: &[Spec] = &[
         required: &[],
         build: |arguments| {
             Ok(ControlCommand::Worktree(WorktreeCommand::Create {
+                agent: None,
+                prompt: None,
                 backend: arguments.choice(
                     "backend",
                     "herdr, herdr-core, tmux, t3code",
@@ -328,6 +330,7 @@ pub(super) const TOOLS: &[Spec] = &[
                 )?,
                 base: arguments.text("base", SHORT_TEXT)?,
                 branch: arguments.text("branch", SHORT_TEXT)?,
+                cwd: None,
                 // Tools here only open dialogs; the user confirms there.
                 yes: false,
             }))

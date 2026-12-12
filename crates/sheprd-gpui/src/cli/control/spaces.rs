@@ -177,22 +177,27 @@ fn valid_label(label: String) -> Result<String, CliError> {
     Ok(trimmed.to_owned())
 }
 
-/// A path made absolute against the current directory.
-fn absolute(path: std::ffi::OsString, flag: &'static str) -> Result<String, CliError> {
-    let path = std::path::absolute(&path).map_err(|_| {
-        if flag == "DIR" {
-            CliError::InvalidValue("DIR: no such path")
-        } else {
-            CliError::InvalidValue("--repo: no such path")
-        }
-    })?;
+/// A path made absolute against the current directory, for `flag`: `DIR`,
+/// `--repo`, or `--cwd`.
+pub(super) fn absolute(path: std::ffi::OsString, flag: &'static str) -> Result<String, CliError> {
+    let (missing, bad) = match flag {
+        "DIR" => (
+            "DIR: no such path",
+            "DIR: path over 4096 bytes or contains control characters",
+        ),
+        "--cwd" => (
+            "--cwd: no such path",
+            "--cwd: path over 4096 bytes or contains control characters",
+        ),
+        _ => (
+            "--repo: no such path",
+            "--repo: path over 4096 bytes or contains control characters",
+        ),
+    };
+    let path = std::path::absolute(&path).map_err(|_| CliError::InvalidValue(missing))?;
     let text = utf8(path.into_os_string())?;
     if text.len() > MAX_PATH || text.chars().any(char::is_control) {
-        return Err(CliError::InvalidValue(if flag == "DIR" {
-            "DIR: path over 4096 bytes or contains control characters"
-        } else {
-            "--repo: path over 4096 bytes or contains control characters"
-        }));
+        return Err(CliError::InvalidValue(bad));
     }
     Ok(text)
 }

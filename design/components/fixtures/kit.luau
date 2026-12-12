@@ -1,12 +1,12 @@
 -- Every element once, with its less usual props.
-local ui = require("@herdr/ui")
-return herdr.mod {
+local ui = require("@sheprd/ui")
+return sheprd.mod {
   init = function() return { tab = "Runs", how = "Merge", count = 2, note = "", on = false } end,
   update = function(state, msg)
     if msg == "send" then
-      return state, { herdr.send("Merged " .. state.count, { how = state.how, note = state.note }) }
+      return state, { sheprd.send("Merged " .. state.count, { how = state.how, note = state.note }) }
     elseif msg == "later" then
-      return state, { herdr.timer(2, "toggle") }
+      return state, { sheprd.timer(2, "toggle") }
     elseif msg == "toggle" then
       state.on = not state.on
     else

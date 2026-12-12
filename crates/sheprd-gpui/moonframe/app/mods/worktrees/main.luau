@@ -87,7 +87,11 @@ return mod {
 			if height > 0 then ui.row {
 				height = height, shrink = false, align = "center",
 				if grouped then ui.text { "Project groups", weight = "bold", truncate = true } else
-					ui.view { name = "sheprd", id = "sidebar_title", props = { region = "sidebar_title" } },
+					-- The row centers its children, so the title would get no
+					-- height of its own: give it the row's, or the title and
+					-- its sidebar toggle draw nothing.
+					ui.column { grow = true, height = height, shrink = false, gap = "none",
+						ui.view { name = "sheprd", id = "sidebar_title", props = { region = "sidebar_title" } } },
 				if device then button(if grouped then "Spaces" else "Groups", "toggle") else false,
 				if grouped then button("+", "new") else false,
 			} else false,

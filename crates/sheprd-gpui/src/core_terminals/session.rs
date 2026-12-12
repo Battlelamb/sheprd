@@ -150,6 +150,19 @@ impl SheprdWindow {
             }
         }
         self.keep_core_workspace_names(&built, cx);
+        let orders: Vec<_> = cx.try_global::<Store>().map_or_else(Vec::new, |store| {
+            built
+                .iter()
+                .map(|(scope, _)| {
+                    let ids = store.mixed_order(scope).iter().map(String::as_str);
+                    (scope.clone(), crate::session_model::Order::new(ids))
+                })
+                .collect()
+        });
+        let orders_changed = self.core_terminals.orders != orders;
+        if orders_changed {
+            self.core_terminals.orders = orders;
+        }
         let unchanged = self.core_terminals.sessions == built;
         if !unchanged {
             let recency = &mut self.core_terminals.recency;
@@ -164,7 +177,7 @@ impl SheprdWindow {
             }
             self.core_terminals.sessions = built;
         }
-        !unchanged || checkouts_changed
+        !unchanged || checkouts_changed || orders_changed
     }
 
     /// The folders of this computer's Herdr 1 workspaces at `index` that the
@@ -341,6 +354,9 @@ impl SheprdWindow {
                 agent.name = name;
             }
         }
+        if local.is_some() {
+            Self::add_t3_agents(&mut session, cx);
+        }
         session
     }
 
@@ -479,8 +495,13 @@ impl SheprdWindow {
         } else {
             crate::session_model::Births::default()
         };
+        let order = (self.core_terminals.orders.iter())
+            .find(|(known, _)| *known == scope)
+            .map(|(_, order)| order.clone())
+            .unwrap_or_default();
         Sessions {
             births,
+            order,
             core,
             core_answers,
             herdr_1: live.session(),

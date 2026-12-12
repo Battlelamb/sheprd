@@ -12,13 +12,16 @@ rust-version.workspace = true
 version.workspace      = true
 
 [lib]
-# The static library the app links; the rlib for this crate's tests.
-crate-type = ["rlib", "staticlib"]
+# The static library the iOS app links, the shared library the Android app
+# loads (`libsheprd_fleet_ffi.so`), and the rlib for this crate's tests.
+crate-type = ["cdylib", "rlib", "staticlib"]
 
 [lints]
 workspace = true
 
 [dependencies]
+# Mermaid and DOT fences drawn as the desktop draws them, without its GPUI view.
+moonframe-diagram.workspace     = true
 serde.workspace                 = true
 sheprd-announcements.workspace  = true
 serde_json.workspace            = true

@@ -20,6 +20,9 @@ struct RootView: View {
     /// The routes on `searchPath`, which cannot be read back from it.
     @State private var searchRoutes = PathRoutes()
     @State private var workspacesQuery = ""
+    /// The Search tab's words, typed in the tab bar's field.
+    @State private var searchQuery = ""
+    @FocusState private var searchFocused: Bool
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
@@ -354,30 +357,56 @@ struct RootView: View {
                     .connectionToast(pairing: $window.pairing)
             }
             if showsTabs {
-                Tab(value: RootTab.search, role: .search) {
-                    NavigationStack(path: $searchPath) { SearchTab(path: $searchPath).makesRoomForConnectionToast().withRoutes() }
+                // Let destinations hide the bar themselves. Hiding it on the
+                // entire stack moves Search into the navigation bar on Back
+                // from Library, where the first tap only moves it back down.
+                Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
+                    NavigationStack(path: $searchPath) { SearchTab(path: $searchPath, query: $searchQuery).makesRoomForConnectionToast().withRoutes() }
                         .pushesRoutes(onto: $searchPath, tracking: $searchRoutes)
-                        .slidesTabBar(hidden: !searchPath.isEmpty)
                         .connectionToast(pairing: $window.pairing)
                 }
             }
         }
-        // New Workspace in the bar above the tabs, under the thumb; not
+        // On the tab view, so the Search tab's field is the tab bar's, at
+        // the bottom; picking the tab turns the bar into the field, focused
+        // with the keyboard up, as Photos does, and its close button folds
+        // it back into the tabs.
+        .searchable(text: $searchQuery, prompt: "Chats, workspaces, pull requests, issues")
+        .searchFocused($searchFocused)
+        .tabViewSearchActivation(.searchTabSelection)
+        .onChange(of: tab) { _, selected in
+            searchFocused = selected == .search && searchPath.isEmpty
+        }
+        // The large Search title stays over the field's results.
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        // Ask and New Workspace in the bar above the tabs, under the thumb; not
         // while searching, nor before there is anything to make it on, nor
         // on a screen pushed over a tab, whose hidden tab bar would leave
         // it floating under a chat's composer. A chat or terminal opened
         // off the tab's path (`navigationDestination(item:)`) counts too.
-        .tabViewBottomAccessory(isEnabled: showsTabs && tab != .search && tabAtRoot && window.typing == 0) {
-            NewWorkspaceAccessory()
+        .tabViewBottomAccessory(isEnabled: showsTabs && tab != .search && tabAtRoot && window.typing == 0 && !window.asking) {
+            AskAccessory(
+                agent: model.recentAgent, enabled: model.hasComputers,
+                ask: { withAnimation(.snappy(duration: Tokens.Motion.quick)) { window.asking = true } },
+                create: { model.creating = .workspace(device: nil) }
+            )
         }
-        // Scrolling down shrinks the tabs and folds New Workspace into a
-        // + beside them; scrolling up or back to the top brings both back.
+        // Scrolling down shrinks the tabs and hides the bar; the top of the
+        // list, or a tap on the shrunken tab, brings both back.
         .tabBarMinimizeBehavior(.onScrollDown)
         // The tabs' own search and New Workspace give way to these, and
         // each tab's bar ends with the avatar.
         .environment(\.newWorkspaceInBar, false)
         .environment(\.searchInTab, false)
         .environment(\.accountInBar, true)
+        // The bar lifts into the composer over the keyboard, the tab dimmed
+        // behind it; a screen opened meanwhile has its own.
+        .overlay {
+            if window.asking, tabAtRoot {
+                AskComposer { withAnimation(.snappy(duration: Tokens.Motion.quick)) { window.asking = false } }
+                    .transition(.opacity)
+            }
+        }
     }
 }
 
@@ -471,6 +500,11 @@ extension RootView {
                 try? await Task.sleep(for: .seconds(1))
                 model.talk(saying: next)
             }
+        }
+        // `-ask TEXT` opens the quick question composer with TEXT typed.
+        if let question = defaults.string(forKey: "ask") {
+            model.quick.draft = question
+            window.asking = true
         }
         if defaults.bool(forKey: "newWorkspace") {
             try? await Task.sleep(for: .seconds(2))

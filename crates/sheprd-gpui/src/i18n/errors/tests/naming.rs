@@ -10,6 +10,10 @@ fn every_naming_variant_has_a_message() {
         Error::Core(sheprd_core_client::Error::Lost),
         Error::Empty,
         Error::Gone,
+        Error::Fallback {
+            agent: "Codex".into(),
+            source: sheprd_client::one_shot::Error::NoAgent,
+        },
         Error::NoName {
             agent: "Claude".into(),
         },

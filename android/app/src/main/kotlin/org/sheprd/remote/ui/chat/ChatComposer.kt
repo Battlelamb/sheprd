@@ -1,79 +1,101 @@
 package org.sheprd.remote.ui.chat
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.sheprd.model.TextShortcut
-import org.sheprd.remote.ui.theme.SheprdColors
-
-/** What the composer's trailing button does. */
-internal enum class ComposerAction { Send, Stop }
-
-/**
- * Stop while the agent answers and nothing is drafted, so the button never
- * hides words or pictures waiting to be sent; Send otherwise.
- */
-internal fun composerAction(answering: Boolean, empty: Boolean): ComposerAction =
-    if (answering && empty) ComposerAction.Stop else ComposerAction.Send
-
-private val ButtonSize = 40.dp
+import org.sheprd.remote.ui.design.ComposerAction
+import org.sheprd.remote.ui.design.ComposerBar
+import org.sheprd.remote.ui.design.ComposerButton
+import org.sheprd.remote.ui.design.ComposerPicture
+import org.sheprd.remote.ui.design.ComposerPicturePending
+import org.sheprd.remote.ui.design.ComposerPictureSize
+import org.sheprd.remote.ui.design.ComposerPictures
 
 /**
- * The message card: the draft on top and a tool row below, with the attach
- * button on the left and send or stop on the right, so the buttons share one
- * line however many lines the draft grows to.
+ * What the composer's one trailing button does. While the agent answers it is
+ * Stop only with nothing drafted, so it never hides words or pictures waiting
+ * to be sent.
  */
+internal fun composerAction(
+    answering: Boolean,
+    empty: Boolean,
+    dictation: Dictation.Phase = Dictation.Phase.IDLE,
+): ComposerAction = when {
+    dictation == Dictation.Phase.LISTENING -> ComposerAction.STOP_DICTATING
+    dictation == Dictation.Phase.FINISHING -> ComposerAction.FINISH_DICTATING
+    !empty -> ComposerAction.SEND
+    answering -> ComposerAction.STOP
+    else -> ComposerAction.DICTATE
+}
+
+/** The chat's [ComposerBar]: its + menu, the pictures waiting to be sent, and what its button does. */
 @Composable
-internal fun ChatComposerCard(
+internal fun ChatComposer(
     draft: String,
     onDraftChange: (String) -> Unit,
     placeholder: String,
-    imageCount: Int,
+    images: List<Uri>,
     pasting: Boolean,
     action: ComposerAction,
     canSend: Boolean,
@@ -81,78 +103,23 @@ internal fun ChatComposerCard(
     onPaste: () -> Unit,
     shortcuts: List<TextShortcut>,
     onUseShortcut: (TextShortcut) -> Unit,
-    onClearImages: () -> Unit,
-    onSend: () -> Unit,
-    onStop: () -> Unit,
+    onRemoveImage: (Uri) -> Unit,
+    onAction: () -> Unit,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(colors.surfaceContainerHigh)
-            .padding(6.dp),
+    ComposerBar(
+        value = draft,
+        onValueChange = onDraftChange,
+        placeholder = placeholder,
+        action = action,
+        onAction = onAction,
+        modifier = modifier,
+        actionEnabled = action != ComposerAction.SEND || canSend,
+        focusRequester = focusRequester,
+        pictures = if (images.isEmpty() && !pasting) null else ({ PictureStrip(images, pasting, onRemoveImage) }),
     ) {
-        BasicTextField(
-            value = draft,
-            onValueChange = onDraftChange,
-            textStyle = style,
-            maxLines = 6,
-            cursorBrush = SolidColor(colors.primary),
-            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-            decorationBox = { inner ->
-                Box(
-                    Modifier.heightIn(min = 36.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (draft.isEmpty()) {
-                        Text(placeholder, style = style, color = colors.onSurfaceVariant.copy(alpha = 0.7f))
-                    }
-                    inner()
-                }
-            },
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            AttachButton(imageCount >= MAX_CHAT_PICTURES, pasting, shortcuts, onAttach, onPaste, onUseShortcut)
-            // Weighted, so the fixed-size buttons are measured first and the
-            // chip can never take the trailing button's width.
-            Box(Modifier.weight(1f)) {
-                if (pasting) {
-                    Text(
-                        "Adding photo…",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else if (imageCount > 0) {
-                    ImagesChip(imageCount, onClearImages)
-                }
-            }
-            when (action) {
-                ComposerAction.Stop -> RoundButton(
-                    Icons.Default.Stop,
-                    "Stop turn",
-                    background = SheprdColors.StatusBlocked,
-                    tint = Color.White,
-                    onClick = onStop,
-                )
-                ComposerAction.Send -> RoundButton(
-                    Icons.Default.ArrowUpward,
-                    "Send",
-                    // Disabled is an empty ring with a faint arrow, never a second filled
-                    // colour, so it can't be mistaken for ready at a glance.
-                    background = if (canSend) colors.primary else Color.Transparent,
-                    tint = if (canSend) colors.onPrimary else colors.onSurface.copy(alpha = 0.38f),
-                    border = if (canSend) null else colors.outline.copy(alpha = 0.5f),
-                    enabled = canSend,
-                    onClick = onSend,
-                )
-            }
-        }
+        AttachButton(images.size >= MAX_CHAT_PICTURES, pasting, shortcuts, onAttach, onPaste, onUseShortcut)
     }
 }
 
@@ -174,16 +141,16 @@ private fun AttachButton(
     val context = LocalContext.current
     val takesPictures = !picturesFull && !pasting
     Box {
-        RoundButton(Icons.Default.Add, "Add a photo or shortcut") {
-            // Checked on each tap: the clipboard may change while another app is open.
-            canPaste = ClipboardPictures.available(context)
-            if (shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true
-        }
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            modifier = Modifier.heightIn(max = 420.dp),
-        ) {
+        ComposerButton(Icons.Rounded.Add, "Add a photo or shortcut", onClick = {
+            if (open) {
+                open = false
+            } else {
+                // Checked on each tap: the clipboard may change while another app is open.
+                canPaste = ClipboardPictures.available(context)
+                if (shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true
+            }
+        })
+        AttachMenu(open, onDismiss = { open = false }) {
             if (canPaste) {
                 DropdownMenuItem(
                     text = { Text("Paste Photo") },
@@ -204,7 +171,7 @@ private fun AttachButton(
                     onAttach()
                 },
             )
-            if (shortcuts.isEmpty()) return@DropdownMenu
+            if (shortcuts.isEmpty()) return@AttachMenu
             HorizontalDivider()
             Text(
                 "Shortcuts",
@@ -232,48 +199,116 @@ private fun AttachButton(
     }
 }
 
+/**
+ * The + menu: a Material menu that grows out of the + button and shrinks back
+ * into it at the same pace, where Material's own menu only blinks out. It does
+ * not take focus, as on iOS: a focusable menu takes focus from the draft and
+ * Android then hides the keyboard under it. Without focus it gets neither Back
+ * nor taps outside it, so Back closes it here, and while it is open a clear
+ * layer over the window takes the next tap anywhere else, the + included, and
+ * only closes it, as iOS does.
+ */
 @Composable
-private fun ImagesChip(count: Int, onClear: () -> Unit) {
-    Row(
-        Modifier
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .clickable(role = Role.Button, onClickLabel = "Remove photos", onClick = onClear)
-            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+private fun AttachMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val shown = remember { MutableTransitionState(false) }
+    shown.targetState = open
+    if (!shown.currentState && !shown.targetState) return
+    BackHandler(enabled = open, onBack = onDismiss)
+    if (open) {
+        Popup(
+            popupPositionProvider = WholeWindow,
+            properties = PopupProperties(focusable = false, dismissOnClickOutside = false),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(onDismiss) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false).consume()
+                            onDismiss()
+                        }
+                    },
+            )
+        }
+    }
+    val gap = with(LocalDensity.current) { MENU_GAP.roundToPx() }
+    val position = remember(gap) { AboveAnchor(gap) }
+    Popup(
+        popupPositionProvider = position,
+        properties = PopupProperties(focusable = false, dismissOnClickOutside = false),
     ) {
-        Text(
-            if (count == 1) "1 photo" else "$count photos",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(14.dp))
+        AnimatedVisibility(
+            visibleState = shown,
+            enter = fadeIn(tween(MENU_MOTION_MS)) +
+                scaleIn(tween(MENU_MOTION_MS, easing = FastOutSlowInEasing), 0.8f, MENU_ORIGIN),
+            exit = fadeOut(tween(MENU_MOTION_MS)) +
+                scaleOut(tween(MENU_MOTION_MS, easing = FastOutSlowInEasing), 0.8f, MENU_ORIGIN),
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.extraSmall,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 3.dp,
+                shadowElevation = 3.dp,
+            ) {
+                Column(
+                    Modifier
+                        .padding(vertical = 8.dp)
+                        .width(IntrinsicSize.Max)
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    content = content,
+                )
+            }
+        }
     }
 }
 
-@Composable
-private fun RoundButton(
-    icon: ImageVector,
-    description: String,
-    background: Color = Color.Transparent,
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    enabled: Boolean = true,
-    size: Dp = ButtonSize,
-    border: Color? = null,
-    onClick: () -> Unit,
-) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(background)
-            .then(if (border != null) Modifier.border(1.5.dp, border, CircleShape) else Modifier)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = description, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(22.dp))
+/** Lays the tap-catching layer over the whole window. */
+private object WholeWindow : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset = IntOffset.Zero
+}
+
+/** Puts the menu's bottom-left corner just above the + button, kept inside the window. */
+private class AboveAnchor(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val y = (anchorBounds.top - gap - popupContentSize.height).coerceAtLeast(0)
+        return IntOffset(x, y)
     }
+}
+
+private const val MENU_MOTION_MS = 120
+private val MENU_GAP = 4.dp
+private val MENU_ORIGIN = TransformOrigin(0f, 1f)
+
+/** The pictures waiting to be sent, each with its own way out, and a spinner for one still being pasted. */
+@Composable
+private fun PictureStrip(images: List<Uri>, pasting: Boolean, onRemove: (Uri) -> Unit) {
+    ComposerPictures {
+        images.forEachIndexed { index, uri ->
+            key(uri) { ComposerPicture(rememberThumbnail(uri), "Photo ${index + 1}", onRemove = { onRemove(uri) }) }
+        }
+        if (pasting) ComposerPicturePending()
+    }
+}
+
+/** The picture at [uri] at thumbnail size, or null while it loads or when it cannot be read. */
+@Composable
+private fun rememberThumbnail(uri: Uri): ImageBitmap? {
+    val context = LocalContext.current
+    val side = with(LocalDensity.current) { ComposerPictureSize.roundToPx() } * 2
+    val thumbnail by produceState<ImageBitmap?>(null, uri, side) {
+        value = withContext(Dispatchers.IO) { decodePicture(context, uri, side)?.asImageBitmap() }
+    }
+    return thumbnail
 }

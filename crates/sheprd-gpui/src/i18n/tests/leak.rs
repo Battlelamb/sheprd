@@ -41,7 +41,7 @@ fn every_migrated_surface_shows_only_translated_text_under_en_xa() {
 fn check(surface: &Surface, recorder: &Recorder, cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::palette::fixture_window);
     draw(cx);
-    recorder.take();
+    recorder.baseline();
     cx.update(|window, cx| view.update(cx, |view, cx| (surface.open)(view, window, cx)));
     draw(cx);
     let data = view.read_with(cx, |view, _| (surface.data)(view));

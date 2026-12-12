@@ -330,6 +330,7 @@ final class AppModel {
     let collapsed = CollapsedStore()
     let tagFilter = TagFilterStore()
     let asking = AskAgent()
+    let quick = QuickAsk()
     let agentScopeStore = AgentScopeStore()
     let shortcuts = ShortcutStore()
     /// Agents on paired computers driving the app, where each is allowed.
@@ -614,6 +615,11 @@ final class AppModel {
         keep(relays)
     }
 
+    /// The same label in Settings and the session share picker.
+    func savedRelayLabel(for relay: RelayEndpoint) -> RelayLabel? {
+        computers(naming: relay).lazy.compactMap { $0.relay?.label(for: relay) }.first
+    }
+
     /// The paired computers that said they listen on `relay`.
     func computers(naming relay: RelayEndpoint) -> [Computer] {
         computers.filter { $0.relay?.relays.contains(relay) == true }
@@ -630,6 +636,7 @@ final class AppModel {
     }
 
     func forget(_ computer: Computer) {
+        privateRelays.forget(computer)
         computers.removeAll { $0.device == computer.device }
         save()
         if ownRecentWorkspace?.device == computer.device { ownRecentWorkspace = nil }

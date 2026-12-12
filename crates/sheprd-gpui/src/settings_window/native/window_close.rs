@@ -12,10 +12,10 @@ pub(crate) async fn verify_native_close(
     main: WindowHandle<SheprdWindow>,
     cx: &mut AsyncApp,
 ) -> Result<()> {
-    let original = open_settings(main, cx)?;
+    let original = open_settings(main, cx).await?;
     close_observed(original.into(), cx, press_close_button).await?;
 
-    let reopened = open_settings(main, cx)?;
+    let reopened = open_settings(main, cx).await?;
     let deadline = Instant::now() + Duration::from_secs(3);
     while reopened.update(cx, |view, _, _| view.busy())? {
         ensure!(Instant::now() < deadline, "reopened Settings did not load");
@@ -56,14 +56,16 @@ pub(crate) async fn verify_native_close(
         })
         .await?;
 
-    let other = cx.update(|cx| {
-        crate::app::open_window(
-            sheprd_client::ConnectTarget::Local,
-            crate::updater::Updater::default(),
-            cx,
-            true,
-        )
-    })?;
+    let other = cx
+        .update(|cx| {
+            crate::app::open_window(
+                sheprd_client::ConnectTarget::Local,
+                crate::updater::Updater::default(),
+                cx,
+                true,
+            )
+        })
+        .await?;
     close_observed(other.into(), cx, press_close_button).await?;
     let last = main.update(cx, |_, window, _| native_window(window))??;
     eprintln!(
@@ -76,17 +78,26 @@ pub(crate) async fn verify_native_close(
     Ok(())
 }
 
-fn open_settings(
+async fn open_settings(
     main: WindowHandle<SheprdWindow>,
     cx: &mut AsyncApp,
 ) -> Result<WindowHandle<SettingsWindow>> {
     main.update(cx, |_, _, cx| open(cx.entity().downgrade(), cx))?;
-    cx.update(|cx| {
-        cx.windows()
-            .into_iter()
-            .find_map(|window| window.downcast::<SettingsWindow>())
-    })
-    .context("Settings did not open")
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let opened = cx.update(|cx| {
+            cx.windows()
+                .into_iter()
+                .find_map(|window| window.downcast::<SettingsWindow>())
+        });
+        if let Some(opened) = opened {
+            return Ok(opened);
+        }
+        ensure!(Instant::now() < deadline, "Settings did not open");
+        cx.background_executor()
+            .timer(Duration::from_millis(10))
+            .await;
+    }
 }
 
 fn press_close_button(window: &NSWindow, _: &mut AsyncApp) -> Result<()> {

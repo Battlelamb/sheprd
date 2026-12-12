@@ -46,7 +46,7 @@ Apple signing/notarization separately requires `MACOS_CERTIFICATE_P12_BASE64`,
 `MACOS_CERTIFICATE_PASSWORD`, and `APPLE_API_PRIVATE_KEY` as protected `release`
 environment secrets, plus `MACOS_SIGNING_IDENTITY`, `APPLE_API_KEY_ID`, and
 `APPLE_API_ISSUER_ID` as environment variables. Sigstore uses GitHub OIDC in a
-separate protected job. Configure the owner approval, main-only environment
+separate protected job. Configure the `main` and `release/*` environment
 policies, protected main/tags, and immutable releases described in
 [release tooling](../scripts/release/README.md) before dispatch. Do not put
 private signing keys in repository-wide secrets.
@@ -130,10 +130,13 @@ here only for readability:
   `Sheprd-VERSION-TARGET.tar.gz` trees containing desktop files, icons, licenses,
   and third-party notices. The manual archives require the external
   [Linux desktop/runtime dependencies](../README.md#linux-builds).
-- Each compressed archive is 1 through 1 GiB (`1073741824` bytes) in the client
-  updater (release packaging still caps every published asset at 256 MiB /
-  `268435456` bytes while older clients remain deployed), with its exact byte
-  length and lowercase 64-character SHA-256 digest in the manifest.
+- Release packaging and the updater accept individual assets from 1 byte
+  through 1 GiB (`1073741824` bytes). The manifest records each compressed
+  archive's exact byte length and lowercase 64-character SHA-256 digest.
+  Desktop versions before `20261209.1` can reject the entire release if any
+  asset exceeds 256 MiB, even one for another platform. If that happens,
+  install the latest desktop release manually using the
+  [installation instructions](../README.md#install) to resume automatic updates.
 - `update-manifest.sig` is a **raw 64-byte Ed25519 signature**, not hex, base64,
   PEM, or a Sigstore signature. OpenSSL signs the exact JSON bytes using
   `pkeyutl -sign -rawin`. Any whitespace change requires regenerating the signature.
@@ -480,10 +483,9 @@ are preserved, but links escaping the bundle and special permission bits are
 rejected. Ownership names are empty, uid/gid and timestamps are zero; gzip has no
 source filename or timestamp. Unsupported USTAR paths fail rather than generating
 extended headers. Packaging limits are 10000 entries, 1 GiB expanded including
-headers and padding, and 256 MiB compressed (for compatibility with older
-installed updaters); the client extractor independently enforces 20000 entries,
-2 GiB expanded, and 1 GiB compressed. Packaging guards do not replace the
-client's independent validation.
+headers and padding, and 1 GiB compressed. The client extractor independently
+enforces 20000 entries, 2 GiB expanded, and 1 GiB compressed. Packaging guards
+do not replace the client's independent validation.
 
 `create DIRECTORY VERSION` writes compact, stable JSON without a trailing newline
 to `DIRECTORY/update-manifest.json`. It considers only the three exact supported
@@ -528,18 +530,33 @@ size, and hash checks and never changes the legacy manifest.
 6. The protected publication job refuses existing tags/releases, creates a
    `vVERSION` tag at the validated SHA and a draft, uploads all 124 assets, then
    re-downloads and verifies the exact set and hashes before publication. The
-   separately approved Homebrew job uses only the verified published DMG.
+   separate Homebrew job uses only the verified published DMG.
 
 ### Beta Releases And Promotion
 
 Every merge to `main` that changes the desktop app runs the same workflow as a
-beta, without a dispatch or an approval, and cancels the previous merge's beta if
-it is still running. `just release-beta` dispatches one by hand with
+beta, without a dispatch or an approval. A beta still running is never cancelled:
+it finishes, and of the merges that land meanwhile only the newest runs next. `just release-beta` dispatches one by hand with
 `channel=beta`. Every step above runs unchanged, so a beta is a complete signed, notarized, attested
 release; the draft is created as a GitHub prerelease, titled `(beta)`, not marked
 latest, and the Homebrew job is skipped. Betas take the next calendar version
 like any release. Release notes fold every unpromoted beta into the release after
 it, listing the changes since the newest non-beta tag.
+
+Open **App Updates** from the version in the status bar to see the latest
+production release. On the beta channel, **Recent** combines all newer betas into
+one entry, with the newest build's version, date, and GitHub link. Promotion
+moves the cutoff to the promoted version. **Recent** disappears until there is
+a newer beta. The reader removes repeated notes and skips changes scoped to
+phone apps, the website, CI, docs, or release tooling
+(`crates/sheprd-updater/src/release/changelog.rs`).
+
+A dot marks a section with changes whose version is newer than the one running
+when the dialog was last opened. The dialog reads the public releases API on
+opening and refreshes after ten minutes or when an offer falls outside the
+listed versions. A window under 600 by 420 points, or a list that cannot be
+read, gets the single-column dialog with the offered release's cumulative
+notes and any skipped production releases.
 
 `just release-promote VERSION` dispatches `promote.yml`. After checking that
 `vVERSION` is a published prerelease whose tag is still on `main` and that it is
@@ -547,7 +564,7 @@ newer than the latest stable release, its protected `release` job clears the
 prerelease flag, marks it latest and drops `(beta)` from the title. Immutable
 releases keep their tag and assets locked; only those fields change, so stable
 users receive exactly the bytes, manifest and provenance beta users already ran.
-The approved `homebrew` job then updates the tap with the steps release.yml uses.
+The `homebrew` job then updates the tap with the steps release.yml uses.
 A beta that should not ship is simply never promoted; the next release
 supersedes it.
 
@@ -576,8 +593,8 @@ which a rerun keeps, so runs side by side never share a version. It refuses a
 version already tagged, and to publish when a tag is dated after that commit. Rerunning
 an older run keeps its older version: a beta no newer installation is offered, while a
 stable release at or below the latest stable one is refused before it publishes.
-The workflow is restricted to `penso`: merges to main, which publish betas and cancel
-the previous one, and dispatches, which are serialized and never cancelled. It refuses existing tags/releases and verifies all
+The workflow is restricted to `penso`: merges to main, which publish betas one at a time,
+the newest waiting merge next, and dispatches, which are serialized and never cancelled. It refuses existing tags/releases and verifies all
 draft assets before immutable publication. Coordinate dispatches: concurrency
 alone does not enforce numeric release ordering, and a valid old signature does
 not prove freshness. HTTPS and GitHub account security remain important.

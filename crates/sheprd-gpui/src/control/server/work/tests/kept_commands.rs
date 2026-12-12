@@ -177,7 +177,7 @@ fn scripts_and_worktree_dialogs_refuse_a_callers_unselected_host(cx: &mut gpui::
                 assert!(view.worktree_script.is_none());
             }
             for dialog in [
-                worktrees::Dialog::Create(None, None, None),
+                worktrees::Dialog::Create(worktrees::Create::default()),
                 worktrees::Dialog::Open,
                 worktrees::Dialog::Delete,
             ] {
@@ -206,7 +206,10 @@ fn kept_worktree_commands_open_confirmation_with_a_valid_branch_selection(
             let response = worktrees::dialog(
                 view,
                 &here,
-                worktrees::Dialog::Create(Some(branch.into()), None, None),
+                worktrees::Dialog::Create(worktrees::Create {
+                    branch: Some(branch.into()),
+                    ..Default::default()
+                }),
                 window,
                 cx,
             );
@@ -244,7 +247,10 @@ fn kept_worktree_create_preselects_a_valid_base(cx: &mut gpui::TestAppContext) {
             let refused = worktrees::dialog(
                 view,
                 &here,
-                worktrees::Dialog::Create(None, None, Some("-x".into())),
+                worktrees::Dialog::Create(worktrees::Create {
+                    base: Some("-x".into()),
+                    ..Default::default()
+                }),
                 window,
                 cx,
             );
@@ -253,7 +259,10 @@ fn kept_worktree_create_preselects_a_valid_base(cx: &mut gpui::TestAppContext) {
             let response = worktrees::dialog(
                 view,
                 &here,
-                worktrees::Dialog::Create(None, None, Some("main".into())),
+                worktrees::Dialog::Create(worktrees::Create {
+                    base: Some("main".into()),
+                    ..Default::default()
+                }),
                 window,
                 cx,
             );

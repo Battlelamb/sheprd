@@ -24,7 +24,6 @@ sheprd-client.workspace        = true
 sheprd-library.workspace       = true
 sheprd-mcp.workspace           = true
 sheprd-memory.workspace        = true
-sheprd-mods.workspace          = true
 sheprd-core-client.workspace   = true
 sheprd-t3.workspace            = true
 sheprd-tmux = { optional = true, workspace = true }
@@ -44,6 +43,11 @@ tungstenite.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
+
+# Luau is C++, which the static builds for other machines cannot compile or
+# link (`scripts/release/build-host.sh`): `show` skips its try-out there.
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+sheprd-mods.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 sysinfo.workspace = true

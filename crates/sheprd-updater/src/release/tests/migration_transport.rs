@@ -58,6 +58,33 @@ fn redirects_preserve_exact_resource_and_accept_header_for_both_repositories() -
     Ok(())
 }
 
+/// Issue #1780: 20261028.1 picked the Accept header from each hop's URL, so
+/// after GitHub's numeric `/repositories/ID` redirect the metadata request
+/// asked for `application/octet-stream` and got HTTP 415. Every hop of a
+/// metadata request must keep asking for JSON.
+#[test]
+fn numeric_api_redirect_keeps_the_json_accept_header() -> anyhow::Result<()> {
+    for suffix in ["/latest", "?per_page=10", "?per_page=20"] {
+        let original = format!("https://api.github.com/repos/penso/herdr-gpui/releases{suffix}");
+        let mut accepts = Vec::new();
+        request_with(&original, &AtomicBool::new(false), |_, accept| {
+            accepts.push(accept.to_owned());
+            Ok(if accepts.len() == 1 {
+                response(
+                    301,
+                    Some(&format!(
+                        "https://api.github.com/repositories/1377952273/releases{suffix}"
+                    )),
+                )
+            } else {
+                response(200, None)
+            })
+        })?;
+        assert_eq!(accepts, ["application/vnd.github+json"; 2]);
+    }
+    Ok(())
+}
+
 #[test]
 fn numeric_api_redirect_is_readdressed_without_trusting_an_arbitrary_repository_id()
 -> anyhow::Result<()> {

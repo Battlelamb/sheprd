@@ -43,6 +43,11 @@ class Triggers(changes.GitFixture):
         patterns = push_paths(CI)
         for path in ("crates/sheprd-gpui/src/app.rs", "assets/icon.png", ".cargo/config.toml",
                      "scripts/release/common.sh", ".github/workflows/ci.yml", "Cargo.toml", "Cargo.lock",
+                     ".github/workflows/release.yml", ".github/workflows/nix.yml",
+                     ".github/actions/sign-artifacts/action.yml", "scripts/install-linux-deps.sh",
+                     "scripts/test-updater.py", "scripts/release/dispatch.sh",
+                     "scripts/release/tests/test_release.py", "scripts/release/check-commit-messages.py",
+                     "scripts/check-sorted.py", ".github/workflows/android.yml",
                      "rust-toolchain.toml", "rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml",
                      "justfile", "mise.toml", "cliff.toml", "skills/herdr-mods/SKILL.md",
                      "website/site/relays.json", "website/site/relays.json.asc",
@@ -120,9 +125,9 @@ class StableOrder(unittest.TestCase):
 
 
 class Runs(unittest.TestCase):
-    def test_a_merge_cancels_only_the_previous_beta(self):
+    def test_a_merge_never_cancels_the_running_beta(self):
         self.assertIn("  group: ${{ github.event_name == 'push' && 'main-beta' || 'manual-release' }}\n"
-                      "  cancel-in-progress: ${{ github.event_name == 'push' }}\n", RELEASE)
+                      "  cancel-in-progress: false\n", RELEASE)
 
     def test_a_merge_is_always_a_beta(self):
         self.assertIn("CHANNEL: ${{ github.event_name == 'push' && 'beta' || inputs.channel }}", RELEASE)

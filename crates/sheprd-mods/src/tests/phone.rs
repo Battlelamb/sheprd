@@ -13,14 +13,14 @@ mod tree;
 
 const KIT: &str = include_str!("../../../../design/components/kit.luau");
 
-struct Phone {
+pub(super) struct Phone {
     lua: Lua,
     kit: Table,
     meter: Meter,
 }
 
 impl Phone {
-    fn load(source: &str) -> mlua::Result<Self> {
+    pub(super) fn load(source: &str) -> mlua::Result<Self> {
         let limits = sheprd_luau::Limits {
             interrupts: 400_000,
             memory: 4 * 1024 * 1024,
@@ -36,13 +36,13 @@ impl Phone {
         Ok(Self { lua, kit, meter })
     }
 
-    fn view(&self) -> mlua::Result<Json> {
+    pub(super) fn view(&self) -> mlua::Result<Json> {
         self.meter.reset();
         let tree: Value = self.kit.get::<Function>("view")?.call(())?;
         Ok(json(&tree))
     }
 
-    fn update(&self, msg: &Json) -> mlua::Result<Json> {
+    pub(super) fn update(&self, msg: &Json) -> mlua::Result<Json> {
         self.meter.reset();
         let msg = data(msg).to_lua(&self.lua)?;
         let effects: Value = self.kit.get::<Function>("update")?.call(msg)?;
@@ -194,7 +194,7 @@ fn both_refuse_the_same_mistakes() {
         "ui.tooltip { text = \"x\" }",
         "ui.code { text = \" \" }",
         "ui.row { 5 }",
-        "ui.row { herdr.log }",
+        "ui.row { sheprd.log }",
         "{ type = \"window\" }",
         "(function() local n = ui.spacer() for i = 1, 20 do n = ui.row { n } end return n end)()",
         "(function() local r = ui.column {} for i = 1, 500 do r[i] = ui.spacer() end return r end)()",
@@ -213,13 +213,13 @@ fn both_refuse_the_same_mistakes() {
 #[test]
 fn a_component_cannot_reach_the_kit() {
     let source = r#"
-        local ui = require("@herdr/ui")
+        local ui = require("@sheprd/ui")
         assert(not pcall(function() ui.text = nil end))
-        assert(not pcall(function() herdr.mod = nil end))
+        assert(not pcall(function() sheprd.mod = nil end))
         assert(not pcall(function() string.find = nil end))
         assert(loadstring == nil and getfenv == nil and collectgarbage == nil)
         function shown() return "its own globals work" end
-        return herdr.mod { view = function() return ui.text(shown()) end }
+        return sheprd.mod { view = function() return ui.text(shown()) end }
     "#;
     let phone = Phone::load(source).unwrap();
     assert_eq!(phone.view().unwrap()["text"], "its own globals work");

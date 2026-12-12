@@ -1,6 +1,12 @@
 use super::*;
 use std::process::Command;
 
+/// The app's snapshot, with time for Git on a busy machine: what it reads is
+/// tested here, not how fast.
+fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
+    super::snapshot(scope, wanted, directory, Duration::from_secs(60))
+}
+
 #[test]
 fn numstat_ignores_git_warnings_before_the_first_record() {
     let counts = parse_counts("warning: LF will be replaced by CRLF\n2\t1\tREADME.md\0");

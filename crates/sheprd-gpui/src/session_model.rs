@@ -8,8 +8,10 @@ use sheprd_session::{Agent, Keeper, Session, Tab, Workspace, Worktree};
 use std::{borrow::Cow, cell::RefCell, collections::HashMap, sync::Arc};
 
 mod births;
+mod order;
 
 pub(crate) use births::Births;
+pub(crate) use order::Order;
 
 /// The checkouts Git found here for folders of Herdr 1 workspaces the daemon
 /// reports no worktree for, such as one made with `herdr workspace create`
@@ -148,6 +150,8 @@ pub(crate) struct Sessions {
     /// installed is online by.
     pub(crate) core_answers: bool,
     pub(crate) herdr_1: Option<Arc<Session>>,
+    /// The order the user mixed both keepers' rows in, if ever.
+    pub(crate) order: Order,
     /// The workspaces whose chats say more than a status does, by id; filled
     /// only as the window shows them (`SheprdWindow::shown_sessions`).
     pub(crate) marks: HashMap<String, crate::sidebar::ChatMark>,
@@ -179,7 +183,8 @@ impl Sessions {
     /// Herdr 1's session, then herdr-core's, as one, so the sidebar lays out
     /// a repository's checkouts together whichever backend keeps each: a
     /// worktree kept for Herdr 2 nests under its Herdr 1 checkout, among
-    /// Herdr 1's worktrees by when it was made ([`Births`]). Each
+    /// Herdr 1's worktrees by when it was made ([`Births`]). Rows the user
+    /// placed among the other keeper's list where they were put ([`Order`]). Each
     /// workspace still names its keeper; Herdr 1's focus stands for both,
     /// as [`Self::front_of`] reads it.
     pub(crate) fn merged(&self) -> Cow<'_, Session> {
@@ -188,9 +193,9 @@ impl Sessions {
                 if !core.workspaces.is_empty() || !core.agents.is_empty() =>
             {
                 let mut merged = herdr_1.clone();
-                let split = merged.workspaces.len();
-                merged.workspaces.extend(core.workspaces.iter().cloned());
-                self.births.interleave(&mut merged.workspaces, split);
+                let own = std::mem::take(&mut merged.workspaces);
+                merged.workspaces = self.order.merge(own, &core.workspaces);
+                self.births.interleave(&mut merged.workspaces, &self.order);
                 merged.agents.extend(core.agents.iter().cloned());
                 Cow::Owned(merged)
             }

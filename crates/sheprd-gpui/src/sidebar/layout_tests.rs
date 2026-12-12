@@ -55,6 +55,8 @@ mod dormant_rows;
 #[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
+mod elastic_indent;
+#[cfg(test)]
 mod favorite_agents;
 #[cfg(test)]
 mod fixture_window;
@@ -98,6 +100,8 @@ mod nested_agent_tab_names;
 mod nested_agents;
 #[cfg(test)]
 mod nested_tab_reorder;
+#[cfg(test)]
+mod older_rows;
 #[cfg(test)]
 mod other_device_prs;
 #[cfg(test)]
@@ -244,13 +248,6 @@ pub(crate) struct PaintedText {
 // Delegate every phase to the production SharedString element. Native checks
 // inspect the glyph stream used by paint, not just the cached backing string.
 pub(crate) struct ProbeText(pub SharedString);
-
-impl IntoElement for ProbeText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 
 impl Element for ProbeText {
     type RequestLayoutState = TextLayout;
@@ -456,7 +453,7 @@ impl PaintedText {
         scale: f32,
     ) -> Result<()> {
         let near = |actual, expected| within_device_pixel(actual, expected, scale);
-        let look = super::layout::for_mode(mode);
+        let look = super::layout::for_mode(mode).fit(super::SIDEBAR_WIDTH);
         let layout = look.density;
         // Menu labels share text keys, and retained paint probes can still
         // describe the previous layout. Compute the sidebar column directly.

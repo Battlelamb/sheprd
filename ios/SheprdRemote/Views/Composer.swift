@@ -24,6 +24,9 @@ struct Composer: View {
     let store: ChatStore
     let transcript: Transcript
     var destination = Destination.chat
+    /// The chat's plan credit: the line under the field and a model
+    /// suggested for the draft.
+    var credit: ChatCreditFeed?
     @Binding var problem: String?
     @State private var draft = ""
     /// Tells this composer from another window's on the same chat.
@@ -66,11 +69,28 @@ struct Composer: View {
         return NextStep.offer(in: transcript, dismissed: model.spentNextSteps[key])
     }
 
+    /// The chat's credit, shown under the field of a chat's composer.
+    private var shownCredit: ChatCredit? {
+        destination == .chat ? credit?.credit : nil
+    }
+
+    /// A model suggested for the draft, while there is one and the chat
+    /// is not already on it.
+    private var suggestion: ChatCredit.Suggestion? {
+        guard destination == .chat, !readOnly, !draft.isEmpty,
+              let suggestion = credit?.suggestion, !suggestion.taken(in: transcript) else { return nil }
+        return suggestion
+    }
+
     var body: some View {
         VStack(spacing: 8) {
-            if let nextStep {
+            if let suggestion {
+                CreditSuggestionLine(suggestion: suggestion) { use(suggestion) }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if let nextStep, case let suggestions = nextStep.suggestions(shortcuts: model.shortcuts.offered), !suggestions.isEmpty {
                 NextStepCard(
-                    texts: nextStep.texts,
+                    suggestions: suggestions,
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
                     dismiss: { model.spentNextSteps[key] = nextStep.entry }
@@ -84,19 +104,25 @@ struct Composer: View {
             if case let .failed(reason) = dictation.phase {
                 Text(reason).font(.footnote).foregroundStyle(.secondary)
             }
-            HStack(alignment: .bottom, spacing: 10) {
+            // One capsule holds it all: + at its start, then the text, then
+            // dictation and the voice, send, or stop circle at its end.
+            HStack(alignment: .bottom, spacing: 2) {
                 attachMenu
                 ComposerField(placeholder: "Message \(transcript.agent)", text: $draft, focused: $focused, composing: $composing) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
-                .padding(.horizontal, 16).padding(.vertical, 11)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                .padding(.leading, 2).padding(.vertical, 11)
                 trailingButton
             }
+            .padding(2)
+            .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+            if let shownCredit { CreditLine(credit: shownCredit) }
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
         .animation(.snappy, value: nextStep)
+        .animation(.snappy, value: suggestion)
+        .haptic(.selection, trigger: credit?.spent)
         .photosPicker(isPresented: $choosingPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in if let image { add(image) } }.ignoresSafeArea()
@@ -152,6 +178,7 @@ struct Composer: View {
             // words typed from now on may not.
             shared.restored(draft)
             observeSharedDraft()
+            credit?.draftChanged(draft)
         }
         .onDisappear {
             shareDraft()
@@ -164,7 +191,10 @@ struct Composer: View {
         .onChange(of: store.components.results, initial: true) { takeComponentResults() }
         .onChange(of: transcript.draft) { observeSharedDraft() }
         .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
-        .onChange(of: draft) { shareDraftSoon() }
+        .onChange(of: draft) {
+            shareDraftSoon()
+            credit?.draftChanged(draft)
+        }
         .onChange(of: draft.isEmpty && pictures.isEmpty) { _, empty in
             model.fleet.composer(id, in: key, drafted: !empty)
         }
@@ -183,7 +213,7 @@ struct Composer: View {
         AttachMenu(
             clipboardHasImage: clipboardHasImage,
             full: pictures.count >= 4,
-            shortcuts: model.shortcuts.visible.filter(\.isUsable),
+            shortcuts: model.shortcuts.offered,
             readOnly: readOnly,
             paste: pastePhotos,
             choose: { choosingPhotos = true },
@@ -199,29 +229,29 @@ struct Composer: View {
             Button {
                 Task { await dictation.stop() }
             } label: {
-                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.circle.fill")
-                    .font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: dictation.phase == .preparing ? "ellipsis" : "stop.fill")
                     .symbolEffect(.pulse, isActive: dictation.phase == .listening)
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle).tint(.red)
+            .buttonStyle(ComposerCircleStyle(fill: .red, ink: .white))
             .accessibilityLabel("Stop dictating")
         } else if draft.isEmpty && pictures.isEmpty && !stopping {
             Button {
                 beforeDictation = draft
                 Task { await dictation.start() }
             } label: {
-                Image(systemName: "mic.fill").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: "mic").font(.title3).foregroundStyle(.secondary)
+                    .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS).contentShape(.rect)
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .buttonStyle(.plain)
             .disabled(readOnly)
             .accessibilityLabel("Dictate")
             if destination == .chat {
                 Button {
                     talking = true
                 } label: {
-                    Image(systemName: "waveform").font(.body.bold()).frame(width: 36, height: 36)
+                    Image(systemName: "waveform")
                 }
-                .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+                .buttonStyle(ComposerCircleStyle())
                 .disabled(readOnly)
                 .accessibilityLabel("Talk with \(transcript.agent)")
             }
@@ -238,9 +268,9 @@ struct Composer: View {
                     send(.cancel)
                 }
             } label: {
-                Image(systemName: stopping ? "stop.fill" : "arrow.up").font(.body.bold()).frame(width: 36, height: 36)
+                Image(systemName: stopping ? "stop.fill" : "arrow.up")
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+            .buttonStyle(ComposerCircleStyle())
             .disabled(readOnly)
             .accessibilityLabel(stopping ? "Stop" : "Send")
         }
@@ -324,7 +354,7 @@ struct Composer: View {
         // A terminal takes a picture only with the words it goes with: its
         // path is typed into the prompt then, not as soon as it is chosen.
         if destination == .terminal {
-            pictures.append(Picture(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg, progress: UploadProgress(), task: Task { "" }, upload: .sent("")))
+            pictures.append(.local(thumbnail: prepared.thumbnail, jpeg: prepared.jpeg))
             return
         }
         let progress = UploadProgress()
@@ -363,9 +393,11 @@ struct Composer: View {
     }
 
     /// The picture's upload id, trying a failed upload once more rather
-    /// than sending the prompt without it.
+    /// than sending the prompt without it. A picture added while the pane
+    /// showed its terminal (a new chat does until its agent is up) or put
+    /// back after a refused send has no upload yet, and is uploaded now.
     private func uploaded(_ picture: Picture) async throws -> String {
-        if let id = try? await picture.task.value { return id }
+        if let id = try? await picture.task.value, !id.isEmpty { return id }
         return try await upload(picture.jpeg, progress: picture.progress).value
     }
 
@@ -454,16 +486,19 @@ struct Composer: View {
         }
     }
 
-    /// Sends one of the agent's suggested next messages as the send button would.
-    private func sendNext(_ text: String) {
-        draft = text
+    /// Sends one of the agent's suggested next messages as the send button
+    /// would; one naming a shortcut counts as a use of it, as picking it
+    /// from the menu does.
+    private func sendNext(_ suggestion: NextStep.Suggestion) {
+        if let shortcut = suggestion.shortcut { model.shortcuts.recordUse(shortcut) }
+        draft = suggestion.text
         sendPrompt()
     }
 
     /// Puts one of `offer`'s suggested next messages in the field to change first.
-    private func editNext(_ text: String, of offer: NextStep.Offer) {
+    private func editNext(_ suggestion: NextStep.Suggestion, of offer: NextStep.Offer) {
         model.spentNextSteps[key] = offer.entry
-        draft = text
+        draft = suggestion.text
         focused = true
     }
 
@@ -492,7 +527,7 @@ struct Composer: View {
                 var ids: [String] = []
                 for picture in sentPictures { ids.append(try await uploaded(picture)) }
                 if !sentPictures.isEmpty { store.uploaded(outgoing) }
-                problem = await model.fleet.send(.prompt(text: text, attachments: ids), to: key)
+                problem = await model.fleet.send(.prompt(text: text, attachments: ids, shortcuts: model.shortcuts.hints), to: key)
             } catch {
                 problem = error.localizedDescription
             }
@@ -505,7 +540,9 @@ struct Composer: View {
                 } else if !text.isEmpty {
                     draft = text + "\n\n" + draft
                 }
-                pictures = Array((sentPictures + pictures).prefix(4))
+                // Uploaded again when sent again: the computer may have
+                // forgotten an id it refused, such as after it restarted.
+                pictures = Array((sentPictures.map { $0.local } + pictures).prefix(4))
                 // Kept on disk too, in case the person left the chat meanwhile.
                 saveDraft()
             }
@@ -514,6 +551,13 @@ struct Composer: View {
 
     private func send(_ command: ChatCommand) {
         Task { problem = await model.fleet.send(command, to: key) }
+    }
+
+    /// Switches to the suggested choice: the line goes at once, and the
+    /// chat's header shows the new model as the command goes out.
+    private func use(_ suggestion: ChatCredit.Suggestion) {
+        credit?.used(suggestion)
+        send(suggestion.command)
     }
 
     /// Types the message into the agent's terminal: each picture's path as
@@ -579,6 +623,15 @@ private struct Picture: Identifiable {
     let progress: UploadProgress
     let task: Task<String, Error>
     var upload = Upload.sending
+
+    /// A picture not uploaded to the chat: a terminal's, whose file goes
+    /// with the words, or one a chat uploads when it is sent.
+    @MainActor static func local(thumbnail: UIImage, jpeg: Data) -> Picture {
+        Picture(thumbnail: thumbnail, jpeg: jpeg, progress: UploadProgress(), task: Task { "" }, upload: .sent(""))
+    }
+
+    /// This picture, to upload again when it is next sent.
+    @MainActor var local: Picture { .local(thumbnail: thumbnail, jpeg: jpeg) }
 }
 
 /// A thin bar for how far an upload or a send has come.
@@ -643,7 +696,7 @@ private struct AttachMenu: View {
         StableMenu(
             systemImage: "plus",
             accessibilityLabel: "Add a picture or shortcut",
-            look: .glassCircle(diameter: 36),
+            look: .inline(side: 44),
             isDisabled: readOnly,
             entries: entries
         )

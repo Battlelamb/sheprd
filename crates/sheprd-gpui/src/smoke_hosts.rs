@@ -23,6 +23,7 @@ pub(super) async fn sidebar_hosts(
                 })
             })
         })
+        .await
         .context("opening decoy window")?;
     handle
         .update(cx, |view, window, cx| {

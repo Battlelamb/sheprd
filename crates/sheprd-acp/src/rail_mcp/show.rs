@@ -1,21 +1,35 @@
 //! The `show` tool: an agent hands over a Luau component, it is tried out
 //! here in the app's own sandbox, and only one that works reaches the chat.
 //! What is wrong with the others goes back to the agent.
+//!
+//! The static musl builds, which run chats on other machines, have no Luau
+//! (it is C++): there a component goes to the chat untried, and the app,
+//! which runs every component in its own sandbox, shows what is wrong.
 
 use super::{Annotations, RailHandler, Tool, ToolResult, send_command};
 use serde_json::{Map, Value, json};
 use sheprd_chat_protocol::{Command, rail};
-use sheprd_mods::{Component, MAX_COMPONENT_SOURCE};
-use std::time::SystemTime;
+#[cfg(not(target_env = "musl"))]
+use sheprd_mods::MAX_COMPONENT_SOURCE;
+
+/// `sheprd_mods::MAX_COMPONENT_SOURCE`, which this build does not link.
+#[cfg(target_env = "musl")]
+const MAX_COMPONENT_SOURCE: usize = 32 * 1024;
 
 pub(super) const NAME: &str = "show";
 
 /// What an agent needs to write a component, without reading any docs.
-const GUIDE: &str = r#"Show the person an interactive view in the chat, drawn natively in their theme: a table to pick from, a comparison, a dashboard, a chart, a plan, a form. Prefer it to a Markdown table or a list of questions when the person should look something over, choose, or answer. Use an `html` fence instead for mockups and custom drawing.
+const INTRO: &str = "Show the person an interactive view in the chat, drawn natively in their theme: a table to pick from, a comparison, a dashboard, a chart, a plan, a form. Prefer it to a Markdown table or a list of questions when the person should look something over, choose, or answer. Use an `html` fence instead for mockups and custom drawing.";
 
-The component is tried out first. An error is returned to you and the person sees nothing: fix it and call again. Call again with the same `id` to update the view in place until the person's next prompt.
+/// What becomes of a component that fails.
+#[cfg(not(target_env = "musl"))]
+const TRIED: &str = "The component is tried out first. An error is returned to you and the person sees nothing: fix it and call again.";
+#[cfg(target_env = "musl")]
+const TRIED: &str = "The component is not tried out on this machine: the person sees its error in the chat, so check it with care.";
 
-`source` is Luau. `view` returns elements; clicks go to `update`; `herdr.send(summary, data)`, returned from `update` after a click, puts a result in the person's message box for them to send to you. It has no files, network, or app state, so write the data into the source.
+const GUIDE: &str = r#"Call again with the same `id` to update the view in place until the person's next prompt.
+
+`source` is Luau. `view` returns elements; clicks go to `update`; `sheprd.send(summary, data)`, returned from `update` after a click, puts a result in the person's message box for them to send to you. It has no files, network, or app state, so write the data into the source.
 
 Elements, each `ui.NAME { key = value, child, child }`:
 - card { title, icon, look, footer = { elements }, children }: wrap the view in one. look: "card" (default), "quiet" (no frame, for something small), "tiles" (leads with big numbers), "instrument" (dense, monospaced data). Put the main button in footer. Leave look out unless one clearly suits.
@@ -33,12 +47,12 @@ Tones: normal, muted, accent, success, warning, danger, attention. Icons: check,
 Example:
 "#;
 
-pub(super) const EXAMPLE: &str = r##"local ui = require("@herdr/ui")
+pub(super) const EXAMPLE: &str = r##"local ui = require("@sheprd/ui")
 local prs = {
   { number = "#12", title = "Faster sync", ok = true },
   { number = "#15", title = "New login", ok = false },
 }
-return herdr.mod {
+return sheprd.mod {
   init = function() return { picked = { [1] = true }, how = "Merge", note = "" } end,
   update = function(state, msg)
     if msg == "go" then
@@ -46,7 +60,7 @@ return herdr.mod {
       for index, pr in prs do
         if state.picked[index] then table.insert(chosen, pr.number) end
       end
-      return state, { herdr.send(state.how .. " " .. table.concat(chosen, ", "),
+      return state, { sheprd.send(state.how .. " " .. table.concat(chosen, ", "),
         { pull_requests = chosen, how = state.how, note = state.note }) }
     elseif type(msg) == "number" then
       state.picked[msg] = not state.picked[msg]
@@ -77,7 +91,7 @@ pub(super) fn tool() -> Tool {
     Tool {
         name: NAME.to_owned(),
         title: Some("Show an interactive view in the chat".to_owned()),
-        description: format!("{GUIDE}{EXAMPLE}"),
+        description: format!("{INTRO}\n\n{TRIED} {GUIDE}{EXAMPLE}"),
         input_schema: json!({
             "type": "object",
             "properties": {
@@ -87,7 +101,7 @@ pub(super) fn tool() -> Tool {
                 },
                 "source": {
                     "type": "string", "minLength": 1, "maxLength": MAX_COMPONENT_SOURCE,
-                    "description": "The component's Luau, ending in `return herdr.mod { ... }`."
+                    "description": "The component's Luau, ending in `return sheprd.mod { ... }`."
                 }
             },
             "required": ["id", "source"]
@@ -101,7 +115,7 @@ pub(super) fn tool() -> Tool {
     }
 }
 
-/// `args`' id and source, once the source has been tried out, or what the
+/// `args`' id and source, once the source has been tried out where it can be, or what the
 /// agent should fix.
 pub(super) fn checked(args: &Map<String, Value>) -> Result<(String, String), String> {
     let text = |key: &str| args.get(key).and_then(Value::as_str);
@@ -117,12 +131,23 @@ pub(super) fn checked(args: &Map<String, Value>) -> Result<(String, String), Str
             source.len()
         ));
     }
-    let component = Component::check(source, SystemTime::now())
+    try_out(source)?;
+    Ok((id.to_owned(), source.to_owned()))
+}
+
+#[cfg(not(target_env = "musl"))]
+fn try_out(source: &str) -> Result<(), String> {
+    let component = sheprd_mods::Component::check(source, std::time::SystemTime::now())
         .map_err(|fault| format!("Not shown; fix this and call again. {fault}"))?;
     if component.tree.is_none() {
         return Err("Not shown: `view` returned nil, so it draws nothing.".to_owned());
     }
-    Ok((id.to_owned(), source.to_owned()))
+    Ok(())
+}
+
+#[cfg(target_env = "musl")]
+fn try_out(_source: &str) -> Result<(), String> {
+    Ok(())
 }
 
 impl RailHandler {

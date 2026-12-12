@@ -79,7 +79,7 @@ fn failures_show_in_the_chosen_language() {
                 assert_eq!(message, Some(error.localize()));
                 assert_ne!(message, Some(error.to_string()));
             });
-            recorder.take();
+            recorder.baseline();
             cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
             draw(cx);
             assert_translated(

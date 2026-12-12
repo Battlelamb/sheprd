@@ -146,6 +146,7 @@ enum Tokens {
         static let unreadDot: CGFloat = 8
         static let workspaceMark: CGFloat = 10
         static let iconCircle: CGFloat = 36
+        static let composerButton: CGFloat = 40
         static let tapTargetIOS: CGFloat = 44
         static let tapTargetAndroid: CGFloat = 48
     }

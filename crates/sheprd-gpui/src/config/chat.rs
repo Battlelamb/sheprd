@@ -14,6 +14,7 @@
 //! pi_program = "pi" # the pi-family program a Pi chat starts: "pi", "pi-bolt", or "pig"
 //! code_line_numbers = false
 //! code_stripes = false
+//! link_previews = true # fetch the social card of links an agent shares, for the rail
 //! component_look = "auto" # or "quiet", "card", "tiles", "instrument" for every agent card
 //! render_html = "always" # "always", "never", or "default" (a card)
 //! wrap_code = false
@@ -120,6 +121,9 @@ pub struct ChatConfig {
     pub code_line_numbers: bool,
     /// Code blocks alternate their lines' background.
     pub code_stripes: bool,
+    /// The rail's Shared here fetches the social card (`og:image`) of the
+    /// links a chat shares, from public sites only.
+    pub link_previews: bool,
     /// Which look the cards agents draw in messages take.
     pub component_look: ComponentLook,
     pub env: BTreeMap<String, String>,
@@ -197,6 +201,7 @@ impl Default for ChatConfig {
             auto_rename_spaces: false,
             code_line_numbers: false,
             code_stripes: false,
+            link_previews: true,
             component_look: ComponentLook::default(),
             env: BTreeMap::new(),
             glide: false,

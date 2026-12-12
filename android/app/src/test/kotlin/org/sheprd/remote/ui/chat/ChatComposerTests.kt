@@ -6,18 +6,25 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.sheprd.remote.ui.design.ComposerAction
 
 class ChatComposerTests {
     @Test
     fun `stop shows only while the agent answers and nothing is drafted`() {
-        assertEquals(ComposerAction.Stop, composerAction(answering = true, empty = true))
-        assertEquals(ComposerAction.Send, composerAction(answering = false, empty = true))
-        assertEquals(ComposerAction.Send, composerAction(answering = false, empty = false))
+        assertEquals(ComposerAction.STOP, composerAction(answering = true, empty = true))
+        assertEquals(ComposerAction.DICTATE, composerAction(answering = false, empty = true))
+        assertEquals(ComposerAction.SEND, composerAction(answering = false, empty = false))
     }
 
     @Test
     fun `a draft or picture waiting keeps send available while the agent answers`() {
-        assertEquals(ComposerAction.Send, composerAction(answering = true, empty = false))
+        assertEquals(ComposerAction.SEND, composerAction(answering = true, empty = false))
+    }
+
+    @Test
+    fun `dictation keeps the button until its words settle`() {
+        assertEquals(ComposerAction.STOP_DICTATING, composerAction(answering = true, empty = false, Dictation.Phase.LISTENING))
+        assertEquals(ComposerAction.FINISH_DICTATING, composerAction(answering = false, empty = true, Dictation.Phase.FINISHING))
     }
 
     @Test

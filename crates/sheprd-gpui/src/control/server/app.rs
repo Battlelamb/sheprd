@@ -286,18 +286,29 @@ pub(super) fn window(call: Call<WindowOp>, cx: &mut App) -> Response {
     }
 }
 
-pub(super) fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
-    if matches!(call.op, UiOp::Settings { .. } | UiOp::Guide { .. }) {
-        let handle = match window_for(&call.caller, cx) {
-            Ok(handle) => handle,
-            Err(response) => return response,
-        };
-        let source = match handle.update(cx, |_, _, cx| cx.entity().downgrade()) {
-            Ok(source) => source,
-            Err(_) => return Response::error(ErrorCode::NoWindow, "The window closed"),
-        };
-        return crate::settings_window::guidance::apply(source, call.op, cx);
+/// Answers `incoming`, for Settings once its window is open.
+pub(super) fn serve_ui(call: Call<UiOp>, incoming: super::socket::Incoming, cx: &mut App) {
+    if !matches!(call.op, UiOp::Settings { .. } | UiOp::Guide { .. }) {
+        return incoming.respond(ui(call, cx));
     }
+    let source = window_for(&call.caller, cx).and_then(|handle| {
+        handle
+            .update(cx, |_, _, cx| cx.entity().downgrade())
+            .map_err(|_| Response::error(ErrorCode::NoWindow, "The window closed"))
+    });
+    match source {
+        Ok(source) => crate::settings_window::guidance::apply(
+            source,
+            call.op,
+            |response| incoming.respond(response),
+            cx,
+        ),
+        Err(response) => incoming.respond(response),
+    }
+}
+
+/// Answers what needs no other window opened first.
+fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
     in_window(&call.caller, cx, |view, window, cx| match call.op {
         UiOp::Settings { .. } | UiOp::Guide { .. } => {
             Response::error(ErrorCode::InvalidRequest, "Invalid UI operation")

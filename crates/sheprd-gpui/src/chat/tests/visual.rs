@@ -53,6 +53,7 @@ pub(super) fn message(text: &str) -> (Prepared, Vec<String>) {
             },
             Part::Bubble(effect, _) => format!("bubble:{}", effect.name()),
             Part::Screen(effect) => format!("screen:{}", effect.name()),
+            Part::BrowserComplete(title) => format!("browser-complete:{title}"),
             Part::Buttons(row) => format!(
                 "buttons:{}",
                 row.iter()
@@ -361,4 +362,31 @@ fn rich_cache_admission_and_retained_math_bytes_are_bounded() {
             .iter()
             .any(|job| job.id == fresh)
     );
+}
+
+/// A page's Library preview is found by its bytes, so the page a message
+/// shows must hold exactly what the Library kept of it.
+#[test]
+fn a_page_holds_the_bytes_the_library_kept_of_it() {
+    let text =
+        "Here:\n\n```html\n<!doctype html>\n<h1>Merge now</h1>\n\n  <p>indented</p>\n```\n\nDone.";
+    let (prepared, _) = message(text);
+    let Body::Message(parts) = &*prepared.body(EntryId(1)).unwrap() else {
+        panic!("not a message");
+    };
+    let shown = parts
+        .iter()
+        .find_map(|part| match part {
+            Part::Html { code, .. } => Some(code.source.to_string()),
+            _ => None,
+        })
+        .unwrap();
+    let kept = sheprd_library::extract::of_agent(text)
+        .into_iter()
+        .find_map(|found| match found {
+            sheprd_library::extract::Found::Page { html, .. } => Some(html),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(shown, kept);
 }

@@ -161,8 +161,8 @@ fn a_custom_luau_chat_rail_mod_replaces_the_rail(cx: &mut TestAppContext) {
     .unwrap();
     std::fs::write(
         custom.join("main.luau"),
-        "local ui = require(\"@herdr/ui\")\n\
-         return herdr.mod {\n\
+        "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod {\n\
            watch = { \"chat\" },\n\
            view = function(_, app)\n\
              if not app.chat then return nil end\n\
@@ -204,7 +204,7 @@ fn a_custom_rail_returning_nil_keeps_the_running_table_accessible(cx: &mut TestA
     .unwrap();
     std::fs::write(
         custom.join("main.luau"),
-        "return herdr.mod { watch = { \"chat\" }, view = function() return nil end }\n",
+        "return sheprd.mod { watch = { \"chat\" }, view = function() return nil end }\n",
     )
     .unwrap();
 

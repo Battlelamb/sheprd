@@ -48,25 +48,41 @@ struct CatalogControls: View {
                 }
                 .pickerStyle(.segmented)
             }
-            CatalogSection(title: "Composer", note: "Attach, the field, then mic, send, or stop as the draft and the agent allow.") {
-                HStack(alignment: .bottom, spacing: Tokens.Space.s) {
-                    IconCircleButton(systemImage: "plus", label: "Attach") {}
+            CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {
+                HStack(alignment: .bottom, spacing: 2) {
+                    IconCircleButton(systemImage: "plus", label: "Attach", inline: true) {}
                     ComposerField(placeholder: "Message Claude", text: $draft, focused: $focused) { _ in }
-                        .padding(.horizontal, Tokens.Space.xl).padding(.vertical, 11)
-                        .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+                        .padding(.leading, 2).padding(.vertical, 11)
                     if draft.isEmpty {
-                        IconCircleButton(systemImage: "mic.fill", label: "Dictate") {}
+                        IconCircleButton(systemImage: "mic", label: "Dictate", inline: true, muted: true) {}
+                        Button {} label: { Image(systemName: "waveform") }.buttonStyle(ComposerCircleStyle()).accessibilityLabel("Talk")
                     } else {
-                        IconCircleButton(systemImage: "arrow.up", label: "Send", prominent: true) { draft = "" }
+                        Button { draft = "" } label: { Image(systemName: "arrow.up") }.buttonStyle(ComposerCircleStyle()).accessibilityLabel("Send")
                     }
                 }
+                .padding(2)
+                .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
             }
-            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit.") {
+            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+                NextStepPill(text: TextShortcut.proceed.label, shortcut: true, send: {}, edit: {}, dismiss: {})
                 NextStepCard(
-                    texts: ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"],
+                    suggestions: ["Commit and open a PR", "shortcut:\(TextShortcut.proceed.id)", "Apply the fix to iOS too"]
+                        .compactMap { NextStep.Suggestion(text: $0, shortcuts: [.proceed]) },
                     send: { _ in }, edit: { _ in }, dismiss: {}
                 )
+            }
+            CatalogSection(title: "Plan credit", note: "A model suggested for the draft above the composer, which Use sends and nothing switches on its own; one prompt, the chat, and the last hour under it. The pickers show each other choice's factor: cheaper, dearer, about the same.") {
+                let credit = DemoData.chatCredit(draft: "Rename the helper")
+                if let suggestion = credit.suggestion {
+                    CreditSuggestionLine(suggestion: suggestion) {}
+                }
+                CreditLine(credit: credit)
+                HStack(spacing: Tokens.Space.m) {
+                    CreditFactorPill(factor: "~0.4×")
+                    CreditFactorPill(factor: "~1.7×")
+                    CreditFactorPill(factor: "1.0×")
+                }
             }
             CatalogAccount()
         }
@@ -97,10 +113,42 @@ private struct CatalogAccount: View {
                 }
             }
             // The tab bar's accessory, as it draws over the tabs.
-            NewWorkspaceAccessory()
+            AskAccessory(agent: "claude", ask: {}, create: {})
                 .frame(height: Tokens.Size.tapTargetIOS)
                 .glassEffect(.regular, in: .capsule)
+            // The choices under the quick question's field.
+            HStack(spacing: Tokens.Space.s) {
+                ChoiceChip(title: "No project") { Image(systemName: "bubble.left").foregroundStyle(.secondary) }
+                ChoiceChip(title: "Claude") { AgentIcon(agent: "claude", size: Tokens.Size.agentIconSmall) }
+            }
         }
+    }
+}
+
+/// The ribbon of a chat named after its latest prompt, closed and open.
+private struct CatalogPromptTitle: View {
+    @State private var open = true
+    @State private var favorite = false
+
+    var body: some View {
+        CatalogSection(title: "Prompt title", note: "For a chat named after its latest prompt. One line that stays put; a tap opens the whole prompt.") {
+            ribbon(open: false, toggle: {})
+            ribbon(open: open) { withAnimation(.timingCurve(Tokens.Easing.standard, duration: Tokens.Motion.quick)) { open.toggle() } }
+        }
+    }
+
+    private func ribbon(open: Bool, toggle: @escaping () -> Void) -> some View {
+        PromptTitleRibbon(
+            title: "Fix the widget refresh and open a pull request once…",
+            subtitle: "Claude · Opus 5.5 · Default",
+            prompt: "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
+            open: open,
+            favorite: favorite,
+            toggle: toggle,
+            reveal: {},
+            openSession: {},
+            toggleFavorite: { favorite.toggle() }
+        )
     }
 }
 
@@ -109,6 +157,25 @@ struct CatalogSurfaces: View {
     @State private var fitted = false
     @State private var large = false
     @State private var forgetting = false
+    @State private var design: YouCardDesign = .receipt
+    @State private var readingDesign: YouCardDesign = .classic
+    @State private var olderDesign: YouCardDesign = .receipt
+    @State private var costDesign: CostCardDesign = .classic
+    @State private var olderCostDesign: CostCardDesign = .classic
+
+    /// The demo's bundled card of each design, read once.
+    @MainActor private static let samples: [String: UIImage] = Dictionary(
+        uniqueKeysWithValues: (YouCardDesign.allCases.map(\.demoResource) + CostCardDesign.allCases.map(\.demoResource))
+            .compactMap { name in
+                Bundle.main.url(forResource: name, withExtension: "png")
+                    .flatMap { UIImage(contentsOfFile: $0.path) }
+                    .map { (name, $0) }
+            }
+    )
+
+    private static func sampleCard(_ design: some ShareCardDesign) -> CardPreviewPhase {
+        samples[design.demoResource].map { .ready($0) } ?? .failed("No sample card")
+    }
 
     var body: some View {
         CatalogPageScroll {
@@ -134,6 +201,7 @@ struct CatalogSurfaces: View {
                 BannerCard(symbol: "exclamationmark.octagon.fill", tint: .red, title: "Update Sheprd before Friday",
                            message: "", primary: SurfaceAction(label: "Read More") {}, dismiss: {})
             }
+            CatalogPromptTitle()
             CatalogSection(title: "Toasts", note: "Shown at once; anything over a second says its step and how long it has run.") {
                 ToastCapsule(lead: .symbol("wifi.slash", .orange), title: "studio is offline") { Text("Showing chats as of 9:41") }
                 ToastCapsule(lead: .progress, title: "Creating relay-fix") { Text("Git is checking out files · 3 s").monospacedDigit() }
@@ -148,6 +216,42 @@ struct CatalogSurfaces: View {
                            message: "Start an agent on a paired computer and it shows up here.",
                            primary: SurfaceAction(label: "New chat") {}, secondary: SurfaceAction(label: "Explore the demo") {})
                     .frame(minHeight: 280)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(
+                title: "Card design picker",
+                note: "Swipe or pick a design; the last one shared is picked first. Cards are read as their page comes near."
+            ) {
+                CardDesignPicker(selection: $design, phase: { Self.sampleCard($0) }, load: { _ in }, share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(title: "Card design picker, reading", note: "Placeholders keep each design's shape; Share shows its progress.") {
+                CardDesignPicker(selection: $readingDesign, phase: { _ in .loading }, load: { _ in },
+                                 preparing: true, note: "Reading your history…", share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(title: "Card design picker, older computer", note: "A design the computer cannot draw says how to get it; Share waits for it.") {
+                CardDesignPicker(selection: $olderDesign, phase: { design in
+                    design == .classic ? Self.sampleCard(design)
+                        : .unavailable("Update Sheprd on this computer to share the \(design.title) card.")
+                }, load: { _ in }, share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(
+                title: "Cost card design picker",
+                note: "Cost and Tokens share what they show: the estimated cost, as Classic or a token Receipt."
+            ) {
+                CardDesignPicker(selection: $costDesign, phase: { Self.sampleCard($0) }, load: { _ in }, share: {})
+                    .padding(.vertical, Tokens.Space.l)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(title: "Cost card, older computer", note: "A computer that draws no cost card says which one to update.") {
+                CardDesignPicker(selection: $olderCostDesign, phase: { _ in .unavailable("Update Sheprd on studio to share this card.") },
+                                 load: { _ in }, share: {})
+                    .padding(.vertical, Tokens.Space.l)
                     .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
             }
             CatalogSection(title: "Sheets and alerts", note: "Short choices fit their content; forms open large. A destructive alert's button names what it does.") {

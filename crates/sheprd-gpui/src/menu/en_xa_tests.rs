@@ -21,7 +21,7 @@ fn window<'a>(
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.simulate_resize(size(px(1000.), px(800.)));
     draw(cx);
-    recorder.take();
+    recorder.baseline();
     (view, cx)
 }
 
@@ -111,7 +111,7 @@ fn the_release_notes_sheet_shows_only_messages_under_en_xa() {
             cx.notify();
         });
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         check(
             &view,
             cx,

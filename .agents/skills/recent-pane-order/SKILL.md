@@ -34,7 +34,7 @@ return to an intermediate pane instead of the pane the user left.
 
 The breadth-first checker calls production `RecentPanes` methods with the real
 snapshot and modifier types. It replays prefixes instead of copying the reducer
-or adding verification-only production APIs. Rust is pinned to 1.99.0 in
+or adding verification-only production APIs. Rust is pinned to 1.100.1 in
 `rust-toolchain.toml`; dependencies are pinned by `Cargo.lock`. An initial build
 can take minutes; the bounded exploration itself is small.
 

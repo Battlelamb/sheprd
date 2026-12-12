@@ -148,6 +148,7 @@ impl SettingsWindow {
             "chat-wrap-code" => c.chat.wrap_code != d.chat.wrap_code,
             "chat-code-line-numbers" => c.chat.code_line_numbers != d.chat.code_line_numbers,
             "chat-code-stripes" => c.chat.code_stripes != d.chat.code_stripes,
+            "chat-link-previews" => c.chat.link_previews != d.chat.link_previews,
             "chat-render-html" => c.chat.render_html != d.chat.render_html,
             "code-mode" => c.code.mode != d.code.mode || c.code.url != d.code.url,
             "notif-delivery" => {
@@ -385,6 +386,10 @@ impl SettingsWindow {
                     "chat-code-stripes" => (
                         c.chat.code_stripes,
                         Preference::ChatCodeStripes(!c.chat.code_stripes),
+                    ),
+                    "chat-link-previews" => (
+                        c.chat.link_previews,
+                        Preference::ChatLinkPreviews(!c.chat.link_previews),
                     ),
                     "notif-finished" => (
                         c.notifications.finished,

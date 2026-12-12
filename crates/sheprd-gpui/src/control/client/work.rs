@@ -126,30 +126,42 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
         WorktreeCommand::Groups => WorkOp::ProjectGroups {},
         WorktreeCommand::List => WorkOp::KeptList {},
         WorktreeCommand::Create {
+            agent,
+            prompt,
             branch,
             backend,
             base,
+            cwd,
             yes: false,
         } => {
             return context.act(
                 Request::Work,
                 WorkOp::KeptCreate {
+                    agent,
+                    prompt,
                     branch,
                     backend,
                     base,
+                    cwd,
                     yes: false,
                 },
             );
         }
         WorktreeCommand::Create {
+            agent,
+            prompt,
             branch,
             backend,
             base,
+            cwd,
             yes: true,
         } => WorkOp::KeptCreate {
+            agent,
+            prompt,
             branch,
             backend,
             base,
+            cwd,
             yes: true,
         },
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),

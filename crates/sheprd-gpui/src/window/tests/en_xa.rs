@@ -142,7 +142,7 @@ fn the_main_window_draws_only_messages() {
             window.focus(&focus, cx);
             full_draw(window, cx).clear(cx);
         });
-        recorder.take();
+        recorder.baseline();
         cx.simulate_input(QUERY);
         cx.run_until_parked();
         check("Search results", &view, cx, recorder);

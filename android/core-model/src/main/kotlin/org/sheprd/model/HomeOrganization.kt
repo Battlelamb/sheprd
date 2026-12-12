@@ -335,7 +335,7 @@ object DemoData {
             {"id":"w5","label":"website","branch":"main","cwd":"/Users/demo/website","session":"default",
              "worktree":{"key":"/Users/demo/website/.git","label":"website","is_linked_worktree":false},
              "chats":[
-               {"pane":"c5","tab":"t5","title":"Landing page copy","agent":"Codex","status":"idle",
+               {"pane":"c5","tab":"t5","title":"Make the landing page copy shorter and…","agent":"Codex","status":"idle",
                 "summary":{"connected":true,"status":{"state":"idle"},"questions":0,
                            "last_text":"Rewrote the hero and the three feature blurbs."}}
              ],

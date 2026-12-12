@@ -232,16 +232,21 @@ struct OpenNearbyButton: View {
     let key: PaneKey
     let computer: Computer
     let nearby: OpenNearbyModel
+    /// A titled row of the bar's menu, rather than an icon in the bar.
+    var inMenu = false
 
     var body: some View {
+        let title = LockState.shared.hidesNames ? "Open on your computer" : "Open on \(model.computers.displayName(of: computer))"
         Button {
             nearby.open(key, computer: computer, model: model)
         } label: {
-            Image(systemName: "macbook.and.iphone")
+            if inMenu {
+                Label(title, systemImage: "macbook.and.iphone")
+            } else {
+                Image(systemName: "macbook.and.iphone").modifier(BarButtonFrame())
+            }
         }
         .disabled(nearby.opening)
-        .accessibilityLabel(
-            LockState.shared.hidesNames ? "Open on your computer" : "Open on \(model.computers.displayName(of: computer))"
-        )
+        .accessibilityLabel(title)
     }
 }

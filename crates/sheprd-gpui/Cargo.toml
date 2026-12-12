@@ -38,6 +38,7 @@ sheprd-commands.workspace       = true
 sheprd-control-protocol.workspace = true
 sheprd-core-client.workspace    = true
 sheprd-session.workspace        = true
+sheprd-t3.workspace             = true
 sheprd-credentials.workspace    = true
 sheprd-demo.workspace           = true
 sheprd-diagnostics.workspace    = true
@@ -90,7 +91,7 @@ futures-lite  = { optional = true, workspace = true }
 moonframe     = { optional = true, workspace = true }
 # The `diagram` feature: Mermaid and DOT fences in chats drawn as diagrams.
 gpui-component    = { optional = true, workspace = true }
-moonframe-diagram = { optional = true, workspace = true }
+moonframe-diagram = { features = ["view"], optional = true, workspace = true }
 sha2.workspace                 = true
 skrifa.workspace               = true
 sysinfo.workspace              = true

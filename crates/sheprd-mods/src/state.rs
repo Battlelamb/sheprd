@@ -145,6 +145,8 @@ pub struct ChatReviews {
     pub findings: Vec<ChatReviewFinding>,
     pub review_findings: Vec<ChatReviewFinding>,
     pub security_findings: Vec<ChatReviewFinding>,
+    /// Resolved on the chat's own pull requests, shown folded.
+    pub resolved_findings: Vec<ChatReviewFinding>,
 }
 
 /// One review service in a chat's review.
@@ -214,6 +216,8 @@ pub struct ChatLabels {
     pub review_trigger: String,
     pub review_triggering: String,
     pub review_more: String,
+    /// `N resolved`, the fold over `resolved_findings`.
+    pub review_resolved: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -492,6 +496,10 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
             "security_findings",
             list(lua, &reviews.security_findings, chat_review_finding)?,
         )?;
+        g.raw_set(
+            "resolved_findings",
+            list(lua, &reviews.resolved_findings, chat_review_finding)?,
+        )?;
         let g = frozen(g);
         table.raw_set("reviews", g.clone())?;
         // The name mods knew before review services.
@@ -591,6 +599,7 @@ fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
         ("trigger", &labels.review_trigger),
         ("triggering", &labels.review_triggering),
         ("more", &labels.review_more),
+        ("resolved", &labels.review_resolved),
     ] {
         table.raw_set(format!("review_{key}"), value.as_str())?;
         table.raw_set(format!("greptile_{key}"), value.as_str())?;

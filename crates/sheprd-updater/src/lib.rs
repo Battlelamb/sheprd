@@ -40,8 +40,9 @@ pub mod windows;
 use windows as install;
 
 pub use release::{
-    AGENT_TARGETS, HOST_TARGETS, RELEASES_PAGE, download_host_agent, download_host_build,
-    download_host_chat, release_page,
+    AGENT_TARGETS, Change, ChangeKind, HOST_TARGETS, RELEASES_PAGE, ReleaseChanges,
+    download_host_agent, download_host_build, download_host_chat, is_newer, is_release,
+    release_changes, release_page,
 };
 
 use std::{

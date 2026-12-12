@@ -35,7 +35,7 @@ fn the_tab_menu_and_its_pages_show_only_messages_under_en_xa() {
         });
         cx.simulate_resize(size(px(1000.), px(800.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         let snapshot = snapshot();
         open(&view, cx, None);
         assert_translated("Tab menu", &recorder.take(), &[]);

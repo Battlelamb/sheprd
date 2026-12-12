@@ -348,7 +348,7 @@ impl Worker {
                         }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
-                            text: "herdr.run ignored: only a click or a palette command may run app commands".to_owned(),
+                            text: "sheprd.run ignored: only a click or a palette command may run app commands".to_owned(),
                         }),
                         Effect::ChatInspect(_)
                         | Effect::ChatStop(_)
@@ -366,11 +366,11 @@ impl Worker {
                         }
                         Effect::Timer { .. } => log.push(LogLine {
                             at: SystemTime::now(),
-                            text: format!("herdr.timer ignored: more than {MAX_TIMERS} pending"),
+                            text: format!("sheprd.timer ignored: more than {MAX_TIMERS} pending"),
                         }),
                         Effect::Send { .. } => log.push(LogLine {
                             at: SystemTime::now(),
-                            text: "herdr.send ignored: only a component in a chat message has a chat to send to".to_owned(),
+                            text: "sheprd.send ignored: only a component in a chat message has a chat to send to".to_owned(),
                         }),
                     }
                 }

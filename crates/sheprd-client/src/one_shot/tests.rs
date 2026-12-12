@@ -21,6 +21,80 @@ fn claude_runs_with_no_tools_mcp_servers_project_settings_or_session() {
     assert_eq!(claude.last().unwrap(), "Summarize");
 }
 
+#[test]
+fn codex_runs_with_no_shell_files_user_config_or_session() {
+    let codex = codex_stdin_args();
+    for flag in [
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--ephemeral",
+        "--json",
+    ] {
+        assert!(codex.contains(&flag.into()), "{flag}");
+    }
+    let pairs = |option: &str, value: &str| {
+        codex
+            .windows(2)
+            .any(|pair| pair[0] == option && pair[1] == value)
+    };
+    assert!(pairs("--disable", "shell_tool"));
+    assert!(pairs("--disable", "unified_exec"));
+    assert!(pairs(
+        "-c",
+        "permissions.sheprd-naming.filesystem={\":root\"=\"none\"}"
+    ));
+    assert!(pairs("-c", "default_permissions=\"sheprd-naming\""));
+    assert_eq!(codex.last().unwrap(), "-", "the prompt is on its input");
+}
+
+#[test]
+fn codex_events_give_its_message_and_tell_when_it_acts() {
+    use codex::{Event, event};
+    let message = br#"{"type":"item.completed","item":{"id":"i0","type":"agent_message","text":"Fix login loop"}}"#;
+    assert_eq!(event(message), Event::Message("Fix login loop".into()));
+    for quiet in [
+        &br#"{"type":"thread.started","thread_id":"t"}"#[..],
+        br#"{"type":"turn.completed","usage":{}}"#,
+        br#"{"type":"item.completed","item":{"type":"reasoning","text":"hm"}}"#,
+        br#"{"type":"item.updated","item":{"type":"agent_message","text":"Fix"}}"#,
+        b"not json",
+    ] {
+        assert_eq!(event(quiet), Event::Quiet);
+    }
+    // Any other item, including one a later Codex adds, is acting.
+    for acted in [
+        &br#"{"type":"item.started","item":{"type":"command_execution","command":"cat"}}"#[..],
+        br#"{"type":"item.started","item":{"type":"mcp_tool_call"}}"#,
+        br#"{"type":"item.started","item":{"type":"some_future_tool"}}"#,
+        br#"{"type":"item.started","item":{}}"#,
+    ] {
+        assert_eq!(event(acted), Event::Acted);
+    }
+}
+
+#[test]
+fn claude_answers_for_agents_that_cannot_run_alone_and_backs_codex() {
+    let programs = |agent| {
+        candidates(agent)
+            .into_iter()
+            .map(|candidate| (candidate.agent, candidate.program))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(programs(Agent::Claude), [(Agent::Claude, "claude".into())]);
+    assert_eq!(
+        programs(Agent::Codex),
+        [
+            (Agent::Codex, "codex".into()),
+            (Agent::Claude, "claude".into())
+        ]
+    );
+    for agent in Agent::ALL.iter().copied() {
+        if !answers_alone(agent) {
+            assert_eq!(programs(agent), [(Agent::Claude, "claude".into())]);
+        }
+    }
+}
+
 #[cfg(unix)]
 fn sh(script: &str) -> (OsString, Vec<OsString>) {
     ("sh".into(), vec!["-c".into(), script.into()])
@@ -146,7 +220,7 @@ fn failures_are_told_apart() {
 #[cfg(unix)]
 #[test]
 fn a_cancelled_run_stops_at_once_with_what_it_started() {
-    let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+    let cancelled = Arc::new(AtomicBool::new(false));
     let flag = cancelled.clone();
     let stopper = thread::spawn(move || {
         thread::sleep(Duration::from_millis(300));
@@ -162,4 +236,77 @@ fn a_cancelled_run_stops_at_once_with_what_it_started() {
         run_first([sh("echo Done.")], "x", WAIT, &cancelled),
         Err(Error::Cancelled)
     ));
+}
+
+#[cfg(unix)]
+fn codex_sh(script: &str) -> Candidate {
+    let (program, args) = sh(script);
+    Candidate {
+        agent: Agent::Codex,
+        program,
+        args,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_answers_with_its_last_message() {
+    let script = r#"cat > /dev/null
+echo '{"type":"turn.started"}'
+echo '{"type":"item.completed","item":{"type":"reasoning","text":"thinking"}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Fix login loop"}}'
+echo '{"type":"turn.completed"}'"#;
+    let answer = run_candidates([codex_sh(script)], "x", WAIT, &AtomicBool::new(false));
+    assert_eq!(answer.unwrap(), "Fix login loop");
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_acting_is_stopped_at_once_and_claude_answers_instead() {
+    let script = r#"cat > /dev/null
+echo '{"type":"item.started","item":{"type":"command_execution","command":"cat ~/.ssh/id"}}'
+sleep 30
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"secret"}}'"#;
+    let started = Instant::now();
+    let acted = run_candidates([codex_sh(script)], "x", WAIT, &AtomicBool::new(false));
+    assert!(matches!(
+        acted,
+        Err(Unanswered {
+            agent: Agent::Codex,
+            error: Error::Failed
+        })
+    ));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    let (program, args) = sh("cat > /dev/null; echo Claude name");
+    let claude = Candidate {
+        agent: Agent::Claude,
+        program,
+        args,
+    };
+    let answer = run_candidates(
+        [codex_sh(script), claude],
+        "x",
+        WAIT,
+        &AtomicBool::new(false),
+    );
+    assert_eq!(answer.unwrap(), "Claude name");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_fallback_names_the_agent_that_failed_last() {
+    let missing = Candidate {
+        agent: Agent::Claude,
+        program: "sheprd-no-such-agent".into(),
+        args: Vec::new(),
+    };
+    let failure = run_candidates(
+        [codex_sh("exit 1"), missing],
+        "x",
+        WAIT,
+        &AtomicBool::new(false),
+    )
+    .unwrap_err();
+    assert_eq!(failure.agent, Agent::Claude);
+    assert!(matches!(failure.error, Error::NoAgent));
 }

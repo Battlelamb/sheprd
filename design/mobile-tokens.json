@@ -218,6 +218,7 @@
     "unreadDot": 8,
     "workspaceMark": 10,
     "iconCircle": 36,
+    "composerButton": 40,
     "tapTargetIOS": 44,
     "tapTargetAndroid": 48
   },

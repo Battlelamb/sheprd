@@ -166,32 +166,6 @@ impl Default for TerminalPainter {
     }
 }
 
-/// The cell rectangle covering every in-frame cell of `rows`, if any.
-fn link_bounds(frame: &FrameData, rows: &[(u16, std::ops::Range<u16>)]) -> Option<SurfaceRect> {
-    let mut cells = rows.iter().filter_map(|(row, columns)| {
-        let end = columns.end.min(frame.width);
-        (*row < frame.height && columns.start < end).then_some((*row, columns.start, end))
-    });
-    let (row, start, end) = cells.next()?;
-    let (top, bottom, left, right) = cells.fold(
-        (row, row, start, end),
-        |(top, bottom, left, right), (row, start, end)| {
-            (
-                top.min(row),
-                bottom.max(row),
-                left.min(start),
-                right.max(end),
-            )
-        },
-    );
-    Some(SurfaceRect {
-        x: left,
-        y: top,
-        width: right - left,
-        height: bottom - top + 1,
-    })
-}
-
 /// `ShapedLine::paint` without its per-call layer, whose BoundsTree insert
 /// would otherwise run once per cell. Glyph placement matches GPUI's.
 fn paint_glyphs(
@@ -380,21 +354,7 @@ impl TerminalPainter {
         rows: &[(u16, std::ops::Range<u16>)],
         window: &mut Window,
     ) {
-        let Some(bounds) = link_bounds(frame, rows) else {
-            return;
-        };
-        let layer = Bounds::new(
-            origin
-                + point(
-                    px(f32::from(bounds.x) * cell_width),
-                    px(f32::from(bounds.y) * self.cell_height),
-                ),
-            size(
-                px(f32::from(bounds.width) * cell_width),
-                px(f32::from(bounds.height) * self.cell_height),
-            ),
-        );
-        window.paint_layer(layer, |window| {
+        window.paint_layer(|window| {
             for (row, columns) in rows {
                 if *row >= frame.height {
                     continue;
@@ -518,7 +478,7 @@ impl TerminalPainter {
         // layer quads draw before glyphs, so decorations and the cursor take a
         // second layer above the text.
         if draws(Layer::Backgrounds) {
-            window.paint_layer(Bounds::new(origin, background), |window| {
+            window.paint_layer(|window| {
                 // Backgrounds precede all glyphs, including wide graphemes' skip cells.
                 let width = usize::from(frame.width);
                 for range in cell_ranges(frame, area) {
@@ -618,7 +578,7 @@ impl TerminalPainter {
         }
         if !text_with_backgrounds && draws(Layer::Text) {
             paint_errors += self.paint_images(&below, window);
-            window.paint_layer(grid, |window| {
+            window.paint_layer(|window| {
                 paint_errors += self.paint_text(
                     frame,
                     area,
@@ -635,7 +595,7 @@ impl TerminalPainter {
             });
         }
         if draws(Layer::Decorations) {
-            window.paint_layer(grid, |window| {
+            window.paint_layer(|window| {
                 // Box and block graphics are quads, so they share this layer to stay
                 // above the backgrounds. Decorations cover the grid, including spaces
                 // and wide-glyph continuation cells.
@@ -873,7 +833,8 @@ impl TerminalPainter {
                         if let Ok(path) = shape.path(near, far, window) {
                             let color = rgb(cell_colors(cell, &self.theme).0);
                             #[cfg(test)]
-                            self.painted_separators.push((path.bounds, color));
+                            self.painted_separators
+                                .push((crate::path_extent::path_extent(&path), color));
                             window.paint_path(path, color);
                             #[cfg(feature = "integration-test")]
                             {

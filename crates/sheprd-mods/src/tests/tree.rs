@@ -52,7 +52,7 @@ fn every_element_has_a_builder() {
         .map(|name| format!("assert(ui.{name} ~= nil, \"{name}\")\n"))
         .collect::<String>();
     load(&format!(
-        "local ui = require(\"@herdr/ui\")\n{checks}{}",
+        "local ui = require(\"@sheprd/ui\")\n{checks}{}",
         view_mod("ui.spacer()")
     ))
     .unwrap();

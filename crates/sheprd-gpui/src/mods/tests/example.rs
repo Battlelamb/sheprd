@@ -308,6 +308,7 @@ fn the_shipped_chat_rail_renders_review_and_security_sections() {
                 findings: vec![sec.clone(), rev.clone()],
                 security_findings: vec![sec],
                 review_findings: vec![rev],
+                ..ChatReviews::default()
             }),
             ..Chat::default()
         }),

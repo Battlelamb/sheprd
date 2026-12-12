@@ -17,8 +17,29 @@ on:
       - 'LICENSE'
       - 'NOTICE'
       - '.cargo/**'
-      - 'scripts/**'
-      - '.github/workflows/**'
+      # Scripts the native jobs run or crate tests read (ci-changes.sh).
+      - 'scripts/ci-changes.sh'
+      - 'scripts/ci-scope.py'
+      - 'scripts/ci-clean-self-hosted.sh'
+      - 'scripts/install-linux-deps.sh'
+      - 'scripts/install-herdr-windows.py'
+      - 'scripts/set-display-resolution.ps1'
+      - 'scripts/capture-native-x11.py'
+      - 'scripts/test-share-viewer.py'
+      - 'scripts/test-updater.py'
+      - 'scripts/update-manifest.py'
+      - 'scripts/relay-image.sh'
+      - 'scripts/tests/test_remote_browser_feedback.py'
+      # What a release builds, packages and publishes with.
+      - 'scripts/release/**'
+      - '!scripts/release/tests/**'
+      - '!scripts/release/dispatch.sh'
+      - '!scripts/release/test-release-security.py'
+      - '!scripts/release/check-commit-messages.py'
+      - '.github/actions/**'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/nix.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -32,7 +53,6 @@ on:
       - '!**/*.md'
       - '!assets/social-preview-*'
       - '!assets/icons/sheprd-icon-badge.*'
-      - '!.github/workflows/site.yml'
       # Embedded in, shipped with, or tested by the crates, Markdown and all.
       - 'crates/*/prompts/**'
       - 'crates/sheprd-gpui/SOUND-NOTICE.md'
@@ -62,12 +82,13 @@ on:
 
 permissions: {}
 
-# A newer merge cancels the beta still going: only the latest one matters.
+# A merge never cancels the beta still going: it finishes, and only the newest
+# merge waits behind it (GitHub replaces a pending run with a newer one).
 # Dispatched releases keep their own group, serialized with promote.yml, and
 # are never cancelled, by a merge or by each other.
 concurrency:
   group: ${{ github.event_name == 'push' && 'main-beta' || 'manual-release' }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -131,7 +152,7 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
           # Dispatched from release/<sha>, so merges to main cannot cancel this
           # release's CI; the commit must still be one main has reached. A
-          # merge's beta runs on main itself, where a newer merge cancels it.
+          # merge's beta runs on main itself, queued behind the one still going.
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             [[ "$GITHUB_REF" == refs/heads/main && "$CHANNEL" == beta ]]
           else
@@ -913,7 +934,8 @@ jobs:
        (needs.validate.outputs.windows_signed == 'false' && needs.windows-sign.result == 'skipped' &&
         needs.windows-smoke.result == 'skipped'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Downloads take about five minutes; the rest leaves Sigstore's retries room.
+    timeout-minutes: 60
     environment: release
     permissions:
       contents: read

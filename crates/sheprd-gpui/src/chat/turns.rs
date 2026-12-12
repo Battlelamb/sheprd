@@ -323,7 +323,7 @@ impl SheprdWindow {
         let (pane, spot, chat) = self.turns_pane()?;
         Some(TurnsStamp {
             area: spot.area,
-            following: !chat.glide.stopped(),
+            following: chat.glide.following(),
             origin: self.chat_turns.origin.get(),
             outline: (
                 chat.session.outline().revision(),
@@ -360,7 +360,7 @@ impl SheprdWindow {
         }
         let selected = chat
             .seeking()
-            .or_else(|| reading(&turns, spot.top, !chat.glide.stopped()).map(|turn| turn.entry));
+            .or_else(|| reading(&turns, spot.top, chat.glide.following()).map(|turn| turn.entry));
         // Not until the total is the conversation's own.
         let hidden = turns.iter().find_map(|turn| turn.hidden);
         let counted = hidden.is_none_or(|hidden| hidden.prompts.is_some());

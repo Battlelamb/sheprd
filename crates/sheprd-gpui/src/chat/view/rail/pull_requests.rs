@@ -216,8 +216,10 @@ impl SheprdWindow {
                                 })),
                         );
                     }
-                    // Only the branch's own pull request has details, and its CI.
+                    // Only the branch's own pull request has details, its CI,
+                    // and, once it is ready, a button to merge it.
                     col.children(self.render_chat_rail_checks(chat, pr, index, cx))
+                        .children(self.render_chat_rail_merge_now(chat, pr, cx))
                 });
 
                 div()

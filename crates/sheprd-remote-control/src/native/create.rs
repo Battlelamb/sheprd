@@ -43,6 +43,10 @@ const START_RETRY: Duration = Duration::from_millis(200);
 pub(crate) struct NewOptions {
     /// The agents installed on this computer, in Herdr's order.
     pub(crate) agents: Vec<AgentChoice>,
+    /// This daemon answers quick questions (`find.ask`). One too old to
+    /// leaves it out, and would look for the question as a search.
+    #[serde(default)]
+    pub(crate) asks: bool,
     /// The home folder, where a workspace in no project starts; absent
     /// when this computer has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,6 +81,7 @@ impl NewOptions {
                 .iter()
                 .map(AgentChoice::from_info)
                 .collect(),
+            asks: true,
             home,
             recent,
             roots: roots

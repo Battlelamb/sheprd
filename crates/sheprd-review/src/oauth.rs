@@ -25,6 +25,11 @@ use std::{
 const GREPTILE_AUTH_SERVER: &str = "https://auth.greptile.com";
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long to keep listening after the browser returns an error. An
+/// authorization server can answer one sign-in twice, as Ory does when its
+/// login step runs again (`request_forbidden`) while the first completes, so
+/// the code may still follow the error.
+const ERROR_GRACE: Duration = Duration::from_secs(15);
 
 /// Scopes the app needs: `read` for reviews and findings, `write` to trigger a
 /// review, and `offline_access` for a refresh token. Greptile grants only the
@@ -51,6 +56,7 @@ pub struct PendingOAuth {
     client_id: String,
     token_endpoint: String,
     custom_server: bool,
+    error_grace: Duration,
 }
 
 impl std::fmt::Debug for PendingOAuth {
@@ -187,27 +193,41 @@ pub fn start(
         client_id,
         token_endpoint: metadata.token_endpoint,
         custom_server,
+        error_grace: ERROR_GRACE,
     })
 }
 
 impl PendingOAuth {
+    /// Shortens the wait after an error redirect, so tests need not sleep.
+    #[cfg(test)]
+    pub(crate) fn with_error_grace(mut self, grace: Duration) -> Self {
+        self.error_grace = grace;
+        self
+    }
+
     /// Waits for the browser redirect on the loopback socket (checking
     /// `cancelled` periodically) and exchanges the authorization code for tokens.
     pub fn wait_and_exchange(self, cancelled: impl Fn() -> bool) -> Result<SavedCredential> {
-        let deadline = Instant::now() + OAUTH_TIMEOUT;
+        let mut deadline = Instant::now() + OAUTH_TIMEOUT;
+        let mut refused: Option<String> = None;
         let code = loop {
             if cancelled() {
                 return Err(Error::Cancelled);
             }
             if Instant::now() >= deadline {
-                return Err(Error::OAuthTimeout);
+                return Err(refused.map_or(Error::OAuthTimeout, Error::OAuth));
             }
             match self.listener.accept() {
-                Ok((mut stream, _)) => {
-                    if let Some(code) = handle_callback(&mut stream, &self.state)? {
-                        break code;
+                Ok((mut stream, _)) => match handle_callback(&mut stream, &self.state)? {
+                    Callback::Code(code) => break code,
+                    Callback::Refused(error) => {
+                        if refused.is_none() {
+                            deadline = deadline.min(Instant::now() + self.error_grace);
+                            refused = Some(error);
+                        }
                     }
-                }
+                    Callback::Ignored => {}
+                },
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     std::thread::sleep(Duration::from_millis(80));
                 }
@@ -416,7 +436,18 @@ fn exchange_code(
     })
 }
 
-fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Option<String>> {
+/// What one request to the loopback listener carried.
+#[derive(Debug, PartialEq, Eq)]
+enum Callback {
+    /// An authorization code for this sign-in.
+    Code(String),
+    /// An error from the authorization server, which a code may still follow.
+    Refused(String),
+    /// A request for another path, such as `/favicon.ico`.
+    Ignored,
+}
+
+fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Callback> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buf = [0u8; 4096];
     let n = stream.read(&mut buf).unwrap_or(0);
@@ -428,24 +459,33 @@ fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Optio
         .unwrap_or("/");
     if !path.starts_with("/callback") {
         let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
-        return Ok(None);
+        return Ok(Callback::Ignored);
     }
     let parsed = url::Url::parse(&format!("http://127.0.0.1{path}"))
         .map_err(|_| Error::OAuth("malformed callback request".into()))?;
     let mut code = None;
     let mut state = None;
     let mut error = None;
+    let mut description = None;
     for (k, v) in parsed.query_pairs() {
         match k.as_ref() {
             "code" => code = Some(v.into_owned()),
             "state" => state = Some(v.into_owned()),
             "error" => error = Some(v.into_owned()),
+            "error_description" => description = Some(v.into_owned()),
             _ => {}
         }
     }
-    if let Some(err) = error {
-        respond_html(stream, "Sign-in was cancelled. You can close this tab.");
-        return Err(Error::OAuth(err));
+    if let Some(error) = error {
+        respond_html(
+            stream,
+            "Sign-in did not finish. If another tab signed you in, Sheprd will use it; otherwise retry from Sheprd.",
+        );
+        let error = match description.filter(|d| !d.trim().is_empty()) {
+            Some(description) => format!("{error}: {}", description.trim()),
+            None => error,
+        };
+        return Ok(Callback::Refused(error));
     }
     if state.as_deref() != Some(expected_state) {
         respond_html(
@@ -465,7 +505,7 @@ fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Optio
         stream,
         "Signed in. You can close this tab and return to Sheprd.",
     );
-    Ok(Some(code))
+    Ok(Callback::Code(code))
 }
 
 fn respond_html(stream: &mut TcpStream, message: &str) {

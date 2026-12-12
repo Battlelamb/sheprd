@@ -53,6 +53,8 @@ struct DisplayWatch {
     /// Explicit selections never silently fall back to a different device or route.
     explicit: bool,
     open: bool,
+    /// The person closed it: only they open it again, whichever device the
+    /// agent turns to.
     dismissed: bool,
     tall: bool,
     /// The entry the viewer draws under: the latest tool call that used the
@@ -108,7 +110,6 @@ impl DisplayWatch {
         if self.route != route || self.target_id != target_id {
             self.route = route;
             self.target_id = target_id;
-            self.dismissed = false;
             released = self.picture.clear();
             self.frame_size = (0, 0);
             self.frame_bytes = 0;

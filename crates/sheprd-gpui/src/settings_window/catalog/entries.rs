@@ -638,6 +638,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-link-previews",
+        "settings-chat-link-previews",
+        "settings-chat-link-previews-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-render-html",
         "settings-chat-render-html",
         "settings-chat-render-html-description",

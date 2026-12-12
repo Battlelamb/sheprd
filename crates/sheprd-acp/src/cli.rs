@@ -268,13 +268,21 @@ Usage:
                         Recent count and daily peaks, or active sessions at an instant.
   sheprd-acp traces activity [--days N] [--json]
                         Sessions and messages per day and agent.
-  sheprd-acp traces usage [--range 24h|7d|30d|90d] [--host ID] [--json]
+  sheprd-acp traces usage [--range 24h|7d|30d|90d] [--host ID] [--card FILE]
+                         [--design classic|receipt] [--json]
                         Tokens and estimated API cost by agent, model, machine,
-                        and project, with the previous range for comparison.
-  sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE] [--json]
+                        and project, with the previous range for comparison;
+                        --card writes the cost card as a PNG in --design's look.
+  sheprd-acp traces credit [--days N] [--factors] [--json]
+                        What the credit ledger kept: each plan limit window's
+                        reads and each chat prompt's model and thinking level;
+                        --factors prints what each model and thinking level
+                        costs in plan credit, learned from the last 14 days.
+  sheprd-acp traces habits [--range 7d|30d|90d|365d] [--host ID] [--card FILE]
+                         [--design classic|receipt|story|grid] [--json]
                         Your prompts, estimated hours, streaks, and the app's
                         own counts, from every session the index holds; --card
-                        writes the share card as a PNG.
+                        writes the share card as a PNG in --design's look.
   sheprd-acp traces peers [--json]
                         Last acknowledged replication progress for each host route.
   sheprd-acp traces exchange

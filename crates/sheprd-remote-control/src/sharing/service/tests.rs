@@ -69,6 +69,24 @@ fn policy(history: ShareHistory, include_tools: bool) -> Policy {
     }
 }
 
+/// Opens `directory` again after its last `Service` was dropped, waiting for
+/// that one's worker thread to end, which is when it lets go of the lock.
+async fn reopen(directory: std::path::PathBuf) -> Service {
+    tokio::task::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            match Service::open(&directory) {
+                Err(Error::Busy) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                opened => break opened.unwrap(),
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
 #[test]
 fn preview_enforces_from_now_and_tool_opt_in() {
     let transcript = sample_transcript();
@@ -513,10 +531,7 @@ async fn static_snapshot_uploads_sealed_survives_service_drop_and_clamps_to_rela
 
     // Reopening the Service after restart still remembers the active static
     // shares (metadata + delete token, never the link secret).
-    let reopened = tokio::task::spawn_blocking(move || Service::open(&sharing_dir))
-        .await
-        .unwrap()
-        .unwrap();
+    let reopened = reopen(sharing_dir).await;
     let listed = reopened.list();
     assert_eq!(listed.len(), 2);
     assert!(listed.iter().all(|s| s.mode == ShareMode::Static));
@@ -533,11 +548,7 @@ async fn static_snapshot_uploads_sealed_survives_service_drop_and_clamps_to_rela
     ));
     assert_eq!(reopened.list().len(), 2);
     drop(reopened);
-    let reopened_again =
-        tokio::task::spawn_blocking(move || Service::open(&dir.path().join("sharing")))
-            .await
-            .unwrap()
-            .unwrap();
+    let reopened_again = reopen(dir.path().join("sharing")).await;
     assert_eq!(reopened_again.list().len(), 2);
 
     quic_task.abort();

@@ -182,6 +182,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) catalog: endpoint::Catalog,
     pub(crate) cell_width: f32,
     /// The chats holding an unsent draft, on any listed host.
+    /// The soonest a drawn action button's link expires, in Unix seconds:
+    /// the tick redraws then, so the button shows it no longer opens.
+    pub(crate) chat_button_expiry: std::cell::Cell<Option<u64>>,
     pub(crate) chat_drafts: std::sync::Arc<crate::chat::drafts::Marks>,
     /// Section keys the user hid from the chat right sidebar.
     pub(crate) chat_rail_hidden: Vec<String>,
@@ -302,6 +305,12 @@ pub(crate) struct SheprdWindow {
     /// paint so removing `region "menu_bar"` on a layout reload restores the
     /// body fallback.
     pub(crate) hosted_menu_bar_seen: std::rc::Rc<std::cell::Cell<bool>>,
+    /// A host that mounts `Region::Panel` draws the mod and changes panel
+    /// where its layout puts it rather than inside the main body region.
+    pub(crate) hosted_panel: bool,
+    /// Set whenever `Region::Panel` renders in the current frame; cleared in
+    /// paint, as `hosted_menu_bar_seen` is.
+    pub(crate) hosted_panel_seen: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the status bar's Devices popover is open.
     pub(crate) hosts_popover: bool,
     /// The sidebar row the pointer is resting on, waiting to open its menu.
@@ -348,6 +357,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports: crate::local_ports::LocalPorts,
     /// The Ports section's search field.
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
+    /// Whether the host's layout draws the new worktree dialog's form
+    /// itself; see `menu::worktree_hosted`.
+    pub(crate) luau_new_worktree: bool,
     /// The Usage section's Machines page, read while the section shows.
     pub(crate) machines: crate::usage::machines::Prepared,
     /// Default-branch CI for local chats working on that branch.
@@ -555,6 +567,7 @@ pub(crate) struct SheprdWindow {
     /// SSH tunnels to remote ports that listen on their host's loopback only.
     pub(crate) tunnels: crate::listening_ports::Tunnels,
     pub(crate) update_preview: Option<updater::State>,
+    pub(crate) update_reader: crate::update_panel::reader::Reader,
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
     pub(crate) usage_activity: crate::usage::activity::Activity,
@@ -717,6 +730,9 @@ impl SheprdWindow {
                 // i18n: data
                 Err(error) => eprintln!("App update restart failed: {error}"),
             }
+            if self.menu.page == Some(menu::Page::AppUpdate) {
+                self.refresh_changelog(cx);
+            }
             cx.notify();
         }
         crate::remote::Supervisor::follow_updater(&mut self.updater, cx);
@@ -728,6 +744,12 @@ impl SheprdWindow {
             cx.notify();
         }
         if self.project_activity.take_changed() {
+            cx.notify();
+        }
+        if let Some(expiry) = self.chat_button_expiry.get()
+            && crate::palette::unix_now() >= expiry
+        {
+            self.chat_button_expiry.set(None);
             cx.notify();
         }
         if let Some(chrome) = self.sidebar_preferences.as_mut().and_then(|p| p.loaded()) {
@@ -746,6 +768,7 @@ impl SheprdWindow {
         };
         let old_tab = focused_tab(&self.live);
         self.poll_endpoints(cx);
+        self.refresh_pane_menu_neighbors(cx);
         let own = window.window_handle().window_id();
         self.follow_focus(own, std::time::Instant::now(), cx);
         if self
@@ -798,6 +821,7 @@ impl SheprdWindow {
         self.poll_remote_browser(window, cx);
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
+        self.apply_pending_drafts(std::time::Instant::now(), window, cx);
         self.poll_auto_rename_spaces(cx);
         // The welcome tour comes before the other one-time offers, which
         // wait while it shows.
@@ -899,9 +923,9 @@ impl SheprdWindow {
             if self.usage_activity_shown() {
                 self.poll_usage_activity(cx);
             }
-            if self.usage_you_shown() {
-                self.poll_usage_you(cx);
-            }
+            // Every page's Share on X shares the You span, so it is read
+            // whichever page shows.
+            self.poll_usage_you(cx);
         }
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);

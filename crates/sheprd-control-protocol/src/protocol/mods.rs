@@ -13,7 +13,7 @@ pub enum ModOp {
     Reload {
         name: String,
     },
-    /// The last lines a mod wrote with `herdr.log`, oldest first.
+    /// The last lines a mod wrote with `sheprd.log`, oldest first.
     Logs {
         name: String,
         lines: usize,

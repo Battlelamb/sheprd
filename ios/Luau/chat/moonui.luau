@@ -287,7 +287,7 @@ draw = function(element: Map, along: string): any
 end
 
 -- Called with what the component's `main.luau` returned, which is nothing:
--- it declared itself through `herdr.mod`.
+-- it declared itself through `sheprd.mod`.
 return function()
 	kit.init()
 	return mod {

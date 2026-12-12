@@ -56,13 +56,14 @@ enum class SettingsPage(val title: String) {
     FONT("Font & Text Size"),
     PRIVACY("Privacy & Storage"),
     VAULT("Vault"),
+    CHANGELOG("Changelog"),
     ;
 
     /** The page as agents name it (`control::phone::SettingsPage`); null for the hub and pages iOS lacks. */
     val agentPage: AgentSettingsPage?
         get() = when (this) {
             // The vault is not an agent-visible page: agents must not browse it.
-            HUB, FONT, VAULT -> null
+            HUB, FONT, VAULT, CHANGELOG -> null
             COMPUTERS -> AgentSettingsPage.COMPUTERS
             FLEET -> AgentSettingsPage.FLEET
             RELAYS -> AgentSettingsPage.RELAYS
@@ -142,6 +143,8 @@ fun SettingsScreen(
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    // Shared by the Usage page and its top bar's Share on X action.
+    val usageShare = rememberUsageShareSelection()
 
     Column(
         modifier = Modifier
@@ -161,6 +164,9 @@ fun SettingsScreen(
                     IconButton(onClick = leave) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    if (page == SettingsPage.PROVIDERS) UsageShareAction(fleet, usageShare)
                 },
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -227,6 +233,7 @@ fun SettingsScreen(
 
                 SettingsPage.PROVIDERS -> UsagePage(
                     fleet = fleet,
+                    share = usageShare,
                 )
 
                 SettingsPage.NOTIFICATIONS -> NotificationsSettingsPage(
@@ -274,6 +281,8 @@ fun SettingsScreen(
                     settings = settings,
                     onUpdate = ::update,
                 )
+
+                SettingsPage.CHANGELOG -> ChangelogPage()
 
                 SettingsPage.VAULT -> VaultSettingsPage(
                     controller = vault,

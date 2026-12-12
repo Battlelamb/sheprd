@@ -19,12 +19,14 @@ use std::{
     time::Duration,
 };
 
+mod callback;
 mod config;
 // The private credential file exists only on POSIX; Windows refuses it.
 #[cfg(unix)]
 mod store;
 
 mod scope;
+mod titles;
 
 #[test]
 fn api_url_validation_allows_https_and_loopback_only() {
@@ -240,6 +242,15 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
                             "suggestedCode": "if let Some(user) = session.user() { ... }"
                         },
                         {
+                            "id": "c-done",
+                            "isGreptileComment": true,
+                            "addressed": true,
+                            "severity": "P2",
+                            "body": "<a href=\"\"><img alt=\"P2\" src=\"https://greptile-static-assets.s3.amazonaws.com/badges/p2.svg\" align=\"top\"></a> **Close the file handle**",
+                            "filePath": "src/io.rs",
+                            "lineStart": 7
+                        },
+                        {
                             "id": "c-human",
                             "isGreptileComment": false,
                             "body": "LGTM"
@@ -261,6 +272,7 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
                             "severity": "P0",
                             "security": true,
                             "status": "open",
+                            "prNumber": 17,
                             "filePath": "src/db/query.rs",
                             "lineStart": 108,
                             "cwe": "CWE-89",
@@ -330,12 +342,16 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
     let insights = client.fetch_chat_insights("acme/app", &[pr], true).unwrap();
     assert_eq!(insights.reviews.len(), 1);
     assert_eq!(insights.reviews[0].confidence_score, Some(4));
-    assert_eq!(insights.review_findings.len(), 2);
+    // rev-2 is on no pull request of this chat's, so it is left out.
+    assert_eq!(insights.review_findings.len(), 1);
     assert_eq!(insights.review_findings[0].severity, Severity::P1);
     assert_eq!(
         insights.review_findings[0].location().as_deref(),
         Some("src/auth/middleware.rs:42-45")
     );
+    assert_eq!(insights.resolved_findings.len(), 1);
+    assert_eq!(insights.resolved_findings[0].id, "c-done");
+    assert_eq!(insights.resolved_findings[0].title, "Close the file handle");
     assert_eq!(insights.security_findings.len(), 1);
     assert_eq!(insights.security_findings[0].kind, FindingKind::Security);
     assert_eq!(insights.security_findings[0].severity, Severity::P0);

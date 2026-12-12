@@ -129,14 +129,6 @@ impl AroundPages {
     }
 }
 
-impl IntoElement for AroundPages {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for AroundPages {
     type RequestLayoutState = ();
     type PrepaintState = ();

@@ -55,8 +55,11 @@ extension DemoData {
             series.append(UsagePoint(start: start, agents: point))
         }
 
-        let processed = byAgent.values.reduce(0) { $0 + $1.tokens }
-        let cost = byAgent.values.reduce(0) { $0 + $1.cost }
+        // In the agents' order: a dictionary's varies, and with it the last
+        // digit of a sum of fractions.
+        let sums = fleet.agents.compactMap { byAgent[$0.key] }
+        let processed = sums.reduce(0) { $0 + $1.tokens }
+        let cost = sums.reduce(0) { $0 + $1.cost }
         let unpriced = fleet.agents.reduce(Int64(0)) { sum, agent in
             sum + Int64(Double(byAgent[agent.key]?.tokens ?? 0) * agent.unpricedShare)
         }

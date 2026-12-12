@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
@@ -35,7 +36,9 @@ import org.sheprd.remote.ui.design.AgentIconSize
 import org.sheprd.remote.ui.design.AnswerCard
 import org.sheprd.remote.ui.design.BannerCard
 import org.sheprd.remote.ui.design.ChatAgentRow
+import org.sheprd.remote.ui.design.ComposerAction
 import org.sheprd.remote.ui.design.ComposerBar
+import org.sheprd.remote.ui.design.ComposerButton
 import org.sheprd.remote.ui.design.Pill
 import org.sheprd.remote.ui.design.PillStyle
 import org.sheprd.remote.ui.design.PullRequestPill
@@ -151,7 +154,9 @@ internal fun SpecimenChat() {
     }
     NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
     var draft by remember { mutableStateOf("") }
-    ComposerBar(draft, { draft = it }, "Message ${asking?.chat?.agent?.replaceFirstChar { it.uppercase() } ?: "Claude"}", onAttach = {}, onSend = {}, onDictate = {})
+    ComposerBar(draft, { draft = it }, "Message ${asking?.chat?.agent?.replaceFirstChar { it.uppercase() } ?: "Claude"}", action = if (draft.isBlank()) ComposerAction.DICTATE else ComposerAction.SEND, onAction = { draft = "" }) {
+        ComposerButton(Icons.Rounded.Add, "Attach", onClick = {})
+    }
 }
 
 /** The new-workspace sheet from catalog parts. */

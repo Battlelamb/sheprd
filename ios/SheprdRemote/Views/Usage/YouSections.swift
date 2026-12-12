@@ -82,8 +82,10 @@ struct YouSections: View {
     }
 }
 
-/// Leverage, your hours, agent hours, prompts, new worktrees, and the
-/// streak, two to a row, each with its change from the span before.
+/// Leverage, your hours, your time a day, agent hours, prompts, new
+/// worktrees, and the streak, two to a row, each with its change from the
+/// span before. The daily average counts only days since history began,
+/// and is left out without any.
 struct YouHeadlineGrid: View {
     let summary: YouSummary
 
@@ -94,6 +96,9 @@ struct YouHeadlineGrid: View {
             tile("Leverage", YouFormat.leverage(now), "Agent hours per hour of yours")
             tile("Your hours", YouFormat.duration(now.activeMs),
                  change(now.activeMs, before.activeMs) ?? "Estimated from when you prompted")
+            if summary.daily.days > 0 {
+                tile("A day with Sheprd", YouFormat.perDay(summary.daily.activeMs), dailyDetail)
+            }
             tile("Agent hours", YouFormat.duration(now.agentMs),
                  change(now.agentMs, before.agentMs) ?? "Summed across agents working at once")
             tile("Prompts sent", YouFormat.count(now.prompts),
@@ -104,6 +109,12 @@ struct YouHeadlineGrid: View {
             tile("Streak", YouFormat.streak(summary.streak.current),
                  "Longest \(summary.streak.longest) · \(now.activeDays) active days")
         }
+    }
+
+    private var dailyDetail: String {
+        let daily = summary.daily
+        let days = daily.days == 1 ? "1 day" : "\(YouFormat.count(daily.days)) days"
+        return "Agents \(YouFormat.perDay(daily.agentMs)) a day · over \(days)"
     }
 
     private func change(_ now: Int64, _ before: Int64) -> String? {
@@ -156,7 +167,8 @@ struct YouPromptsCard: View {
     var body: some View {
         let totals = summary.totals
         YouFiguresCard(title: "Your prompts", figures: [
-            ("Words per prompt", YouFormat.count(summary.medianWords)),
+            // A sum of computers only estimates it from each one's median.
+            ("Words per prompt", (summary.medianIsEstimate ? "~" : "") + YouFormat.count(summary.medianWords)),
             ("Words written", YouFormat.count(totals.words)),
             ("From the phone", YouFormat.count(totals.phonePrompts)),
             ("With an image", YouFormat.count(totals.imagePrompts)),

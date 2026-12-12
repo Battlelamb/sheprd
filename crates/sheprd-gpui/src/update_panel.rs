@@ -8,6 +8,8 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+pub(crate) mod reader;
+
 /// Lines of notes kept visible however short the window.
 const MIN_NOTES_LINES: f32 = 4.;
 const MAX_NOTES_LINES: f32 = 14.;
@@ -40,6 +42,26 @@ pub(crate) fn scroll_thumb(
     ))
 }
 
+/// The bar over what `scroll` tracks, for its positioned parent. Painted after
+/// the content lays out, so the thumb follows this frame's scroll position
+/// rather than the previous one's.
+fn scroll_bar(scroll: &ScrollHandle, theme: &crate::config::Theme) -> Canvas<()> {
+    let thumb = rgba((theme.muted << 8) | 0x99);
+    let handle = scroll.clone();
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            if let Some(bounds) =
+                scroll_thumb(handle.bounds(), handle.offset().y, handle.max_offset().y)
+            {
+                window.paint_quad(fill(bounds, thumb).corner_radii(px(THUMB_WIDTH / 2.)));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// GitHub's release notes for the offered update: shown so the changes can be
 /// read before installing. Rendered through `release_notes`, so the text is
 /// treated as prose and never as instructions — it comes from GitHub, not from
@@ -56,8 +78,6 @@ fn release_notes_section(
     let lines = prepared.lines(notes);
     // Short notes keep their own height rather than a blank minimum.
     let min_lines = MIN_NOTES_LINES.min(lines.len() as f32);
-    let thumb = rgba((theme.muted << 8) | 0x99);
-    let handle = scroll.clone();
     div()
         .debug_selector(|| "app-update-notes".into())
         .flex()
@@ -97,26 +117,7 @@ fn release_notes_section(
                             mono,
                         )),
                 )
-                // Painted after the notes lay out, so the thumb follows this
-                // frame's scroll position rather than the previous one's.
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, (), window, _| {
-                            if let Some(bounds) = scroll_thumb(
-                                handle.bounds(),
-                                handle.offset().y,
-                                handle.max_offset().y,
-                            ) {
-                                window.paint_quad(
-                                    fill(bounds, thumb).corner_radii(px(THUMB_WIDTH / 2.)),
-                                );
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                ),
+                .child(scroll_bar(scroll, theme)),
         )
 }
 
@@ -236,6 +237,7 @@ impl SheprdWindow {
         // Every opening starts at the top of the notes.
         self.app_update_notes_scroll.set_offset(Point::default());
         self.update_preview = Some(state);
+        self.open_changelog(cx);
     }
 
     pub(super) fn open_app_update(
@@ -256,6 +258,7 @@ impl SheprdWindow {
             version: "9999.0.0".into(),
             notes: crate::updater::PREVIEW_NOTES.into(),
         });
+        self.open_changelog(cx);
     }
 
     pub(crate) fn app_update_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -355,7 +358,115 @@ impl SheprdWindow {
         }
     }
 
+    fn app_update_close(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id("app-update-close")
+            .debug_selector(|| "app-update-close".into())
+            .flex_none()
+            .px_2()
+            .py_1()
+            .cursor_pointer()
+            .rounded(px(crate::config::corners::CONTROL))
+            .text_color(rgb(theme.muted))
+            .hover(|s| s.bg(rgb(theme.active)).text_color(rgb(theme.foreground)))
+            .child(fl!("update-panel-close"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.dismiss_menu(window, cx);
+            }))
+    }
+
+    /// How far the update is, with a download's sizes.
+    fn app_update_progress(&self, state: &State) -> Option<Div> {
+        let font = &self.config.ui;
+        let theme = &self.theme;
+        let accent = crate::menu::accent(theme);
+        update_progress(state, accent.into(), rgb(theme.active).into()).map(|bar| {
+            div().flex().flex_col().gap(px(8.)).child(bar).when_some(
+                download_caption(state),
+                |progress, (sizes, percent)| {
+                    progress.child(
+                        div()
+                            .debug_selector(|| "app-update-download-size".into())
+                            .flex()
+                            .justify_between()
+                            .gap(px(12.))
+                            .text_size(px(font.size - 1.))
+                            .text_color(rgb(theme.subtext()))
+                            .child(div().min_w_0().truncate().child(sizes))
+                            .children(percent.map(|percent| {
+                                div()
+                                    .debug_selector(|| "app-update-download-percent".into())
+                                    .flex_none()
+                                    .child(percent)
+                            })),
+                    )
+                },
+            )
+        })
+    }
+
+    /// Updates Sheprd on the other machines too.
+    fn app_update_all(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id("app-update-all")
+            .debug_selector(|| "app-update-all".into())
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(crate::config::corners::CONTROL))
+            .cursor_pointer()
+            .text_color(rgb(theme.muted))
+            .hover(|s| s.bg(rgb(theme.active)).text_color(rgb(theme.foreground)))
+            .child(fl!("update-panel-update-all"))
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.ask_remote_update_all(crate::remote_update::Scope::Everywhere, window, cx);
+            }))
+    }
+
+    /// The one thing to do next in `state`.
+    fn app_update_button(
+        &self,
+        action: UpdateAction,
+        state: &State,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let label = match action {
+            UpdateAction::Check if matches!(state, State::Error(_)) => {
+                fl!("update-panel-retry")
+            }
+            UpdateAction::Check => fl!("update-panel-check"),
+            UpdateAction::Download => fl!("update-panel-download"),
+            UpdateAction::Install => fl!("update-panel-install"),
+            UpdateAction::Upgrade => fl!("update-panel-upgrade"),
+            UpdateAction::Restart => fl!("update-panel-restart"),
+            UpdateAction::Cancel => fl!("update-panel-cancel"),
+        };
+
+        div()
+            .id("app-update-action")
+            .debug_selector(|| "app-update-action".into())
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(crate::config::corners::CONTROL))
+            .bg(rgb(self.theme.active))
+            .cursor_pointer()
+            .child(label)
+            .when(self.menu.opened_without_user_gesture, |button| {
+                self.explicit_confirmation(button)
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.apply_update_action(action, window, cx);
+            }))
+    }
+
     pub(super) fn render_app_update(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        if self.update_reader_shows(window.viewport_size(), cx) {
+            return self.render_update_reader(window, cx);
+        }
         let font = &self.config.ui;
         let theme = &self.theme;
         let accent = crate::menu::accent(theme);
@@ -427,23 +538,7 @@ impl SheprdWindow {
                                     .child(fl!("update-panel-subtitle")),
                             ),
                     )
-                    .child(
-                        div()
-                            .id("app-update-close")
-                            .debug_selector(|| "app-update-close".into())
-                            .flex_none()
-                            .px_2()
-                            .py_1()
-                            .cursor_pointer()
-                            .rounded(px(crate::config::corners::CONTROL))
-                            .text_color(rgb(theme.muted))
-                            .hover(|s| s.bg(rgb(theme.active)).text_color(rgb(theme.foreground)))
-                            .child(fl!("update-panel-close"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.dismiss_menu(window, cx);
-                            })),
-                    ),
+                    .child(self.app_update_close(cx)),
             )
             .child(
                 div()
@@ -509,37 +604,8 @@ impl SheprdWindow {
                             ))
                         },
                     )
-                    .children(
-                        update_progress(state, accent.into(), rgb(theme.active).into()).map(
-                            |bar| {
-                                div().flex().flex_col().gap(px(8.)).child(bar).when_some(
-                                    download_caption(state),
-                                    |progress, (sizes, percent)| {
-                                        progress.child(
-                                            div()
-                                                .debug_selector(|| {
-                                                    "app-update-download-size".into()
-                                                })
-                                                .flex()
-                                                .justify_between()
-                                                .gap(px(12.))
-                                                .text_size(px(font.size - 1.))
-                                                .text_color(rgb(theme.subtext()))
-                                                .child(div().min_w_0().truncate().child(sizes))
-                                                .children(percent.map(|percent| {
-                                                    div()
-                                                        .debug_selector(|| {
-                                                            "app-update-download-percent".into()
-                                                        })
-                                                        .flex_none()
-                                                        .child(percent)
-                                                })),
-                                        )
-                                    },
-                                )
-                            },
-                        ),
-                    )
+                    .children(self.app_update_progress(state))
+                    .children(self.render_changelog_failure(cx))
                     .child(
                         div()
                             .text_color(rgb(theme.subtext()))
@@ -608,59 +674,10 @@ impl SheprdWindow {
             })
             .when(
                 self.update_preview.is_none() && self.has_updatable_remote_hosts(),
-                |buttons| {
-                    buttons.child(
-                        div()
-                            .id("app-update-all")
-                            .debug_selector(|| "app-update-all".into())
-                            .px(px(12.))
-                            .py(px(8.))
-                            .rounded(px(crate::config::corners::CONTROL))
-                            .cursor_pointer()
-                            .text_color(rgb(theme.muted))
-                            .hover(|s| s.bg(rgb(theme.active)).text_color(rgb(theme.foreground)))
-                            .child(fl!("update-panel-update-all"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.ask_remote_update_all(
-                                    crate::remote_update::Scope::Everywhere,
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                },
+                |buttons| buttons.child(self.app_update_all(cx)),
             );
         if let Some(action) = action {
-            let label = match action {
-                UpdateAction::Check if matches!(state, State::Error(_)) => {
-                    fl!("update-panel-retry")
-                }
-                UpdateAction::Check => fl!("update-panel-check"),
-                UpdateAction::Download => fl!("update-panel-download"),
-                UpdateAction::Install => fl!("update-panel-install"),
-                UpdateAction::Upgrade => fl!("update-panel-upgrade"),
-                UpdateAction::Restart => fl!("update-panel-restart"),
-                UpdateAction::Cancel => fl!("update-panel-cancel"),
-            };
-            buttons = buttons.child(
-                div()
-                    .id("app-update-action")
-                    .debug_selector(|| "app-update-action".into())
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(crate::config::corners::CONTROL))
-                    .bg(rgb(self.theme.active))
-                    .cursor_pointer()
-                    .child(label)
-                    .when(self.menu.opened_without_user_gesture, |button| {
-                        self.explicit_confirmation(button)
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.apply_update_action(action, window, cx);
-                    })),
-            );
+            buttons = buttons.child(self.app_update_button(action, state, cx));
         }
         panel.child(
             div()

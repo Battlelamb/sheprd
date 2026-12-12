@@ -118,6 +118,27 @@ fn a_file_opens_under_its_name_and_a_purge_counts_before_it_removes() {
 }
 
 #[test]
+fn a_picture_is_read_at_full_size_unless_it_was_called_off() {
+    use std::sync::atomic::AtomicBool;
+    let dir = tempfile::tempdir().unwrap();
+    let path = library(dir.path());
+    let items = loaded(&path).listing.items;
+    let picture = items.iter().find(|item| item.kind == Kind::Media).unwrap();
+    let drawn = service::picture(&path, &[], picture, &AtomicBool::new(false)).unwrap();
+    assert_eq!((drawn.width, drawn.height), (640., 400.));
+    assert!(drawn.encoded.is_some());
+    assert!(matches!(
+        service::picture(&path, &[], picture, &AtomicBool::new(true)),
+        Err(super::Error::Cancelled)
+    ));
+    let file = items.iter().find(|item| item.kind == Kind::File).unwrap();
+    assert!(matches!(
+        service::picture(&path, &[], file, &AtomicBool::new(false)),
+        Err(super::Error::Picture(_))
+    ));
+}
+
+#[test]
 fn an_item_on_a_machine_that_is_gone_says_so() {
     let (there, here) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let there = Library::open(&library(there.path())).unwrap();

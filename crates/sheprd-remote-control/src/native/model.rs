@@ -85,6 +85,10 @@ pub(crate) struct Home {
     /// Active remote host displays and ADB-connected Android devices; older servers leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) displays: Vec<super::displays::Display>,
+    /// Secrets that commands run in chats here ask for, which no transcript
+    /// shows; a phone then reads them (`GET /api/v2/vault/requests`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) secrets: Vec<super::secrets::Secret>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -702,6 +706,7 @@ impl Home {
             recent_workspace: None,
             machines: Vec::new(),
             displays: Vec::new(),
+            secrets: Vec::new(),
             version: Some(version.to_owned()),
             workspaces,
         }

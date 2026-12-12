@@ -57,6 +57,8 @@ case "$round" in
      ipad="" ;;
   trees) phone="trees-A-0 trees-B-0 trees-C-0 trees-D-0"
      ipad="" ;;
+  newprompt) phone="newprompt-A-0 newprompt-A-1 newprompt-B-0 newprompt-B-1 newprompt-C-0 newprompt-C-1"
+     ipad="" ;;
   newfrom) phone="newfrom-Pull-0 newfrom-Pull-1 newfrom-Shell-0 newfrom-Menu-0"
      ipad="" ;;
   csettings) phone="csettings-A-0 csettings-B-0 csettings-B-1 csettings-C-0 csettings-D-0"
@@ -74,6 +76,10 @@ case "$round" in
   context) phone="context-A-0 context-A-1 context-B-0 context-B-1 context-C-0 context-C-1 context-D-0 context-D-1"
      ipad="" ;;
   sign) phone="sign-A-0 sign-A-1 sign-B-0 sign-B-1 sign-C-0 sign-C-1 sign-D-0 sign-D-1"
+     ipad="" ;;
+  composer) phone="composer-Now-0 composer-Now-1 composer-A-0 composer-A-1 composer-B-0 composer-B-1 composer-C-0 composer-C-1 composer-D-0 composer-D-1"
+     ipad="" ;;
+  askbar) phone="askbar-A-0 askbar-A-1 askbar-B-0 askbar-B-1 askbar-C-0 askbar-C-1"
      ipad="" ;;
   *) echo "unknown round $round" >&2; exit 2 ;;
 esac

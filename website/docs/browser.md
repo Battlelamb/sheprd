@@ -62,7 +62,7 @@ When the agent takes the notes, its tab comes forward so you see it pick them up
 
 ### Results from a page
 
-A local page can queue a result for its agent, such as the mockup variant you picked, with `herdr.send(summary, data)`. It appears in the notes panel as **Page result** and goes to the agent only when you press Send. The summary is one line of at most 300 characters; data over 8 KB is refused.
+A local page can queue a result for its agent, such as the mockup variant you picked, with `sheprd.send(summary, data)`. It appears in the notes panel as **Page result** and goes to the agent only when you press Send. The summary is one line of at most 300 characters; data over 8 KB is refused.
 
 ## Local pages
 
@@ -73,7 +73,7 @@ A local page can queue a result for its agent, such as the mockup variant you pi
 - Files are never cached, so `sheprd browser reload` shows an edited file.
 - A Markdown file (`.md`, `.markdown`) opens rendered. Its scripts never run.
 
-Local pages can load a small kit at `/.herdr/kit.css` and `/.herdr/kit.js` for interactive explainers and mockups, and `/.herdr/theme.css` for the window's theme colors. `sheprd browser example` prints a complete page built on it.
+Local pages can load a small kit at `/.sheprd/kit.css` and `/.sheprd/kit.js` for interactive explainers and mockups, and `/.sheprd/theme.css` for the window's theme colors. `sheprd browser example` prints a complete page built on it.
 
 ## Letting agents open pages
 

@@ -67,18 +67,15 @@ pub(crate) fn open(
     cx: &mut App,
 ) {
     super::open(source, cx);
-    // Queued after `open`'s own deferred work, so the window exists by now.
-    cx.defer(move |cx| {
-        let Some(handle) = cx.default_global::<super::SettingsWindowHandle>().window else {
-            return;
-        };
-        let _ = handle.update(cx, |view, window, cx| {
+    crate::settings_window::open::once_open(
+        move |view, window, cx| {
             if let Some(provider) = provider.filter(|&p| crate::cloud::is_enabled(p)) {
                 view.cloud_tab = provider;
             }
             view.select_section(super::Section::CloudDevices, window, cx);
-        });
-    });
+        },
+        cx,
+    );
 }
 
 /// The provider whose tab shows first: the first one turned on, or the first

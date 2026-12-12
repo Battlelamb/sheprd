@@ -10,6 +10,15 @@ use sheprd_chat_protocol::EntryId;
 use std::time::Instant;
 
 impl ChatPane {
+    /// Takes an observed chat's status from its daemon. The list keys follow
+    /// the status (an agent message still being written is prepared apart),
+    /// so a change refreshes the view on its next shown poll.
+    pub(crate) fn set_observed_status(&mut self, status: sheprd_chat_protocol::Status) -> bool {
+        let changed = self.session.set_observed_status(status);
+        self.view_stale |= changed;
+        changed
+    }
+
     /// Brings the list and the prepared bodies up to the transcript.
     pub(super) fn sync_view(&mut self) {
         let started = Instant::now();

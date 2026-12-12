@@ -43,6 +43,7 @@ fn places_keeps_whole_lines_within_its_bounds() {
     let find = Find {
         prompt: prompt("analyrics"),
         places: text,
+        ask: false,
     };
     assert!(find.is_valid());
     let json = serde_json::to_string(&find).unwrap_or_default();

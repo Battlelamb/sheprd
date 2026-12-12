@@ -134,6 +134,7 @@ fn a_search_rides_as_a_brief_does_under_its_own_option() {
     let find = sheprd_chat_protocol::find::Find {
         prompt: "Find “2206”".into(),
         places: String::new(),
+        ask: false,
     };
     let brief = Brief::find(&find).unwrap();
     let read = std::fs::read(&brief.file).unwrap();

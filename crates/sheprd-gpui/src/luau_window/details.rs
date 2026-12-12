@@ -17,6 +17,8 @@ pub(super) type Scope = Arc<Mutex<Option<String>>>;
 /// (its `provider.toml` interval) only to notice another focused worktree,
 /// which nothing else tells it about: that is read at once.
 const REFRESH: Duration = Duration::from_secs(5);
+/// What Git gets in all to describe the focused folder.
+const GIT_BUDGET: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Default)]
 pub(super) struct Details {
@@ -95,7 +97,7 @@ impl Details {
     /// Reads the current folder, and publishes it if anything changed.
     fn read(&mut self, host: &Handle) {
         let mut value = self.current.as_deref().map_or(Value::Null, |root| {
-            snapshot(root, &self.repository, &self.directory)
+            snapshot(root, &self.repository, &self.directory, GIT_BUDGET)
         });
         self.read_at = Some(Instant::now());
         super::budget::fit(&mut value);
@@ -546,9 +548,9 @@ fn files(
     )
 }
 
-fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
+fn snapshot(scope: &str, wanted: &str, directory: &str, budget: Duration) -> Value {
     let root = Path::new(scope);
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + budget;
     let repos = repositories(root, deadline);
     let selected = repos
         .iter()

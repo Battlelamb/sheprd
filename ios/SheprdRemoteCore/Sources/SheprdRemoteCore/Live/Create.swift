@@ -11,6 +11,9 @@ public struct NewOptions: Codable, Hashable, Sendable {
     public var recent: [String]
     /// Project roots, each with the folders in it.
     public var roots: [Root]
+    /// The computer answers quick questions (`AskQuestion`); nil from one
+    /// too old to.
+    public var asks: Bool?
 
     public struct Root: Codable, Hashable, Sendable, Identifiable {
         public var path: String
@@ -203,9 +206,13 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
     public struct Find: Codable, Hashable, Sendable {
         /// One place a line, each ending in a `ScreenLink`.
         public var places: String
+        /// A quick question (`AskQuestion`) rather than a search; left out
+        /// of a search.
+        public var ask: Bool?
 
-        public init(places: String) {
+        public init(places: String, ask: Bool? = nil) {
             self.places = places
+            self.ask = ask
         }
     }
 

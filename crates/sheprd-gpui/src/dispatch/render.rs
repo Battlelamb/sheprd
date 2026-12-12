@@ -12,7 +12,7 @@ const CPU_WARN: f32 = 70.;
 const CPU_CRITICAL: f32 = 90.;
 const METER_WIDTH: f32 = 36.;
 
-fn cpu(candidate: &Candidate) -> Option<f32> {
+pub(crate) fn cpu(candidate: &Candidate) -> Option<f32> {
     candidate.load.and_then(|load| load.cpu)
 }
 
@@ -27,7 +27,7 @@ fn agents(candidate: &Candidate) -> String {
 
 /// The quiet word a host carries: why it ranks where it does, or what
 /// choosing it costs.
-fn tag(candidate: &Candidate, first: bool) -> Option<String> {
+pub(crate) fn tag(candidate: &Candidate, first: bool) -> Option<String> {
     if !candidate.online {
         Some(fl!("dispatch-tag-offline"))
     } else if first && !candidate.current {
@@ -40,6 +40,18 @@ fn tag(candidate: &Candidate, first: bool) -> Option<String> {
         Some(fl!("dispatch-tag-usual"))
     } else {
         None
+    }
+}
+
+/// How loaded a host's CPU reads: `ok`, `warn` past [`CPU_WARN`], and
+/// `critical` past [`CPU_CRITICAL`], as its meter colors it.
+pub(crate) fn cpu_level(value: f32) -> &'static str {
+    if value >= CPU_CRITICAL {
+        "critical"
+    } else if value >= CPU_WARN {
+        "warn"
+    } else {
+        "ok"
     }
 }
 
@@ -342,7 +354,6 @@ impl SheprdWindow {
         caption: impl Fn(String, AnyElement) -> Div,
         cx: &mut Context<Self>,
     ) -> Div {
-        let theme = &self.theme;
         let chosen = picker
             .picked()
             .map(|c| c.endpoint_id.clone())
@@ -362,12 +373,113 @@ impl SheprdWindow {
             let picked = picker.destination() == super::Destination::Sandbox(sandbox);
             tiles = tiles.child(self.sandbox_tile(sandbox, picked, cx));
         }
-        let mut picker_view = div()
+        let picker_view = div()
             .debug_selector(|| "dispatch-picker".into())
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(tiles);
+        self.with_rest_hosts(picker_view, picker, caption, cx)
+    }
+
+    /// The new worktree dialog's host picker, for its narrow column: the
+    /// best hosts as one line each, a radio, the name, the CPU meter and
+    /// the spare cores, then the "Other" field listing the rest.
+    pub(crate) fn render_host_column(&self, picker: &Picker, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let size = self.config.ui.size;
+        let chosen = picker
+            .picked()
+            .map(|c| c.endpoint_id.clone())
+            .unwrap_or_default();
+        let first = picker.ranked().next().map(|c| c.endpoint_id.clone());
+        let mut rows = div().flex().flex_col().gap(px(2.));
+        for candidate in picker.best() {
+            let is_first = first.as_deref() == Some(candidate.endpoint_id.as_str());
+            let picked = candidate.endpoint_id == chosen;
+            let id = candidate.endpoint_id.clone();
+            let selector = format!("dispatch-tile-{id}");
+            let spare = candidate
+                .load
+                .and_then(|load| load.spare_cores())
+                .map(|spare| format!("{spare:.0}"));
+            let hover = theme.active;
+            rows = rows.child(
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(6.))
+                    .py(px(3.))
+                    .rounded(px(corners::CONTROL))
+                    .border_1()
+                    .border_color(if picked {
+                        rgb(theme.primary()).into()
+                    } else {
+                        transparent_black()
+                    })
+                    .when(picked, |row| row.bg(rgb(theme.primary_wash())))
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(rgb(hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.pick_host(Slot::Dialog, &id, cx);
+                    }))
+                    .child(radio(theme, size, picked))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(candidate.label.clone()),
+                    )
+                    .children(
+                        tag(candidate, is_first)
+                            .filter(|_| !picked)
+                            .map(|tag| div().flex_none().text_color(rgb(theme.muted)).child(tag)),
+                    )
+                    .child(self.dispatch_meter(cpu(candidate), 24.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(size * 1.8))
+                            .flex()
+                            .justify_end()
+                            .text_color(rgb(theme.subtext()))
+                            .children(spare),
+                    ),
+            );
+        }
+        for &sandbox in picker.sandboxes() {
+            let picked = picker.destination() == super::Destination::Sandbox(sandbox);
+            rows = rows.child(self.sandbox_tile(sandbox, picked, cx));
+        }
+        let column = div()
+            .debug_selector(|| "dispatch-picker".into())
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(rows);
+        self.with_rest_hosts(column, picker, |_, field| div().child(field), cx)
+    }
+
+    /// `picker_view` followed by the "Other" field listing the hosts not
+    /// shown on their own, and that list while open.
+    fn with_rest_hosts(
+        &self,
+        mut picker_view: Div,
+        picker: &Picker,
+        caption: impl Fn(String, AnyElement) -> Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = &self.theme;
+        let chosen = picker
+            .picked()
+            .map(|c| c.endpoint_id.clone())
+            .unwrap_or_default();
+        let first = picker.ranked().next().map(|c| c.endpoint_id.clone());
         let rest = picker.rest().count();
         if rest == 0 {
             return picker_view;
@@ -501,7 +613,7 @@ impl SheprdWindow {
 }
 
 /// The provider's name and what it calls a machine, for a sandbox tile.
-fn sandbox_names(sandbox: super::Sandbox) -> (&'static str, &'static str) {
+pub(crate) fn sandbox_names(sandbox: super::Sandbox) -> (&'static str, &'static str) {
     #[cfg(feature = "cloud")]
     return (crate::cloud::name(sandbox), crate::cloud::noun(sandbox));
     #[cfg(not(feature = "cloud"))]

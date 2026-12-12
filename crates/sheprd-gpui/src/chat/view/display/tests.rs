@@ -1,4 +1,7 @@
-use super::{PENDING_TRIGGER_TTL, hold_trigger, note_trigger, take_trigger, used_device};
+use super::{
+    DisplayWatch, PENDING_TRIGGER_TTL, hold_trigger, note_trigger, take_trigger, used_device,
+};
+use crate::chat::Route;
 use gpui::TestAppContext;
 use sheprd_chat_protocol::{Entry, EntryId, EntryKind, Tool, ToolKind, ToolStatus};
 use std::time::Instant;
@@ -107,4 +110,17 @@ fn a_call_held_too_long_opens_nothing(cx: &mut TestAppContext) {
         hold_trigger("stale", long_ago, cx);
         assert!(!take_trigger("stale", true, cx));
     });
+}
+
+#[test]
+fn a_viewer_the_person_closed_stays_closed_on_another_device() {
+    let mut watch = DisplayWatch::new(Route::Local, "android:one".into(), false);
+    watch.dismissed = true;
+    assert!(
+        watch
+            .switch_target(Route::Local, "android:two".into(), false)
+            .is_none()
+    );
+    assert_eq!(watch.target_id, "android:two");
+    assert!(watch.dismissed);
 }

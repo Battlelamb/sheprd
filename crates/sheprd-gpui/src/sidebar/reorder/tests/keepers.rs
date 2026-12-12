@@ -1,10 +1,11 @@
 //! A host whose workspaces two keepers hold lays them out as one list, so a
-//! worktree kept for Herdr 2 nests under its Herdr 1 checkout. Each keeper
-//! still reorders only its own rows; a row carried under the other keeper's
-//! row moves with it.
+//! worktree kept for Herdr 2 nests under its Herdr 1 checkout, and a drag
+//! reorders that whole list: each keeper is sent the move that puts its own
+//! rows in the new order, and the order is saved to interleave them by.
 
 use super::*;
-use crate::session_model::Sessions;
+use crate::session_model::{Order, Sessions};
+use crate::sidebar::reorder::keepers::Landing;
 use crate::sidebar::workspaces::visible_workspace_rows;
 use sheprd_session::Session;
 use std::sync::Arc;
@@ -27,6 +28,7 @@ fn sessions() -> Sessions {
     };
     Sessions {
         births: Default::default(),
+        order: Default::default(),
         marks: Default::default(),
         herdr_1: session(vec![
             workspace("a", Some(("repo-a", false))),
@@ -47,6 +49,21 @@ fn rows(workspaces: &[Workspace]) -> Vec<(&str, u8)> {
         .collect()
 }
 
+/// The landing of `request`, with each keeper's own order as `live` lists it.
+fn land(live: &[Workspace], request: &MoveBlock) -> Landing {
+    let own = |keeper| -> Vec<String> {
+        (live.iter())
+            .filter(|row| row.keeper == keeper)
+            .map(|row| row.id.clone())
+            .collect()
+    };
+    Landing::of(live, request, &own(Keeper::Herdr1), &own(Keeper::App))
+}
+
+fn plan(workspaces: &[Workspace], pressed: &str) -> Option<MixedPlan> {
+    MixedPlan::new(workspaces, |_| true, &Default::default(), pressed)
+}
+
 #[test]
 fn a_worktree_kept_for_herdr_2_nests_under_its_herdr_1_checkout() {
     let sessions = sessions();
@@ -54,18 +71,6 @@ fn a_worktree_kept_for_herdr_2_nests_under_its_herdr_1_checkout() {
     assert_eq!(
         rows(&merged.workspaces),
         [("a", 0), ("a-tree", 1), ("b", 0), ("c", 0)]
-    );
-    let layout =
-        crate::sidebar::reorder::keepers::Layout::of(&merged.workspaces, &Default::default());
-    assert_eq!(
-        layout.carried,
-        [3].into(),
-        "only the kept worktree hangs from another keeper's row"
-    );
-    assert_eq!(
-        layout.anchors,
-        [0, 1, 2, 0],
-        "its checkout places its block"
     );
 }
 
@@ -90,137 +95,196 @@ fn a_herdr_1_worktree_nests_under_a_kept_checkout() {
     );
 }
 
+/// The kept `c` lands above Herdr 1's `a` group: only the app's order and
+/// the saved one change, and the list then shows it there.
 #[test]
-fn a_drag_moves_its_keepers_rows_and_carries_the_others() {
-    let sessions = sessions();
-    let merged = sessions.merged();
+fn a_herdr_2_row_lands_among_herdr_1_rows() {
+    let mut sessions = sessions();
+    let merged = sessions.merged().into_owned();
     let workspaces = &merged.workspaces;
     let entries = visible_workspace_rows(workspaces, &Default::default(), &Default::default());
-    let plan = KeeperPlan::new(
-        workspaces,
-        Keeper::Herdr1,
-        <[_]>::len,
-        &Default::default(),
-        "a",
-    )
-    .unwrap();
-    assert_eq!(plan.len(), 2, "Herdr 1's two rows");
+    let plan = plan(workspaces, "c").unwrap();
+    assert_eq!(plan.len(), 3, "every top-level row, whichever keeper");
     assert_eq!(
         plan.units(&entries),
-        [Some(0), Some(0), Some(1), None],
-        "the kept worktree moves with its checkout; the app's own row stays"
+        [Some(0), Some(0), Some(1), Some(2)],
+        "the kept worktree moves with its Herdr 1 checkout"
     );
+    let request = plan.requests()[0].clone().unwrap();
+    assert_eq!(Some(request.clone()), self::request(&["c"], Some("a")));
+    let landing = land(plan.live(), &request);
+    assert_eq!(landing.order, ["c", "a", "b", "a-tree"]);
+    assert_eq!(landing.herdr_1, None, "Herdr 1's own order stands");
+    assert_eq!(landing.app, None, "c already lists before a-tree");
+    assert!(Landing::mixes(plan.live()));
+    sessions.order = Order::new(landing.order.iter().map(String::as_str));
     assert_eq!(
-        plan.requests()[2],
-        request(&["a"], None),
-        "only Herdr 1's ids"
+        rows(&sessions.merged().workspaces),
+        [("c", 0), ("a", 0), ("a-tree", 1), ("b", 0)]
     );
-    // The app's rows reorder among themselves, less the carried worktree.
+}
+
+/// Herdr 1's `b` dropped below the kept `c` sends Herdr 1 nothing, as its
+/// own rows keep their order; `a` dropped last moves within Herdr 1 too.
+#[test]
+fn each_keeper_is_sent_only_the_move_its_own_rows_make() {
+    let sessions = sessions();
+    let merged = sessions.merged();
+    let plan = plan(&merged.workspaces, "b").unwrap();
+    let below_c = plan.requests()[3].clone().unwrap();
+    let landing = land(plan.live(), &below_c);
+    assert_eq!(landing.order, ["a", "c", "a-tree", "b"]);
+    assert_eq!((landing.herdr_1, landing.app), (None, None));
+
+    let plan = self::plan(&merged.workspaces, "a").unwrap();
+    let last = plan.requests()[3].clone().unwrap();
+    assert_eq!(Some(last.clone()), request(&["a", "a-tree"], None));
+    let landing = land(plan.live(), &last);
+    assert_eq!(landing.order, ["b", "c", "a", "a-tree"]);
+    assert_eq!(landing.herdr_1, request(&["a"], None));
+    assert_eq!(landing.app, None, "a-tree already follows c");
+}
+
+/// A kept worktree moves among its Herdr 1 siblings, and each keeper is
+/// sent its own rows' move.
+#[test]
+fn worktrees_of_both_keepers_reorder_among_each_other() {
+    let mut sessions = sessions();
+    sessions.herdr_1 = Some(Arc::new(Session {
+        workspaces: vec![
+            workspace("a", Some(("repo-a", false))),
+            workspace("a1", Some(("repo-a", true))),
+            workspace("a2", Some(("repo-a", true))),
+        ],
+        ..Session::default()
+    }));
+    sessions.core = Some(Arc::new(Session {
+        workspaces: vec![kept("k1", Some(("repo-a", true)))],
+        ..Session::default()
+    }));
+    let merged = sessions.merged();
+    assert_eq!(
+        rows(&merged.workspaces),
+        [("a", 0), ("a1", 1), ("a2", 1), ("k1", 1)]
+    );
+    let plan = plan(&merged.workspaces, "k1").unwrap();
+    assert_eq!(plan.len(), 3, "the three worktrees");
+    let first = plan.landing("a1", false).unwrap();
+    let landing = land(plan.live(), &first);
+    assert_eq!(landing.order, ["a", "k1", "a1", "a2"]);
+    assert_eq!((landing.herdr_1, landing.app), (None, None));
+    let plan = self::plan(&merged.workspaces, "a2").unwrap();
+    let landing = land(plan.live(), &plan.landing("a1", false).unwrap());
+    assert_eq!(landing.order, ["a", "a2", "a1", "k1"]);
+    assert_eq!(landing.herdr_1, request(&["a2"], Some("a1")));
+}
+
+/// Retained rows follow the live ones in the plan and never move.
+#[test]
+fn retained_rows_stay_out_of_the_drop() {
+    let sessions = sessions();
+    let merged = sessions.merged();
+    let plan = MixedPlan::new(
+        &merged.workspaces,
+        |row| row.id != "b",
+        &Default::default(),
+        "c",
+    )
+    .unwrap();
+    assert_eq!(
+        plan.live()
+            .iter()
+            .map(|w| w.id.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "c", "a-tree"]
+    );
     assert!(
-        KeeperPlan::new(
-            workspaces,
-            Keeper::App,
-            <[_]>::len,
+        MixedPlan::new(
+            &merged.workspaces,
+            |row| row.id != "b",
             &Default::default(),
-            "c"
+            "b"
         )
-        .is_none(),
-        "with the worktree carried, its lone row has nowhere to go"
+        .is_none()
     );
-    let own =
-        crate::sidebar::reorder::keepers::own_rows(workspaces, Keeper::App, &Default::default());
-    assert_eq!(own.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["c"]);
 }
 
-/// Herdr 1 rows `[b, c-tree]` and kept rows `[c, d]` show as
-/// `[b, c, c-tree, d]`: `c-tree` places `c`'s block, so reordering the app's
-/// rows cannot move it, and Herdr 1's drag carries it.
 #[test]
-fn a_block_moves_only_with_the_keeper_of_the_member_that_places_it() {
-    let mut sessions = sessions();
-    sessions.herdr_1 = Some(Arc::new(Session {
-        workspaces: vec![
-            workspace("b", None),
-            workspace("c-tree", Some(("repo-c", true))),
-        ],
-        ..Session::default()
-    }));
-    sessions.core = Some(Arc::new(Session {
-        workspaces: vec![kept("c", Some(("repo-c", false))), kept("d", None)],
-        ..Session::default()
-    }));
-    let merged = sessions.merged();
-    let workspaces = &merged.workspaces;
-    assert_eq!(
-        rows(workspaces),
-        [("b", 0), ("c", 0), ("c-tree", 1), ("d", 0)]
-    );
-    let roots = Default::default();
-    let own = crate::sidebar::reorder::keepers::own_rows(workspaces, Keeper::App, &roots);
-    assert_eq!(own.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["d"]);
-    assert!(KeeperPlan::new(workspaces, Keeper::App, <[_]>::len, &roots, "c").is_none());
-    assert!(KeeperPlan::new(workspaces, Keeper::App, <[_]>::len, &roots, "d").is_none());
-    let plan = KeeperPlan::new(workspaces, Keeper::Herdr1, <[_]>::len, &roots, "b").unwrap();
-    let entries = visible_workspace_rows(workspaces, &Default::default(), &roots);
-    assert_eq!(plan.units(&entries), [Some(0), Some(1), Some(1), None]);
-    assert_eq!(plan.requests()[2], request(&["b"], None));
-    // Folded, the checkout still moves with the worktree that places it.
-    let folded = visible_workspace_rows(workspaces, &["repo-c".to_owned()].into(), &roots);
-    assert_eq!(plan.units(&folded), [Some(0), Some(1), None]);
+fn one_keepers_list_needs_no_saved_order() {
+    let only = [workspace("a", None), workspace("b", None)];
+    assert!(!Landing::mixes(&only));
+    assert!(Landing::mixes(&[workspace("a", None), kept("k", None)]));
 }
 
-/// Herdr 1 rows `[b, c1, c2, e]` and a kept checkout `c` show as
-/// `[b, c, c1, c2, e]`. The group shows at its earliest worktree, so a move
-/// past `e` takes both: one left behind would hold the group in place.
+/// Herdr 1 holds `[a, x]`, `a` a worktree of the app's `main`; the app's
+/// older worktree `k` takes `a`'s place, so the list reads
+/// `[k, x, main, a]` though Herdr 1 still has `a` above `x`. Dropping `x`
+/// above the group must still send Herdr 1 its move.
 #[test]
-fn a_group_moves_with_every_member_that_could_place_it() {
-    let mut sessions = sessions();
-    sessions.herdr_1 = Some(Arc::new(Session {
-        workspaces: vec![
-            workspace("b", None),
-            workspace("c1", Some(("repo-c", true))),
-            workspace("c2", Some(("repo-c", true))),
-            workspace("e", None),
-        ],
-        ..Session::default()
-    }));
-    sessions.core = Some(Arc::new(Session {
-        workspaces: vec![kept("c", Some(("repo-c", false)))],
-        ..Session::default()
-    }));
+fn a_keepers_own_order_decides_its_move_not_the_interleaved_list() {
+    let at = |path: &str, tree: (&str, bool), keeper| Workspace {
+        cwd: format!("/src/{path}"),
+        keeper,
+        ..workspace(path, Some(tree))
+    };
+    let sessions = Sessions {
+        births: crate::session_model::Births::new(
+            [("/src/a", 20), ("/src/k", 10)]
+                .into_iter()
+                .map(|(cwd, secs)| {
+                    let at =
+                        std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+                    (cwd.to_owned(), at)
+                })
+                .collect(),
+        ),
+        herdr_1: Some(Arc::new(Session {
+            workspaces: vec![
+                at("a", ("repo-r", true), Keeper::Herdr1),
+                workspace("x", None),
+            ],
+            ..Session::default()
+        })),
+        core: Some(Arc::new(Session {
+            workspaces: vec![
+                at("main", ("repo-r", false), Keeper::App),
+                at("k", ("repo-r", true), Keeper::App),
+            ],
+            ..Session::default()
+        })),
+        core_answers: true,
+        ..Sessions::default()
+    };
     let merged = sessions.merged();
-    let workspaces = &merged.workspaces;
-    assert_eq!(
-        rows(workspaces),
-        [("b", 0), ("c", 0), ("c1", 1), ("c2", 1), ("e", 0)]
+    let ids: Vec<_> = merged.workspaces.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["k", "x", "main", "a"]);
+    let plan = plan(&merged.workspaces, "x").unwrap();
+    let above = plan.requests()[0].clone().unwrap();
+    let landing = Landing::of(
+        plan.live(),
+        &above,
+        &["a".to_owned(), "x".to_owned()],
+        &["main".to_owned(), "k".to_owned()],
     );
-    let roots = Default::default();
-    let own = crate::sidebar::reorder::keepers::own_rows(workspaces, Keeper::Herdr1, &roots);
+    assert_eq!(landing.order, ["x", "k", "main", "a"]);
+    assert_eq!(landing.herdr_1, request(&["x"], Some("a")));
     assert_eq!(
-        own.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
-        ["b", "c1", "c2", "e"]
+        landing.app,
+        request(&["k", "main"], None),
+        "the app keeps the order the list showed its rows in"
     );
-    let entries = visible_workspace_rows(workspaces, &Default::default(), &roots);
-    for pressed in ["c1", "c2"] {
-        let plan =
-            KeeperPlan::new(workspaces, Keeper::Herdr1, <[_]>::len, &roots, pressed).unwrap();
-        assert_eq!(plan.len(), 3, "{pressed}");
-        assert_eq!(plan.dragged(), 1, "{pressed}");
-        assert_eq!(
-            plan.units(&entries),
-            [Some(0), Some(1), Some(1), Some(1), Some(2)],
-            "{pressed}: the checkout and both worktrees move as one"
-        );
-        assert_eq!(
-            plan.requests()[3],
-            request(&["c1", "c2"], None),
-            "{pressed}: past `e`, both worktrees go"
-        );
-        // Dropped on a row, as a host's drag sends it, the same.
-        assert_eq!(
-            plan.landing("e", true),
-            request(&["c1", "c2"], None),
-            "{pressed}"
-        );
-    }
+}
+
+/// When no one block move gives a keeper's new order, the whole list goes
+/// as one block in that order.
+#[test]
+fn a_keeper_whose_order_one_move_cannot_make_gets_the_whole_list() {
+    let live = [
+        workspace("b", None),
+        workspace("a", None),
+        workspace("c", None),
+    ];
+    let current = ["c".to_owned(), "a".to_owned(), "b".to_owned()];
+    let landing = Landing::of(&live, &request(&["b"], Some("a")).unwrap(), &current, &[]);
+    assert_eq!(landing.herdr_1, request(&["b", "a", "c"], None));
 }

@@ -1,7 +1,9 @@
 //! In-window persistent modals, runbooks, mini-diffs, secret-safe vault cards,
 //! spotlights, drop-zones, and inline chat interaction status chips.
 
-use super::{ActiveInteraction, InteractionStore, ParsedInteraction, Payload, vault};
+use super::{
+    ActiveInteraction, InteractionStore, ParsedInteraction, Payload, offered::SecretAnswer,
+};
 use crate::SheprdWindow;
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::EntryId;
@@ -629,6 +631,7 @@ impl SheprdWindow {
                 let pane = item.source.pane_id.clone();
                 let item_workspace_root = item.workspace_root.clone();
                 let store_paste = store.clone();
+                let takes = item.takes_secret();
                 Some(
                     div()
                         .flex()
@@ -657,9 +660,10 @@ impl SheprdWindow {
                                 .text_color(rgb(0xffffff))
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .cursor_pointer()
+                                .when(takes, |button| button.cursor_pointer())
+                                .when(!takes, |button| button.opacity(0.5))
                                 .child("Inject from clipboard securely")
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .when(takes, |button| button.on_click(cx.listener(move |this, _, _, cx| {
                                     let Some(raw) = cx.read_from_clipboard().and_then(|c| c.text())
                                     else {
                                         store_paste.update(cx, |s, cx| {
@@ -671,55 +675,19 @@ impl SheprdWindow {
                                         });
                                         return;
                                     };
-                                    let root = item_workspace_root.clone().or_else(|| {
-                                        pane.as_deref()
-                                            .and_then(|p| this.workspace_path_for_pane(p))
-                                    });
-                                    let key = key_owned.clone();
-                                    let dest = dest_owned.clone();
-                                    let item_id = item_id.clone();
-                                    let pane = pane.clone();
-                                    let store = store_paste.clone();
-                                    cx.spawn(async move |this, cx| {
-                                        let result = cx
-                                            .background_executor()
-                                            .spawn(async move {
-                                                let secret = vault::SecretValue::new(raw)?;
-                                                let parsed_dest = vault::parse_destination(&dest)?;
-                                                vault::inject(
-                                                    root.as_deref(),
-                                                    &key,
-                                                    &parsed_dest,
-                                                    &secret,
-                                                )
-                                            })
-                                            .await;
-                                        cx.update(|cx| match result {
-                                            Ok(receipt) => {
-                                                if let Some(pane) = pane.as_deref() {
-                                                    let _ = this.update(cx, |win, cx| {
-                                                        win.send_interaction_reply(
-                                                            pane,
-                                                            &receipt.summary,
-                                                            cx,
-                                                        );
-                                                    });
-                                                }
-                                                store.update(cx, |s, cx| {
-                                                    s.set_feedback(&item_id, receipt.summary);
-                                                    cx.notify();
-                                                });
-                                            }
-                                            Err(err) => {
-                                                store.update(cx, |s, cx| {
-                                                    s.set_feedback(&item_id, err.to_string());
-                                                    cx.notify();
-                                                });
-                                            }
-                                        });
-                                    })
-                                    .detach();
-                                })),
+                                    this.answer_secret(
+                                        store_paste.clone(),
+                                        SecretAnswer {
+                                            item_id: item_id.clone(),
+                                            key: key_owned.clone(),
+                                            dest: dest_owned.clone(),
+                                            pane: pane.clone(),
+                                            workspace_root: item_workspace_root.clone(),
+                                        },
+                                        raw,
+                                        cx,
+                                    );
+                                }))),
                         )
                         .into_any_element(),
                 )

@@ -22,11 +22,11 @@ const MAX_COMMENT_CHARS: usize = 2000;
 const MAX_COVERED: usize = 8;
 /// Coordinates beyond this are not a real page.
 const MAX_COORDINATE: f64 = 10_000_000.;
-/// What a local page may hand the agent with `herdr.send`: a one-line
+/// What a local page may hand the agent with `sheprd.send`: a one-line
 /// summary and a JSON value, refused rather than cut when longer.
 const MAX_SUMMARY_CHARS: usize = 300;
 const MAX_DATA_BYTES: usize = 8 * 1024;
-/// Defines `herdr.send` in a local page, whose script the agent wrote.
+/// Defines `sheprd.send` in a local page, whose script the agent wrote.
 pub(crate) const BRIDGE: &str = include_str!("bridge.js");
 
 /// A rectangle in CSS pixels, checked when it is parsed.
@@ -102,7 +102,7 @@ enum Message {
         target: Picked,
     },
     Cancel,
-    /// `herdr.send(summary, data)`: a result from the page, such as the
+    /// `sheprd.send(summary, data)`: a result from the page, such as the
     /// variant the user picked in a mockup.
     Send {
         summary: String,
@@ -150,7 +150,7 @@ pub(crate) enum Report {
         shot: Option<Rect>,
     },
     Cancelled,
-    /// A result the page sent with `herdr.send`. Only a local page's are
+    /// A result the page sent with `sheprd.send`. Only a local page's are
     /// kept, and only as a note the user still sends.
     Sent {
         summary: String,

@@ -11,8 +11,8 @@ fn landing(
     target: &str,
     after: bool,
 ) -> Option<MoveBlock> {
-    KeeperPlan::new(workspaces, Keeper::Herdr1, |_| live_len, roots, workspace)?
-        .landing(target, after)
+    let live = |row: &Workspace| workspaces[..live_len].iter().any(|w| w.id == row.id);
+    MixedPlan::new(workspaces, live, roots, workspace)?.landing(target, after)
 }
 
 #[test]

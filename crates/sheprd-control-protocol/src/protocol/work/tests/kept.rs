@@ -8,15 +8,21 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
         WorkOp::KeptOpen {},
         WorkOp::KeptDelete {},
         WorkOp::KeptCreate {
+            agent: None,
+            prompt: None,
             backend: Some(sheprd_backend::WorktreeBackend::TMUX),
             branch: Some("feature/remote".into()),
             base: Some("main".into()),
+            cwd: None,
             yes: false,
         },
         WorkOp::KeptCreate {
+            agent: Some("codex".into()),
+            prompt: Some("test the parser".into()),
             backend: None,
             branch: None,
-            base: None,
+            base: Some("origin/main".into()),
+            cwd: Some("/src/other".into()),
             yes: true,
         },
     ] {
@@ -37,16 +43,22 @@ fn a_create_request_without_yes_opens_the_dialog_as_older_clients_send_it() {
     assert_eq!(
         serde_json::from_str::<WorkOp>(older).unwrap(),
         WorkOp::KeptCreate {
+            agent: None,
+            prompt: None,
             branch: Some("feature/a".into()),
             backend: None,
             base: Some("main".into()),
+            cwd: None,
             yes: false,
         }
     );
     let dialog = WorkOp::KeptCreate {
+        agent: None,
+        prompt: None,
         branch: None,
         backend: None,
         base: None,
+        cwd: None,
         yes: false,
     };
     assert_eq!(

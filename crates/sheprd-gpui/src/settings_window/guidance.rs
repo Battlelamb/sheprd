@@ -11,10 +11,48 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
-pub(crate) fn apply(source: WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Response {
+/// Does `op` and hands `respond` the answer, once Settings is open when `op`
+/// shows it there.
+///
+/// Requests take effect in the order they came: each waits for any window
+/// still opening, as one that highlights waits for Settings, so a later
+/// request, such as a clear, is never undone by an earlier one finishing.
+pub(crate) fn apply(
+    source: WeakEntity<SheprdWindow>,
+    op: UiOp,
+    respond: impl FnOnce(Response) + 'static,
+    cx: &mut App,
+) {
+    crate::opening::settled(move |cx| apply_settled(source, op, respond, cx), cx);
+}
+
+fn apply_settled(
+    source: WeakEntity<SheprdWindow>,
+    op: UiOp,
+    respond: impl FnOnce(Response) + 'static,
+    cx: &mut App,
+) {
+    let shown = match plan(&source, op, cx) {
+        Ok(shown) => shown,
+        Err(response) => return respond(response),
+    };
+    open_now(source.clone(), cx);
+    crate::opening::settled(move |cx| respond(show(&source, shown, cx)), cx);
+}
+
+/// What Settings shows once it is open.
+struct Shown {
+    guide: Entity<agent_guidance::State>,
+    page: Option<Section>,
+    text: Option<String>,
+    target: Option<usize>,
+}
+
+/// What `op` shows in Settings, or its answer when it shows nothing there.
+fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Shown, Response> {
     let Some(owner) = source.upgrade() else {
         // i18n: data
-        return Response::error(ErrorCode::NoWindow, "The window closed");
+        return Err(Response::error(ErrorCode::NoWindow, "The window closed"));
     };
     let guide = owner.read(cx).agent_guidance.clone();
     let (page, text, target) = match op {
@@ -24,28 +62,28 @@ pub(crate) fn apply(source: WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) ->
         } => {
             guide.update(cx, |state, cx| state.clear(cx));
             // i18n: data
-            return Response::done("Cleared agent guidance");
+            return Err(Response::done("Cleared agent guidance"));
         }
         UiOp::Guide { text, highlight } => {
             if text
                 .as_ref()
                 .is_some_and(|text| !sheprd_remote_control::control::phone::valid_text(text))
             {
-                return Response::error(
+                return Err(Response::error(
                     ErrorCode::InvalidRequest,
                     // i18n: data
                     "Guidance must be nonblank and at most 500 characters",
-                );
+                ));
             }
             let target = match highlight {
                 Some(id) => match catalog::CATALOG.iter().position(|row| row.id == id) {
                     Some(index) => Some(index),
                     None => {
-                        return Response::error(
+                        return Err(Response::error(
                             ErrorCode::NotFound,
                             // i18n: data
                             "Unknown Settings row; use `ui settings` to list targets",
-                        );
+                        ));
                     }
                 },
                 None => None,
@@ -53,7 +91,7 @@ pub(crate) fn apply(source: WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) ->
             if target.is_none() {
                 guide.update(cx, |state, cx| state.update(text, None, cx));
                 // i18n: data
-                return Response::done("Updated agent guidance");
+                return Err(Response::done("Updated agent guidance"));
             }
             (None, text, target)
         }
@@ -66,21 +104,40 @@ pub(crate) fn apply(source: WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) ->
                 {
                     Some(section) => Some(section),
                     None => {
-                        return Response::error(
+                        return Err(Response::error(
                             ErrorCode::NotFound,
                             // i18n: data
                             "Unknown Settings page; use `ui settings` to list targets",
-                        );
+                        ));
                     }
                 },
                 None => None,
             };
             (section, None, None)
         }
-        // i18n: data
-        _ => return Response::error(ErrorCode::InvalidRequest, "Invalid guidance operation"),
+        _ => {
+            return Err(Response::error(
+                ErrorCode::InvalidRequest,
+                // i18n: data
+                "Invalid guidance operation",
+            ));
+        }
     };
-    open_now(source.clone(), cx);
+    Ok(Shown {
+        guide,
+        page,
+        text,
+        target,
+    })
+}
+
+fn show(source: &WeakEntity<SheprdWindow>, shown: Shown, cx: &mut App) -> Response {
+    let Shown {
+        guide,
+        page,
+        text,
+        target,
+    } = shown;
     let Some(handle) = cx.default_global::<SettingsWindowHandle>().window else {
         // i18n: data
         return Response::error(ErrorCode::Failed, "Could not open Settings");

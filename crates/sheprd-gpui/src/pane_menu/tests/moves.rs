@@ -13,10 +13,16 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
         view
     });
     cx.simulate_resize(size(px(800.), px(600.)));
-    let is_move = |action: &Action| {
+    let is_cli_move = |action: &Action| {
         matches!(
             action,
             Action::MoveToNewTab | Action::MoveToNewWorkspace | Action::MoveTo
+        )
+    };
+    let is_directional = |action: &Action| {
+        matches!(
+            action,
+            Action::MoveRight | Action::MoveLeft | Action::MoveUp | Action::MoveDown
         )
     };
     cx.update(|window, cx| {
@@ -25,7 +31,7 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
             v.open_pane_menu("inactive", Point::default(), window, cx);
             let pane = v.menu.pane.as_ref().unwrap();
             assert!(!pane.movable);
-            assert!(!pane.actions().iter().any(is_move));
+            assert!(!pane.actions().iter().any(is_cli_move));
             v.dismiss_menu(window, cx);
             v.move_focused_pane(window, cx);
             assert_eq!(v.menu.page, Some(Page::Pane));
@@ -45,7 +51,16 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
             v.open_pane_menu("inactive", Point::default(), window, cx);
             // One tab in one workspace: only the new places.
             let actions = v.menu.pane.as_ref().unwrap().actions();
-            assert_eq!(actions.iter().filter(|a| is_move(a)).count(), 2);
+            assert_eq!(actions.iter().filter(|a| is_cli_move(a)).count(), 2);
+            assert_eq!(actions.iter().filter(|a| is_directional(a)).count(), 0);
+            let pane = v.menu.pane.as_mut().unwrap();
+            pane.target.neighbors.up = Some("up".into());
+            pane.target.neighbors.right = Some("right".into());
+            let actions = pane.actions();
+            assert!(actions.iter().any(|a| matches!(a, Action::MoveUp)));
+            assert!(actions.iter().any(|a| matches!(a, Action::MoveRight)));
+            assert!(!actions.iter().any(|a| matches!(a, Action::MoveDown)));
+            assert!(!actions.iter().any(|a| matches!(a, Action::MoveLeft)));
             v.dismiss_menu(window, cx);
 
             let mut snapshot = snapshot();
@@ -63,7 +78,7 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
                     .unwrap()
                     .actions()
                     .iter()
-                    .filter(|a| is_move(a))
+                    .filter(|a| is_cli_move(a))
                     .count(),
                 3
             );

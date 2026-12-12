@@ -165,6 +165,19 @@ final class UIKitListTests: XCTestCase {
         XCTAssertNotNil(chrome.latestTurnId)
     }
 
+    /// A brief pins its goal, while the prompt panel gets the whole brief.
+    func testABriefPinsItsGoalAndKeepsItsWholeText() {
+        let brief = "Fix the widget refresh. It shows yesterday's forecast.\n\n## Steps\n- Read the fetch code\n- Add a test"
+        let prompt = ChatChromeState.prompt(brief, brief: true)
+        XCTAssertEqual(prompt.pinned, "Fix the widget refresh.")
+        XCTAssertTrue(prompt.full.hasPrefix("Fix the widget refresh. It shows"), prompt.full)
+        XCTAssertTrue(prompt.full.contains("Add a test"), prompt.full)
+
+        let typed = ChatChromeState.prompt("Make the copy shorter.", brief: false)
+        XCTAssertEqual(typed.pinned, "Make the copy shorter.")
+        XCTAssertEqual(typed.full, typed.pinned)
+    }
+
     func testModelFollowerPauseSuppressesUpdatesUntilResumed() {
         let follower = ModelFollower()
         var reads = 0

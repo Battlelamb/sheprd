@@ -74,6 +74,14 @@ impl SheprdWindow {
         for (scope, id, title) in renames {
             if Store::update(cx, |store| store.rename_kept(&scope, &id, &title)) {
                 changed = true;
+                // As the store keeps it, which may have cleaned it.
+                let label = cx
+                    .try_global::<Store>()
+                    .and_then(|store| store.kept_workspace(&scope, &id))
+                    .map(|workspace| workspace.label.clone());
+                if let Some(label) = label {
+                    Self::note_prompt_name(&scope, &id, &label, cx);
+                }
             }
         }
         if changed {

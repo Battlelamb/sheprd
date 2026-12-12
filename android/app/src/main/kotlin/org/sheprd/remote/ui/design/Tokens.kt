@@ -151,6 +151,7 @@ object Tokens {
         val unreadDot = 8.dp
         val workspaceMark = 10.dp
         val iconCircle = 36.dp
+        val composerButton = 40.dp
         val tapTargetIOS = 44.dp
         val tapTargetAndroid = 48.dp
     }

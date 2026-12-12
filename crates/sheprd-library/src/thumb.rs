@@ -1,6 +1,6 @@
-//! Small JPEG previews of pictures, which travel between computers with
-//! their items. A picture is decoded within bounds, since its bytes come
-//! from a chat.
+//! Small JPEG previews of pictures and of pages as they showed, which
+//! travel between computers with their items. A picture is decoded within
+//! bounds, since its bytes come from a chat.
 use image::{
     DynamicImage, ImageReader, Limits, RgbImage, codecs::jpeg::JpegEncoder, imageops::FilterType,
 };
@@ -15,6 +15,25 @@ const MAX_ALLOC: u64 = 256 * 1024 * 1024;
 
 /// A preview of the picture in `bytes`; `None` when it does not decode.
 pub(crate) fn of(bytes: &[u8]) -> Option<Vec<u8>> {
+    encode(decode(bytes)?)
+}
+
+/// A preview of a page from a picture of it as it showed: its top left
+/// corner, [`PAGE_SHAPE`] as tall as it is wide where the page reaches, as
+/// a card shows where a page starts, its title, rather than a strip of it.
+pub(crate) fn of_page(bytes: &[u8]) -> Option<Vec<u8>> {
+    let picture = decode(bytes)?;
+    let (width, height) = (picture.width(), picture.height());
+    let tallest = width.saturating_mul(PAGE_SHAPE.0) / PAGE_SHAPE.1;
+    let widest = height.saturating_mul(PAGE_SHAPE.1) / PAGE_SHAPE.0;
+    let (width, height) = (width.min(widest.max(1)), height.min(tallest.max(1)));
+    encode(picture.crop_imm(0, 0, width, height))
+}
+
+/// A page's preview is three fourths as tall as it is wide.
+const PAGE_SHAPE: (u32, u32) = (3, 4);
+
+fn decode(bytes: &[u8]) -> Option<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -23,7 +42,10 @@ pub(crate) fn of(bytes: &[u8]) -> Option<Vec<u8>> {
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
-    let picture = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+fn encode(picture: DynamicImage) -> Option<Vec<u8>> {
     let small = if picture.width().max(picture.height()) > SIDE {
         picture.resize(SIDE, SIDE, FilterType::Triangle)
     } else {

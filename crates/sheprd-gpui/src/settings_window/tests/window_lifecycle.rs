@@ -3,14 +3,22 @@ use super::*;
 #[gpui::test]
 fn singleton_reactivation_and_close_preserve_source(cx: &mut TestAppContext) {
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
-    cx.update(|cx| {
+    let (weak, original) = cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         let original = source
             .update(cx, |view, window, cx| (view.menu.page, window.focused(cx)))
             .unwrap();
         open_fixture(weak.clone(), cx);
+        (weak, original)
+    });
+    cx.run_until_parked();
+    let first = cx.update(|cx| {
         let first = cx.global::<SettingsWindowHandle>().window.unwrap();
         open_fixture(weak, cx);
+        first
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
         assert_eq!(cx.windows().len(), 2);
         assert_eq!(cx.global::<SettingsWindowHandle>().window.unwrap(), first);
         first
@@ -108,15 +116,23 @@ fn explicit_open_retargets_after_source_closes_but_not_during_integration_work(
 ) {
     let first = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let second = cx.add_window(crate::sidebar::layout_tests::fixture_window);
-    let (settings, next) = cx.update(|cx| {
+    let (original, next) = cx.update(|cx| {
         let original = first.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         let next = second.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(original.clone(), cx);
+        (original, next)
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         first
             .update(cx, |source, _, _| source.integrations.busy = true)
             .unwrap();
         open_fixture(next.clone(), cx);
+        settings
+    });
+    cx.run_until_parked();
+    let (settings, next) = cx.update(|cx| {
         assert_eq!(
             settings.read(cx).unwrap().source.entity_id(),
             original.entity_id()
@@ -129,6 +145,9 @@ fn explicit_open_retargets_after_source_closes_but_not_during_integration_work(
     cx.run_until_parked();
     cx.update(|cx| {
         open_fixture(next.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
         assert_eq!(
             cx.global::<SettingsWindowHandle>().window.unwrap(),
             settings
@@ -152,6 +171,9 @@ fn categories_reset_scroll_without_touching_main_menu(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         for &section in Section::ALL {
             settings
@@ -176,7 +198,7 @@ fn new_window_target_survives_source_close_and_tracks_live_source(cx: &mut TestA
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let original = ConnectTarget::Socket("/unused-original.sock".into());
     let current = ConnectTarget::Socket("/unused-current.sock".into());
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = source
             .update(cx, |view, _, cx| {
                 view.endpoints[0].connection.target = original.clone();
@@ -184,6 +206,9 @@ fn new_window_target_survives_source_close_and_tracks_live_source(cx: &mut TestA
             })
             .unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         source
             .update(cx, |view, _, _| {

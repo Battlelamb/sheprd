@@ -8,15 +8,14 @@ fn the_about_box_draws_only_messages() {
     under_en_xa("about en-XA leak", |cx, recorder| {
         let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| view.update(cx, |view, cx| view.open_about(window, cx)));
         cx.update(|window, _| window.refresh());
         draw(cx);
         let names = [
             "Sheprd",
-            "Herdr",
-            "herdr.dev",
-            "GitHub",
+            HOMEPAGE_LABEL,
+            REPOSITORY_LABEL,
             AUTHOR,
             LICENSE,
             COPYRIGHT_YEAR,

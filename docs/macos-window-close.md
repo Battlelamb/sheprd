@@ -16,7 +16,7 @@ adapter's state while preserving any outer KVO subclass. Until AppKit removes
 its observer, accessibility queries fall through to the original view methods.
 An ordinary unobserved view still returns to its original class on close.
 
-GPUI 0.3.10 requires `accesskit_macos` 0.26 and AccessKit's 0.24 tree types.
+GPUI 0.3.0 requires `accesskit_macos` 0.26 and AccessKit's 0.24 tree types.
 The published fix in `accesskit_macos` 0.27.2 uses AccessKit 0.25 tree types.
 The workspace patches GPUI's 0.26 dependency with a backport kept on the
 [`sheprd/macos-0.26.3-kvo-close`](https://github.com/sheprd-labs/accesskit/tree/sheprd/macos-0.26.3-kvo-close)

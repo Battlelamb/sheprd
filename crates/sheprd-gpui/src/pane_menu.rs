@@ -11,8 +11,10 @@ use sheprd_client::{Method, protocol::ClientShellSnapshot};
 
 pub(crate) mod carry;
 mod moves;
+mod neighbors;
 mod processes;
 // The Ports section shows its processes' usage the same way.
+use neighbors::Neighbors;
 pub(crate) use processes::{PaneProcesses, cpu_text, memory_text};
 
 #[cfg(test)]
@@ -36,6 +38,8 @@ struct Target {
     right_click_passthrough: bool,
     /// Existing tabs, and new tabs in other workspaces, the pane can move to.
     choices: Vec<crate::pane_move::Choice>,
+    /// Adjacent panes in the captured surface, used for directional swaps.
+    neighbors: Neighbors,
     /// The repository holding the pane, which another device must have open.
     repository: Option<carry::PaneRepository>,
     /// Other devices the pane can move to, listed after `choices`.
@@ -70,6 +74,7 @@ impl Target {
             focused: focused.cloned(),
             right_click_passthrough: pane.right_click_passthrough,
             choices: crate::pane_move::choices(snapshot, &pane.tab_id),
+            neighbors: Neighbors::default(),
             repository: carry::PaneRepository::of(snapshot, &pane.workspace_id),
             devices: Vec::new(),
             favorite: None,
@@ -115,6 +120,10 @@ enum Action {
     MoveToNewWorkspace,
     /// Opens the picker of every destination.
     MoveTo,
+    MoveRight,
+    MoveLeft,
+    MoveUp,
+    MoveDown,
     EditScrollback,
     RightClick,
     Processes,
@@ -122,6 +131,17 @@ enum Action {
 }
 
 impl Action {
+    /// The adjacent pane a directional move trades places with.
+    fn neighbor(self, target: &Target) -> Option<&str> {
+        match self {
+            Self::MoveRight => target.neighbors.right.as_deref(),
+            Self::MoveLeft => target.neighbors.left.as_deref(),
+            Self::MoveUp => target.neighbors.up.as_deref(),
+            Self::MoveDown => target.neighbors.down.as_deref(),
+            _ => None,
+        }
+    }
+
     fn request(self, target: &Target) -> Option<(Method, Value)> {
         Some(match self {
             Self::SplitRight | Self::SplitDown => (
@@ -143,6 +163,15 @@ impl Action {
             Self::Zoom => (
                 Method::PaneZoom,
                 json!({"pane_id": target.pane, "mode": if target.zoomed { "off" } else { "on" }}),
+            ),
+            // Herdr refuses a `pane move` within one tab (`same_tab`), so a
+            // directional move trades places with the adjacent pane instead.
+            Self::MoveRight | Self::MoveLeft | Self::MoveUp | Self::MoveDown => (
+                Method::PaneSwap,
+                json!({
+                    "source_pane_id": target.pane,
+                    "target_pane_id": self.neighbor(target)?,
+                }),
             ),
             Self::RightClick => (
                 Method::PaneInputSet,
@@ -175,6 +204,10 @@ impl Action {
             Self::MoveToNewTab => fl!("pane-menu-move-to-new-tab"),
             Self::MoveToNewWorkspace => fl!("pane-menu-move-to-new-workspace"),
             Self::MoveTo => fl!("pane-menu-move-to"),
+            Self::MoveRight => fl!("pane-menu-move-right"),
+            Self::MoveLeft => fl!("pane-menu-move-left"),
+            Self::MoveUp => fl!("pane-menu-move-up"),
+            Self::MoveDown => fl!("pane-menu-move-down"),
             Self::EditScrollback => fl!("pane-menu-edit-scrollback"),
             Self::RightClick if target.right_click_passthrough => {
                 fl!("pane-menu-right-click-menu")
@@ -196,6 +229,10 @@ const ACTIONS: &[Action] = &[
     Action::MoveToNewTab,
     Action::MoveToNewWorkspace,
     Action::MoveTo,
+    Action::MoveRight,
+    Action::MoveLeft,
+    Action::MoveUp,
+    Action::MoveDown,
     Action::EditScrollback,
     Action::RightClick,
     Action::Processes,
@@ -219,6 +256,12 @@ impl PaneMenu {
                     self.movable
                         && !(self.target.choices.is_empty() && self.target.devices.is_empty())
                 }
+                // A direction is offered only when the pane has a neighbor
+                // there to trade places with.
+                Action::MoveRight => self.target.neighbors.right.is_some(),
+                Action::MoveLeft => self.target.neighbors.left.is_some(),
+                Action::MoveUp => self.target.neighbors.up.is_some(),
+                Action::MoveDown => self.target.neighbors.down.is_some(),
                 Action::Processes => self.daemon.is_some(),
                 _ => true,
             })
@@ -246,6 +289,31 @@ pub(super) struct PaneMenu {
 }
 
 impl SheprdWindow {
+    /// A sidebar click navigates before the new surface arrives. Refresh an
+    /// open menu from the authoritative current surface, not the old frame.
+    pub(crate) fn refresh_pane_menu_neighbors(&mut self, cx: &mut Context<Self>) {
+        if self.menu.page != Some(Page::Pane) {
+            return;
+        }
+        let ready = self.input_ready() && self.menu_target_current();
+        let Some(menu) = &mut self.menu.pane else {
+            return;
+        };
+        let next = if ready {
+            self.live
+                .surface
+                .as_ref()
+                .map(|surface| Neighbors::of(surface, &menu.target.pane))
+                .unwrap_or_default()
+        } else {
+            Neighbors::default()
+        };
+        if menu.target.neighbors != next {
+            menu.target.neighbors = next;
+            cx.notify();
+        }
+    }
+
     pub(super) fn open_pane_menu_at(
         &mut self,
         position: Point<Pixels>,
@@ -287,6 +355,9 @@ impl SheprdWindow {
         else {
             return;
         };
+        if let Some(surface) = &self.live.surface {
+            target.neighbors = Neighbors::of(surface, &target.pane);
+        }
         target.devices = self.carry_devices(target.repository.as_ref());
         target.favorite = self.pane_favorite(&target.pane);
         if !self.open_menu(window, cx) {

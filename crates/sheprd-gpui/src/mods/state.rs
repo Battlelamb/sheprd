@@ -290,40 +290,42 @@ impl SheprdWindow {
                 tasks_more,
                 changed_more: more_label(changed_count),
                 review_issues: fl!("reviews-rail-issues"),
-                review_open_count: review_labels.0,
-                review_footer: review_labels.1,
+                review_open_count: review_labels.summary,
+                review_footer: review_labels.footer,
                 review_refresh: fl!("reviews-rail-refresh"),
                 review_trigger: fl!("reviews-rail-trigger"),
                 review_triggering: fl!("reviews-rail-triggering"),
-                review_more: review_labels.2,
+                review_more: review_labels.more,
+                review_resolved: review_labels.resolved,
             },
         }
     }
 
-    /// The review section's summary, footer, and `+N more` labels.
+    /// The review section's summary, footer, `+N more`, and resolved labels.
     #[cfg(feature = "reviews")]
-    fn chat_review_labels(&self, chat: &ChatPane) -> (String, String, String) {
+    fn chat_review_labels(&self, chat: &ChatPane) -> ReviewLabels {
         let Some((reviews, targets, _)) = self.chat_reviews(chat) else {
-            return Default::default();
+            return ReviewLabels::default();
         };
+        let footer = reviews.footer_label(targets.first().map(|t| t.pr_number));
         let needs_sign_in = reviews.services.iter().any(|s| s.needs_sign_in);
         if !reviews.has_content() && !needs_sign_in {
-            return (
-                String::new(),
-                reviews.footer_label(targets.first().map(|t| t.pr_number)),
-                String::new(),
-            );
+            return ReviewLabels {
+                footer,
+                ..ReviewLabels::default()
+            };
         }
-        (
-            reviews.summary_label(),
-            reviews.footer_label(targets.first().map(|t| t.pr_number)),
-            reviews.more_label(RAIL_ROWS),
-        )
+        ReviewLabels {
+            summary: reviews.summary_label(),
+            footer,
+            more: reviews.more_label(RAIL_ROWS),
+            resolved: fl!("reviews-rail-resolved", count = reviews.resolved.len()),
+        }
     }
 
     #[cfg(not(feature = "reviews"))]
-    fn chat_review_labels(&self, _chat: &ChatPane) -> (String, String, String) {
-        Default::default()
+    fn chat_review_labels(&self, _chat: &ChatPane) -> ReviewLabels {
+        ReviewLabels::default()
     }
 
     #[cfg(feature = "reviews")]
@@ -395,6 +397,12 @@ impl SheprdWindow {
                 .collect(),
             review_findings: pick(false),
             security_findings: pick(true),
+            resolved_findings: reviews
+                .resolved
+                .iter()
+                .take(MAX_CHAT_ITEMS)
+                .map(map_finding)
+                .collect(),
         })
     }
 
@@ -402,6 +410,15 @@ impl SheprdWindow {
     fn chat_reviews_mod_state(&self, _chat: &ChatPane) -> Option<sheprd_mods::ChatReviews> {
         None
     }
+}
+
+/// The review section's host-made labels.
+#[derive(Default)]
+struct ReviewLabels {
+    summary: String,
+    footer: String,
+    more: String,
+    resolved: String,
 }
 
 fn more_label(count: usize) -> String {

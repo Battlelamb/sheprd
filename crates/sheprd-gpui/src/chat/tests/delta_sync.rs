@@ -42,7 +42,9 @@ fn session_applies_delta_snapshot_without_resetting_snapshot_counter() {
         .unwrap();
     assert_eq!(session.snapshots(), 1);
     let keys_before = session.keys();
-    assert_eq!(keys_before, vec![(EntryId(1), 0), (EntryId(2), 0)]);
+    // The reply the running turn still writes is marked as such.
+    let streaming = crate::chat::session::STREAMING;
+    assert_eq!(keys_before, vec![(EntryId(1), 0), (EntryId(2), streaming)]);
 
     let mut next_meta = session.transcript().meta();
     next_meta.status = Status::Idle;
@@ -86,6 +88,8 @@ fn session_applies_delta_snapshot_without_resetting_snapshot_counter() {
     assert_eq!(keys_after[0], (EntryId(1), 0));
     assert!(keys_after[1].1 > 0);
     assert!(keys_after[2].1 > 0);
+    // The turn ended: no reply is marked as being written.
+    assert!(keys_after.iter().all(|(_, key)| key & streaming == 0));
 }
 
 #[test]

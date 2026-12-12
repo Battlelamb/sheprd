@@ -24,7 +24,7 @@ fn the_ports_section_and_its_question_show_only_messages_under_en_xa() {
         });
         cx.simulate_resize(size(px(1100.), px(700.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.show_activity_panel(ActivityPanel::Ports, window, cx)
@@ -47,7 +47,7 @@ fn the_ports_section_and_its_question_show_only_messages_under_en_xa() {
         assert_translated("Ports", &recorder.take(), &data);
 
         // Open the slide-over inspector pane and confirm every label is translated.
-        recorder.take();
+        recorder.baseline();
         let first_row = cx.debug_bounds("local-port-0").unwrap().center();
         cx.simulate_click(first_row, gpui::Modifiers::default());
         cx.update(|window, _| window.refresh());
@@ -55,7 +55,7 @@ fn the_ports_section_and_its_question_show_only_messages_under_en_xa() {
         assert!(cx.debug_bounds("local-ports-inspector").is_some());
         assert_translated("Ports > Inspector", &recorder.take(), &data);
 
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.ask_to_signal_ports(
@@ -75,7 +75,7 @@ fn the_ports_section_and_its_question_show_only_messages_under_en_xa() {
         // Windows shows only that the section is unsupported.
         #[cfg(unix)]
         {
-            recorder.take();
+            recorder.baseline();
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
                     view.dismiss_menu(window, cx);

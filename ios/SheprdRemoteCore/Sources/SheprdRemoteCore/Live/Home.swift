@@ -47,6 +47,14 @@ public struct Home: Codable, Hashable, Sendable {
     public var machines: [Machine]?
     /// Active remote host displays and ADB-connected Android devices; older computers leave it out.
     public var displays: [Display]?
+    /// Secrets that commands run in chats there ask for, which no transcript
+    /// shows; older computers leave them out.
+    public var secrets: [Secret]?
+
+    /// The secrets commands ask for in the chat in `pane`.
+    public func secrets(forPane pane: String) -> [Secret] {
+        (secrets ?? []).filter { $0.pane == pane }
+    }
 
     /// Active virtual machines, empty from older computers.
     public var activeMachines: [Machine] { machines ?? [] }
@@ -86,7 +94,7 @@ public struct Home: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, signatures
+        case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, secrets, signatures
         case shortcutsMs = "shortcuts_ms"
         case recentWorkspace = "recent_workspace"
         case githubHosts = "github_hosts"
@@ -240,6 +248,36 @@ public struct Home: Codable, Hashable, Sendable {
             case hostId = "host_id"
             case actionSeq = "action_seq"
             case lastAction = "last_action"
+        }
+    }
+
+    /// A secret `sheprd modal secret` asks for in the chat in `pane`.
+    public struct Secret: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var pane: String
+        public var key: String
+        public var dest: String
+        public var title: String
+
+        public init(id: String, pane: String, key: String, dest: String, title: String) {
+            self.id = id
+            self.pane = pane
+            self.key = key
+            self.dest = dest
+            self.title = title
+        }
+
+        /// What its card shows, as a `:::secret` block's does.
+        public var interaction: AgentInteraction {
+            AgentInteraction(
+                directive: .secret,
+                scope: .window,
+                title: title,
+                body: "",
+                cue: nil,
+                autoClear: true,
+                payload: .secret(key: key, dest: dest, saveKeychain: false)
+            )
         }
     }
 

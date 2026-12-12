@@ -48,7 +48,7 @@ fn review_shows_only_messages_and_the_checkout_under_en_xa() {
         let (view, cx) = window(cx, None);
         cx.simulate_resize(size(px(2000.), px(1400.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         let data = data();
 
         let mut loaded = many_files();

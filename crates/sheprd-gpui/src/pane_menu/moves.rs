@@ -150,6 +150,20 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(source) = self.menu.pane.as_ref().map(|pane| pane.target.pane.clone()) else {
+            return;
+        };
+        self.move_pane_from(source, destination, window, cx);
+    }
+
+    /// Moves `source` beside an explicit target pane or to another tab.
+    pub(super) fn move_pane_from(
+        &mut self,
+        source: String,
+        destination: Destination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self
             .menu
             .pane
@@ -165,13 +179,20 @@ impl SheprdWindow {
                 .snapshot
                 .as_ref()
                 .ok_or(crate::Error::NotConnected)?;
+            if !snapshot.panes.iter().any(|pane| {
+                pane.pane_id == source
+                    && pane.tab_id == target.tab
+                    && pane.workspace_id == target.workspace
+            }) {
+                return Err(crate::Error::StalePane);
+            }
             if !destination.exists(snapshot) {
                 return Err(match destination {
                     Destination::NewTab { .. } => crate::Error::StaleWorkspace,
                     Destination::Tab { .. } | Destination::NewWorkspace => crate::Error::StaleTab,
                 });
             }
-            let request = pane_move::Request::new(target.pane.clone(), destination)?;
+            let request = pane_move::Request::new(source, destination)?;
             let host =
                 pane_move::host_for(&self.endpoints[self.selected_endpoint].connection.target)?;
             Ok::<_, crate::Error>((request, host))

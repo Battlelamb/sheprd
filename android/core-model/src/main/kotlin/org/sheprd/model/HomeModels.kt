@@ -35,6 +35,8 @@ data class Home(
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
     val machines: List<Machine> = emptyList(),
     val displays: List<Display> = emptyList(),
+    /** Secrets that commands run in chats there ask for; older computers leave them out. */
+    val secrets: List<Secret> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
 
@@ -97,6 +99,16 @@ data class Home(
             displayId = id,
         )
     }
+
+    /** A secret `sheprd modal secret` asks for in the chat in [pane], which no transcript shows. */
+    @Serializable
+    data class Secret(
+        val id: String,
+        val pane: String,
+        val key: String,
+        val dest: String,
+        val title: String,
+    )
 
     @Serializable
     data class Tags(
@@ -243,8 +255,19 @@ data class Home(
         val status: AgentStatus = AgentStatus.UNKNOWN,
         val favorite: Boolean? = null,
         val unread: Boolean? = null,
+        /** The terminal backend its pane runs on (`herdr`, `herdr-core`, `tmux`); absent from older computers. */
+        val backend: String? = null,
         val summary: Summary? = null,
-    )
+    ) {
+        /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */
+        val backendName: String?
+            get() = when (backend) {
+                null -> null
+                "herdr" -> "Herdr 1"
+                "herdr-core" -> "Herdr 2"
+                else -> backend
+            }
+    }
 
     @Serializable
     data class Summary(

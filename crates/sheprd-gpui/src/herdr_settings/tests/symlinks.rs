@@ -3,7 +3,7 @@ use std::os::unix::fs::symlink;
 
 #[test]
 fn dotfile_links_are_read_and_saved_through_without_replacing_the_link() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let store = temp.path().join("dotfiles/herdr");
     fs::create_dir_all(&store)?;
     let target = store.join("config.toml");
@@ -31,7 +31,7 @@ fn dotfile_links_are_read_and_saved_through_without_replacing_the_link() -> anyh
 
 #[test]
 fn linked_config_directories_are_followed() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let store = temp.path().join("dotfiles/herdr");
     fs::create_dir_all(&store)?;
     fs::write(store.join("config.toml"), "[ui.sound]\nenabled = false\n")?;
@@ -54,7 +54,7 @@ fn linked_config_directories_are_followed() -> anyhow::Result<()> {
 
 #[test]
 fn parent_steps_after_a_link_resolve_like_the_kernel() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     fs::create_dir_all(temp.path().join("a/b"))?;
     fs::write(
         temp.path().join("a/config.toml"),
@@ -77,7 +77,7 @@ fn parent_steps_after_a_link_resolve_like_the_kernel() -> anyhow::Result<()> {
 
 #[test]
 fn links_to_the_snapshot_directory_are_followed() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let parent = temp.path().join("config");
     fs::create_dir(&parent)?;
     let path = parent.join("config.toml");
@@ -95,7 +95,7 @@ fn links_to_the_snapshot_directory_are_followed() -> anyhow::Result<()> {
 
 #[test]
 fn a_link_created_after_an_empty_load_is_followed() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let target = temp.path().join("target");
     fs::create_dir(&target)?;
     let alias = temp.path().join("alias");
@@ -109,7 +109,7 @@ fn a_link_created_after_an_empty_load_is_followed() -> anyhow::Result<()> {
 
 #[test]
 fn dangling_links_are_refused() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let target = temp.path().join("dotfiles/config.toml");
     let path = temp.path().join("config.toml");
     symlink(&target, &path)?;
@@ -124,7 +124,7 @@ fn dangling_links_are_refused() -> anyhow::Result<()> {
 
 #[test]
 fn links_in_directories_others_can_write_are_refused() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let private = temp.path().join("private");
     fs::create_dir(&private)?;
     fs::write(private.join("config.toml"), "[ui.sound]\nenabled = true\n")?;

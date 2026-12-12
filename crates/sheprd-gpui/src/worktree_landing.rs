@@ -5,8 +5,10 @@
 //! first next time, in every window and across runs.
 
 mod backend;
+mod prompt;
 mod remembered;
 
+pub(crate) use prompt::Kept;
 pub(crate) use remembered::Remembered;
 #[cfg(test)]
 use remembered::{Saved, parse};
@@ -47,6 +49,27 @@ pub(crate) enum Landing {
 }
 
 impl Landing {
+    /// Its tile's key, unique among the tiles, its name and its icon.
+    pub(crate) fn face(self) -> (String, String, &'static str) {
+        match self {
+            Self::Terminal => (
+                "terminal".to_owned(),
+                fl!("worktree-landing-shell"),
+                "icons/terminal.svg",
+            ),
+            Self::Agent(kind) => (
+                kind.name().to_owned(),
+                kind.name().to_owned(),
+                crate::icons::AgentIcon::from_identity(Some(kind.name())).path(),
+            ),
+            Self::Chat(agent) => (
+                format!("chat-{}", agent.name()),
+                fl!("worktree-landing-chat-agent", agent = agent.display_name()),
+                crate::icons::AgentIcon::from_identity(Some(agent.name())).path(),
+            ),
+        }
+    }
+
     fn agent(self) -> Option<AgentKind> {
         match self {
             Self::Terminal | Self::Chat(_) => None,
@@ -114,6 +137,8 @@ pub(crate) struct Picker {
     host: Host,
     /// Set when the dialog closes, ending a lookup still running.
     cancelled: Arc<AtomicBool>,
+    /// What the agent is asked first, read from the dialog as it submits.
+    pub(crate) prompt: Option<String>,
 }
 
 impl Drop for Picker {
@@ -135,6 +160,7 @@ impl Picker {
             allowed: ChatAgents::default(),
             host,
             cancelled: Arc::new(AtomicBool::new(false)),
+            prompt: None,
         };
         picker.allow_chats(chats);
         picker
@@ -329,14 +355,20 @@ fn agent_name(kind: AgentKind) -> String {
 pub(crate) struct Launch {
     landing: Landing,
     host: Host,
+    /// What the agent is asked first, sent once it is ready.
+    prompt: Option<String>,
 }
 
 impl Launch {
-    /// `picker`'s choice.
+    /// `picker`'s choice. A shell has no agent to ask, so it keeps no prompt.
     pub(crate) fn new(picker: &Picker) -> Self {
         Self {
             landing: picker.chosen,
             host: picker.host.clone(),
+            prompt: picker
+                .prompt
+                .clone()
+                .filter(|_| picker.chosen != Landing::Terminal),
         }
     }
 }
@@ -473,22 +505,31 @@ impl SheprdWindow {
         };
         Remembered::record(launch.landing, cx);
         if let Landing::Chat(agent) = launch.landing {
-            return self.land_chat(launch.host, pane, agent, cx);
+            return match launch.prompt {
+                Some(prompt) => self.land_prompted_chat(launch.host, pane, agent, prompt, cx),
+                None => self.land_chat(launch.host, pane, agent, cx),
+            };
         }
         let Some(kind) = launch.landing.agent() else {
             return;
         };
         let (pane, terminal) = (pane.to_owned(), terminal.map(str::to_owned));
-        let host = launch.host;
+        let (host, prompt) = (launch.host, launch.prompt);
         let started = cx.background_executor().spawn(async move {
+            let cancelled = AtomicBool::new(false);
             sheprd_orchestrator::actions::start_agent(
                 &host,
                 kind,
                 &agent_name(kind),
                 &pane,
                 terminal.as_deref(),
-                &AtomicBool::new(false),
-            )
+                &cancelled,
+            )?;
+            if let Some(prompt) = prompt {
+                let started = sheprd_remote::work::Started::Herdr1 { pane_id: pane };
+                sheprd_remote::work::prompt(&host, &started, &prompt, &cancelled)?;
+            }
+            Ok::<_, crate::Error>(())
         });
         cx.spawn(async move |this, cx| {
             let Err(error) = started.await else {
@@ -517,22 +558,42 @@ impl SheprdWindow {
     /// shell input for a pane the client does not view, and this client may
     /// not have switched to the new workspace yet, or ever, when the dialog
     /// closed first.
-    fn land_chat(&mut self, host: Host, pane: &str, agent: Agent, cx: &mut Context<Self>) {
+    pub(super) fn land_chat(
+        &mut self,
+        host: Host,
+        pane: &str,
+        agent: Agent,
+        cx: &mut Context<Self>,
+    ) {
         let line = match self.chat_line(agent) {
             Ok(line) => line,
             Err(error) => {
+                // No chat reads a brief it was started with.
+                if let Some(brief) = self.chats.brief.clone() {
+                    cx.background_executor()
+                        .spawn(async move { brief.discard() })
+                        .detach();
+                }
                 let error = crate::Error::from(crate::chat::Error::from(error));
                 tracing::warn!(%error, agent = agent.name(), "Cannot start the new worktree's chat");
                 return self.land_failed(agent.display_name(), &error, cx);
             }
         };
         let pane = pane.to_owned();
+        // A brief the chat never started to read is deleted with it.
+        let brief = self.chats.brief.clone();
         let started = cx.background_executor().spawn(async move {
-            host.herdr_ok(
+            let started = host.herdr_ok(
                 crate::teleport::Step::Launch,
                 &chat_run_args(&pane, &line),
                 &AtomicBool::new(false),
-            )
+            );
+            if started.is_err()
+                && let Some(brief) = brief
+            {
+                brief.discard();
+            }
+            started
         });
         cx.spawn(async move |this, cx| {
             let Err(error) = started.await else {
@@ -547,7 +608,12 @@ impl SheprdWindow {
         .detach();
     }
 
-    fn land_failed(&mut self, agent: &str, error: &crate::Error, cx: &mut Context<Self>) {
+    pub(super) fn land_failed(
+        &mut self,
+        agent: &str,
+        error: &crate::Error,
+        cx: &mut Context<Self>,
+    ) {
         self.local_error = Some(fl!(
             "worktree-landing-failed",
             agent = agent,
@@ -566,6 +632,20 @@ impl SheprdWindow {
         chosen: Option<Landing>,
         label: Option<String>,
         checkout: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.land_kept_asking(chosen, label, checkout, None, window, cx);
+    }
+
+    /// [`Self::land_kept`], a terminal agent asked `prompt` first once it
+    /// is ready. A chat's prompt rides as its brief instead.
+    pub(crate) fn land_kept_asking(
+        &mut self,
+        chosen: Option<Landing>,
+        label: Option<String>,
+        checkout: PathBuf,
+        prompt: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -611,7 +691,7 @@ impl SheprdWindow {
                 kind,
                 name: &agent_name(kind),
                 model: None,
-                prompt: None,
+                prompt: prompt.as_deref(),
             };
             let started = sheprd_remote::work::start_agent(
                 &host,
@@ -747,23 +827,8 @@ impl SheprdWindow {
         let theme = &self.theme;
         let (foreground, surface) = (theme.foreground, theme.surface);
         let on = picker.chosen == landing;
-        let (key, name, icon): (String, SharedString, &'static str) = match landing {
-            Landing::Terminal => (
-                "terminal".to_owned(),
-                fl!("worktree-landing-shell").into(),
-                "icons/terminal.svg",
-            ),
-            Landing::Agent(kind) => (
-                kind.name().to_owned(),
-                kind.name().into(),
-                crate::icons::AgentIcon::from_identity(Some(kind.name())).path(),
-            ),
-            Landing::Chat(agent) => (
-                format!("chat-{}", agent.name()),
-                fl!("worktree-landing-chat-agent", agent = agent.display_name()).into(),
-                crate::icons::AgentIcon::from_identity(Some(agent.name())).path(),
-            ),
-        };
+        let (key, name, icon) = landing.face();
+        let name = SharedString::from(name);
         let hint = name.clone();
         let selector = format!("worktree-landing-{key}");
         div()

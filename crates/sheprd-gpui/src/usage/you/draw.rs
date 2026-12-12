@@ -48,46 +48,6 @@ impl SheprdWindow {
                 )
             })
             .child(machines::switch(look).children(ranges))
-            .when(self.usage_you.summary.is_some(), |row| {
-                row.child(self.usage_you_share_button(look, cx))
-            })
-    }
-
-    /// Copies the share card and opens X; says so at once while it draws.
-    fn usage_you_share_button(&self, look: &Look, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = look.theme;
-        let sharing = self.usage_you_sharing();
-        div()
-            .id("usage-you-share")
-            .debug_selector(|| "usage-you-share".into())
-            .px(px(10.))
-            .h(px(24.))
-            .flex()
-            .items_center()
-            .gap_1()
-            .rounded(px(crate::config::corners::CONTROL))
-            .bg(rgb(theme.ink(theme.palette[4])))
-            .text_color(rgb(theme.background))
-            .text_size(look.small())
-            .font_weight(FontWeight::SEMIBOLD)
-            .when(!sharing, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(|style| style.opacity(0.85))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.share_usage_you(cx)))
-            })
-            .when(sharing, |button| button.opacity(0.7))
-            .child(
-                svg()
-                    .path("icons/x-logo.svg")
-                    .size(px(11.))
-                    .text_color(rgb(theme.background)),
-            )
-            .child(if sharing {
-                fl!("usage-you-sharing")
-            } else {
-                fl!("usage-you-share")
-            })
     }
 
     /// The page's body below the header.
@@ -260,6 +220,14 @@ fn headline(paint: &Paint, summary: &Summary) -> Div {
                         fl!("usage-you-agents-note"),
                     ),
                 ))
+                .when(summary.daily.days > 0, |row| {
+                    row.child(tile(
+                        paint,
+                        fl!("usage-you-daily"),
+                        parts::duration(summary.daily.active_ms),
+                        fl!("usage-you-daily-note", days = summary.daily.days),
+                    ))
+                })
                 .child(tile(
                     paint,
                     fl!("usage-you-prompts"),

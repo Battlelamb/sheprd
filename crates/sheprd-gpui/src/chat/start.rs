@@ -162,13 +162,18 @@ pub(crate) fn command_line(
 /// environment, such as a new worktree's root pane: its path and the
 /// `[chat.env]` variables ride in the line. Read by `sh`, so not for
 /// Windows panes; `None` when a word holds a quote or control character.
+/// A `brief` the chat starts with is named before the agent.
 pub(crate) fn shell_line(
     agent: Agent,
     program: &Path,
     choice: AgentChoice,
     env: &BTreeMap<String, String>,
+    brief: Option<&super::brief::Brief>,
 ) -> Option<String> {
-    let words = shell_words(agent, program, choice, env)?;
+    let mut words = shell_words(agent, program, choice, env)?;
+    if let Some(brief) = brief {
+        brief.insert_into(&mut words);
+    }
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     sheprd_client::quoted_line(&words)
 }
@@ -215,6 +220,18 @@ pub(crate) fn remote_command_line(
         pi_program.name(),
         sheprd_client::shell_quote(&super::remote_program_script(&args))
     )
+}
+
+/// `line`, a [`remote_command_line`] whose words read the brief's file from
+/// [`super::brief::FILE_ENV`], with that variable set to the host's copy:
+/// a line typed into a pane has no environment of its own to carry it.
+pub(super) fn with_brief_file(line: &str, brief: &super::brief::Brief) -> String {
+    let file = format!(
+        " env {}={} ",
+        super::brief::FILE_ENV,
+        sheprd_client::shell_quote(&brief.program_file())
+    );
+    line.replacen(" env ", &file, 1)
 }
 
 /// The `tab.create` a chat runs in, labelled after its agent, with the
@@ -273,7 +290,7 @@ impl SheprdWindow {
     /// Looks for the program once, off the UI thread, and checks whether it
     /// accepts `--choose` and a brief before publishing it so no early start
     /// omits the one or gives the other to a program that refuses it.
-    pub(super) fn locate_chat_program(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn locate_chat_program(&mut self, cx: &mut Context<Self>) {
         if self.chats.program != Program::Unknown {
             return;
         }
@@ -359,17 +376,21 @@ impl SheprdWindow {
         if self.chat_agent_missing(agent) {
             return Err(Error::AgentMissing(agent));
         }
+        let brief = self.chats.brief.as_ref();
         match self.chat_route().ok_or(Error::NotLocal)? {
-            super::Route::Ssh(_) | super::Route::Remote(_) => Ok(remote_command_line(
-                agent,
-                None,
-                self.config.chat.pi_program,
-            )),
+            super::Route::Ssh(_) | super::Route::Remote(_) => {
+                let line = remote_command_line(agent, brief, self.config.chat.pi_program);
+                Ok(match brief {
+                    Some(brief) => with_brief_file(&line, brief),
+                    None => line,
+                })
+            }
             super::Route::Local => shell_line(
                 agent,
-                self.chats.program.found()?,
+                &self.local_brief_program()?,
                 self.chats.program_choice,
                 &self.app_chat_env(),
+                brief,
             )
             .ok_or(Error::Line),
         }
@@ -430,7 +451,12 @@ impl SheprdWindow {
     /// shows runs there, or it runs a custom command.
     pub(crate) fn like_chat(&self, key: &str) -> Option<(Agent, Settings)> {
         let transcript = self.chats.pane(key)?.session.transcript();
-        let agent = transcript
+        let agent = Self::home_agent(transcript)?;
+        Some((agent, Settings::of(agent, transcript)))
+    }
+
+    pub(super) fn home_agent(transcript: &sheprd_chat_protocol::Transcript) -> Option<Agent> {
+        transcript
             .harnesses
             .as_ref()
             .and_then(|harnesses| harnesses.current)
@@ -439,8 +465,7 @@ impl SheprdWindow {
                     .iter()
                     .copied()
                     .find(|agent| agent.display_name() == transcript.agent)
-            })?;
-        Some((agent, Settings::of(agent, transcript)))
+            })
     }
 
     /// This computer's program, refused when a brief starts the chat and it

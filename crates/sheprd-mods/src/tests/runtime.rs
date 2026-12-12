@@ -1,14 +1,14 @@
 use super::*;
 
-const COUNTER: &str = "local ui = require(\"@herdr/ui\")\n\
-    return herdr.mod {\n\
+const COUNTER: &str = "local ui = require(\"@sheprd/ui\")\n\
+    return sheprd.mod {\n\
       watch = { \"agents\", \"agents\" },\n\
       init = function() return { count = 0 } end,\n\
       update = function(state, msg)\n\
         if msg == \"add\" then state.count += 1 end\n\
         if msg == \"keep\" then return nil end\n\
-        if msg == \"later\" then return state, { herdr.timer(5, \"add\"), herdr.run(\"new_window\") } end\n\
-        herdr.log(\"got\", msg, state.count)\n\
+        if msg == \"later\" then return state, { sheprd.timer(5, \"add\"), sheprd.run(\"new_window\") } end\n\
+        sheprd.log(\"got\", msg, state.count)\n\
         return state\n\
       end,\n\
       view = function(state, app)\n\
@@ -92,8 +92,8 @@ fn unwatched_topics_are_absent_and_the_app_is_read_only() {
         demo.view(&agents(), SystemTime::UNIX_EPOCH).unwrap(),
         Some(text("nil"))
     );
-    let main = "local ui = require(\"@herdr/ui\")\n\
-        return herdr.mod { watch = { \"agents\" },\n\
+    let main = "local ui = require(\"@sheprd/ui\")\n\
+        return sheprd.mod { watch = { \"agents\" },\n\
           view = function(_, app) app.agents.all[1] = nil return ui.spacer() end }";
     let error = load(main)
         .unwrap()
@@ -104,7 +104,7 @@ fn unwatched_topics_are_absent_and_the_app_is_read_only() {
 
 #[test]
 fn now_is_the_callers_time() {
-    let main = view_mod("ui.text(tostring(herdr.now()))");
+    let main = view_mod("ui.text(tostring(sheprd.now()))");
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(90);
     assert_eq!(
         load(&main).unwrap().view(&State::default(), at).unwrap(),
@@ -119,11 +119,11 @@ fn require_loads_the_mods_own_modules_once() {
         (
             "main.luau",
             "local parts = require(\"./parts\")\nassert(require(\"parts\") == parts)\n\
-             return herdr.mod { view = function() return parts.label() end }",
+             return sheprd.mod { view = function() return parts.label() end }",
         ),
         (
             "parts.luau",
-            "local ui = require(\"@herdr/ui\")\nreturn { label = function() return ui.text(\"part\") end }",
+            "local ui = require(\"@sheprd/ui\")\nreturn { label = function() return ui.text(\"part\") end }",
         ),
     ]))
     .unwrap();
@@ -137,7 +137,7 @@ fn require_loads_the_mods_own_modules_once() {
 
 #[test]
 fn require_refuses_other_files_and_cycles() {
-    for name in ["main", "../other", "/etc/passwd", "@herdr/fs"] {
+    for name in ["main", "../other", "/etc/passwd", "@sheprd/fs", "@herdr/fs"] {
         let error = load(&format!("require(\"{name}\")")).unwrap_err();
         assert!(matches!(error, Error::Lua(_)), "{name}: {error:?}");
     }
@@ -157,11 +157,11 @@ fn the_spec_is_checked() {
     let error = load("return 1").unwrap_err();
     assert!(matches!(error, Error::NotAMod), "{error:?}");
     for main in [
-        "return herdr.mod { }",
-        "return herdr.mod { view = 1 }",
-        "return herdr.mod { view = function() end, render = function() end }",
-        "return herdr.mod { view = function() end, watch = { \"files\" } }",
-        "herdr.mod { view = function() end }\nreturn herdr.mod { view = function() end }",
+        "return sheprd.mod { }",
+        "return sheprd.mod { view = 1 }",
+        "return sheprd.mod { view = function() end, render = function() end }",
+        "return sheprd.mod { view = function() end, watch = { \"files\" } }",
+        "sheprd.mod { view = function() end }\nreturn sheprd.mod { view = function() end }",
     ] {
         let error = load(main).unwrap_err();
         assert!(matches!(error, Error::Lua(_)), "{main}: {error:?}");
@@ -179,8 +179,8 @@ fn a_mod_without_update_refuses_messages() {
 
 #[test]
 fn a_view_error_keeps_the_mod_usable() {
-    let main = "local ui = require(\"@herdr/ui\")\n\
-        return herdr.mod { init = function() return { fail = true } end,\n\
+    let main = "local ui = require(\"@sheprd/ui\")\n\
+        return sheprd.mod { init = function() return { fail = true } end,\n\
           update = function(state) state.fail = false return state end,\n\
           view = function(state) if state.fail then error(\"boom\") end return ui.spacer() end }";
     let mut demo = load(main).unwrap();
@@ -196,7 +196,7 @@ fn a_view_error_keeps_the_mod_usable() {
 
 #[test]
 fn globals_and_libraries_are_sealed() {
-    let error = load("herdr.run = nil").unwrap_err();
+    let error = load("sheprd.run = nil").unwrap_err();
     assert!(matches!(error, Error::Lua(_)), "{error:?}");
     load(&format!(
         "assert(os == nil and io == nil and print == nil and loadstring == nil)\n{}",
@@ -211,8 +211,8 @@ fn log_lines_are_bounded_without_copying_whole_arguments() {
     let main = format!(
         "local s = string.rep(\"x\", 1024 * 1024)\n\
          local args = table.create(1024, s)\n\
-         herdr.log(table.unpack(args))\n\
-         herdr.log(\"n\", 1, 2.5, true, nil, {{}}, setmetatable({{}}, {{ __tostring = function() return string.rep(\"y\", 1e6) end }}))\n{}",
+         sheprd.log(table.unpack(args))\n\
+         sheprd.log(\"n\", 1, 2.5, true, nil, {{}}, setmetatable({{}}, {{ __tostring = function() return string.rep(\"y\", 1e6) end }}))\n{}",
         view_mod("ui.spacer()")
     );
     let mut demo = load(&main).unwrap();
@@ -223,7 +223,7 @@ fn log_lines_are_bounded_without_copying_whole_arguments() {
 
 #[test]
 fn a_view_that_returns_nil_draws_nothing() {
-    let main = "return herdr.mod({ view = function() return nil end })";
+    let main = "return sheprd.mod({ view = function() return nil end })";
     assert_eq!(
         load(main)
             .unwrap()

@@ -259,3 +259,181 @@ fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestA
     assert_eq!(opens("chat-rail-pull-request-0", cx).as_deref(), Some(OWN));
     assert_eq!(opens("chat-rail-pull-request-1", cx).as_deref(), Some(URL));
 }
+
+#[gpui::test]
+fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
+    use crate::chat::rail_merge::{AUTO_MERGE, Armed, MERGE_NOW, MergeButton};
+    use std::time::Instant;
+    const OWN: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1400";
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let tree = snapshot.workspaces[0].worktree.as_mut().unwrap();
+        tree.key = crate::sidebar::layout_tests::REPO_KEY.into();
+    });
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![agent(1, "Opened it.")])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    let mut pull = PullRequest::parse(OWN).unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    transcript.pull_requests = vec![pull];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    let seed = |pr: crate::pull_request::PullRequest, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.seed_chat_own_pull_request("w1:p1", pr);
+            cx.notify();
+        });
+        poll(&view, &program, cx);
+    };
+
+    // A check failed: Merge now is disabled, says why, and offers to merge
+    // when ready.
+    let mut pr = crate::pull_request::fixture().unwrap();
+    pr.url = OWN.into();
+    seed(pr, cx);
+    assert!(cx.debug_bounds("chat-rail-pull-request-0").is_some());
+    let disabled = cx.debug_bounds(MERGE_NOW).expect("disabled merge now");
+    assert!(cx.debug_bounds("chat-rail-merge-why").is_some());
+    assert!(cx.debug_bounds(AUTO_MERGE).is_some());
+    cx.simulate_click(disabled.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(
+        !view.read_with(cx, |window, _| window.rail_merge.auto(OWN).is_some()),
+        "a disabled click turns nothing on"
+    );
+
+    // Green and clean, it offers the merge; the first click only arms it.
+    let mut pr = crate::pull_request::green_fixture().unwrap();
+    pr.url = OWN.into();
+    seed(pr, cx);
+    let button = cx.debug_bounds(MERGE_NOW).expect("merge now");
+    let state = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |window, _| {
+            let pr = window.rail_pull_request(OWN);
+            let armed = Armed {
+                pane: "w1:p1",
+                button: MERGE_NOW,
+                url: OWN,
+            };
+            window
+                .rail_merge
+                .button(armed, pr.as_deref(), Instant::now())
+        })
+    };
+    assert_eq!(state(cx), MergeButton::Ready);
+    cx.simulate_click(button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert_eq!(state(cx), MergeButton::Confirm);
+    assert!(
+        cx.debug_bounds(MERGE_NOW).is_some(),
+        "it waits for the second"
+    );
+
+    // Once in its merge queue, GitHub merges it: no controls.
+    let mut queued = crate::pull_request::green_fixture().unwrap();
+    queued.url = OWN.into();
+    queued.merge_queue = true;
+    queued.is_in_merge_queue = true;
+    seed(queued, cx);
+    assert!(cx.debug_bounds(MERGE_NOW).is_none());
+    assert!(cx.debug_bounds(AUTO_MERGE).is_none());
+}
+
+#[gpui::test]
+fn merge_when_ready_asks_the_agent_to_fix_then_merges(cx: &mut TestAppContext) {
+    use crate::chat::rail_merge::{AUTO_MERGE, MERGE_NOW};
+    const OWN: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1400";
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let tree = snapshot.workspaces[0].worktree.as_mut().unwrap();
+        tree.key = crate::sidebar::layout_tests::REPO_KEY.into();
+    });
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![agent(1, "Opened it.")])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    let mut pull = PullRequest::parse(OWN).unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    transcript.pull_requests = vec![pull];
+    let mut stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    // Each window tick drives it, as the poll task does.
+    let tick = |pr: Option<crate::pull_request::PullRequest>, cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, cx| {
+            if let Some(pr) = pr {
+                view.seed_chat_own_pull_request("w1:p1", pr);
+            }
+            view.update_rail_merge(cx);
+            cx.notify();
+        });
+        poll(&view, &program, cx);
+    };
+    let mut failing = crate::pull_request::fixture().unwrap();
+    failing.url = OWN.into();
+    tick(Some(failing.clone()), cx);
+
+    let button = cx.debug_bounds(AUTO_MERGE).expect("merge when ready");
+    cx.simulate_click(button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    tick(None, cx);
+    tick(None, cx);
+    let prompt = std::iter::from_fn(|| read(&mut stream)).find_map(|message| match message {
+        ClientMessage::Command {
+            command: sheprd_chat_protocol::Command::Prompt { text, .. },
+            ..
+        } => Some(text),
+        _ => None,
+    });
+    let prompt = prompt.expect("the failure went to the agent");
+    assert!(prompt.contains("\"ci/lint\""), "{prompt}");
+    let fixes = view.read_with(cx, |window, _| {
+        window.rail_merge.auto(OWN).map(|auto| auto.fixes)
+    });
+    assert_eq!(fixes, Some(1), "asked once for this head");
+    assert!(cx.debug_bounds("chat-rail-auto-merge-log").is_some());
+
+    // A click turns it off, and another back on.
+    let auto_on = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |window, _| window.rail_merge.auto(OWN).is_some())
+    };
+    let button = cx.debug_bounds(AUTO_MERGE).expect("merge when ready is on");
+    cx.simulate_click(button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(!auto_on(cx));
+    let button = cx.debug_bounds(AUTO_MERGE).expect("merge when ready");
+    cx.simulate_click(button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(auto_on(cx));
+
+    // The fix landed and everything passed: it starts merging by itself.
+    let mut green = crate::pull_request::green_fixture().unwrap();
+    green.url = OWN.into();
+    green.head_ref_oid = "fixed".into();
+    tick(Some(green), cx);
+    let on = view.read_with(cx, |window, _| window.rail_merge.auto(OWN).cloned());
+    let on = on.expect("still on until it merged");
+    assert_eq!(on.log.last().map(String::as_str), Some("Ready: merging"));
+    assert!(
+        cx.debug_bounds(MERGE_NOW).is_some(),
+        "it shows the merge running"
+    );
+}

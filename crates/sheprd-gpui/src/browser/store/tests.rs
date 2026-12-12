@@ -137,6 +137,7 @@ fn saved_tabs_round_trip_and_invalid_files_are_rejected() {
         .unwrap();
     let bytes = serde_json::to_vec(&Saved {
         synced: Default::default(),
+        mixed: Default::default(),
         tabs: store.tabs.clone(),
         workspaces: Vec::new(),
     })
@@ -252,6 +253,7 @@ fn saved_vs_code_tabs_round_trip_and_older_places_still_read() {
         .unwrap();
     let bytes = serde_json::to_vec(&Saved {
         synced: Default::default(),
+        mixed: Default::default(),
         tabs: store.tabs.clone(),
         workspaces: Vec::new(),
     })

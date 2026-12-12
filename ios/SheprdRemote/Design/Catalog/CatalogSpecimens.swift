@@ -141,13 +141,15 @@ struct SpecimenChat: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: Tokens.Space.m) {
                 NextStepPill(text: "Open the pull request", send: {}, edit: {}, dismiss: {})
-                HStack(alignment: .bottom, spacing: Tokens.Space.s) {
-                    IconCircleButton(systemImage: "plus", label: "Attach") {}
+                HStack(alignment: .bottom, spacing: 2) {
+                    IconCircleButton(systemImage: "plus", label: "Attach", inline: true) {}
                     ComposerField(placeholder: "Message Claude", text: $draft, focused: $focused) { _ in }
-                        .padding(.horizontal, Tokens.Space.xl).padding(.vertical, 11)
-                        .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
-                    IconCircleButton(systemImage: "stop.fill", label: "Stop", prominent: true, tint: Home.AgentStatus.blocked.color) {}
+                        .padding(.leading, 2).padding(.vertical, 11)
+                    Button {} label: { Image(systemName: "stop.fill") }.buttonStyle(ComposerCircleStyle()).accessibilityLabel("Stop")
                 }
+                .padding(2)
+                .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+                CreditLine(credit: DemoData.chatCredit(draft: ""))
             }
             .padding(.horizontal, Tokens.Space.l).padding(.bottom, Tokens.Space.m)
         }

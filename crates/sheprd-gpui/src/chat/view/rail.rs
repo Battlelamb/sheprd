@@ -13,6 +13,7 @@ mod components;
 mod controls;
 mod live_buttons;
 mod main_ci;
+mod merge_now;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;

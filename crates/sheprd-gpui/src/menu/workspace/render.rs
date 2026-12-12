@@ -94,10 +94,6 @@ impl SheprdWindow {
             }
             _ => None,
         };
-        // The form's chosen base, else what the daemon starts from.
-        let base_label = self
-            .form_base_label()
-            .unwrap_or_else(|| target.base_label().to_owned());
         // Until the daemon names the checkout there is nothing to confirm, and a
         // request already in flight leaves nothing to press either.
         let armed = (action != WorkspaceAction::DeleteWorktree
@@ -136,7 +132,13 @@ impl SheprdWindow {
             ),
             WorkspaceAction::NewWorktree => (
                 fl!("workspace-dialog-new-worktree-title"),
-                create_label(destination),
+                if destination == crate::dispatch::Destination::Here
+                    && self.worktree_prompt(cx).is_some()
+                {
+                    fl!("worktree-prompt-create").into()
+                } else {
+                    create_label(destination)
+                },
             ),
             WorkspaceAction::OpenWorktree => (
                 fl!("workspace-dialog-open-worktree-title"),
@@ -225,115 +227,10 @@ impl SheprdWindow {
                     count = target.close_members.len()
                 )))
             }
-            WorkspaceAction::NewWorktree => {
-                // Captions share a column so both fields start at the same edge.
-                let row = |caption: SharedString, field: AnyElement| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(font.size * 4.5))
-                                .text_color(rgb(theme.muted))
-                                .child(caption),
-                        )
-                        .child(div().flex_1().min_w_0().child(field))
-                };
-                if let Some(source) = &self.menu.worktree {
-                    // Set each frame, like the caption beside it, so the
-                    // accessible name follows a language change; unchanged
-                    // is a no-op.
-                    source.name.update(cx, |input, cx| {
-                        input.set_label(&fl!("worktree-source-name"), cx);
-                    });
-                }
-                body.children(self.menu.worktree.as_ref().map(|source| {
-                    row(
-                        fl!("workspace-dialog-name").into(),
-                        div()
-                            .debug_selector(|| "worktree-name".into())
-                            .child(source.name.clone())
-                            .into_any_element(),
-                    )
-                }))
-                .child(row(
-                    fl!("workspace-dialog-branch").into(),
-                    self.render_dialog_input(cx).into_any_element(),
-                ))
-                .child(row(
-                    fl!("workspace-dialog-base").into(),
-                    self.render_worktree_base(creating, cx),
-                ))
-                .children(self.menu.dispatch.as_ref().map(|picker| {
-                    // The picker's own captions, in English until dispatch's
-                    // text is messages.
-                    self.render_host_picker(picker, |caption, field| row(caption.into(), field), cx)
-                }))
-                .child(row(
-                    fl!("workspace-dialog-backend").into(),
-                    self.render_worktree_backend(creating, cx)
-                        .into_any_element(),
-                ))
-                .when(
-                    self.worktree_backend() == crate::menu::worktree_backend::Backend::T3,
-                    |body| body.child(fl!("workspace-dialog-t3-pair")),
-                )
-                // Agents start through this host's CLI, so only a checkout
-                // made here can land in one.
-                .children(
-                    self.menu
-                        .landing
-                        .as_ref()
-                        .filter(|_| {
-                            destination == crate::dispatch::Destination::Here
-                                && self.worktree_backend()
-                                    != crate::menu::worktree_backend::Backend::T3
-                        })
-                        .map(|picker| {
-                            row(
-                                fl!("workspace-dialog-lands-in").into(),
-                                self.render_landing(picker, cx),
-                            )
-                        }),
-                )
-                .child(match (dispatched, &sandbox) {
-                    (Some(host), _) if clones(host) => fl!(
-                        "workspace-dialog-creates-on-clone",
-                        base = base_label.as_str(),
-                        host = host.label.as_str(),
-                    ),
-                    (Some(host), _) => fl!(
-                        "workspace-dialog-creates-on",
-                        base = base_label.as_str(),
-                        host = host.label.as_str(),
-                    ),
-                    (None, Some(machine)) => fl!(
-                        "workspace-dialog-creates-in",
-                        machine = machine.as_str(),
-                        base = base_label.as_str(),
-                    ),
-                    (None, None) => {
-                        fl!("workspace-dialog-creates-here", base = base_label.as_str())
-                    }
-                })
-                .child(
-                    div()
-                        .debug_selector(|| "dialog-checkout".into())
-                        .rounded(px(crate::config::corners::CONTROL))
-                        .bg(rgb(theme.active))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .child(match (dispatched, &sandbox) {
-                            (Some(host), _) => {
-                                fl!("workspace-dialog-host-chooses", host = host.label.as_str())
-                            }
-                            (None, Some(_)) => fl!("workspace-dialog-its-daemon-chooses"),
-                            (None, None) => self.checkout_preview(),
-                        }),
-                )
-            }
+            WorkspaceAction::NewWorktree => body
+                .flex_1()
+                .min_h_0()
+                .child(self.render_new_worktree_form(destination, creating, cx)),
             WorkspaceAction::DeleteWorktree => body
                 .children(deletion.and_then(|deletion| deletion.merged).map(|number| {
                     div()
@@ -564,12 +461,41 @@ impl SheprdWindow {
                 div()
                     .debug_selector(|| "dialog-footer".into())
                     .flex()
+                    .items_center()
                     .justify_end()
                     .gap(px(8.))
                     .px(px(16.))
                     .py(px(12.))
                     .border_t_1()
                     .border_color(rgb(theme.active))
+                    // Where the branch form's checkout goes, beside its buttons.
+                    .when(
+                        action == WorkspaceAction::NewWorktree && !listing,
+                        |footer| {
+                            let creates =
+                                SharedString::from(self.new_worktree_creates(destination));
+                            let (foreground, surface) = (theme.foreground, theme.surface);
+                            footer.child(
+                                div()
+                                    .id("dialog-checkout")
+                                    .debug_selector(|| "dialog-checkout".into())
+                                    .tooltip(move |_, cx| {
+                                        cx.new(|_| crate::usage::Hint {
+                                            text: creates.clone(),
+                                            foreground,
+                                            surface,
+                                        })
+                                        .into()
+                                    })
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(font.size * 0.9))
+                                    .text_color(rgb(theme.subtext()))
+                                    .child(self.new_worktree_folder(destination)),
+                            )
+                        },
+                    )
                     .child(
                         button("dialog-cancel")
                             .role(Role::Button)
@@ -642,7 +568,7 @@ impl SheprdWindow {
 }
 
 /// The submit button of a dialog that may create on another host.
-fn create_label(destination: crate::dispatch::Destination<'_>) -> SharedString {
+pub(in crate::menu) fn create_label(destination: crate::dispatch::Destination<'_>) -> SharedString {
     match destination {
         crate::dispatch::Destination::Here => fl!("workspace-dialog-create").into(),
         crate::dispatch::Destination::Host(host) => {

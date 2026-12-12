@@ -21,7 +21,7 @@ const PADDING: f32 = 20.;
 const CARD_HEIGHT: f32 = 128.;
 const GAP: f32 = 10.;
 
-pub(super) fn kind_icon(kind: Kind) -> &'static str {
+pub(crate) fn kind_icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Media => "icons/library.svg",
         Kind::Mockup => "icons/code.svg",
@@ -485,11 +485,6 @@ impl SheprdWindow {
             .loaded
             .as_ref()
             .and_then(|loaded| loaded.thumbs.get(&item.id));
-        let badge = if item.is_video() {
-            Some(fl!("library-video"))
-        } else {
-            (item.kind == Kind::Mockup).then(|| fl!("library-live-page"))
-        };
         let picture = div()
             .relative()
             .w_full()
@@ -510,20 +505,7 @@ impl SheprdWindow {
                     .into_any_element(),
                 None => look.icon(kind_icon(item.kind), 28., theme.muted),
             })
-            .when_some(badge, |picture, badge| {
-                picture.child(
-                    div()
-                        .absolute()
-                        .right(px(6.))
-                        .bottom(px(6.))
-                        .px(px(6.))
-                        .rounded(px(corners::SMALL))
-                        .bg(rgb(theme.active))
-                        .text_color(rgb(theme.foreground))
-                        .text_size(look.tiny())
-                        .child(badge),
-                )
-            });
+            .children(badge(look, item).map(|badge| badge.right(px(6.)).bottom(px(6.))));
         cell(self.library_button("card", item, on, cx))
             .flex()
             .flex_col()
@@ -652,6 +634,34 @@ pub(crate) fn tile(look: &Look, item: &Item, side: f32) -> Div {
             Some(extension) => extension.to_uppercase().into_any_element(),
             None => look.icon(kind_icon(item.kind), side * 0.45, theme.subtext()),
         })
+}
+
+/// What a card's picture does not say, on a corner of it the caller places:
+/// that it is a video, or an HTML page.
+pub(crate) fn badge(look: &Look, item: &Item) -> Option<Div> {
+    let theme = &look.theme;
+    let (icon, text) = if item.is_video() {
+        (None, fl!("library-video"))
+    } else if item.kind == Kind::Mockup {
+        (Some(kind_icon(Kind::Mockup)), fl!("library-live-page"))
+    } else {
+        return None;
+    };
+    Some(
+        div()
+            .absolute()
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .px(px(5.))
+            .rounded(px(corners::SMALL))
+            .bg(rgb(theme.active))
+            .text_color(rgb(theme.foreground))
+            .text_size(look.tiny())
+            .font_weight(FontWeight::BOLD)
+            .children(icon.map(|icon| look.icon(icon, 10., theme.foreground)))
+            .child(text),
+    )
 }
 
 /// Says which machines' libraries could not be read.

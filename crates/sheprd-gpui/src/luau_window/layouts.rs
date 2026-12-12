@@ -62,6 +62,8 @@ const RESERVED_MOD_NAMES: &[&str] = &[
     "header",
     "host",
     "move_cue",
+    "new_worktree",
+    "panel",
     "shell",
     "sidebar",
     "status",

@@ -67,10 +67,11 @@ internal fun AgentSectionHeader(
     folded: Boolean,
     isFirst: Boolean,
     onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val isWorkspaceGroup = section.id !in BUILTIN_SECTION_IDS && " · " in section.title
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(top = if (isFirst) 4.dp else 14.dp, bottom = 6.dp)
             .clip(MaterialTheme.shapes.small)

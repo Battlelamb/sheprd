@@ -37,6 +37,7 @@ struct LiveMachineButton: View {
                     .font(.system(size: 13, weight: .semibold))
             }
             .foregroundStyle(active ? Color.accentColor : Color.primary)
+            .modifier(BarButtonFrame())
         }
         .accessibilityLabel(active ? "Hide live session for \(machine.name)" : "Show live session for \(machine.name)")
     }

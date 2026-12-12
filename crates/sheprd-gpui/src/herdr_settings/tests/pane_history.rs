@@ -18,7 +18,7 @@ fn pane_history_follows_herdr_default_and_ignores_invalid_values() -> anyhow::Re
 #[cfg(unix)]
 #[test]
 fn pane_history_edit_keeps_sibling_experiments_and_comments() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     fs::write(&path, "[ui]\ncopy_on_select = true\n")?;
     let settings = Settings::load_path(path.clone())?.save(Edit::PaneHistory(true))?;

@@ -22,6 +22,8 @@ pub(crate) enum Preference {
     ChatCodeLineNumbers(bool),
     /// `[chat] code_stripes`: whether code blocks alternate line backgrounds.
     ChatCodeStripes(bool),
+    /// `[chat] link_previews`: whether shared links' social cards are fetched.
+    ChatLinkPreviews(bool),
     /// `[chat] glide`: whether chats scroll smoothly to new output.
     ChatGlide(bool),
     /// `[chat] global_modals`: whether urgent agent modals float over all apps.
@@ -258,6 +260,9 @@ impl Config {
                 }
                 Preference::ChatCodeStripes(value) => {
                     (Some("chat"), "code_stripes", Some(value.into()))
+                }
+                Preference::ChatLinkPreviews(value) => {
+                    (Some("chat"), "link_previews", Some(value.into()))
                 }
                 Preference::ChatGlobalModals(value) => {
                     (Some("chat"), "global_modals", Some(value.into()))

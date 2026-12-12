@@ -25,6 +25,15 @@ cat >/dev/null
 "
 );
 
+/// As [`SCRIPT`], reading the tags without offering any.
+pub(crate) const READ_SCRIPT: &str = concat!(
+    crate::remote::program::find_program!(),
+    "\
+if [ -x \"$program\" ]; then \"$program\" tags 2>/dev/null || true; fi
+cat >/dev/null
+"
+);
+
 /// Where a device's daemon is reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Daemon {
@@ -33,11 +42,11 @@ pub(crate) enum Daemon {
     Remote(ConnectTarget),
 }
 
-/// Offers `offer` to the device's daemon and returns the tags that stand,
-/// or `None` when the device has no daemon that keeps tags.
+/// Offers `offer`, if any, to the device's daemon and returns the tags that
+/// stand, or `None` when the device has no daemon that keeps tags.
 pub(super) fn exchange(
     daemon: &Daemon,
-    offer: ComputerTags,
+    offer: Option<ComputerTags>,
     cancelled: &AtomicBool,
 ) -> Result<Option<ComputerTags>, Error> {
     match daemon {
@@ -45,14 +54,17 @@ pub(super) fn exchange(
             let Ok(state_dir) = remote::state_dir() else {
                 return Ok(None);
             };
-            Ok(Some(tags::exchange(&state_dir, Some(offer))?))
+            Ok(Some(tags::exchange(&state_dir, offer)?))
         }
         Daemon::Remote(target) => {
             let host = Host::new(target).map_err(|_| Error::Unsupported)?;
-            let input = serde_json::to_vec(&offer).map_err(Error::Answer)?;
+            let (script, input) = match &offer {
+                Some(offer) => (SCRIPT, serde_json::to_vec(offer).map_err(Error::Answer)?),
+                None => (READ_SCRIPT, Vec::new()),
+            };
             let mut output = Vec::new();
             host.stream(
-                SCRIPT,
+                script,
                 input.as_slice(),
                 &mut output,
                 ScriptLimits {

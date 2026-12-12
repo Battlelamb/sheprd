@@ -12,6 +12,7 @@ fn the_file_is_read_once_and_removed() {
     let find = Find {
         prompt: "Find “2206”".into(),
         places: "- Analytics · sheprd://chat/p1?on=local\n".into(),
+        ask: false,
     };
     let path = write(&find);
     assert_eq!(take(&path).unwrap(), find);
@@ -24,6 +25,7 @@ fn a_file_past_its_bounds_is_refused_and_still_removed() {
     let path = write(&Find {
         prompt: String::new(),
         places: "x".repeat(MAX_PLACES + 1),
+        ask: false,
     });
     assert!(matches!(take(&path), Err(Error::TooLong)));
     assert!(!path.exists());

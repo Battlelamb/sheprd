@@ -11,7 +11,8 @@ computer, and the repository. Search looks in all of them. **All**, **Media**,
 **Mockups**, **Files**, and **Links** narrow the list, as do the computer,
 repository, and sender menus. **Show in Chat** goes back to the chat while it
 is still open. A chat's side rail lists its own latest items under **Shared
-here**.
+here**. A picture there opens over the chat, newest first: the left and right
+arrow keys show the chat's others, and Escape closes it.
 
 ## What is kept
 
@@ -46,6 +47,23 @@ that computer read from others. They stay listed while it is offline. The
 files themselves stay where they were sent and are fetched when you open one,
 so that needs their computer to be connected. A computer needs a `sheprd-acp`
 with the `library` command; an older one is named on the page.
+
+## Previews of pages and links
+
+Pictures get a thumbnail as they are kept. An HTML page has no picture until it
+shows: the first time a chat draws one live (macOS and Linux X11), Sheprd takes
+a picture of its top left corner and keeps it as the page's thumbnail. A link
+gets the picture its site gives for links to it (`og:image`, else
+`twitter:image`) once a chat's **Shared here** lists it. Asking a site tells it
+this computer's address, so only public sites are asked, never this computer
+or its networks, redirects included, with no cookies and bounded answers.
+Settings > Chat > **Link previews** (`chat.link_previews`, on by default) turns
+that off. A preview made on any computer reaches the others, like any
+thumbnail.
+
+In **Shared here**, pictures and pages are cards, a page marked **HTML**. The
+newest link with a preview shows it large above its line, and older ones show
+it small at the right of theirs.
 
 ## Purging old files
 

@@ -120,7 +120,8 @@ fn a_refused_key_keeps_the_proposal_following_the_name(cx: &mut gpui::TestAppCon
         assert_eq!(branch(&view, cx), proposal, "{key:?}");
         assert_eq!(selection(&view, cx), 0..proposal.len(), "{key:?}");
     }
-    cx.simulate_keystrokes("shift-tab");
+    // Back past the prompt to the name.
+    cx.simulate_keystrokes("shift-tab shift-tab");
     cx.simulate_input("Fix login");
     assert_eq!(branch(&view, cx), "worktree/fix-login");
 }
@@ -132,10 +133,11 @@ fn a_formatted_branch_stops_following_the_name(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
     open_dialog(&view, cx, false, Tab::New);
-    cx.simulate_keystrokes("shift-tab");
+    // Back past the prompt to the name, then forward to the branch.
+    cx.simulate_keystrokes("shift-tab shift-tab");
     cx.simulate_input("Batch Jobs UI");
     assert_eq!(branch(&view, cx), "worktree/batch-jobs-ui");
-    cx.simulate_keystrokes("tab end");
+    cx.simulate_keystrokes("tab tab end");
     cx.simulate_input(" v2");
     assert_eq!(branch(&view, cx), "worktree/batch-jobs-ui-v2");
     cx.simulate_keystrokes("shift-tab");

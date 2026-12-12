@@ -136,6 +136,10 @@ pub fn request(address: &Path, request: &Request) -> Result<Response, Error> {
     }
 }
 
+/// How long a shared app's install link stays open on a relay after it is
+/// asked for, in seconds.
+pub const INSTALL_LINK_SECS: u64 = 60 * 60;
+
 /// A shared mobile app's install link, open on a relay for an hour: the
 /// page with its Install button, and the direct install URL (`itms-services`
 /// for iOS, `app.apk` for Android).
@@ -145,6 +149,11 @@ pub struct InstallLink {
     pub install: String,
     pub title: String,
     pub version: String,
+    /// When the relay closes the link, in seconds since the Unix epoch:
+    /// [`INSTALL_LINK_SECS`] after the daemon opened it. Older daemons
+    /// leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<u64>,
 }
 
 /// A pairing in progress, named by the daemon.
@@ -525,6 +534,9 @@ pub enum Request {
     /// Owner kill switch: stops every active share and closes guest streams
     /// without touching agents or paired phones.
     ShareStopAll,
+    /// The `sheprd modal secret` cards open in Sheprd, for phones to answer
+    /// (`vault::Offer`). An older daemon closes without answering.
+    SecretRequests(vault::Offer),
     /// A commit or tag to sign on a paired device (`signing`). An older
     /// daemon closes without answering.
     Signing(signing::Ask),
@@ -592,6 +604,10 @@ pub enum Response {
     /// The relays the daemon listens on, its own and those shared with it.
     Relays {
         relays: Vec<String>,
+    },
+    /// Which of the offered secret requests phones answered.
+    SecretRequests {
+        answered: Vec<vault::Answered>,
     },
     AppUpdate {
         /// A phone asked to update since the last report. Taken by reading.

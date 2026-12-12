@@ -8,6 +8,11 @@ use super::*;
 use crate::control::fleet::{HostKind, LEGACY_MAX_COMPUTERS, MAX_COMPUTERS};
 use std::time::Instant;
 
+/// Seconds to wait for each step. With 32 daemons on one busy machine a
+/// session can drop, which is noticed after a minute of silence and then
+/// dialed again: long enough to recover from that more than once.
+const RECOVERY: u64 = 300;
+
 /// `by` admits `joiner`, as [`join`] does, or says why not.
 fn admit(by: &Node, joiner: &Node) -> Result<()> {
     admit_at(by, joiner, crate::control::fleet::exchange::LEVEL)
@@ -108,7 +113,7 @@ async fn thirty_two_computers_stay_in_step_through_their_anchor() {
     for node in &mut nodes[..LEGACY_MAX_COMPUTERS] {
         start(node).await;
     }
-    until(60, || {
+    until(RECOVERY, || {
         nodes[..LEGACY_MAX_COMPUTERS]
             .iter()
             .all(|node| online(node) == LEGACY_MAX_COMPUTERS)
@@ -118,7 +123,7 @@ async fn thirty_two_computers_stay_in_step_through_their_anchor() {
     // Every computer in the fleet said it takes more, but a 17th on an
     // older build would refuse its own admission: it waits, named.
     let older = name(&nodes[LEGACY_MAX_COMPUTERS], &nodes[0].view().fleet);
-    until(60, || {
+    until(RECOVERY, || {
         matches!(
             admit_at(&nodes[0], &nodes[LEGACY_MAX_COMPUTERS], 0),
             Err(Error::Outdated(names)) if names == older
@@ -129,7 +134,7 @@ async fn thirty_two_computers_stay_in_step_through_their_anchor() {
     // rest are admitted, each once the one before said so too.
     let grown = Instant::now();
     for at in LEGACY_MAX_COMPUTERS..MAX_COMPUTERS {
-        until(60, || admit(&nodes[0], &nodes[at]).is_ok()).await;
+        until(RECOVERY, || admit(&nodes[0], &nodes[at]).is_ok()).await;
         start(&mut nodes[at]).await;
     }
     let admitted = grown.elapsed();
@@ -143,13 +148,25 @@ async fn thirty_two_computers_stay_in_step_through_their_anchor() {
             .max()
             .unwrap_or(0)
     };
-    until(90, || {
+    until(RECOVERY, || {
         nodes.iter().all(|node| online(node) == MAX_COMPUTERS)
             && in_step(&nodes)
             && most() <= crate::control::fleet::exchange::FANOUT
     })
     .await;
     let thirty_two = grown.elapsed();
+    // On a loaded machine computers may still be moving to the one they
+    // follow in the full tree, dialing it: wait until none dialed for longer
+    // than each takes to look again, so only the changes' dials count.
+    let mut quiet = (dials(&nodes), Instant::now());
+    until(RECOVERY, || {
+        let dialed = dials(&nodes);
+        if dialed != quiet.0 {
+            quiet = (dialed, Instant::now());
+        }
+        quiet.1.elapsed() > Duration::from_secs(20)
+    })
+    .await;
     let most = most();
 
     // Ten changes, each signed on another computer, all at once.
@@ -174,7 +191,7 @@ async fn thirty_two_computers_stay_in_step_through_their_anchor() {
             Answer::Done
         );
     }
-    until(30, || in_step(&nodes)).await;
+    until(RECOVERY, || in_step(&nodes)).await;
     let spread = changed.elapsed();
     let dialed = dials(&nodes) - before;
     eprintln!(

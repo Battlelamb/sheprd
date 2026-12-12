@@ -1,5 +1,5 @@
 //! The globals a mod gets before its state is sealed: `herdr` (`mod`, `log`,
-//! `now`, `run`, `timer`, `send`) and a `require` that loads only `@herdr/ui` and the
+//! `now`, `run`, `timer`, `send`) and a `require` that loads only `@sheprd/ui` and the
 //! mod's own `.luau` files, each once.
 
 use super::{Shared, unix_seconds};
@@ -13,10 +13,12 @@ use std::{
     rc::Rc,
 };
 
-const UI: &str = "@herdr/ui";
+const UI: &str = "@sheprd/ui";
+/// The module's name before the Sheprd rename; mods written for it still load.
+const LEGACY_UI: &str = "@herdr/ui";
 const SPEC_KEYS: &[&str] = &["init", "update", "view", "watch"];
 
-/// What `herdr.mod { ... }` declared.
+/// What `sheprd.mod { ... }` declared.
 pub(super) struct Spec {
     pub init: Option<RegistryKey>,
     pub update: Option<RegistryKey>,
@@ -44,7 +46,7 @@ pub(super) fn install(lua: &Lua, sources: &Sources, shared: &Rc<Shared>) -> Resu
         "run",
         lua.create_function(|lua, name: String| {
             if command_named(&name).is_none() {
-                return Err(external("herdr.run", Problem::Command(name)));
+                return Err(external("sheprd.run", Problem::Command(name)));
             }
             let effect = lua.create_table()?;
             effect.raw_set("effect", "run")?;
@@ -134,6 +136,9 @@ pub(super) fn install(lua: &Lua, sources: &Sources, shared: &Rc<Shared>) -> Resu
             })?,
         )?;
     }
+    // `herdr` is the API's name before the Sheprd rename; mods written for it
+    // still load.
+    lua.globals().raw_set("sheprd", herdr.clone())?;
     lua.globals().raw_set("herdr", herdr)?;
     lua.globals().raw_set("require", require(lua, sources)?)?;
     Ok(())
@@ -144,7 +149,7 @@ fn declare(lua: &Lua, shared: &Rc<Shared>) -> Result<Function> {
     Ok(lua.create_function(move |lua, spec: Table| {
         if shared.spec.borrow().is_some() {
             return Err(external(
-                "herdr.mod",
+                "sheprd.mod",
                 Problem::Expected {
                     expected: "called once",
                 },
@@ -157,7 +162,7 @@ fn declare(lua: &Lua, shared: &Rc<Shared>) -> Result<Function> {
                 .and_then(|key| key.to_str().ok())
                 .is_some_and(|key| SPEC_KEYS.contains(&&*key));
             if !known {
-                return Err(external("herdr.mod", Problem::Unknown(key.to_string()?)));
+                return Err(external("sheprd.mod", Problem::Unknown(key.to_string()?)));
             }
         }
         let function = |key: &'static str| -> mlua::Result<Option<RegistryKey>> {
@@ -241,7 +246,7 @@ fn ui(lua: &Lua) -> Result<Table> {
     Ok(ui)
 }
 
-/// Loads `@herdr/ui` or one of the mod's modules (`require("./parts")`),
+/// Loads `@sheprd/ui` (or its old name `@herdr/ui`) or one of the mod's modules (`require("./parts")`),
 /// once each; a module that requires itself, directly or not, is refused.
 fn require(lua: &Lua, sources: &Sources) -> Result<Function> {
     let ui = ui(lua)?;
@@ -253,7 +258,7 @@ fn require(lua: &Lua, sources: &Sources) -> Result<Function> {
     let loaded = lua.create_table()?;
     let loading = Rc::new(std::cell::RefCell::new(HashSet::new()));
     Ok(lua.create_function(move |lua, name: String| {
-        if name == UI {
+        if name == UI || name == LEGACY_UI {
             return Ok(Value::Table(ui.clone()));
         }
         let stem = name.strip_prefix("./").unwrap_or(&name);
@@ -261,7 +266,7 @@ fn require(lua: &Lua, sources: &Sources) -> Result<Function> {
             return Err(external(
                 "require",
                 Problem::Expected {
-                    expected: "@herdr/ui or ./<file> naming one of the mod's .luau files",
+                    expected: "@sheprd/ui or ./<file> naming one of the mod's .luau files",
                 },
             ));
         };

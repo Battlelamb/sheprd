@@ -29,17 +29,17 @@ fn rail_timers_fire_and_refuse_app_effects_from_timers() {
     let dir = write_rail(
         root.path(),
         "timer-rail",
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            watch = { 'chat' },\n\
            init = function() return { label = 'initial' } end,\n\
            update = function(state, msg)\n\
              if msg == 'arm' then\n\
                state.label = 'armed'\n\
-               return state, { herdr.timer(1, 'fired') }\n\
+               return state, { sheprd.timer(1, 'fired') }\n\
              elseif msg == 'fired' then\n\
                state.label = 'done'\n\
-               return state, { herdr.chat_stop('c1'), herdr.run('new_window') }\n\
+               return state, { sheprd.chat_stop('c1'), sheprd.run('new_window') }\n\
              end\n\
              return state\n\
            end,\n\
@@ -78,7 +78,7 @@ fn rail_timers_fire_and_refuse_app_effects_from_timers() {
     assert!(
         host.log()
             .iter()
-            .any(|line| line.text.starts_with("herdr.run ignored"))
+            .any(|line| line.text.starts_with("sheprd.run ignored"))
     );
     assert!(
         host.log()
@@ -93,8 +93,8 @@ fn failed_reload_stays_reported_after_subsequent_views() {
     let dir = write_rail(
         root.path(),
         "live-rail",
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            watch = { 'chat' },\n\
            view = function(_, app) return ui.text(app.chat.pane) end,\n\
          }\n",
@@ -119,7 +119,7 @@ fn failed_reload_stays_reported_after_subsequent_views() {
     assert!(host.error().is_none());
 
     // Save a syntax error and wait for the reload scan to report load_error.
-    fs::write(dir.join("main.luau"), "return herdr.mod {").unwrap();
+    fs::write(dir.join("main.luau"), "return sheprd.mod {").unwrap();
     eventually(|| {
         host.poll();
         host.error().map(|_| ())
@@ -184,8 +184,8 @@ fn hidden_tab_keeps_rail_state_until_closed() {
     let dir = write_rail(
         root.path(),
         "stateful-rail",
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            watch = { 'chat' },\n\
            init = function() return { folded = false } end,\n\
            update = function(state, msg)\n\
@@ -277,8 +277,8 @@ fn visible_idle_chat_is_never_evicted_by_hidden_tabs() {
     let dir = write_rail(
         root.path(),
         "visible-rail",
-        "local ui = require('@herdr/ui')\n\
-         return herdr.mod {\n\
+        "local ui = require('@sheprd/ui')\n\
+         return sheprd.mod {\n\
            watch = { 'chat' },\n\
            init = function() return { folded = false } end,\n\
            update = function(state, msg)\n\

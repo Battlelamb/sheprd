@@ -338,6 +338,7 @@ impl SheprdWindow {
         // centres over a dimmed window the way the Herdr TUI's dialogs do.
         let pointer_anchored = page.pointer_anchored();
         let dims = self.menu_dims();
+        let update_reader = self.update_reader_shows(viewport, cx);
         let now = crate::motion::now();
         let shown = leaving.unwrap_or_else(|| self.menu.appear.panel(now));
         let lift = super::appear::Appear::offset(dims, shown);
@@ -354,6 +355,10 @@ impl SheprdWindow {
                         .unwrap_or(px(
                             if page == Page::Dialog(WorkspaceAction::DeleteWorktree) {
                                 480.
+                            } else if page == Page::Dialog(WorkspaceAction::NewWorktree) {
+                                // The branch form's two columns: what the
+                                // checkout is for, and where it is made.
+                                720.
                             } else if settled {
                                 // A listing needs room for a title and its branch.
                                 560.
@@ -503,6 +508,8 @@ impl SheprdWindow {
                             } else if page == Page::Palette {
                                 // Wide like Raycast, so the query leads the panel.
                                 720. * (font.size / 12.)
+                            } else if page == Page::AppUpdate && update_reader {
+                                crate::update_panel::reader::WIDTH * (font.size / 12.)
                             } else {
                                 480.
                             },

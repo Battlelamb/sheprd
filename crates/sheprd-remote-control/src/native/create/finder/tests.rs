@@ -60,17 +60,20 @@ async fn the_file_holds_what_the_phone_knew_and_goes_when_unread() {
     let places = "- Analytics · sheprd://chat/p1?on=ab12\n".to_owned();
     let request = Request {
         places: places.clone(),
+        ask: true,
     };
     assert!(request.check().is_ok());
     let file = request.write().await.unwrap();
     let find: Find = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(find.places, places);
+    assert!(find.ask, "a quick question stays one");
     assert!(find.prompt.is_empty(), "the phone sends it");
     let path = file.to_path_buf();
     drop(file);
     assert!(!path.exists());
     let long = Request {
         places: "x".repeat(MAX_PLACES + 1),
+        ask: false,
     };
     assert!(long.check().is_err());
 }

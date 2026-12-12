@@ -12,6 +12,14 @@ public enum YouFormat {
         return hours < 10 ? String(format: "%.1f h", hours) : String(format: "%.0f h", hours)
     }
 
+    /// A daily average as people say it: `25 min` under an hour, else
+    /// `3.4 h`.
+    public static func perDay(_ milliseconds: Int64) -> String {
+        let minutes = max(milliseconds, 0) / 60_000
+        if minutes < 60 { return "\(minutes) min" }
+        return String(format: "%.1f h", Double(milliseconds) / Double(hour))
+    }
+
     /// Agent hours per hour of yours, `2.4×`, or `Not enough yet`.
     public static func leverage(_ totals: YouTotals) -> String {
         guard let value = totals.leverage else { return "Not enough yet" }
@@ -81,9 +89,10 @@ public enum YouFormat {
     }
 
     /// The text shared with the card: `My last 30 days with Sheprd: 2,876
-    /// prompts, 2.4× leverage (387 agent hours to my 164), a 30-day streak.
-    /// https://sheprd.org`. The leverage clause is left out while leverage
-    /// is unknown, the streak's at a day or less.
+    /// prompts, 2.4× leverage (387 agent hours to my 164), 1.9 h a day, a
+    /// 30-day streak. https://sheprd.org`. The leverage clause is left out
+    /// while leverage is unknown, the daily one under a minute a day, the
+    /// streak's at a day or less. Mirrors `habits::share::text`.
     public static func shareText(_ summary: YouSummary) -> String {
         let totals = summary.totals
         let period = switch summary.range {
@@ -96,6 +105,9 @@ public enum YouFormat {
         if let leverage = totals.leverage {
             clauses.append(String(format: "%.1f× leverage", leverage)
                 + " (\(wholeHours(totals.agentMs)) agent hours to my \(wholeHours(totals.activeMs)))")
+        }
+        if summary.daily.days > 0, summary.daily.activeMs >= 60_000 {
+            clauses.append("\(perDay(summary.daily.activeMs)) a day")
         }
         if summary.streak.current > 1 {
             clauses.append("a \(summary.streak.current)-day streak")

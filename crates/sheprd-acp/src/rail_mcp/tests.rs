@@ -158,7 +158,7 @@ fn the_show_tool_documents_every_element_and_its_example_works() {
 fn a_component_that_fails_is_explained_to_the_agent() {
     let error = shown(
         "a",
-        "return herdr.mod { view = function() return nope.x end }",
+        "return sheprd.mod { view = function() return nope.x end }",
     )
     .expect_err("an undefined global");
     assert!(error.contains("main.luau:1"), "{error}");
@@ -168,6 +168,6 @@ fn a_component_that_fails_is_explained_to_the_agent() {
         error.contains("after the message") && error.contains("oops"),
         "{error}"
     );
-    assert!(shown("a", "return herdr.mod { view = function() end }").is_err());
+    assert!(shown("a", "return sheprd.mod { view = function() end }").is_err());
     assert!(shown("not an id", show::EXAMPLE).is_err());
 }

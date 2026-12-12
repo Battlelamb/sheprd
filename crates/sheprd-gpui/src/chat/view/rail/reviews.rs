@@ -4,6 +4,8 @@
 //! shield mark for security items, a source tag per row when several
 //! services report, monospace `file:line`, right-aligned rule/CWE, and a
 //! compact footer with confidence scores, PR number, Review, and Refresh.
+//! Only the chat's own pull requests' findings show: open ones lead, and
+//! those already resolved fold under them.
 // i18n: migrated
 
 use super::{
@@ -11,13 +13,36 @@ use super::{
 };
 use crate::{
     SheprdWindow,
-    chat::{chats::ChatPane, rail_folds::RailSection},
+    chat::{
+        chats::ChatPane,
+        rail_folds::{RailFolds, RailSection},
+    },
     config::corners,
     fonts::StyledFont,
     i18n::fl,
+    motion,
     notifications::safe_text,
     reviews::MergedFinding,
 };
+use std::time::Instant;
+
+/// Which list a review row belongs to, naming its element ids.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    /// Open on the chat's own pull requests.
+    Open,
+    /// Resolved: dimmed, and a click opens its conversation.
+    Resolved,
+}
+
+impl Group {
+    const fn id(self) -> &'static str {
+        match self {
+            Self::Open => "chat-rail-review-issue",
+            Self::Resolved => "chat-rail-review-resolved",
+        }
+    }
+}
 use gpui::{prelude::*, *};
 use sheprd_review::Severity;
 
@@ -77,9 +102,39 @@ impl SheprdWindow {
             .take(ROWS)
             .enumerate()
             .map(|(index, merged)| {
-                self.render_dense_review_row(index, &pane_id, merged, several, small, meta_size, cx)
+                let row = Row {
+                    group: Group::Open,
+                    index,
+                    several,
+                    small,
+                    meta_size,
+                };
+                self.render_dense_review_row(row, &pane_id, merged, cx)
             })
             .collect::<Vec<_>>();
+        let now = motion::now();
+        let resolved = self.render_review_fold(
+            chat,
+            Fold {
+                group: Group::Resolved,
+                label: fl!("reviews-rail-resolved", count = reviews.resolved.len()),
+                open: chat.rail_folds.ended_is_open(RailSection::Reviews),
+                shown: chat.rail_folds.ended_shown(RailSection::Reviews, now),
+                toggle: |folds, now| folds.toggle_ended(RailSection::Reviews, now),
+            },
+            &reviews.resolved,
+            (several, small, meta_size),
+            cx,
+        );
+        // The open rows, the resolved fold's own row, and its rows while open,
+        // so folding the section never clips them.
+        let resolved_rows = if chat.rail_folds.ended_is_open(RailSection::Reviews) {
+            chat_section_rows(reviews.resolved.len())
+        } else {
+            0.
+        };
+        let folds = usize::from(!reviews.resolved.is_empty()) as f32 + resolved_rows;
+        let full = (chat_section_rows(findings.len().max(1)) + folds) * (LINE + 14.) + 32.;
 
         let footer_text = reviews.footer_label(primary_pr);
         let refresh_pane = pane_id.clone();
@@ -173,6 +228,7 @@ impl SheprdWindow {
                     .text_color(rgb(theme.muted))
                     .child(fl!("reviews-rail-more", count = findings.len() - ROWS))
             }))
+            .children(resolved)
             .child(footer);
 
         Some(self.render_chat_rail_section(
@@ -182,7 +238,7 @@ impl SheprdWindow {
             Heading {
                 badge_color,
                 below_header: None,
-                full: chat_section_rows(findings.len().max(1)) * (LINE + 14.) + 32.,
+                full,
                 step: None,
                 summary,
                 title: fl!("reviews-rail-issues"),
@@ -192,17 +248,109 @@ impl SheprdWindow {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// The fold row naming the resolved `items`, with their rows under it
+    /// while open, or nothing when there are none.
+    fn render_review_fold(
+        &self,
+        chat: &ChatPane,
+        fold: Fold,
+        items: &[MergedFinding<'_>],
+        (several, small, meta_size): (bool, Pixels, Pixels),
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if items.is_empty() {
+            return None;
+        }
+        let theme = &self.theme;
+        let active = theme.active;
+        let pane = chat.target.pane_id.clone();
+        let Fold {
+            group,
+            label,
+            open,
+            shown,
+            toggle,
+        } = fold;
+        let flip = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if let Some(chat) = this.chats.pane_mut(&pane) {
+                toggle(&mut chat.rail_folds, motion::now());
+            }
+            cx.notify();
+        };
+        let view = cx.entity().downgrade();
+        let id = format!("{}-fold", group.id());
+        let header = div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id.clone());
+        let header = crate::accessibility::expandable(header, open, view, flip.clone())
+            .role(Role::Button)
+            .px(px(6.))
+            .py(px(2.))
+            .rounded(px(corners::SMALL))
+            .cursor_pointer()
+            .hover(move |row| row.bg(rgb(active)))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .text_size(small)
+            .text_color(rgb(theme.muted))
+            .child(super::super::disclosure::chevron(open, theme))
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                flip(this, window, cx);
+            }));
+        let mut list = div().flex().flex_col().gap(px(4.)).child(header);
+        if shown > 0. {
+            let pane_id = chat.target.pane_id.clone();
+            let rows = items.iter().take(ROWS).enumerate().map(|(index, merged)| {
+                let row = Row {
+                    group,
+                    index,
+                    several,
+                    small,
+                    meta_size,
+                };
+                self.render_dense_review_row(row, &pane_id, merged, cx)
+            });
+            let full = chat_section_rows(items.len()) * (LINE + 14.);
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .overflow_hidden()
+                    .when(shown < 1., |fold| fold.max_h(px(full * shown)))
+                    .opacity(shown)
+                    .children(rows)
+                    .children((items.len() > ROWS).then(|| {
+                        div()
+                            .px(px(6.))
+                            .text_size(small)
+                            .text_color(rgb(theme.muted))
+                            .child(fl!("reviews-rail-more", count = items.len() - ROWS))
+                    })),
+            );
+        }
+        Some(list)
+    }
+
     fn render_dense_review_row(
         &self,
-        index: usize,
+        row: Row,
         pane_id: &str,
         merged: &MergedFinding<'_>,
-        several: bool,
-        small: Pixels,
-        meta_size: Pixels,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let Row {
+            group,
+            index,
+            several,
+            small,
+            meta_size,
+        } = row;
+        let resolved = group == Group::Resolved;
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let finding = merged.finding;
@@ -210,7 +358,7 @@ impl SheprdWindow {
         let tags = several.then(|| merged.tags.join("+"));
         let sources = fl!("reviews-rail-sources", services = merged.names.join(", "));
         let (foreground, surface) = (theme.foreground, theme.surface);
-        let p0_wash = finding.severity == Severity::P0;
+        let p0_wash = finding.severity == Severity::P0 && !resolved;
         let location = finding.location().map(|loc| {
             let short = short_path(&loc);
             safe_text(short, 120)
@@ -218,17 +366,20 @@ impl SheprdWindow {
         let rule = finding.rule.as_deref().map(|r| safe_text(r, 48));
         let fix_pane = pane_id.to_owned();
         let fix_id = merged.qualified_id();
+        let url = finding.url.clone();
+        let source_id = SharedString::from(format!("{}-source-{index}", group.id()));
 
         div()
-            .id(("chat-rail-review-issue", index))
-            .debug_selector(move || format!("chat-rail-review-issue-{index}"))
+            .id(SharedString::from(format!("{}-{index}", group.id())))
+            .debug_selector(move || format!("{}-{index}", group.id()))
+            .when(resolved, |row| row.opacity(0.55))
             .flex()
             .flex_col()
             .gap(px(2.))
             .px(px(6.))
             .py(px(5.))
             .rounded(px(corners::SMALL))
-            .cursor_pointer()
+            .when(!resolved || url.is_some(), |row| row.cursor_pointer())
             .when(p0_wash, |row| row.bg(rgb(hues.red).opacity(0.10)))
             .hover(|row| row.bg(rgb(theme.active)))
             .child(
@@ -261,7 +412,7 @@ impl SheprdWindow {
                     )
                     .children(tags.map(|tags| {
                         div()
-                            .id(("chat-rail-review-source", index))
+                            .id(source_id)
                             .flex_none()
                             .text_size(meta_size)
                             .text_color(rgb(theme.muted))
@@ -299,8 +450,34 @@ impl SheprdWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.draft_review_fix_by_id(&fix_pane, &fix_id, cx);
+                // A resolved finding needs no fix: its conversation opens.
+                if resolved {
+                    if let Some(url) = &url {
+                        cx.open_url(url);
+                    }
+                } else {
+                    this.draft_review_fix_by_id(&fix_pane, &fix_id, cx);
+                }
                 cx.notify();
             }))
     }
+}
+
+/// Where a review row sits and how it is sized.
+#[derive(Clone, Copy)]
+struct Row {
+    group: Group,
+    index: usize,
+    several: bool,
+    small: Pixels,
+    meta_size: Pixels,
+}
+
+/// The folded list under the open findings.
+struct Fold {
+    group: Group,
+    label: String,
+    open: bool,
+    shown: f32,
+    toggle: fn(&mut RailFolds, Instant),
 }

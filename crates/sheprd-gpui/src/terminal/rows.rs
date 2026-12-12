@@ -171,14 +171,6 @@ impl BottomRows {
     }
 }
 
-impl IntoElement for BottomRows {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for BottomRows {
     type RequestLayoutState = ();
     type PrepaintState = Bounds<Pixels>;

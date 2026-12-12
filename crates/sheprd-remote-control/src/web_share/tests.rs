@@ -112,6 +112,20 @@ async fn web_relay() -> (SocketAddr, SocketAddr, SocketAddr) {
     (http, web, dns)
 }
 
+/// DNS answers UDP and TCP on one port, and a port free for UDP may be
+/// taken, or reserved by Windows, for TCP: tries others until both are free.
+async fn dns_sockets() -> (tokio::net::UdpSocket, TcpListener) {
+    let mut refused = None;
+    for _ in 0..50 {
+        let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        match TcpListener::bind(udp.local_addr().unwrap()).await {
+            Ok(tcp) => return (udp, tcp),
+            Err(error) => refused = Some(error),
+        }
+    }
+    panic!("no port free for both UDP and TCP: {refused:?}");
+}
+
 async fn web_relay_with_limits(
     limits: sheprd_relay::Limits,
 ) -> (
@@ -147,9 +161,8 @@ async fn web_relay_with_limits(
         zone: Zone::parse(ZONE).unwrap(),
         addresses: vec!["127.0.0.1".parse().unwrap()],
     });
-    let dns = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (dns, dns_tcp) = dns_sockets().await;
     let dns_address = dns.local_addr().unwrap();
-    let dns_tcp = TcpListener::bind(dns_address).await.unwrap();
     tokio::spawn(sheprd_relay::web_share::dns::serve_udp(
         dns,
         Arc::clone(&authority),

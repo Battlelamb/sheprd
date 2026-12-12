@@ -813,3 +813,58 @@ fn two_windows_watching_the_same_space_only_run_one_background_rename(cx: &mut T
     assert_eq!(request["method"], "workspace.rename");
     assert_eq!(request["params"]["label"], "Shared space name");
 }
+
+#[gpui::test]
+fn a_space_named_from_its_first_prompt_is_still_renamed_after_the_answer(cx: &mut TestAppContext) {
+    use crate::browser::Store;
+    use sheprd_backend::TerminalId;
+
+    let (view, _peer, cx) = open_with_rename(cx);
+    let program = Program::new();
+    configure(&view, true, cx);
+
+    let tid = TerminalId::new("t-prompt").unwrap();
+    let (scope, space_id) =
+        setup_kept_space_with_core_chat(&view, &tid, "fedcba9876543210fedcba9876543210", cx);
+    // As `name_generated_core_spaces` names a new worktree from its prompt.
+    cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            store.rename_kept(&scope, &space_id, "Design API")
+        });
+        SheprdWindow::note_prompt_name(&scope, &space_id, "Design API", cx);
+    });
+    view.update(cx, |view, _| {
+        view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {
+            Ok(SpaceName::Name("REST routes design".into()))
+        }));
+    });
+
+    poll(&view, &program, cx);
+    let (mut stream, _) = program.accept();
+    send(&mut stream, &welcome());
+    send(&mut stream, &snapshot(cursor(1, 0), vec![]));
+    let key = core_pane::key(&tid);
+    wait_until(|| {
+        poll_all(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane(&key).is_some_and(|pane| pane.attached())
+        })
+    });
+    send(
+        &mut stream,
+        &snapshot(cursor(1, 1), exchange(1, "Design API", "Drafted routes.")),
+    );
+    wait_until(|| {
+        poll_all(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane(&key).unwrap().session.since() == Some(cursor(1, 1))
+        }) && !view.read_with(cx, |v, _| v.auto_rename.is_running())
+    });
+
+    let renamed = cx.update(|_, cx| {
+        cx.global::<Store>()
+            .kept_workspace(&scope, &space_id)
+            .map(|w| w.label.clone())
+    });
+    assert_eq!(renamed.as_deref(), Some("REST routes design"));
+}

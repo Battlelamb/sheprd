@@ -313,7 +313,7 @@ pub(crate) fn withdraw_all(cx: &mut App) {
     // tests. GPUI cannot close a notification on Linux; those went over the
     // app's own bus above.
     for tag in &delivered {
-        cx.dismiss_system_notification(tag);
+        cx.dismiss_system_notification(tag).detach();
     }
 }
 

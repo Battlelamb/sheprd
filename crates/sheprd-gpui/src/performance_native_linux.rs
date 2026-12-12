@@ -31,7 +31,7 @@ pub(super) const HOVER_X: f64 = 100.;
 pub(super) const SCROLL_BUTTON_UP: u8 = 4;
 /// X11 mouse button detail for wheel-down (negative scroll delta).
 pub(super) const SCROLL_BUTTON_DOWN: u8 = 5;
-/// Lines per discrete wheel notch, matching `gpui-pre-linux`'s `SCROLL_LINES`.
+/// Lines per discrete wheel notch, matching `gpui_platform_linux`'s `SCROLL_LINES`.
 pub(super) const SCROLL_LINES: f32 = 3.0;
 
 // `raw-window-handle` does not implement `std::error::Error` without its
@@ -349,7 +349,7 @@ impl Target {
     /// events to the fixture window, then synchronously delivers the matching
     /// GPUI `PlatformInput` events to `handle`.
     ///
-    /// `gpui-pre-linux 0.3.12`'s `X11Client::handle_event` only processes
+    /// `gpui_platform_linux 0.3.0`'s `X11Client::handle_event` only processes
     /// XInput2 `GenericEvent`s (`XI_Motion`/`XI_ButtonPress`, which X11's
     /// 32-byte `SendEvent` cannot carry) and ignores core `MotionNotify` /
     /// `ButtonPress` / `ButtonRelease` events. Sending the core X11 `SendEvent`

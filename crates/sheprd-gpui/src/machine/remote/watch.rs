@@ -43,6 +43,8 @@ const OWNER: &str = "a person watching";
 
 /// What a watcher holds for its tab.
 pub(crate) struct Watch {
+    pub(crate) recorder: crate::display::recording::Recorder,
+    pub(crate) feed: crate::display::recording::Feed,
     pub(crate) picture: LivePicture,
     /// The machine's screen in pixels, which clicks are in.
     pub(crate) screen: (u32, u32),
@@ -61,6 +63,8 @@ pub(crate) struct Watch {
 impl Watch {
     pub(crate) fn new(focus: FocusHandle) -> Self {
         Self {
+            recorder: Default::default(),
+            feed: Default::default(),
             picture: LivePicture::default(),
             screen: (0, 0),
             hash: None,
@@ -77,8 +81,16 @@ impl Watch {
     pub(crate) fn next(&self, name: &str) -> LendRequest {
         LendRequest::Frame {
             name: name.to_owned(),
-            width: self.width,
-            since: self.hash.clone(),
+            width: if self.recorder.active() {
+                MAX_FRAME_WIDTH
+            } else {
+                self.width
+            },
+            since: if self.recorder.active() && self.feed.needs_upgrade() {
+                None
+            } else {
+                self.hash.clone()
+            },
         }
     }
 
@@ -97,9 +109,13 @@ impl Watch {
                 self.problem = None;
                 self.hash = Some(fetched.hash);
                 self.screen = fetched.screen;
-                fetched.frame.and_then(|frame| self.picture.show(frame))
+                fetched.frame.and_then(|frame| {
+                    self.feed.polled(frame.jpeg, self.screen, fetched.full_size);
+                    self.picture.show(frame.image)
+                })
             }
             Err(problem) => {
+                self.recorder.bind(None);
                 self.problem = Some(problem);
                 None
             }
@@ -153,9 +169,15 @@ impl Inputs {
 
 /// A frame read and checked.
 pub(crate) struct Fetched {
+    full_size: bool,
     hash: String,
     screen: (u32, u32),
-    frame: Option<Arc<RenderImage>>,
+    frame: Option<Decoded>,
+}
+
+struct Decoded {
+    jpeg: Arc<[u8]>,
+    image: Arc<RenderImage>,
 }
 
 /// The width of the next frame after one that took `took`.
@@ -177,6 +199,13 @@ pub(crate) fn fetch(
     request: LendRequest,
     cancel: &AtomicBool,
 ) -> Result<Fetched, String> {
+    let full_size = matches!(
+        request,
+        LendRequest::Frame {
+            width: MAX_FRAME_WIDTH,
+            ..
+        }
+    );
     let call = LendCall {
         borrower: link::BORROWER.clone(),
         owner: OWNER.to_owned(),
@@ -195,6 +224,7 @@ pub(crate) fn fetch(
                 .transpose()
                 .map_err(|error| crate::i18n::Localize::localize(&error))?;
             Ok(Fetched {
+                full_size,
                 hash,
                 screen: (width, height),
                 frame,
@@ -209,11 +239,15 @@ pub(crate) fn fetch(
 }
 
 /// A JPEG from the other computer, decoded before it is drawn.
-fn decode(jpeg: &str) -> Result<Arc<RenderImage>, Error> {
+fn decode(jpeg: &str) -> Result<Decoded, Error> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(jpeg)
         .map_err(Error::Base64)?;
-    picture::decode(&bytes, image::ImageFormat::Jpeg).map_err(Error::Decode)
+    let image = picture::decode(&bytes, image::ImageFormat::Jpeg).map_err(Error::Decode)?;
+    Ok(Decoded {
+        jpeg: bytes.into(),
+        image,
+    })
 }
 
 /// Sends a click, text, or a key from the person watching; the answer's

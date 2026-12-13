@@ -321,3 +321,11 @@ chat-message-lines = { $count }줄
 chat-message-show-more = 더 보기
 chat-message-show-less = 접기
 chat-message-more-lines = 파일에 { $count }줄 더 있음
+
+chat-record-start = 녹화
+chat-record-stop = 중지 { $time }
+chat-record-saving = 저장 중…
+chat-record-saved = 녹화를 저장했습니다
+chat-record-failed = 녹화 실패
+chat-record-reveal = 파일 보기
+chat-record-retry = 녹화 다시 시도

@@ -331,6 +331,8 @@ after ten minutes or on restart and may be evicted under pressure.
 The host passes `sheprd-acp --continuation ID AGENT` a private one-use
 launch identifier. The quoted conversation never appears in shell arguments.
 
+On Linux, set `SHEPRD_CHAT_HIBERNATE_MINUTES` for `sheprd-acp` to change when eligible native Claude and Codex agents sleep (30 minutes by default, `0` to disable). See [Idle chat memory](rich-chat.md#idle-chat-memory).
+
 ### Hosts
 
 A focus asked for on a connected host the window is not showing, such as
@@ -600,6 +602,10 @@ this computer (locally, only Android devices are listed):
 ```sh
 sheprd display list [--host HOST] [--json]
 sheprd display open android:emulator-5554 [--pane ID] [--host HOST]
+sheprd display record start [--pane ID] [--machine]
+sheprd display record stop [--pane ID] [--machine]
+sheprd display record status [--pane ID] [--machine] --json
+sheprd display record start|stop|status --tab ID
 sheprd display close [--pane ID]
 sheprd display screenshot android:emulator-5554 /tmp/android.jpg [--host HOST] [--width 1280]
 ```
@@ -609,6 +615,18 @@ sheprd display screenshot android:emulator-5554 /tmp/android.jpg [--host HOST] [
   found.
 - `open` opens the inline live `SHFM`/`SHCF` preview panel in the named or
   focused chat pane; `close` closes it and immediately stops capture.
+- `record` controls the display already streaming in the named chat, the
+  caller's pane, or the focused chat, in that order. Add `--machine` for the
+  chat's VM viewer. Use `--tab ID` alone for a visible Linux KVM or borrowed
+  VM tab from `sheprd tab list`. Wait for the viewer's first frame before
+  starting. The command never opens a viewer or selects a different device.
+- `stop` returns `saving` immediately. Poll `status --json` with the same
+  target until `status.state` is `saved` (read `status.path`) or `failed`
+  (read `status.message`). The other states are `idle` and `recording`
+  (with `status.seconds`). The viewer owns the last result. Keep it visible
+  while recording. You can still stop or query a hidden VM tab in the same
+  workspace until you close the tab. See [recording a live screen](../crates/sheprd-gpui/README.md#recording-a-live-screen)
+  for file locations, automatic stops and format limits.
 - `screenshot` captures one scaled JPEG frame and writes it to `PATH` on this
   computer.
 
@@ -1288,7 +1306,7 @@ title when Sheprd knows it; a click opens it there, else its page on GitHub.
 
 While the branch's pull request is open, its branch, merge state, and CI
 follow it: how many checks passed, then each failed and running check with the
-step it stopped on. The first failure opens on its steps, with its log and
+step it stopped on. Click a failed job to see its steps, log, and
 **Fix in chat**, which adds a prompt about it to the composer. When Sheprd's
 lookups drop a pull request it keeps showing the last answer, for up to 30
 minutes, until a new one arrives.

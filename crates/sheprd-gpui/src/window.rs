@@ -187,6 +187,8 @@ pub(crate) struct SheprdWindow {
     /// the tick redraws then, so the button shows it no longer opens.
     pub(crate) chat_button_expiry: std::cell::Cell<Option<u64>>,
     pub(crate) chat_drafts: std::sync::Arc<crate::chat::drafts::Marks>,
+    /// Which sections start folded the next time they appear in a new chat.
+    pub(crate) chat_rail_folded: Vec<String>,
     /// Section keys the user hid from the chat right sidebar.
     pub(crate) chat_rail_hidden: Vec<String>,
     /// Section keys of the chat right sidebar, in user-dragged order.
@@ -690,6 +692,9 @@ impl SheprdWindow {
         }
         if self.chat_rail_order.is_empty() {
             self.chat_rail_order = chrome.chat_rail_order;
+        }
+        if self.chat_rail_folded.is_empty() {
+            self.chat_rail_folded = chrome.chat_rail_folded;
         }
         if self.chat_rail_hidden.is_empty() {
             self.chat_rail_hidden = chrome.chat_rail_hidden;

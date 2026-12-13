@@ -45,6 +45,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chat_rail_order: Vec::new(),
+        chat_rail_folded: Vec::new(),
         chat_rail_hidden: Vec::new(),
         chat_turns: Default::default(),
         chats: Default::default(),

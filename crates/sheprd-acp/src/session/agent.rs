@@ -34,7 +34,8 @@ impl<R: FnMut(Update)> Session<R> {
             }
             // A resumed session replays history the transcript already
             // shows.
-            Inbound::Notification { .. } if self.thread.replaying() => {}
+            Inbound::Notification { .. }
+                if self.thread.replaying() || (!self.ready && self.idle.waking.is_some()) => {}
             Inbound::Notification { method, params } => match method.as_str() {
                 "session/update" => self.session_update(params),
                 steer::STEERED => self.steer_notified(true, params),
@@ -284,7 +285,7 @@ impl<R: FnMut(Update)> Session<R> {
             Ok(value) => value,
             // An agent switched back to that cannot continue its earlier
             // session starts a new one, and is handed the conversation.
-            Err(error) if loaded && self.thread.replaying() => {
+            Err(error) if loaded && self.thread.replaying() && !self.config.require_load => {
                 self.thread.resume_failed();
                 let notice = self.projector.notice(
                     NoticeLevel::Warning,
@@ -322,6 +323,14 @@ impl<R: FnMut(Update)> Session<R> {
                 return self.fail(&format!("Could not start the session: {}", error.message));
             }
         };
+        // Both native bridges return the ID they opened. A different (or
+        // missing) ID cannot safely receive a sleeping chat's queued prompt.
+        if self.idle.waking.is_some()
+            && (!loaded
+                || value.get("sessionId").and_then(Value::as_str) != self.config.load.as_deref())
+        {
+            return self.fail("The agent did not resume the original session.");
+        }
         // Read apart from the rest, so a setting of a kind this program does
         // not know cannot fail the whole session.
         let options = value
@@ -358,8 +367,11 @@ impl<R: FnMut(Update)> Session<R> {
         let Some(id) = self.acp_session.clone() else {
             return;
         };
-        self.open_history(&id.0, loaded);
-        if loaded {
+        let waking = self.idle.waking.is_some();
+        if !waking {
+            self.open_history(&id.0, loaded);
+        }
+        if loaded && !waking {
             self.thread.seed(&self.transcript.entries);
             if let Some(prompt) = self.thread.first_prompt().map(str::to_owned) {
                 self.keep_started(&prompt);
@@ -390,16 +402,23 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.learn(loaded);
         self.projector.close();
-        self.hand_over(loaded);
+        if !waking {
+            self.hand_over(loaded);
+        }
         self.sign_in_ready();
         if loaded {
-            // A continued session keeps its own settings.
-            self.config.settings = None;
+            // Native processes can start with default settings even on load.
+            // Restore this pane's choices before draining its wake-up queue.
+            self.config.settings = self.idle.waking.take();
         }
         self.carry_picks(loaded);
         self.apply_pending_model();
         self.carry_deferred();
-        self.note_carried();
+        if waking {
+            self.idle.waking.clone_from(&self.config.settings);
+        } else {
+            self.note_carried();
+        }
         // An idle snapshot promises that the first prompt can run with
         // the permissions it shows. Keep starting until the last reply.
         if self.carrying() {
@@ -744,6 +763,7 @@ impl<R: FnMut(Update)> Session<R> {
             end,
             tokens,
         });
+        self.idle.finished(end);
         self.emit(summary);
         if end == TurnEnd::Done
             && self.config.harness == Some(Agent::Codex)

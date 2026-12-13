@@ -823,3 +823,28 @@ fn continuation_maps_provider_id_to_the_persisted_summary() {
         }]
     );
 }
+
+#[test]
+fn a_failed_thread_write_keeps_cached_historical_images_through_idle_trim() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = ThreadId::random();
+    let mut chat = kept(dir.path(), id, None);
+    chat.session.configure_idle(0);
+    let image = sheprd_chat_protocol::Image::new("image/png", "iVBORw0KGgo=".to_owned()).unwrap();
+    let (media_id, _) = image.content_meta().unwrap();
+    chat.session
+        .media
+        .insert_full(media_id.clone(), image.clone());
+    chat.session
+        .media
+        .record_disk(media_id.clone(), EntryId(42));
+    // Force the same write failure as a full or inaccessible thread store.
+    std::fs::create_dir(thread::record_path(dir.path(), &id)).unwrap();
+    let turn = prompt(&mut chat, 1, "hello");
+    chat.respond(turn, json!({"stopReason": "end_turn"}));
+    assert!(chat.session.keep.is_none());
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(360);
+    assert!(!chat.session.idle_at(later, |_, _| panic!()));
+    assert!(chat.session.log.is_empty());
+    assert_eq!(chat.session.media.get(&media_id), Some(image));
+}

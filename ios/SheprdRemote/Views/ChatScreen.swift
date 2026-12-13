@@ -175,7 +175,13 @@ struct ChatScreen: View {
                     .environment(model)
             }
         }
-        .onChange(of: activeMachine.map { "\($0.name)|\($0.hostId ?? "")" }, initial: true) {
+        .onChange(of: showingMachine) {
+            if !showingMachine { machineStream.recording.stop() }
+        }
+        .onChange(of: activeMachine?.isRunning) {
+            if activeMachine?.isRunning != true { machineStream.recording.stop() }
+        }
+        .onChange(of: activeMachine?.id, initial: true) {
             machineStream.syncTarget(device: key.device, machine: activeMachine)
         }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
@@ -193,6 +199,7 @@ struct ChatScreen: View {
             }
         }
         .onChange(of: scenePhase) {
+            if scenePhase != .active { machineStream.recording.stop() }
             if scenePhase == .active {
                 nearby.update(key, computer: observer.computer, setting: openNearby, model: model)
             } else {
@@ -259,6 +266,7 @@ struct ChatScreen: View {
             #endif
         }
         .onDisappear {
+            if !expandedMachine { machineStream.recording.stop() }
             observer.detach()
             if let store { model.fleet.closeChat(store) }
             nearby.stop()

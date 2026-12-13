@@ -19,6 +19,7 @@ use gpui::{prelude::*, *};
 use std::collections::HashMap;
 
 struct TabDisplay {
+    recorder: crate::display::recording::Recorder,
     focus: FocusHandle,
     bounds: Option<Bounds<Pixels>>,
     buttons: u8,
@@ -36,6 +37,13 @@ struct LocalMachineDisplays {
 
 impl Global for LocalMachineDisplays {}
 
+pub(super) fn recorder(id: TabId, cx: &App) -> Option<crate::display::recording::Recorder> {
+    cx.try_global::<LocalMachineDisplays>()?
+        .tabs
+        .get(&id)
+        .map(|tab| tab.recorder.clone())
+}
+
 impl SheprdWindow {
     /// Renders a running Linux KVM VM's live framebuffer with interactive mouse
     /// and keyboard forwarding.
@@ -50,9 +58,10 @@ impl SheprdWindow {
         let focus_new = cx.focus_handle();
         session.mark_drawn();
         let frame = session.frame();
-        let (focus, capture_keys, retired) = {
+        let (focus, capture_keys, retired, recorder) = {
             let displays = cx.default_global::<LocalMachineDisplays>();
             let entry = displays.tabs.entry(id).or_insert_with(|| TabDisplay {
+                recorder: Default::default(),
                 focus: focus_new,
                 bounds: None,
                 buttons: 0,
@@ -64,7 +73,12 @@ impl SheprdWindow {
             let retired = frame
                 .as_ref()
                 .and_then(|frame| entry.picture.show(frame.image.clone()));
-            (entry.focus.clone(), entry.capture_keys, retired)
+            (
+                entry.focus.clone(),
+                entry.capture_keys,
+                retired,
+                entry.recorder.clone(),
+            )
         };
         picture::release(retired, cx);
 
@@ -75,6 +89,7 @@ impl SheprdWindow {
         let theme = &self.theme;
 
         let has_frame = frame.is_some();
+        recorder.bind(has_frame.then_some(&session.feed));
         let picture = div().size_full().relative();
         let picture = if has_frame {
             picture.debug_selector(|| "kvm-display-frame".into())
@@ -266,6 +281,7 @@ impl SheprdWindow {
                     .inset_0(),
                 ),
             )
+            .child(recorder.tab_controls(format!("kvm-{}", u64::from(id)), self, cx))
             .child(
                 div()
                     .id(("kvm-capture-toggle", u64::from(id)))

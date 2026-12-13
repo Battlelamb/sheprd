@@ -4111,6 +4111,31 @@ See `crates/sheprd-acp/README.md` for the program itself and
 [remote core chat acceptance](../../docs/remote-core-chats.md) for validation
 and remaining runtime checks.
 
+### Recording a live screen
+
+Click **Record** beside a live Android, remote desktop or VM screen in chat,
+or in the top left of a Linux KVM or borrowed VM tab. The red **Stop** button
+shows elapsed time. Click it once to finish. **Show file** reveals the MP4 in
+`~/Movies/Sheprd` on macOS or `~/Videos/Sheprd` elsewhere. A notification
+gives the path or explains why saving failed. The [display command](../../docs/cli.md#remote-host--android-displays-display)
+can start, stop and check the recording.
+
+Keep the viewer visible. Pausing, closing, switching devices, losing the
+stream or leaving the viewer off screen ends the recording. A reconnect
+needs a new click. Recordings also finish after an hour, before the MP4
+exceeds 4 GiB, or if the screen changes size after setup, for example when
+rotating a phone.
+
+The silent Motion JPEG MP4 contains the stream pixels without Sheprd controls.
+It can be large. Each changed frame is independently decodable. Timing follows
+frame arrivals on a 60 Hz timeline, holding the last frame through idle periods.
+Recording requests up to 60 fps and native size within stream limits (up to
+2560 pixels on the longest edge for Android and remote desktops). During
+setup a higher resolution frame can replace the initial preview. Older agents,
+polled VM screens, capture backends and slow links may deliver smaller or fewer
+frames. A busy writer drops frames to keep the viewer responsive.
+For remote clients, see [recording on phones and the web](../sheprd-remote-control/README.md#recording-a-live-screen).
+
 ## VS Code
 
 VS Code opens as a tab of a space's editor groups, like a browser tab, for
@@ -4869,6 +4894,13 @@ Ctrl+Shift+U is left unbound for
    one more sign-in to obtain a refresh token. Revoked or expired refresh tokens
    also require sign-in. See
   [setup, cancellation, scopes, and sign-out](../../README.md#native-github-sign-in).
+- If GitHub denies the GitHub App permission to merge the branch's pull
+  request, the chat rail offers **Merge with GitHub CLI** for that commit.
+  Confirming it uses this computer's `gh` sign-in for just that merge. Sheprd
+  checks that it belongs to the same GitHub account and checks the pull
+  request's head and readiness again. The CLI token stays in memory and the
+  saved sign-in is unchanged. **Merge when ready** never switches sign-ins
+  automatically. Stacks and merge queues keep their own merge flow.
 - When the GitHub CLI is signed in to github.com, the main account's GitHub
   panel offers **Use GitHub CLI authentication** beside the device sign-in. The
   panel asks `gh auth token --hostname github.com` on a background thread, at
@@ -5640,7 +5672,7 @@ bar, then back to the terminal; **Shift+F6** (Focus Previous Region) goes the
 other way. Inside a region, Tab and Shift+Tab move between its controls and
 wrap, the arrows also move in the sidebar, Enter or Space uses the control, and
 Escape returns to the terminal. The focused control has an accent ring.
-**F10** opens the menu bar. Both region commands can be rebound in Keyboard
+By default, **F10** opens the menu bar. Both region commands can be rebound in Keyboard
 Shortcuts (Cmd+F6 and Cmd+Shift+F6 on macOS). A region's controls are tab
 stops only while it holds the keyboard, so clicking a chrome button never pulls
 typing away from the terminal.
@@ -5835,17 +5867,25 @@ the separate downloadable build-time Metal compiler. Integrated Linux ARM64
 compilation, Clippy, default/all-feature tests, and release CLI checks were
 verified in Ubuntu 24.04, not native desktop rendering or input. Linux uses
 [Ctrl+Shift application shortcuts](#keyboard-shortcuts); explicitly configured
-`cmd` bindings still mean Super. Linux shows an **in-window menu
-bar** using the same Herdr, File, Edit, View, Terminal, and Window definitions as
-macOS (plus QA when `features.qa_menu` is on). It remains visible with the sidebar hidden
-and collapses to **Menu** in narrow windows. In client-decorated windows, the
-minimize, maximize, and close buttons share its right edge. Drag the empty
-menu-bar background to move the window; it also supports the title bar's
-double-click and right-click behavior. Press **F10** to open a menu; arrows
-navigate, Enter selects, and Escape or F10 dismisses. Submenus open in the same
-panel; their back header returns to the parent. The menu shows current layout
-checkmarks and configured shortcuts, and restores the previous input focus on
-dismissal. Desktop-global menus are not exported. Tests cover wire colors,
+`cmd` bindings still mean Super. Linux and Windows show an **in-window menu bar** with
+Sheprd, File, Edit, View, Terminal, Workspace, Tab, Pane, Agent, Tools, Window,
+and Help. Turn on `features.qa_menu` to add QA. macOS keeps its system menu bar.
+The headings use the configured font and language. When they no longer fit
+beside the window controls, **Menu** opens the list of headings instead.
+Hiding the sidebar leaves the bar visible. Set `show_menu_bar = false` to
+start with it hidden, or use **Terminal → Toggle Menu Bar** for the session.
+Drag the empty bar to move the window. Its background also supports the
+title bar's double-click and right-click behavior.
+
+Hover or click a submenu to open it beside its parent. Each level scrolls
+independently. **F10** opens the menus even with the bar hidden, unless you
+use F10 as a prefix or assign it to another shortcut. Use Up and Down to
+select, Right to enter a submenu, Left to return, and Enter to
+activate. At the top level Left and Right switch headings when they aren't
+entering a submenu. Escape closes one level, and F10 dismisses the whole
+menu. Dismissal restores the previous input focus. The menu shows current
+layout checkmarks and configured shortcuts.
+Desktop-global menus are not exported. Tests cover wire colors,
 cell modifiers, viewport bounds, semantic key selection, revision coherence,
 creation request parameters, workspace-local tab cycling, wheel accumulation,
 pane-relative hit testing, and popup routing.

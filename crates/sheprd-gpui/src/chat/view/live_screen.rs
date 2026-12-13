@@ -264,7 +264,15 @@ impl SheprdWindow {
     }
 
     /// A small text or icon button of a live screen's caption.
-    pub(super) fn live_screen_button(&self, id: SharedString) -> Stateful<Div> {
+    pub(crate) fn live_screen_button(&self, id: SharedString) -> Stateful<Div> {
+        self.live_screen_button_with_hover(id, self.theme.active)
+    }
+
+    pub(crate) fn live_screen_button_with_hover(
+        &self,
+        id: SharedString,
+        hover: u32,
+    ) -> Stateful<Div> {
         let theme = &self.theme;
         div()
             .id(id)
@@ -278,7 +286,7 @@ impl SheprdWindow {
             .text_size(self.chat_small_text())
             .text_color(rgb(theme.subtext()))
             .cursor_pointer()
-            .hover(|button| button.bg(rgb(theme.active)))
+            .hover(|button| button.bg(rgb(hover)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
 }

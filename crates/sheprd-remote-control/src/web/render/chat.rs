@@ -143,10 +143,11 @@ fn vm_panel(target: Option<&LiveTarget<'_>>) -> Markup {
         div id="chat-vm-panel" class="hidden mx-3.5 mt-2 rounded-xl border border-line bg-raised overflow-hidden min-w-0" data-vm-name=(name) data-vm-host=(host) data-vm-url=(url) {
             div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-line text-xs min-w-0" {
                 span class="inline-block w-2 h-2 rounded-full bg-green shrink-0" data-vm-dot {}
-                b class="truncate shrink-0 max-w-[96px]" data-vm-title { (name) }
+                b class="truncate max-w-[96px]" data-vm-title { (name) }
                 span class="text-muted truncate flex-1 min-w-0" data-vm-status { "Live" }
                 button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-speed { "Live" }
                 button type="button" class="hidden px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-refresh { "Snap" }
+                button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-record { "Record" }
                 button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-pause { "Pause" }
                 button type="button" class="px-1.5 py-0.5 text-muted text-xs shrink-0" data-vm-close aria-label="Close live session" { "×" }
             }

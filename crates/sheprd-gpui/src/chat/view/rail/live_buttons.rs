@@ -89,6 +89,10 @@ impl SheprdWindow {
         };
         let shown = self.rail_merge.button(armed, pr.as_deref(), Instant::now());
         let label = match shown {
+            MergeButton::Confirm if id == rail_merge::MERGE_CLI => fl!(
+                "chat-rail-merge-cli-confirm",
+                number = pr.as_ref().map_or(0, |pr| pr.number)
+            ),
             MergeButton::Confirm => fl!(
                 "chat-rail-merge-confirm",
                 number = pr.as_ref().map_or(0, |pr| pr.number)

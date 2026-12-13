@@ -65,6 +65,7 @@ struct ViewerLease {
 }
 
 struct SharedStream {
+    feed: crate::display::recording::Feed,
     latest: Mutex<Option<Arc<StreamFrame>>>,
     status: Mutex<StreamStatus>,
     backend: Mutex<Option<String>>,
@@ -87,6 +88,7 @@ impl SharedStream {
             .try_into()
             .unwrap_or(u64::MAX);
         Self {
+            feed: Default::default(),
             latest: Mutex::new(None),
             status: Mutex::new(StreamStatus::Connecting),
             backend: Mutex::new(None),
@@ -121,6 +123,7 @@ impl SharedStream {
     }
 
     fn shutdown(&self) {
+        self.feed.end();
         self.stop.store(true, Ordering::Release);
         // Dropping stdin first signals `sheprd-acp display stream` to stop its
         // capture children cleanly via its own `ChildGuard` on stdin EOF.
@@ -848,6 +851,7 @@ fn publish_frame(
     };
     *seq = seq.wrapping_add(1);
     let frame = Arc::new(StreamFrame {
+        feed: shared.feed.clone(),
         hash: format!("{:016x}", header.hash),
         width: header.screen_w,
         height: header.screen_h,
@@ -858,12 +862,18 @@ fn publish_frame(
         seq: *seq,
         received_at: Instant::now(),
     });
+    shared
+        .feed
+        .jpeg(frame.jpeg.clone(), (frame.width, frame.height));
     *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
     let _ = wake.try_send(());
     true
 }
 
 fn set_status(shared: &Arc<SharedStream>, status: StreamStatus, wake: &mpsc::SyncSender<()>) {
+    if !matches!(status, StreamStatus::Connecting | StreamStatus::Streaming) {
+        shared.feed.end();
+    }
     *shared.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     let _ = wake.try_send(());
 }

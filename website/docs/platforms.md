@@ -79,7 +79,7 @@ See [Windows](windows.md) for WSL distributions, the installers and the rest of 
 
 ## iPhone and iPad
 
-Install [Sheprd Assistant](https://sheprd.org/ios/) from the App Store on iOS or iPadOS 26 or later. Pair it with Sheprd on your computer using [Remote control](remote-control.md).
+On iOS or iPadOS 26 or later, install [Sheprd Assistant through the TestFlight beta](https://sheprd.org/testflight/). The [App Store](https://sheprd.org/ios/) version gets updates later. Pair the app with Sheprd on your computer using [Remote control](remote-control.md).
 
 ## Android
 

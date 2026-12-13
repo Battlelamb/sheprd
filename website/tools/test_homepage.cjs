@@ -41,12 +41,19 @@ async function check(browser, [width, userAgent, platform, panel]) {
   assert.equal(await find("#ft-cards .fc-item").count(), rows.length);
   assert(await find("#p-" + panel).isVisible());
   assert.equal(await find(".store").isVisible(), panel === "phone");
+  const appStore = find('#hero-install a[href="/ios/"]');
+  assert.equal(await appStore.isVisible(), platform === "iOS");
+  if (platform === "iOS") {
+    assert.equal(await find(".store").evaluate(a => new URL(a.href).pathname), "/testflight/");
+    assert.match(await find(".store").innerText(), /TestFlight beta/);
+  }
   assert.equal(await find(".ins-cmd").isVisible(), panel !== "phone");
   await find(".spread img").evaluateAll(images => Promise.all(images.map(i => i.decode())));
   await capture("home");
-  for (const [os, target] of [["iOS", "/ios/"], ["Android", "/android/"]]) {
+  for (const [os, target] of [["iOS", "/testflight/"], ["Android", "/android/"]]) {
     await find(".ins-os").getByText(os, { exact: true }).click();
     assert.equal(await find(".store").evaluate(a => new URL(a.href).pathname), target);
+    assert.equal(await appStore.isVisible(), os === "iOS");
   }
   await find(".ins-os").getByText("Windows").click();
   await find(".ins-copy").click();

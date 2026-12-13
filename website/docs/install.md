@@ -17,7 +17,7 @@ Install the latest stable Sheprd release on macOS, Linux or Windows, or build it
 | Linux (APT, DNF, zypper or pacman) | `curl -fsSL https://sheprd.org/install.sh \| sh` |
 | Windows (PowerShell) | `irm https://sheprd.org/install.ps1 \| iex` |
 | Nix | `nix run github:sheprd-labs/sheprd` |
-| iPhone and iPad | [App Store](https://sheprd.org/ios/) |
+| iPhone and iPad | [TestFlight beta](https://sheprd.org/testflight/) · [App Store](https://sheprd.org/ios/) (updates arrive later) |
 | Android | [Join the Google Play closed beta](https://sheprd.org/android/) |
 
 Every release also publishes manual downloads on [GitHub Releases](https://github.com/sheprd-labs/sheprd/releases): a macOS `.dmg`, Linux `.deb`, `.rpm`, Arch packages and tarballs, and Windows `.zip` files and `-setup.exe` installers. Each comes with a SHA-256 checksum.
@@ -135,7 +135,7 @@ This installs the optimized `sheprd` executable into Cargo's bin directory. On m
 
 ## iPhone and iPad
 
-Install [Sheprd Assistant from the App Store](https://sheprd.org/ios/) on iOS or iPadOS 26 or later. To try prerelease builds, use the [TestFlight invitation](https://sheprd.org/testflight/).
+On iOS or iPadOS 26 or later, join the [Sheprd Assistant beta on TestFlight](https://sheprd.org/testflight/) to get new features first. The [App Store](https://sheprd.org/ios/) version gets updates later.
 
 ## Android
 

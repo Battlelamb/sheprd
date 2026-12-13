@@ -7,7 +7,8 @@ individual entries. The table below records the sources for the December
 homepage update against `573f20cf5`. **In source** means that the feature
 exists in the checkout and availability may vary by build. **Closed beta**
 is the Android distribution channel. The iPhone and iPad install link
-goes to [the App Store](https://sheprd.org/ios/). TestFlight is optional.
+goes to the [TestFlight beta](https://sheprd.org/testflight/). The
+[App Store](https://sheprd.org/ios/) version gets updates later.
 
 | Area | Coverage and sources |
 | --- | --- |

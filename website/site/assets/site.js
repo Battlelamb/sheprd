@@ -261,7 +261,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var os = root.querySelector(".ins-os");
     // The mobile links work directly without JavaScript. Reuse their targets in the picker.
     var mobile = {
-      iOS: { cta: "Get Sheprd on the App Store ↗", req: "For iPhone and iPad. Pair with a computer running Sheprd." },
+      iOS: { cta: "Join the TestFlight beta ↗" },
       Android: { cta: "Join the Google Play closed beta ↗", req: "Android 10+ · Phones, tablets and foldables." }
     };
     os.querySelectorAll("a").forEach(function (link) {
@@ -276,6 +276,7 @@ document.addEventListener("DOMContentLoaded", function () {
     var code = el("code");
     var copy = el("button", "ins-copy", "Copy");
     var req = el("p", "ins-req");
+    var iosNote = root.querySelector(".ins-ios");
     copy.type = "button";
     cmd.appendChild(code);
     cmd.appendChild(copy);
@@ -307,7 +308,9 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       copy.textContent = "Copy";
       code.textContent = choice.cmd || "";
-      req.textContent = choice.req;
+      iosNote.hidden = current !== "iOS";
+      req.hidden = !choice.req;
+      req.textContent = choice.req || "";
       buttons.forEach(function (b) { b.setAttribute("aria-pressed", b.textContent === current ? "true" : "false"); });
       fit();
     }
@@ -323,6 +326,7 @@ document.addEventListener("DOMContentLoaded", function () {
     root.querySelector(".ins-fallback").remove();
     root.appendChild(cmd);
     root.appendChild(req);
+    root.appendChild(iosNote);
     draw();
     window.addEventListener("resize", fit);
   }

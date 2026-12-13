@@ -2,6 +2,8 @@
 .hero h1 { font-size: clamp(2.45rem, 4.7vw, 4.05rem); line-height: 1.04; letter-spacing: -0.035em; text-wrap: balance; }
 .hero .dek { max-width: 48ch; margin-bottom: 1.2rem; }
 .hero-install { max-width: 32rem; }
+.ins-ios { text-wrap: balance; }
+.ins-ios a { white-space: nowrap; }
 .ins-os { display: flex; width: fit-content; max-width: 100%; flex-wrap: wrap; }
 .ins-os button { padding: 0.5rem clamp(0.35rem, 1vw, 0.76rem); }
 .store { display: block; width: fit-content; margin: 0; padding: 1rem 1.25rem; border-radius: 10px; }

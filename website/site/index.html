@@ -28,7 +28,7 @@
 <link rel="stylesheet" href="assets/site.css?v=2">
 <link rel="stylesheet" href="assets/tour.css">
 <script src="assets/features.js?v=2" defer></script>
-<script src="assets/site.js?v=2" defer></script>
+<script src="assets/site.js?v=3" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -57,10 +57,11 @@
       <p class="dek">Run Claude Code, Codex and more side by side on your laptop or a remote machine. Review their changes on desktop. Answer from your phone.</p>
       <div class="hero-install" id="hero-install">
         <div class="ins-os" role="group" aria-label="Your system">
-          <a href="/ios/" aria-label="iOS on the App Store">iOS</a>
+          <a href="/testflight/" aria-label="iOS on TestFlight">iOS</a>
           <a href="/android/" aria-label="Android on Google Play closed beta">Android</a>
         </div>
         <p class="ins-fallback"><a class="btn" href="#get">Get Sheprd</a></p>
+        <p class="ins-req ins-ios">For iPhone and iPad. The <a href="/ios/">App Store</a> version gets updates later.</p>
       </div>
       <p class="hero-more">
         <a href="#get">More install options</a>
@@ -534,13 +535,12 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
         </p>
         <ul class="pocket-list">
           <li>
-            <span class="st st-shipped">App Store</span>
+            <span class="st st-testflight">TestFlight</span>
             <div>
               <strong>iPhone and iPad</strong>
               <span>
                 See chats across computers, dictate a reply or work in split view on iPad.
-                <a href="/ios/">Get the app</a>
-                .
+                <a href="/testflight/">Join the TestFlight beta</a>.
               </span>
             </div>
           </li>
@@ -592,7 +592,8 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
         <figcaption>On iPad, the list and the chat side by side.</figcaption>
       </figure>
     </div>
-    <p class="cta"><a class="btn" href="/ios/">Get Sheprd on the App Store</a></p>
+    <p class="cta"><a class="btn" href="/testflight/">Join the TestFlight beta</a></p>
+    <p class="ins-req">The <a href="/ios/">App Store</a> version gets updates later.</p>
 
     <h3 class="sub-h" id="android">On Android</h3>
     <p class="devices-dek">A native app for Android 10 and later, on phones, foldables and tablets. It pairs with your computer the same way and shows the same agents. It is in closed beta on Google Play, so you join the testers group first; signed APKs are on GitHub Releases too.</p>
@@ -781,10 +782,10 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
     <div class="get-panel" role="tabpanel" id="p-phone" aria-labelledby="t-phone" hidden>
       <p class="big-p">Turn on remote control in Settings on your computer and scan the QR code. Use a mobile browser or install the app on iPhone, iPad (iOS or iPadOS 26+) or Android 10+.</p>
       <p>
-        <a class="btn btn-line" href="/ios/">Open the App Store</a>
+        <a class="btn btn-line" href="/testflight/">Join the iOS TestFlight beta</a>
         <a class="btn btn-line" href="/android/">Join the Google Play closed beta</a>
       </p>
-      <p>Try prerelease builds on iPhone and iPad through the <a href="/testflight/">TestFlight beta</a>.</p>
+      <p>iPhone and iPad get new features first on TestFlight. The <a href="/ios/">App Store</a> version gets updates later.</p>
     </div>
 
       <p class="sr-only" id="copy-status" aria-live="polite"></p>

@@ -46,7 +46,7 @@ Some features differ by platform. [Platforms](platforms.md) lists the difference
 | macOS | macOS 14.2 Sonoma or newer, Apple Silicon or Intel |
 | Linux | x86_64 or ARM64, glibc 2.39 or newer, a Vulkan driver for your GPU |
 | Windows | Windows 10 or 11, x86_64 or ARM64 |
-| iPhone and iPad | [App Store](https://sheprd.org/ios/), iOS or iPadOS 26 or later |
+| iPhone and iPad | [TestFlight beta](https://sheprd.org/testflight/) for iOS or iPadOS 26 or later. The [App Store](https://sheprd.org/ios/) version gets updates later. |
 | Android | [Google Play closed beta](https://sheprd.org/android/), Android 10 or later |
 
 Herdr 1 is optional. Releases include herdr-core for local terminals. To use SSH hosts, Herdr must be installed on each host.

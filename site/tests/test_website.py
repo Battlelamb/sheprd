@@ -183,19 +183,20 @@ class WebsiteTests(unittest.TestCase):
                 self.assertIsNotNone(link)
                 self.assertIn('<svg class="mark"', link.group(0))
 
-    def test_mobile_install_routes_and_optional_testflight(self):
+    def test_mobile_install_routes_prefer_testflight_and_keep_app_store(self):
         html = (WEBSITE / "index.html").read_text()
         for section in ("hero-install", "ch4", "p-phone"):
             with self.subTest(section=section):
                 content = html.split(f'id="{section}"', 1)[1].split("</section>", 1)[0]
-                self.assertIn('href="/ios/"', content)
+                self.assertLess(content.index('href="/testflight/"'), content.index('href="/ios/"'))
+                self.assertIn('href="/ios/">App Store</a> version gets updates later', content)
                 self.assertIn('href="/android/"', content)
-        self.assertIn('href="/testflight/"', html)
         self.assertIn("Google Play closed beta", html)
         self.assertNotIn("native app in TestFlight beta", html)
         self.assertNotIn("No public link", html)
         self.assertNotIn("no public link", html)
         page = (WEBSITE / "testflight/index.html").read_text()
+        self.assertIn('href="/ios/">App Store</a>', page)
         self.assertEqual(page.count('href="https://testflight.apple.com/join/6nZes3NY"'), 1)
 
     def test_the_testflight_invite_lives_only_on_its_page(self):
@@ -288,11 +289,11 @@ class WebsiteTests(unittest.TestCase):
                 self.assertGreater((WEBSITE / large).stat().st_size, (WEBSITE / small).stat().st_size)
         self.assertIn('querySelectorAll("a.zoom")', (WEBSITE / "assets/site.js").read_text())
 
-    def test_hero_platform_bar_links_to_the_ios_share_page(self):
+    def test_hero_platform_bar_links_to_testflight_without_javascript(self):
         html = (WEBSITE / "index.html").read_text()
         bar = re.search(r'<div class="ins-os"[^>]*>(.*?)</div>', html, re.S)
         self.assertIsNotNone(bar)
-        self.assertRegex(bar.group(1), r'<a href="/ios/"[^>]*>iOS</a>')
+        self.assertRegex(bar.group(1), r'<a href="/testflight/"[^>]*>iOS</a>')
 
 
 if __name__ == "__main__":

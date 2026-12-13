@@ -4,54 +4,6 @@ import SheprdRemoteCore
 import SwiftUI
 import UIKit
 
-/// Chrome state published by `ChatTableController` to the SwiftUI overlays
-/// (`PinnedPrompt`, jump-to-bottom button) only when a value actually flips,
-/// so scrolling never triggers SwiftUI layout passes.
-@MainActor
-@Observable
-final class ChatChromeState {
-    private(set) var away = false
-    private(set) var promptAbove = false
-    private(set) var topBarsHidden = false
-    /// The latest prompt as pinned: a brief's goal alone.
-    private(set) var latestPrompt: String?
-    /// The latest prompt whole, a brief included, as the prompt panel shows it.
-    private(set) var latestPromptFull: String?
-    private(set) var latestTurnId: EntryId?
-    @ObservationIgnored weak var controller: ChatTableController?
-
-    func update(away: Bool, promptAbove: Bool, topBarsHidden: Bool) {
-        if self.away != away { self.away = away }
-        if self.promptAbove != promptAbove { self.promptAbove = promptAbove }
-        if self.topBarsHidden != topBarsHidden { self.topBarsHidden = topBarsHidden }
-    }
-
-    func showTopBars() {
-        controller?.showTopBars()
-    }
-
-    func updateLatest(prompt: String?, full: String?, turnId: EntryId?) {
-        if latestPrompt != prompt { latestPrompt = prompt }
-        if latestPromptFull != full { latestPromptFull = full }
-        if latestTurnId != turnId { latestTurnId = turnId }
-    }
-
-    /// A prompt's plain text as pinned, a brief's goal alone, and whole.
-    nonisolated static func prompt(_ text: String, brief: Bool) -> (pinned: String, full: String) {
-        let full = String(InlineMarkdown.plainSized(PastedEnvelope.unwrap(text)).characters)
-        guard brief else { return (full, full) }
-        return (String(InlineMarkdown.plainSized(BriefOutline(text).goal).characters), full)
-    }
-
-    func scrollToBottom(animated: Bool) {
-        controller?.scrollToBottom(animated: animated)
-    }
-
-    func scrollToPrompt(_ turnId: EntryId, animated: Bool = true) {
-        controller?.scrollToPrompt(turnId, animated: animated)
-    }
-}
-
 /// UIKit table controller for a chat transcript (`ChatDocument`), replacing
 /// SwiftUI `ScrollView` + `LazyVStack`. Uses true `UITableView` cell
 /// recycling, `ModelFollower` outside SwiftUI, cached `NSAttributedString`
@@ -59,6 +11,7 @@ final class ChatChromeState {
 @MainActor
 final class ChatTableController: UIViewController, UITableViewDelegate {
     struct Actions {
+        var fork: (ResponsePoint) -> Void = { _ in }
         var review: (EntryId) -> Void = { _ in }
         var openURL: (URL) -> Void = { _ in }
         var togglePeek: (EntryId) -> Void = { _ in }
@@ -280,6 +233,24 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         table.scrollToRow(at: ip, at: .top, animated: animated)
     }
 
+    func scrollToResponse(_ id: EntryId) -> Bool {
+        guard table.window != nil, didInitialScroll, let dataSource else { return false }
+        let targets: [ChatTurnRow.ID] = [.entry(id), .prompt(id), .markdownBlock(id, 0)]
+        guard let index = targets.lazy.compactMap({ dataSource.indexPath(for: Self.idString($0)) }).first
+        else { return false }
+        table.scrollToRow(at: index, at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
+        return true
+    }
+
+    private func responseAction(_ id: String) -> UIAction? {
+        guard let entry = Self.markdownEntry(id), let transcript = store.transcript, !transcript.readOnly,
+              let agent = transcript.entries.first(where: { String(describing: $0.id) == entry }),
+              let point = ResponsePoint.points(transcript.entries)[agent.id] else { return nil }
+        return UIAction(title: "Fork from this response", image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in
+            self?.actions.fork(point)
+        }
+    }
+
     // MARK: Model observation
 
     private var style: ChatRowStyle {
@@ -393,6 +364,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = Self.idString(row.id)
                 var h = Hasher()
                 h.combine(text)
+                h.combine(store.cursor?.epoch)
                 switch interactionStates[entryId] {
                 case nil:
                     h.combine(0)
@@ -620,23 +592,27 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .paragraph(text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatTextBlockCell.reuseID, for: indexPath)
                 let attr = style.attributedMarkdown(text)
+                (cell as? ChatTextBlockCell)?.fork = { [weak self] in self?.responseAction(id) }
                 (cell as? ChatTextBlockCell)?.show(attributed: attr, topPadding: 0, bottomPadding: gap, copySource: text, onOpenURL: openURL)
                 return cell
             case let .heading(level, text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatTextBlockCell.reuseID, for: indexPath)
                 let h = style.headingStyle(level)
                 let attr = style.attributedMarkdown(text, textStyle: h.textStyle, weight: h.weight, color: .label)
+                (cell as? ChatTextBlockCell)?.fork = { [weak self] in self?.responseAction(id) }
                 (cell as? ChatTextBlockCell)?.show(attributed: attr, topPadding: h.topPadding, bottomPadding: gap, isHeader: true, copySource: text, onOpenURL: openURL)
                 return cell
             case let .list(ordered, start, items):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatTextBlockCell.reuseID, for: indexPath)
                 let attr = style.attributedList(ordered: ordered, start: start, items: items)
                 let copy = items.map(\.text).joined(separator: "\n")
+                (cell as? ChatTextBlockCell)?.fork = { [weak self] in self?.responseAction(id) }
                 (cell as? ChatTextBlockCell)?.show(attributed: attr, topPadding: 0, bottomPadding: gap, copySource: copy, onOpenURL: openURL)
                 return cell
             case let .quote(text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatQuoteCell.reuseID, for: indexPath)
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
+                (cell as? ChatQuoteCell)?.fork = { [weak self] in self?.responseAction(id) }
                 (cell as? ChatQuoteCell)?.show(attributed: attr, bottomPadding: gap, onOpenURL: openURL)
                 return cell
             case let .code(language, text, _) where HTMLFence.isHTML(language):
@@ -695,7 +671,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             switch entry.kind {
             case let .turn(summary):
                 return hostedCell(table, indexPath, id: id) {
-                    ReviewFooter(entry: entry.id, summary: summary, store: store, open: actions.review) { [weak self] in
+                    ReviewFooter(entry: entry.id, summary: summary, store: store, open: actions.review,
+                                 point: ResponsePoint.points([entry])[entry.id], fork: actions.fork) { [weak self] in
                         guard let self, !self.userScrolling, let path = self.dataSource?.indexPath(for: id),
                               self.table.cellForRow(at: path) != nil else { return }
                         self.table.scrollToRow(at: path, at: .none, animated: !UIAccessibility.isReduceMotionEnabled)
@@ -713,8 +690,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
 
         case let .agentMessage(entryId, text, message):
+            let epoch = store.cursor?.epoch
             return hostedCell(table, indexPath, id: id) {
-                AgentMessageView(id: entryId, text: text, parsed: message)
+                AgentMessageView(id: entryId, text: text, parsed: message, epoch: epoch)
             }
 
         case let .showFullHere(turnId):

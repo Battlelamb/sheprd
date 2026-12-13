@@ -26,6 +26,7 @@ struct RootView: View {
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
+    @State private var jumps = ChatJumps()
     @State private var account = AccountState()
 
     /// What the avatar follows: the links, and the GitHub accounts the
@@ -168,6 +169,7 @@ struct RootView: View {
         }
         // Outside the sheets, so what they present reads them too.
         .environment(window)
+        .environment(jumps)
         .environment(account)
     }
 
@@ -247,6 +249,19 @@ struct RootView: View {
             .alert(model.noticeTitle ?? "Not sent", isPresented: Binding(get: { model.notice != nil && !accountCovers }, set: { if !$0 { model.notice = nil; model.noticeTitle = nil } })) {
             } message: {
                 Text(model.notice ?? "")
+            }
+            .alert(item: Binding(get: {
+                accountCovers || model.notice != nil || LockState.shared.hidesNames ? nil : model.unsentIssuePrompts.first
+            }, set: { _ in })) { prompt in
+                Alert(title: Text("First prompt not sent"),
+                      message: Text(verbatim: "Open a chat in \(prompt.name) and check before sending.\n\n\(prompt.text)"),
+                      primaryButton: .default(Text("Copy Prompt")) {
+                          UIPasteboard.general.string = prompt.text
+                          model.unsentIssuePrompts.removeAll { $0.id == prompt.id }
+                      },
+                      secondaryButton: .cancel(Text("Dismiss")) {
+                          model.unsentIssuePrompts.removeAll { $0.id == prompt.id }
+                      })
             }
             // A panel's sheet presents it over itself, as here it would be
             // behind it.
@@ -356,7 +371,7 @@ struct RootView: View {
                     .pushesRoutes(onto: $gitHubPath)
                     .connectionToast(pairing: $window.pairing)
             }
-            if showsTabs {
+            if model.hasComputers {
                 // Let destinations hide the bar themselves. Hiding it on the
                 // entire stack moves Search into the navigation bar on Back
                 // from Library, where the first tap only moves it back down.
@@ -371,7 +386,8 @@ struct RootView: View {
         // the bottom; picking the tab turns the bar into the field, focused
         // with the keyboard up, as Photos does, and its close button folds
         // it back into the tabs.
-        .searchable(text: $searchQuery, prompt: "Chats, workspaces, pull requests, issues")
+        // Without a Search tab, SwiftUI puts the field above the setup offer.
+        .searchable($searchQuery, placement: .automatic, prompt: "Chats, workspaces, pull requests, issues", when: model.hasComputers)
         .searchFocused($searchFocused)
         .tabViewSearchActivation(.searchTabSelection)
         .onChange(of: tab) { _, selected in
@@ -558,6 +574,7 @@ struct CreatingSheet: View {
     var body: some View {
         switch creating {
         case let .project(device): NewProjectSheet(device: device)
+        case let .bots(device): NavigationStack { BotsView(device: device) }
         case let .loose(device): LooseChatSheet(device: device)
         case let .workspace(device, folder, session): NewWorkspaceSheet(device: device, folder: folder, session: session)
         case let .chat(device, workspace, label, agent): NewChatSheet(device: device, workspace: workspace, label: label, agent: agent)

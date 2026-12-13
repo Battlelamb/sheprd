@@ -75,7 +75,7 @@
     <h2 id="prologue-h" class="sr-only">Prologue</h2>
     <p class="dropcap">Somewhere between the second and the fifth agent, the terminal stops being enough. One agent is waiting on a question, another finished an hour ago, a third is quietly burning through your weekly plan, and the branch you need to review is in a worktree whose name you no longer remember.</p>
     <p>Sheprd is written for that moment. It does not replace your agents or your editor. It gives them a place to live: native terminals for every agent CLI you already use, a sidebar that knows which worktree each one is in, and the tools to turn their work into pull requests you trust.</p>
-    <aside class="marginal"><p><b>What Sheprd is not.</b> It is not a terminal server. Your terminals run in Herdr's servers, <code>herdr server</code> or herdr-core, which keep every process alive when the window closes. A pinned herdr-core ships with the app.</p></aside>
+    <aside class="marginal"><p><b>Your terminals keep running.</b> Close Sheprd and come back later. Each pane reconnects to its original session, even if you’ve since <a href="/docs/terminals/">changed the backend</a> for new terminals.</p></aside>
   </section>
 
   <section class="chapter wrap" id="ch1" aria-labelledby="ch1-h">
@@ -192,7 +192,7 @@
               <li>"Viewed" marks, search, huge-diff handling</li>
               <li>Annotate terminal output the same way</li>
             </ul>
-            <p class="caveat">Review works on local checkouts. For an agent in a Herdr 2 terminal, the button copies the notes for you to paste.</p>
+            <p class="caveat">Review works on local checkouts. If no agent is available, use Copy to paste the notes into a chat.</p>
           </div>
           <figure class="panel-fig">
             <a class="zoom" href="assets/shots/review-large.webp" aria-label="Enlarge the review screenshot"><img src="assets/shots/review.webp" width="1800" height="1090" loading="lazy" alt="Review changes tab for feat/rate-limit: a file tree, a diff of three files in src/auth with word-level highlights, and two numbered notes in a side panel."></a>
@@ -481,8 +481,8 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
   <div class="colophon-inner">
     <img src="assets/paw.svg" alt="" width="44" height="44">
     <div>
-      <p>Sheprd is an independent, open-source (Apache-2.0) client for Herdr's terminal servers (herdr server and herdr-core). It is not made, endorsed or supported by the <a href="https://herdr.dev">Herdr project</a>.</p>
-      <p>26 Rust crates, about 380k lines of production Rust and 8,000+ tests, measured with tokei over tracked first-party source at commit 8e03793da, excluding dependencies, docs, the site and assets.</p>
+      <p>Sheprd is an open-source workspace for terminals and AI agents, licensed under <a href="https://github.com/sheprd-labs/sheprd/blob/main/LICENSE">Apache 2.0</a>.</p>
+      <p>As of <a href="https://github.com/sheprd-labs/sheprd/tree/90e9e14607f599630e8775542e31487ea7868453">December 12, 2026</a>, Sheprd spans 46 Rust crates, about 800,000 lines of production Rust and over 19,000 Rust tests.</p>
     </div>
   </div>
 </footer>

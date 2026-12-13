@@ -169,6 +169,8 @@ fn concurrent_renewal(sign_out: bool) {
     };
     // A second HTTP request would fail instead of silently rotating twice.
     drop(listener);
+    // macOS can inherit the listener's nonblocking mode on accept.
+    conn.set_nonblocking(false).unwrap();
     conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     let mut reader = BufReader::new(&conn);
     let mut length = 0;
@@ -188,6 +190,17 @@ fn concurrent_renewal(sign_out: bool) {
         url::form_urlencoded::parse(&body)
             .any(|(key, value)| key == "refresh_token" && value == "old-refresh")
     );
+    // An independent fallback process opens this same file. The gateway
+    // must keep its lock even while mcp.lock is free for sign-out.
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(home.directory.join(format!("mcp-{}-refresh.lock", r.id)))
+        .unwrap();
+    assert!(matches!(
+        lock.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
     if sign_out {
         let record = home.read().unwrap().find("issues").unwrap().clone();
         home.forget(&record).unwrap();
@@ -200,6 +213,7 @@ fn concurrent_renewal(sign_out: bool) {
             assert!(request.join().unwrap().is_err());
         }
         assert!(home.vault().unwrap().1.is_empty());
+        lock.try_lock().unwrap();
         return;
     }
     for request in requests {
@@ -209,6 +223,8 @@ fn concurrent_renewal(sign_out: bool) {
             "new-access"
         );
     }
+    lock.try_lock().unwrap();
+    drop(lock);
     let stale = home.grant("fleet", &key, Some(rejected)).unwrap();
     assert_eq!(
         serde_json::to_value(stale).unwrap()["access_token"],

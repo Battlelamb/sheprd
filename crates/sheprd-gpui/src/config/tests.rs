@@ -84,6 +84,7 @@ mod themes;
 mod undo_close;
 mod update_channel;
 mod usage_inline;
+mod use_xwayland;
 mod worktrees;
 mod zen;
 

@@ -391,6 +391,8 @@ pub struct Config {
     /// Which releases the in-app updater offers.
     pub updates: UpdatesConfig,
     pub usage: crate::usage::UsageConfig,
+    /// Prefer XWayland for embedded browser tabs at Linux startup.
+    pub use_xwayland: bool,
     /// How linked worktrees are marked apart from their main checkout.
     pub worktrees: crate::worktree_identity::Worktrees,
     /// What Toggle Zen Mode does beyond hiding the chrome.
@@ -589,6 +591,7 @@ impl Default for Config {
             unknown_keys: Vec::new(),
             updates: UpdatesConfig::default(),
             usage: crate::usage::UsageConfig::default(),
+            use_xwayland: false,
             worktrees: crate::worktree_identity::Worktrees::default(),
             zen: Zen::default(),
             // keep-sorted end
@@ -957,6 +960,7 @@ impl Config {
         config.agents_placement = settings.agents_placement;
         config.agent_skill = settings.agent_skill;
         config.usage = settings.usage;
+        config.use_xwayland = settings.use_xwayland;
         config.option_as_alt = settings.option_as_alt;
         config.open_links_in = settings.open_links_in;
         config.link_handlers = crate::link_handlers::Handlers::compile(settings.link_handlers)?;

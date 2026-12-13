@@ -20,6 +20,7 @@ import org.sheprd.remote.ui.chat.ChatScreen
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.github.GitHubScreen
 import org.sheprd.remote.ui.github.IssueDetailView
+import org.sheprd.remote.ui.github.ProjectsScreen
 import org.sheprd.remote.ui.github.PullRequestDetailView
 import org.sheprd.remote.ui.home.HomeScreen
 import org.sheprd.remote.ui.library.LibraryScreen
@@ -67,7 +68,7 @@ internal fun agentFront(
         is DetailRoute.Changes -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
         // A diff is part of Changes, and a pull request or issue part of the GitHub tab, as before they were pushed.
         is DetailRoute.Diff -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
-        is DetailRoute.PullRequest, is DetailRoute.Issue -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
+        DetailRoute.Projects, is DetailRoute.PullRequest, is DetailRoute.Issue -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
         // No `control::phone::Screen` names the Library.
         is DetailRoute.Library, is DetailRoute.Files, is DetailRoute.Automations -> null
     }
@@ -82,6 +83,7 @@ internal class TabRootActions(
     val onOpenAutomations: (String) -> Unit,
     val onOpenComputer: (String) -> Unit,
     val onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    val onOpenProjects: () -> Unit,
     val onOpenIssue: (GitHubIssueSummary) -> Unit,
     val onOpenLibrary: (LibraryQuery) -> Unit,
     val onOpenPair: () -> Unit,
@@ -148,10 +150,10 @@ internal fun TabRootContent(
             fleet = fleet,
             scrollToTopTrigger = scrollToTopTrigger,
             onOpenWorkspace = actions.onOpenWorkspace,
-            onOpenChat = actions.onOpenChat,
-            onOpenTerm = actions.onOpenTerm,
+            place = actions.place,
             onOpenPullRequest = actions.onOpenPullRequest,
             onOpenIssue = actions.onOpenIssue,
+            onOpenProjects = actions.onOpenProjects,
             onOpenGitHubSettings = actions.onOpenGitHubSettings,
         )
 
@@ -173,14 +175,16 @@ internal fun TabRootContent(
 @Composable
 internal fun DetailContent(
     onFilterLabel: (String) -> Unit,
-    route: DetailRoute,
+    entry: DetailEntry,
     fleet: FleetController,
     activity: FragmentActivity?,
     showBack: Boolean,
+    onGitHubSettings: () -> Unit,
+    place: () -> String,
     onBack: () -> Unit,
     onPush: (DetailRoute) -> Unit,
 ) {
-    when (route) {
+    when (val route = entry.route) {
         is DetailRoute.Chat -> ChatScreen(
             fleet = fleet,
             key = route.key,
@@ -191,6 +195,7 @@ internal fun DetailContent(
             onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
             onOpenPullRequest = { onPush(DetailRoute.PullRequest(it)) },
+            onOpenIssue = { onPush(DetailRoute.Issue(it)) },
             onWatch = { pr -> onPush(DetailRoute.Automations(route.key.device, watchPane = route.key.pane,
                 watch = org.sheprd.model.AutomationWatch(pr.repo, pr.number, checks = true, reviews = true, conflicts = true, merged = true))) },
             onOpenRoute = { onPush(DetailRoute.of(it)) },
@@ -216,6 +221,7 @@ internal fun DetailContent(
             onOpenFiles = { onPush(it) },
             onOpenAutomations = { onPush(DetailRoute.Automations(it.device, it.workspace)) },
             onOpenChanges = { onPush(DetailRoute.Changes(it)) },
+            onOpenIssue = { onPush(DetailRoute.Issue(it)) },
             onOpenPull = { onPush(DetailRoute.PullRequest(it)) },
             onOpenComputer = { onPush(DetailRoute.Computer(it)) },
         )
@@ -244,6 +250,7 @@ internal fun DetailContent(
         )
 
         is DetailRoute.Computer -> ComputerDetailScreen(
+            onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
             fleet = fleet,
             device = route.device,
             onBack = onBack,
@@ -262,6 +269,15 @@ internal fun DetailContent(
             )
         }
 
+        DetailRoute.Projects -> ProjectsScreen(
+            pages = checkNotNull(entry.projectPages),
+            fleet = fleet,
+            onSettings = onGitHubSettings,
+            onBack = onBack,
+            onIssue = { onPush(DetailRoute.Issue(it)) },
+            onPull = { onPush(DetailRoute.PullRequest(it)) },
+        )
+
         is DetailRoute.Issue -> {
             val settings by fleet.settings.collectAsState()
             val context = LocalContext.current
@@ -274,8 +290,7 @@ internal fun DetailContent(
                 computers = computers,
                 onBack = onBack,
                 onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
-                onCreatedChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
-                onCreatedTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+                place = place,
                 onOpenBrowser = { url -> openWebLink(context, url, settings.linkOpening) },
             )
         }

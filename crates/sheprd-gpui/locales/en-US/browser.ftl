@@ -2,6 +2,7 @@
 # workspace's terminals.
 
 browser-unsupported = Browser tabs need macOS, Windows, or Linux on X11
+browser-xwayland-hint = For browser tabs, enable “Browser tabs on Wayland” in Settings → General and restart Sheprd.
 browser-no-pages = Embedded pages need macOS, Windows, or Linux on X11
 browser-open-workspace-first = Open a workspace first
 browser-too-many-tabs = Too many browser tabs are open

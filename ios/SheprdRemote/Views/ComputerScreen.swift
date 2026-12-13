@@ -75,6 +75,9 @@ struct ComputerScreen: View {
                     }
                 }
             }
+            Section {
+                NavigationLink { BotsView(device: device) } label: { Label("Bots", systemImage: "person.2") }
+            }
             ComputerAgentsSection(device: device, name: name, controller: agentsController)
             ComputerLoadHistorySection(device: device)
             Section {

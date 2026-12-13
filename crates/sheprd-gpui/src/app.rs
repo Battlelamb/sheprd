@@ -408,9 +408,13 @@ pub(crate) fn run() -> std::process::ExitCode {
     // the app's own.
     #[cfg(feature = "moonframe")]
     if crate::luau_window::wanted(&args, crate::luau_window::chosen) {
+        if let Some(exit) = crate::instance::relaunch_for_moonframe(&args) {
+            return exit;
+        }
         // Windows reopens it after an update or a restart, as the app's
-        // own window; a `--check` of the layout is no launch.
-        if args.is_empty() {
+        // own window; a `--check` of the layout and a second app beside
+        // the running one are no such launch.
+        if args.is_empty() && !crate::instance::relaunched() {
             crate::restart_manager::register();
         }
         #[cfg(target_os = "macos")]
@@ -587,9 +591,7 @@ pub(crate) fn run() -> std::process::ExitCode {
     };
     #[cfg(target_os = "macos")]
     crate::metal_latency::install();
-    #[cfg(target_os = "linux")]
-    crate::browser::linux::init();
-    crate::composition::application(appearance.dark.config.backdrop.translucent())
+    crate::composition::application(&appearance.dark.config)
         .with_assets(icons::Icons)
         .run(move |cx| {
             let window_count = stores.window_count();

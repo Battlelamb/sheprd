@@ -8,6 +8,7 @@
 //! the program: a thread is kept until it is deleted, not only when its chat
 //! was killed, as a restore record is.
 
+pub mod continuation;
 mod error;
 pub mod file;
 mod index;
@@ -34,6 +35,8 @@ use crate::{Agent, EntryId};
 pub const VERSION: u32 = 1;
 /// The most segments a thread keeps; past it the oldest two fold into one.
 pub const MAX_SEGMENTS: usize = 64;
+/// Recent native boundaries kept in a thread record.
+pub const MAX_CODEX_POINTS: usize = 32;
 /// The longest model name a segment keeps.
 pub const MAX_MODEL: usize = 200;
 /// The longest title a record keeps, in bytes.
@@ -99,6 +102,10 @@ impl Segment {
 /// A thread as clients see it: its id, and where each agent began.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Thread {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<continuation::Parent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codex_points: Vec<continuation::CodexPoint>,
     pub id: ThreadId,
     /// Oldest first; never empty in a thread a program sent.
     pub segments: Vec<Segment>,
@@ -109,6 +116,8 @@ impl Thread {
     pub fn new(id: ThreadId, agent: Agent) -> Self {
         Self {
             id,
+            parent: None,
+            codex_points: Vec::new(),
             segments: vec![Segment::new(agent, None)],
         }
     }
@@ -159,6 +168,9 @@ impl Thread {
     /// Checks what a thread from elsewhere holds: at least one and at most
     /// [`MAX_SEGMENTS`] segments, plain session ids, and short model names.
     pub fn validate(&self) -> Result<(), Error> {
+        if self.codex_points.len() > MAX_CODEX_POINTS {
+            return Err(Error::Size);
+        }
         if self.segments.is_empty() || self.segments.len() > MAX_SEGMENTS {
             return Err(Error::Segments);
         }

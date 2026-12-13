@@ -7,10 +7,12 @@ import org.sheprd.model.AgentMessage
 import org.sheprd.model.Author
 import org.sheprd.model.BubbleEffect
 import org.sheprd.model.ChatTurns
+import org.sheprd.model.ChatVideo
 import org.sheprd.model.ComponentFence
 import org.sheprd.model.Entry
 import org.sheprd.model.EntryKind
 import org.sheprd.model.MarkdownBlock
+import org.sheprd.model.ResponsePoint
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.Tool
 
@@ -29,7 +31,8 @@ internal sealed class ChatListItem {
         override val contentType: String = "tools"
     }
 
-    data class MarkdownRow(val id: String, val block: MarkdownBlock) : ChatListItem() {
+    data class MarkdownRow(val id: String, val block: MarkdownBlock, val entry: Long, val point: ResponsePoint? = null) : ChatListItem() {
+        val video = ChatVideo.from(block)
         override val key: String = id
         override val contentType: String = when (block) {
             is MarkdownBlock.Paragraph -> "md_p"
@@ -73,13 +76,14 @@ internal sealed class ChatListItem {
         override val contentType: String = "picture"
     }
 
-    data class TurnFooter(val turnId: Long, val summary: EntryKind.TurnEntry, val steps: List<Tool>) : ChatListItem() {
+    data class TurnFooter(val turnId: Long, val summary: EntryKind.TurnEntry, val steps: List<Tool>, val point: ResponsePoint? = null) : ChatListItem() {
         override val key: String = "f:$turnId"
         override val contentType: String = "footer"
     }
 }
 
 internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<ChatListItem> {
+    val points = ResponsePoint.points(entries)
     val turns = ChatTurns.split(entries)
     if (turns.isEmpty()) return emptyList()
     return buildList(turns.size * 4) {
@@ -107,7 +111,7 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
                 when (val kind = entry.kind) {
                     is EntryKind.ToolEntry -> steps.add(tools[toolIndex++])
                     is EntryKind.TurnEntry -> {
-                        add(ChatListItem.TurnFooter(entry.id, kind, steps.toList()))
+                        add(ChatListItem.TurnFooter(entry.id, kind, steps.toList(), points[entry.id]))
                         steps.clear()
                     }
                     is EntryKind.Agent -> {
@@ -116,7 +120,7 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
                             when (part) {
                                 is AgentMessage.Part.Markdown -> {
                                     for ((blockIdx, block) in part.blocks.withIndex()) {
-                                        add(ChatListItem.MarkdownRow("b:${turn.id}:$entryIdx:$partIdx:$blockIdx", block))
+                                        add(ChatListItem.MarkdownRow("b:${turn.id}:$entryIdx:$partIdx:$blockIdx", block, entry.id, points[entry.id]))
                                     }
                                 }
                                 is AgentMessage.Part.Bubble -> {

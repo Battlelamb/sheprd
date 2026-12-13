@@ -13,6 +13,7 @@ pub(crate) mod agents;
 mod api;
 mod assets;
 pub(crate) mod attention;
+mod bots;
 mod chat_credit;
 pub(crate) mod delivery;
 mod favorites;
@@ -63,6 +64,7 @@ pub(crate) use origins::Origins;
 pub(crate) use pace::Typed;
 pub(crate) use recent_workspace::RecentWorkspaces;
 pub(crate) use render::{Folders, now_ms};
+pub(crate) use shared_files::attachment;
 pub(crate) use shortcuts::Shortcuts;
 pub(crate) use stream::Connected;
 pub(crate) use tags::Tags;
@@ -116,12 +118,15 @@ pub(crate) struct State {
     /// `Auth::apps`: origins of apps installed from other computers.
     pub(crate) apps: Arc<RwLock<Vec<String>>>,
     pub(crate) auth: Mutex<Auth>,
+    pub(crate) bot_challenges: Mutex<bots::Challenges>,
     /// Present when the daemon issues its own certificates.
     pub(crate) authority: Option<Authority>,
     /// Phones' questions about workspaces, waiting for Sheprd.
     pub(crate) changes: crate::native::changes::Mailbox,
     /// Expiring target grants and source jobs for reviewed chat moves.
     pub(crate) chat_moves: crate::native::chat_moves::Jobs,
+    /// Device-bound previews and launch results for forks and session recovery.
+    pub(crate) continuations: crate::native::continuation::Requests,
     /// New workspaces phones asked for in the background.
     pub(crate) creations: crate::native::Creations,
     pub(crate) computer: String,
@@ -278,6 +283,7 @@ pub(crate) type Shared = Arc<State>;
 /// Every route, with security headers, CORS, and a body limit.
 pub(crate) fn router(state: Shared) -> Router {
     Router::new()
+        .merge(bots::routes())
         .merge(workspace_files())
         .route("/", get(assets::shell))
         .route("/board", get(assets::shell))
@@ -478,6 +484,10 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
         .route("/api/v2/library", get(library::list))
+        .route(
+            "/api/v2/library/video",
+            post(library::video).layer(DefaultBodyLimit::max(8192)),
+        )
         .route("/api/v2/library/purge", post(library::purge))
         .route("/api/v2/library/{id}/file", get(library::file))
         .route("/api/v2/library/{id}/thumb", get(library::thumb))
@@ -547,6 +557,10 @@ pub(crate) fn router(state: Shared) -> Router {
             post(vault::remove).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
         )
         .route("/api/v2/vault/requests", get(vault::requests))
+        .route(
+            "/api/v2/continuations",
+            post(crate::native::continuation::handle).layer(DefaultBodyLimit::max(8192)),
+        )
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes/git",

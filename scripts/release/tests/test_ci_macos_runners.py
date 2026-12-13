@@ -131,8 +131,9 @@ class MacosRunners(unittest.TestCase):
         self.assertIn("clean: ${{ runner.environment != 'self-hosted' }}", check)
         self.assertIn("run: bash scripts/ci-clean-self-hosted.sh", check)
         self.assertIn("cache-disabled: ${{ runner.environment == 'self-hosted' }}", check)
-        gradle_calls = re.findall(r"^\s+\./gradlew .+$", check, re.M)
+        gradle_calls = re.findall(r"^\s+python3 -I tools/gradle_ci\.py .+$", check, re.M)
         self.assertEqual(len(gradle_calls), 3)
+        self.assertNotIn("./gradlew", check)
         for call in gradle_calls:
             self.assertIn('"${gradle_args[@]}"', call)
         for runner in re.findall(r"^    runs-on: (.+)$", rest, re.M):

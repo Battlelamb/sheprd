@@ -14,6 +14,13 @@ above the production releases, newest first. Tap **View all** for the
 full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
 when promoting a build.
 
+## Chat continuity
+
+[Hold a completed response to continue in a new chat](../docs/rich-chat.md#fork-from-this-response-on-a-phone).
+Open Agent history from the workspace or session menu, or type `/resume`.
+These actions need a connected, updated host. Existing chats and queued sends
+remain with the original pane.
+
 ## Pull requests
 
 Open the native PR detail from a workspace or GitHub to review a specific
@@ -44,6 +51,7 @@ Use **+** in a chat or type `@` or `#` to collect
 - **Home, Chats & Rich Effects:** Attention-first sorting, inline `AnswerCard` approvals (`BiometricPrompt` for `allow_always`), Document-style turns, Markdown + `:big[...]` text sizes, bubble effects (`slam`, `loud`, `gentle`, `ink`), full-screen Compose `Canvas` effects (`confetti`, `fireworks`, `lasers`, `balloons`, `love`, `spotlight`, `echo`, `celebration`, `wizz`, `zap`), Agent Activity panel, a "Next" pill that sends the agent's suggested next message (`::next`), Session Settings sheet, slash commands, text shortcuts, and photo attachments.
 - **Labels.** Tap a label to filter Home to agents with that exact label, ignoring case. This includes labels shared across a worktree. Tap the same label again or the filter’s × to clear it. To edit, long-press an agent and choose **Manage labels**. Add searches labels on the same computer and lets you create a new one. Tap a name to rename it, × to remove it, then Done to save both sections. Each accepts up to eight labels of 24 characters each.
 - **Always-Dark Terminal:** High-FPS ANSI cell renderer with pinch-to-zoom, swipe history scroll, customizable 2-row sticky Ctrl/Alt/Esc/Arrow key bar, pane chips, clipboard paste, photo/file upload, and Sheprd actions (Split, Zoom, Move Agent into Chat, Close).
+- Open [GitHub Projects](../docs/mobile-projects.md) from GitHub → Issues to browse saved views, discuss an issue and create a linked worktree.
 - **New Workspace** remembers **Create in background** on this device (off by default). Turn it on to stay on the current screen while the workspace starts. Tap **Open** on the completion notice to visit it. Older computers keep the form open until creation finishes.
 - **Usage → Machines** shows CPU and memory history as heatmaps, lines or bars. Hardware advice uses daily peaks even when you change the chart range.
 - **Usage → Share on X** draws every design on your phone from the selected usage summary. Tap a thumbnail to copy, save or share it. On You, **Square** exports a PNG and **Replay** exports a six-second portrait MP4. **Copy Cover** copies the final Replay image. Once loaded, the summary stays available in memory if your computers disconnect. Refreshing it requires a connection.

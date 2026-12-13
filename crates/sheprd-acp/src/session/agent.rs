@@ -388,6 +388,7 @@ impl<R: FnMut(Update)> Session<R> {
         let continued = self.continued(loaded);
         self.emit(Change::Session {
             session: Some(sheprd_chat_protocol::SessionInfo {
+                restored_entries: self.restored_entries(),
                 can_steer: self.can_steer,
                 continued,
                 cwd: Some(self.config.cwd.display().to_string()),
@@ -717,6 +718,13 @@ impl<R: FnMut(Update)> Session<R> {
         self.watchdog.clear();
         self.resolve_all();
         self.projector.close();
+        let codex_turn = result.as_ref().ok().and_then(|value| {
+            value
+                .get("sheprdCodexTurn")?
+                .as_str()?
+                .parse::<uuid::Uuid>()
+                .ok()
+        });
         let tokens = result.as_ref().ok().and_then(project::tokens);
         let patch = result
             .as_ref()
@@ -788,6 +796,31 @@ impl<R: FnMut(Update)> Session<R> {
         });
         self.idle.finished(end);
         self.emit(summary);
+        if end == TurnEnd::Done
+            && self.config.harness == Some(Agent::Codex)
+            && let Some(turn) = codex_turn
+            && let Some(through) = self.transcript.last_entry_id()
+            && let Some(session) = self
+                .transcript
+                .session
+                .as_ref()
+                .and_then(|s| s.id.parse().ok())
+            && let Some(thread) = &mut self.transcript.thread
+        {
+            use sheprd_chat_protocol::thread::continuation::CodexPoint;
+            let points = &mut thread.codex_points;
+            points.push(CodexPoint {
+                through,
+                session,
+                turn,
+            });
+            points.drain(
+                ..points
+                    .len()
+                    .saturating_sub(sheprd_chat_protocol::thread::MAX_CODEX_POINTS),
+            );
+            self.thread_changed();
+        }
         self.emit(Change::Turn { turn: None });
         if matches!(self.transcript.status, Status::Working) {
             self.status(Status::Idle);

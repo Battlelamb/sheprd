@@ -180,6 +180,12 @@ scrollbar_grab_width = 16
 # On Wayland without server-side decorations (GNOME), buttons are always shown
 # regardless of this setting.
 # show_window_controls = true
+
+# Linux: run Sheprd through XWayland on a Wayland desktop to embed browser
+# tabs. Restart Sheprd to apply. Other apps on the same X11 display may
+# see all Sheprd windows and record keystrokes, including terminal passwords.
+use_xwayland = false
+
 # Linux and Windows: the row of menus at the top of the window, also under
 # Settings > General. false opens windows without it; Terminal > Toggle Menu
 # Bar, or a `toggle_menu_bar` binding, hides or shows it for the session. While

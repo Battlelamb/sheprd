@@ -91,6 +91,8 @@ struct ReviewFooter: View {
     let summary: TurnSummary
     let store: ChatStore
     let open: (EntryId) -> Void
+    let point: ResponsePoint?
+    let fork: (ResponsePoint) -> Void
     let reveal: () -> Void
     @State private var changes: ChangeList?
     @State private var tools: [Tool] = []
@@ -102,8 +104,21 @@ struct ReviewFooter: View {
             if writable && hasFiles {
                 ReviewChangesCard(changes: changes) { open(entry) }
             }
-            TurnCompletion(summary: summary, tools: tools,
-                           review: writable && !hasFiles ? { open(entry) } : nil, reveal: reveal)
+            HStack(alignment: .top, spacing: Tokens.Space.s) {
+                TurnCompletion(summary: summary, tools: tools,
+                               review: writable && !hasFiles ? { open(entry) } : nil, reveal: reveal)
+                if writable, let point {
+                    Menu {
+                        Button("Fork from this response", systemImage: "arrow.triangle.branch") {
+                            fork(point)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
+                    }
+                    .accessibilityLabel("Response actions")
+                }
+            }
         }
         .task(id: entry) {
             guard let entries = store.transcript?.entries else { return }

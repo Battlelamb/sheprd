@@ -9,6 +9,7 @@ pub(crate) mod browsers;
 pub(crate) mod changes;
 pub(crate) mod chat_moves;
 pub(crate) mod context;
+pub(crate) mod continuation;
 mod convert;
 mod create;
 pub(crate) mod displays;

@@ -86,11 +86,11 @@ fn every_update_state_shows_only_translated_text_under_en_xa() {
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {
                     view.open_app_update(false, window, cx);
-                    view.update_preview = Some(state);
+                    view.update_window.preview = Some(state);
                     cx.notify();
                 })
             });
-            draw(cx);
+            draw(crate::update_panel::test_window(&view, cx));
             assert_translated(&name, &recorder.take(), &data);
         }
     });

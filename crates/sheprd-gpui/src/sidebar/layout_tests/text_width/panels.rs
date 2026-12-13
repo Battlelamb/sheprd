@@ -428,22 +428,23 @@ pub(super) fn check_app_update(
     assert!(cx.pending_prompt().is_none());
     cx.update(|window, cx| {
         full_draw(window, cx).clear(cx);
-        assert!(view.read(cx).menu.page == Some(crate::menu::Page::AppUpdate));
+        assert!(view.read(cx).menu.page.is_none());
         assert_eq!(view.read(cx).live.snapshot, *before_install);
     });
-    assert!(cx.debug_bounds("app-update-action").is_none());
-    let releases = cx
+    let updates = crate::update_panel::test_window(view, cx);
+    assert!(updates.debug_bounds("app-update-action").is_none());
+    let releases = updates
         .debug_bounds("app-update-releases")
         .context("update releases bounds")?;
-    cx.simulate_click(releases.center(), Default::default());
+    updates.simulate_click(releases.center(), Default::default());
     assert_eq!(
-        cx.opened_url().as_deref(),
+        updates.opened_url().as_deref(),
         Some("https://github.com/sheprd-labs/sheprd/releases")
     );
-    let close = cx
+    let close = updates
         .debug_bounds("app-update-close")
         .context("update close bounds")?;
-    cx.simulate_click(close.center(), Default::default());
+    updates.simulate_click(close.center(), Default::default());
     cx.update(|window, cx| {
         let view = view.read(cx);
         assert!(view.menu.page.is_none());
@@ -451,16 +452,17 @@ pub(super) fn check_app_update(
         assert_eq!(view.updater.state(), &updater_before);
     });
     for (width, height) in [(320., 360.), (320., 600.), (480., 600.), (800., 600.)] {
-        cx.simulate_resize(size(px(width), px(height)));
         cx.update(|window, cx| window.dispatch_action(Box::new(crate::ShowUpdatePreview), cx));
+        let updates = crate::update_panel::test_window(view, cx);
+        updates.simulate_resize(size(px(width), px(height)));
         for ready in [false, true] {
-            cx.update(|window, cx| {
+            updates.update(|window, cx| {
                 full_draw(window, cx).clear(cx);
                 let view = view.read(cx);
                 assert_eq!(view.updater.state(), &updater_before);
                 assert_eq!(view.live.snapshot, *before_install);
                 assert_eq!(
-                    view.update_preview,
+                    view.update_window.preview,
                     Some(if ready {
                         crate::updater::State::Ready {
                             version: "9999.0.0".into(),
@@ -473,32 +475,32 @@ pub(super) fn check_app_update(
                     })
                 );
             });
-            let panel = cx
+            let panel = updates
                 .debug_bounds("app-update-panel")
                 .context("update panel bounds")?;
-            let action = cx
+            let action = updates
                 .debug_bounds("app-update-action")
                 .context("update action bounds")?;
-            let header = cx
+            let header = updates
                 .debug_bounds("app-update-header")
                 .context("update header bounds")?;
-            let close = cx
+            let close = updates
                 .debug_bounds("app-update-close")
                 .context("update close bounds")?;
             assert_eq!(close.right(), header.right() - px(16.));
             assert!(close.left() > header.center().x);
             assert!(close.top() >= header.top() && close.bottom() <= header.bottom());
             assert!(header.bottom() < action.top());
-            let body = cx
+            let body = updates
                 .debug_bounds("app-update-body")
                 .context("update body bounds")?;
-            let footer = cx
+            let footer = updates
                 .debug_bounds("app-update-footer")
                 .context("update footer bounds")?;
-            let current = cx
+            let current = updates
                 .debug_bounds("app-update-current-version")
                 .context("current version bounds")?;
-            let latest = cx
+            let latest = updates
                 .debug_bounds("app-update-latest-version")
                 .context("latest version bounds")?;
             assert_eq!(current.left(), latest.left());
@@ -513,12 +515,12 @@ pub(super) fn check_app_update(
             assert!(panel.left() >= px(0.) && panel.right() <= px(width));
             assert!(action.left() >= panel.left() && action.right() <= panel.right());
             assert!(action.top() >= panel.top() && action.bottom() <= panel.bottom());
-            cx.simulate_click(action.center(), Default::default());
+            updates.simulate_click(action.center(), Default::default());
         }
         cx.update(|_, cx| {
             let view = view.read(cx);
             assert!(view.menu.page.is_none());
-            assert!(view.update_preview.is_none());
+            assert!(view.update_window.preview.is_none());
             assert_eq!(view.updater.state(), &updater_before);
         });
         assert!(cx.pending_prompt().is_none());
@@ -534,16 +536,16 @@ pub(super) fn check_app_update(
     assert!(cx.debug_bounds("menu-preview app update").is_some());
     cx.simulate_click(updates.center(), Default::default());
     cx.update(|_, cx| {
-        assert!(view.read(cx).menu.page == Some(crate::menu::Page::AppUpdate));
-        assert!(view.read(cx).update_preview.is_none());
+        assert!(view.read(cx).menu.page.is_none());
+        assert!(view.read(cx).update_window.preview.is_none());
     });
-    cx.simulate_keystrokes("escape");
+    crate::update_panel::test_window(view, cx).simulate_keystrokes("escape");
     cx.update(|window, cx| window.dispatch_action(Box::new(crate::ShowUpdatePreview), cx));
-    cx.simulate_keystrokes("escape");
+    crate::update_panel::test_window(view, cx).simulate_keystrokes("escape");
     cx.update(|window, cx| {
         let view = view.read(cx);
         assert!(view.menu.page.is_none());
-        assert!(view.update_preview.is_none());
+        assert!(view.update_window.preview.is_none());
         assert!(view.focus.is_focused(window));
         assert_eq!(view.updater.state(), &updater_before);
     });

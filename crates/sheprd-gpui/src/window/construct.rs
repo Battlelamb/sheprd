@@ -54,6 +54,7 @@ impl SheprdWindow {
         super::main_window::MainWindow::register(window, cx);
         #[cfg(target_os = "linux")]
         crate::browser::linux::observe_window(window);
+        let update_window = crate::update_panel::Panel::new(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // Created by the first window; each later one shares its PR answers.
@@ -186,8 +187,6 @@ impl SheprdWindow {
             agent_sort: preferences::AgentSort::default(),
             agent_sort_modified: false,
             announcement_scroll: ScrollHandle::default(),
-            app_update_notes: Default::default(),
-            app_update_notes_scroll: ScrollHandle::new(),
             arrival: None,
             auto_rename: Default::default(),
             automations: Default::default(),
@@ -406,8 +405,7 @@ impl SheprdWindow {
             tour: crate::tour::Tour::new(cx.focus_handle()),
             traces: Default::default(),
             tunnels: Default::default(),
-            update_preview: None,
-            update_reader: Default::default(),
+            update_window,
             updater: updater::Updater::default(),
             usage: Default::default(),
             usage_activity: Default::default(),

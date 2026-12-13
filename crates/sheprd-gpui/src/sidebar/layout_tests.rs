@@ -659,8 +659,7 @@ pub(crate) fn draw_update_state(
 ) -> (Bounds<Pixels>, Option<Bounds<Pixels>>) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.open_app_update(false, window, cx);
-            view.update_preview = Some(state.clone());
+            view.update_window.present(Some(state.clone()));
             cx.notify();
         });
         full_draw(window, cx).clear(cx);

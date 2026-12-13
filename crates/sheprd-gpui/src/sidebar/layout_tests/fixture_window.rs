@@ -21,6 +21,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
     };
     let hosts = vec![cx.entity_id(), sidebar_view.entity_id()];
     let mark_layer = cx.new(|cx| crate::mark_layer::MarkLayer::new(window, hosts, cx));
+    let update_window = crate::update_panel::Panel::new(window, cx);
     let focus = cx.focus_handle();
     let terminal_focus = SheprdWindow::leave_region_with_terminal(&focus, window, cx);
     let agent_guidance = cx.new(|_| crate::agent_guidance::State::default());
@@ -51,13 +52,10 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         chats: Default::default(),
         sound: Default::default(),
         bell: Default::default(),
+        update_window,
         updater: crate::updater::Updater::default(),
-        update_preview: None,
-        update_reader: Default::default(),
         daemon_text: Default::default(),
         demo_journal: Default::default(),
-        app_update_notes: Default::default(),
-        app_update_notes_scroll: gpui::ScrollHandle::new(),
         removal: None,
         memory: Default::default(),
         merged_cleanup: Default::default(),

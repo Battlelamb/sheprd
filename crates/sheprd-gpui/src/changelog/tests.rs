@@ -45,17 +45,16 @@ fn releases() -> Vec<ReleaseChanges> {
 }
 
 fn window(cx: &mut TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        crate::bind_keys(cx);
-        fixture_window(window, cx)
-    });
+    // Start in the reader so the single-column footer has no stale debug bounds.
+    cx.update(Changelog::hold_loading);
+    let (view, cx) = crate::update_panel::update_fixture(cx);
     cx.simulate_resize(size(px(1000.), px(800.)));
     (view, cx)
 }
 
 fn shown(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
-    view.read_with(cx, |view, _| view.update_reader.selected.clone())
+    view.read_with(cx, |view, _| view.update_window.reader.selected.clone())
 }
 
 #[test]
@@ -259,7 +258,7 @@ fn a_small_window_or_an_unlisted_offer_keeps_the_single_column(cx: &mut TestAppC
     let reader = |view: &Entity<SheprdWindow>, state: State, at, cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.update_preview = Some(state);
+                view.update_window.preview = Some(state);
                 view.update_reader_shows(at, cx)
             })
         })
@@ -291,11 +290,11 @@ fn the_reader_shows_only_translated_text_under_en_xa() {
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.open_app_update(false, window, cx);
-                view.update_preview = Some(State::Current);
+                view.update_window.preview = Some(State::Current);
                 cx.notify();
             })
         });
-        draw(cx);
+        draw(crate::update_panel::test_window(&view, cx));
         assert_translated("App Updates reader", &recorder.take(), &data);
     });
 }

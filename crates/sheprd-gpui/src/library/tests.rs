@@ -192,7 +192,9 @@ fn the_section_lays_out_selects_and_asks_before_purging(cx: &mut TestAppContext)
     });
     let name: &'static str = Box::leak(format!("library-card-{}", second.id).into_boxed_str());
     let card = cx.debug_bounds(name).unwrap();
-    cx.simulate_click(card.center(), gpui::Modifiers::default());
+    // The caption selects the card without opening its picture.
+    let caption = gpui::point(card.center().x, card.bottom() - px(12.));
+    cx.simulate_click(caption, gpui::Modifiers::default());
     view.read_with(cx, |view, _| {
         assert_eq!(
             view.library.page.as_ref().unwrap().selected,
@@ -346,3 +348,5 @@ fn a_machine_reached_later_gets_a_route_though_no_item_changes() {
             .contains(&("ssh:a".into(), "a".into()))
     );
 }
+
+mod viewer;

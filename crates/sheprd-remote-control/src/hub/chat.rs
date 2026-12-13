@@ -77,6 +77,8 @@ pub(crate) struct View {
 pub(crate) struct Summary {
     /// Only the writer that confirmed a cursor can accept a targeted prompt.
     pub(crate) epoch: Option<uuid::Uuid>,
+    /// Stable across pane changes, including a restored Library item's chat.
+    pub(crate) thread_id: Option<sheprd_chat_protocol::thread::ThreadId>,
     pub(crate) inbox: Option<sheprd_chat_protocol::inbox::State>,
     pub(crate) connected: bool,
     pub(crate) status: sheprd_chat_protocol::Status,
@@ -362,6 +364,7 @@ impl Chat {
         Summary {
             epoch: state.connected_cursor().map(|cursor| cursor.epoch),
             connected: state.connected,
+            thread_id: state.thread.as_ref().map(|thread| thread.id),
             inbox: transcript.inbox,
             standing: transcript.standing(),
             status: transcript.status.clone(),

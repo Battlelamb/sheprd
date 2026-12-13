@@ -270,19 +270,27 @@ impl SheprdWindow {
             let drawn = read.await;
             let _ = this.update(cx, |this, cx| {
                 this.library.picture = None;
-                if !cancelled.load(Ordering::Acquire) {
-                    if let Some(pane) = &pane {
-                        let drawn = match drawn {
+                // A read can finish decoding after cancellation or after its
+                // viewer disappears. Retire any texture that has no owner.
+                if cancelled.load(Ordering::Acquire) {
+                    if let Ok(unused) = drawn {
+                        library::release_picture(unused, cx);
+                    }
+                } else if let Some(pane) = &pane {
+                    if let Some(gallery) = this.chat_gallery(pane) {
+                        let result = match drawn {
                             Err(library::Error::Picture(error)) => Err(error.localize()),
                             Err(error) => Err(error.to_string()),
                             Ok(drawn) => Ok(drawn),
                         };
-                        if let Some(gallery) = this.chat_gallery(pane) {
-                            gallery.drawn.insert(item.id, drawn);
+                        if let Some(Ok(old)) = gallery.drawn.insert(item.id, result) {
+                            library::release_picture(old, cx);
                         }
-                    } else {
-                        this.finish_library_picture(item.id, drawn);
+                    } else if let Ok(unused) = drawn {
+                        library::release_picture(unused, cx);
                     }
+                } else {
+                    this.finish_library_picture(item.id, drawn, cx);
                 }
                 this.start_waiting_read(pane.as_deref(), cx);
                 this.redraw_terminal(cx);

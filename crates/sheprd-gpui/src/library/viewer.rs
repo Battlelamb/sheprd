@@ -1,6 +1,6 @@
 //! Browse the current Library results, using the grid's thumbnails and
 //! the same bounded, cancellable full-size read as Shared here.
-use super::{Error, PAGE, Page, drawable, kind_icon, label, model::Row};
+use super::{Error, Page, drawable, kind_icon, label, model::Row};
 use crate::{
     SheprdWindow,
     chat::visual::Drawn,
@@ -21,10 +21,15 @@ pub(super) struct Viewer {
     drawn: Option<Result<Drawn, Error>>,
 }
 
+pub(crate) fn release_picture(drawn: Drawn, cx: &mut App) {
+    let texture = drawn.texture;
+    cx.defer(move |cx| cx.drop_image(texture, None));
+}
+
 impl Viewer {
     fn release(self, cx: &mut App) {
         if let Some(Ok(drawn)) = self.drawn {
-            cx.defer(move |cx| cx.drop_image(drawn.texture, None));
+            release_picture(drawn, cx);
         }
     }
 
@@ -119,7 +124,7 @@ impl SheprdWindow {
         self.prepare_library_strip(cx);
     }
 
-    fn prepare_library_strip(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn prepare_library_strip(&mut self, cx: &mut Context<Self>) {
         let Some(page) = &mut self.library.page else {
             return;
         };
@@ -132,14 +137,13 @@ impl SheprdWindow {
             .collect();
         page.keep_thumbnails(visible, cx);
         if total - index <= STRIP / 2 + 1
-            && page.load.is_none()
+            && !page.stale
             && page
                 .loaded
                 .as_ref()
-                .is_some_and(|loaded| loaded.listing.more)
+                .is_some_and(|loaded| page.media_loaded < loaded.listing.counts.media as usize)
         {
-            let count = page.items().len() + PAGE;
-            self.load_library(count, cx);
+            self.load_older_library_items(cx);
         }
     }
 
@@ -150,12 +154,21 @@ impl SheprdWindow {
             .filter(|_| viewer.drawn.is_none())
     }
 
-    pub(crate) fn finish_library_picture(&mut self, id: Uuid, drawn: Result<Drawn, Error>) {
+    pub(crate) fn finish_library_picture(
+        &mut self,
+        id: Uuid,
+        drawn: Result<Drawn, Error>,
+        cx: &mut App,
+    ) {
         if let Some(page) = &mut self.library.page
             && page.selected == Some(id)
             && let Some(viewer) = &mut page.viewer
         {
-            viewer.drawn = Some(drawn);
+            if let Some(Ok(old)) = viewer.drawn.replace(drawn) {
+                release_picture(old, cx);
+            }
+        } else if let Ok(unused) = drawn {
+            release_picture(unused, cx);
         }
     }
 
@@ -167,6 +180,13 @@ impl SheprdWindow {
             return;
         };
         viewer.release(cx);
+        page.inspecting = false;
+        // Older pages extend the picture strip without rebuilding hidden grid rows.
+        if page.laid_out != page.items().len() {
+            let top = page.list.logical_scroll_top();
+            page.relay();
+            page.list.scroll_to(top);
+        }
         if let Some(index) = page
             .items()
             .iter()

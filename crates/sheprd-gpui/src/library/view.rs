@@ -513,12 +513,31 @@ impl SheprdWindow {
             .children(badge(look, item).map(|badge| badge.right(px(6.)).bottom(px(6.))));
         let picture = self.library_preview(picture, item, "grid", cx);
         cell(self.library_button("card", item, on, cx))
+            .relative()
             .flex()
             .flex_col()
             .gap(px(3.))
             .when(!page.compact, |card| card.p(px(6.)))
             .when(!on, |card| card.hover(move |card| card.bg(rgb(hover))))
             .child(picture)
+            .when(page.compact && super::drawable(item), |card| {
+                let id = item.id;
+                let name = format!("library-details-{id}");
+                card.child(
+                    look.compact_button(
+                        SharedString::from(name.clone()),
+                        fl!("orchestrator-tab-details"),
+                    )
+                    .debug_selector(move || name.clone())
+                    .absolute()
+                    .bottom(px(5.))
+                    .right(px(5.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.select_library_item(id, cx);
+                    })),
+                )
+            })
             .when(!page.compact, |card| {
                 card.child(
                     div()

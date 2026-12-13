@@ -19,7 +19,8 @@ Sheprd. Use **Left** and **Right** or the thumbnails along the bottom to
 browse pictures in the current search and filters. **Actual size** lets you
 scroll around a large screenshot. **Fit** shows the whole picture again.
 Press **Escape** or click the close button to return. Click a card’s caption
-to see its details without opening the viewer.
+or its **Details** button in Compact mode to see details without opening the
+viewer.
 
 ## What is kept
 

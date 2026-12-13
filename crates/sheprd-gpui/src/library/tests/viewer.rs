@@ -142,3 +142,90 @@ fn browsing_keeps_filters_and_loads_past_the_end_of_a_page(cx: &mut TestAppConte
         assert_eq!(view.library.page.as_ref().unwrap().selected, Some(id))
     });
 }
+
+#[gpui::test]
+fn compact_details_and_escape_from_the_inspector(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = library(dir.path());
+    let (view, cx) = open(cx, path);
+    cx.simulate_resize(size(px(640.), px(740.)));
+    draw(cx);
+    click(cx, "library-compact");
+    let id = view.read_with(cx, |view, _| {
+        view.library.page.as_ref().unwrap().items()[2].id
+    });
+    click(cx, &format!("library-details-{id}"));
+    assert!(cx.debug_bounds("library-back").is_some());
+    assert!(cx.debug_bounds("library-viewer").is_none());
+    click(cx, &format!("library-inspector-preview-{id}"));
+    assert!(cx.debug_bounds("library-viewer-picture").is_some());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("library-back").is_none());
+    assert!(cx.debug_bounds("library-compact").is_some());
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.library.page.as_ref().unwrap().selected, Some(id))
+    });
+}
+
+#[gpui::test]
+fn sparse_pictures_append_older_items_once_and_skip_trailing_links(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = library(dir.path());
+    let mut db = Library::open(&path).unwrap();
+    let mut link = super::super::sample::items(&[]).remove(1);
+    for n in 0..model::PAGE * 3 {
+        link.at -= 1;
+        link.url = Some(format!("https://example.com/spaced/{n}"));
+        db.record(&Host::default(), link.clone()).unwrap();
+    }
+    link.at -= 10 * 24 * 60 * 60 * 1000;
+    for n in 0..model::PAGE * 2 {
+        link.at -= 1;
+        link.url = Some(format!("https://example.com/trailing/{n}"));
+        db.record(&Host::default(), link.clone()).unwrap();
+    }
+    let (view, cx) = open(cx, path);
+    let (id, initial) = view.read_with(cx, |view, _| {
+        let page = view.library.page.as_ref().unwrap();
+        (page.items()[0].id, page.items().len())
+    });
+    click(cx, &format!("library-grid-preview-{id}"));
+    view.read_with(cx, |view, _| {
+        let page = view.library.page.as_ref().unwrap();
+        assert!(page.items().len() > initial);
+        assert_eq!(page.laid_out, initial);
+        let listing = &page.loaded.as_ref().unwrap().listing;
+        assert!(listing.more, "skip the tail after the last picture");
+        assert_eq!(page.pictures.len(), listing.counts.media as usize);
+        assert!(
+            page.items()
+                .windows(2)
+                .all(|pair| (pair[0].at, pair[0].id) > (pair[1].at, pair[1].id))
+        );
+    });
+    cx.simulate_keystrokes("right escape");
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        let page = view.library.page.as_ref().unwrap();
+        assert_eq!(page.laid_out, page.items().len());
+        assert_ne!(page.selected, Some(id));
+    });
+}
+
+#[gpui::test]
+fn a_late_picture_is_retired_when_the_viewer_is_gone(cx: &mut TestAppContext) {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let dir = tempfile::tempdir().unwrap();
+    let path = library(dir.path());
+    let picture = &loaded(&path).listing.items[0];
+    let drawn = service::picture(&path, &[], picture, &AtomicBool::new(false)).unwrap();
+    let texture = Arc::downgrade(&drawn.texture);
+    let (view, cx) = open(cx, path);
+    view.update(cx, |view, cx| {
+        view.finish_library_picture(picture.id, Ok(drawn), cx);
+        assert!(texture.upgrade().is_some(), "queued for deferred release");
+    });
+    draw(cx);
+    assert!(texture.upgrade().is_none());
+}

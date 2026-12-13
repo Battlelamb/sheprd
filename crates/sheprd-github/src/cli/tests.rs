@@ -6,11 +6,11 @@ use secrecy::ExposeSecret;
 #[test]
 fn a_one_time_cli_sign_in_must_match_the_requested_account() {
     let profile = Profile::fixture("Mona", Arc::new("gho_fixture".into()), &[]);
-    let token = for_login(&profile, "mona").unwrap();
+    let token = token_for_login(&profile, "mona").unwrap();
     assert!(Arc::ptr_eq(&token.token, &profile.token));
     for other in ["", "hubot"] {
         assert!(matches!(
-            for_login(&profile, other),
+            token_for_login(&profile, other),
             Err(crate::Error::Cli(Error::AccountMismatch))
         ));
     }

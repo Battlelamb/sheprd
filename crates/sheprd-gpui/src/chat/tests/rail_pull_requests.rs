@@ -12,6 +12,8 @@ use sheprd_chat_protocol::{
 };
 use sheprd_client::ConnectTarget;
 
+mod cli;
+
 const URL: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1446";
 
 /// The section's header, by the selector `render_chat_rail_section` gives it.

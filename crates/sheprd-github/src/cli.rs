@@ -51,19 +51,15 @@ pub fn token_for(host: &str) -> Result<SecretString> {
     run_for(&mut command, host)
 }
 
-/// The GitHub CLI's account, read with its token.
-pub(super) fn profile() -> Result<Profile> {
+/// This computer's GitHub CLI account, verified with GitHub. Blocking,
+/// only after the user explicitly chooses this sign-in.
+pub fn profile() -> Result<Profile> {
     verify(token()?)
 }
 
-/// Read this computer's GitHub CLI sign-in for one explicitly confirmed
-/// operation. Verify the account before giving it the repository name.
-/// Blocking, like [`token`]. The sign-in is never saved.
-pub fn token_for_login(login: &str) -> Result<crate::ServerToken> {
-    for_login(&profile()?, login)
-}
-
-fn for_login(profile: &Profile, login: &str) -> Result<crate::ServerToken> {
+/// Keep a one-time CLI sign-in bound to the selected account before
+/// giving it a repository name.
+pub fn token_for_login(profile: &Profile, login: &str) -> Result<crate::ServerToken> {
     if login.is_empty() || !profile.login.eq_ignore_ascii_case(login) {
         return Err(Error::AccountMismatch.into());
     }

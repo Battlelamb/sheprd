@@ -36,6 +36,9 @@ pub(crate) const AUTO_MERGE: &str = "chat-rail-auto-merge";
 #[derive(Default)]
 pub(crate) struct RailMerge {
     actions: pr_actions::Actions,
+    /// Stand in for the local gh subprocess and /user lookup in window tests.
+    #[cfg(test)]
+    cli_profile: Option<crate::github::Profile>,
     confirm: Option<Confirm>,
     /// The pull request the running or last merge is for.
     url: Option<String>,
@@ -280,6 +283,8 @@ impl SheprdWindow {
             Flash::hint(fl!("chat-rail-merge-checking", url = safe(url))),
             cx,
         );
+        #[cfg(test)]
+        let cli_profile = self.rail_merge.cli_profile.take();
         let (url, head) = (url.to_owned(), head.to_owned());
         cx.spawn(async move |this, cx| {
             let asked = url.clone();
@@ -288,7 +293,13 @@ impl SheprdWindow {
                 .spawn(async move {
                     let (mut token, login) = account.ok_or(sheprd_github::Error::Authentication)?;
                     if use_cli {
-                        token = sheprd_github::cli::token_for_login(&login)?;
+                        #[cfg(not(test))]
+                        let profile = sheprd_github::cli::profile()?;
+                        #[cfg(test)]
+                        let profile = cli_profile
+                            .ok_or(sheprd_github::cli::Error::SignedOut)
+                            .map_err(sheprd_github::Error::from)?;
+                        token = sheprd_github::cli::token_for_login(&profile, &login)?;
                     }
                     let pr = crate::chat::rail_pulls::read(&asked, &token)?
                         .ok_or(pr_actions::Error::MergeChanged)?;

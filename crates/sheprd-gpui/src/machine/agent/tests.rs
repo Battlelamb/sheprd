@@ -1,6 +1,5 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 use crate::machine::agent::*;
-use base64::Engine as _;
 use std::io::Cursor;
 
 mod waits;

@@ -183,7 +183,12 @@ the same change.
 | `EdgeIndexStrip` | A long list's trailing edge, from 12 rows: a letter per section and a dot per row in its status color. A touch or drag jumps there; Android adds a bubble naming the section and row. |
 | Settings rows | Navigation, toggle, choice (iOS trailing checkmark, Android leading radio), and info rows, with an icon tile. |
 | Buttons | Prominent (one per view), secondary, quiet, destructive, and `IconCircleButton` (36). Labels are verbs. |
+| `InboxSelectionBar` | Actions on selected Home chats with eligible counts. Snooze, Settle, Read and More on active chats, Wake or Reopen in deferred lists. |
+| `DeviceCount` | Chat toolbar icon with the number of attached simulators and emulators. |
+| `BrowserControlBar` | Names who controls the shared browser tab or managed virtual device, with Take control or Hand back and a disabled state during handover. |
 | `AnswerCard` | The needs-you card: answers a question or permission in place. |
+| `ReviewDestination` | GitHub account, repository, pull number and commit in a write confirmation. |
+| `ReviewThreadLabel` | Hosted file and line with the open, resolved and outdated states. |
 | `BannerCard` | Offers, notices, and tips: tinted card, icon tile, title, body, up to two actions. |
 | `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
 | `TabHeader`, `SearchPill` | Android: the one 48 row heading every tab. The pill (40) holds the search and, inside it, the list's sort, filter, or fold buttons; voice and the account follow. |
@@ -195,12 +200,99 @@ the same change.
 | `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
 | `PromptTitle`, `PromptPanel` | The title of a chat named after its latest prompt: one line with a chevron that never grows or repeats the prompt while the chat scrolls. A tap opens a panel with the whole prompt, Go to prompt, the session line, and the favorite star; the scrim closes it, as does Back on Android. Android draws the title in the top bar, iOS in the ribbon under it (`PromptTitleRibbon`), whose panel unfolds from the ribbon. A chat with its own name keeps its title, and its latest prompt pins over the chat. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
+| `FileBreadcrumb` | Folder ancestors in a horizontal row, starting at the checkout root. |
+| `SourceSelection` | Show the selected line range or enter a one-based first and optional last line. |
+| `EditorKeys` | Native file editor accessory with Undo, Redo, Tab, cursor arrows and Hide. |
 | `LibraryTile`, `LibraryCard`, `LibraryRow` | The Library: a kind with its count, a picture or page with its caption in grids and strips, and any item as a row with its chat, computer, and time. |
 | `ChatComponentCard`, `ComponentFenceCard` | A view an agent wrote in Luau, in its chat message (iOS and Android names). A card frames itself in one of four looks: card, quiet, tiles, or instrument. Anything else gets a frame that says Component. **Show code** switches to its source; one that stopped says why, with **Run again**. Its elements are `design/components/kit.luau`'s, never an app's own screens'. |
 | `DiagramFenceCard` | An agent's closed `mermaid` or DOT fence, drawn by the desktop's diagram crate through `sheprd-fleet-ffi`, in the light or dark palette. Keeps its proportions at the column's width, at most 480 tall; leads with a **Diagram** \| **Source** switch, and its source copies (iOS: **Copy** in the header; Android: the code block under **Source**); a tap opens it full screen to zoom. A fence still streaming, of a kind not drawn, or past the caps stays a code block. |
+| `ReviewFilter` | **Hide test files** in a chat review. Keep the overall totals, show the visible totals when known and offer **Show all**, even if every listed file is hidden. Both catalogs show it under Controls. |
+| `TurnCompletion` | The duration and end time under a response. Tap the row to see the full interval, token count and the turn’s steps when available. Both catalogs show examples under Controls. |
+| `ReviewChangesCard` | A completed response opens Changes for its own chat. Show the file count and added and removed lines when the agent supplied a diff. Both catalogs show the card under Controls. |
 | `NextStepPill` | The suggested next prompt. |
 | `CardDesignPicker` | Usage → Share on X shows each design at its original aspect ratio. Cost and Tokens use two columns with a description per design. You uses three columns and describes the selected design below the grid. A checkmark and outline mark the selection, initially the last design shared. Replay animates once on selection unless motion is reduced and offers Copy Cover, Save Video and Share Video. The other designs offer Copy Image, Save Image and Share. |
+| `ContextTray` | Draft context above the Composer. A count and Preview message lead up to two rows of removable references, with overflow in a menu. Tap an item to inspect its source or recover from a changed revision. See [Draft context](mobile-draft-context.md). |
+| `MessageEditor` | Separate sheet for a saved or queued prompt. Edits text and photos without replacing the composer draft. |
+| `QueuedRow` / `QueuedPromptRow` | Computer queue. Show Edit only with a current edit token. Keep Steer now or Send now on this row. |
+| `QuestionFileRow` | One explicitly selected document for a supported custom answer, with upload status and Remove. |
+| `OutboxRow` | A submitted message still on this phone, above the composer. Ordinal, preview, picture count, Edit and Remove. An in-flight or uncertain row locks editing. Only the host queue offers steering. See [mobile outbox](mobile-outbox.md). |
 | `Composer` | The message field, one row until the draft needs more. Attach leads; one trailing button is the mic while empty, stop while dictating or while the agent answers, and send once there are words or pictures, which show as 56 thumbnails above the draft. It grows upward with the buttons on the last line. Android (`ComposerBar`, with its pictures in `ComposerPictures`): one flat pill with a hairline outline and no shadow, 56 tall, holding 40 buttons (`Tokens.Size.composerButton`) in 48 targets. iOS: one glass capsule holding attach at its start, the field, then mic and talk while empty, or send or stop, at its end as a solid disc (`ComposerCircleStyle`), each with a 44 pt target. Use it wherever someone writes to an agent; `FilledField` and `SearchField` are for forms and search. |
+
+## Reviewing a response
+
+A teal **Finished in** check means the agent completed its response.
+It makes no claim about CI or outstanding work. Cancelled and limited
+turns use amber, failures and refusals use red, and unknown outcomes
+use gray. Each includes a symbol and a readable outcome.
+
+Tap the duration to expand the date and time range and any token total.
+**View steps** opens the tools for this response, including work before
+a steering prompt. Omit unavailable details and hide the chevron if there
+is nothing to show. When a writable response has changed files, show the
+review card above the duration. Otherwise keep **Review changes** in the
+expanded details of completed responses so Git comparisons remain reachable.
+
+From a completed response in a writable chat, **Review changes** opens
+that response. Use the response picker for earlier completed turns.
+**Uncommitted** and **Branch** always read the current workspace. Opening
+Changes from the workspace still shows its two Git comparisons without
+choosing a chat automatically. The CI log action and GitHub review actions
+stay separate.
+
+**Latest turn** labels the evidence for that response. **Patch reported by
+agent** comes from the provider's cumulative patch. Sheprd cannot verify
+which edits came from unrelated merges. An explicitly empty patch means
+**No changes in this turn**, even if earlier edits were later undone.
+**Reported edits only** uses successful tool edits when the patch is absent,
+including on older computers. Edits can repeat, excerpt numbers can restart
+and shell changes may be missing. **Turn diff unavailable** means there
+are no reviewable rows. Select a Git comparison explicitly to see live
+changes. Branch includes uncommitted work.
+
+**Hide test files** starts off and applies to this chat review across the
+three scopes. It recognizes common test directories, file suffixes such
+as `.test.ts`, `_spec.rb` and `Tests.swift`, and `test_` prefixes. Hidden
+files keep their comments in the preview and batch. **Show all** resets
+the filter. Files omitted by host limits remain unavailable.
+
+**Quote** previews the selected lines with their path, source and range.
+**Append to draft** adds only that quote after the existing text (256 KiB
+total in UTF-8). It leaves pictures and saved comments alone and returns
+to the chat without sending. The normal iOS draft sync can share those
+words with other clients. Android keeps the draft in the app process.
+
+Tap the first and last lines in either order, or drag a range handle.
+Choose **Comment** and **Add comment**. The selection captures the visible
+code, path, source and original or new line numbers. A range can cover
+up to 100 lines in one hunk and 32 KiB of quoted code. The preview lets
+you edit and remove comments from multiple files.
+
+Use **Add image** in a comment for up to four pictures across the review.
+The phones prepare bounded JPEGs locally, keep them through **Adjust**,
+and show numbered thumbnails. Only **Send to this chat** starts uploading
+these pictures. The existing chat upload endpoint returns attachment IDs
+in the order the phone uploads them. The prompt references each image by
+number in comment order. If an upload fails, keep the review for retry and
+send no prompt. After a lost acknowledgement, check the chat before retrying.
+
+**Send to this chat**
+sends up to 32 comments in one prompt (128 KiB total) to the originating
+chat session. Send or remove earlier messages in this chat’s
+[phone outbox](mobile-outbox.md) first. The phone checks the outbox again
+after uploading pictures and confirms that the computer still has the
+original chat. The host checks the same session when dispatching the prompt.
+Anyone with access to the chat can see the resulting message,
+including guests in a shared chat. The composer keeps its text and pictures. Keep
+comments on failure and clear them on acceptance. Pending reviews are
+in memory and can be lost on closing the chat or restarting the app.
+
+| Interaction | iOS | Android |
+|---|---|---|
+| Review changes | System sheet with pushed file detail | Full-screen dialog with Back through the file and preview |
+| Select code | Immediate row highlight and endpoint handles | Immediate row highlight and endpoint handles |
+| Quote to draft | Confirmation sheet with draft sync notice | Confirmation bottom sheet |
+| Add image | System photo picker | Android photo picker |
+| Comment and adjust | System sheet, Adjust returns to selection | Material bottom sheet, Adjust returns to selection |
 
 ## Rules for new screens
 

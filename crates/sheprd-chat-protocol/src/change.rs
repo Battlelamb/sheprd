@@ -11,6 +11,9 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum Change {
+    Inbox {
+        state: crate::inbox::State,
+    },
     /// A new entry after every existing one.
     Push {
         entry: Entry,
@@ -129,6 +132,7 @@ impl Transcript {
             return Err(Error::QuestionAnswersLimit(entry.id));
         }
         match change {
+            Change::Inbox { state } => self.inbox = Some(*state),
             Change::Push { entry } => {
                 if let Some(last) = self.last_entry_id()
                     && entry.id <= last

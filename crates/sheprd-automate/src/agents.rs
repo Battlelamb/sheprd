@@ -1,6 +1,7 @@
 //! Open-agent discovery, native chat / terminal agent launching, multi-turn
 //! prompting, and the `prompt_agent`, `pr_agents`, and `issue_agents` steps.
 
+pub(crate) mod bound;
 mod discovery;
 mod read_only;
 mod reuse;

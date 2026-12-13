@@ -76,6 +76,8 @@ pub struct RemoteConfig {
     /// GitHub, besides github.com, `*.ghe.com`, and the hosts `gh` is signed
     /// in to; lowercase host names, without a scheme or port.
     pub github_hosts: Vec<String>,
+    /// Permit paired devices to publish via this host's GitHub.com CLI account.
+    pub github_publish: bool,
     /// Whether the daemon keeps serving phones after Sheprd quits.
     pub keep_running: bool,
     pub live_activities: ActivityDetail,
@@ -114,6 +116,7 @@ impl Default for RemoteConfig {
             enabled: false,
             github_cli: false,
             github_hosts: Vec::new(),
+            github_publish: false,
             keep_running: true,
             live_activities: ActivityDetail::default(),
             notifications: Privacy::default(),

@@ -24,6 +24,7 @@ extension PullRequestDetail {
         /// The head commit the merge must still find, so a push made after
         /// the screen read it is never merged unseen.
         public var headOid: String
+        public var baseOid: String?
         public var mergeable: GitHubPullRequest.Mergeable
         public var state: GitHubPullRequest.MergeState
         public var inMergeQueue: Bool
@@ -34,6 +35,7 @@ extension PullRequestDetail {
 
         public init(
             headOid: String,
+            baseOid: String? = nil,
             mergeable: GitHubPullRequest.Mergeable,
             state: GitHubPullRequest.MergeState,
             inMergeQueue: Bool = false,
@@ -41,6 +43,7 @@ extension PullRequestDetail {
             methods: [PullRequestMergeMethod]
         ) {
             self.headOid = headOid
+            self.baseOid = baseOid
             self.mergeable = mergeable
             self.state = state
             self.inMergeQueue = inMergeQueue
@@ -308,12 +311,35 @@ extension PullRequestReader {
         method: PullRequestMergeMethod,
         host: GitHubHost,
         asLogin: String? = nil,
+        verifying target: PullRequestTarget? = nil,
+        snapshot: HostedReview? = nil,
         source: Lenders
     ) async -> Result<GitHubPullRequest.State, PullRequestMergeError> {
         guard let headOid = detail.merge?.headOid else { return .failure(.failed) }
         let id = detail.id
         let result = await mutate(host: host, asLogin: asLogin, source: source) { api, token in
-            try await api.mergePullRequest(host: host, pullRequestId: id, method: method, headOid: headOid, token: token)
+            if let target {
+                guard target.host == host, target.number == detail.number, asLogin?.isEmpty == false else {
+                    throw GitHubError.forbidden
+                }
+                let fresh = try await api.pullRequestDetail(
+                    host: host, owner: target.owner, repo: target.repo, number: target.number, token: token
+                )
+                if let snapshot {
+                    let current = try await api.hostedReview(target, token: token)
+                    guard current.matchesRevision(snapshot), !current.pending, current.id == id,
+                          current.head == headOid, current.baseOid == detail.merge?.baseOid else {
+                        return PullRequestMergeOutcome.refused("The account or revision changed. Review again.")
+                    }
+                }
+                guard fresh.hasSameHead(as: detail), fresh.merge?.baseOid == detail.merge?.baseOid, fresh.baseRef == detail.baseRef, fresh.offersMerge,
+                      fresh.mergeBlocker == nil, fresh.merge?.methods.contains(method) == true,
+                      fresh.merge?.state == detail.merge?.state else {
+                    return PullRequestMergeOutcome.refused("Merge conditions changed. Refresh and confirm again.")
+                }
+            }
+            try Task.checkCancellation()
+            return try await api.mergePullRequest(host: host, pullRequestId: id, method: method, headOid: headOid, token: token)
         }
         switch result {
         case let .success(.merged(state)): return .success(state)

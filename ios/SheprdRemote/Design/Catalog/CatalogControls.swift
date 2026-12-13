@@ -5,14 +5,30 @@ import SwiftUI
 
 /// Buttons, search and filters, the composer's parts, and the next step.
 struct CatalogControls: View {
+    @State private var range: ClosedRange<Int>? = 7...10
     @State private var query = ""
     @State private var filters: Set<String> = ["Unread"]
     @State private var view = "Pull requests"
+    @State private var hideTests = false
     @State private var draft = ""
+    @State private var editing: QueueEdit?
     @State private var focused = false
 
     var body: some View {
         CatalogPageScroll {
+            CatalogSection(title: "Context tray", note: "Inspect an excerpt or preview the whole message.") {
+                ContextTray(items: [DraftContext(device: "sample", workspace: "demo", destinationEpoch: "example",
+                                                kind: .file, label: "tides.ts", origin: "Studio", first: 7, last: 10)]) { _ in }
+            }
+            CatalogSection(title: "Files", note: "Worktree navigation, line selection and editing.") {
+                FileBreadcrumb(path: "src/stations") { _ in }
+                SourceSelection(count: 20, selection: $range)
+                EditorKeys { _ in }
+            }
+            CatalogSection(title: "InboxSelectionBar", note: "Only eligible chats count toward an action.") {
+                InboxSelectionBar(snooze: 3, settle: 2, read: 2, wake: 0, reopen: false) { _ in }
+                InboxSelectionBar(snooze: 0, settle: 0, read: 0, wake: 2, reopen: true) { _ in }
+            }
             CatalogSection(title: "Buttons", note: "One prominent action per view. Labels are verbs.") {
                 PillFlow(spacing: Tokens.Space.m) {
                     Button("Pair") {}.buttonKind(.prominent)
@@ -28,6 +44,17 @@ struct CatalogControls: View {
                     IconCircleButton(systemImage: "arrow.up", label: "Send", prominent: true) {}
                     IconCircleButton(systemImage: "stop.fill", label: "Stop", prominent: true, tint: Home.AgentStatus.blocked.color) {}
                 }
+            }
+            CatalogSection(title: "Browser control", note: "The active controller stays visible.") {
+                BrowserControlBar(control: false, busy: false) {}
+                BrowserControlBar(control: true, busy: false) {}
+                BrowserControlBar(control: false, busy: true) {}
+            }
+            CatalogSection(title: "Device control", note: "A separate grant is required for input.") {
+                DeviceCount(count: 2)
+                BrowserControlBar(control: false, busy: false, device: true) {}
+                BrowserControlBar(control: true, busy: false, device: true) {}
+                BrowserControlBar(control: false, busy: true, device: true) {}
             }
             CatalogSection(title: "Filters", note: "Chips combine; a segmented control picks one of 2–4 views.") {
                 PillFlow {
@@ -48,6 +75,25 @@ struct CatalogControls: View {
                 }
                 .pickerStyle(.segmented)
             }
+            CatalogSection(title: "Turn completion", note: "Tap the duration for timing and steps.") {
+                if let last = Transcript.sample.entries.last, case .turn(let summary) = last.kind {
+                    TurnCompletion(summary: summary, tools: ChatTurns.steps(endingAt: last.id, in: Transcript.sample.entries))
+                    ForEach([TurnEnd.cancelled, .failed], id: \.self) { end in
+                        let example = { var copy = summary; copy.end = end; return copy }()
+                        TurnCompletion(summary: example, tools: [])
+                    }
+                }
+            }
+            CatalogSection(title: "Review changes", note: "Opens the completed response’s changes.") {
+                ReviewChangesCard(changes: ChangeList(files: [
+                    ChangedFile(path: "upload.ts", status: .modified, added: 26, removed: 5, shown: .text)
+                ], total: 1)) {}
+                ReviewChangesCard(changes: nil) {}
+                ReviewFilter(hideTests: $hideTests, changes: ChangeList(files: [
+                    ChangedFile(path: "retry.ts", status: .modified, added: 10, removed: 3, shown: .text),
+                    ChangedFile(path: "retry.test.ts", status: .added, added: 12, removed: 0, shown: .text)
+                ], total: 2)) { _ in 1 }
+            }
             CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {
                 HStack(alignment: .bottom, spacing: 2) {
                     IconCircleButton(systemImage: "plus", label: "Attach", inline: true) {}
@@ -62,6 +108,18 @@ struct CatalogControls: View {
                 }
                 .padding(2)
                 .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+            }
+            CatalogSection(title: "On this phone", note: "Saved here until the computer accepts it.") {
+                OutboxRow(number: 1, text: "Label both trailheads.", pictures: 1, locked: false, edit: {}, remove: {})
+                OutboxRow(number: 2, text: "Shorten the labels.", pictures: 0, locked: true, edit: {}, remove: {})
+            }
+            CatalogSection(title: "Queue edits and question files", note: "Only for supported chats.") {
+                let row = Queued(text: "Label both trailheads.", editToken: UUID())
+                QueuedRow(queued: row, sendNow: {}, remove: {}, edit: { editing = QueueEdit(queued: row) })
+                    .sheet(item: $editing) { MessageEditor(sample: $0) }
+                QuestionFileRow(name: "survey.csv", status: "Ready on computer") {}
+                QuestionFileRow(name: "map.csv", status: "Uploading…") {}
+                QuestionFileRow(name: "notes.txt", status: "Not uploaded") {}
             }
             CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit. A suggested text shortcut shows its label and sends its text.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
@@ -179,6 +237,11 @@ struct CatalogSurfaces: View {
 
     var body: some View {
         CatalogPageScroll {
+            CatalogSection(title: "Pull request review", note: "GitHub confirmation and thread states") {
+                ReviewDestination(account: "nia", target: "lumen/hourglass #84", head: "b713e8a")
+                ReviewThreadLabel(location: "clock.ts · L42", resolved: false, outdated: false)
+                ReviewThreadLabel(location: "clock.ts · L19", resolved: true, outdated: true)
+            }
             CatalogSection(title: "Needs you", note: "Answered in place. Allow once is red; Always asks for Face ID first.") {
                 if let asking = CatalogSamples.asking {
                     AnswerCard(item: asking.item, question: asking.question, open: {})

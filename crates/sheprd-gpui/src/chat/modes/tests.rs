@@ -118,6 +118,7 @@ fn a_chat_under_way_or_only_watched_is_not_fresh() {
     assert!(!fresh(&running));
     let mut queued = claude("default");
     queued.queued.push(Queued {
+        edit_token: None,
         guest: None,
         attachments: Vec::new(),
         id: CommandId(uuid::Uuid::nil()),

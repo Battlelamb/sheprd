@@ -736,3 +736,5 @@ fn reviewed_commit(body: &str) -> Option<String> {
 fn short(sha: &str) -> &str {
     sha.get(..9).unwrap_or(sha)
 }
+
+pub(crate) mod linked;

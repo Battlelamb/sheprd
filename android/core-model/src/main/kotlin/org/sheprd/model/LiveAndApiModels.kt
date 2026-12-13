@@ -265,6 +265,12 @@ sealed class ChatCommand {
     data class SetMode(val id: String) : ChatCommand()
     data class SetOptionChoice(val id: String, val choiceId: String) : ChatCommand()
     data class SetOptionToggle(val id: String, val value: Boolean) : ChatCommand()
+    data class EditQueued(
+        val id: String, val token: String, val text: String, val keep: List<Int>, val uploads: List<String>,
+    ) : ChatCommand()
+    data class AnswerWithFile(
+        val permission: Long, val token: String, val text: String, val upload: String,
+    ) : ChatCommand()
     data class Unqueue(val id: String) : ChatCommand()
     data class SendNow(val id: String) : ChatCommand()
     data class SetAutoAccept(val on: Boolean) : ChatCommand()
@@ -305,6 +311,25 @@ sealed class ChatCommand {
                         })
                     }
                 })
+            }
+
+            is EditQueued -> {
+                put("command", "edit_queued")
+                put("id", id)
+                put("edit_token", token)
+                put("text", text)
+                put("keep", JsonArray(keep.map { JsonPrimitive(it) }))
+                put("attachments", buildJsonArray {
+                    for (upload in uploads) add(buildJsonObject { put("path", upload) })
+                })
+            }
+
+            is AnswerWithFile -> {
+                put("command", "answer_with_file")
+                put("permission", permission)
+                put("file_token", token)
+                put("text", text)
+                put("attachment", buildJsonObject { put("path", upload) })
             }
 
             is Cancel -> put("command", "cancel")

@@ -337,6 +337,49 @@ private fun EdgeIndexExample() {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun ControlsPage() {
+    CatalogSection("Turn completion") {
+        val step = org.sheprd.model.EntryKind.ToolEntry("read", status = org.sheprd.model.ToolStatus.COMPLETED,
+            title = "Read retry.ts").toTool()
+        val ended = remember { System.currentTimeMillis() }
+        for (end in listOf(org.sheprd.model.TurnEnd.DONE, org.sheprd.model.TurnEnd.CANCELLED, org.sheprd.model.TurnEnd.FAILED)) {
+            org.sheprd.remote.ui.chat.TurnCompletion(
+                org.sheprd.model.EntryKind.TurnEntry(453_000, end, endedMs = ended), listOf(step),
+            )
+        }
+    }
+    CatalogSection("Review changes") {
+        org.sheprd.remote.ui.chat.ReviewChangesCard(3, 26, 5) {}
+        org.sheprd.remote.ui.chat.ReviewChangesCard(0, 0, 0) {}
+        var hidden by remember { mutableStateOf(false) }
+        org.sheprd.remote.ui.chat.ReviewFilter(hidden, 1, 1,
+            listOf(org.sheprd.model.ChangedFile("retry.ts", added = 10, removed = 3)), 2) { hidden = it }
+    }
+    CatalogSection("Context tray") {
+        org.sheprd.remote.ui.chat.ContextTray(listOf(org.sheprd.model.DraftContext(
+            "sample", "demo", "example", org.sheprd.model.DraftContext.Kind.FILE,
+            "tides.ts", "Studio", first = 7, last = 10,
+        ))) {}
+    }
+    CatalogSection("Files · navigation, selection and editing") {
+        org.sheprd.remote.ui.workspaces.FileBreadcrumb("src/stations") {}
+        org.sheprd.remote.ui.workspaces.SourceSelection(20, 7..10) {}
+        org.sheprd.remote.ui.workspaces.EditorKeys {}
+    }
+    CatalogSection("InboxSelectionBar") {
+        org.sheprd.remote.ui.design.InboxSelectionBar(3, 2, 2, 0, false) {}
+        org.sheprd.remote.ui.design.InboxSelectionBar(0, 0, 0, 2, true) {}
+    }
+    CatalogSection("Browser control") {
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, false) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(true, false) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, true) {}
+    }
+    CatalogSection("Device control") {
+        org.sheprd.remote.ui.chat.DeviceCount(2)
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, false, device = true) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(true, false, device = true) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, true, device = true) {}
+    }
     CatalogSection("Buttons") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             SheprdButton("Pair", onClick = {})
@@ -373,6 +416,21 @@ internal fun ControlsPage() {
             }
         }
     }
+    CatalogSection("On this phone") {
+        org.sheprd.remote.ui.chat.OutboxRow(1, "Label both trailheads.", 1, false, {}, {})
+        org.sheprd.remote.ui.chat.OutboxRow(2, "Shorten the labels.", 0, true, {}, {})
+    }
+    CatalogSection("Queue edits and question files") {
+        var editing by remember { mutableStateOf<org.sheprd.remote.ui.chat.MessageEdit?>(null) }
+        val row = org.sheprd.model.Queued("sample", "Label both trailheads.", editToken = "revision")
+        org.sheprd.remote.ui.chat.QueuedPromptRow(row, {}, {}, {
+            editing = org.sheprd.remote.ui.chat.MessageEdit(row.text, emptyList(), row)
+        })
+        editing?.let { org.sheprd.remote.ui.chat.MessageEditor(it, { editing = null }) { null } }
+        org.sheprd.remote.ui.design.QuestionFileRow("survey.csv", false, true, true) {}
+        org.sheprd.remote.ui.design.QuestionFileRow("map.csv", true, false, false) {}
+        org.sheprd.remote.ui.design.QuestionFileRow("notes.txt", false, false, true) {}
+    }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
         NextStepSuggestions(
@@ -396,6 +454,11 @@ internal fun ControlsPage() {
 
 @Composable
 internal fun SurfacesPage() {
+    CatalogSection("Pull request review") {
+        org.sheprd.remote.ui.design.ReviewDestination("nia", "lumen/hourglass #84", "b713e8a")
+        org.sheprd.remote.ui.design.ReviewThreadLabel("clock.ts · L42", resolved = false, outdated = false)
+        org.sheprd.remote.ui.design.ReviewThreadLabel("clock.ts · L19", resolved = true, outdated = true)
+    }
     CatalogSection("Needs-you card") {
         val asking = remember { CatalogSamples.askingChat() }
         val question = asking?.question

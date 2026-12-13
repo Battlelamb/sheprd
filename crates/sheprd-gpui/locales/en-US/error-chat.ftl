@@ -98,6 +98,7 @@ error-chat-visual-panicked = the formula renderer failed
 # Why the chat program did nothing with a command the window sent it.
 error-chat-rejection-empty-prompt = the prompt is empty
 error-chat-rejection-prompt-too-long = the prompt is longer than the program accepts
+error-chat-rejection-watch-busy = the chat is busy, so the watch update was not sent
 error-chat-rejection-not-ready = the agent cannot take prompts
 error-chat-rejection-not-working = no turn is running
 error-chat-rejection-unknown-permission = that permission request was already answered

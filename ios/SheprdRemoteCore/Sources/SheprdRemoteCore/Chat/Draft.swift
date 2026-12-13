@@ -57,6 +57,14 @@ public struct DraftSync: Sendable {
         self.editor = editor
     }
 
+    /// Submission emptied the field locally. Only acceptance may clear the
+    /// corresponding shared draft. Typing again still starts a new draft.
+    public init(afterSubmitting snapshot: Draft?) {
+        editor = UUID()
+        seen = snapshot
+        synced = ""
+    }
+
     /// The text the composer opened with, such as a draft kept on this
     /// phone; ignored once the program's draft was seen.
     public mutating func restored(_ text: String) {

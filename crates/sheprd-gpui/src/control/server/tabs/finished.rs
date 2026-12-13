@@ -342,7 +342,17 @@ pub(crate) fn list_in_space(
             store
                 .in_workspace(space.scope, space.workspace)
                 .map(|tab| {
-                    tab_info_in_space(view, tab, space.caller_tab, space.caller_terminal, fresh)
+                    super::with_phone(
+                        tab_info_in_space(
+                            view,
+                            tab,
+                            space.caller_tab,
+                            space.caller_terminal,
+                            fresh,
+                        ),
+                        tab,
+                        cx,
+                    )
                 })
                 .filter(|tab| !pages_only || tab.kind.is_page())
                 .collect()

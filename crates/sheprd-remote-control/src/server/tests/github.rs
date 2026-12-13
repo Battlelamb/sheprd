@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn mobile_git_publishing_has_separate_permission() {
+    assert!(!serve(&["serve", "--state-dir", "/s", "--github-cli"]).github_publish);
+    let options = serve(&["serve", "--state-dir", "/s", "--github-publish"]);
+    assert!(options.github_publish);
+    assert!(!options.github_cli);
+    assert!(USAGE.contains("--github-publish"));
+}
+
+#[test]
 fn github_cli_reads_require_explicit_host_local_opt_in() {
     assert!(!serve(&["serve", "--state-dir", "/s"]).github_cli);
     assert!(serve(&["serve", "--state-dir", "/s", "--github-cli"]).github_cli);

@@ -24,6 +24,9 @@ pub(super) fn describe(chat: &ChatInfo) -> String {
         if chat.attached { "" } else { " (reconnecting)" },
         if chat.shown { "chat view" } else { "terminal" },
     );
+    if chat.input_mode == crate::control::protocol::chat::InputMode::ReadOnly {
+        line.push_str("  read-only");
+    }
     if let Some(model) = &chat.model {
         let _ = write!(line, "  {model}");
     }
@@ -42,6 +45,15 @@ pub(super) fn describe(chat: &ChatInfo) -> String {
 pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
         ChatCommand::Status => ChatOp::Status,
+        ChatCommand::Inbox {
+            pane,
+            action,
+            until_ms,
+        } => ChatOp::Inbox {
+            pane,
+            action,
+            until_ms,
+        },
         ChatCommand::New { agent, pane, brief } => ChatOp::New {
             agent: agent.map(|agent| agent.name().to_owned()),
             pane,
@@ -94,6 +106,28 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     match context.call(Request::Chat, op)? {
+        Response::Chat {
+            reply: Reply::Inbox { pane_id, state },
+        } => {
+            let folder = if state.settled {
+                "settled"
+            } else if state.until_ms.is_some() {
+                "snoozed"
+            } else {
+                "active"
+            };
+            let mut text = format!("{pane_id}  {folder}");
+            if let Some(at) = state.until_ms {
+                let _ = write!(text, " until {at}");
+            }
+            if state.scheduled {
+                text.push_str("  resume scheduled");
+            } else if state.limited {
+                text.push_str("  usage limited");
+            }
+            Output::data(text, &serde_json::json!({"pane_id":pane_id,"inbox":state}))
+        }
+
         Response::Chat {
             reply: Reply::Chats { chats },
         } => {

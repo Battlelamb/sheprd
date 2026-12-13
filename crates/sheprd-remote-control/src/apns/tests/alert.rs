@@ -371,6 +371,7 @@ fn a_huge_question_preview_drops_before_erasing_the_body() {
     let perm = asked.permission.as_mut().unwrap();
     perm.title = "x".repeat(4_000);
     perm.question = Some(Question {
+        file_token: None,
         header: Some("Huge".to_owned()),
         multiple: true,
         options: (0..20)
@@ -414,6 +415,7 @@ fn the_structured_question_fixture_opens_to_its_plaintext() {
                 option("reject", PermissionKind::RejectOnce, "Answer in the chat"),
             ],
             question: Some(Question {
+                file_token: None,
                 header: Some("Storage".to_owned()),
                 multiple: true,
                 options: vec![

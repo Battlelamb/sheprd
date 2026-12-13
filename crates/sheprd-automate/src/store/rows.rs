@@ -255,7 +255,13 @@ impl RequestKind {
                 trigger,
                 input,
             } => (
-                "run-now",
+                // Older daemons ignore unfamiliar request kinds. They must
+                // never interpret a guarded selection as a plain path.
+                if input.as_ref().is_some_and(|i| i.confirmed.is_some()) {
+                    "run-confirmed-space"
+                } else {
+                    "run-now"
+                },
                 Some(path.clone()),
                 trigger.clone(),
                 input_column(input.as_ref()),
@@ -281,6 +287,19 @@ impl Request {
             row.get::<_, Option<String>>(2)?,
             row.get::<_, Option<String>>(3)?,
         ) {
+            ("run-confirmed-space", Some(path), trigger) => {
+                let Some(input) = input_from_column(row.get(5)?) else {
+                    return Ok(None);
+                };
+                if input.confirmed.is_none() {
+                    return Ok(None);
+                }
+                RequestKind::RunNow {
+                    path,
+                    trigger,
+                    input: Some(input),
+                }
+            }
             ("run-now", Some(path), trigger) => RequestKind::RunNow {
                 path,
                 trigger,

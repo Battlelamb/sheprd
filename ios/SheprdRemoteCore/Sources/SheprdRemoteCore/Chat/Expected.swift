@@ -30,13 +30,13 @@ public enum Expected: Hashable, Sendable {
         case let .setMode(id): self = .mode(id)
         case let .setOption(id, value): self = .option(id: id, value: value)
         case let .setAutoAccept(on): self = .autoAccept(on)
-        case let .answer(permission, _), let .answerQuestion(permission, _): self = .answer(permission)
+        case let .answer(permission, _), let .answerQuestion(permission, _), let .answerWithFile(permission, _, _, _): self = .answer(permission)
         case let .unqueue(id): self = .unqueue(id)
         case let .setAgent(agent): self = .agent(agent)
         case .restart: self = .restart
         // A scheduled switch shows only once the turn ends, which may take
         // longer than a change is waited for (`NextAgent` shows it meanwhile).
-        case .prompt, .cancel, .stopActivity, .sendNow, .setDraft, .startAuth, .submitAuthCode, .cancelAuth, .switchAgentWhenIdle: return nil
+        case .editQueued, .prompt, .cancel, .stopActivity, .sendNow, .setDraft, .startAuth, .submitAuthCode, .cancelAuth, .switchAgentWhenIdle: return nil
         }
     }
 

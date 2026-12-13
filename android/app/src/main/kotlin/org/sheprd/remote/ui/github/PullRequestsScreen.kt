@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -323,13 +324,31 @@ internal fun PullRequestDetailView(
     pr: GitHubPullSummary,
     onBack: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onOpenWorkspace: ((org.sheprd.model.WorkspaceKey) -> Unit)? = null,
+    onOpenTerm: ((org.sheprd.model.PaneKey) -> Unit)? = null,
 ) {
-    var detail by remember { mutableStateOf<PullRequestDetail?>(null) }
+    val settings by fleet.settings.collectAsState()
+    val signOuts by fleet.githubAuth.signOuts.collectAsState()
+    val account = listOf(settings.githubHost, settings.githubLogin, settings.githubToken.isNotBlank(), signOuts).joinToString("/")
+    var detail by remember(pr.id, account) { mutableStateOf<PullRequestDetail?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(pr.id) {
-        loading = true
+    var refresh by remember(pr.id) { mutableStateOf(0) }
+    val published = pr.publication
+    val tools = rememberReviewTools(fleet, pr, account, refresh, published)
+    if (tools.accountKey != account) {
+        CircularProgressIndicator()
+        return
+    }
+    LaunchedEffect(pr.id, account, refresh) {
+        loading = detail == null
+        error = null
+        if (fleet.state.value.demoMode) {
+            error = "Demo mode · GitHub actions are unavailable."
+            loading = false
+            return@LaunchedEffect
+        }
         fleet.loadPullRequestDetail(pr.host, pr.owner, pr.repo, pr.number)
             .onSuccess { detail = it }
             .onFailure { error = it.message }
@@ -343,6 +362,7 @@ internal fun PullRequestDetailView(
             title = { Text("#${pr.number} · ${pr.repo}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
             actions = {
+                TextButton(enabled = !tools.busy, onClick = { refresh++ }) { Text("Refresh") }
                 IconButton(onClick = onOpenBrowser) { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open on GitHub") }
             },
         )
@@ -352,18 +372,27 @@ internal fun PullRequestDetailView(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text(shown.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(tools.review?.title ?: shown.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     PullRequestPill(Home.PullRequest(shown.number, shown.url, shown.tone))
                     Text(listOf(shown.fullRepo, shown.branch).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            item(key = "review-" + pr.id) {
+                if (published != null) Text("Published by @" + published.account + " · " + published.workingBranch + " → " + published.baseRef)
+                if (onOpenWorkspace != null && onOpenTerm != null) {
+                    ReviewWorkspaces(fleet, tools, onOpenWorkspace, onOpenTerm)
+                }
+                HostedReviewPanel(fleet, tools) { refresh++ }
+            }
             if (loading) {
                 item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
-            } else if (error != null) {
-                item { Text(error!!, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            } else if (detail != null) {
+            }
+            if (error != null) {
+                item { Text("Could not refresh the conversation. Check GitHub access.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            if (detail != null) {
                 val d = detail!!
                 if (d.body.isNotBlank()) {
                     item {
@@ -372,7 +401,7 @@ internal fun PullRequestDetailView(
                         }
                     }
                 }
-                if (d.checks.isNotEmpty()) {
+                if (tools.review == null && d.checks.isNotEmpty()) {
                     item { Text("Checks (${d.checks.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
                     items(d.checks) { c ->
                         val failed = c.conclusion in setOf("FAILURE", "ERROR", "TIMED_OUT")

@@ -74,6 +74,8 @@ mod usage;
 #[cfg(unix)]
 mod vault;
 mod workspace;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod worktree_files;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
 
@@ -112,6 +114,7 @@ pub(crate) fn state_lending(
         apps: auth.apps(),
         auth: Mutex::new(auth),
         changes: Default::default(),
+        chat_moves: Default::default(),
         creations: Default::default(),
         computer: "Studio".into(),
         connected: Mutex::new(HashMap::new()),
@@ -123,6 +126,7 @@ pub(crate) fn state_lending(
         fingerprint: authority.fingerprint().to_owned(),
         fleet: None,
         github: Default::default(),
+        github_publish: false,
         authority: Some(authority),
         hub,
         lending,
@@ -156,6 +160,7 @@ pub(crate) fn state_lending(
         tags: Tags::load(crate::app::tags::file(dir)),
         typed: Typed::default(),
         updates: Mutex::default(),
+        deliveries: delivery::Receipts::new(dir),
         uploads: Uploads::new(dir),
         usage: Default::default(),
         // Never this computer's own keychain.

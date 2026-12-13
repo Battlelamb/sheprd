@@ -4,6 +4,7 @@ use super::*;
 mod actions;
 #[cfg(unix)]
 mod for_each;
+mod inbox;
 mod pr_and_issues;
 mod prompt;
 mod rail;
@@ -297,18 +298,22 @@ fn run_uses_the_worktree_scripts_read_when_the_run_started() {
     );
 }
 
+fn capped_plan() -> Plan {
+    let source = Source::new(
+        "t",
+        "sheprd.caps { agents_per_run = 2, tokens_per_day = 1_000, wall_time = \"1h\" }\n\
+         sheprd.manual(function() end)\n",
+    );
+    Plan::build(&source, Limits::default()).unwrap()
+}
+
 #[test]
 fn a_host_slot_is_reserved_until_its_agent_is_recorded_or_fails() {
     let fixture = Fixture::new();
     let mut settings = fixture.settings();
     settings.caps.max_agents = 1;
     let store = fixture.store();
-    let source = Source::new(
-        "t",
-        "sheprd.caps { agents_per_run = 2, tokens_per_day = 1_000, wall_time = \"1h\" }\n\
-         sheprd.manual(function() end)\n",
-    );
-    let plan = Plan::build(&source, Limits::default()).unwrap();
+    let plan = capped_plan();
     let slots = Arc::default();
     // Two runs check the cap before either records its agent: only one
     // gets the host's last slot.

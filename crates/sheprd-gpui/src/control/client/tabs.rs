@@ -52,6 +52,9 @@ fn describe(tabs: &[TabInfo]) -> String {
         if tab.caller {
             text.push_str(", caller");
         }
+        if tab.phone_controlled {
+            text.push_str(", phone controlling");
+        }
         if tab.mirror {
             text.push_str(", mirror");
         }

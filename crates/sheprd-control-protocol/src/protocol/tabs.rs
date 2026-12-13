@@ -453,6 +453,9 @@ pub struct TabInfo {
     /// Whether this tab is a read-only mirror rather than driving its terminals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mirror: bool,
+    /// An approved paired phone has exclusive control of this page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub phone_controlled: bool,
     /// Authoritative per-pane agent and lifecycle info for Herdr 2 terminal tabs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panes: Vec<TabPaneInfo>,

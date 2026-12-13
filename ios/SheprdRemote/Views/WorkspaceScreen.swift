@@ -1,3 +1,4 @@
+import SheprdGitHub
 import SheprdRemoteCore
 import SwiftUI
 
@@ -10,6 +11,7 @@ struct WorkspaceScreen: View {
     @Environment(\.stackPush) private var stackPush
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let key: WorkspaceKey
+    @State private var liveTab: Home.Browser?
     @State private var agents: [AgentChoice] = []
     /// What a tap is starting: an agent's id, or `terminal`.
     @State private var starting: String?
@@ -21,6 +23,7 @@ struct WorkspaceScreen: View {
     @State private var opened: Route?
     /// Files changed and not committed; `nil` until Sheprd says.
     @State private var changedFiles: Int?
+    @State private var fileAccess: CheckoutFiles?
     @State private var renaming = false
     @State private var newName = ""
     /// Why the last rename failed, shown apart from a tab that did not start.
@@ -102,17 +105,46 @@ struct WorkspaceScreen: View {
                     } label: {
                         WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) }
                     }
-                } else if let pullRequest = workspace.pullRequest, let url = URL(string: pullRequest.url) {
-                    // Plain text and a chevron, like the rows below, not a
-                    // tinted web link.
-                    Link(destination: url) {
-                        WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) }
-                    }.tint(.primary)
+                } else if let pullRequest = workspace.pullRequest, let target = PullRequestTarget.badge(workspace) {
+                    let route = PullRequestRoute(
+                        host: target.host, owner: target.owner, repo: target.repo, number: target.number,
+                        url: PullRequestLink.https(pullRequest.url)
+                    )
+                    let title = GitHubDirect.shared.title(for: route)
+                    NavigationLink {
+                        PullRequestDetailScreen(
+                            target: target,
+                            summary: PullRequestSummary(number: pullRequest.number, title: title, url: pullRequest.url,
+                                                        look: PullRequestLook(tone: pullRequest.tone))
+                        ).makesRoomForConnectionToast()
+                    } label: {
+                        WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest, title: title) }
+                    }
+                } else if let pullRequest = workspace.pullRequest, let url = PullRequestLink.https(pullRequest.url) {
+                    Link(destination: url) { WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) } }.tint(.primary)
                 }
                 if workspace.branch != nil {
                     RouteLink(.changes(key)) {
                         WorkspaceRowLabel(showsDisclosure: opener == nil) {
                             ChangesRow(count: changedFiles, uncommitted: workspace.uncommitted ?? false)
+                        }
+                    }
+                    if let fileAccess, fileAccess.branch == workspace.branch {
+                        NavigationLink {
+                            FilesScreen(files: fileAccess).makesRoomForConnectionToast()
+                        } label: {
+                            WorkspaceRowLabel { Label("Files", systemImage: "folder") }
+                        }
+                    }
+                }
+                NavigationLink {
+                    AutomationScreen(device: key.device, workspace: key.workspace)
+                } label: {
+                    WorkspaceRowLabel {
+                        HStack(spacing: Tokens.Space.l) {
+                            Image(systemName: "bolt").font(.system(size: Tokens.Icon.sm, weight: .semibold))
+                                .frame(width: 28, height: 28).background(.fill.secondary, in: .rect(cornerRadius: 28 * 0.28))
+                            Text("Automations")
                         }
                     }
                 }
@@ -149,7 +181,17 @@ struct WorkspaceScreen: View {
                     }
                 }
                 ForEach(workspace.browserTabs) { browser in
-                    if browser.served {
+                    if browser.live == true && browser.kind == .web {
+                        Button { liveTab = browser } label: {
+                            WorkspaceRowLabel {
+                                HStack {
+                                    BrowserRowLabel(browser: browser)
+                                    Spacer()
+                                    Image(systemName: "desktopcomputer")
+                                }
+                            }
+                        }.tint(.primary)
+                    } else if browser.served {
                         RouteLink(.browser(BrowserKey(device: key.device, tab: browser.tab), title: browser.title)) {
                             WorkspaceRowLabel(showsDisclosure: opener == nil) { BrowserRowLabel(browser: browser) }
                         }
@@ -174,6 +216,11 @@ struct WorkspaceScreen: View {
         }
         // Tabs the computer opens or closes slide in and out, and the
         // count rolls, rather than the rows jumping into place.
+        .fullScreenCover(item: $liveTab) { tab in
+            NavigationStack {
+                LiveBrowserScreen(key: key, tab: tab)
+            }
+        }
         .animation(reduceMotion ? nil : .snappy, value: chats.map(\.id) + terminals.map(\.id) + workspace.browserTabs.map { "browser \($0.tab)" })
         // The iPad shows this screen in a sheet, which the app's own link
         // browsing cannot open over.
@@ -254,6 +301,11 @@ struct WorkspaceScreen: View {
         // Keyed on the whole status, so a link that comes back at another
         // address loads again: a phone waking from sleep still shows the
         // address it had, and the first try there fails.
+        .task(id: FilesLoad(status: machine.status, branch: workspace.branch)) {
+            guard isOnline(machine) else { return }
+            let access = await model.fleet.fileAccess(key, branch: workspace.branch)
+            if !Task.isCancelled { fileAccess = access }
+        }
         .task(id: machine.status) {
             guard isOnline(machine) else { return }
             while agents.isEmpty, !Task.isCancelled {
@@ -764,10 +816,10 @@ private struct ComputerRow: View {
     }
 }
 
-/// The workspace's pull request: its number, its state as an icon, and
-/// a link to it, opened where Settings › Open Links In says.
+/// The workspace's pull request: its number, its state as an icon, and native detail destination.
 private struct PullRequestRow: View {
     var pullRequest: Home.PullRequest
+    var title: String?
 
     var body: some View {
         let tone = pullRequest.tone
@@ -775,8 +827,11 @@ private struct PullRequestRow: View {
             Image(systemName: "arrow.triangle.pull").font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(tone.color)
                 .frame(width: 28, height: 28).background(tone.color.opacity(0.15), in: .rect(cornerRadius: 28 * 0.28))
-            Text(verbatim: "Pull request #\(pullRequest.number)").foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+                Text(verbatim: "Pull request #\(pullRequest.number)").foregroundStyle(.primary)
+                if let title { Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             WorkspaceRowStatus {
                 Image(systemName: tone.symbol).foregroundStyle(tone.color).imageScale(.large)
             }
@@ -858,4 +913,10 @@ private struct TerminalRowLabel: View {
         let name = URL(fileURLWithPath: path).lastPathComponent
         return path.isEmpty || name.isEmpty || name == "/" ? String(localized: "Terminal") : name
     }
+}
+
+
+private struct FilesLoad: Equatable {
+    let status: LinkStatus
+    let branch: String?
 }

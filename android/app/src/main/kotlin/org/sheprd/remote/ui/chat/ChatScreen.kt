@@ -31,9 +31,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
@@ -45,11 +42,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +79,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,9 +106,6 @@ import org.sheprd.model.ScreenEffect
 import org.sheprd.model.ScreenLink
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
-import org.sheprd.model.Tool
-import org.sheprd.model.ToolContent
-import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.ChatCreditFeed
@@ -141,11 +131,13 @@ private data class ChatScreenMeta(
     val activeMachine: Home.Machine? = null,
     val title: String = "",
     val link: MachineLinkState? = null,
+    val pin: String? = null,
     val computerName: String = "",
     /** The computer's name as the session sheet shows it, told apart from same-named ones. */
     val hostName: String? = null,
     val linkDiagnostic: String? = null,
     val secrets: List<Home.Secret> = emptyList(),
+    val devices: List<org.sheprd.model.Simulator> = emptyList(),
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -160,6 +152,7 @@ fun ChatScreen(
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    onWatch: (org.sheprd.model.ChatPullRequest) -> Unit,
     onOpenRoute: (AgentRoute) -> Unit,
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
@@ -177,9 +170,11 @@ fun ChatScreen(
                 // The raw link, not presentedStatus: a stale "needs update" must
                 // never hide that the computer went offline or unpaired.
                 link = computer?.status.takeUnless { st.demoMode },
+                pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
                 computerName = computer?.computer?.name.orEmpty(),
                 hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
                 linkDiagnostic = computer?.diagnostic,
+                devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
                 secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
             )
         }.distinctUntilChanged()
@@ -209,13 +204,25 @@ fun ChatScreen(
     val favoriteKey = item?.key ?: terminal?.let { t -> t.agent?.pane?.let { PaneKey(t.computer.device, it) } }
     val isFavorite = item?.favorite ?: terminal?.favorite ?: false
     val transcript = chatState.transcript
+    val contextScope = item?.takeIf { transcript?.readOnly == false && !fleet.state.value.demoMode }
+        ?.let { ContextScope(fleet, it, chatState.cursor?.epoch.orEmpty()) }
+    val review = rememberReview(fleet, chatState, workspace, title, contextScope, onOpenPullRequest) { chatFlow.value }
+    var queuedEdit by remember(key) { mutableStateOf<MessageEdit?>(null) }
+    queuedEdit?.let { edit ->
+        if (!edit.folded) HostMessageEditor(fleet, key, chatState, edit) { queuedEdit = null }
+    }
 
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
+    var showMove by remember(key) { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
     // The agent picked while this chat's agent answered, switched to once that turn ends.
     val nextAgents by fleet.agentPicks.next.collectAsState()
     var showActivityPanel by remember { mutableStateOf(false) }
+    var showDevices by remember(key) { mutableStateOf(false) }
+    if (showDevices) {
+        DeviceViewer(fleet, key, meta.devices, meta.computerName, meta.link == MachineLinkState.ONLINE) { showDevices = false }
+    }
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
     val liveMachineState = remember(key) { LiveMachineViewerState() }
@@ -244,7 +251,12 @@ fun ChatScreen(
     val draftImages = remember(key) { ChatDrafts.images(key) }
     var draft by draftText
     var pickedImages by draftImages
-    var sending by remember { mutableStateOf(false) }
+    var recent by remember(key) { mutableStateOf<String?>(null) }
+    val saved by fleet.outbox.rows.collectAsState()
+    val waiting = saved.filter { it.message.key == key && it.message.pin == meta.pin && !it.expired }
+    val online = meta.link == MachineLinkState.ONLINE && chatState.connected
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    var sending by remember(key) { mutableStateOf(false) }
     // A copied photo is still being read; nothing is sent until it has joined the message.
     var pasting by remember(key) { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
@@ -291,20 +303,62 @@ fun ChatScreen(
         fleet.setFavorite(target, !isFavorite)
     }
 
+    val picker = remember(key) { DraftPicker(key) }
+    val contexts = ChatDrafts[key].context
+
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
-    fun submit(text: String, uris: List<Uri>, onSent: () -> Unit) {
+    fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, typed: Boolean = false, onSent: () -> Unit) {
+        if (sending) return
+        if (transcript?.readOnly == true && terminal == null) return
         sending = true
         sendError = null
         scope.launch {
-            val err = if (transcript?.readOnly == true) {
+            val err = if (meta.pin == null && !fleet.state.value.demoMode) {
+                "Wait for the paired computer."
+            } else if (includeContext && !online) {
+                "Reconnect to this chat before sending context."
+            } else if (includeContext) {
+                sendWithContext(context, picker, contextScope, text, uris, contexts)
+            } else if (transcript?.readOnly == true) {
                 fleet.sendTermPaste(key, text)
                 fleet.sendTermKeys(key, listOf("Enter"))
                 null
             } else {
-                val imgs = uris.mapNotNull { u ->
-                    runCatching { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()
+                val imgs = try {
+                    org.sheprd.remote.data.readPictures(context, uris)
+                } catch (_: Exception) {
+                    sendError = "Couldn’t read every picture. Reattach them or choose smaller images."
+                    sending = false
+                    return@launch
                 }
-                fleet.uploadAndPrompt(key, text, imgs)
+                val pin = meta.pin
+                val cursor = chatState.cursor
+                val ordinary = !text.trimStart().startsWith("/") && transcript?.auth == null &&
+                    transcript?.permissions.isNullOrEmpty()
+                if (pin != null && (!online || waiting.isNotEmpty() || (ordinary && transcript?.promptDelivery == true))) {
+                    if (!ordinary || cursor == null || transcript == null || meta.link == MachineLinkState.REVOKED) {
+                        "Wait for the live chat before sending commands or answering questions."
+                    } else {
+                        val target = org.sheprd.remote.data.DeliveryTarget.of(transcript, cursor)
+                        val message = org.sheprd.remote.data.PhonePrompt(key, pin, cursor, target, text)
+                        val row = org.sheprd.remote.data.SavedPrompt(message, imgs)
+                        if (fleet.outbox.enqueue(row)) {
+                            // A damaged record may be an earlier send in this chat.
+                            val clear = waiting.isEmpty() && fleet.outbox.unreadable.value.isEmpty()
+                            recent = row.id.takeIf { typed && !online && clear }
+                            if (online && clear && transcript.promptDelivery) {
+                                scope.launch {
+                                    if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                                        fleet.outbox.deliver(fleet, listOf(row), target, active = {
+                                            lifecycle.currentState == androidx.lifecycle.Lifecycle.State.RESUMED
+                                        })
+                                    }
+                                }
+                            }
+                            null
+                        } else "Couldn’t save this message. Your draft was kept."
+                    }
+                } else fleet.uploadAndPrompt(key, text, imgs)
             }
             if (err == null) {
                 onSent()
@@ -317,7 +371,7 @@ fun ChatScreen(
     }
 
     val dismissedNext = NextStepDismissals.of(key)
-    val composerEmpty = draft.isBlank() && pickedImages.isEmpty()
+    val composerEmpty = draft.isBlank() && pickedImages.isEmpty() && contexts.isEmpty()
     val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
     val composerIdle = composerEmpty && !dictation.active
     val nextStep = remember(transcript, composerIdle, dismissedNext) {
@@ -473,6 +527,11 @@ fun ChatScreen(
                             Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
                         }
                     }
+                    if (meta.devices.isNotEmpty()) {
+                        IconButton(onClick = { showDevices = true }) {
+                            DeviceCount(meta.devices.size)
+                        }
+                    }
                     if (activeMachine != null) {
                         LiveMachineToolbarAction(
                             machine = activeMachine,
@@ -546,7 +605,7 @@ fun ChatScreen(
             ChatLinkBanner(meta.link, meta.computerName.ifBlank { "this computer" }, meta.linkDiagnostic)
 
             // Live VM session preview card (zero frames fetched while collapsed)
-            if (showLiveMachine && activeMachine != null) {
+            if (showLiveMachine && !showDevices && activeMachine != null) {
                 LiveMachineCard(
                     fleet = fleet,
                     device = key.device,
@@ -667,12 +726,13 @@ fun ChatScreen(
                                     }
 
                                     is ChatListItem.TurnFooter -> {
-                                        Text(
-                                            text = row.text,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(bottom = 4.dp),
-                                        )
+                                        if (review != null && row.summary.end == org.sheprd.model.TurnEnd.DONE) {
+                                            TurnReviewCard(row, transcript.entries) {
+                                                review.open(row.turnId, transcript.entries)
+                                            }
+                                        } else {
+                                            TurnCompletion(row.summary, row.steps)
+                                        }
                                     }
                                 }
                             }
@@ -686,6 +746,7 @@ fun ChatScreen(
                                         activity = activity,
                                         onOpenChat = {},
                                         onAnswer = { opt -> fleet.sendChatCommand(key, ChatCommand.Answer(perm.id, opt.id)) },
+                                        fileFleet = fleet,
                                         onAnswerQuestion = { answers -> fleet.sendChatCommand(key, ChatCommand.AnswerQuestion(perm.id, answers)) },
                                     )
                                 }
@@ -696,10 +757,17 @@ fun ChatScreen(
                                 CommandSecretCard(fleet, key, secret, activity, settings.requireBiometricLock, asked)
                             }
 
+                            if (item?.chat?.summary?.inbox != null) {
+                                item(key = "inbox-recovery") { InboxRecovery(fleet, item) }
+                            }
+
                             // Queued / steered prompts, each as the person's prompt not yet sent
                             items(transcript.queued, key = { "queued:${it.id}" }, contentType = { "queued" }) { q ->
                                 QueuedPromptRow(
                                     queued = q,
+                                    onEdit = if (online && !transcript.readOnly && queuedEdit == null && meta.pin != null) {
+                                        { queuedEdit = MessageEdit(q.text, emptyList(), q, meta.pin) }
+                                    } else null,
                                     onSendNow = { scope.launch { fleet.sendChatCommand(key, ChatCommand.SendNow(q.id)) } },
                                     onRemove = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Unqueue(q.id)) } },
                                 )
@@ -757,6 +825,9 @@ fun ChatScreen(
                 )
             }
 
+            if (transcript?.readOnly == true && terminal == null && key.pane.startsWith("core:")) {
+                MoveNotice { showMove = true }
+            } else
             // Composer bar: on the chat's own background, like iOS, so only the
             // message card stands out rather than a tinted band down to the edge.
             Surface(
@@ -764,6 +835,15 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (meta.pin != null) {
+                        OutboxPanel(fleet, key, waiting, chatState, online, meta.hostName ?: meta.computerName, recent)
+                    }
+                    queuedEdit?.takeIf { it.folded }?.let { edit ->
+                        androidx.compose.material3.TextButton(onClick = { edit.folded = false }) {
+                            Text("Review unsent edit · This chat only")
+                        }
+                    }
+                    if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
                     val shownNext = nextStep?.takeUnless { sending }
                     if (shownNext != null && nextSuggestions.isNotEmpty()) {
                         NextStepSuggestions(
@@ -801,7 +881,10 @@ fun ChatScreen(
                             scope.launch { fleet.sendChatCommand(key, suggestion.command)?.let { sendError = it } }
                         }, modifier = Modifier.padding(bottom = 4.dp))
                     }
+                    if (contextScope != null) ContextPanel(contextScope, picker, sending, onOpenRoute, onOpenPullRequest)
+                    else if (contexts.isNotEmpty()) Text("Reconnect to this chat to inspect context.")
                     ChatComposer(
+                        context = picker.takeIf { contextScope != null && !sending },
                         draft = draft,
                         onDraftChange = { next ->
                             // Typing takes over from the voice, which would overwrite it.
@@ -842,7 +925,7 @@ fun ChatScreen(
                             // Sent at once into an empty, idle composer; otherwise added, so typed words and
                             // photos go with it. The draft was never touched, so nothing is cleared after the
                             // send: words typed while it is in flight stay.
-                            if (draft.isEmpty() && pickedImages.isEmpty() && !sending && !pasting) {
+                            if (draft.isEmpty() && pickedImages.isEmpty() && contexts.isEmpty() && !sending && !pasting) {
                                 submit(shortcut.expansion, emptyList()) {}
                             } else {
                                 draft = shortcut.appendedTo(draft)
@@ -867,7 +950,8 @@ fun ChatScreen(
                                     // Clears only what was sent: words and pictures added meanwhile stay.
                                     val sentDraft = draft
                                     val sentImages = pickedImages
-                                    submit(sentDraft.trim(), sentImages) {
+                                    submit(if (contexts.isEmpty()) sentDraft.trim() else sentDraft, sentImages, includeContext = contexts.isNotEmpty(), typed = true) {
+                                        if (contexts.isNotEmpty()) ChatDrafts.update(key) { it.copy(context = it.context - contexts.toSet()) }
                                         draft = draft.removePrefix(sentDraft)
                                         pickedImages = pickedImages - sentImages.toSet()
                                     }
@@ -905,6 +989,9 @@ fun ChatScreen(
         ScreenEffectOverlay(effect = activeScreenEffect, onFinished = { activeScreenEffect = null })
     }
 
+    if (showMove && transcript != null) {
+        ContinueChatSheet(fleet, key, transcript, sending, { showMove = false }, onOpenRoute)
+    }
     if (showSessionSheet && transcript != null) {
         SessionSettingsSheet(
             transcript = transcript,
@@ -914,6 +1001,9 @@ fun ChatScreen(
             isFavorite = isFavorite,
             onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
+            onMove = if (key.pane.startsWith("core:")) {
+                { showSessionSheet = false; showMove = true }
+            } else null,
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
             nextAgent = nextAgents[key]?.waiting(transcript),
             onPickAgent = { agent -> fleet.agentPicks.pick(key, agent, transcript) },
@@ -930,6 +1020,7 @@ fun ChatScreen(
             branchPullRequest = workspace?.pullRequest?.url,
             pullRequests = pullRequests,
             onDismiss = { showActivityPanel = false },
+            onWatch = { showActivityPanel = false; onWatch(it) },
             onOpenPullRequest = { pull ->
                 showActivityPanel = false
                 onOpenPullRequest(pull)
@@ -956,60 +1047,5 @@ fun ChatScreen(
             file = shared,
             onDismiss = { activeSharedFile = null },
         )
-    }
-}
-
-@Composable
-private fun ToolStepsCard(tools: List<Tool>) {
-    var toolsExpanded by remember { mutableStateOf(false) }
-
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth().clickable { toolsExpanded = !toolsExpanded },
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                Text(
-                    if (tools.size == 1) tools.first().title else "${tools.size} tool steps · ${tools.last().title}",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(if (toolsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
-            }
-            if (toolsExpanded) {
-                HorizontalDivider()
-                tools.forEach { tool ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val statusColor = when (tool.status) {
-                                ToolStatus.COMPLETED -> SheprdColors.StatusDone
-                                ToolStatus.FAILED -> SheprdColors.StatusBlocked
-                                else -> SheprdColors.StatusWorking
-                            }
-                            Text("●", color = statusColor)
-                            Text(tool.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        }
-                        tool.content.forEach { content ->
-                            when (content) {
-                                is ToolContent.Text -> Text(
-                                    content.text.take(400),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                is ToolContent.Diff -> Text(
-                                    "diff: ${content.path}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                else -> {}
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }

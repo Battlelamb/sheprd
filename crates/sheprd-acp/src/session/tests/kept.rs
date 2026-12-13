@@ -9,6 +9,8 @@ use sheprd_chat_protocol::{
 use crate::session::tests::threads::{handed_to_codex, respond_as, sent_prompt};
 use crate::session::tests::*;
 
+mod continuation;
+
 /// A chat that may switch between Claude and Codex, keeping thread `id` in
 /// `dir`, whose agent opened session `s1`; `load` continues a session.
 fn kept(dir: &std::path::Path, id: ThreadId, load: Option<&str>) -> Harness {

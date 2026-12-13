@@ -1,5 +1,10 @@
 # Sheprd for iOS
 
+[Git from Changes](../docs/mobile-git.md) covers staged commits, publishing, permissions and recovery.
+
+
+See [Mobile chat inbox](../docs/mobile-inbox.md) for bulk actions, snoozing and one-time quota recovery.
+
 Sheprd is the display name on iPhone, iPad, Apple Watch, widgets, and the share
 sheet. The Xcode targets and Swift modules use `SheprdRemote*`.
 
@@ -11,11 +16,14 @@ Do not rename them when preparing an update to the existing App Store app.
 The bundle-ID changes below are for an independently signed fork only.
 
 The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
+- [Virtual devices](../docs/mobile-devices.md) let you watch an attached simulator or emulator and request control of isolated targets.
+- [Live workspace tabs](../docs/mobile-browser.md) let you watch a paired Mac’s page and request control. Phone previews remain separate.
 - **What it shows:** the chats and terminal tabs running in Sheprd on every
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **Labels.** Tap a label to filter Home to agents with that exact label, ignoring case. This includes labels shared across a worktree. Tap the same label again or the filter’s × to clear it. To edit, long-press an agent and choose **Manage labels**. Add searches labels on the same computer and lets you create a new one. Tap a name to rename it, × to remove it, then Done to save both sections. Each accepts up to eight labels of 24 characters each.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- Open [Automations](../docs/automations.md#on-a-paired-phone) from a computer’s Workspaces menu or inside a workspace. Review runs, control scheduling and prepare scripts for approval on the computer.
 - **Tabs and Settings on iPhone:** Home, Workspaces, and GitHub, and Search
   apart at the bottom right: one search across your computers' workspaces,
   chats, messages, and terminals, then pull requests and issues. The avatar at
@@ -34,6 +42,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 - **Usage → Share on X** draws every design on your phone from the selected usage summary. Tap a thumbnail to copy, save or share it. On You, **Square** exports a PNG and **Replay** exports a six-second portrait MP4. **Copy Cover** copies the final Replay image. Once loaded, the summary stays available in memory if your computers disconnect. Refreshing it requires a connection.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
+- **[Review changes](../docs/mobile-design-system.md#reviewing-a-response):** Compare a completed response with other turns or browse live Git changes. Hide test files, quote lines into a draft, or send comments and up to four images in one prompt to that chat. Sending a review preserves the composer draft.
 - **Chat text:** an agent's replies are Markdown with the desktop's text sizes
   (`:big[…]` and the other steps) and message effects (`:::slam` bubbles,
   invisible ink revealed by a tap, and `::confetti` and the other screen
@@ -70,10 +79,33 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `Spikes/` | Phase 0 spikes (`docs/ios-spikes.md`) |
 | `tools/` | The simulator loop's control client and the TestFlight upload scripts |
 
+See [offline messages and delivery recovery](../docs/mobile-outbox.md).
+
 **Settings → Version** opens the changelog. Recent betas share one list
 above the production releases, newest first. Tap **View all** for the
 full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
 when promoting a build.
+
+## Pull requests
+
+Open the native PR detail from a workspace or GitHub to review a specific
+commit, inspect checks, send a log privately, manage reviewers and merge.
+See [Pull requests on mobile](../docs/mobile-pull-requests.md) for confirmation,
+permissions, protected local drafts, offline patches and revision recovery.
+
+## Workspace Files
+
+Open Files beside Changes in a supported workspace to search the checkout,
+select source lines for an agent and edit small text files. See
+[Workspace Files](../docs/mobile-worktree-files.md) for access, local drafts,
+conflicts and limits.
+
+Use **+** in a chat or type `@` or `#` to collect
+[draft context](../docs/mobile-draft-context.md) before sending.
+
+## Continue on another computer
+
+In Session, [review and move an idle chat](../docs/chat-continuation.md) to another authorized fleet computer.
 
 ## Build and test
 

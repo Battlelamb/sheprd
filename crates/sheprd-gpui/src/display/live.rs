@@ -488,8 +488,16 @@ pub(crate) fn remote_snapshot(
     for session in by_key.values_mut() {
         session.panes.sort();
     }
-    let displays = by_key.into_values().take(MAX_DISPLAY_SESSIONS).collect();
-    DisplaySessions { boot_id, displays }
+    let displays = by_key
+        .into_values()
+        .filter(|row| row.host_id.is_some() || !super::simulator::attached(&row.target, cx))
+        .take(MAX_DISPLAY_SESSIONS)
+        .collect();
+    DisplaySessions {
+        boot_id,
+        displays,
+        simulators: super::simulator::sessions(cx),
+    }
 }
 
 /// Stable URL-safe identifier combining host route and display target spec.

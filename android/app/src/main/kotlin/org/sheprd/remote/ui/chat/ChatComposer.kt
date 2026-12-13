@@ -106,6 +106,7 @@ internal fun ChatComposer(
     onRemoveImage: (Uri) -> Unit,
     onAction: () -> Unit,
     focusRequester: FocusRequester,
+    context: DraftPicker? = null,
     modifier: Modifier = Modifier,
 ) {
     ComposerBar(
@@ -117,9 +118,11 @@ internal fun ChatComposer(
         modifier = modifier,
         actionEnabled = action != ComposerAction.SEND || canSend,
         focusRequester = focusRequester,
+        selection = context?.field,
+        onSelection = { if (context != null) context.field = it },
         pictures = if (images.isEmpty() && !pasting) null else ({ PictureStrip(images, pasting, onRemoveImage) }),
     ) {
-        AttachButton(images.size >= MAX_CHAT_PICTURES, pasting, shortcuts, onAttach, onPaste, onUseShortcut)
+        AttachButton(images.size >= MAX_CHAT_PICTURES, pasting, shortcuts, onAttach, onPaste, onUseShortcut, context)
     }
 }
 
@@ -135,19 +138,20 @@ private fun AttachButton(
     onAttach: () -> Unit,
     onPaste: () -> Unit,
     onUseShortcut: (TextShortcut) -> Unit,
+    picker: DraftPicker?,
 ) {
     var open by remember { mutableStateOf(false) }
     var canPaste by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val takesPictures = !picturesFull && !pasting
     Box {
-        ComposerButton(Icons.Rounded.Add, "Add a photo or shortcut", onClick = {
+        ComposerButton(Icons.Rounded.Add, if (picker == null) "Add a photo or shortcut" else "Add a photo, context or shortcut", onClick = {
             if (open) {
                 open = false
             } else {
                 // Checked on each tap: the clipboard may change while another app is open.
                 canPaste = ClipboardPictures.available(context)
-                if (shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true
+                if (picker == null && shortcuts.isEmpty() && !canPaste && takesPictures) onAttach() else open = true
             }
         })
         AttachMenu(open, onDismiss = { open = false }) {
@@ -171,6 +175,15 @@ private fun AttachButton(
                     onAttach()
                 },
             )
+            if (picker != null) {
+                HorizontalDivider()
+                org.sheprd.model.DraftContext.Kind.entries.forEach { kind ->
+                    DropdownMenuItem(text = { Text(kind.title) }, onClick = {
+                        open = false
+                        picker.page = ContextPage(kind = kind)
+                    })
+                }
+            }
             if (shortcuts.isEmpty()) return@AttachMenu
             HorizontalDivider()
             Text(
@@ -304,7 +317,7 @@ private fun PictureStrip(images: List<Uri>, pasting: Boolean, onRemove: (Uri) ->
 
 /** The picture at [uri] at thumbnail size, or null while it loads or when it cannot be read. */
 @Composable
-private fun rememberThumbnail(uri: Uri): ImageBitmap? {
+internal fun rememberThumbnail(uri: Uri): ImageBitmap? {
     val context = LocalContext.current
     val side = with(LocalDensity.current) { ComposerPictureSize.roundToPx() } * 2
     val thumbnail by produceState<ImageBitmap?>(null, uri, side) {

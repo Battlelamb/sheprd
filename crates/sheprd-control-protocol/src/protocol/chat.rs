@@ -42,6 +42,11 @@ pub enum ChatOp {
     },
     /// The person's text shortcuts, which every chat's composer offers.
     Shortcuts,
+    /// Recent suggested prompts from the pane's loaded chat transcript.
+    Suggestions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
     /// Lists the earlier agent sessions of a project on this computer that
     /// a chat can continue, newest first, or continues one in a new chat
     /// tab, as a chat's `/resume` does. A session a chat already runs is
@@ -252,6 +257,10 @@ pub enum Reply {
         agent: String,
         pane_id: String,
     },
+    Suggestions {
+        pane_id: String,
+        suggestions: Vec<SuggestionInfo>,
+    },
     /// The text shortcuts, pinned first and the rest ordered by `sort`.
     Shortcuts {
         shortcuts: Vec<ShortcutInfo>,
@@ -278,6 +287,16 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         scheduled: bool,
     },
+}
+
+/// One of the last 100 distinct suggestions, newest reply first. Shortcut
+/// bodies stay in the shortcuts list so the answer fits one control frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionInfo {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    pub sent: bool,
 }
 
 /// The chat's current ACP agent/model and the providers and models it can

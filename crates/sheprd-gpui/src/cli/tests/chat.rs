@@ -219,3 +219,30 @@ fn chat_voice_toggles_unless_told() {
     );
     assert!(parse(&["chat", "voice", "loud"]).is_err());
 }
+
+#[test]
+fn suggestions_list_one_chats_prompts() {
+    let invocation = parse(&[
+        "chat",
+        "suggestions",
+        "--pane",
+        "core:t7",
+        "--json",
+        "--window",
+        "3",
+    ])
+    .unwrap();
+    assert_eq!(
+        invocation.command,
+        ControlCommand::Chat(ChatCommand::Suggestions {
+            pane: Some("core:t7".into())
+        })
+    );
+    assert!(invocation.json);
+    assert_eq!(invocation.window, Some(3));
+    assert_eq!(
+        command(&["chat", "suggestions"]),
+        ControlCommand::Chat(ChatCommand::Suggestions { pane: None })
+    );
+    assert!(parse(&["chat", "suggestions", "send"]).is_err());
+}

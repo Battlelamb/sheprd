@@ -9,6 +9,23 @@ use crate::control::protocol::{
 use gpui::App;
 use std::time::Duration;
 
+fn target_pane(
+    caller: &Caller,
+    pane: Option<String>,
+    view: &crate::SheprdWindow,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<crate::SheprdWindow>,
+) -> Option<String> {
+    pane.or_else(|| callers_pane(caller))
+        .or_else(|| view.focused_core_chat_key(window, cx))
+        .or_else(|| {
+            view.live
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.focused_pane_id.clone())
+        })
+}
+
 pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
     let Call { caller, op } = call;
     match op {
@@ -62,6 +79,30 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 }
             })
         }
+        ChatOp::Suggestions { pane } => in_window(&caller, cx, |view, window, cx| {
+            let Some(pane_id) = target_pane(&caller, pane, view, window, cx) else {
+                return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
+            };
+            let Some(chat) = view.chats.pane(&pane_id).filter(|chat| chat.available()) else {
+                return not_found(format!("Pane {pane_id} has no available chat"));
+            };
+            let shortcuts = crate::text_shortcuts::Store::current(cx);
+            let suggestions =
+                crate::chat::next_steps::history(chat.session.transcript(), &shortcuts)
+                    .into_iter()
+                    .map(|row| crate::control::protocol::chat::SuggestionInfo {
+                        label: row.chip.label,
+                        shortcut: row.chip.shortcut,
+                        sent: row.sent,
+                    })
+                    .collect();
+            Response::Chat {
+                reply: Reply::Suggestions {
+                    pane_id,
+                    suggestions,
+                },
+            }
+        }),
         ChatOp::Shortcuts => in_window(&caller, cx, |_, _, cx| {
             let list = crate::text_shortcuts::Store::current(cx);
             let (shortcuts, complete) =

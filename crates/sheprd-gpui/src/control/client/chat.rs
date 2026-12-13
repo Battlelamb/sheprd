@@ -97,6 +97,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             }
         }
         ChatCommand::Shortcuts => ChatOp::Shortcuts,
+        ChatCommand::Suggestions { pane } => ChatOp::Suggestions { pane },
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
         ChatCommand::Unread { switch, pane } => ChatOp::Unread { switch, pane },
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
@@ -136,6 +137,30 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             }
             let text: Vec<String> = chats.iter().map(describe).collect();
             Output::data(text.join("\n"), &json)
+        }
+        Response::Chat {
+            reply:
+                Reply::Suggestions {
+                    pane_id,
+                    suggestions,
+                },
+        } => {
+            let json = serde_json::json!({ "pane_id": pane_id, "suggestions": suggestions });
+            if suggestions.is_empty() {
+                return Ok(Output::data("No suggestions in this chat", &json)?.nothing());
+            }
+            let lines: Vec<_> = suggestions
+                .iter()
+                .map(|row| {
+                    let label = crate::notifications::safe_text(&row.label, 200);
+                    if row.sent {
+                        format!("{label}  (sent)")
+                    } else {
+                        label
+                    }
+                })
+                .collect();
+            Output::data(lines.join("\n"), &json)
         }
         Response::Chat {
             reply: Reply::View { pane_id, shown },

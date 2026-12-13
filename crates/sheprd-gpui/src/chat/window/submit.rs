@@ -11,7 +11,27 @@ use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE};
 
 impl SheprdWindow {
-    /// Sends what the composer holds, as Enter does.
+    /// Typed commands belong to the window. Programmatic sends (e.g. forms)
+    /// still go directly to the agent.
+    pub(in crate::chat) fn submit_chat_draft(
+        &mut self,
+        pane_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pane) = self.chats.pane(pane_id)
+            && !super::super::view::sign_in::wants_code(pane)
+            && let Some(input) = &pane.composer
+            && input.read(cx).text().trim().strip_prefix('/')
+                == Some(super::super::next_steps::COMMAND)
+        {
+            self.open_chat_suggestions(pane_id, window, cx);
+            return;
+        }
+        self.send_chat_composer(pane_id, cx);
+    }
+
+    /// Sends what the composer holds.
     pub(in crate::chat) fn send_chat_composer(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         let Some(input) = self
             .chats

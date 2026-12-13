@@ -1,6 +1,8 @@
 //! The CLI can inspect or organize a chat and cancel a scheduled run.
 //! Starting a continuation requires the paired phone's confirmation.
-use super::{Caller, ErrorCode, Reply, Response, Watches, in_window, not_found, socket, switch};
+use super::{
+    Caller, ErrorCode, Reply, Response, Watches, in_window, not_found, socket, target_pane,
+};
 use gpui::App;
 use sheprd_chat_protocol::{
     Command,
@@ -9,7 +11,7 @@ use sheprd_chat_protocol::{
 
 pub(super) fn read(caller: &Caller, pane: Option<String>, cx: &mut App) -> Response {
     in_window(caller, cx, |view, window, cx| {
-        let Some(pane_id) = switch::target_pane(caller, pane, view, window, cx) else {
+        let Some(pane_id) = target_pane(caller, pane, view, window, cx) else {
             return Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane");
         };
         let Some(chat) = view.chats.pane(&pane_id).filter(|c| c.available()) else {
@@ -53,7 +55,7 @@ pub(super) fn edit(
     };
     let submitted = handle
         .update(cx, |view, window, cx| {
-            let pane = switch::target_pane(caller, pane, view, window, cx).ok_or_else(|| {
+            let pane = target_pane(caller, pane, view, window, cx).ok_or_else(|| {
                 Response::error(ErrorCode::InvalidRequest, "Name a pane with --pane")
             })?;
             let chat = view

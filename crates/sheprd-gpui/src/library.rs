@@ -18,6 +18,7 @@ mod rail;
 pub(crate) mod sample;
 pub(crate) mod service;
 mod view;
+mod viewer;
 
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
@@ -45,6 +46,16 @@ use sheprd_control_protocol::ActivityPanel;
 use sheprd_library::{Filter, Item, Kind};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 use uuid::Uuid;
+
+/// Whether the viewer can draw `item`; a video or another format opens in
+/// its own program.
+pub(crate) fn drawable(item: &Item) -> bool {
+    item.kind == Kind::Media
+        && matches!(
+            item.mime.as_deref(),
+            Some("image/gif" | "image/jpeg" | "image/png" | "image/webp")
+        )
+}
 
 /// Cards kept decoded on either side of the ones in view.
 const KEPT_ITEMS: usize = 80;
@@ -83,6 +94,9 @@ pub(crate) struct Page {
     pub(crate) selected: Option<Uuid>,
     /// The selected item was picked, which shows it in a narrow window.
     pub(crate) inspecting: bool,
+    /// Indices in listing order, excluding videos and other cards.
+    pictures: Vec<usize>,
+    viewer: Option<viewer::Viewer>,
     load: Option<Task<()>>,
     /// Something asked for a read while one was running.
     stale: bool,
@@ -103,6 +117,18 @@ impl Page {
         self.items().iter().find(|item| item.id == id)
     }
 
+    fn keep_thumbnails(&mut self, visible: HashSet<Uuid>, cx: &mut App) {
+        let gone: Vec<Arc<Image>> = self
+            .visible
+            .difference(&visible)
+            .filter_map(|id| self.loaded.as_ref()?.thumbs.get(id).cloned())
+            .collect();
+        self.visible = visible;
+        for image in gone {
+            image.remove_asset(cx);
+        }
+    }
+
     fn relay(&mut self) {
         self.rows = model::rows(self.items(), self.columns);
         self.list.reset(self.rows.len());
@@ -116,7 +142,7 @@ pub(crate) struct State {
     pub(crate) rail: rail::Rail,
     /// The item a file is being fetched for, here or from a chat's rail.
     pub(crate) fetching: Option<(Uuid, Act)>,
-    /// The picture read for a chat's viewer, one at a time.
+    /// The picture read for the Library or a chat, one at a time.
     pub(crate) picture: Option<crate::chat::view::viewer::Reading>,
     /// The library as the page last read it.
     seen: Option<(i64, u64)>,
@@ -163,6 +189,8 @@ impl SheprdWindow {
             rows: Vec::new(),
             selected: None,
             inspecting: false,
+            pictures: Vec::new(),
+            viewer: None,
             load: None,
             stale: false,
             visible: HashSet::new(),
@@ -176,7 +204,8 @@ impl SheprdWindow {
     /// the section or a chat's rail shows it.
     pub(crate) fn poll_library(&mut self, cx: &mut Context<Self>) {
         self.poll_library_rail(cx);
-        if self.activity_section() != Some(ActivityPanel::Library) {
+        if self.activity_section() != Some(ActivityPanel::Library) || self.mod_app().is_some() {
+            self.close_library_viewer(cx);
             return;
         }
         self.ensure_library_page(cx);
@@ -212,6 +241,7 @@ impl SheprdWindow {
                 item_ix: 0,
                 offset_in_item: px(0.),
             });
+            self.close_library_viewer(cx);
             self.load_library(PAGE, cx);
         }
         cx.notify();
@@ -291,10 +321,19 @@ impl SheprdWindow {
             }
         }
         page.failed = None;
+        page.pictures = page
+            .items()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| drawable(item).then_some(index))
+            .collect();
         page.relay();
         page.list.scroll_to(top);
         if page.selected_item().is_none() {
             page.selected = page.items().first().map(|item| item.id);
+            self.close_library_viewer(cx);
+        } else {
+            self.refresh_library_viewer(cx);
         }
         cx.notify();
     }
@@ -334,15 +373,7 @@ impl SheprdWindow {
         let items = page.items();
         let kept = first.saturating_sub(KEPT_ITEMS)..(last + KEPT_ITEMS).min(items.len());
         let visible: HashSet<Uuid> = items[kept].iter().map(|item| item.id).collect();
-        let gone: Vec<Arc<Image>> = page
-            .visible
-            .difference(&visible)
-            .filter_map(|id| page.loaded.as_ref()?.thumbs.get(id).cloned())
-            .collect();
-        page.visible = visible;
-        for image in gone {
-            image.remove_asset(cx);
-        }
+        page.keep_thumbnails(visible, cx);
         let (count, more) = page.loaded.as_ref().map_or((0, false), |loaded| {
             (loaded.listing.items.len(), loaded.listing.more)
         });

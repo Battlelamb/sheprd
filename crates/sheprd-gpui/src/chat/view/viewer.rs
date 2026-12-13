@@ -230,7 +230,7 @@ impl SheprdWindow {
         let Some(viewer) = viewer else {
             return;
         };
-        self.cancel_shared_read(pane_id);
+        self.cancel_shared_read(Some(pane_id));
         let (textures, thumbs) = viewer.into_released();
         self.forget_viewer_thumbs(thumbs, cx);
         if let Some(pane) = self.chats.pane_mut(pane_id) {

@@ -14,6 +14,13 @@ is still open. A chat's side rail lists its own latest items under **Shared
 here**. A picture there opens over the chat, newest first: the left and right
 arrow keys show the chat's others, and Escape closes it.
 
+On desktop, click a picture in the grid or the inspector to view it inside
+Sheprd. Use **Left** and **Right** or the thumbnails along the bottom to
+browse pictures in the current search and filters. **Actual size** lets you
+scroll around a large screenshot. **Fit** shows the whole picture again.
+Press **Escape** or click the close button to return. Click a card’s caption
+to see its details without opening the viewer.
+
 ## What is kept
 
 - Pictures you or an agent sent, with the caption an agent gave them.

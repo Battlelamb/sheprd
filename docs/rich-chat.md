@@ -1620,13 +1620,15 @@ For pictures sent directly in the transcript, Sheprd writes a private copy.
 
 HTML, Markdown, PDF and XML files up to 32 MiB open in a Sheprd browser tab
 when available. The external arrow opens the original file. The tab gets
-a private copy of just that file. For a page that needs nearby stylesheets,
+a private, offline copy of just that file. It cannot open popups or navigate to
+the web. For a page that needs network access or nearby stylesheets,
 scripts or images, use `sheprd browser open PATH` from a dedicated site folder.
 
 Small UTF-8 text attachments (up to 128 KiB) open in Sheprd’s text editor.
 Use **Save** or Cmd-S (Ctrl-S on Windows and Linux) to write changes to the
 original file. If another program has changed it, the editor keeps your edits
-open and warns you. Other attachments keep their system opener. Inline links
+open and warns you. Edits that exceed the limit leave your text and undo
+history intact. Other attachments keep their system opener. Inline links
 to source files and links with a line number keep your configured opener.
 Remote paths stay readable without opening a same-named local file.
 

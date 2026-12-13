@@ -51,16 +51,23 @@ impl Document {
         Some(Self { path, text, crlf })
     }
 
+    fn accepts(&self, text: &str) -> bool {
+        let len = text.len() as u64;
+        len <= LIMIT
+            && !text.contains(['\0', '\r'])
+            && (!self.crlf || len + text.matches('\n').count() as u64 <= LIMIT)
+    }
+
     fn save(&self, text: &str) -> io::Result<()> {
+        if !self.accepts(text) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         let parent = self.path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         let bytes = if self.crlf {
             text.replace('\n', "\r\n")
         } else {
             text.to_owned()
         };
-        if bytes.len() as u64 > LIMIT || bytes.contains('\0') {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
         if real_path(&self.path).as_ref() != Ok(&self.path) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -118,8 +125,8 @@ impl Document {
                 });
                 window.focus(&input.read(cx).focus.clone(), cx);
                 let editor = cx.new(|cx: &mut Context<Editor>| {
-                    cx.subscribe(&input, |this, input, _: &Changed, cx| {
-                        this.record(input.read(cx));
+                    cx.subscribe(&input, |this, _, _: &Changed, cx| {
+                        this.record(cx);
                         cx.notify();
                     })
                     .detach();
@@ -165,25 +172,29 @@ struct Editor {
 }
 
 impl Editor {
-    fn record(&mut self, input: &MultilineInput) {
-        if self
-            .history
-            .get(self.revision)
-            .is_some_and(|(text, _)| text == input.text())
-        {
+    fn record(&mut self, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let Some((text, cursor)) = self.history.get(self.revision) else {
+            return;
+        };
+        if text == input.text() {
             return;
         }
+        // Restore the current revision before changing either undo or redo.
+        if !self.document.accepts(input.text()) {
+            self.error = Some(fl!("chat-text-edit-limit"));
+            self.input
+                .update(cx, |input, cx| input.set_text_at(text, *cursor, cx));
+            return;
+        }
+        self.error = None;
         self.history.truncate(self.revision + 1);
         // At most 4 MiB per window, even for a large paste.
-        if input.text().len() as u64 > LIMIT {
-            self.history.clear();
-        } else {
-            if self.history.len() == 32 {
-                self.history.pop_front();
-            }
-            self.history
-                .push_back((input.text().to_owned(), input.selection().end));
+        if self.history.len() == 32 {
+            self.history.pop_front();
         }
+        self.history
+            .push_back((input.text().to_owned(), input.selection().end));
         self.revision = self.history.len().saturating_sub(1);
     }
 
@@ -405,6 +416,9 @@ mod tests {
         fs::write(&path, "old\r\n").unwrap();
         let doc = Document::read(real_path(&path).unwrap()).unwrap();
         assert_eq!(doc.text, "old\n");
+        assert!(doc.accepts(&"\n".repeat(LIMIT as usize / 2)));
+        assert!(!doc.accepts(&"\n".repeat(LIMIT as usize / 2 + 1)));
+        assert!(!doc.accepts("invalid\0"));
         doc.save("café\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "café\r\n");
         assert_eq!(
@@ -471,6 +485,20 @@ mod tests {
         editor.simulate_input("first");
         editor.simulate_keystrokes("enter");
         editor.simulate_input("x");
+        editor.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "a".repeat(LIMIT as usize + 1),
+        ));
+        editor.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-a cmd-v"
+        } else {
+            "ctrl-a ctrl-v"
+        });
+        editor.run_until_parked();
+        main.update(|_, cx| {
+            let editor = handle.read(cx).unwrap();
+            assert!(editor.error.is_some());
+            assert_eq!(editor.input.read(cx).text(), "first\nxsecond");
+        });
         editor.simulate_keystrokes(if cfg!(target_os = "macos") {
             "cmd-z"
         } else {

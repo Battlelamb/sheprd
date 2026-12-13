@@ -4,6 +4,7 @@
 
 use crate::{
     SheprdWindow,
+    chat::{Chats, Target},
     i18n::fl,
     voice,
     window::{FileLink, Flash},
@@ -47,7 +48,32 @@ impl Controls {
     }
 }
 
+/// A pane ID can be reused by a replacement agent or a new conversation.
+pub(super) struct Owner {
+    target: Target,
+    cursor: Option<sheprd_chat_protocol::Cursor>,
+}
+
+impl Owner {
+    pub(super) fn visible(chats: &Chats, id: &str) -> Option<Self> {
+        let pane = chats.pane(id)?;
+        (chats.shown(id) && pane.target.is_local()).then(|| Self {
+            target: pane.target.clone(),
+            cursor: pane.session.since(),
+        })
+    }
+
+    pub(super) fn current(&self, chats: &Chats) -> bool {
+        let id = &self.target.pane_id;
+        chats.shown(id)
+            && chats
+                .pane(id)
+                .is_some_and(|pane| pane.is_current(&self.target, self.cursor))
+    }
+}
+
 pub(crate) struct Playback {
+    owner: Owner,
     link: FileLink,
     controls: Arc<Controls>,
     finished: mpsc::Receiver<Result<(), voice::Error>>,
@@ -78,7 +104,7 @@ fn play(file: File, controls: &Controls) -> Result<(), voice::Error> {
         false
     };
     let mut queued = false;
-    voice::stream::decode(BufReader::new(file), |samples| {
+    voice::stream::decode_file(BufReader::new(file), |samples| {
         if !wait(5) {
             return false;
         }
@@ -103,7 +129,7 @@ impl SheprdWindow {
             .chats
             .audio
             .as_ref()
-            .filter(|audio| audio.link == *link)
+            .filter(|audio| audio.link == *link && audio.owner.current(&self.chats))
         else {
             return false;
         };
@@ -118,6 +144,9 @@ impl SheprdWindow {
         file: File,
         cx: &mut Context<Self>,
     ) {
+        let Some(owner) = Owner::visible(&self.chats, &link.pane_id) else {
+            return;
+        };
         self.chats.audio = None;
         let controls = Arc::new(Controls::default());
         let worker = controls.clone();
@@ -133,6 +162,7 @@ impl SheprdWindow {
             return;
         }
         self.chats.audio = Some(Playback {
+            owner,
             link,
             controls,
             finished,
@@ -148,12 +178,7 @@ impl SheprdWindow {
         let Some(audio) = &self.chats.audio else {
             return false;
         };
-        if shown(&audio.link.pane_id)
-            && self
-                .chats
-                .pane(&audio.link.pane_id)
-                .is_some_and(|pane| pane.target.is_local())
-        {
+        if shown(&audio.link.pane_id) && audio.owner.current(&self.chats) {
             match audio.finished.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return false,
                 Ok(Ok(())) => {}

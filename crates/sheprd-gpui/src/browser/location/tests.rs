@@ -128,6 +128,7 @@ fn attachment_target_is_local_to_the_clicked_preview() {
     assert!(!saved.contains("original.html"));
     let restored: LocalFile = serde_json::from_str(&saved).unwrap();
     assert!(restored.attachment().is_none());
+    assert!(restored.offline());
     let location = Location::Local { file };
     let Some(Location::Local { file }) =
         location.visited("herdr-preview://localhost/index.html#top")
@@ -140,4 +141,5 @@ fn attachment_target_is_local_to_the_clicked_preview() {
         panic!("preview")
     };
     assert!(file.attachment().is_none());
+    assert!(file.offline());
 }

@@ -467,6 +467,7 @@ chat-text-modified = Unsaved changes
 chat-text-open-error = Couldn’t open the text editor.
 chat-text-conflict = The file changed on disk. Copy your edits before reopening it.
 chat-text-save-error = Couldn’t save the file. { $error }
+chat-text-edit-limit = Edit skipped. Text must fit within 128 KiB and contain no null characters.
 chat-text-close = Discard unsaved changes?
 chat-text-cancel = Keep editing
 chat-text-discard = Discard

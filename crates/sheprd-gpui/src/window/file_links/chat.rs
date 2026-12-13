@@ -211,7 +211,7 @@ mod tests {
             panic!("expected audio")
         };
         let mut blocks = 0;
-        crate::voice::stream::decode(std::io::BufReader::new(file), |_| {
+        crate::voice::stream::decode_file(std::io::BufReader::new(file), |_| {
             blocks += 1;
             true
         })

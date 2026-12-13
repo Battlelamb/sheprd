@@ -1,15 +1,14 @@
-use super::*;
+use crate::menu::worktree_tests::*;
 use crate::{embed::NewWorktreeEdit, teleport::AgentKind, worktree_landing::Landing};
 
 /// In Moonframe's window the layout draws the branch form from the state
 /// the window publishes, and its edits drive the window's own dialog, so
-/// creating runs as from the window's form. The listing tabs stay the
-/// window's.
+/// creating runs as from the window's form.
 #[gpui::test]
 fn a_layout_drawn_form_edits_the_windows_dialog(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(760.)));
-    open_dialog(&view, cx, false, Tab::New);
+    open_dialog(&view, cx, true, Tab::New);
     let state = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).hosted_new_worktree());
     // Classic draws its own form and publishes none.
     assert!(state(cx).is_null());
@@ -62,17 +61,76 @@ fn a_layout_drawn_form_edits_the_windows_dialog(cx: &mut gpui::TestAppContext) {
     });
     assert!(state(cx)["prompt"]["unasked"].is_null());
 
-    // A listing tab is the window's own: the layout draws nothing then.
-    edit(cx, NewWorktreeEdit::Tab("existing".into()));
-    assert_eq!(tab(&view, cx), Tab::Existing);
-    assert!(state(cx).is_null());
-    assert!(!cx.update(|_, cx| view.read(cx).luau_new_worktree_open()));
-    // Edits sent once the form is gone are ignored.
+    for listing in Tab::ALL.into_iter().filter(|tab| *tab != Tab::New) {
+        edit(cx, NewWorktreeEdit::Tab(listing.key().into()));
+        assert_eq!(tab(&view, cx), listing);
+        let shown = state(cx);
+        assert_eq!(shown["session"], published["session"]);
+        assert_eq!(shown["listing"], listing.key());
+        assert_eq!(shown["armed"], false);
+        assert!(cx.update(|window, cx| view.read(cx).worktree_search_focused(window, cx)));
+        edit(cx, NewWorktreeEdit::Branch("stale".into()));
+        edit(cx, NewWorktreeEdit::Submit);
+        assert_eq!(state(cx)["branch"]["value"], "feat/login-page");
+        assert!(cx.update(|_, cx| view.read(cx).menu.creation.is_none()));
+    }
+    edit(cx, NewWorktreeEdit::Tab("new".into()));
+    assert!(state(cx)["listing"].is_null());
+    assert_eq!(state(cx)["session"], published["session"]);
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).worktree_prompt(cx)),
+        Some("Fix the login".into())
+    );
     edit(cx, NewWorktreeEdit::Cancel);
-    cx.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).menu.page,
-            Some(Page::Dialog(WorkspaceAction::NewWorktree))
-        );
+    assert!(state(cx).is_null());
+}
+
+#[gpui::test]
+fn hosted_pr_search_uses_the_native_list_and_herdr_fallback(cx: &mut gpui::TestAppContext) {
+    struct Listing(Entity<SheprdWindow>);
+    impl gpui::Render for Listing {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            self.0.update(cx, |view, cx| {
+                view.render_region(crate::embed::Region::WorktreeListing, window, cx)
+            })
+        }
+    }
+    let (region, cx) = cx.add_window_view(|window, cx| {
+        use gpui::AppContext as _;
+        Listing(cx.new(|cx| {
+            let mut view = sidebar::layout_tests::fixture_window(window, cx);
+            view.hosted = true;
+            view.luau_new_worktree = true;
+            view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
+            view
+        }))
     });
+    cx.simulate_resize(gpui::size(gpui::px(688.), gpui::px(330.)));
+    let view = cx.update(|_, cx| region.read(cx).0.clone());
+    open_dialog(&view, cx, true, Tab::Items(Kind::PullRequest));
+    let state = cx.update(|_, cx| view.read(cx).hosted_new_worktree());
+    assert_eq!(state["backends"][0]["label"], "Herdr");
+    assert_eq!(state["backends"][0]["key"], "herdr");
+    assert_eq!(
+        state["backend_hint"],
+        crate::i18n::fl!("workspace-dialog-herdr-fallback")
+    );
+    assert!(cx.debug_bounds("worktree-search").is_some());
+    assert!(cx.debug_bounds("worktree-row-1").is_some());
+    assert!(cx.debug_bounds("worktree-tabs").is_none());
+    cx.simulate_keystrokes("down");
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).menu.worktree.as_ref().unwrap().selected),
+        1
+    );
+    cx.simulate_input("fork");
+    draw(cx);
+    assert!(cx.debug_bounds("worktree-row-0").is_some());
+    assert!(cx.debug_bounds("worktree-row-1").is_none());
+    cx.simulate_keystrokes("ctrl-tab");
+    assert_eq!(tab(&view, cx), Tab::Items(Kind::Issue));
 }

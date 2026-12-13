@@ -1,10 +1,14 @@
 //! The new worktree dialog for a layout that draws it itself: Moonframe's
 //! `mods/new_worktree`. The window keeps the dialog's state and creates as
 //! from its own form; the layout gets that state as `app.sheprd_new_worktree`
-//! and sends each edit back. Only the branch form is the layout's: the
-//! listing tabs stay the window's own, drawn by it.
+//! and sends each edit back. Listings mount the window's search and results
+//! inside the same dialog.
 
-use super::{Page, WorkspaceAction, worktree_backend::Backend, worktree_source::Tab};
+use crate::menu::{
+    Page, WorkspaceAction,
+    worktree_backend::Backend,
+    worktree_source::{Tab, faded_hint},
+};
 use crate::{
     SheprdWindow,
     dispatch::{Candidate, Destination, Slot, cpu, cpu_level, sandbox_names, tag},
@@ -18,16 +22,12 @@ use serde_json::{Value, json};
 
 impl SheprdWindow {
     /// Whether a layout draws the open dialog: Moonframe's window, with the
-    /// stock layout or one that mounts the dialog's mod, on its form tab.
+    /// stock layout or one that mounts the dialog's mod.
     pub(crate) fn luau_new_worktree_open(&self) -> bool {
         self.hosted
             && self.luau_new_worktree
             && self.menu.page == Some(Page::Dialog(WorkspaceAction::NewWorktree))
-            && self
-                .menu
-                .worktree
-                .as_ref()
-                .is_some_and(|source| source.tab == Tab::New)
+            && self.menu.worktree.is_some()
     }
 
     /// The open dialog for a layout to draw, or `null` while it draws none.
@@ -44,6 +44,7 @@ impl SheprdWindow {
             .as_ref()
             .map_or(Destination::Here, |picker| picker.destination());
         let creating = self.menu.creation.is_some() || self.dispatch_job.is_some();
+        let busy = creating || source.busy();
         let tabs: Vec<Value> = Tab::ALL
             .into_iter()
             .map(|tab| {
@@ -52,12 +53,19 @@ impl SheprdWindow {
                     "key": tab.key(),
                     "label": tab.label(),
                     "count": source.hits(tab).filter(|_| enabled),
-                    "enabled": enabled && !source.busy(),
+                    "enabled": enabled && !busy,
+                    "hint": tab.kind().filter(|_| !enabled).map(|kind| faded_hint(kind, self.worktree_on_gitlab())),
                     "selected": tab == source.tab,
                 })
             })
             .collect();
-        let (rows, chosen) = source.base.rows();
+        // Filtering a listing should never serialize the base dropdown's
+        // entire branch list on each keystroke.
+        let (rows, chosen) = if source.tab == Tab::New {
+            source.base.rows()
+        } else {
+            (Vec::new(), 0)
+        };
         let base_note = self.worktree_base_note();
         let selected = self.worktree_backend();
         let backends: Vec<Value> = self
@@ -67,7 +75,7 @@ impl SheprdWindow {
                     "key": choice.name(),
                     "label": label,
                     "on": choice == selected,
-                    "enabled": !creating,
+                    "enabled": !busy,
                 })
             })
             .collect();
@@ -81,6 +89,7 @@ impl SheprdWindow {
             "title": fl!("workspace-dialog-new-worktree-title"),
             "repo": target.label,
             "tabs": tabs,
+            "listing": (source.tab != Tab::New).then_some(source.tab.key()),
             "captions": {
                 "name": fl!("workspace-dialog-name"),
                 "prompt": fl!("worktree-prompt-label"),
@@ -125,7 +134,7 @@ impl SheprdWindow {
             "creates": self.new_worktree_creates(destination),
             "create": super::workspace::create_label(destination).to_string(),
             "create_send": fl!("worktree-prompt-create"),
-            "armed": !creating && !self.worktree_base_pending() && self.worktree_backend_available(),
+            "armed": source.tab == Tab::New && !busy && !self.worktree_base_pending() && self.worktree_backend_available(),
             "waiting": waiting,
             "error": self.menu.error,
         })
@@ -235,6 +244,20 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if !self.luau_new_worktree_open() {
+            return;
+        }
+        let Some(source) = &self.menu.worktree else {
+            return;
+        };
+        let busy = self.menu.creation.is_some() || self.dispatch_job.is_some() || source.busy();
+        // Ignore late form edits, especially Submit, while a listing is open.
+        let allowed = match &edit {
+            NewWorktreeEdit::Cancel => true,
+            NewWorktreeEdit::Tab(_) => !busy,
+            NewWorktreeEdit::Backend(_) => !busy && source.tab != Tab::Existing,
+            _ => !busy && source.tab == Tab::New,
+        };
+        if !allowed {
             return;
         }
         match edit {

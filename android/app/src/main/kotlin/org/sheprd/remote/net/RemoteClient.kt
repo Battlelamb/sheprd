@@ -93,6 +93,11 @@ class RemoteClient(
     private val isLoopback = origin.startsWith("https://127.0.0.1:")
     private val client: OkHttpClient = PinnedTrustManager.buildClient(fingerprint, isLoopbackRelay = isLoopback)
 
+    internal suspend fun botChallenge(): BotChallenge = send("POST", "/api/v2/bots/challenge")
+
+    internal suspend fun bots(body: String, bearer: String? = null): BotPage =
+        send("POST", if (bearer == null) "/api/v2/bots/recipient" else "/api/v2/bots", body, bearer, 65)
+
     suspend fun pingFingerprint(): Fingerprint {
         @Serializable data class Ping(val fingerprint: Fingerprint)
         return send<Ping>("GET", "/api/ping", timeoutSec = 3).fingerprint
@@ -141,6 +146,11 @@ class RemoteClient(
             .build()
         return wsClient.newWebSocket(req, InflatingListener(listener))
     }
+
+    suspend fun continuation(bearer: String, request: org.sheprd.model.ContinueRequest): org.sheprd.model.ContinueReply =
+        send("POST", "/api/v2/continuations", bodyJson = SheprdJson.encodeToString(
+            org.sheprd.model.ContinueRequest.serializer(), request,
+        ), bearer = bearer, timeoutSec = 20)
 
     internal suspend fun moveChat(req: MoveRequest, bearer: String): MoveReply =
         send("POST", "/api/v2/chat-moves", SheprdJson.encodeToString(MoveRequest.serializer(), req), bearer, 90)

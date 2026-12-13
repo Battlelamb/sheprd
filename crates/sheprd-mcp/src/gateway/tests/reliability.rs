@@ -169,6 +169,8 @@ fn concurrent_renewal(sign_out: bool) {
     };
     // A second HTTP request would fail instead of silently rotating twice.
     drop(listener);
+    // macOS can inherit the listener's nonblocking mode on accept.
+    conn.set_nonblocking(false).unwrap();
     conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     let mut reader = BufReader::new(&conn);
     let mut length = 0;

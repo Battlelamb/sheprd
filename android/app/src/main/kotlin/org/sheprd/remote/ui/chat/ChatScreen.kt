@@ -151,6 +151,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
+    onOpenIssue: (org.sheprd.github.GitHubIssueSummary) -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onWatch: (org.sheprd.model.ChatPullRequest) -> Unit,
     onOpenRoute: (AgentRoute) -> Unit,
@@ -214,6 +215,10 @@ fun ChatScreen(
 
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
+    var continuation by rememberContinuation(key)
+    fun fork(request: org.sheprd.model.ContinueRequest) {
+        workspace?.let { continuation = ContinuationDestination(WorkspaceKey(key.device, it.id), key.pane, request) }
+    }
     var showMove by remember(key) { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
     // The agent picked while this chat's agent answered, switched to once that turn ends.
@@ -310,6 +315,11 @@ fun ChatScreen(
     fun submit(text: String, uris: List<Uri>, includeContext: Boolean = false, typed: Boolean = false, onSent: () -> Unit) {
         if (sending) return
         if (transcript?.readOnly == true && terminal == null) return
+        if (!includeContext && text.trim() == "/resume" && uris.isEmpty() && transcript?.readOnly == false && workspace != null) {
+            continuation = ContinuationDestination(WorkspaceKey(key.device, workspace.id), key.pane)
+            onSent()
+            return
+        }
         sending = true
         sendError = null
         scope.launch {
@@ -424,6 +434,16 @@ fun ChatScreen(
     var jumpedInitially by remember(key) { mutableStateOf(false) }
 
     LaunchedEffect(flatItems.size) {
+        val jump = fleet.responseJump?.takeIf { it.first == key }
+        if (jump != null && flatItems.isNotEmpty()) {
+            val index = flatItems.indexOfFirst { it is ChatListItem.TurnFooter && it.point?.through == jump.second }
+            if (index >= 0) {
+                jumpedInitially = true
+                listState.scrollToItem((index - 1).coerceAtLeast(0))
+                fleet.responseJump = null
+                return@LaunchedEffect
+            }
+        }
         if (flatItems.isNotEmpty()) {
             val target = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(flatItems.lastIndex)
             if (!jumpedInitially) {
@@ -565,6 +585,9 @@ fun ChatScreen(
                 },
             )
 
+            workspace?.let {
+                org.sheprd.remote.ui.github.LinkedIssue(fleet, key.device, it, onOpenIssue)
+            }
             // Session subtitle ribbon ("Claude Opus · Default")
             transcript?.let { tr ->
                 val ribbon = ribbonLine.orEmpty()
@@ -689,7 +712,9 @@ fun ChatScreen(
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
-                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering)
+                                    is ChatListItem.MarkdownRow -> ResponseActions(
+                                        row.point, key, transcript, false, ::fork,
+                                    ) { MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering) }
 
                                     is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
 
@@ -725,7 +750,9 @@ fun ChatScreen(
                                         }
                                     }
 
-                                    is ChatListItem.TurnFooter -> {
+                                    is ChatListItem.TurnFooter -> ResponseActions(
+                                        row.point, key, transcript, true, ::fork,
+                                    ) {
                                         if (review != null && row.summary.end == org.sheprd.model.TurnEnd.DONE) {
                                             TurnReviewCard(row, transcript.entries) {
                                                 review.open(row.turnId, transcript.entries)
@@ -989,6 +1016,13 @@ fun ChatScreen(
         ScreenEffectOverlay(effect = activeScreenEffect, onFinished = { activeScreenEffect = null })
     }
 
+    continuation?.let { destination ->
+        ChatContinuations(
+            fleet, destination,
+            onPending = { continuation = destination.copy(pending = it) },
+            onDismiss = { continuation = null },
+        ) { target, title -> if (target != key) onOpenRoute(AgentRoute.Chat(target, title)) }
+    }
     if (showMove && transcript != null) {
         ContinueChatSheet(fleet, key, transcript, sending, { showMove = false }, onOpenRoute)
     }
@@ -1001,6 +1035,12 @@ fun ChatScreen(
             isFavorite = isFavorite,
             onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
+            onHistory = workspace?.let { ws ->
+                {
+                    showSessionSheet = false
+                    continuation = ContinuationDestination(WorkspaceKey(key.device, ws.id), key.pane)
+                }
+            },
             onMove = if (key.pane.startsWith("core:")) {
                 { showSessionSheet = false; showMove = true }
             } else null,

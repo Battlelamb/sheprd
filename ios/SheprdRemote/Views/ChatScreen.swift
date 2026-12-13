@@ -14,6 +14,8 @@ struct ChatScreen: View {
     @State private var store: ChatStore?
     @State private var observer: ChatScreenObserver
     @State private var showingSession = false
+    @State private var continuation: ConversationDestination?
+    @State private var historyAfterSession = false
     @State private var showingPanel = false
     @State private var showingDevices = false
     @State private var showingMachine = false
@@ -80,6 +82,7 @@ struct ChatScreen: View {
                     composerTranscript: composerTranscript,
                     canOpenSession: observer.terminal == nil,
                     openSession: { showingSession = true },
+                    continueChat: { continuation = ConversationDestination(point: $0, session: store.transcript?.session?.id) },
                     filter: $filter,
                     nearby: nearby,
                     activeMachine: activeMachine,
@@ -122,6 +125,11 @@ struct ChatScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .hidesConnectionToast()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let space = observer.workspacePill {
+                LinkedIssue(key: WorkspaceKey(device: key.device, workspace: space.id))
+            }
+        }
         .toolbar {
             // The space pill takes the bar's leading side so the workspace
             // name stays visible alongside the trailing controls.
@@ -140,9 +148,15 @@ struct ChatScreen: View {
             ToolbarItem(placement: .topBarTrailing) { barButtons }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-        .sheet(isPresented: $showingSession) {
+        .modifier(ConversationSheets(key: key, workspace: observer.workspacePill?.id, selection: $continuation))
+        .sheet(isPresented: $showingSession, onDismiss: {
+            if historyAfterSession { historyAfterSession = false; continuation = ConversationDestination() }
+        }) {
             if let store {
-                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit) {
+                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit, history: {
+                    historyAfterSession = true
+                    showingSession = false
+                }) {
                     showingSession = false
                     dismiss()
                 }
@@ -418,24 +432,6 @@ struct ChatScreen: View {
     }
 }
 
-struct ContextRing: View {
-    /// How full the context is; nil, an empty ring, before the agent says.
-    var percent: Int?
-    var size: CGFloat = 20
-    var lineWidth: CGFloat = 3
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(.quaternary, lineWidth: lineWidth)
-            Circle().trim(from: 0, to: Double(percent ?? 0) / 100)
-                .stroke((percent ?? 0) > 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: size, height: size)
-        .accessibilityLabel(percent.map { "Context \($0) percent full" } ?? "Session")
-    }
-}
-
 struct ChatDocument: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
@@ -445,6 +441,7 @@ struct ChatDocument: View {
     let composerTranscript: Transcript
     let canOpenSession: Bool
     let openSession: () -> Void
+    let continueChat: (ResponsePoint?) -> Void
     @Binding var filter: TurnFilterState
     let nearby: OpenNearbyModel
     let activeMachine: Home.Machine?
@@ -482,6 +479,12 @@ struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
+        .task(id: model.responseJump?.1) {
+            guard let (target, id) = model.responseJump, target == key else { return }
+            filter.clear()
+            await chrome.reveal(id) { shownTurns = max(shownTurns, store.transcript?.entries.count ?? 0) }
+            if !Task.isCancelled && model.responseJump?.0 == key { model.responseJump = nil }
+        }
         .sheet(isPresented: Binding(get: { review?.presented == true }, set: { review?.presented = $0 }), onDismiss: {
             review?.turns = []
             review?.loading = true
@@ -573,9 +576,9 @@ struct ChatDocument: View {
                         store: store,
                         transcript: composerTranscript,
                         reviewDraft: reviewDraft,
-                    destination: terminal == nil ? .chat : .terminal,
+                        destination: terminal == nil ? .chat : .terminal,
                         credit: observer.credit,
-                        problem: $problem
+                        problem: $problem, history: { continueChat(nil) }
                     )
                     .frame(maxWidth: Self.readableWidth + 40)
                     .frame(maxWidth: .infinity)
@@ -601,6 +604,7 @@ struct ChatDocument: View {
         let terminal = observer.terminal
         let openURL = openURL
         return ChatTableController.Actions(
+            fork: { continueChat($0) },
             review: { id in
                 guard let workspace = observer.workspacePill?.id else {
                     problem = "Workspace unavailable. Reconnect to review changes."

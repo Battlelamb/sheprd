@@ -190,6 +190,8 @@ class GitHubClient(
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
 ) {
+    val projects = ProjectTasks(http)
+
     val reviews = HostedReviewApi(http)
 
     suspend fun fetchPullLists(token: String, host: String = "github.com"): PullRequestLists =
@@ -422,6 +424,7 @@ class GitHubClient(
     ): IssueDetail = withContext(Dispatchers.IO) {
         val query = """
             query(${"$"}owner: String!, ${"$"}repo: String!, ${"$"}number: Int!) {
+              viewer { login }
               repository(owner: ${"$"}owner, name: ${"$"}repo) {
                 nameWithOwner
                 issue(number: ${"$"}number) {
@@ -779,6 +782,7 @@ class GitHubClient(
             val safeUrl = GitHubTextSanitizer.validHttpsUrl(rawUrl) ?: "https://$host/$owner/$repo/issues/$number"
 
             return IssueDetail(
+                viewerLogin = GitHubTextSanitizer.validName(root["data"].asObj()?.get("viewer").asObj()?.get("login").asPrim()?.contentOrNull),
                 id = GitHubTextSanitizer.validNodeId(issueObj["id"].asPrim()?.contentOrNull),
                 host = host,
                 owner = owner,

@@ -48,6 +48,8 @@ pub enum Error {
     Observe(#[from] crate::observe::Error),
     #[error("could not hold the chat's automatic recovery while it switches agents")]
     RecoveryHold(#[source] sheprd_core_client::Error),
+    #[error("session is already being resumed or cannot be locked")]
+    ResumeLock(#[source] sheprd_chat_protocol::thread::Error),
     #[cfg(feature = "tmux")]
     #[error("tmux chat recovery: {0}")]
     TmuxRecovery(#[from] sheprd_tmux::Error),

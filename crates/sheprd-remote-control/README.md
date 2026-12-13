@@ -10,6 +10,8 @@ turned on, and it keeps running when the app quits. It never stops or
 upgrades a Herdr daemon, and starts only herdr-core, only on a machine
 without Herdr 1 (below).
 
+[Bots](../../docs/bots.md) adds private profile operations for paired phones and a separate signed text-only API for invited devices.
+
 ## Workspace Git
 
 [Git from Changes](../../docs/mobile-git.md) describes checkout claims,

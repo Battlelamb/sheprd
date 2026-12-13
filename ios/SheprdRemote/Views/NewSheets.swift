@@ -7,6 +7,7 @@ enum Creating: Identifiable, Hashable {
     /// A chat in a workspace of its own, in no project: on `device`'s
     /// home folder.
     case loose(device: String)
+    case bots(device: String)
     /// A workspace, on `device` when the person came from that computer,
     /// as a new worktree of the checkout in `folder` when they came from
     /// its repository, in that repository's Herdr `session` when its
@@ -19,6 +20,7 @@ enum Creating: Identifiable, Hashable {
     var id: String {
         switch self {
         case let .project(device): "project/\(device)"
+        case let .bots(device): "bots/\(device)"
         case let .loose(device): "loose/\(device)"
         case let .workspace(device, folder, session): "workspace/\(device ?? "")/\(folder ?? "")/\(session ?? "")"
         case let .chat(device, workspace, _, _): "chat/\(device)/\(workspace)"
@@ -202,11 +204,15 @@ extension AppModel {
     /// Keeps a first prompt that did not go in the chat's composer, its
     /// pictures (JPEG) too, and tells the person, whether or not the chat
     /// opens now.
-    func settle(_ created: Created, prompt: String, pictures: [Data] = [], start: ChatStart?, device: String) {
+    func settle(
+        _ created: Created, prompt: String, pictures: [Data] = [], start: ChatStart?, device: String,
+        notify: Bool = true
+    ) {
         let unsent = !(prompt.isEmpty && pictures.isEmpty) && !created.prompted
         if unsent, let pane = created.pane {
             fleet.save(draft: Cache.Draft(text: prompt, pictures: pictures), for: PaneKey(device: device, pane: pane))
         }
+        guard notify else { return }
         let unset = startProblem(created, start: start, device: device)
         guard unsent else {
             if let unset { notice = unset }

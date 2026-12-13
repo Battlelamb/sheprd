@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -128,9 +129,19 @@ fun WorkspaceDetailScreen(
     onOpenPull: (GitHubPullSummary) -> Unit,
     onOpenAutomations: (WorkspaceKey) -> Unit,
     onOpenChanges: (WorkspaceKey) -> Unit,
+    onOpenIssue: (org.sheprd.github.GitHubIssueSummary) -> Unit,
     onOpenFiles: (org.sheprd.remote.ui.DetailRoute.Files) -> Unit,
     onOpenComputer: (String) -> Unit,
 ) {
+    var history by org.sheprd.remote.ui.chat.rememberContinuation(key)
+    history?.let { destination ->
+        org.sheprd.remote.ui.chat.ChatContinuations(
+            fleet, destination,
+            onPending = { history = destination.copy(pending = it) },
+            onDismiss = { history = null },
+            open = onOpenChat,
+        )
+    }
     val manageLabels = rememberLabelEditor(fleet)
     // Scope observation strictly to this workspace so unrelated HomeEvent updates across the
     // rest of the fleet never recompose an open workspace detail screen.
@@ -234,6 +245,9 @@ fun WorkspaceDetailScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item(key = "linked-issue") {
+                    org.sheprd.remote.ui.github.LinkedIssue(fleet, key.device, workspace, onOpenIssue)
+                }
                 // Summary card
                 item(key = "ws-summary", contentType = "summary") {
                     Card(
@@ -256,6 +270,11 @@ fun WorkspaceDetailScreen(
                                 leadingContent = { Icon(Icons.Default.Computer, contentDescription = null) },
                                 trailingContent = { MachineStatusBadge(machine.presentedStatus) },
                                 modifier = Modifier.clickable { onOpenComputer(machine.computer.device) },
+                            )
+                            ListItem(
+                                headlineContent = { Text("Agent history") },
+                                leadingContent = { Icon(Icons.Default.History, contentDescription = null) },
+                                modifier = Modifier.clickable { history = org.sheprd.remote.ui.chat.ContinuationDestination(key) },
                             )
                             workspace.hostedPull()?.let { pull ->
                                 ListItem(
@@ -741,6 +760,7 @@ internal fun ChangesScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComputerDetailScreen(
+    onOpenChat: (PaneKey, String) -> Unit,
     fleet: FleetController,
     device: String,
     onBack: () -> Unit,
@@ -782,6 +802,7 @@ fun ComputerDetailScreen(
                 }
             }
             item { ComputerAddressesCard(fleet, machine) }
+            item { BotsEntry(fleet, device, onOpenChat) }
             item { org.sheprd.remote.ui.chat.ComputerOutbox(fleet, pc) }
             item {
                 ComputerAgentsCard(

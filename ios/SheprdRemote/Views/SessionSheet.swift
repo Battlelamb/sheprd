@@ -16,6 +16,7 @@ struct SessionSheet: View {
     /// The chat's plan credit, for each other choice's factor.
     var credit: ChatCreditFeed?
     /// The chat's pane is gone; the chat screen leaves with the sheet.
+    var history: (() -> Void)?
     let onClosed: () -> Void
     @State private var problem: String?
     @State private var confirmingClose = false
@@ -43,6 +44,9 @@ struct SessionSheet: View {
                     VStack(spacing: 14) {
                         nameCard()
                         contextCard(transcript)
+                        if let history, !transcript.readOnly {
+                            Button("Agent history and related chats", systemImage: "clock.arrow.circlepath", action: history)
+                        }
                         if key.pane.hasPrefix("core:") {
                             NavigationLink {
                                 ContinueChat(key: key, store: store, closeSession: { dismiss() })
@@ -423,5 +427,23 @@ private extension View {
         padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tint.map { AnyShapeStyle($0.opacity(0.12)) } ?? AnyShapeStyle(.background.secondary), in: .rect(cornerRadius: 20))
+    }
+}
+
+struct ContextRing: View {
+    /// How full the context is; nil, an empty ring, before the agent says.
+    var percent: Int?
+    var size: CGFloat = 20
+    var lineWidth: CGFloat = 3
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.quaternary, lineWidth: lineWidth)
+            Circle().trim(from: 0, to: Double(percent ?? 0) / 100)
+                .stroke((percent ?? 0) > 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel(percent.map { "Context \($0) percent full" } ?? "Session")
     }
 }

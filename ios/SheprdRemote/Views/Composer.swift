@@ -29,6 +29,7 @@ struct Composer: View {
     /// suggested for the draft.
     var credit: ChatCreditFeed?
     @Binding var problem: String?
+    var history: (() -> Void)?
     private var draft: String {
         get { reviewDraft.text }
         nonmutating set { reviewDraft.text = newValue }
@@ -676,6 +677,13 @@ struct Composer: View {
     private func sendPrompt(typed: Bool = false) {
         guard !saving else { return }
         if !contexts.isEmpty { sendContext(); return }
+        if let history, destination == .chat, pictures.isEmpty, draft.trimmingCharacters(in: .whitespacesAndNewlines) == "/resume" {
+            draft = ""
+            shareDraft()
+            saveDraft()
+            history()
+            return
+        }
         let text = draft
         let sentPictures = pictures
         sends += 1

@@ -11,6 +11,7 @@ fn moved_chat_keeps_its_thread_and_gets_a_fresh_endpoint() {
         program: Path::new("/bin/sheprd-acp").to_owned(),
         choice: sheprd_client::agent_choice::AgentChoice::Open,
         find: None,
+        continuation: None,
     };
     source
         .receive_chat(Agent::Claude, &launcher, "/code", thread)
@@ -48,6 +49,7 @@ fn a_lost_chat_keeps_its_terminal_and_folder_like_a_desktop_chat() {
                 program: Path::new("/bin/sheprd-acp").to_owned(),
                 choice: sheprd_client::agent_choice::AgentChoice::Open,
                 find: None,
+                continuation: None,
             },
             "/code",
             None,

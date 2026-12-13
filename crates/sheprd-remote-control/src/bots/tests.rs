@@ -753,6 +753,7 @@ done
             &[],
             false,
             true,
+            true,
         )?;
         cmd.env("CHECK_OS_SANDBOX", "1");
         let reply = acp::run_acp_command(

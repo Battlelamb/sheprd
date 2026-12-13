@@ -7,7 +7,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::Write,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::mpsc::{self, RecvTimeoutError},
     thread,
@@ -17,8 +17,7 @@ use std::{
 #[cfg(target_os = "macos")]
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const MAX_STAGED_AUTH_BYTES: u64 = 256 * 1024;
 
 /// Safe non-secret environment variables propagated into isolated bot turns.
 const SAFE_ENV_VARS: &[&str] = &[
@@ -31,6 +30,75 @@ const SAFE_ENV_VARS: &[&str] = &[
     "SYSTEMROOT",
     "COMSPEC",
     "WINDIR",
+];
+
+/// Non-secret user toolchain and package directories where CLI agents are
+/// commonly installed (npm/pnpm/bun/volta/nvm/fnm/uv/pipx/cargo/mise/asdf).
+/// Explicitly excludes credential and user-data directories (`.config`, `.ssh`,
+/// `.gnupg`, `.aws`, `.local/state`, `.local/share/opencode`, `.claude`,
+/// `.codex`, `.gemini`, `Documents`, `Desktop`, etc.).
+const SAFE_HOME_TOOLCHAIN_DIRS: &[&str] = &[
+    ".local/bin",
+    ".local/lib",
+    ".local/pipx",
+    ".local/share/uv",
+    ".local/share/mise",
+    ".local/share/fnm",
+    ".local/share/pnpm",
+    ".local/share/claude/versions",
+    ".npm-global",
+    ".npm/_npx",
+    ".bun/bin",
+    ".bun/install",
+    ".volta/bin",
+    ".volta/tools",
+    ".asdf/shims",
+    ".asdf/installs",
+    ".nvm/versions",
+    ".cargo/bin",
+    ".opencode/bin",
+    ".pyenv/shims",
+    ".pyenv/versions",
+    "Library/Application Support/fnm",
+    "Library/pnpm",
+];
+
+/// Home-relative prefixes that must never be exposed via script-argument or
+/// toolchain read-only allowlists.
+const SENSITIVE_HOME_PREFIXES: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".config/sheprd",
+    ".herdr",
+    ".local/state",
+    ".local/share/opencode",
+    ".claude",
+    ".codex",
+    ".gemini",
+    ".copilot",
+    ".kimi",
+    ".kimi-code",
+    ".muse",
+    ".pi",
+    ".netrc",
+    ".npmrc",
+    ".git-credentials",
+    "Library/Keychains",
+];
+
+/// System paths that must never be exposed via script-argument allowlists.
+const SENSITIVE_SYSTEM_PREFIXES: &[&str] = &[
+    "/etc/passwd",
+    "/etc/shadow",
+    "/etc/master.passwd",
+    "/etc/ssh",
+    "/private/etc/passwd",
+    "/private/etc/master.passwd",
+    "/private/etc/ssh",
+    "/Library/Keychains",
 ];
 
 /// Fresh isolated per-turn directories (working directory, fake HOME, fake TMPDIR).
@@ -72,6 +140,34 @@ impl TurnSandbox {
             root_canon,
         })
     }
+
+    /// Copies a single non-empty host credential file into `rel_dst` inside
+    /// this turn's ephemeral `HOME` (wiped automatically on drop).
+    pub(super) fn stage_auth_file(&self, src: &Path, rel_dst: &Path) -> Result<bool> {
+        let Ok(meta) = fs::metadata(src) else {
+            return Ok(false);
+        };
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_STAGED_AUTH_BYTES {
+            return Ok(false);
+        }
+        let dst = self.home.join(rel_dst);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        let bytes = fs::read(src)?;
+        fs::write(&dst, bytes)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dst, fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(true)
+    }
 }
 
 /// Whether this host can enforce an OS-level filesystem sandbox around an ACP
@@ -103,11 +199,22 @@ pub(super) fn os_sandbox_available(path: Option<&OsStr>) -> bool {
     }
 }
 
+/// Read-only paths derived from the configured executable, safe user toolchain
+/// directories, and (for custom ACP commands only) owner-configured script args.
+#[derive(Default)]
+pub(super) struct ExtraRoPaths {
+    pub(super) files: Vec<PathBuf>,
+    pub(super) dirs: Vec<PathBuf>,
+}
+
 /// Builds a sandboxed `Command` with a cleared, allowlisted environment.
 ///
-/// When `tools_disabled` is `false` (any generic ACP agent or Codex), an
-/// OS-level filesystem sandbox is mandatory: if unavailable on the host, this
-/// fails closed with [`Error::Sandbox`].
+/// - `safe_env` must contain ONLY non-secret entries (such as [`super::proxy::AuthProxy`]
+///   one-turn dummy tokens + loopback URLs, or paths inside `sandbox.home`).
+/// - `allow_script_args` should be `true` ONLY for owner-configured custom ACP
+///   commands so script arguments like `/opt/company-bot/agent.py` can be read.
+/// - When `tools_disabled` is `false`, an OS-level filesystem sandbox is
+///   mandatory; if unavailable on the host, this fails closed with [`Error::Sandbox`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_command(
     program: &OsStr,
@@ -115,8 +222,9 @@ pub(super) fn build_command(
     sandbox: &TurnSandbox,
     extra_rw: &[&Path],
     path: &OsStr,
-    extra_env: &[(String, String)],
+    safe_env: &[(String, String)],
     tools_disabled: bool,
+    allow_script_args: bool,
     stdout_piped: bool,
 ) -> Result<Command> {
     let real_home = sheprd_client::local_path::home_dir();
@@ -124,23 +232,26 @@ pub(super) fn build_command(
     for dir in extra_rw {
         rw_dirs.push(fs::canonicalize(dir).unwrap_or_else(|_| (*dir).to_owned()));
     }
+    let extra_ro = collect_extra_ro_paths(
+        program,
+        args,
+        real_home.as_deref(),
+        &rw_dirs,
+        allow_script_args,
+    );
 
     let mut cmd = wrap_os_sandbox(
         program,
         args,
         &sandbox.cwd,
         &rw_dirs,
+        &extra_ro,
         real_home.as_deref(),
         path,
         tools_disabled,
     )?;
 
-    apply_clean_env(
-        &mut cmd,
-        sandbox,
-        path,
-        if tools_disabled { extra_env } else { &[] },
-    );
+    apply_clean_env(&mut cmd, sandbox, path, safe_env);
     cmd.current_dir(&sandbox.cwd)
         .stdin(Stdio::piped())
         .stdout(if stdout_piped {
@@ -169,11 +280,126 @@ pub(super) fn build_unsandboxed_test_command(
     cmd
 }
 
+pub(super) fn collect_extra_ro_paths(
+    program: &OsStr,
+    args: &[OsString],
+    real_home: Option<&Path>,
+    rw_dirs: &[PathBuf],
+    allow_script_args: bool,
+) -> ExtraRoPaths {
+    let mut out = ExtraRoPaths::default();
+    let home_canon = real_home.map(|h| fs::canonicalize(h).unwrap_or_else(|_| h.to_owned()));
+
+    if let Some(home) = real_home {
+        for rel in SAFE_HOME_TOOLCHAIN_DIRS {
+            let candidate = home.join(rel);
+            if candidate.is_dir()
+                && !is_sensitive_path(&candidate, real_home, home_canon.as_deref())
+            {
+                push_unique(&mut out.dirs, candidate.clone());
+                if let Ok(canon) = fs::canonicalize(&candidate)
+                    && !is_sensitive_path(&canon, real_home, home_canon.as_deref())
+                {
+                    push_unique(&mut out.dirs, canon);
+                }
+            }
+        }
+    }
+
+    let mut record_file = |path: &Path| {
+        if !path.is_absolute() || is_sensitive_path(path, real_home, home_canon.as_deref()) {
+            return;
+        }
+        let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        if is_sensitive_path(&canon, real_home, home_canon.as_deref()) {
+            return;
+        }
+        if rw_dirs.iter().any(|rw| canon.starts_with(rw)) {
+            return;
+        }
+        push_unique(&mut out.files, path.to_owned());
+        push_unique(&mut out.files, canon.clone());
+        if let Some(app_dir) = dedicated_app_dir(&canon)
+            && !is_sensitive_path(&app_dir, real_home, home_canon.as_deref())
+        {
+            push_unique(&mut out.dirs, app_dir);
+        }
+    };
+
+    record_file(Path::new(program));
+    if allow_script_args {
+        for arg in args {
+            let text = arg.to_string_lossy();
+            if text.starts_with('-') {
+                continue;
+            }
+            let p = Path::new(arg);
+            if p.is_absolute() && p.is_file() {
+                record_file(p);
+            }
+        }
+    }
+
+    out
+}
+
+/// Returns a dedicated third-party application directory (`/opt/<app>` or
+/// `/Applications/<App>.app`) containing `file`, so custom ACP scripts like
+/// `/opt/company-bot/agent.py` can import sibling modules without ever opening
+/// `/tmp`, `/var/folders`, `$HOME`, `/Users`, `/etc`, or `/opt` itself.
+fn dedicated_app_dir(file: &Path) -> Option<PathBuf> {
+    let mut comps = file.components();
+    if !matches!(comps.next(), Some(Component::RootDir)) {
+        return None;
+    }
+    let first = comps.next()?.as_os_str().to_str()?;
+    let second = comps.next()?.as_os_str();
+    // Require at least one component below `/opt/<app>` or `/Applications/<App>.app`.
+    comps.next()?;
+    match first {
+        "opt" => Some(Path::new("/opt").join(second)),
+        "Applications" => {
+            let name = second.to_str()?;
+            name.ends_with(".app")
+                .then(|| Path::new("/Applications").join(second))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn is_sensitive_path(
+    path: &Path,
+    real_home: Option<&Path>,
+    home_canon: Option<&Path>,
+) -> bool {
+    if SENSITIVE_SYSTEM_PREFIXES
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+    {
+        return true;
+    }
+    for home in [real_home, home_canon].into_iter().flatten() {
+        if SENSITIVE_HOME_PREFIXES
+            .iter()
+            .any(|rel| path.starts_with(home.join(rel)))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn push_unique(list: &mut Vec<PathBuf>, item: PathBuf) {
+    if !list.iter().any(|existing| existing == &item) {
+        list.push(item);
+    }
+}
+
 fn apply_clean_env(
     cmd: &mut Command,
     sandbox: &TurnSandbox,
     path: &OsStr,
-    extra_env: &[(String, String)],
+    safe_env: &[(String, String)],
 ) {
     cmd.env_clear();
     cmd.env("PATH", path)
@@ -189,17 +415,19 @@ fn apply_clean_env(
             cmd.env(name, val);
         }
     }
-    for (k, v) in extra_env {
+    for (k, v) in safe_env {
         cmd.env(k, v);
     }
 }
 
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn wrap_os_sandbox(
     program: &OsStr,
     args: &[OsString],
     _cwd: &Path,
     rw_dirs: &[PathBuf],
+    extra_ro: &ExtraRoPaths,
     real_home: Option<&Path>,
     _path: &OsStr,
     tools_disabled: bool,
@@ -212,7 +440,7 @@ fn wrap_os_sandbox(
         }
         return Err(Error::Sandbox);
     }
-    let profile = macos_sbpl_profile(program, rw_dirs, real_home);
+    let profile = macos_sbpl_profile(rw_dirs, extra_ro, real_home);
     let mut cmd = sheprd_client::new_command(SANDBOX_EXEC);
     cmd.arg("-p").arg(profile).arg(program).args(args);
     Ok(cmd)
@@ -225,11 +453,36 @@ fn sbpl_escape(path: &Path) -> String {
         .replace('"', "\\\"")
 }
 
+/// Emits `(allow file-read-metadata (literal ...))` for ancestor directories
+/// under `/Users` or `real_home` so `stat`/`lstat`/`realpath` can traverse to
+/// an allowed read-only path without ever allowing directory listings or reads
+/// of `$HOME` or `/Users`.
 #[cfg(target_os = "macos")]
-fn macos_sbpl_profile(program: &OsStr, rw_dirs: &[PathBuf], real_home: Option<&Path>) -> String {
+fn allow_ancestor_metadata(p: &mut String, path: &Path, seen: &mut Vec<PathBuf>) {
+    let mut cur = path.parent();
+    while let Some(dir) = cur {
+        if dir == Path::new("/") {
+            break;
+        }
+        if dir.starts_with("/Users") && !seen.iter().any(|s| s == dir) {
+            seen.push(dir.to_owned());
+            let esc = sbpl_escape(dir);
+            p.push_str(&format!("(allow file-read-metadata (literal \"{esc}\"))\n"));
+        }
+        cur = dir.parent();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_sbpl_profile(
+    rw_dirs: &[PathBuf],
+    extra_ro: &ExtraRoPaths,
+    real_home: Option<&Path>,
+) -> String {
     // Default-deny all file reads and writes across the entire filesystem,
     // allowing only minimal system runtime/certificate paths, the fresh empty
-    // per-turn temp directories, and the exact configured executable.
+    // per-turn temp directories, safe user toolchain directories, and the exact
+    // configured executable/script files.
     let mut p = String::from(
         "(version 1)\n\
          (allow default)\n\
@@ -271,32 +524,34 @@ fn macos_sbpl_profile(program: &OsStr, rw_dirs: &[PathBuf], real_home: Option<&P
              (allow file-write* (subpath \"{esc}\"))\n"
         ));
     }
-    let prog_path = Path::new(program);
-    if prog_path.is_absolute() {
-        let esc = sbpl_escape(prog_path);
+    let mut seen_meta = Vec::new();
+    for dir in &extra_ro.dirs {
+        allow_ancestor_metadata(&mut p, dir, &mut seen_meta);
+        let esc = sbpl_escape(dir);
+        p.push_str(&format!(
+            "(allow file-read-data (subpath \"{esc}\"))\n\
+             (allow file-read-metadata (subpath \"{esc}\"))\n"
+        ));
+    }
+    for file in &extra_ro.files {
+        allow_ancestor_metadata(&mut p, file, &mut seen_meta);
+        let esc = sbpl_escape(file);
         p.push_str(&format!(
             "(allow file-read-data (literal \"{esc}\"))\n\
              (allow file-read-metadata (literal \"{esc}\"))\n"
         ));
-        if let Ok(canon) = fs::canonicalize(prog_path)
-            && canon != prog_path
-        {
-            let esc = sbpl_escape(&canon);
-            p.push_str(&format!(
-                "(allow file-read-data (literal \"{esc}\"))\n\
-                 (allow file-read-metadata (literal \"{esc}\"))\n"
-            ));
-        }
     }
     p
 }
 
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 fn wrap_os_sandbox(
     program: &OsStr,
     args: &[OsString],
     cwd: &Path,
     rw_dirs: &[PathBuf],
+    extra_ro: &ExtraRoPaths,
     real_home: Option<&Path>,
     path: &OsStr,
     tools_disabled: bool,
@@ -348,15 +603,21 @@ fn wrap_os_sandbox(
     for dir in rw_dirs {
         cmd.arg("--bind").arg(dir).arg(dir);
     }
-    let prog_path = Path::new(program);
-    if prog_path.is_absolute() {
-        let canon = fs::canonicalize(prog_path).unwrap_or_else(|_| prog_path.to_owned());
-        let under_system = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt"]
+    let under_system = |p: &Path| {
+        ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt"]
             .iter()
-            .any(|prefix| canon.starts_with(prefix));
-        let under_rw = rw_dirs.iter().any(|rw| canon.starts_with(rw));
-        if !under_system && !under_rw {
-            cmd.arg("--ro-bind").arg(&canon).arg(&canon);
+            .any(|prefix| p.starts_with(prefix))
+    };
+    let under_rw = |p: &Path| rw_dirs.iter().any(|rw| p.starts_with(rw));
+    for dir in &extra_ro.dirs {
+        if !under_system(dir) && !under_rw(dir) {
+            cmd.arg("--ro-bind-try").arg(dir).arg(dir);
+        }
+    }
+    for file in &extra_ro.files {
+        let under_ro_dir = extra_ro.dirs.iter().any(|d| file.starts_with(d));
+        if !under_system(file) && !under_rw(file) && !under_ro_dir {
+            cmd.arg("--ro-bind-try").arg(file).arg(file);
         }
     }
     cmd.arg("--chdir")
@@ -368,11 +629,13 @@ fn wrap_os_sandbox(
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[allow(clippy::too_many_arguments)]
 fn wrap_os_sandbox(
     program: &OsStr,
     args: &[OsString],
     _cwd: &Path,
     _rw_dirs: &[PathBuf],
+    _extra_ro: &ExtraRoPaths,
     _real_home: Option<&Path>,
     _path: &OsStr,
     tools_disabled: bool,
@@ -409,7 +672,10 @@ impl ChildGuard {
     pub(super) fn spawn(cmd: Command) -> Result<Self> {
         use process_wrap::std::{CommandWrap, CreationFlags, JobObject};
         let mut wrap = CommandWrap::from(cmd);
-        wrap.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
+        wrap.wrap(CreationFlags(
+            windows::Win32::System::Threading::CREATE_NO_WINDOW,
+        ))
+        .wrap(JobObject);
         let child = wrap.spawn().map_err(|_| Error::Model)?;
         Ok(Self { child: Some(child) })
     }

@@ -5,7 +5,11 @@
 mod acp;
 mod credentials;
 mod model;
+mod proxy;
 mod sandbox;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod sandbox_tests;
 mod store;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -340,6 +344,7 @@ pub(super) struct Runtime {
     pub instructions: String,
     pub skill: String,
     pub memory: String,
+    pub is_guest: bool,
 }
 
 impl Runtime {

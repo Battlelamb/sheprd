@@ -77,6 +77,7 @@ impl Grant {
             instructions: self.invite.brief.clone(),
             skill: String::new(),
             memory: String::new(),
+            is_guest: true,
         }
     }
 }
@@ -185,6 +186,7 @@ impl Store {
                     instructions: p.instructions.clone(),
                     skill: p.skill.clone(),
                     memory: p.memory.clone(),
+                    is_guest: false,
                 })
             }
             Scope::Guest(id) => Ok(self.grant(id, at)?.runtime()),

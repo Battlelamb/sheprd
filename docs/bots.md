@@ -39,13 +39,20 @@ apply. Sending, deleting, inviting and revoking stay in the interactive UI.
     or a custom ACP stdio command (`acp_command`, executed directly as argv
     without a shell). Each turn runs inside an OS-level filesystem sandbox
     (`sandbox-exec` on macOS, `bwrap` on Linux) with default-deny file reads
-    and writes outside minimal system runtime paths and a fresh empty `0700`
-    temporary directory, with a cleared allowlisted environment (no host API keys,
-    tokens, or Sheprd/Herdr variables), no MCP servers, zero advertised ACP
-    client capabilities (`fs` and `terminal` disabled), every
-    `session/request_permission` request denied, all other agent-to-client RPC
-    methods refused, deadline-bounded stdin writes, and full process-tree
-    teardown (Unix process groups and Windows Job Objects). For `claude`,
+    and writes outside minimal system runtime paths, non-secret user toolchain
+    directories (such as `~/.local/bin` and `~/.local/lib`), owner-configured
+    script files, and a fresh empty `0700` temporary directory, with a cleared
+    allowlisted environment (no host API keys, tokens, or Sheprd/Herdr
+    variables), no MCP servers, zero advertised ACP client capabilities (`fs`
+    and `terminal` disabled), every `session/request_permission` request
+    denied, all other agent-to-client RPC methods refused, deadline-bounded
+    stdin writes, and full process-tree teardown (Unix process groups and
+    Windows Job Objects). When a matching provider API key is saved in Bots or
+    set in the host environment, Sheprd starts an ephemeral loopback auth proxy
+    so the real API key never enters the sandboxed process; when no API key is
+    configured, single-agent host OAuth files are staged into the turn's
+    ephemeral `HOME` only for tool-disabled CLIs or owner-only turns (shared
+    guest turns on tool-capable ACP agents require a proxied API key). For `claude`,
     Sheprd passes `--restricted --tools "" --strict-mcp-config --disable-slash-commands --permission-mode dontAsk --no-session-persistence`
     (disabling all built-in tools); for `codex`, Sheprd disables shell/app/browser
     tools (`--disable shell_tool --disable unified_exec --disable apps --disable browser_use --disable computer_use -c approval_policy="never" --sandbox read-only --ephemeral --ignore-user-config --ignore-rules`)

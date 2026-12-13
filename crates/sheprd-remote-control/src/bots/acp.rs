@@ -6,13 +6,19 @@
 //! servers, zero advertised ACP client capabilities, all permission requests
 //! denied, deadline-bounded stdin writes, and cross-platform process-tree
 //! teardown.
+//!
+//! Provider API keys stay in the host process behind [`super::proxy::AuthProxy`]:
+//! the sandboxed child only receives a one-turn dummy token and loopback base
+//! URL. When no API key is configured, single-agent OAuth credential files are
+//! staged into the turn's ephemeral `HOME` only for tool-disabled CLIs or
+//! owner-only turns — never for tool-capable guest turns.
 
 use super::{
     AgentInfo, Backend, Error, Result, Runtime, Turn,
     credentials::Credentials,
+    proxy::AuthProxy,
     sandbox::{self, ChildGuard, DeadlineWriter, TurnSandbox},
 };
-use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use sheprd_chat_protocol::Agent;
 use sheprd_client::agent_manage::{find_program, search_path};
@@ -82,8 +88,17 @@ pub(super) fn answer(
             .map(OsString::from)
             .collect();
         let prompt = format_conversation(system, turns, question);
-        let cmd =
-            sandbox::build_command(&program, &args, &turn_sandbox, &[], &path, &[], false, true)?;
+        let cmd = sandbox::build_command(
+            &program,
+            &args,
+            &turn_sandbox,
+            &[],
+            &path,
+            &[],
+            false,
+            true,
+            true,
+        )?;
         return run_acp_command(cmd, &turn_sandbox.cwd, &runtime.model, &prompt, TIMEOUT);
     }
 
@@ -92,14 +107,18 @@ pub(super) fn answer(
         Agent::Claude => {
             if let Some(claude) = find_program("claude", Some(&path)) {
                 let prompt = format_turns_only(turns, question);
-                // Claude's `--tools ""` removes every file and shell tool, so
-                // passing ANTHROPIC_API_KEY cannot be exfiltrated via printenv.
-                let extra_env = claude_api_key_env(creds);
+                let auth = prepare_agent_auth(
+                    Agent::Claude,
+                    &turn_sandbox,
+                    creds,
+                    runtime.is_guest,
+                    true,
+                )?;
                 return run_claude_cli(
                     &claude,
                     &turn_sandbox,
                     &path,
-                    &extra_env,
+                    &auth.env,
                     system,
                     &runtime.model,
                     &prompt,
@@ -110,10 +129,13 @@ pub(super) fn answer(
         Agent::Codex => {
             if let Some(codex) = find_program("codex", Some(&path)) {
                 let prompt = format_conversation(system, turns, question);
+                let auth =
+                    prepare_agent_auth(Agent::Codex, &turn_sandbox, creds, runtime.is_guest, true)?;
                 return run_codex_cli(
                     &codex,
                     &turn_sandbox,
                     &path,
+                    &auth.env,
                     &runtime.model,
                     &prompt,
                     TIMEOUT,
@@ -136,27 +158,234 @@ pub(super) fn answer(
             })
         })
         .ok_or(Error::Model)?;
+    let auth = prepare_agent_auth(agent, &turn_sandbox, creds, runtime.is_guest, false)?;
     let prompt = format_conversation(system, turns, question);
-    let cmd = sandbox::build_command(&program, &args, &turn_sandbox, &[], &path, &[], false, true)?;
+    let cmd = sandbox::build_command(
+        &program,
+        &args,
+        &turn_sandbox,
+        &[],
+        &path,
+        &auth.env,
+        false,
+        false,
+        true,
+    )?;
     run_acp_command(cmd, &turn_sandbox.cwd, &runtime.model, &prompt, TIMEOUT)
 }
 
-fn claude_api_key_env(creds: &Credentials) -> Vec<(String, String)> {
-    if let Ok(value) = std::env::var("ANTHROPIC_API_KEY") {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            return vec![("ANTHROPIC_API_KEY".to_owned(), trimmed.to_owned())];
+fn proxy_providers(agent: Agent) -> &'static [Backend] {
+    match agent {
+        Agent::Claude => &[Backend::Anthropic],
+        Agent::Codex => &[Backend::Openai],
+        Agent::Gemini | Agent::Antigravity => &[Backend::Gemini],
+        Agent::Opencode | Agent::Pi => &[Backend::Openai, Backend::Anthropic, Backend::Gemini],
+        Agent::Copilot | Agent::Kimi | Agent::Muse => &[],
+    }
+}
+
+pub(super) struct PreparedAuth {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) proxy: Option<AuthProxy>,
+    pub(super) env: Vec<(String, String)>,
+}
+
+/// Prepares authentication for a sandboxed built-in agent turn without ever
+/// exposing real API keys or unrelated host files to the child process.
+///
+/// 1. If any matching provider API key is available (saved in Bots or in host
+///    env), starts a host-side [`AuthProxy`] and returns only the one-turn
+///    dummy token + loopback base URL env vars.
+/// 2. Otherwise, if `tools_disabled` (Claude `--tools ""` / Codex CLI with
+///    tools disabled) or this is an owner-only turn (`!is_guest`), stages only
+///    that single agent's own OAuth credential file into the turn's ephemeral
+///    `HOME` (deleted automatically when the turn ends).
+/// 3. For guest turns on tool-capable ACP agents with no API key to proxy,
+///    fails closed with [`Error::Credentials`] rather than copying raw host
+///    OAuth tokens into a tool-capable process.
+pub(super) fn prepare_agent_auth(
+    agent: Agent,
+    sandbox: &TurnSandbox,
+    creds: &Credentials,
+    is_guest: bool,
+    tools_disabled: bool,
+) -> Result<PreparedAuth> {
+    let providers = proxy_providers(agent);
+    if let Some(proxy) = AuthProxy::start(providers, creds)? {
+        let mut env = proxy.env_vars();
+        if matches!(agent, Agent::Gemini | Agent::Antigravity) {
+            write_gemini_auth_settings(sandbox, "gemini-api-key")?;
+            env.push(("GEMINI_CLI_TRUST_WORKSPACE".to_owned(), "true".to_owned()));
+        }
+        return Ok(PreparedAuth {
+            proxy: Some(proxy),
+            env,
+        });
+    }
+    if is_guest && !tools_disabled {
+        return Err(Error::Credentials);
+    }
+    let home = sheprd_client::local_path::home_dir();
+    let env = stage_agent_oauth(agent, sandbox, home.as_deref())?;
+    Ok(PreparedAuth { proxy: None, env })
+}
+
+fn host_env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn write_gemini_auth_settings(sandbox: &TurnSandbox, selected_type: &str) -> Result<()> {
+    let dir = sandbox.home.join(".gemini");
+    fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    }
+    let body = serde_json::to_vec(&json!({
+        "security": { "auth": { "selectedType": selected_type } }
+    }))?;
+    fs::write(dir.join("settings.json"), body)?;
+    Ok(())
+}
+
+/// Stages only `agent`'s own OAuth login file(s) from the host into `sandbox.home`.
+/// Returns any sandbox-local pointer env vars needed (e.g. `CODEX_HOME`).
+pub(super) fn stage_agent_oauth(
+    agent: Agent,
+    sandbox: &TurnSandbox,
+    real_home: Option<&Path>,
+) -> Result<Vec<(String, String)>> {
+    let Some(home) = real_home else {
+        return Ok(Vec::new());
+    };
+    let mut env = Vec::new();
+    match agent {
+        Agent::Claude => {
+            for rel in [".claude/.credentials.json", ".claude/credentials.json"] {
+                let _ = sandbox.stage_auth_file(&home.join(rel), Path::new(rel))?;
+            }
+        }
+        Agent::Codex => {
+            let codex_home = host_env_path("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
+            if sandbox
+                .stage_auth_file(&codex_home.join("auth.json"), Path::new(".codex/auth.json"))?
+            {
+                env.push((
+                    "CODEX_HOME".to_owned(),
+                    sandbox.home.join(".codex").to_string_lossy().into_owned(),
+                ));
+            }
+        }
+        Agent::Gemini => {
+            if sandbox.stage_auth_file(
+                &home.join(".gemini/oauth_creds.json"),
+                Path::new(".gemini/oauth_creds.json"),
+            )? {
+                write_gemini_auth_settings(sandbox, "oauth-personal")?;
+                env.push(("GEMINI_CLI_TRUST_WORKSPACE".to_owned(), "true".to_owned()));
+            }
+        }
+        Agent::Antigravity => {
+            for rel in [
+                ".gemini/antigravity/credentials.json",
+                ".gemini/oauth_creds.json",
+            ] {
+                let _ = sandbox.stage_auth_file(&home.join(rel), Path::new(rel))?;
+            }
+        }
+        Agent::Opencode => {
+            let xdg_data =
+                host_env_path("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+            if sandbox.stage_auth_file(
+                &xdg_data.join("opencode/auth.json"),
+                Path::new(".local/share/opencode/auth.json"),
+            )? {
+                env.push((
+                    "XDG_DATA_HOME".to_owned(),
+                    sandbox
+                        .home
+                        .join(".local/share")
+                        .to_string_lossy()
+                        .into_owned(),
+                ));
+            }
+        }
+        Agent::Pi => {
+            let _ = sandbox.stage_auth_file(
+                &home.join(".pi/agent/auth.json"),
+                Path::new(".pi/agent/auth.json"),
+            )?;
+        }
+        Agent::Copilot => {
+            let xdg_cfg = host_env_path("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            let mut staged_xdg = false;
+            for (src, dst) in [
+                (xdg_cfg.join("gh/hosts.yml"), ".config/gh/hosts.yml"),
+                (
+                    xdg_cfg.join("github-copilot/hosts.json"),
+                    ".config/github-copilot/hosts.json",
+                ),
+                (
+                    xdg_cfg.join("github-copilot/apps.json"),
+                    ".config/github-copilot/apps.json",
+                ),
+            ] {
+                if sandbox.stage_auth_file(&src, Path::new(dst))? {
+                    staged_xdg = true;
+                }
+            }
+            let _ = sandbox.stage_auth_file(
+                &home.join(".copilot/config.json"),
+                Path::new(".copilot/config.json"),
+            )?;
+            if staged_xdg {
+                env.push((
+                    "XDG_CONFIG_HOME".to_owned(),
+                    sandbox.home.join(".config").to_string_lossy().into_owned(),
+                ));
+            }
+        }
+        Agent::Kimi => {
+            let kimi_home =
+                host_env_path("KIMI_CODE_HOME").unwrap_or_else(|| home.join(".kimi-code"));
+            if sandbox.stage_auth_file(
+                &kimi_home.join("credentials/kimi-code.json"),
+                Path::new(".kimi-code/credentials/kimi-code.json"),
+            )? {
+                env.push((
+                    "KIMI_CODE_HOME".to_owned(),
+                    sandbox
+                        .home
+                        .join(".kimi-code")
+                        .to_string_lossy()
+                        .into_owned(),
+                ));
+            }
+            for rel in [".kimi/credentials.json", ".kimi/config.toml"] {
+                let _ = sandbox.stage_auth_file(&home.join(rel), Path::new(rel))?;
+            }
+        }
+        Agent::Muse => {
+            let xdg_cfg = host_env_path("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            if sandbox.stage_auth_file(
+                &xdg_cfg.join("muse/auth.json"),
+                Path::new(".config/muse/auth.json"),
+            )? {
+                env.push((
+                    "XDG_CONFIG_HOME".to_owned(),
+                    sandbox.home.join(".config").to_string_lossy().into_owned(),
+                ));
+            }
+            let _ = sandbox.stage_auth_file(
+                &home.join(".muse/credentials.json"),
+                Path::new(".muse/credentials.json"),
+            )?;
         }
     }
-    creds
-        .resolve(Backend::Anthropic)
-        .map(|secret| {
-            vec![(
-                "ANTHROPIC_API_KEY".to_owned(),
-                secret.expose_secret().to_owned(),
-            )]
-        })
-        .unwrap_or_default()
+    Ok(env)
 }
 
 fn resolve_program(program: &str, path: Option<&OsStr>) -> Result<OsString> {
@@ -208,7 +437,7 @@ fn run_claude_cli(
     program: &Path,
     turn_sandbox: &TurnSandbox,
     path: &OsStr,
-    extra_env: &[(String, String)],
+    safe_env: &[(String, String)],
     system: &str,
     model: &str,
     prompt: &str,
@@ -242,8 +471,9 @@ fn run_claude_cli(
         turn_sandbox,
         &[],
         path,
-        extra_env,
+        safe_env,
         true,
+        false,
         true,
     )?;
     let deadline = Instant::now() + timeout;
@@ -272,10 +502,12 @@ fn run_claude_cli(
         .map_err(|_| Error::Model)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_codex_cli(
     program: &Path,
     turn_sandbox: &TurnSandbox,
     path: &OsStr,
+    safe_env: &[(String, String)],
     model: &str,
     prompt: &str,
     timeout: Duration,
@@ -312,6 +544,20 @@ fn run_codex_cli(
         args.push("-m".into());
         args.push(model.into());
     }
+    if let Some((_, base_url)) = safe_env.iter().find(|(k, _)| k == "OPENAI_BASE_URL") {
+        // Point Codex directly at our host-side AuthProxy over plain HTTP
+        // Responses API so the real OPENAI_API_KEY never enters the sandbox.
+        args.push("-c".into());
+        args.push("model_provider=\"sheprd\"".into());
+        args.push("-c".into());
+        args.push("model_providers.sheprd.name=\"OpenAI\"".into());
+        args.push("-c".into());
+        args.push(format!("model_providers.sheprd.base_url=\"{base_url}\"").into());
+        args.push("-c".into());
+        args.push("model_providers.sheprd.env_key=\"OPENAI_API_KEY\"".into());
+        args.push("-c".into());
+        args.push("model_providers.sheprd.wire_api=\"responses\"".into());
+    }
     args.push("-".into());
     let cmd = sandbox::build_command(
         program.as_os_str(),
@@ -319,7 +565,8 @@ fn run_codex_cli(
         turn_sandbox,
         &[],
         path,
-        &[],
+        safe_env,
+        false,
         false,
         false,
     )?;

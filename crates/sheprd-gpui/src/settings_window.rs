@@ -10,6 +10,8 @@ pub(crate) mod guidance;
 #[cfg_attr(test, allow(dead_code, unused_imports))]
 pub(crate) use cloud_devices::open as open_cloud;
 mod controls;
+#[cfg(feature = "mcp")]
+mod gateway;
 mod inputs;
 #[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
@@ -118,6 +120,8 @@ struct SettingsWindow {
     fleet: pages::fleet::FleetPage,
     voice: pages::voice::VoicePage,
     text_shortcuts: pages::text_shortcuts::TextShortcutsPage,
+    #[cfg(feature = "mcp")]
+    gateway: gateway::Page,
     providers: providers::ProvidersPage,
     /// The open override dropdown, if any; its list renders inside its button.
     dropdown: Option<ui::Dropdown>,
@@ -296,6 +300,8 @@ impl SettingsWindow {
             fleet: Default::default(),
             voice: pages::voice::VoicePage::new(cx),
             text_shortcuts: Default::default(),
+            #[cfg(feature = "mcp")]
+            gateway: Default::default(),
             providers: Default::default(),
             dropdown: None,
             number_edit: None,

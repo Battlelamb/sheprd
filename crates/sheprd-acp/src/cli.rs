@@ -104,6 +104,7 @@ pub(crate) enum Parsed {
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
     /// Serve right-sidebar panel tools for a chat endpoint over MCP on stdio.
     RailMcp(sheprd_chat_protocol::EndpointId),
+    Gateway(String),
     /// Pop any pending hook-steered prompts from the active chat endpoint.
     SteerPop(crate::steer_hook::PopOptions),
     /// Install or remove this host's hook-based steering integration.
@@ -296,6 +297,8 @@ Usage:
   sheprd-acp library purge --before UNIX_MS [--dry-run]
                         Remove the kept copies of what was sent before a time,
                         or count them; their captions and thumbnails stay.
+  sheprd-acp mcp-gateway [AGENT]
+                        Forward MCP requests to this host’s gateway.
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
@@ -470,6 +473,21 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some(crate::thread_mcp::COMMAND) => {
             args.next();
             return crate::thread_mcp::parse(args).map(Parsed::ThreadMcp);
+        }
+        Some("mcp-gateway") => {
+            args.next();
+            let agent = match args.next() {
+                Some(a) if a == "--help" || a == "-h" => return Ok(Parsed::Help),
+                Some(a) if a.to_str().is_some_and(sheprd_mcp::gateway::valid_name) => {
+                    a.to_string_lossy().into_owned()
+                }
+                Some(a) => return Err(Error::UnknownOption(a)),
+                None => "external".into(),
+            };
+            if let Some(extra) = args.next() {
+                return Err(Error::UnknownOption(extra));
+            }
+            return Ok(Parsed::Gateway(agent));
         }
         Some(crate::rail_mcp::COMMAND) => {
             args.next();

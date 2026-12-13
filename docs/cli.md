@@ -942,6 +942,21 @@ sheprd suggest add "Look at usage" --open usage
 | --- | --- |
 | `mcp [serve]` | Speak the [Model Context Protocol](https://modelcontextprotocol.io/) on standard input and output, for an MCP client that starts it. Lists no tools while MCP server is off |
 | `mcp config [--client claude-code\|claude-desktop\|codex\|cursor]` | What to paste into a client, or every client's, so it starts this executable's server. Runs here; Sheprd need not run |
+| `mcp gateway` | Serve tools configured in Settings > MCP to an external stdio client |
+| `mcp servers list` or `mcp servers status [NAME]` | Read local approval and sign-in. Add `--json` for gateway availability, [folder rules and cached tools](mobile-mcp.md) |
+| `mcp servers add NAME URL` or `mcp servers add NAME EXECUTABLE [-- ARG...]` | Review a new server in Settings > MCP |
+| `mcp servers enable\|disable\|remove\|sign-in\|sign-out\|share NAME` | Open the requested change for review on the computer |
+
+The [gateway](mcp-gateway.md) shares upstream tools across agents. Changes
+require the desktop app. A successful request opens the review. Confirm the
+action there and check the result with `status`. Keep secrets out of arguments.
+
+```sh
+sheprd mcp servers add issues https://example.org/mcp
+sheprd mcp servers add local /opt/example/server -- --stdio
+sheprd mcp servers sign-in issues
+sheprd mcp servers status issues --json
+```
 
 Sheprd's MCP server lets an MCP client, such as Claude Desktop, Claude Code,
 Codex, or Cursor, use what the commands on this page reach. It is **off by

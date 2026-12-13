@@ -690,6 +690,13 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "settings-code-mode",
         "settings-code-mode-description",
     ),
+    #[cfg(feature = "mcp")]
+    entry(
+        Section::Mcp,
+        "mcp-servers",
+        "settings-section-mcp",
+        "settings-lead-mcp",
+    ),
     entry(
         Section::Providers,
         "providers-tab-github",

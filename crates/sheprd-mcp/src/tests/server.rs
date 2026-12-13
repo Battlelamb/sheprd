@@ -152,3 +152,43 @@ fn a_call_cancelled_while_it_waits_never_runs() {
     assert_eq!(ran, ["echo"], "only call 4 reached the handler");
     server.finish().unwrap();
 }
+
+#[test]
+fn busy_clients_receive_tool_updates_without_an_idle_interval() {
+    use std::{cell::Cell, time::Instant};
+
+    struct Changing<'a>(&'a Cell<u64>);
+    impl Handler for Changing<'_> {
+        fn tools_revision(&self) -> Option<u64> {
+            Some(self.0.get())
+        }
+        fn tools(&mut self) -> Vec<Tool> {
+            Vec::new()
+        }
+        fn call(&mut self, _: Call) -> Result<ToolResult, UnknownTool> {
+            self.0.set(self.0.get() + 1);
+            Ok(ToolResult::text("done"))
+        }
+    }
+    let calls = Cell::new(0);
+    let start = Instant::now();
+    let input = br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"work"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"work"}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"work"}}
+"#;
+    let (sent, received) = mpsc::channel();
+    crate::server::serve_with_clock(
+        info(),
+        &input[..],
+        Messages(sent, Vec::new()),
+        Changing(&calls),
+        || start + Duration::from_millis(calls.get() * 500),
+    )
+    .unwrap();
+    let output: Vec<_> = received.into_iter().collect();
+    assert_eq!(output.len(), 5);
+    assert_eq!(output[2]["id"], 2);
+    assert_eq!(output[3]["method"], "notifications/tools/list_changed");
+    assert_eq!(output[4]["id"], 3);
+}

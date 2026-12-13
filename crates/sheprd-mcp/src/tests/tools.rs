@@ -78,3 +78,59 @@ fn every_answer_fits_the_bound_with_its_id() {
     }
     server.finish().unwrap();
 }
+
+#[test]
+fn changing_tool_lists_page_without_exceeding_the_bound_or_reusing_stale_cursors() {
+    use crate::{
+        MAX_MESSAGE,
+        jsonrpc::{Id, Request},
+        session::Session,
+    };
+    struct Dynamic(u64, usize);
+    impl Handler for Dynamic {
+        fn tools_revision(&self) -> Option<u64> {
+            Some(self.0)
+        }
+        fn tools(&mut self) -> Vec<Tool> {
+            self.1 += 1;
+            ["a__read", "b__read"]
+                .into_iter()
+                .map(|name| Tool {
+                    name: name.into(),
+                    title: None,
+                    description: "x".repeat(MAX_MESSAGE / 2),
+                    input_schema: json!({"type":"object"}),
+                    annotations: None,
+                })
+                .collect()
+        }
+        fn call(&mut self, _: Call) -> Result<ToolResult, UnknownTool> {
+            Err(UnknownTool)
+        }
+    }
+    let mut handler = Dynamic(1, 0);
+    let mut session = Session::new(info());
+    let request = |method: &str, params: Value| Request {
+        id: Id::Number(1),
+        method: method.into(),
+        params: params.as_object().cloned(),
+    };
+    let init = session.answer(
+        request("initialize", json!({"protocolVersion":"2025-06-18"})),
+        &mut handler,
+    );
+    assert_eq!(init["result"]["capabilities"]["tools"]["listChanged"], true);
+    let page = session.answer(request("tools/list", json!({})), &mut handler);
+    assert_eq!(page["result"]["tools"][0]["name"], "a__read");
+    let next = || request("tools/list", json!({"cursor":page["result"]["nextCursor"]}));
+    let second = session.answer(next(), &mut handler);
+    assert_eq!(second["result"]["tools"][0]["name"], "b__read");
+    assert!(second["result"].get("nextCursor").is_none());
+    assert_eq!(handler.1, 1, "continued pages reuse the original discovery");
+    let _ = session.answer(request("tools/list", json!({})), &mut handler);
+    handler.0 += 1;
+    assert_eq!(
+        session.answer(next(), &mut handler)["error"]["code"],
+        -32602
+    );
+}

@@ -19,6 +19,7 @@
 //! who else is ([`Peers::online`]).
 
 mod follow;
+pub(crate) mod mcp;
 
 use super::{Fleet, Holder, removals::Backoff};
 use crate::control::fleet::{
@@ -67,6 +68,7 @@ pub(crate) struct Peers {
 
 #[derive(Debug, Default)]
 struct Shared {
+    mcp: mcp::Activity,
     /// This computer's digest when it last synced each member, either
     /// way: a member is owed a sync once it moves.
     synced: BTreeMap<MemberId, [u8; 32]>,
@@ -95,6 +97,7 @@ struct Shared {
     alive: BTreeSet<MemberId>,
     /// What each member's build said it understands
     /// ([`exchange::LEVEL`]), in its last `Hello`.
+    direct: BTreeMap<MemberId, u8>,
     levels: BTreeMap<MemberId, u8>,
 }
 
@@ -172,6 +175,7 @@ impl Peers {
     /// Keeps what `member` said it runs, and tells the tree when it
     /// changes.
     fn heard(&self, member: MemberId, level: u8) {
+        self.shared().direct.insert(member, level);
         let before = self.shared().levels.insert(member, level);
         if before != Some(level) {
             self.bump_roster();
@@ -200,7 +204,7 @@ impl Peers {
         self.bump_roster();
     }
 
-    /// Of `members`, those not known to run a build at [`exchange::LEVEL`].
+    /// Of `members`, those below [`exchange::LARGE_FLEET_LEVEL`].
     fn behind(&self, members: impl IntoIterator<Item = MemberId>) -> Vec<MemberId> {
         let shared = self.shared();
         members
@@ -209,7 +213,7 @@ impl Peers {
                 shared
                     .levels
                     .get(member)
-                    .is_none_or(|level| *level < exchange::LEVEL)
+                    .is_none_or(|level| *level < exchange::LARGE_FLEET_LEVEL)
             })
             .collect()
     }
@@ -298,7 +302,7 @@ pub(crate) fn room_for(fleet: &Fleet, log: &Log, body: &Body, joiner: u8) -> sup
         .iter()
         .filter_map(|id| computers.get(id).copied())
         .collect();
-    if joiner < exchange::LEVEL {
+    if joiner < exchange::LARGE_FLEET_LEVEL {
         names.push(&admit.bundle.name);
     }
     if names.is_empty() {

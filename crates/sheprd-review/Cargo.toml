@@ -10,14 +10,12 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
-base64.workspace             = true
+sheprd-mcp = { features = ["client"], workspace = true }
 chrono.workspace             = true
-getrandom.workspace          = true
 percent-encoding.workspace   = true
 secrecy.workspace            = true
 serde.workspace              = true
 serde_json.workspace         = true
-sha2.workspace               = true
 sheprd-client.workspace      = true
 sheprd-credentials.workspace = true
 sheprd-updater.workspace     = true

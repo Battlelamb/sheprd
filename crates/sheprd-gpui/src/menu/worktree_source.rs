@@ -543,7 +543,7 @@ impl SheprdWindow {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_worktree_tab(Tab::Existing, window, cx);
+        self.with_worktree(|this| this.select_worktree_tab(Tab::Existing, window, cx));
     }
 
     pub(super) fn select_worktree_tab(
@@ -589,9 +589,8 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Ask the daemon for the repository's checkouts. The answer comes through
-    /// the window's one correlated dialog slot, so nothing is asked while a
-    /// creation or a removal is still waiting on it.
+    /// List through the same slot the form uses to open a checkout.
+    /// The standalone window has its own slot alongside the main menu.
     fn list_checkouts(&mut self, cx: &mut Context<Self>) {
         // Git keeps a kept workspace's checkouts; the app lists them itself.
         if self.kept_checkout().is_some() {
@@ -618,9 +617,11 @@ impl SheprdWindow {
                 .target
                 .as_ref()
                 .ok_or(crate::Error::StaleWorkspace)?;
-            self.endpoints[self.selected_endpoint]
-                .connection
-                .request_dialog(&target.boot_id, Method::WorktreeList, target.list_params())
+            self.request_checkout_direct(
+                &target.boot_id,
+                Method::WorktreeList,
+                target.list_params(),
+            )
         })();
         let Some(source) = &mut self.menu.worktree else {
             return;
@@ -637,13 +638,14 @@ impl SheprdWindow {
     /// Apply the daemon's worktree list when it is the answer the dialog is
     /// waiting for.
     pub(super) fn apply_checkout_list(&mut self, cx: &mut Context<Self>) {
+        let slot = self.checkout_slot();
         let Some(source) = &mut self.menu.worktree else {
             return;
         };
         let Some(request) = source.checkouts.request.as_deref() else {
             return;
         };
-        let Some((id, Some(result))) = &self.live.dialog_response else {
+        let Some((id, Some(result))) = slot.reply(&self.live) else {
             return;
         };
         if id != request {

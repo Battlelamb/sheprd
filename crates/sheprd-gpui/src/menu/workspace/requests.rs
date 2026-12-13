@@ -4,6 +4,7 @@
 use super::chosen_label;
 use crate::{
     NavigationTarget, SheprdWindow,
+    connection::DialogSlot,
     dialog_input::DialogInput,
     i18n::fl,
     menu::{Page, Removal, Submission, WorkspaceAction, endpoint_error},
@@ -177,7 +178,7 @@ impl SheprdWindow {
             self.menu.reset();
             return;
         }
-        let Some((id, Some(result))) = &self.live.dialog_response else {
+        let Some((id, Some(result))) = self.checkout_slot().reply(&self.live) else {
             return;
         };
         if self.menu.deletion.is_some() {
@@ -211,15 +212,23 @@ impl SheprdWindow {
         self.request_checkout_direct(boot, method, params).map(Some)
     }
 
-    pub(super) fn request_checkout_direct(
-        &mut self,
+    pub(in crate::menu) fn checkout_slot(&self) -> DialogSlot {
+        if self.menu.worktree.is_some() && self.luau_new_worktree_open() {
+            DialogSlot::Worktree
+        } else {
+            DialogSlot::Main
+        }
+    }
+
+    pub(in crate::menu) fn request_checkout_direct(
+        &self,
         boot: &str,
         method: sheprd_client::Method,
         params: serde_json::Value,
     ) -> crate::Result<String> {
         self.endpoints[self.selected_endpoint]
             .connection
-            .request_dialog(boot, method, params)
+            .request_in_dialog(self.checkout_slot(), boot, method, params)
     }
 
     /// Follow the checkout the daemon opened. The daemon switches its own

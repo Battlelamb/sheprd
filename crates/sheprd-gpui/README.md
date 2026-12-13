@@ -5640,7 +5640,7 @@ bar, then back to the terminal; **Shift+F6** (Focus Previous Region) goes the
 other way. Inside a region, Tab and Shift+Tab move between its controls and
 wrap, the arrows also move in the sidebar, Enter or Space uses the control, and
 Escape returns to the terminal. The focused control has an accent ring.
-**F10** opens the menu bar. Both region commands can be rebound in Keyboard
+By default, **F10** opens the menu bar. Both region commands can be rebound in Keyboard
 Shortcuts (Cmd+F6 and Cmd+Shift+F6 on macOS). A region's controls are tab
 stops only while it holds the keyboard, so clicking a chrome button never pulls
 typing away from the terminal.
@@ -5835,17 +5835,25 @@ the separate downloadable build-time Metal compiler. Integrated Linux ARM64
 compilation, Clippy, default/all-feature tests, and release CLI checks were
 verified in Ubuntu 24.04, not native desktop rendering or input. Linux uses
 [Ctrl+Shift application shortcuts](#keyboard-shortcuts); explicitly configured
-`cmd` bindings still mean Super. Linux shows an **in-window menu
-bar** using the same Herdr, File, Edit, View, Terminal, and Window definitions as
-macOS (plus QA when `features.qa_menu` is on). It remains visible with the sidebar hidden
-and collapses to **Menu** in narrow windows. In client-decorated windows, the
-minimize, maximize, and close buttons share its right edge. Drag the empty
-menu-bar background to move the window; it also supports the title bar's
-double-click and right-click behavior. Press **F10** to open a menu; arrows
-navigate, Enter selects, and Escape or F10 dismisses. Submenus open in the same
-panel; their back header returns to the parent. The menu shows current layout
-checkmarks and configured shortcuts, and restores the previous input focus on
-dismissal. Desktop-global menus are not exported. Tests cover wire colors,
+`cmd` bindings still mean Super. Linux and Windows show an **in-window menu bar** with
+Sheprd, File, Edit, View, Terminal, Workspace, Tab, Pane, Agent, Tools, Window,
+and Help. Turn on `features.qa_menu` to add QA. macOS keeps its system menu bar.
+The headings use the configured font and language. When they no longer fit
+beside the window controls, **Menu** opens the list of headings instead.
+Hiding the sidebar leaves the bar visible. Set `show_menu_bar = false` to
+start with it hidden, or use **Terminal → Toggle Menu Bar** for the session.
+Drag the empty bar to move the window. Its background also supports the
+title bar's double-click and right-click behavior.
+
+Hover or click a submenu to open it beside its parent. Each level scrolls
+independently. **F10** opens the menus even with the bar hidden, unless you
+use F10 as a prefix or assign it to another shortcut. Use Up and Down to
+select, Right to enter a submenu, Left to return, and Enter to
+activate. At the top level Left and Right switch headings when they aren't
+entering a submenu. Escape closes one level, and F10 dismisses the whole
+menu. Dismissal restores the previous input focus. The menu shows current
+layout checkmarks and configured shortcuts.
+Desktop-global menus are not exported. Tests cover wire colors,
 cell modifiers, viewport bounds, semantic key selection, revision coherence,
 creation request parameters, workspace-local tab cycling, wheel accumulation,
 pane-relative hit testing, and popup routing.

@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
@@ -50,7 +49,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -502,45 +500,19 @@ fun ChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
-            TopAppBar(
+            ChatTopBar(
+                title = title,
+                promptOpen = showPromptPanel.takeIf { titlePrompt != null },
+                onTogglePrompt = {
+                    keyboard?.hide()
+                    showPromptPanel = !showPromptPanel
+                },
+                answering = transcript?.answering == true,
+                running = transcript?.runningActivities ?: 0,
+                workspace = workspace,
+                onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(key.device, it.id)) },
+                onBack = onBack.takeIf { showBack },
                 modifier = Modifier.onSizeChanged { topBarHeight = it.height },
-                title = {
-                    Column {
-                        if (titlePrompt != null) {
-                            PromptTitle(title, open = showPromptPanel, onToggle = {
-                                keyboard?.hide()
-                                showPromptPanel = !showPromptPanel
-                            })
-                        } else {
-                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            // The ribbon's signs of work, while the panel stands in for it.
-                            if (titlePrompt != null && transcript?.answering == true) WorkingOrbit(size = 11.dp)
-                            if (workspace != null) {
-                                Text(
-                                    workspace.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .clickable { onOpenWorkspace(WorkspaceKey(key.device, workspace.id)) },
-                                )
-                            }
-                            val running = transcript?.runningActivities ?: 0
-                            if (titlePrompt != null && running > 0) {
-                                Text("$running running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                            }
-                        }
-                    }
-                },
-                navigationIcon = {
-                    if (showBack) {
-                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                    }
-                },
                 actions = {
                     if (terminal != null) {
                         IconButton(onClick = { onOpenTerm(key, terminal.title) }) {

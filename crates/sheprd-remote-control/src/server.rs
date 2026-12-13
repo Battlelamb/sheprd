@@ -355,6 +355,9 @@ pub async fn run(options: Options) -> Result<()> {
     // copy started on the same state must not delete the first one's
     // pictures.
     state.uploads.remove_leftovers();
+    if !options.demo {
+        crate::fleet::spread::mcp::start(state.fleet.clone());
+    }
     tokio::spawn(notifier::run(state.clone()));
     if let Some(receiver) = push_relay_revocations {
         tokio::spawn(revoke_push_relay_handles(state.clone(), receiver));

@@ -76,6 +76,7 @@ fn every_accounts_variant_has_a_message() {
 #[test]
 fn every_cli_variant_has_a_message() {
     assert_localized(&[
+        cli::Error::AccountMismatch,
         cli::Error::Missing,
         cli::Error::Process(Box::new(Error::Query)),
         cli::Error::Rejected,
@@ -128,6 +129,7 @@ fn every_pull_request_variant_has_a_message() {
 #[test]
 fn every_pr_actions_variant_has_a_message() {
     assert_localized(&[
+        pr_actions::Error::AppMergeDenied,
         pr_actions::Error::Busy,
         pr_actions::Error::CommentBody,
         pr_actions::Error::MergeChanged,

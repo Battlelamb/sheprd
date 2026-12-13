@@ -15,6 +15,7 @@ mod component;
 mod delta;
 mod guests;
 mod harness;
+mod idle;
 mod inbox;
 mod keep;
 mod known;
@@ -53,8 +54,6 @@ use crate::{context::Context, project::Projector, rpc};
 pub(crate) use keep::Start as ThreadStart;
 pub(crate) use media::ClientCaps;
 
-/// Changes kept for clients that reconnect with a cursor.
-const LOG: usize = 8192;
 /// Bytes of logged changes kept, so a run of pictures cannot pin the log's
 /// memory; a client older than the log gets a snapshot.
 const LOG_BYTES: usize = 32 * 1024 * 1024;
@@ -301,6 +300,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     harness: HarnessId,
     /// Hook-based mid-turn steering state for ACP agents without native steering.
     hook_steer: steer::HookSteer,
+    idle: idle::Idle,
     /// The thread kept on disk, while it can be.
     keep: Option<keep::Keep>,
     /// Why the thread stopped being kept, until the chat says so.
@@ -493,6 +493,7 @@ impl<R: FnMut(Update)> Session<R> {
             handled: VecDeque::new(),
             harness: HarnessId::default(),
             hook_steer: steer::HookSteer::default(),
+            idle: idle::Idle::default(),
             keep,
             keep_failure: None,
             launch: None,
@@ -569,6 +570,11 @@ impl<R: FnMut(Update)> Session<R> {
         if turning || matches!(input, Input::Command { .. }) {
             self.temporary.used(std::time::Instant::now());
         }
+        if matches!(&input, Input::Command { .. })
+            || matches!(&input, Input::Agent(id, _) if *id == self.harness)
+        {
+            self.idle.used(std::time::Instant::now());
+        }
         match input {
             Input::Agent(harness, inbound) if harness == self.harness => self.agent(inbound),
             Input::AgentExited {
@@ -582,6 +588,9 @@ impl<R: FnMut(Update)> Session<R> {
                     self.bye(ByeReason::Exiting);
                     return Flow::Exit;
                 }
+            }
+            Input::AgentExited { harness, .. } if self.idle.retiring == Some(harness) => {
+                self.idle.retiring = None;
             }
             // An agent the chat switched away from.
             Input::Agent(..) | Input::AgentExited { .. } => {}
@@ -605,14 +614,7 @@ impl<R: FnMut(Update)> Session<R> {
             }
         }
         self.save_history(turning != self.turn.is_some());
-        match self.launch.take() {
-            Some(agent) => Flow::Launch {
-                agent,
-                harness: self.harness,
-                load: self.config.load.clone(),
-            },
-            None => Flow::Continue,
-        }
+        self.take_launch().unwrap_or(Flow::Continue)
     }
 
     /// The next time the session thread should call [`Self::tick`], if any.
@@ -622,6 +624,7 @@ impl<R: FnMut(Update)> Session<R> {
             .next_deadline(self.antigravity_quiet_after_reply());
         watchdog
             .into_iter()
+            .chain(self.idle.deadline())
             .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
             .chain(self.worktree_rail.next_tick())
@@ -755,7 +758,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.seq += 1;
         self.entry_seqs.record(&change, self.seq);
         let size = change_size(&change);
-        while self.log.len() == LOG || (self.log_bytes + size > LOG_BYTES && !self.log.is_empty()) {
+        while self.log.len() == CATCH_UP as usize
+            || (self.log_bytes + size > LOG_BYTES && !self.log.is_empty())
+        {
             if let Some((_, old)) = self.log.pop_front() {
                 self.log_bytes -= change_size(&old);
             }
@@ -918,6 +923,10 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn clear_queue(&mut self) {
+        if self.idle.waking.is_some() {
+            self.hold_queue();
+            return;
+        }
         self.steering.clear();
         self.hook_steer.clear_pending();
         if !self.transcript.queued.is_empty() {

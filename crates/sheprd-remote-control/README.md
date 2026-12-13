@@ -20,6 +20,27 @@ permission. Enabling GitHub CLI reads alone never enables publishing.
 
 [Continue on another computer](../../docs/chat-continuation.md) describes the authenticated chat move API, fleet transfer, limits and recovery.
 
+## Recording a live screen
+
+Open a live VM, Android device or host display in a chat and tap **Record**.
+On iOS, use the circle button. Tap **Stop** to save a silent video on the
+device you are watching from. No screen or camera permission is needed on
+that device. Only the streamed picture enters the clip.
+
+- On iOS, the share menu in a live viewer lists the app’s recordings by date.
+  Pick a recording and use **Save to Files** to export it.
+- On Android, look in **Downloads → Sheprd**.
+- On the web, the browser downloads an MP4 or, where needed, a WebM.
+  Recording requires canvas capture and MediaRecorder. Keep the page open
+  until the download starts. The browser stops at ten minutes or about 96 MiB.
+
+Phone apps save Motion JPEG MP4, with a limit of one hour or 36,000 frames.
+They keep the preview quality and size at the start of the recording. The
+phone and web viewers receive snapshots, so their recordings follow that
+slower cadence, including Eco and On action modes. Pausing, closing the
+viewer, switching targets, backgrounding or a stream error ends the clip.
+For higher frame rates use the [desktop viewer](../sheprd-gpui/README.md#recording-a-live-screen).
+
 ## Herdr 1 sessions
 
 With the optional `tmux` feature, the service also discovers managed local

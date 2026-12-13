@@ -1,6 +1,6 @@
 //! A pull request's CI in the rail: failed and running checks with the step
-//! each stopped on, the first failure open on its steps, a click opening or
-//! closing a check, and Fix drafting a prompt in the composer.
+//! each stopped on, a click opening or closing a check, and Fix drafting
+//! a prompt in the composer.
 
 use super::{
     overlay::{attach_with, open, poll},
@@ -60,7 +60,12 @@ fn failed_checks_show_their_steps_and_draft_a_fix(cx: &mut TestAppContext) {
         cx.debug_bounds("chat-rail-check-3").is_none(),
         "passed checks are counted"
     );
-    // The first failure starts open, with its log and a fix.
+    // A failure only opens on a click, even the first one.
+    assert!(cx.debug_bounds("chat-rail-check-log-0").is_none());
+    assert!(cx.debug_bounds("chat-rail-check-fix-0").is_none());
+    let first = cx.debug_bounds("chat-rail-check-0").unwrap();
+    cx.simulate_click(first.center(), Modifiers::default());
+    poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail-check-log-0").is_some());
     assert!(cx.debug_bounds("chat-rail-check-fix-0").is_some());
     assert!(

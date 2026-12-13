@@ -213,12 +213,12 @@ fn stream_via_scrcpy<W: Write>(
     while !control.is_stopped() {
         let gen_start = control.generation();
         let spec = control.spec();
-        let max_size = (spec.width.clamp(160, 1920) & !7).max(160);
+        let max_size = (spec.width.clamp(160, 2560) & !7).max(160);
         let cmd_str = format!(
             "CLASSPATH={DEVICE_SCRCPY_PATH} app_process / com.genymobile.scrcpy.Server {version} \
              tunnel_forward=false audio=false control=false cleanup=true raw_stream=true \
              max_size={max_size} max_fps={} video_bit_rate=2500000",
-            spec.max_fps.clamp(1, 30)
+            spec.max_fps.clamp(1, 60)
         );
         let mut producer = ChildGuard::new(
             sheprd_client::new_command(adb_bin)
@@ -336,12 +336,12 @@ fn pipe_h264_through_ffmpeg<W: Write>(
     emitter: &mut FrameEmitter<W>,
 ) -> Result<bool, Error> {
     let q = quality_to_ffmpeg_q(spec.quality).to_string();
-    let max_dim = spec.width.clamp(160, 1920);
+    let max_dim = spec.width.clamp(160, 2560);
     // Bound longest edge while preserving aspect ratio and even dimensions.
     let vf = format!(
         "fps={fps},mpdecimate=hi=64*4:lo=64*2:frac=0.05,\
          scale='if(gte(iw,ih),min({max_dim},iw),-2)':'if(gte(iw,ih),-2,min({max_dim},ih))'",
-        fps = spec.max_fps.clamp(1, 30),
+        fps = spec.max_fps.clamp(1, 60),
     );
     let mut ff = ChildGuard::new(
         sheprd_client::new_command(ffmpeg_bin)

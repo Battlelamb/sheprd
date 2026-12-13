@@ -2,6 +2,24 @@ use super::*;
 use crate::web::tests::{post, send, signed_in, state};
 use axum::http::{StatusCode, header};
 
+#[test]
+fn chat_moves_have_a_distinct_fleet_purpose() {
+    use crate::control::fleet::removal::{
+        PURPOSE_FOLLOW, PURPOSE_REMOVAL, PURPOSE_SSH, PURPOSE_SYNC,
+    };
+    use crate::fleet::spread::mcp::PURPOSE_MCP;
+
+    for other in [
+        PURPOSE_SSH,
+        PURPOSE_REMOVAL,
+        PURPOSE_SYNC,
+        PURPOSE_FOLLOW,
+        PURPOSE_MCP,
+    ] {
+        assert_ne!(PURPOSE, other);
+    }
+}
+
 #[tokio::test]
 async fn paired_phone_alone_cannot_authorize_a_move() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;

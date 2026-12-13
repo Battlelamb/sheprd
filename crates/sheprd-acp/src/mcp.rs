@@ -18,6 +18,35 @@ pub(crate) struct Server {
     pub(crate) program: String,
 }
 
+const GATEWAY: &str = "sheprd-gateway";
+/// Re-evaluate at each launch, including switches and restores.
+pub(crate) fn with_gateway(servers: &[Server], agent: &str) -> Vec<Server> {
+    let settings = sheprd_mcp::gateway::Config::local()
+        .and_then(|c| c.read())
+        .unwrap_or_default();
+    configured(servers, agent, &settings)
+}
+fn configured(
+    servers: &[Server],
+    agent: &str,
+    settings: &sheprd_mcp::gateway::Settings,
+) -> Vec<Server> {
+    let mut all = servers.to_vec();
+    if settings
+        .active()
+        .any(|r| settings.trusted(r) && r.server.allows(agent))
+        && let Ok(path) = std::env::current_exe()
+        && let Some(program) = path.to_str()
+    {
+        all.push(Server {
+            program: program.into(),
+            args: vec!["mcp-gateway".into(), agent.into()],
+            env: Vec::new(),
+            name: GATEWAY.into(),
+        });
+    }
+    all
+}
 impl Server {
     /// The server for thread `id`, when this program's own path is known
     /// and is UTF-8.
@@ -62,7 +91,10 @@ impl Server {
                 given.name
             )));
         }
-        if given.name == crate::thread_mcp::NAME || given.name == crate::rail_mcp::NAME {
+        if given.name == GATEWAY
+            || given.name == crate::thread_mcp::NAME
+            || given.name == crate::rail_mcp::NAME
+        {
             return Err(invalid(format!("`{}` is the chat's own", given.name)));
         }
         let program = given

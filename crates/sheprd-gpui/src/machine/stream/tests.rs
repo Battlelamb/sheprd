@@ -19,10 +19,10 @@ fn encodes_shcf_config_and_clamps_bounds() {
     assert_eq!(&packet[0..4], b"SHCF");
     assert_eq!(
         u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]),
-        1920
+        2560
     );
     assert_eq!(packet[8], 20);
-    assert_eq!(packet[9], 30);
+    assert_eq!(packet[9], 60);
     assert_eq!(&packet[10..12], &[0, 0]);
 }
 

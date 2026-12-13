@@ -1,5 +1,4 @@
-//! Drawing the account menu's header, shared by its GitHub and GitLab pages,
-//! and the GitLab page itself.
+//! Drawing the shared account menu header and the GitLab page.
 
 use super::{HostStatus, Token, connect::Connecting, keys::Action, status_line};
 use crate::i18n::fl;
@@ -32,9 +31,10 @@ impl SheprdWindow {
                 .aria_label(label)
                 .aria_selected(shown)
                 .flex()
+                .min_w_0()
                 .items_center()
-                .gap(px(8.))
-                .px(px(10.))
+                .gap(px(6.))
+                .px(px(8.))
                 .py(px(6.))
                 .rounded(px(crate::config::corners::CONTROL))
                 .cursor_pointer()
@@ -43,6 +43,8 @@ impl SheprdWindow {
                 .child(mark.size(px(20.)))
                 .child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(font.size * 1.15))
                         .font_weight(if shown {
                             FontWeight::SEMIBOLD
@@ -136,16 +138,19 @@ impl SheprdWindow {
                     }
                 })),
             )
-            .child(div().flex_1())
             .child(
                 div()
                     .id("github-header-close")
                     .debug_selector(|| "github-header-close".into())
                     .role(Role::Button)
                     .aria_label(fl!("gitlab-menu-close"))
+                    .ml_auto()
+                    .flex_none()
+                    .size(px(32.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .cursor_pointer()
-                    .px(px(8.))
-                    .py(px(4.))
                     .rounded(px(crate::config::corners::CONTROL))
                     .when(
                         (page == Page::GitHub
@@ -157,7 +162,7 @@ impl SheprdWindow {
                         |style| style.bg(rgb(theme.active)),
                     )
                     .hover(|style| style.bg(rgb(theme.active)))
-                    .child(crate::sidebar::label_text(&fl!("gitlab-menu-close")))
+                    .child(crate::icons::icon("icons/close.svg", 16., theme.foreground))
                     .on_click(cx.listener(|this, _, window, cx| this.dismiss_menu(window, cx))),
             )
     }

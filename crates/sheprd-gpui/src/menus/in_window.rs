@@ -6,7 +6,7 @@
 pub(crate) mod native;
 mod render;
 
-use crate::{SheprdWindow, menu::Page};
+use crate::{SheprdWindow, controls::Command, i18n::fl, menu::Page};
 use gpui::*;
 use std::{
     cell::{Cell, RefCell},
@@ -20,90 +20,202 @@ pub(crate) struct Geometry {
     buttons: Rc<RefCell<Vec<Bounds<Pixels>>>>,
 }
 
-pub(crate) struct OpenMenu {
-    menus: Vec<OwnedMenu>,
-    /// Empty for the compact menu's categories; otherwise indexes into the tree.
-    path: Vec<usize>,
+impl Geometry {
+    pub(crate) fn compact(&self) -> bool {
+        self.buttons.borrow().len() == 1
+    }
+}
+
+struct Panel {
     selected: Option<usize>,
     scroll: ScrollHandle,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl Panel {
+    fn new(menu: &OwnedMenu, enter: bool) -> Self {
+        Self {
+            selected: if enter {
+                menu.items.iter().position(enabled)
+            } else {
+                None
+            },
+            scroll: ScrollHandle::new(),
+            bounds: Rc::default(),
+        }
+    }
+}
+
+fn enabled(item: &OwnedMenuItem) -> bool {
+    match item {
+        OwnedMenuItem::Action { disabled, .. } => !disabled,
+        OwnedMenuItem::Submenu(menu) => !menu.disabled,
+        _ => false,
+    }
+}
+
+fn submenu(menu: &OwnedMenu, index: usize) -> Option<&OwnedMenu> {
+    match menu.items.get(index)? {
+        OwnedMenuItem::Submenu(child) if !child.disabled => Some(child),
+        _ => None,
+    }
+}
+
+pub(crate) struct OpenMenu {
+    root: OwnedMenu,
+    /// None when the compact list of headings is itself the first panel.
+    heading: Option<usize>,
+    panels: Vec<Panel>,
+    /// A hover opens a preview without moving the keyboard into it.
+    active: usize,
+    pointer: Option<Point<Pixels>>,
+    pending: Option<Task<()>>,
     pub(crate) return_focus: Option<FocusHandle>,
 }
 
 impl OpenMenu {
-    fn current(&self) -> Option<&OwnedMenu> {
-        let (first, rest) = self.path.split_first()?;
-        let mut menu = self.menus.get(*first)?;
-        for index in rest {
-            let OwnedMenuItem::Submenu(child) = menu.items.get(*index)? else {
-                return None;
-            };
-            menu = child;
+    fn show(&mut self, heading: Option<usize>) {
+        let menu = match heading {
+            None => &self.root,
+            Some(index) => {
+                let Some(child) = submenu(&self.root, index) else {
+                    return;
+                };
+                child
+            }
+        };
+        self.heading = heading;
+        self.panels = vec![Panel::new(menu, true)];
+        self.active = 0;
+        self.pending = None;
+        self.pointer = None;
+    }
+
+    fn at(&self, depth: usize) -> Option<&OwnedMenu> {
+        self.panels.get(depth)?;
+        let mut menu = match self.heading {
+            Some(index) => submenu(&self.root, index)?,
+            None => &self.root,
+        };
+        for panel in self.panels.get(..depth)? {
+            menu = submenu(menu, panel.selected?)?;
         }
         Some(menu)
     }
 
-    fn selectable(&self) -> Vec<usize> {
-        match self.current() {
-            Some(menu) => menu
-                .items
-                .iter()
-                .enumerate()
-                .filter_map(|(index, item)| match item {
-                    OwnedMenuItem::Action {
-                        disabled: false, ..
-                    } => Some(index),
-                    OwnedMenuItem::Submenu(menu) if !menu.disabled => Some(index),
-                    _ => None,
-                })
-                .collect(),
-            None => self
-                .menus
-                .iter()
-                .enumerate()
-                .filter_map(|(index, menu)| (!menu.disabled).then_some(index))
-                .collect(),
+    fn select(&mut self, depth: usize, index: usize, enter: bool) {
+        let Some(menu) = self.at(depth) else { return };
+        let selected = menu.items.get(index).is_some_and(enabled).then_some(index);
+        let child = submenu(menu, index).map(|child| Panel::new(child, enter));
+        self.panels.truncate(depth + 1);
+        self.panels[depth].selected = selected;
+        self.active = depth;
+        if let Some(child) = child {
+            self.panels.push(child);
+            if enter {
+                self.active += 1;
+            }
         }
     }
 
-    fn select_first(&mut self) {
-        self.selected = self.selectable().first().copied();
-        self.scroll.set_offset(Point::default());
+    fn back(&mut self, depth: usize) {
+        self.panels.truncate(depth + 1);
+        self.active = depth;
+        self.pending = None;
     }
 
     fn step(&mut self, key: &str) {
-        let rows = self.selectable();
-        if rows.is_empty() {
+        self.back(self.active);
+        let Some(menu) = self.at(self.active) else {
             return;
-        }
-        let position = self
-            .selected
-            .and_then(|selected| rows.iter().position(|index| *index == selected));
-        let next = match (key, position) {
-            ("home", _) | ("down", None) => 0,
-            ("end" | "up", None) | ("end", _) => rows.len() - 1,
-            ("up", Some(index)) => (index + rows.len() - 1) % rows.len(),
-            (_, Some(index)) => (index + 1) % rows.len(),
-            _ => 0,
         };
-        self.selected = Some(rows[next]);
-        self.scroll.scroll_to_item(rows[next]);
+        let mut rows = (0..menu.items.len()).filter(|&i| enabled(&menu.items[i]));
+        let next = match (key, self.panels[self.active].selected) {
+            ("down", Some(index)) => rows.clone().find(|&i| i > index).or_else(|| rows.next()),
+            ("up", Some(index)) => rows
+                .clone()
+                .rfind(|&i| i < index)
+                .or_else(|| rows.next_back()),
+            ("end" | "up", _) => rows.next_back(),
+            _ => rows.next(),
+        };
+        let panel = &mut self.panels[self.active];
+        panel.selected = next;
+        if let Some(index) = next {
+            panel.scroll.scroll_to_item(index);
+        }
     }
+
+    fn cycle(&mut self, backwards: bool) {
+        let Some(heading) = self.heading else { return };
+        let mut indexes = (0..self.root.items.len()).filter(|&i| enabled(&self.root.items[i]));
+        let next = if backwards {
+            indexes
+                .clone()
+                .rfind(|&i| i < heading)
+                .or_else(|| indexes.next_back())
+        } else {
+            indexes
+                .clone()
+                .find(|&i| i > heading)
+                .or_else(|| indexes.next())
+        };
+        if let Some(index) = next {
+            self.show(Some(index));
+        }
+    }
+}
+
+// While crossing another row diagonally toward an open child, allow time to
+// reach it. Straight up/down movement and presses always switch immediately.
+fn towards_child(from: Point<Pixels>, to: Point<Pixels>, child: Bounds<Pixels>) -> bool {
+    let edge = if from.x < child.left() {
+        child.left()
+    } else {
+        child.right()
+    };
+    let dx = edge - from.x;
+    let step = to.x - from.x;
+    if step == px(0.) || step.signum() != dx.signum() || step.abs() > dx.abs() {
+        return false;
+    }
+    let y = from.y + (to.y - from.y) * (dx / step);
+    y >= child.top() - px(6.) && y <= child.bottom() + px(6.)
 }
 
 /// Action availability belongs to the previously focused element, not the
 /// popup that is about to take focus. OS-only menu entries aren't selectable.
-fn validate(menu: &mut OwnedMenu, window: &Window, cx: &mut App) {
+fn validate(menu: &mut OwnedMenu, view: &SheprdWindow, core: bool, window: &Window, cx: &mut App) {
     for item in &mut menu.items {
         match item {
             OwnedMenuItem::Action {
-                action, disabled, ..
+                action,
+                disabled,
+                checked,
+                ..
             } => {
                 // The window's dispatch tree misses app-wide handlers such as
                 // Quit's, which only the app's own check counts.
                 *disabled |= !window.is_action_available(action.as_ref(), cx)
                     && !cx.is_action_available(action.as_ref());
+                if let Some(run) = action.as_any().downcast_ref::<crate::RunCommand>() {
+                    match run.command {
+                        Command::ToggleSidebar => *checked = view.sidebar_visible,
+                        Command::ToggleMenuBar => *checked = view.menu_bar_visible,
+                        Command::ToggleStatusBar => *checked = view.status_bar_visible,
+                        Command::ToggleModPanel => *checked = !view.mods.panel_hidden(),
+                        Command::ToggleZenMode => *checked = view.zen_layout(),
+                        Command::ToggleFullScreen => *checked = window.is_fullscreen(),
+                        Command::MirrorCorePane => *disabled |= !core,
+                        Command::ClearPane => *disabled |= !core && !view.live.supports_pane_clear,
+                        Command::EditScrollback => {
+                            *disabled |= !core && !view.live.supports_edit_scrollback
+                        }
+                        _ => {}
+                    }
+                }
             }
-            OwnedMenuItem::Submenu(menu) => validate(menu, window, cx),
+            OwnedMenuItem::Submenu(menu) => validate(menu, view, core, window, cx),
             _ => {}
         }
     }
@@ -122,23 +234,6 @@ impl SheprdWindow {
         super::IN_WINDOW && !zen && !self.hosted_menu_bar
     }
 
-    pub(crate) fn application_menu_shortcut(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if super::IN_WINDOW
-            && self.menu.page.is_none()
-            && event.keystroke.key == "f10"
-            && event.keystroke.modifiers == Modifiers::default()
-        {
-            self.open_application_menu(Some(0), window, cx);
-            cx.stop_propagation();
-            window.prevent_default();
-        }
-    }
-
     pub(crate) fn open_application_menu(
         &mut self,
         index: Option<usize>,
@@ -146,36 +241,40 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(menu) = &mut self.menu.application {
-            if index.is_some_and(|index| menu.menus.get(index).is_none_or(|menu| menu.disabled)) {
-                return;
-            }
-            menu.path = index.into_iter().collect();
-            menu.select_first();
+            menu.show(index);
             cx.notify();
             return;
         }
         let return_focus = window.focused(cx);
-        let mut menus: Vec<_> = super::menus(&self.config)
-            .into_iter()
-            .map(Menu::owned)
-            .collect();
-        if index.is_some_and(|index| menus.get(index).is_none_or(|menu| menu.disabled)) {
+        let core = self.core_terminals.focused_view(window, cx).is_some();
+        let menus = super::hosted_menus(cx).unwrap_or_else(|| {
+            super::menus(&self.config)
+                .into_iter()
+                .map(Menu::owned)
+                .collect()
+        });
+        let mut root = OwnedMenu {
+            name: fl!("menus-menu").into(),
+            items: menus.into_iter().map(OwnedMenuItem::Submenu).collect(),
+            disabled: false,
+        };
+        if index.is_some_and(|i| submenu(&root, i).is_none()) {
             return;
         }
-        for menu in &mut menus {
-            validate(menu, window, cx);
-        }
+        validate(&mut root, self, core, window, cx);
         if !self.open_menu(window, cx) {
             return;
         }
         let mut menu = OpenMenu {
-            menus,
-            path: index.into_iter().collect(),
-            selected: None,
-            scroll: ScrollHandle::new(),
+            root,
+            heading: None,
+            panels: Vec::new(),
+            active: 0,
+            pointer: None,
+            pending: None,
             return_focus,
         };
-        menu.select_first();
+        menu.show(index);
         self.menu.application = Some(menu);
         self.menu.page = Some(Page::Application);
         cx.notify();
@@ -191,71 +290,84 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    fn application_back(&mut self, cx: &mut Context<Self>) {
-        if let Some(menu) = &mut self.menu.application {
-            let selected = menu.path.pop();
-            menu.select_first();
-            menu.selected = selected;
-            if let Some(index) = selected {
-                menu.scroll.scroll_to_item(index);
-            }
-            cx.notify();
-        }
-    }
-
-    fn application_choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn application_hover(
+        &mut self,
+        depth: usize,
+        index: usize,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(menu) = &mut self.menu.application else {
             return;
         };
-        if !menu.selectable().contains(&index) {
+        let Some(panel) = menu.panels.get(depth) else {
+            return;
+        };
+        let previous = menu.pointer.replace(position);
+        if previous == Some(position) {
             return;
         }
-        let action = menu
-            .current()
-            .and_then(|menu| menu.items.get(index))
-            .and_then(|item| {
-                if let OwnedMenuItem::Action { action, .. } = item {
-                    Some(action.boxed_clone())
-                } else {
-                    None
-                }
-            });
-        if let Some(action) = action {
-            self.dismiss_menu(window, cx);
-            // GPUI dispatches on the next frame, after the popup's focus tree
-            // has been replaced by the original input destination.
-            window.dispatch_action(action, cx);
-        } else {
-            menu.path.push(index);
-            menu.select_first();
-            cx.notify();
+        menu.pending = None;
+        if panel.selected == Some(index) && menu.panels.len() > depth + 1 {
+            return;
         }
+        if let Some(child) = menu.panels.get(depth + 1)
+            && previous.is_some_and(|from| towards_child(from, position, child.bounds.get()))
+        {
+            menu.pending = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(menu) = &mut this.menu.application {
+                        menu.select(depth, index, false);
+                        cx.notify();
+                    }
+                });
+            }));
+            return;
+        }
+        if menu.active == depth
+            && panel.selected == Some(index)
+            && !menu.at(depth).is_some_and(|m| submenu(m, index).is_some())
+        {
+            return;
+        }
+        menu.select(depth, index, false);
+        cx.notify();
     }
 
-    fn application_cycle(&mut self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(menu) = &self.menu.application else {
+    fn application_choose(
+        &mut self,
+        depth: usize,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = &mut self.menu.application else {
             return;
         };
-        let indexes: Vec<_> = menu
-            .menus
-            .iter()
-            .enumerate()
-            .filter_map(|(i, menu)| (!menu.disabled).then_some(i))
-            .collect();
-        if indexes.is_empty() {
+        menu.pending = None;
+        let Some(item) = menu
+            .at(depth)
+            .and_then(|m| m.items.get(index))
+            .filter(|i| enabled(i))
+        else {
             return;
+        };
+        match item {
+            OwnedMenuItem::Action { action, .. } => {
+                let action = action.boxed_clone();
+                self.dismiss_menu(window, cx);
+                // GPUI dispatches on the next frame, with the original focus restored.
+                window.dispatch_action(action, cx);
+            }
+            OwnedMenuItem::Submenu(_) => {
+                menu.select(depth, index, true);
+                cx.notify();
+            }
+            _ => {}
         }
-        let current = menu
-            .path
-            .first()
-            .and_then(|i| indexes.iter().position(|index| i == index))
-            .unwrap_or(0);
-        let next = if backwards {
-            (current + indexes.len() - 1) % indexes.len()
-        } else {
-            (current + 1) % indexes.len()
-        };
-        self.open_application_menu(Some(indexes[next]), window, cx);
     }
 
     fn application_key(
@@ -269,37 +381,32 @@ impl SheprdWindow {
         let Some(menu) = &mut self.menu.application else {
             return;
         };
+        menu.pending = None;
+        menu.pointer = Some(window.mouse_position());
+        let depth = menu.active;
+        let selected = menu.panels[depth].selected;
         match event.keystroke.key.as_str() {
-            "escape" | "f10" => self.dismiss_menu(window, cx),
-            key @ ("up" | "down" | "home" | "end") => {
-                menu.step(key);
-                cx.notify();
-            }
+            "left" | "escape" if menu.panels.len() > 1 => menu.back(menu.panels.len() - 2),
+            "escape" | "f10" => return self.dismiss_menu(window, cx),
+            key @ ("up" | "down" | "home" | "end") => menu.step(key),
             "enter" | "space" => {
-                if let Some(index) = menu.selected {
-                    self.application_choose(index, window, cx);
+                if let Some(index) = selected {
+                    return self.application_choose(depth, index, window, cx);
                 }
             }
-            "left" if menu.path.len() > 1 => self.application_back(cx),
-            "left" => self.application_cycle(true, window, cx),
+            "left" => menu.cycle(true),
             "right" => {
-                let submenu = menu.current().is_none()
-                    || menu.selected.is_some_and(|index| {
-                        matches!(
-                            menu.current().and_then(|menu| menu.items.get(index)),
-                            Some(OwnedMenuItem::Submenu(_))
-                        )
-                    });
-                if submenu {
-                    if let Some(index) = menu.selected {
-                        self.application_choose(index, window, cx);
-                    }
+                if let Some(index) = selected
+                    && menu.at(depth).and_then(|m| submenu(m, index)).is_some()
+                {
+                    menu.select(depth, index, true);
                 } else {
-                    self.application_cycle(false, window, cx);
+                    menu.cycle(false);
                 }
             }
-            _ => {}
+            _ => return,
         }
+        cx.notify();
     }
 }
 

@@ -7,7 +7,6 @@
 
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use url::Url;
 
 /// Default Greptile API origin.
 pub const DEFAULT_API_URL: &str = "https://api.greptile.com";
@@ -275,21 +274,5 @@ pub fn validate_service_id(id: &str) -> Result<()> {
 /// for any host and `http://` only for loopback addresses (local servers and
 /// tests).
 pub fn validate_api_url(raw: &str) -> Result<String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    let url = Url::parse(trimmed).map_err(|_| Error::InvalidApiUrl)?;
-    if !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(Error::InvalidApiUrl);
-    }
-    let host = url.host_str().ok_or(Error::InvalidApiUrl)?;
-    let loopback = matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]");
-    match url.scheme() {
-        "https" => {}
-        "http" if loopback => {}
-        _ => return Err(Error::InvalidApiUrl),
-    }
-    Ok(url.as_str().trim_end_matches('/').to_owned())
+    sheprd_mcp::client::validate_api_url(raw).map_err(Into::into)
 }

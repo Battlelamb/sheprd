@@ -52,6 +52,7 @@ struct LiveMachineButton: View {
 final class LiveMachineStream {
     private static let modeKey = "sheprd.vm.streamMode"
 
+    let recording = StreamRecording()
     private var targetKey: String?
     var image: UIImage?
     var lastHash: String?
@@ -74,12 +75,44 @@ final class LiveMachineStream {
     func syncTarget(device: String, machine: Home.Machine?) {
         let nextKey = machine.map { keyFor(device: device, machineName: $0.name, hostId: $0.hostId, displayId: $0.displayId) }
         guard targetKey != nextKey else { return }
+        recording.reset()
         targetKey = nextKey
         image = nil
         lastHash = nil
         lastBytes = 0
         problem = nil
         pacer.unchangedStreak = 0
+    }
+
+    @ViewBuilder
+    func recordingActions(for machine: Home.Machine) -> some View {
+        Button {
+            self.recording.toggle()
+        } label: {
+            if recording.active {
+                Label("Stop recording", systemImage: "stop.circle.fill").foregroundStyle(.red)
+            } else if recording.saving {
+                Text("Saving…")
+            } else {
+                Label(recording.failed ? "Recording failed. Retry" : "Record", systemImage: recording.failed ? "exclamationmark.triangle" : "record.circle")
+            }
+        }
+        .labelStyle(.iconOnly)
+        .disabled(!recording.active && (!recording.ready || problem != nil || !machine.isRunning || pacer.mode == .paused))
+        .task { await self.recording.refresh() }
+        if !recording.saved.isEmpty {
+            Menu {
+                ForEach(recording.saved, id: \.self) { url in
+                    let stamp = url.lastPathComponent.split(separator: "-").dropFirst().first
+                    let date = Date(timeIntervalSince1970: TimeInterval(String(stamp ?? "")) ?? 0)
+                    ShareLink(item: url) {
+                        Text(date.formatted(date: .abbreviated, time: .standard))
+                    }
+                }
+            } label: {
+                Label("Share saved recordings", systemImage: "square.and.arrow.up").labelStyle(.iconOnly)
+            }
+        }
     }
 
     func cycleSpeed() {
@@ -119,6 +152,7 @@ final class LiveMachineStream {
     ) async -> UInt64? {
         let expectedKey = keyFor(device: device, machineName: machineName, hostId: hostId, displayId: displayId)
         if targetKey != expectedKey {
+            recording.reset()
             targetKey = expectedKey
             image = nil
             lastHash = nil
@@ -126,7 +160,7 @@ final class LiveMachineStream {
             problem = nil
             pacer.unchangedStreak = 0
         }
-        let params = pacer.requestParams(expanded: expanded)
+        let params = recording.request ?? pacer.requestParams(expanded: expanded)
         let since = lastHash
         let started = ContinuousClock.now
         do {
@@ -151,6 +185,9 @@ final class LiveMachineStream {
                 }
             }
             guard targetKey == expectedKey else { return nil }
+            // Record can pin the previous picture's profile while this request
+            // is in flight. Retry without advancing the hash or resizing the clip.
+            if let pinned = recording.request, pinned != params { return 0 }
             let elapsed = ContinuousClock.now - started
             let rttMs = UInt64(max(0, elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
             problem = nil
@@ -160,6 +197,9 @@ final class LiveMachineStream {
                 lastBytes = data.count
                 if let decoded = safeDecodeMachineImage(data) {
                     image = decoded
+                    recording.accept(data, width: Int(decoded.size.width), height: Int(decoded.size.height), params: params)
+                } else {
+                    recording.stop()
                 }
             case .unchanged:
                 break
@@ -169,6 +209,7 @@ final class LiveMachineStream {
             return nil
         } catch {
             guard targetKey == expectedKey else { return nil }
+            recording.stop()
             problem = error.localizedDescription
             return max(pacer.record(changed: false, rttMs: 1000, expanded: expanded), 1500)
         }
@@ -183,13 +224,8 @@ final class LiveMachineStream {
         settleBeforeSingleShot: Bool = false,
         fleet: Fleet
     ) async {
-        if pacer.mode == .onAction {
-            if settleBeforeSingleShot {
-                try? await Task.sleep(for: .milliseconds(220))
-                if Task.isCancelled { return }
-            }
-            _ = await fetchOnce(device: device, machineName: machineName, hostId: hostId, displayId: displayId, expanded: expanded, fleet: fleet)
-            return
+        if pacer.mode == .onAction && settleBeforeSingleShot {
+            try? await Task.sleep(for: .milliseconds(220))
         }
         while !Task.isCancelled {
             if pacer.mode == .paused {
@@ -205,6 +241,7 @@ final class LiveMachineStream {
             ) else {
                 return
             }
+            if delayMs == 0 { continue }
             if !pacer.mode.pollsPeriodically { return }
             try? await Task.sleep(for: .milliseconds(Int(delayMs)))
         }
@@ -249,6 +286,7 @@ struct LiveMachineBanner: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
+                stream.recordingActions(for: machine)
                 Button {
                     stream.cycleSpeed()
                 } label: {
@@ -271,6 +309,7 @@ struct LiveMachineBanner: View {
                     .accessibilityLabel("Refresh frame")
                 }
                 Button {
+                    stream.recording.stop()
                     stream.pacer.togglePause()
                 } label: {
                     Image(systemName: stream.pacer.mode == .paused ? "play.fill" : "pause.fill")
@@ -452,6 +491,7 @@ struct LiveMachineSheet: View {
                         .foregroundStyle(.secondary)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    stream.recordingActions(for: machine)
                     Button {
                         stream.cycleSpeed()
                     } label: {
@@ -466,6 +506,7 @@ struct LiveMachineSheet: View {
                         }
                     }
                     Button {
+                        stream.recording.stop()
                         stream.pacer.togglePause()
                     } label: {
                         Image(systemName: stream.pacer.mode == .paused ? "play.fill" : "pause.fill")

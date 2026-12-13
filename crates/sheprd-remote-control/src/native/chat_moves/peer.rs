@@ -13,7 +13,7 @@ use crate::{
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub(crate) const PURPOSE: u8 = 5;
+pub(crate) const PURPOSE: u8 = 6;
 const FRAME: usize = 1024 * 1024;
 static INBOUND: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 

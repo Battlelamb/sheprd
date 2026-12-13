@@ -1,5 +1,5 @@
 //! Control-socket operations for live remote host displays and ADB-connected
-//! Android devices (`sheprd display list|open|close|screenshot`).
+//! Android devices (`sheprd display list|open|device|close|record|screenshot`).
 
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,10 @@ pub enum DisplayOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pane: Option<String>,
     },
+    Record {
+        action: RecordAction,
+        viewer: RecordViewer,
+    },
     /// Capture one scaled JPEG frame and save it to `path`.
     Screenshot {
         target: String,
@@ -49,7 +53,7 @@ impl DisplayOp {
             Self::Device { .. } | Self::List { .. } | Self::Screenshot { .. } => {
                 DISPLAY_WAIT_SECONDS
             }
-            Self::Open { .. } | Self::Close { .. } => 0,
+            Self::Open { .. } | Self::Close { .. } | Self::Record { .. } => 0,
         }
     }
 }
@@ -75,6 +79,10 @@ pub enum Reply {
         id: String,
         managed: bool,
         phone_controlled: bool,
+    },
+    Recording {
+        viewer: RecordViewer,
+        status: RecordingStatus,
     },
     Displays {
         host: String,
@@ -114,3 +122,31 @@ impl std::fmt::Debug for DeviceMode {
         })
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordAction {
+    Start,
+    Stop,
+    Status,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RecordingStatus {
+    Idle,
+    Recording { seconds: u64 },
+    Saving,
+    Saved { path: String },
+    Failed { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecordViewer {
+    Chat { pane: Option<String>, machine: bool },
+    Tab { id: u64 },
+}
+
+#[cfg(test)]
+mod tests;

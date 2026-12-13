@@ -279,6 +279,7 @@ impl<R: FnMut(Update)> Session<R> {
         if !self.transcript.status.accepts_prompts() {
             return Err(Rejection::NotReady);
         }
+        self.wake();
         // The agent exited: it starts again, and the prompt waits for it.
         if matches!(self.transcript.status, Status::Exited { .. }) {
             if !self.restarts() {
@@ -635,6 +636,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn set_mode(&mut self, mode: String) -> Result<(), Rejection> {
+        self.wake();
         if !self.ready {
             return self.defer_mode(mode);
         }
@@ -655,6 +657,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(super) fn set_option(&mut self, id: String, value: &OptionValue) -> Result<(), Rejection> {
+        self.wake();
         if !self.ready {
             return self.defer_option(id, value.clone());
         }

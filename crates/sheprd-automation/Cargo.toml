@@ -13,17 +13,15 @@ workspace = true
 
 [features]
 default = ["engine"]
-# The Luau sandbox, plans and schedules. Clients that only read the daemon's
-# reports (Sheprd) turn it off and build no Luau.
-engine = [
+# The remote host verifies scripts and destinations but delegates planning
+# to sheprd-automate. Static Linux hosts have no C++ runtime for Luau.
+client = [
     "dep:sheprd-chat-protocol",
-    "dep:sheprd-luau",
-    "dep:jiff",
-    "dep:mlua",
     "dep:serde_json",
     "dep:sha2",
     "dep:unicode-properties",
 ]
+engine = ["client", "dep:sheprd-luau", "dep:jiff", "dep:mlua"]
 
 [dependencies]
 sheprd-chat-protocol = { optional = true, workspace = true }

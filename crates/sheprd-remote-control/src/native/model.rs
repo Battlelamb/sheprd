@@ -85,6 +85,8 @@ pub(crate) struct Home {
     /// Active remote host displays and ADB-connected Android devices; older servers leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) displays: Vec<super::displays::Display>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) simulators: Vec<crate::control::device_live::Session>,
     /// Secrets that commands run in chats here ask for, which no transcript
     /// shows; a phone then reads them (`GET /api/v2/vault/requests`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -209,6 +211,10 @@ pub(crate) struct Chat {
 /// What a list row shows of a chat's transcript.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ChatSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) epoch: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) inbox: Option<sheprd_chat_protocol::inbox::State>,
     pub(crate) connected: bool,
     pub(crate) status: Status,
     /// Where the chat stands: `starting`, `idle`, `working`, `asking`,
@@ -440,7 +446,7 @@ pub(crate) fn screen(text: &str) -> (usize, Vec<Vec<Run>>) {
 }
 
 /// The pull request Sheprd found for `workspace` in the same boot.
-fn pull_request<'a>(
+pub(super) fn pull_request<'a>(
     pull_requests: &'a PullRequests,
     boot: &str,
     workspace: &hub::Workspace,
@@ -487,6 +493,8 @@ impl From<Summary> for ChatSummary {
     fn from(summary: Summary) -> Self {
         Self {
             connected: summary.connected,
+            epoch: summary.epoch,
+            inbox: summary.inbox,
             standing: Some(summary.standing),
             status: summary.status,
             question: summary.question,
@@ -710,6 +718,7 @@ impl Home {
             recent_workspace: None,
             machines: Vec::new(),
             displays: Vec::new(),
+            simulators: Vec::new(),
             secrets: Vec::new(),
             version: Some(version.to_owned()),
             workspaces,

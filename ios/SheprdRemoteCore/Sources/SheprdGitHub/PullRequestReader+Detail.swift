@@ -17,7 +17,7 @@ public struct BranchPullRequest: Hashable, Sendable {
 }
 
 /// The pull request a detail screen reads: where it lives and its number.
-public struct PullRequestTarget: Hashable, Sendable {
+public struct PullRequestTarget: Codable, Hashable, Sendable {
     public var host: GitHubHost
     public var owner: String
     public var repo: String
@@ -45,6 +45,7 @@ public struct PullRequestReading: Hashable, Sendable {
     public var detail: PullRequestDetail
     public var files: PullRequestFiles?
     public var viewerLogin: String?
+    public internal(set) var phoneCredential = false
 
     public init(detail: PullRequestDetail, files: PullRequestFiles?, viewerLogin: String? = nil) {
         self.detail = detail
@@ -83,7 +84,7 @@ extension PullRequestReader {
     /// token reads it. The computer has no conversation to fall back on,
     /// so the screen then offers GitHub's page instead.
     public func detail(_ target: PullRequestTarget, source: Lenders) async -> PullRequestReading? {
-        await attemptWithLogin(host: target.host, source: source) { api, token, login in
+        await attemptWithOrigin(host: target.host, source: source) { api, token, login, own in
             let detail = try await api.pullRequestDetail(
                 host: target.host, owner: target.owner, repo: target.repo, number: target.number, token: token
             )
@@ -99,7 +100,9 @@ extension PullRequestReader {
             } catch {
                 files = nil
             }
-            return PullRequestReading(detail: detail, files: files, viewerLogin: login.isEmpty ? nil : login)
+            var result = PullRequestReading(detail: detail, files: files, viewerLogin: login.isEmpty ? nil : login)
+            result.phoneCredential = own
+            return result
         }
     }
 
@@ -111,11 +114,16 @@ extension PullRequestReader {
         add: Bool,
         on subjectId: String,
         host: GitHubHost,
+        snapshot: HostedReview? = nil,
         asLogin: String? = nil,
         source: Lenders
     ) async -> Result<[PullRequestDetail.ReactionGroup], PullRequestReactionError> {
         let result = await mutate(host: host, asLogin: asLogin, source: source) { api, token in
-            try await api.setReaction(host: host, subjectId: subjectId, content: content, add: add, token: token)
+            if let snapshot {
+                let fresh = try await api.hostedReview(snapshot.target, token: token)
+                guard fresh.matchesRevision(snapshot), fresh.id == subjectId else { throw GitHubError.forbidden }
+            }
+            return try await api.setReaction(host: host, subjectId: subjectId, content: content, add: add, token: token)
         }
         return result.mapError(PullRequestReactionError.init)
     }

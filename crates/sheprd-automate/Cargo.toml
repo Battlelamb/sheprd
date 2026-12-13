@@ -18,6 +18,8 @@ sheprd-backend.workspace    = true
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace     = true
 sheprd-core-client.workspace = true
+# Revalidate the phone's workspace on the local control socket before a queued run.
+sheprd-remote-control.workspace = true
 sheprd-tmux.workspace       = true
 # Plan usage of AI providers, for the usage_check step.
 sheprd-usage.workspace      = true

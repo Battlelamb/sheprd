@@ -65,7 +65,8 @@ pub enum Placement {
 /// 33: `work` `space_list` and `space_close` (list and close other kept spaces).
 /// 34: `suggest` (`list`, `add`, `dismiss`, `show`).
 /// 35: `chat` `new_space` (a space with a chat as its only tab).
-pub const PROTOCOL_VERSION: u32 = 35;
+/// 36: `chat` `suggestions` (previous suggested prompts).
+pub const PROTOCOL_VERSION: u32 = 36;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

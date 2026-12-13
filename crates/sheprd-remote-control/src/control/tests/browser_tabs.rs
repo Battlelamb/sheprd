@@ -22,6 +22,7 @@ fn tab(page: TabPage) -> BrowserTab {
 #[test]
 fn snapshots_keep_their_wire_names() {
     let snapshot = BrowserTabs {
+        live: false,
         boot_id: "b".into(),
         tabs: vec![tab(TabPage::File {
             root: mocks(),
@@ -88,9 +89,30 @@ fn duplicate_ids_are_refused() {
         url: "https://docs.rs/".into(),
     };
     let snapshot = BrowserTabs {
+        live: false,
         boot_id: "b".into(),
         tabs: vec![tab(page.clone()), tab(page)],
         theme_css: String::new(),
     };
     assert!(!snapshot.valid());
+}
+
+#[test]
+fn live_tab_never_forwards_script_or_unbounded_input() {
+    use crate::control::browser_live::Command;
+    let request = |action| {
+        serde_json::from_value::<Command>(json!({
+            "session":"2a9c9059-1054-42da-8542-d77396337d65",
+            "workspace":"w1", "frame":2, "action":action
+        }))
+        .is_ok_and(|cmd| cmd.valid())
+    };
+    assert!(request(json!({"kind":"tap","x":0,"y":9999})));
+    assert!(!request(json!({"kind":"tap","x":10000,"y":0})));
+    assert!(!request(
+        json!({"kind":"navigate","url":"javascript:alert(1)"})
+    ));
+    assert!(!request(json!({"kind":"insert","text":"a".repeat(2049)})));
+    assert!(!request(json!({"kind":"eval","text":"alert(1)"})));
+    assert!(!request(json!({"kind":"watch","device":"spoof"})));
 }

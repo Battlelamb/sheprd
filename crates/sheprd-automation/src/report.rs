@@ -8,6 +8,27 @@ use serde::{Deserialize, Serialize};
 /// Bumped when a client could misread a report.
 pub const PROTOCOL: u32 = 1;
 
+/// Bounded stdin plan returned by `check-draft NAME --json`. The host
+/// compares the hash with its exact bytes before showing or saving a plan.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftPlan {
+    pub hash: String,
+    pub text: String,
+    pub uses_run: bool,
+}
+
+#[cfg(feature = "engine")]
+impl DraftPlan {
+    pub fn build(source: &crate::Source) -> crate::Result<Self> {
+        let plan = crate::Plan::build(source, crate::Limits::default())?;
+        Ok(Self {
+            hash: plan.hash.clone(),
+            text: plan.to_string(),
+            uses_run: plan.uses_run(),
+        })
+    }
+}
+
 /// The longest log text one answer carries.
 pub const MAX_LOG_BYTES: usize = 256 * 1024;
 
@@ -252,6 +273,19 @@ impl ItemRef {
     }
 }
 
+/// What the phone confirmed. The target digest also binds the layout boot
+/// and Git checkout. The worker asks the serving host to verify it again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmedSpace {
+    pub target: String,
+    pub workspace: String,
+    pub cwd: String,
+    pub repo: String,
+    pub branch: Option<String>,
+    pub script_hash: String,
+}
+
 /// What someone started an input-taking run for, limiting it to those items.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RunInput {
@@ -261,6 +295,8 @@ pub struct RunInput {
     /// Boxed: most inputs have none, and `RunInput` travels inside commands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<Box<CommitRange>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<Box<ConfirmedSpace>>,
 }
 
 /// The commit an `on_commit` run is for, and where its review starts.
@@ -280,6 +316,7 @@ impl RunInput {
             kind,
             items,
             commit: None,
+            confirmed: None,
         }
     }
 
@@ -293,6 +330,17 @@ impl RunInput {
                 pane: Some(pane.into()),
             }],
         )
+    }
+
+    pub fn confirmed_space(space: ConfirmedSpace) -> Self {
+        let item = ItemRef::Space {
+            id: Some(space.workspace.clone()),
+            path: Some(space.cwd.clone()),
+            name: None,
+        };
+        let mut input = Self::new(InputKind::Space, vec![item]);
+        input.confirmed = Some(Box::new(space));
+        input
     }
 
     /// Spaces referenced by Herdr workspace ID.
@@ -350,6 +398,7 @@ impl<'de> Deserialize<'de> for RunInput {
                 items: Vec<ItemRef>,
                 #[serde(default)]
                 commit: Option<Box<CommitRange>>,
+                confirmed: Option<Box<ConfirmedSpace>>,
             },
             LegacyPane {
                 pane: String,
@@ -363,10 +412,12 @@ impl<'de> Deserialize<'de> for RunInput {
                 kind,
                 items,
                 commit,
+                confirmed,
             } => Self {
                 kind,
                 items,
                 commit,
+                confirmed,
             },
             Wire::LegacyPane { pane } => Self::pr_pane(pane),
             Wire::LegacySpaces { spaces } => Self::spaces(spaces),

@@ -69,6 +69,7 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.RecentWorkspace
@@ -107,8 +108,10 @@ class FleetController(
     val repository: AppRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val outbox = PhoneOutbox(context, scope)
     val nearby = NearbyDiscovery(context)
     val github = GitHubClient()
+    internal val issueLinks = LinkedHashMap<WorkspaceKey, NewWorkspaceRequest.IssueTask>()
     val push = PushCoordinator(context)
     val relayManager = RelayManager(context)
 
@@ -118,6 +121,8 @@ class FleetController(
     val settings: StateFlow<UserSettings> = repository.settingsFlow
         .stateIn(scope, SharingStarted.Eagerly, UserSettings())
 
+    private val _networkUnavailable = MutableStateFlow(false)
+    internal val networkUnavailable = _networkUnavailable.asStateFlow()
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
 
@@ -161,7 +166,9 @@ class FleetController(
         onHostPaired = { addComputer(it) },
     )
 
+    internal val reviewArchive = ReviewArchive(context)
     val githubAuth: GitHubCoordinator = GitHubCoordinator(
+        onReviewSignOut = { epoch -> scope.launch { runCatching { reviewArchive.clear(epoch) } } },
         scope = scope,
         repository = repository,
         settings = settings,
@@ -238,9 +245,15 @@ class FleetController(
     private fun registerNetworkMonitor() {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         runCatching {
+            _networkUnavailable.value = cm.activeNetwork == null
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
+                    override fun onLost(network: Network) {
+                        _networkUnavailable.value = cm.activeNetwork == null
+                    }
+
                     override fun onAvailable(network: Network) {
+                        _networkUnavailable.value = false
                         reconnectOffline(includeStalledConnecting = false)
                     }
                 },
@@ -374,6 +387,7 @@ class FleetController(
         }
         activeLinks.remove(computer.device)?.stop()
         cachedSessions.remove(computer.device)
+        outbox.forget(computer.device)
         attempts.forget(computer.device)
         driver.forget(computer.device)
         creations.forget(computer.device)
@@ -383,6 +397,7 @@ class FleetController(
         hostLinks.forget(computer)
         shortcutSync.offline(computer.device)
         library.forget(computer.device)
+        scope.launch { runCatching { FileDraftStore(context, computer.device).forget() } }
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         if (repository.recentWorkspace?.device == computer.device) repository.recentWorkspace = null
@@ -521,11 +536,11 @@ class FleetController(
         activeLinks[key.device]?.send(LiveRequest.TermScroll(key.pane, lines))
     }
 
-    suspend fun sendChatCommand(key: PaneKey, command: ChatCommand): String? {
+    suspend fun sendChatCommand(key: PaneKey, command: ChatCommand, contextEpoch: String? = null): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send commands."
         val error = runCatching {
             val (client, bearer) = sessionFor(key.device)
-            client.sendCommand(withShortcutHints(command), key.pane, bearer)
+            client.sendCommand(withShortcutHints(command), key.pane, bearer, contextEpoch)
         }.getOrElse { it.message ?: "Command failed" }
         if (error == null) {
             when (command) {
@@ -560,12 +575,13 @@ class FleetController(
         }
     }.await()
 
-    suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
+    suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>, contextEpoch: String? = null, validate: suspend () -> Unit = {}): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
         return runCatching {
             val (client, bearer) = sessionFor(key.device)
             val ids = images.map { client.uploadChatImage(it, key.pane, bearer) }
-            client.sendCommand(withShortcutHints(ChatCommand.Prompt(text, ids)), key.pane, bearer)
+            validate()
+            client.sendCommand(withShortcutHints(ChatCommand.Prompt(text, ids)), key.pane, bearer, contextEpoch)
         }.getOrElse { it.message ?: "Could not send prompt" }
     }
 
@@ -664,7 +680,19 @@ class FleetController(
         }
     }
 
-    private suspend fun runFavoriteLoop(key: PaneKey) {
+    /** Bulk actions wait for confirmation and never overtake a pending star change. */
+    internal suspend fun updateInboxFavorite(key: PaneKey, favorite: Boolean) {
+        var started = false
+        _state.update { st ->
+            val began = st.pendingFavorites.begin(key, favorite)
+            started = began.shouldStart
+            if (started) st.copy(pendingFavorites = began.state) else st
+        }
+        check(started) { "Another favorite change is pending." }
+        scope.async { runFavoriteLoop(key) }.await()?.let { throw it }
+    }
+
+    private suspend fun runFavoriteLoop(key: PaneKey): Throwable? {
         while (true) {
             var next: org.sheprd.model.PendingFavorites.Request? = null
             _state.update { st ->
@@ -672,7 +700,7 @@ class FleetController(
                 next = taken.request
                 st.copy(pendingFavorites = taken.state)
             }
-            val request = next ?: return
+            val request = next ?: return null
             val result = runCatching {
                 val (client, bearer) = sessionFor(key.device)
                 client.setFavorite(request.favorite, key.pane, bearer)
@@ -697,11 +725,28 @@ class FleetController(
                     )
                 }
             }
-            if (!keepGoing) return
+            if (!keepGoing) return result.exceptionOrNull()
         }
     }
 
     private val readRequests = OrderedRequests(scope)
+
+    internal suspend fun updateInboxRead(expected: InboxSelection, read: Boolean) {
+        val key = expected.key
+        var result: Result<Unit>? = null
+        readRequests.launch(key.device) {
+            result = runCatching {
+                val (client, bearer) = sessionFor(key.device)
+                // Both the ordered wait and opening a session can outlive the selected reply.
+                val latest = state.value
+                check(latest.machines.any { it.computer.device == key.device && it.status == MachineLinkState.ONLINE }) { "Offline" }
+                expected.requireReadTarget(latest.chatItems.firstOrNull { it.key == key }, read)
+                client.setRead(read, listOf(key.pane), bearer)
+                Unit
+            }
+        }.join()
+        checkNotNull(result) { "Read change unconfirmed" }.getOrThrow()
+    }
 
     /** Marks [panes] read or unread, after any earlier such request to [device] has finished. */
     fun setRead(device: String, panes: List<String>, read: Boolean) {
@@ -710,6 +755,9 @@ class FleetController(
             runCatching {
                 val (client, bearer) = sessionFor(device)
                 client.setRead(read, panes, bearer)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _state.update { it.copy(notice = error.message ?: "Could not update read marks") }
             }
         }
     }
@@ -849,11 +897,12 @@ class FleetController(
         device: String,
         req: NewWorkspaceRequest,
         origin: String?,
+        issue: NewWorkspaceRequest.IssueTask? = req.task,
         onMade: () -> Unit = {},
     ): Result<Boolean> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
-            creations.start(device, req, origin, onMade).also { started ->
+            creations.start(device, req, origin, issue, onMade).also { started ->
                 if (started && req.opens != "shell") recordRecentAgent(req.agent)
             }
         }.onFailure { if (it is CancellationException) throw it }
@@ -1035,6 +1084,18 @@ class FleetController(
         }.getOrNull()
     }
 
+    suspend fun browserAction(device: String, tab: String, request: org.sheprd.model.BrowserRequest): org.sheprd.model.BrowserReply {
+        check(!DemoData.owns(device))
+        val (client, bearer) = sessionFor(device)
+        return client.browserAction(tab, request, bearer)
+    }
+
+    suspend fun deviceAction(device: String, target: String, request: org.sheprd.model.DeviceRequest): org.sheprd.model.BrowserReply {
+        check(!DemoData.owns(device))
+        val (client, bearer) = sessionFor(device)
+        return client.deviceAction(target, request, bearer)
+    }
+
     suspend fun loadMachineFrame(device: String, name: String, hostId: String?, width: Int, quality: Int, since: String?): Result<MachineFrameResult> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
@@ -1051,20 +1112,22 @@ class FleetController(
         }
     }
 
-    suspend fun sendFailingCheckLog(device: String, workspaceId: String, job: Long, targetPane: String): Result<Unit> {
-        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
-        return runCatching {
-            val (client, bearer) = sessionFor(device)
-            val excerpt = client.checkLog(job, workspaceId, bearer)
-            val prompt = "The CI check `${excerpt.name ?: "job #$job"}` failed. Here is the log excerpt:\n\n```\n${excerpt.excerpt}\n```\n\nPlease investigate and fix it."
-            client.sendCommand(withShortcutHints(ChatCommand.Prompt(prompt)), targetPane, bearer)
-            Unit
-        }
-    }
-
     fun setGitHubSection(section: String) {
         scope.launch {
             repository.updateSettings { it.copy(githubSection = section) }
+        }
+    }
+
+    // A rejected lease can be replaced on the next request. Never replay a write.
+    internal suspend fun <T> withProjectToken(operation: suspend (String) -> T): T {
+        check(!networkUnavailable.value) { "Reconnect to GitHub." }
+        check(!state.value.demoMode) { "GitHub Projects is unavailable in demo mode." }
+        val token = resolveGitHubToken("github.com")
+        return try {
+            operation(token)
+        } catch (e: org.sheprd.github.ProjectTasks.Unauthorized) {
+            githubAuth.evictLease("github.com", rejectedToken = token)
+            throw e
         }
     }
 
@@ -1114,6 +1177,9 @@ class FleetController(
         }
     }
 
+    internal suspend fun contextPulls(repo: org.sheprd.model.Home.GitHubRepository) =
+        withGitHubRetry(repo.host) { github.contextPulls(it, repo.host, repo.owner, repo.name) }
+
     suspend fun loadPullRequestDetail(host: String, owner: String, repo: String, number: Long): Result<PullRequestDetail> {
         val token = resolveGitHubToken(host)
         if (token.isBlank()) return Result.failure(IllegalStateException("Sign in to GitHub to inspect pull request details."))
@@ -1124,6 +1190,12 @@ class FleetController(
         if (_state.value.demoMode) return@runCatching org.sheprd.model.DemoProviderUsage.forDevice(device) ?: ProviderUsage()
         val (client, bearer) = sessionFor(device)
         if (forceRefresh) client.refreshProviderUsage(bearer) else client.providerUsage(bearer)
+    }
+
+    internal suspend fun bots(device: String, body: String): org.sheprd.remote.net.BotPage {
+        check(!DemoData.owns(device)) { "Bots need a connected computer." }
+        val (client, bearer) = sessionFor(device)
+        return client.bots(body, bearer)
     }
 
     suspend fun loadComputerAgents(device: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
@@ -1229,6 +1301,8 @@ class FleetController(
         _state.update { it.copy(notice = "Cache cleared") }
     }
 
+    internal var responseJump: Pair<PaneKey, Long>? = null
+
     internal suspend fun sessionFor(device: String): Pair<RemoteClient, String> {
         cachedSessions[device]?.let { return it }
         val machine = _state.value.machines.firstOrNull { it.computer.device == device }
@@ -1270,6 +1344,10 @@ class FleetController(
     }
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
+        if (status == MachineLinkState.REVOKED) outbox.forget(device)
+        if (status != MachineLinkState.ONLINE) {
+            chats.forEach { (key, flow) -> if (key.device == device) flow.update { it.copy(connected = false) } }
+        }
         val before = _state.value.machines.firstOrNull { it.computer.device == device }
         if (before != null && before.status != status && status == MachineLinkState.OFFLINE) {
             shortcutSync.offline(device)

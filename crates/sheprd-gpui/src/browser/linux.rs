@@ -1,8 +1,8 @@
 //! Linux X11/XWayland WebKitGTK lifecycle and runtime backend detection.
 //!
-//! GPUI on Linux connects to Wayland when `WAYLAND_DISPLAY` is set and X11
-//! otherwise. `wry` (`lb-wry 0.53.3`) embeds child WebKitGTK views only inside
-//! an X11 window (`RawWindowHandle::Xlib`), so one binary serves both backends:
+//! GPUI normally prefers Wayland. With `use_xwayland`, we request X11 for
+//! Sheprd only if GTK can open that display. `lb-wry` embeds WebKitGTK child
+//! views only in an X11 window (`RawWindowHandle::Xlib`).
 //!
 //! - **X11 / XWayland**: forces GDK to its X11 backend (`gdk::set_allowed_backends("x11")`),
 //!   initializes GTK once on the main thread, adapts GPUI's `RawWindowHandle::Xcb`
@@ -13,12 +13,9 @@
 
 use gdk::prelude::ObjectExt as _;
 use gtk::prelude::GtkSettingsExt as _;
-use std::{
-    ffi::OsStr,
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
 };
 use wry::raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
@@ -47,12 +44,36 @@ pub(crate) fn embedded() -> bool {
     EMBEDDED.load(Ordering::Relaxed)
 }
 
-/// Matches `gpui_platform_linux`'s display backend selection: Wayland wins whenever
-/// `WAYLAND_DISPLAY` is non-empty; X11 is chosen when `WAYLAND_DISPLAY` is
-/// absent/empty and `DISPLAY` is non-empty (and `ZED_HEADLESS` is unset).
-fn expects_x11(wayland: Option<&OsStr>, display: Option<&OsStr>, headless: bool) -> bool {
-    let non_empty = |value: Option<&OsStr>| value.is_some_and(|v| !v.is_empty());
-    !headless && !non_empty(wayland) && non_empty(display)
+fn has_display(display: Option<&std::ffi::OsStr>) -> bool {
+    display.is_some_and(|name| !name.is_empty())
+}
+
+/// Only override GPUI's Wayland preference after GTK has actually opened X11.
+/// A stale DISPLAY must not prevent the app from starting on Wayland.
+fn x11_environment(
+    mut env: gpui::GraphicalEnvironment,
+    use_xwayland: bool,
+    headless: bool,
+    init_gtk: impl FnOnce() -> bool,
+) -> Option<gpui::GraphicalEnvironment> {
+    if headless
+        || !has_display(env.x11_display.as_deref())
+        || (has_display(env.wayland_display.as_deref()) && !use_xwayland)
+    {
+        return None;
+    }
+    if !init_gtk() {
+        return None;
+    }
+    // Leave the process environment intact for terminals and other children.
+    env.wayland_display = None;
+    Some(env)
+}
+
+pub(super) fn offers_xwayland(cx: &gpui::App) -> bool {
+    cx.graphical_environment().is_some_and(|env| {
+        has_display(env.wayland_display.as_deref()) && has_display(env.x11_display.as_deref())
+    })
 }
 
 /// Initializes GTK on the X11 backend once on the main thread, returning
@@ -86,13 +107,17 @@ fn ensure_gtk_x11() -> bool {
 /// Called once on startup on the main thread before services install, so
 /// services gated on [`embedded`] (VS Code, px0, control status) see X11
 /// capability on the first frame.
-pub(crate) fn init() {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY");
-    let display = std::env::var_os("DISPLAY");
-    let headless = std::env::var_os("ZED_HEADLESS").is_some();
-    if expects_x11(wayland.as_deref(), display.as_deref(), headless) {
-        let ready = ensure_gtk_x11();
-        EMBEDDED.store(ready, Ordering::Relaxed);
+pub(crate) fn init(application: gpui::Application, use_xwayland: bool) -> gpui::Application {
+    let env = x11_environment(
+        gpui::GraphicalEnvironment::detect(),
+        use_xwayland,
+        std::env::var_os("GPUI_HEADLESS").is_some(),
+        ensure_gtk_x11,
+    );
+    EMBEDDED.store(env.is_some(), Ordering::Relaxed);
+    match env {
+        Some(env) => application.with_windowing(gpui::WindowingRequest::Windowed(env)),
+        None => application,
     }
 }
 
@@ -244,19 +269,7 @@ mod tests {
     use std::num::NonZeroU32;
     use wry::raw_window_handle::{WaylandWindowHandle, XcbWindowHandle};
 
-    #[test]
-    fn x11_detection_matches_gpui_backend_priority() {
-        fn s(v: &str) -> Option<&OsStr> {
-            Some(OsStr::new(v))
-        }
-        assert!(expects_x11(None, s(":0"), false));
-        assert!(expects_x11(s(""), s(":0"), false));
-        assert!(!expects_x11(s("wayland-0"), s(":0"), false));
-        assert!(!expects_x11(s("wayland-0"), None, false));
-        assert!(!expects_x11(None, None, false));
-        assert!(!expects_x11(None, s(""), false));
-        assert!(!expects_x11(None, s(":0"), true));
-    }
+    mod display;
 
     #[test]
     fn x11_parent_adapts_xcb_to_xlib_and_refuses_wayland() {

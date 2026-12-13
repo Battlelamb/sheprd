@@ -20,8 +20,13 @@ verifiable on its own. Read `AGENTS.md` first; its rules apply throughout.
 - **Phase 2 (implemented)**: Embedded WebKitGTK pages on X11 and XWayland
   (`browser/linux.rs`, `crates/sheprd-gpui/Cargo.toml`, `scripts/install-linux-deps.sh`).
   `browser::embedded()` is a runtime check driven by `browser::linux`:
-  - On X11/XWayland (`WAYLAND_DISPLAY` unset/empty and `DISPLAY` non-empty,
-    confirmed via `HasWindowHandle` in `window/construct.rs`), Sheprd forces
+  - On Wayland desktops, **Settings → General → Browser tabs on Wayland**
+    (`use_xwayland = true`) opts into XWayland on the next launch. If
+    GTK can open `DISPLAY`, Sheprd passes GPUI a `GraphicalEnvironment`
+    with only the Wayland display cleared. The process environment is
+    unchanged. A missing or failed X11 display keeps native Wayland.
+  - On X11/XWayland (confirmed via `HasWindowHandle` in
+    `window/construct.rs`), Sheprd forces
     `gdk::set_allowed_backends("x11")`, initializes GTK once on the main
     thread, adapts GPUI's `RawWindowHandle::Xcb` to `RawWindowHandle::Xlib`
     for `lb-wry 0.53.3`, pumps GTK events in bounded slices (up to 64 events

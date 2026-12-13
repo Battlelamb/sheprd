@@ -74,6 +74,7 @@ class GitHubCoordinator(
     private val authClient: GitHubAuthClient = GitHubAuthClient(),
     private val sessionFor: suspend (String) -> Pair<RemoteClient, String>,
     private val invalidateSession: (String) -> Unit,
+    private val onReviewSignOut: (Long) -> Unit = {},
     private val onCredentialsChanged: () -> Unit,
 ) {
     private val _deviceSignIn = MutableStateFlow<GitHubDeviceSignInState>(GitHubDeviceSignInState.Idle)
@@ -90,6 +91,9 @@ class GitHubCoordinator(
     private val leaseMutexes = ConcurrentHashMap<String, Mutex>()
     private val refreshMutex = Mutex()
     private val credentialEpoch = AtomicLong(0L)
+    // Leased viewers can sign out even when the phone has no saved login.
+    private val _signOuts = MutableStateFlow(0L)
+    internal val signOuts = _signOuts.asStateFlow()
     private var deviceFlowJob: Job? = null
 
     private fun mutexForHost(host: String): Mutex =
@@ -135,9 +139,10 @@ class GitHubCoordinator(
     }
 
     /** Drops a cached lease (e.g., if GitHub rejected it with HTTP 401). */
-    fun evictLease(host: String) {
+    fun evictLease(host: String, rejectedToken: String? = null) {
         val key = host.trim().lowercase().ifEmpty { "github.com" }
         synchronized(leaseLock) {
+            if (rejectedToken != null && leases[key]?.token != rejectedToken) return
             leases.remove(key)
             if (_activeLease.value?.host.equals(key, ignoreCase = true)) {
                 _activeLease.value = null
@@ -150,7 +155,8 @@ class GitHubCoordinator(
         // Bump epoch and clear leases atomically so any in-flight token refresh or computer lease
         // cannot repopulate credentials after sign-out is requested.
         synchronized(leaseLock) {
-            credentialEpoch.incrementAndGet()
+            _signOuts.value = credentialEpoch.incrementAndGet()
+            onReviewSignOut(_signOuts.value)
             leases.clear()
             _activeLease.value = null
             _lastLeaseIssue.value = null
@@ -245,7 +251,13 @@ class GitHubCoordinator(
                         val tokenExpiresAtMs = poll.expiresInSec?.let {
                             System.currentTimeMillis() + it * 1000L
                         } ?: 0L
-                        credentialEpoch.incrementAndGet()
+                        val newEpoch = credentialEpoch.incrementAndGet()
+                        val old = settings.value
+                        if (old.githubLogin.isNotBlank() &&
+                            (!old.githubLogin.equals(login, true) || !old.githubHost.equals(targetHost, true))) {
+                            _signOuts.value = newEpoch
+                            onReviewSignOut(newEpoch)
+                        }
                         refreshMutex.withLock {
                             repository.updateSettings {
                                 it.copy(
@@ -335,17 +347,23 @@ class GitHubCoordinator(
                 }
                 is DeviceFlowPollResult.RefreshRejected -> {
                     Log.w(TAG, "GitHub refresh token rejected; clearing expired own sign-in")
+                    var removed = false
                     repository.updateSettings {
                         val curHost = it.githubHost.trim().lowercase().ifEmpty { "github.com" }
                         if (credentialEpoch.get() != epoch || curHost != host || it.githubRefreshToken != refresh) {
                             return@updateSettings it
                         }
+                        removed = true
                         it.copy(
                             githubToken = "",
                             githubRefreshToken = "",
                             githubTokenExpiresAtMs = 0L,
                             githubLogin = "",
                         )
+                    }
+                    if (removed && credentialEpoch.compareAndSet(epoch, epoch + 1)) {
+                        _signOuts.value = epoch + 1
+                        onReviewSignOut(epoch + 1)
                     }
                     ""
                 }

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -41,6 +42,7 @@ import org.sheprd.model.Created
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
+import org.sheprd.model.ChatInbox
 import org.sheprd.model.InstallLink
 import org.sheprd.model.LabelEdit
 import org.sheprd.model.LibraryCursor
@@ -91,6 +93,11 @@ class RemoteClient(
     private val isLoopback = origin.startsWith("https://127.0.0.1:")
     private val client: OkHttpClient = PinnedTrustManager.buildClient(fingerprint, isLoopbackRelay = isLoopback)
 
+    internal suspend fun botChallenge(): BotChallenge = send("POST", "/api/v2/bots/challenge")
+
+    internal suspend fun bots(body: String, bearer: String? = null): BotPage =
+        send("POST", if (bearer == null) "/api/v2/bots/recipient" else "/api/v2/bots", body, bearer, 65)
+
     suspend fun pingFingerprint(): Fingerprint {
         @Serializable data class Ping(val fingerprint: Fingerprint)
         return send<Ping>("GET", "/api/ping", timeoutSec = 3).fingerprint
@@ -140,10 +147,35 @@ class RemoteClient(
         return wsClient.newWebSocket(req, InflatingListener(listener))
     }
 
+    suspend fun continuation(bearer: String, request: org.sheprd.model.ContinueRequest): org.sheprd.model.ContinueReply =
+        send("POST", "/api/v2/continuations", bodyJson = SheprdJson.encodeToString(
+            org.sheprd.model.ContinueRequest.serializer(), request,
+        ), bearer = bearer, timeoutSec = 20)
+
+    internal suspend fun moveChat(req: MoveRequest, bearer: String): MoveReply =
+        send("POST", "/api/v2/chat-moves", SheprdJson.encodeToString(MoveRequest.serializer(), req), bearer, 90)
+
+    suspend fun automations(bearer: String, script: String?): org.sheprd.model.AutomationInventory =
+        send("GET", "/api/v2/automations" + (script?.let { "?script=" + q(it) } ?: ""), bearer = bearer, timeoutSec = 35)
+
+    suspend fun automationRun(bearer: String, id: Long): org.sheprd.model.AutomationRecord =
+        send("GET", "/api/v2/automations/runs/$id", bearer = bearer)
+
+    suspend fun automationAction(bearer: String, body: String): org.sheprd.model.AutomationAnswer =
+        send("POST", "/api/v2/automations/actions", bodyJson = body, bearer = bearer, timeoutSec = 35)
+
     suspend fun getHome(bearer: String): Home = send("GET", "/api/v2/home", bearer = bearer)
 
     suspend fun getChat(pane: String, bearer: String): ChatSnapshot =
         send("GET", "/api/v2/chat/${seg(pane)}", bearer = bearer)
+
+    suspend fun browserAction(tab: String, request: org.sheprd.model.BrowserRequest, bearer: String): org.sheprd.model.BrowserReply =
+        send("POST", "/api/v2/browser/${seg(tab)}/live", bodyJson = SheprdJson.encodeToString(
+            org.sheprd.model.BrowserRequest.serializer(), request), bearer = bearer, timeoutSec = 5)
+
+    suspend fun deviceAction(target: String, request: org.sheprd.model.DeviceRequest, bearer: String): org.sheprd.model.BrowserReply =
+        send("POST", "/api/v2/simulators/${seg(target)}/live", bodyJson = SheprdJson.encodeToString(
+            org.sheprd.model.DeviceRequest.serializer(), request), bearer = bearer, timeoutSec = 7)
 
     /**
      * [pane]'s plan credit for [draft] (`POST /api/v2/chat/{pane}/credit`), or null while
@@ -221,14 +253,42 @@ class RemoteClient(
         }
     }
 
-    suspend fun sendCommand(command: ChatCommand, pane: String, bearer: String): String? {
+    suspend fun sendCommand(command: ChatCommand, pane: String, bearer: String, contextEpoch: String? = null): String? {
+        val guardQuery = contextEpoch?.let { "?context_epoch=" + q(it) }.orEmpty()
         @Serializable data class Answer(val rejected: String? = null)
         return send<Answer>(
             "POST",
-            "/api/chat/${seg(pane)}/command",
+            "/api/chat/${seg(pane)}/command$guardQuery",
             bodyJson = command.toJsonObject().toString(),
             bearer = bearer,
         ).rejected
+    }
+
+    @Serializable
+    internal data class Delivery(val status: String, val reason: String? = null)
+
+    internal suspend fun delivery(
+        pane: String,
+        id: String,
+        bearer: String,
+        target: JsonElement,
+        prompt: ChatCommand.Prompt?,
+    ): Delivery = send(
+        if (prompt == null) "GET" else "POST",
+        "/api/chat/${seg(pane)}/deliveries/$id",
+        bodyJson = prompt?.let { buildJsonObject {
+            put("target", target)
+            put("prompt", it.toJsonObject())
+        }.toString() },
+        bearer = bearer,
+    )
+
+    suspend fun uploadAnswerFile(
+        pane: String, permission: Long, token: String, name: String, bytes: ByteArray, bearer: String,
+    ): String {
+        @Serializable data class Answer(val id: String)
+        val path = "/api/chat/${seg(pane)}/questions/$permission/${seg(token)}/file?name=${seg(name)}"
+        return sendBinary<Answer>("POST", path, bytes, bearer, timeoutSec = 60).id
     }
 
     suspend fun uploadChatImage(bytes: ByteArray, pane: String, bearer: String): String {
@@ -475,8 +535,30 @@ class RemoteClient(
         sendUnit("POST", "/api/v2/workspaces/${seg(workspace)}/remove-worktree$suffix", "{}", bearer, timeoutSec = 80)
     }
 
+    suspend fun git(workspace: String, request: org.sheprd.model.GitRequest, bearer: String): org.sheprd.model.GitReply =
+        send("POST", "/api/v2/workspaces/${seg(workspace)}/changes/git",
+            bodyJson = SheprdJson.encodeToString(org.sheprd.model.GitRequest.serializer(), request),
+            bearer = bearer, timeoutSec = if (request.action.writes) 210 else 50)
+
     suspend fun changes(workspace: String, scope: ChangeScope, bearer: String): ChangeList =
         send("GET", "/api/v2/workspaces/${seg(workspace)}/changes?scope=${scope.wire}", bearer = bearer, timeoutSec = 30)
+
+    suspend fun draftSource(workspace: String, pane: String, tab: String?, bearer: String): org.sheprd.model.ContextAnswer {
+        val fields = kotlinx.serialization.json.buildJsonObject {
+            put("kind", kotlinx.serialization.json.JsonPrimitive(if (tab == null) "chat" else "terminal"))
+            put("pane", kotlinx.serialization.json.JsonPrimitive(pane))
+            if (tab != null) put("tab", kotlinx.serialization.json.JsonPrimitive(tab))
+        }
+        return send("POST", "/api/v2/workspaces/${seg(workspace)}/context", bodyJson = fields.toString(),
+            bearer = bearer, timeoutSec = 15)
+    }
+
+    suspend fun files(workspace: String, query: org.sheprd.model.FileQuery, bearer: String): org.sheprd.model.FileAnswer =
+        withContext(Dispatchers.IO) {
+            send("POST", "/api/v2/workspaces/${seg(workspace)}/files",
+                bodyJson = SheprdJson.encodeToString(org.sheprd.model.FileQuery.serializer(), query),
+                bearer = bearer, timeoutSec = 30)
+        }
 
     suspend fun fileDiff(path: String, workspace: String, scope: ChangeScope, bearer: String): FileDiff =
         send("GET", "/api/v2/workspaces/${seg(workspace)}/changes/diff?path=${q(path)}&scope=${scope.wire}", bearer = bearer, timeoutSec = 30)
@@ -489,6 +571,10 @@ class RemoteClient(
 
     suspend fun githubTokenLease(host: String, bearer: String): LeaseAnswer =
         send("GET", "/api/v2/github/token?host=${q(host)}", bearer = bearer, timeoutSec = 30)
+
+    suspend fun editInbox(pane: String, edit: ChatInbox.Edit, bearer: String): ChatInbox =
+        send("POST", "/api/v2/chat/${seg(pane)}/inbox",
+            bodyJson = SheprdJson.encodeToString(ChatInbox.Edit.serializer(), edit), bearer = bearer)
 
     suspend fun summarize(pane: String, bearer: String) {
         sendUnit("POST", "/api/v2/chat/${seg(pane)}/summarize", "{}", bearer)
@@ -779,14 +865,9 @@ class RemoteClient(
         timeoutSec: Long,
     ): String {
         val url = (origin + path).toHttpUrlOrNull() ?: throw IllegalArgumentException("Invalid URL: $origin$path")
-        val builder = Request.Builder().url(url)
-        if (bearer != null) builder.header("Authorization", "Bearer $bearer")
-        when (method) {
-            "GET", "DELETE" -> builder.method(method, null)
-            else -> builder.method(method, (bodyJson ?: "{}").toRequestBody("application/json".toMediaType()))
-        }
-        val callClient = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
-        val call = callClient.newCall(builder.build())
+        val transport = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS)
+        val request = transport.jsonRequest(url, method, bodyJson, bearer)
+        val call = transport.build().newCall(request)
         return suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(
@@ -834,4 +915,31 @@ class RemoteClient(
     private companion object {
         const val MAX_THUMB = 1024L * 1024
     }
+}
+
+/** Decide retry policy from the route alone. A context_epoch query must never allow replay. */
+internal fun OkHttpClient.Builder.jsonRequest(
+    url: HttpUrl, method: String, bodyJson: String?, bearer: String?,
+): Request {
+    val request = Request.Builder().url(url)
+    if (bearer != null) request.header("Authorization", "Bearer $bearer")
+    if (method == "GET" || method == "DELETE") return request.method(method, null).build()
+
+    val path = url.encodedPath
+    val oneShot = path.endsWith("/command") || "/deliveries/" in path ||
+        "/auth/" in path || "/vault/" in path || path.endsWith("/changes/git") ||
+        path.endsWith("/chats") || path.endsWith("/chat-moves") || path.endsWith("/automations/actions")
+    val json = bodyJson ?: "{}"
+    val media = "application/json".toMediaType()
+    if (!oneShot) return request.method(method, json.toRequestBody(media)).build()
+
+    // Even a retryable HTTP response must not duplicate a prompt or action.
+    retryOnConnectionFailure(false).followRedirects(false)
+    val bytes = json.toByteArray()
+    return request.method(method, object : okhttp3.RequestBody() {
+        override fun isOneShot() = true
+        override fun contentType() = media
+        override fun contentLength() = bytes.size.toLong()
+        override fun writeTo(sink: okio.BufferedSink) { sink.write(bytes) }
+    }).build()
 }

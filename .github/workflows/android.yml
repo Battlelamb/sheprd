@@ -28,6 +28,7 @@ on:
       - 'assets/card-fonts/**'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
+      - 'ios/SheprdRemoteCore/Sources/SheprdGitHub/Projects/**'
       # What runs a chat's Luau components, and the cases they are tested on.
       - 'design/components/**'
       - '.github/workflows/android.yml'
@@ -49,6 +50,7 @@ on:
       - 'assets/card-fonts/**'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
+      - 'ios/SheprdRemoteCore/Sources/SheprdGitHub/Projects/**'
       - 'design/components/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
@@ -82,7 +84,9 @@ jobs:
         run: python3 -I android/tools/check_icu_regex.py --self-test && python3 -I android/tools/check_icu_regex.py
       - name: Run Kotlin unit tests (fixtures and vectors shared with Rust)
         working-directory: android
-        run: ./gradlew test --console=plain
+        # All six app variants share one Kotlin daemon. Compiling four at
+        # once can stall the runner before any app tests start.
+        run: ./gradlew test --max-workers=2 --console=plain
       # The optimized release APK and the Play bundle build in `publish`, on
       # main. The tests above compile the release variants' sources, and their
       # merged manifests alone are what the policy check below reads.

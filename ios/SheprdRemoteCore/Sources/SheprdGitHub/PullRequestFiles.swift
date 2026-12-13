@@ -7,7 +7,7 @@ import SheprdRemoteCore
 /// `pageLimit` pages of `perPage`, each page at most `pageBytes`, each
 /// patch at most `patchBytes`, and `patchBudget` for all of them; past a
 /// bound a file still lists, its lines replaced by a note.
-public struct PullRequestFiles: Hashable, Sendable {
+public struct PullRequestFiles: Hashable, Codable, Sendable {
     static let perPage = 100
     static let pageLimit = 3
     static let pageBytes = 4 * 1024 * 1024
@@ -144,7 +144,7 @@ public struct PullRequestFiles: Hashable, Sendable {
 }
 
 /// One changed file: its row, and its patch as the diff screen shows it.
-public struct PullRequestFile: Hashable, Sendable, Identifiable {
+public struct PullRequestFile: Hashable, Codable, Sendable, Identifiable {
     public var file: ChangedFile
     public var diff: FileDiff
 

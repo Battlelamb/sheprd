@@ -380,11 +380,17 @@ impl Store {
     }
 
     pub fn set_switch(&self, path: &str, switch: &Switch) -> Result<()> {
-        self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO switches (path, paused, disabled, reason) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (path) DO UPDATE SET paused = ?2, disabled = ?3, reason = ?4",
             params![path, switch.paused, switch.disabled, switch.reason],
         )?;
+        tx.execute(
+            "DELETE FROM dispatches WHERE script=?1 AND kind='linked-pr'",
+            [path],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -903,11 +909,16 @@ impl Store {
     }
 
     pub fn set_paused_all(&self, paused: bool) -> Result<()> {
-        self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO daemon (id, paused_all) VALUES (1, ?1)
              ON CONFLICT (id) DO UPDATE SET paused_all = ?1",
             params![paused],
         )?;
+        if paused {
+            tx.execute("DELETE FROM dispatches WHERE kind='linked-pr'", [])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

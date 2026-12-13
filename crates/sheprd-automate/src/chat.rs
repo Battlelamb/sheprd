@@ -90,6 +90,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// What an opened native chat reports in its initial snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatState {
+    pub binding: Option<String>,
+    pub agent: String,
+    pub queued: bool,
     pub status: Status,
     pub blocked: bool,
     pub read_only: bool,
@@ -173,6 +176,60 @@ pub fn send_prompt(
     send_prompt_at(&address, endpoint.as_str(), text, idle_only, wait, until)
 }
 
+/// Check the approved identity on the same connection that receives the prompt.
+#[cfg(unix)]
+pub(crate) fn send_bound(
+    endpoint: &EndpointId,
+    key: &str,
+    text: &str,
+    idle: bool,
+    until: Until<'_>,
+) -> Result<()> {
+    let (stream, state) = connect_and_snapshot(&address_for(endpoint)?, endpoint.as_str(), until)?;
+    send_bound_over((stream, state), endpoint, key, text, idle, until)
+}
+
+#[cfg(unix)]
+fn send_bound_over(
+    connection: (UnixStream, ChatState),
+    endpoint: &EndpointId,
+    key: &str,
+    text: &str,
+    idle: bool,
+    until: Until<'_>,
+) -> Result<()> {
+    let (stream, state) = connection;
+    if state.binding.as_deref() != Some(key) {
+        return Err(Error::ReadOnly);
+    }
+    if idle && state.queued {
+        return Err(Error::Busy);
+    }
+    check_until(endpoint.as_str(), until)?;
+    let command = Command::BoundPrompt {
+        endpoint: endpoint.clone(),
+        key: key.to_owned(),
+        idle_only: idle,
+        text: text.to_owned(),
+    };
+    match send_command_over(
+        stream,
+        state,
+        endpoint.as_str(),
+        command,
+        idle,
+        false,
+        until,
+    ) {
+        Err(Error::Rejected(Rejection::WatchBusy)) if idle => Err(Error::Busy),
+        result => result,
+    }
+}
+#[cfg(not(unix))]
+pub(crate) fn send_bound(_: &EndpointId, _: &str, _: &str, _: bool, _: Until<'_>) -> Result<()> {
+    Err(Error::UnsupportedPlatform)
+}
+
 fn address_for(endpoint: &EndpointId) -> Result<PathBuf> {
     endpoint_address(endpoint).ok_or_else(|| Error::NoAddress {
         endpoint: endpoint.to_string(),
@@ -241,6 +298,12 @@ pub(crate) fn handshake_stream(
                     .map(|pr| (pr.repo.clone(), pr.number))
                     .collect();
                 let state = ChatState {
+                    agent: transcript.agent.clone(),
+                    binding: endpoint
+                        .parse::<EndpointId>()
+                        .ok()
+                        .and_then(|id| sheprd_automation::chat_key(&id, &transcript)),
+                    queued: !transcript.queued.is_empty(),
                     status: transcript.status.clone(),
                     blocked: transcript.is_blocked(),
                     read_only: transcript.read_only,
@@ -412,10 +475,28 @@ enum WaitPhase {
 
 #[cfg(unix)]
 pub(crate) fn send_prompt_over(
-    mut stream: UnixStream,
+    stream: UnixStream,
     state: ChatState,
     endpoint: &str,
     text: &str,
+    idle_only: bool,
+    wait: bool,
+    until: Until<'_>,
+) -> Result<()> {
+    let command = Command::Prompt {
+        text: text.to_owned(),
+        attachments: Vec::new(),
+        origin: None,
+    };
+    send_command_over(stream, state, endpoint, command, idle_only, wait, until)
+}
+
+#[cfg(unix)]
+fn send_command_over(
+    mut stream: UnixStream,
+    state: ChatState,
+    endpoint: &str,
+    command: Command,
     idle_only: bool,
     wait: bool,
     until: Until<'_>,
@@ -444,17 +525,7 @@ pub(crate) fn send_prompt_over(
         return Err(Error::Busy);
     }
     let id = CommandId::random();
-    write_frame(
-        &mut stream,
-        &ClientMessage::Command {
-            id,
-            command: Command::Prompt {
-                text: text.to_owned(),
-                attachments: Vec::new(),
-                origin: None,
-            },
-        },
-    )?;
+    write_frame(&mut stream, &ClientMessage::Command { id, command })?;
     let mut acked = false;
     let mut phase = if state.status == Status::Working {
         WaitPhase::WaitingForOurTurn {

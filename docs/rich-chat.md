@@ -16,6 +16,9 @@ render_existing = true
 ```
 
 `[chat] auto_accept = true` opts into auto-accepting permission requests once per session when writable chats attach in this window (default off); later manual toggles win, and read-only observers are skipped.
+When Codex asks for permission to run an MCP tool, Sheprd shows the tool
+and server names. Choose **Allow once** or **Decline** for that call.
+These confirmations always wait for your answer, even with auto-accept on.
 
 `render_existing` opts into discovery of running Codex and Claude sessions.
 It is disabled by default. The chat header cycles
@@ -179,6 +182,42 @@ its forwarding label does not identify a saved authenticated chat route.
 Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
+
+## Fork from this response on a phone
+
+Hold a completed answer or use its ••• menu on iOS or Android. **Fork from
+this response** previews the conversation up to and including that turn.
+Name the new chat, choose its agent and review the text before creating it.
+A new chat with context quotes the displayed text on the first ordinary
+prompt. It sends no prompt on creation. Send that prompt before switching
+agents or closing the chat. The excerpt is bounded, redacted on a best-effort
+basis, and excludes attached files, hidden notes, reasoning and tool events.
+Check for private details in visible text, especially before changing providers.
+Earlier messages can be trimmed. Usage can count toward your plan.
+
+For a recent completed turn in the current idle native Codex session,
+**Codex session fork** asks Codex to create an independent session through
+that turn. Codex may retain tools, attachments and other private context
+outside the visible excerpt. No text seed is sent again. Sheprd checks the
+installed server's support, the returned parent and child, and the final
+turn. A failed check stops the operation. Check the new tab before retrying.
+Older chats, ACP adapters and other providers can still use visible text.
+A thread remembers up to 32 recent native boundaries.
+
+Both chats use the current workspace files. The original agent can continue
+editing. Creating a chat never checks out a commit, copies a working tree,
+retries a tool, or moves a draft or pending send. From the session menu,
+**Agent history and related chats** links the two open chats and jumps to
+the source turn when it is still loaded.
+
+Open **Agent history** in a workspace or type `/resume` in a chat for
+recent indexed Claude and Codex sessions on that computer across the
+project's worktrees. An open session takes you to its chat. Resume a closed
+one in its original folder, or hand off its last recorded reply or indexed
+conversation in a new chat in the current workspace. History can lag behind
+the agent. Check partial edits before asking it to continue. On a lost
+connection use **Check request status**. If the computer restarted or the
+preview expired, check open tabs before trying again.
 
 ## Idle chat memory
 
@@ -688,6 +727,12 @@ when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
+**Review issues** shows findings from your connected review services for the
+worktree's pull request, even in a new chat. **Review** requests a fresh review
+of that pull request. The rail also includes recent pull requests the agent
+worked on, up to four in total. If the worktree has no known pull request,
+**Review** targets the most recent one the agent worked on.
+
 Agents add their own sections to the rail with the `sheprd-rail` MCP tools
 (`rail_upsert`). A section's buttons can draft a prompt into the composer,
 send one to the agent, open a link, copy text, or merge a pull request. A
@@ -1174,6 +1219,14 @@ list row's excerpt, and a push's text. The rule for a line
 - A reply offers its suggestions in the order written, exact repeats
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
+
+On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
+suggestions from this chat's loaded messages, newest replies first. They
+remain available after you pick or dismiss a chip. **Sent** means the next
+prompt matched the suggestion exactly. Search by label, then click a row or
+press Enter for the first match to put it in the composer. You can edit it
+before sending. Escape closes the picker. The [command line](cli.md) lists
+the same suggestions with `sheprd chat suggestions`.
 
 A client that shows the suggestions sets `suggests` in each prompt's origin,
 and only then does the agent's note ask for the lines ([What the agent is

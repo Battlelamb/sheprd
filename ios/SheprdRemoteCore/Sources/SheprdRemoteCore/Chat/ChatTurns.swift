@@ -32,13 +32,40 @@ public enum ChatTurns {
 
     /// One-line duration summary of how a turn ended.
     public static func turnLine(_ summary: TurnSummary) -> String {
-        let seconds = Int(summary.durationMs / 1000)
-        let time = switch seconds {
+        let time = duration(summary)
+        return summary.end == .done ? "Done in \(time)" : "Ended (\(summary.end.rawValue)) after \(time)"
+    }
+
+    public static func completionLine(_ summary: TurnSummary) -> String {
+        let time = duration(summary)
+        switch summary.end {
+        case .done: return "Finished in \(time)"
+        case .cancelled: return "Cancelled after \(time)"
+        case .limit: return "Limit reached after \(time)"
+        case .refused: return "Refused after \(time)"
+        case .failed: return "Failed after \(time)"
+        case .other: return "Ended after \(time)"
+        }
+    }
+
+    /// Steering can add another prompt mid-turn. Only a footer closes the step list.
+    public static func steps(endingAt id: EntryId, in entries: [Entry]) -> [Tool] {
+        guard let end = entries.lastIndex(where: { $0.id == id }), case .turn = entries[end].kind else { return [] }
+        var tools: [Tool] = []
+        for entry in entries[..<end].reversed() {
+            if case .turn = entry.kind { break }
+            if case let .tool(tool) = entry.kind { tools.append(tool) }
+        }
+        return tools.reversed()
+    }
+
+    private static func duration(_ summary: TurnSummary) -> String {
+        let seconds = summary.durationMs / 1000
+        return switch seconds {
         case 3600...: "\(seconds / 3600)h \(seconds / 60 % 60)m"
         case 60...: "\(seconds / 60)m \(seconds % 60)s"
         default: "\(seconds)s"
         }
-        return summary.end == .done ? "Done in \(time)" : "Ended (\(summary.end.rawValue)) after \(time)"
     }
 
     /// When a turn's prompt was sent and its reply ended, as

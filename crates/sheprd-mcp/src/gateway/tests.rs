@@ -34,9 +34,14 @@ fn settings_are_atomic_and_enforce_unique_names() {
         s.url = Some(url.into());
         assert!(s.validate().is_err());
     }
-    let mut invalid = original.server.clone();
-    invalid.name = "bad__name".into();
-    assert!(invalid.validate().is_err());
+    for name in ["a__b", "a_"] {
+        let mut invalid = original.clone();
+        invalid.server.name = name.into();
+        assert!(matches!(
+            cfg.edit(|s| s.put(None, invalid)),
+            Err(Error::Invalid)
+        ));
+    }
 }
 #[test]
 fn sync_orders_concurrent_edits_and_never_restores_stale_deletes() {
@@ -98,18 +103,29 @@ fn secret_is_bound_to_the_target_and_not_saved_in_settings() {
 fn stdio_session_is_shared_and_filtered_for_each_agent() {
     let root = tempfile::tempdir().unwrap();
     let cfg = Config::at(root.path().join("settings"));
-    let mut server=Server{name:"local".into(),enabled:true,command:Some("/bin/sh".into()),workspace:true,
- args:vec!["-c".into(),r#"
+    let script = r#"
  echo start >> starts
  read -r init
  echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
  read -r notification
  read -r list
- echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"hidden","inputSchema":{}},{"name":"search.issues","inputSchema":{"type":"object"}}]}}'
- read -r call
- echo '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"pong"}]}}'
- "#.into()],..Server::default()};
+ echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"hidden","inputSchema":{}},{"name":"search.issues","inputSchema":{"type":"object"}},{"name":"b__c","inputSchema":{}}]}}'
+ for id in 3 4; do
+     read -r call
+     printf '%s\n' "$call" > call.json
+     printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"pong"}]}}\n' "$id"
+ done
+ "#;
+    let mut server = Server {
+        name: "a".into(),
+        enabled: true,
+        command: Some("/bin/sh".into()),
+        workspace: true,
+        args: vec!["-c".into(), script.into()],
+        ..Server::default()
+    };
     server.tools.insert("search.issues".into());
+    server.tools.insert("b__c".into());
     server.agents.insert("codex".into());
     cfg.edit(|s| s.put(None, Record::new(server))).unwrap();
     let host = Host::new(cfg.clone());
@@ -117,28 +133,36 @@ fn stdio_session_is_shared_and_filtered_for_each_agent() {
     let mut b = host.handler("codex".into(), root.path().into());
     let mut c = host.handler("other".into(), root.path().into());
     assert!(c.tools().is_empty());
-    assert_eq!(a.tools()[0].name, "local__search.issues");
-    assert_eq!(b.tools().len(), 1);
+    let tools = a.tools();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0].name, "a__search.issues");
+    assert_eq!(tools[1].name, "a__b__c");
+    assert_eq!(b.tools().len(), 2);
     assert_eq!(
         std::fs::read_to_string(root.path().join("starts")).unwrap(),
         "start\n"
     );
-    let call = Call {
-        name: "local__search.issues".into(),
+    let call = |name: &str| Call {
+        name: name.into(),
         arguments: Default::default(),
         client: None,
     };
-    assert!(c.call(call.clone()).is_err());
-    assert_eq!(
-        a.call_value(call.clone()).unwrap()["content"][0]["text"],
-        json!("pong")
-    );
+    assert!(c.call(call("a__search.issues")).is_err());
+    for (exposed, upstream) in [("a__search.issues", "search.issues"), ("a__b__c", "b__c")] {
+        assert_eq!(
+            a.call_value(call(exposed)).unwrap()["content"][0]["text"],
+            json!("pong")
+        );
+        let forwarded: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.path().join("call.json")).unwrap()).unwrap();
+        assert_eq!(forwarded["params"]["name"], upstream);
+    }
     cfg.edit(|s| {
         s.servers[0].server.enabled = false;
         Ok(())
     })
     .unwrap();
-    assert!(b.call(call).is_err());
+    assert!(b.call(call("a__search.issues")).is_err());
 }
 
 #[cfg(unix)]
@@ -293,7 +317,7 @@ fn exercise_browser_login(case: Login) {
     let r = cfg.read().unwrap().find("issues").unwrap().clone();
     let other = cfg.clone();
     let server = thread::spawn(move || {
-        let count = if matches!(case, Login::Local) { 11 } else { 5 };
+        let count = if matches!(case, Login::Local) { 12 } else { 5 };
         for i in 0..count {
             let (mut conn, _) = listener.accept().unwrap();
             conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -366,7 +390,7 @@ fn exercise_browser_login(case: Login) {
                     assert!(first.starts_with("POST /mcp "));
                     assert_eq!(
                         headers["authorization"],
-                        if i == 10 {
+                        if i >= 10 {
                             "Bearer second-access"
                         } else {
                             "Bearer first-access"
@@ -391,6 +415,10 @@ fn exercise_browser_login(case: Login) {
                             assert_eq!(message["method"], "tools/call");
                             status = "401 Unauthorized";
                             json!({})
+                        }
+                        11 => {
+                            assert_eq!(message["method"], "tools/list");
+                            json!({"tools":[{"name":"updated","inputSchema":{"type":"object"}}]})
                         }
                         _ => {
                             assert_eq!(message["params"]["name"], "search");
@@ -450,6 +478,18 @@ fn exercise_browser_login(case: Login) {
     let host = Host::new(cfg.clone());
     let mut handler = host.handler("codex".into(), root.path().into());
     assert_eq!(handler.tools()[0].name, "issues__search");
+    // A quiet HTTP server still gets a bounded refresh on reuse. Check
+    // the deadline without sleeping or altering the machine's clock.
+    let current = cfg.read().unwrap().find("issues").unwrap().clone();
+    let directory = sheprd_client::local_path::home_dir().unwrap_or_else(|| cfg.directory.clone());
+    host.with(&current, directory, |up| {
+        let now = Instant::now();
+        assert!(!up.refresh_due(now));
+        assert!(up.refresh_due(now + Duration::from_secs(61)));
+        Ok(())
+    })
+    .unwrap();
+    let before = handler.tools_revision();
     let result = handler
         .call_value(Call {
             name: "issues__search".into(),
@@ -458,6 +498,9 @@ fn exercise_browser_login(case: Login) {
         })
         .unwrap();
     assert_eq!(result["content"][0]["text"], "done");
+    assert_ne!(handler.tools_revision(), before);
+    assert_eq!(handler.tools()[0].name, "issues__updated");
+    assert_eq!(handler.tools()[0].name, "issues__updated");
     server.join().unwrap();
     let (_, vault) = cfg.vault().unwrap();
     assert!(

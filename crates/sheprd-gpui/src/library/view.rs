@@ -157,6 +157,11 @@ impl SheprdWindow {
                 let _ = view.update(cx, |this, cx| this.lay_out_library(list_width, cx));
             });
         }
+        if let Some(viewer) = &page.viewer {
+            return section
+                .child(self.render_library_viewer(&look, page, viewer, body_width, cx))
+                .into_any_element();
+        }
         // With no room beside the list, the item picked takes its place.
         if !wide && page.inspecting && page.selected_item().is_some() {
             return section
@@ -506,13 +511,33 @@ impl SheprdWindow {
                 None => look.icon(kind_icon(item.kind), 28., theme.muted),
             })
             .children(badge(look, item).map(|badge| badge.right(px(6.)).bottom(px(6.))));
+        let picture = self.library_preview(picture, item, "grid", cx);
         cell(self.library_button("card", item, on, cx))
+            .relative()
             .flex()
             .flex_col()
             .gap(px(3.))
             .when(!page.compact, |card| card.p(px(6.)))
             .when(!on, |card| card.hover(move |card| card.bg(rgb(hover))))
             .child(picture)
+            .when(page.compact && super::drawable(item), |card| {
+                let id = item.id;
+                let name = format!("library-details-{id}");
+                card.child(
+                    look.compact_button(
+                        SharedString::from(name.clone()),
+                        fl!("orchestrator-tab-details"),
+                    )
+                    .debug_selector(move || name.clone())
+                    .absolute()
+                    .bottom(px(5.))
+                    .right(px(5.))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.select_library_item(id, cx);
+                    })),
+                )
+            })
             .when(!page.compact, |card| {
                 card.child(
                     div()

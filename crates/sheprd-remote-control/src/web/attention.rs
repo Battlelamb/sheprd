@@ -56,6 +56,7 @@ impl Default for Opened {
 /// What a chat's transcript says, beyond the layout.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ChatFacts {
+    pub(crate) deferred: bool,
     pub(crate) finish: Finish,
     pub(crate) questions: usize,
 }
@@ -243,7 +244,7 @@ impl Opened {
         let needing = asking
             .chain(blocked)
             .map(str::to_owned)
-            .chain(unread.iter().cloned())
+            .chain(unread.iter().filter(|pane| !chat(pane).deferred).cloned())
             .collect();
         Seen { needing, unread }
     }
@@ -322,6 +323,7 @@ impl State {
             let summary = link.summary();
             ChatFacts {
                 finish: summary.last_turn_ended_ms,
+                deferred: summary.inbox.is_some_and(|s| s.deferred()),
                 questions: summary.questions,
             }
         })

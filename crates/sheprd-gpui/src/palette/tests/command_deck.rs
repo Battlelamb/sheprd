@@ -475,6 +475,7 @@ fn chat_meta_extracts_permissions_structured_questions_snippets_and_live_times()
         id: PermissionId(2),
         options: Vec::new(),
         question: Some(Question {
+            file_token: None,
             header: Some("Strategy".into()),
             multiple: false,
             options: vec![

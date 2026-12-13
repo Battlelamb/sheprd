@@ -32,6 +32,7 @@ fn user_kind() -> EntryKind {
 
 fn ended_kind() -> EntryKind {
     EntryKind::Turn(TurnSummary {
+        patch: None,
         ended_ms: None,
         duration_ms: 1_000,
         end: TurnEnd::Done,

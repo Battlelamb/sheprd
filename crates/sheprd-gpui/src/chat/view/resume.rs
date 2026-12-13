@@ -1,4 +1,4 @@
-//! The `/resume` picker over the composer: a search field, then the
+//! The composer picker shared by `/resume` and `/suggestions`. Resume lists the
 //! project's earlier sessions, newest first, as two lines each: the title,
 //! marked when a chat already runs it, then the agent, branch, message
 //! count, and when it last changed.
@@ -13,7 +13,7 @@ use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
 
-/// The popover's width; narrower panes clip it as they clip the menus.
+/// Maximum width of either composer picker.
 const WIDTH: f32 = 420.;
 
 /// What a row's second line says of `row`, `now` in Unix seconds.
@@ -29,51 +29,109 @@ pub(in crate::chat) fn details(row: &Resumable, now: i64) -> String {
 }
 
 impl SheprdWindow {
-    /// The picker while [`Menu::Resume`] is open over `chat`.
-    pub(super) fn render_chat_resume(
+    /// Both slash pickers keep the search field above their scrolling rows.
+    pub(super) fn render_chat_picker(
         &self,
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if chat.menu != Some(Menu::Resume) {
-            return None;
-        }
+        let (name, suggestions) = match chat.menu.as_ref()? {
+            Menu::Resume => ("resume", None),
+            Menu::Suggestions(rows) => ("suggestions", Some(rows)),
+            _ => return None,
+        };
         let theme = &self.theme;
-        let pane_id = chat.target.pane_id.clone();
         let search = chat.menu_search.as_ref().map(|(search, _)| search.clone());
         let query = search
             .as_ref()
             .map(|search| search.read(cx).text().to_owned())
             .unwrap_or_default();
+        let search = div()
+            .flex_none()
+            .debug_selector(move || format!("chat-{name}-search"))
+            .mx(px(4.))
+            .mb(px(4.))
+            .px(px(6.))
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .rounded(px(corners::SMALL))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .bg(rgb(theme.background))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(search);
+        let mut rows = Vec::new();
+        let note = match suggestions {
+            Some(found) => self.chat_suggestion_rows(chat, found, &query, &mut rows, cx),
+            None => self.chat_resume_rows(chat, &query, &mut rows, cx),
+        };
+        rows.extend(note.map(|note| {
+            div()
+                .debug_selector(move || format!("chat-{name}-none"))
+                .px(px(8.))
+                .py(px(4.))
+                .text_color(rgb(theme.muted))
+                .child(note)
+                .into_any_element()
+        }));
+        Some(
+            div()
+                .absolute()
+                .bottom(relative(1.))
+                .left(px(12.))
+                .right(px(12.))
+                .max_w(px(WIDTH))
+                .child(
+                    div()
+                        .id(format!("chat-{name}-popover"))
+                        .debug_selector(move || format!("chat-{name}-popover"))
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .flex()
+                        .flex_col()
+                        .p(px(4.))
+                        .rounded(px(corners::CONTROL))
+                        .border_1()
+                        .border_color(rgb(theme.active))
+                        .bg(rgb(theme.surface))
+                        .shadow_md()
+                        .child(search)
+                        .child(
+                            div()
+                                .id(format!("chat-{name}-rows"))
+                                .flex()
+                                .flex_col()
+                                .max_h(px(340.))
+                                .overflow_y_scroll()
+                                .children(rows),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn chat_resume_rows(
+        &self,
+        chat: &ChatPane,
+        query: &str,
+        rows: &mut Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let theme = &self.theme;
+        let pane_id = chat.target.pane_id.clone();
         let small = self.chat_small_text();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| {
                 i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
             });
-        let mut rows: Vec<AnyElement> = vec![
-            div()
-                .debug_selector(|| "chat-resume-search".into())
-                .mx(px(4.))
-                .mb(px(4.))
-                .px(px(6.))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .rounded(px(corners::SMALL))
-                .border_1()
-                .border_color(rgb(theme.active))
-                .bg(rgb(theme.background))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(search)
-                .into_any_element(),
-        ];
-        let note = match self.chat_resumable(chat) {
+        match self.chat_resumable(chat) {
             Listed::Loading => Some(fl!("chat-resume-loading")),
             Listed::Failed(why) => Some(fl!("chat-resume-failed", error = why)),
             Listed::Rows(found) => {
                 let mut any = false;
-                for (index, row) in matching(found, &query).enumerate() {
+                for (index, row) in matching(found, query).enumerate() {
                     any = true;
                     let open = self.chat_running(&row.session).is_some();
                     let title = row.title.as_deref().map_or_else(
@@ -137,47 +195,6 @@ impl SheprdWindow {
                     (false, false) => Some(fl!("chat-resume-no-match")),
                 }
             }
-        };
-        rows.extend(note.map(|note| {
-            div()
-                .debug_selector(|| "chat-resume-none".into())
-                .px(px(8.))
-                .py(px(4.))
-                .text_color(rgb(theme.muted))
-                .child(note)
-                .into_any_element()
-        }));
-        Some(
-            div()
-                .absolute()
-                .bottom(relative(1.))
-                .left(px(12.))
-                .w(px(WIDTH))
-                .child(
-                    div()
-                        .id("chat-resume-popover")
-                        .debug_selector(|| "chat-resume-popover".into())
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .flex()
-                        .flex_col()
-                        .p(px(4.))
-                        .rounded(px(corners::CONTROL))
-                        .border_1()
-                        .border_color(rgb(theme.active))
-                        .bg(rgb(theme.surface))
-                        .shadow_md()
-                        .child(
-                            div()
-                                .id("chat-resume-rows")
-                                .flex()
-                                .flex_col()
-                                .max_h(px(340.))
-                                .overflow_y_scroll()
-                                .children(rows),
-                        ),
-                )
-                .into_any_element(),
-        )
+        }
     }
 }

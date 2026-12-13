@@ -116,13 +116,23 @@ impl SettingsWindow {
                         fl!("settings-general-window-controls"),
                     )
                     .description(fl!("settings-general-window-controls-description"))
-                    .last()
                     .switch(self.preference_toggle(
                         "general-window-controls-toggle",
                         self.config.show_window_controls,
                         Preference::ShowWindowControls(!self.config.show_window_controls),
                         cx,
                     )),
+                )
+                .child(
+                    ui::row(theme, "general-xwayland", fl!("settings-general-xwayland"))
+                        .description(fl!("settings-general-xwayland-description"))
+                        .last()
+                        .switch(self.preference_toggle(
+                            "general-xwayland-toggle",
+                            self.config.use_xwayland,
+                            Preference::UseXwayland(!self.config.use_xwayland),
+                            cx,
+                        )),
                 )
             });
 

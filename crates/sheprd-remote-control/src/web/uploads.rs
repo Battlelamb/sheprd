@@ -40,12 +40,22 @@ pub(crate) enum Error {
     TooLarge,
     #[error("that attachment is no longer available; attach it again")]
     UnknownUpload,
-    #[error("could not store the picture")]
+    #[error("could not store the upload")]
     Write(#[source] std::io::Error),
     // keep-sorted end
 }
 
+/// Staging an answer does not authorize using it in another request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct AnswerScope {
+    pub device: crate::control::DeviceId,
+    pub pane: String,
+    pub permission: sheprd_chat_protocol::PermissionId,
+    pub token: sheprd_chat_protocol::CommandId,
+}
+
 struct Upload {
+    answer: Option<AnswerScope>,
     path: PathBuf,
     created_ms: u64,
 }
@@ -104,7 +114,7 @@ impl Uploads {
         }
         let kind = sniff(bytes).ok_or(Error::NotAnImage)?;
         let name = format!("{id}.{}", extension(kind));
-        self.keep(id, &name, bytes, now_ms)
+        self.keep(id, &name, bytes, now_ms, None)
     }
 
     /// Stores any file a phone drops on a terminal under the name it had,
@@ -121,12 +131,34 @@ impl Uploads {
             return Err(Error::FileTooLarge);
         }
         let name = format!("{id}-{}", file_name(name));
-        self.keep(id, &name, bytes, now_ms)
+        self.keep(id, &name, bytes, now_ms, None)
+    }
+
+    pub(super) fn store_answer(
+        &self,
+        scope: AnswerScope,
+        id: String,
+        name: &str,
+        bytes: &[u8],
+        now_ms: u64,
+    ) -> Result<String, Error> {
+        if bytes.len() > MAX_FILE {
+            return Err(Error::FileTooLarge);
+        }
+        let name = format!("{id}-{}", file_name(name));
+        self.keep(id, &name, bytes, now_ms, Some(scope))
     }
 
     /// Writes `bytes` as `name` and remembers it by `id`, dropping the
     /// oldest upload past the bound.
-    fn keep(&self, id: String, name: &str, bytes: &[u8], now_ms: u64) -> Result<String, Error> {
+    fn keep(
+        &self,
+        id: String,
+        name: &str,
+        bytes: &[u8],
+        now_ms: u64,
+        answer: Option<AnswerScope>,
+    ) -> Result<String, Error> {
         self.prune(now_ms);
         private_dir(&self.dir).map_err(Error::Write)?;
         let path = self.dir.join(name);
@@ -144,6 +176,7 @@ impl Uploads {
         uploads.insert(
             id.clone(),
             Upload {
+                answer,
                 path,
                 created_ms: now_ms,
             },
@@ -170,9 +203,19 @@ impl Uploads {
 
     /// Where the upload `id` names was written, while it is still kept.
     pub(crate) fn path(&self, id: &str, now_ms: u64) -> Result<PathBuf, Error> {
+        self.scoped_path(id, now_ms, None)
+    }
+
+    pub(super) fn scoped_path(
+        &self,
+        id: &str,
+        now_ms: u64,
+        scope: Option<&AnswerScope>,
+    ) -> Result<PathBuf, Error> {
         let uploads = self.uploads.lock().unwrap_or_else(PoisonError::into_inner);
         uploads
             .get(id)
+            .filter(|upload| upload.answer.as_ref() == scope)
             .filter(|upload| now_ms.saturating_sub(upload.created_ms) < LIFETIME_MS)
             .map(|upload| upload.path.clone())
             .ok_or(Error::UnknownUpload)

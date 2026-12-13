@@ -32,6 +32,9 @@ herdr-core terminal of its new worktree.
    which can only use `sh` and `notify`).
 3. Run `sheprd-automate check FILE` and fix every error it names; read the
    plan it prints and check every branch says what the user asked.
+   For an unsaved draft, pipe its Luau to `sheprd-automate check-draft NAME --json`.
+   It returns the exact source hash, plan text and `uses_run` flag without
+   saving or approving anything.
 4. Show the user the plan, then make sure the repository is registered:
    `sheprd-automate repo add PATH` (once per repository and host).
 5. Ask the user to approve it. Run `sheprd automation approve FILE` to open
@@ -88,6 +91,16 @@ at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
 (unique). Times use the host's zone unless `tz` names one.
+
+For a single linked GitHub PR and a specific native chat, use the paired
+phone’s **Watch for changes** flow. It generates an interval and a
+`chat_task` with a host-issued session fingerprint. Preserve its literal
+checkout, branch, workspace, chat and event choices when editing. Never guess
+a fingerprint or replace a missing chat with another agent. The same step
+without a watch pins a scheduled task to one open checkout and optionally a
+conversation. The chat must support guarded scheduled prompts. If it refuses
+one, check the destination and chat version before resuming. Never retry
+with an unguarded prompt. Check the full plan again and leave approval to the person.
 
 For work per pull request (keep a PR green, nudge its agent), declare the
 trigger with `for_each = "pr"` instead of looping: the handler runs once

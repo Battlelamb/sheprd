@@ -22,6 +22,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.sheprd.model.GitPullHandoff
 import org.sheprd.model.Home
 import org.sheprd.model.SheprdJson
 import java.util.concurrent.TimeUnit
@@ -48,6 +49,8 @@ data class GitHubPullSummary(
     val commentsCount: Int = 0,
     val updatedAt: String = "",
     val createdAt: String = "",
+    // Preserve the publication guard when restoring the navigation stack.
+    val publication: GitPullHandoff? = null,
 ) {
     val id: String get() = "$host/$owner/$repo#$number"
     val fullRepo: String get() = "$owner/$repo"
@@ -154,6 +157,7 @@ data class PullRequestDetail(
     val comments: List<PullRequestComment> = emptyList(),
     val checks: List<PullRequestCheckItem> = emptyList(),
     val changedFiles: Int = 0,
+    val headOid: String? = null,
 )
 
 @Serializable
@@ -186,6 +190,10 @@ class GitHubClient(
         .readTimeout(20, TimeUnit.SECONDS)
         .build(),
 ) {
+    val projects = ProjectTasks(http)
+
+    val reviews = HostedReviewApi(http)
+
     suspend fun fetchPullLists(token: String, host: String = "github.com"): PullRequestLists =
         withContext(Dispatchers.IO) {
             val query = """
@@ -226,6 +234,23 @@ class GitHubClient(
         )
     }
 
+    suspend fun contextPulls(token: String, host: String, owner: String, repo: String): List<GitHubPullSummary> =
+        withContext(Dispatchers.IO) {
+            val query = """
+                query(${'$'}owner: String!, ${'$'}repo: String!) {
+                  repository(owner: ${'$'}owner, name: ${'$'}repo) {
+                    pullRequests(first: 50, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+                      nodes { number title url state headRefName }
+                    }
+                  }
+                }
+            """.trimIndent()
+            val root = graphql(host, token, query, buildJsonObject { put("owner", owner); put("repo", repo) })
+            val pulls = root["data"].asObj()?.get("repository").asObj()?.get("pullRequests").asObj()
+                ?: error("Repository unavailable")
+            pulls["nodes"].asArr().orEmpty().mapNotNull { it.asObj()?.let { node -> parsePrNode(node, host, owner, repo) } }
+        }
+
     suspend fun fetchPullDetail(
         token: String,
         host: String,
@@ -238,7 +263,7 @@ class GitHubClient(
               repository(owner: ${"$"}owner, name: ${"$"}repo) {
                 pullRequest(number: ${"$"}number) {
                   number title url body isDraft state additions deletions changedFiles updatedAt createdAt
-                  baseRefName headRefName mergeable reviewDecision mergeStateStatus
+                  baseRefName headRefName headRefOid mergeable reviewDecision mergeStateStatus
                   author { login }
                   comments(last: 30) {
                     totalCount
@@ -323,6 +348,7 @@ class GitHubClient(
         }
         PullRequestDetail(
             summary = summary,
+            headOid = pr["headRefOid"].asPrim()?.contentOrNull,
             body = pr["body"].asPrim()?.contentOrNull.orEmpty(),
             baseBranch = pr["baseRefName"].asPrim()?.contentOrNull ?: "main",
             headBranch = pr["headRefName"].asPrim()?.contentOrNull.orEmpty(),
@@ -398,6 +424,7 @@ class GitHubClient(
     ): IssueDetail = withContext(Dispatchers.IO) {
         val query = """
             query(${"$"}owner: String!, ${"$"}repo: String!, ${"$"}number: Int!) {
+              viewer { login }
               repository(owner: ${"$"}owner, name: ${"$"}repo) {
                 nameWithOwner
                 issue(number: ${"$"}number) {
@@ -755,6 +782,7 @@ class GitHubClient(
             val safeUrl = GitHubTextSanitizer.validHttpsUrl(rawUrl) ?: "https://$host/$owner/$repo/issues/$number"
 
             return IssueDetail(
+                viewerLogin = GitHubTextSanitizer.validName(root["data"].asObj()?.get("viewer").asObj()?.get("login").asPrim()?.contentOrNull),
                 id = GitHubTextSanitizer.validNodeId(issueObj["id"].asPrim()?.contentOrNull),
                 host = host,
                 owner = owner,

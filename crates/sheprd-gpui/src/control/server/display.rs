@@ -29,6 +29,51 @@ pub(super) fn serve(
 ) {
     let Call { caller, op } = call;
     match op {
+        DisplayOp::Device { target, pane, mode } => {
+            let mut task = None;
+            let response = in_window(&caller, cx, |view, _, cx| {
+                let Some(local) = pane.or_else(|| caller.pane_id.clone()) else {
+                    return Response::error(
+                        ErrorCode::InvalidRequest,
+                        "Pass --pane with the agent chat ID",
+                    );
+                };
+                let Some(remote) = view
+                    .core_terminals
+                    .remote_pane_id(&local)
+                    .filter(|_| view.has_live_display_pane(&local))
+                else {
+                    return Response::error(ErrorCode::NotFound, "Chat pane not found");
+                };
+                task = Some(crate::display::simulator::command(
+                    target, local, remote, mode, cx,
+                ));
+                Response::Done {
+                    message: String::new(),
+                }
+            });
+            let Some(task) = task else {
+                incoming.respond(response);
+                return;
+            };
+            let slot = Arc::new(Mutex::new(None));
+            let writer = slot.clone();
+            cx.spawn(async move |_| {
+                let result = task.await;
+                *writer.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+            })
+            .detach();
+            watches.add(
+                incoming,
+                Duration::from_secs(DISPLAY_WAIT_SECONDS),
+                move |_| slot.lock().unwrap_or_else(PoisonError::into_inner).take(),
+                Response::error(
+                    ErrorCode::Timeout,
+                    "Device operation timed out. Check before retrying.",
+                ),
+                cx,
+            );
+        }
         DisplayOp::List { host } => {
             let resolved = in_window(&caller, cx, |view, _, _| {
                 match resolve_route(view, host.as_deref()) {

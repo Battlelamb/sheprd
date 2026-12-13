@@ -130,6 +130,12 @@ struct AgentPanel: View {
                     case .pullRequests:
                         let listed = transcript.pullRequests(ownPage: branchPullRequest?.url)
                         ChatPullRequestList(own: listed.own, ownTone: branchPullRequest?.tone, mentioned: listed.mentioned)
+                        if let own = listed.own, !transcript.readOnly {
+                            NavigationLink {
+                                AutomationScreen(device: key.device, watchPane: key.pane,
+                                    watch: AutomationWatch(slug: own.repo, number: own.number))
+                            } label: { Label("Watch for changes · #\(own.number)", systemImage: "eye") }
+                        }
                     }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))

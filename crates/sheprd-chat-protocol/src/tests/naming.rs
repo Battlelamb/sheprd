@@ -32,6 +32,7 @@ fn turn(id: u64, end: TurnEnd) -> Entry {
     entry(
         id,
         EntryKind::Turn(TurnSummary {
+            patch: None,
             duration_ms: 1,
             ended_ms: None,
             end,

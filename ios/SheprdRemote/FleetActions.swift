@@ -1,6 +1,11 @@
 import Foundation
 import SheprdRemoteCore
 
+private struct ReadFailures: LocalizedError {
+    let messages: [String]
+    var errorDescription: String? { messages.joined(separator: "\n") }
+}
+
 /// What the phone asks a computer to do to its chats, tabs, and
 /// workspaces, each one call to the daemon at the address its link uses.
 extension Fleet {
@@ -108,12 +113,19 @@ extension Fleet {
 
     /// Marks `keys` read or unread, one request per computer.
     func setRead(_ read: Bool, for keys: [PaneKey]) async throws {
+        var failures: [String] = []
         for (device, keys) in Dictionary(grouping: keys, by: \.device) {
             let panes = keys.map(\.pane)
-            try await call(device) { client, token in
-                try await client.setRead(read, panes: panes, bearer: token)
+            do {
+                try await call(device) { client, token in
+                    try await client.setRead(read, panes: panes, bearer: token)
+                }
+            } catch {
+                let computer = machines.first { $0.id == device }?.computer.name ?? device
+                failures.append("\(computer) — \(error.localizedDescription)")
             }
         }
+        if !failures.isEmpty { throw ReadFailures(messages: failures) }
     }
 
     /// Asks for a chat's row summary; every phone's list shows it when the

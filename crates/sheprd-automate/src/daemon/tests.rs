@@ -171,3 +171,36 @@ fn runs_with_an_input_start_only_triggers_of_its_kind() {
     assert_eq!(input_trigger(&plan, None, &spaces), Some(2));
     assert_eq!(input_trigger(&plan, Some("gate"), &spaces), None);
 }
+
+#[test]
+fn inbox_one_shot_uses_the_normal_daemon_and_loses_authority_on_shutdown() {
+    use sheprd_chat_protocol::inbox::Ticket;
+    let fixture = Fixture::new();
+    fixture.settings();
+    let paths = fixture.paths.clone();
+    let dir = paths
+        .worktree_rail
+        .as_ref()
+        .unwrap()
+        .with_file_name("chat-recovery");
+    let store = fixture.store();
+    let daemon = thread::spawn(move || serve(&paths));
+    let ms = || u64::try_from(Timestamp::now().as_millisecond()).unwrap();
+    let mut ticket = None;
+    let active = wait_for(Duration::from_secs(8), || {
+        let now = ms();
+        ticket = Ticket::arm(&dir, now, now + 50).ok();
+        ticket.is_some()
+    });
+    let released = active
+        && wait_for(Duration::from_secs(8), || {
+            ticket.as_ref().unwrap().released(ms())
+        });
+    store
+        .push_request(&RequestKind::Shutdown, runner::now())
+        .unwrap();
+    daemon.join().unwrap().unwrap();
+    assert!(released);
+    assert!(!ticket.unwrap().released(ms()));
+    assert!(Ticket::arm(&dir, ms(), ms() + 1000).is_err());
+}

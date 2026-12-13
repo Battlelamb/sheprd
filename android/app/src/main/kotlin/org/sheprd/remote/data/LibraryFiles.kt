@@ -36,8 +36,9 @@ sealed interface LibraryFile {
  * listing is read), so they name the files.
  */
 class LibraryFiles internal constructor(private val fleet: FleetController, private val library: LibraryController) {
-    private val thumbs: File get() = File(fleet.repository.libraryCacheDir, "thumbs")
-    private val files: File get() = File(fleet.repository.libraryCacheDir, "files")
+    private val cache get() = fleet.repository.cache
+    private val thumbs get() = cache.thumbs
+    private val files get() = cache.files
 
     /** A screen of previews must not take every connection to a computer. */
     private val requests = Semaphore(4)
@@ -68,15 +69,28 @@ class LibraryFiles internal constructor(private val fleet: FleetController, priv
         return null
     }
 
+    /** Keep the local copy until decoding, saving, or passing it to another app finishes. */
+    suspend fun withFile(
+        entry: LibraryEntry,
+        handoff: Boolean = false,
+        onProgress: (Long, Long) -> Unit,
+        use: suspend (LibraryFile) -> Unit,
+    ) {
+        val kept = File(File(files, entry.id), entry.item.fileName)
+        cache.hold(kept, handoff).use { use(file(entry, kept, onProgress)) }
+    }
+
     /**
      * The item's file, asked of the computer it was sent on, then of the
      * others. [onProgress] hears the bytes read and the total, or -1.
      */
-    suspend fun file(entry: LibraryEntry, onProgress: (Long, Long) -> Unit = { _, _ -> }): LibraryFile = withContext(Dispatchers.IO) {
+    private suspend fun file(entry: LibraryEntry, kept: File, onProgress: (Long, Long) -> Unit): LibraryFile = withContext(Dispatchers.IO) {
         val item = entry.item
-        val kept = File(File(files, item.id), item.fileName)
         downloads.getOrPut(item.id) { Mutex() }.withLock {
-            if (kept.isFile) return@withLock LibraryFile.Ready(kept)
+            if (kept.isFile) {
+                kept.setLastModified(System.currentTimeMillis())
+                return@withLock LibraryFile.Ready(kept)
+            }
             if (item.purged) return@withLock LibraryFile.Purged
             if (DemoData.owns(item.host.id)) return@withLock demo(item, kept)
             var unreachable = false
@@ -91,7 +105,7 @@ class LibraryFiles internal constructor(private val fleet: FleetController, priv
                 try {
                     val (client, bearer) = fleet.sessionFor(device)
                     client.downloadLibraryFile(item.id, kept, bearer, onProgress)
-                    prune(files, MAX_FILES)
+                    cache.changed()
                     return@withLock LibraryFile.Ready(kept)
                 } catch (e: CancellationException) {
                     throw e
@@ -143,27 +157,14 @@ class LibraryFiles internal constructor(private val fleet: FleetController, priv
         try {
             file.parentFile?.mkdirs()
             file.writeBytes(bytes)
-            prune(thumbs, MAX_THUMBS)
+            cache.changed()
         } catch (_: IOException) {
             // It is read again next time.
-        }
-    }
-
-    /** Deletes the oldest files of [dir] until it holds at most [bound] bytes. */
-    private fun prune(dir: File, bound: Long) {
-        val kept = dir.walkTopDown().filter { it.isFile }.sortedByDescending { it.lastModified() }.toList()
-        var total = 0L
-        kept.forEachIndexed { index, file ->
-            total += file.length()
-            // The file just read stays, however large.
-            if (index > 0 && total > bound) file.delete()
         }
     }
 
     companion object {
         /** A preview's longest side on the computers (`sheprd_library::thumb`). */
         const val PREVIEW_SIDE = 480
-        private const val MAX_THUMBS = 48L * 1024 * 1024
-        private const val MAX_FILES = 256L * 1024 * 1024
     }
 }

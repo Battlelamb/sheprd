@@ -19,4 +19,6 @@ pub(crate) enum Menu {
     Automations,
     /// Earlier sessions of the chat's project, from `/resume`.
     Resume,
+    /// Previous suggestions from this chat, collected when the picker opens.
+    Suggestions(std::rc::Rc<[super::super::next_steps::Suggestion]>),
 }

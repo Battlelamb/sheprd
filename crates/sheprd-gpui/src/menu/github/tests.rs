@@ -183,7 +183,11 @@ fn connected_panel_is_content_sized_with_only_header_close(cx: &mut TestAppConte
         assert!(panel.size.height <= gpui::px(230.));
         assert!(cx.debug_bounds("github-status").is_none());
         assert!(cx.debug_bounds("github-close").is_none());
-        assert!(cx.debug_bounds("github-header-close").is_some());
+        let close = cx.debug_bounds("github-header-close").unwrap();
+        let azure = cx.debug_bounds("accounts-tab-azure").unwrap();
+        assert!(azure.right() <= close.left());
+        assert!(close.right() < panel.right());
+        assert_eq!(close.size, gpui::size(gpui::px(32.), gpui::px(32.)));
         // The mark is vector, so it is sharp at its header tab's size, and
         // the avatar slot stays square for a round crop.
         let mark = cx.debug_bounds("github-mark").unwrap();

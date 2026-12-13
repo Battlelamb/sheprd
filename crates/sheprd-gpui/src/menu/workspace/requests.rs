@@ -275,7 +275,7 @@ impl SheprdWindow {
     }
 
     pub(crate) fn submit_workspace_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Page::Dialog(action)) = self.menu.page else {
+        let Some(Page::Dialog(action)) = self.workspace_dialog_page() else {
             return;
         };
         if action == WorkspaceAction::Note {

@@ -360,7 +360,8 @@ impl SheprdWindow {
     /// every creation's answer.
     pub(crate) fn poll_creations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.creations.dismiss)
-            && self.menu.page == Some(crate::menu::Page::Dialog(WorkspaceAction::NewWorktree))
+            && self.workspace_dialog_page()
+                == Some(crate::menu::Page::Dialog(WorkspaceAction::NewWorktree))
         {
             self.dismiss_menu(window, cx);
         }

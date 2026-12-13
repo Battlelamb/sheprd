@@ -470,6 +470,13 @@ impl SheprdWindow {
     /// "New worktree" row would. When there is no source for one, a flash says
     /// why rather than the shortcut doing nothing visible.
     pub(crate) fn open_new_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.luau_new_worktree_open()
+            && let Some(source) = &mut self.menu.worktree
+        {
+            source.raise = source.raise.wrapping_add(1);
+            cx.notify();
+            return;
+        }
         if let Some(kept) = self.kept_in_front().map(str::to_owned) {
             self.open_workspace_menu(&kept, Point::default(), window, cx);
             let offered = self.workspace_items().iter().any(|(action, _)| {
@@ -809,8 +816,15 @@ impl SheprdWindow {
             return;
         }
         if action == WorkspaceAction::NewWorktree {
+            if let Some(picker) = &mut self.menu.dispatch {
+                picker.prefer_local();
+            }
             self.menu.landing = self.open_landing(cx);
             self.open_worktree_source(window, cx);
+            if self.luau_new_worktree_open() {
+                self.menu.page = None;
+                window.focus(&self.focus, cx);
+            }
             cx.notify();
             return;
         }

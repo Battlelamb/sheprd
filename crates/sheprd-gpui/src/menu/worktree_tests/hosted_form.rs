@@ -1,6 +1,41 @@
 use crate::menu::worktree_tests::*;
 use crate::{embed::NewWorktreeEdit, teleport::AgentKind, worktree_landing::Landing};
 
+#[gpui::test]
+fn standalone_worktree_keeps_main_input_free(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
+            view.endpoints[0].label = "Development Mac".into();
+            view.hosted = true;
+            view.luau_new_worktree = true;
+        });
+    });
+    open_dialog(&view, cx, true, Tab::New);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.menu.page.is_none());
+            assert!(view.focus.is_focused(window));
+            assert!(view.luau_new_worktree_open());
+            let form = view.hosted_new_worktree();
+            let local = &form["hosts"]["rows"][0];
+            assert_eq!(local["label"], crate::i18n::fl!("dispatch-local"));
+            assert_eq!(local["picked"], true);
+            view.open_new_worktree(window, cx);
+            let raised = view.hosted_new_worktree();
+            assert_eq!(raised["session"], form["session"]);
+            assert_ne!(raised["raise"], form["raise"]);
+            view.hosted_new_worktree_edit(NewWorktreeEdit::Tab("PR".into()), window, cx);
+            assert!(view.worktree_listing());
+            assert!(view.focus.is_focused(window));
+            view.hosted_new_worktree_edit(NewWorktreeEdit::Cancel, window, cx);
+            assert!(view.hosted_new_worktree().is_null());
+            assert!(view.focus.is_focused(window));
+        });
+    });
+}
+
 /// In Moonframe's window the layout draws the branch form from the state
 /// the window publishes, and its edits drive the window's own dialog, so
 /// creating runs as from the window's form.

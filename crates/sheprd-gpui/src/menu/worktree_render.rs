@@ -154,7 +154,18 @@ impl SheprdWindow {
 
     /// Keep the native input, keyboard handling and virtual list together.
     /// Moonframe owns the surrounding dialog and the form for a picked row.
-    pub(crate) fn render_hosted_worktree_listing(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_hosted_worktree_listing(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The tab action arrives on the main window. Focus search here,
+        // in the window that actually owns the native listing.
+        if let Some(source) = &self.menu.worktree
+            && !source.search.read(cx).focus.is_focused(window)
+        {
+            window.focus(&source.search.read(cx).focus.clone(), cx);
+        }
         let font = &self.config.ui;
         div()
             .size_full()
@@ -522,7 +533,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.menu.page != Some(Page::Dialog(WorkspaceAction::NewWorktree)) {
+        if self.workspace_dialog_page() != Some(Page::Dialog(WorkspaceAction::NewWorktree)) {
             return false;
         }
         if self

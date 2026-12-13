@@ -464,11 +464,11 @@ impl SheprdWindow {
         }
     }
 
-    /// The landing row for a new worktree dialog on the shown host, looking
+    /// The landing row for a new worktree on its initial destination, looking
     /// up its agents off the UI thread. `None` where the host cannot be
     /// scripted, so only its shell could be offered.
     pub(crate) fn open_landing(&mut self, cx: &mut Context<Self>) -> Option<Picker> {
-        self.landing_on(self.selected_endpoint, Remembered::landing(cx), cx)
+        self.landing_on(self.worktree_host_index()?, Remembered::landing(cx), cx)
     }
 
     fn landing_on(

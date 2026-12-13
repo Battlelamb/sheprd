@@ -398,7 +398,7 @@ impl SheprdWindow {
     pub(crate) fn poll_dispatch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         let dialog = matches!(
-            self.menu.page,
+            self.workspace_dialog_page(),
             Some(Page::Dialog(
                 crate::menu::WorkspaceAction::NewWorktree
                     | crate::menu::WorkspaceAction::NewWorkspace

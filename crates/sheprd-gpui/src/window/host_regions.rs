@@ -248,7 +248,7 @@ impl SheprdWindow {
                 }
             }
             Region::WorktreeListing if self.luau_new_worktree_open() && self.worktree_listing() => {
-                self.render_hosted_worktree_listing(cx)
+                self.render_hosted_worktree_listing(window, cx)
             }
             Region::Overlay => {
                 // See-through: it only holds what draws over the window.

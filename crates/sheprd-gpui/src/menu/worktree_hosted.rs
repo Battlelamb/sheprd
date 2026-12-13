@@ -21,13 +21,26 @@ use gpui::{Context, Window};
 use serde_json::{Value, json};
 
 impl SheprdWindow {
-    /// Whether a layout draws the open dialog: Moonframe's window, with the
-    /// stock layout or one that mounts the dialog's mod.
+    /// The standalone window keeps its worktree source without taking the
+    /// main window's menu page or intercepting terminal input.
     pub(crate) fn luau_new_worktree_open(&self) -> bool {
         self.hosted
             && self.luau_new_worktree
-            && self.menu.page == Some(Page::Dialog(WorkspaceAction::NewWorktree))
+            && matches!(
+                self.menu.page,
+                None | Some(Page::Dialog(WorkspaceAction::NewWorktree))
+            )
             && self.menu.worktree.is_some()
+    }
+
+    /// Worktree operations share the same submission and polling paths
+    /// whether the form lives in a separate window or a classic menu.
+    pub(crate) fn workspace_dialog_page(&self) -> Option<Page> {
+        if self.luau_new_worktree_open() {
+            Some(Page::Dialog(WorkspaceAction::NewWorktree))
+        } else {
+            self.menu.page
+        }
     }
 
     /// The open dialog for a layout to draw, or `null` while it draws none.
@@ -92,6 +105,7 @@ impl SheprdWindow {
         json!({
             // A new dialog's fields start empty: each opening has its own.
             "session": source.search.entity_id().as_u64(),
+            "raise": source.raise,
             "title": fl!("workspace-dialog-new-worktree-title"),
             "repo": target.label,
             "tabs": tabs,
@@ -158,7 +172,23 @@ impl SheprdWindow {
     /// The host picker's rows: the best hosts, then the rest while open.
     fn hosted_new_worktree_hosts(&self) -> Value {
         let Some(picker) = &self.menu.dispatch else {
-            return Value::Null;
+            // Even with a single host, say where the checkout will live.
+            let Some(host) = self.endpoints.get(self.selected_endpoint) else {
+                return Value::Null;
+            };
+            let label = if matches!(
+                host.connection.target,
+                sheprd_client::ConnectTarget::Local | sheprd_client::ConnectTarget::Session { .. }
+            ) && (self.live.local_daemon_peer || self.dispatch_keeps(&host.id))
+            {
+                fl!("dispatch-local")
+            } else {
+                host.label.clone()
+            };
+            return json!({
+                "rows": [{ "id": host.id, "label": label, "picked": true, "online": true, "fixed": true }],
+                "open": false, "rest": [],
+            });
         };
         let chosen = picker
             .picked()
@@ -171,7 +201,7 @@ impl SheprdWindow {
             let load = cpu(candidate);
             json!({
                 "id": candidate.endpoint_id,
-                "label": candidate.label,
+                "label": candidate.worktree_label(),
                 "cpu": load.map(|load| load.clamp(0., 100.) / 100.),
                 "level": load.map(cpu_level),
                 "spare": candidate
@@ -320,8 +350,19 @@ impl SheprdWindow {
                     picker.toggle(Slot::Dialog);
                 }
             }
-            NewWorktreeEdit::BaseList => self.toggle_worktree_base(window, cx),
-            NewWorktreeEdit::Base(row) => self.choose_worktree_base(row, window, cx),
+            NewWorktreeEdit::BaseList | NewWorktreeEdit::Base(_) => {
+                // The shared dropdown moves focus as it opens. The layout
+                // draws its own controls, so preserve the main window's focus.
+                let focus = window.focused(cx);
+                if let NewWorktreeEdit::Base(row) = edit {
+                    self.choose_worktree_base(row, window, cx);
+                } else {
+                    self.toggle_worktree_base(window, cx);
+                }
+                if let Some(focus) = focus {
+                    window.focus(&focus, cx);
+                }
+            }
             NewWorktreeEdit::Backend(key) => {
                 if let Some(choice) = Backend::parse(&key)
                     && self.dialog_backends().any(|offered| offered == choice)

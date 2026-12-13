@@ -146,6 +146,8 @@ pub(super) struct Branches {
 /// The dialog's tab state and the listings behind its tabs.
 pub(crate) struct WorktreeSource {
     pub(super) tab: Tab,
+    /// Explicit requests to bring the existing window forward.
+    pub(super) raise: u32,
     pub(crate) backend: Option<super::worktree_backend::Backend>,
     pub(super) backend_probe: Option<super::worktree_backend::installed::Probe>,
     /// The backend the last worktree was created on from this dialog, read
@@ -326,7 +328,7 @@ impl SheprdWindow {
     /// Whether the worktree comes from a listing on the current host,
     /// including while Moonframe shows its selection for review.
     pub(crate) fn worktree_listing(&self) -> bool {
-        self.menu.page == Some(Page::Dialog(WorkspaceAction::NewWorktree))
+        self.workspace_dialog_page() == Some(Page::Dialog(WorkspaceAction::NewWorktree))
             && self
                 .menu
                 .worktree
@@ -337,7 +339,7 @@ impl SheprdWindow {
     /// Whether the shared search field has focus, so typing belongs to it even
     /// while the branch form is showing.
     pub(crate) fn worktree_search_focused(&self, window: &gpui::Window, cx: &gpui::App) -> bool {
-        self.menu.page == Some(Page::Dialog(WorkspaceAction::NewWorktree))
+        self.workspace_dialog_page() == Some(Page::Dialog(WorkspaceAction::NewWorktree))
             && self
                 .menu
                 .worktree
@@ -348,7 +350,7 @@ impl SheprdWindow {
     /// Whether the branch form's name field has focus, so its typing, Enter
     /// aside, never reaches the branch draft.
     pub(crate) fn worktree_name_focused(&self, window: &gpui::Window, cx: &gpui::App) -> bool {
-        self.menu.page == Some(Page::Dialog(WorkspaceAction::NewWorktree))
+        self.workspace_dialog_page() == Some(Page::Dialog(WorkspaceAction::NewWorktree))
             && self
                 .menu
                 .worktree
@@ -417,6 +419,7 @@ impl SheprdWindow {
         let prompt = self.new_worktree_prompt(cx);
         self.menu.worktree = Some(WorktreeSource {
             tab: Tab::New,
+            raise: 0,
             backend: None,
             backend_probe: None,
             last_backend: crate::worktree_landing::Remembered::backend(cx),
@@ -567,23 +570,18 @@ impl SheprdWindow {
         let retry_branches = !source.branches.listed && !source.branches.loading;
         let list_checkouts = !source.checkouts.listed && source.checkouts.request.is_none();
         match tab {
-            Tab::New => window.focus(&self.menu.focus, cx),
-            Tab::Existing => {
-                if list_checkouts {
-                    self.list_checkouts(cx);
-                }
-                window.focus(&search.read(cx).focus.clone(), cx);
-            }
-            Tab::Branches => {
-                if retry_branches {
-                    self.list_branches(cx);
-                }
-                window.focus(&search.read(cx).focus.clone(), cx);
-            }
-            Tab::Items(_) => {
-                window.focus(&search.read(cx).focus.clone(), cx);
-                self.list_repo_items();
-            }
+            Tab::Existing if list_checkouts => self.list_checkouts(cx),
+            Tab::Branches if retry_branches => self.list_branches(cx),
+            Tab::Items(_) => self.list_repo_items(),
+            _ => {}
+        }
+        if self.menu.page.is_some() {
+            let focus = if tab == Tab::New {
+                self.menu.focus.clone()
+            } else {
+                search.read(cx).focus.clone()
+            };
+            window.focus(&focus, cx);
         }
         self.refresh_worktree_landing_host(cx);
         cx.notify();

@@ -89,6 +89,33 @@ fn a_repository_the_sign_in_cannot_see_says_which_and_why() {
 }
 
 #[test]
+fn only_an_app_refusal_of_the_merge_itself_offers_another_sign_in() {
+    let mut errors = json!([{
+        "type": "FORBIDDEN", "path": ["mergePullRequest"],
+        "message": "Resource not accessible by integration"
+    }]);
+    let denied = |errors: &Value, kind: &str| {
+        matches!(
+            query_error(errors, None, kind, None),
+            Error::PrActions(crate::pr_actions::Error::AppMergeDenied)
+        )
+    };
+    assert!(denied(&errors, "github_app_user"));
+    assert!(!denied(&errors, "oauth_app"));
+    assert!(!denied(&json!([errors[0], errors[0]]), "github_app_user"));
+    errors[0]["type"] = "RATE_LIMITED".into();
+    assert!(!denied(&errors, "github_app_user"));
+    errors[0]["type"] = "FORBIDDEN".into();
+    for path in [
+        json!(["mergePullRequest", "pullRequest"]),
+        json!(["addComment"]),
+    ] {
+        errors[0]["path"] = path;
+        assert!(!denied(&errors, "github_app_user"));
+    }
+}
+
+#[test]
 fn other_graphql_errors_show_github_reason() {
     // A missing pull request inside a visible repository is not a hidden one.
     let nested = json!([{

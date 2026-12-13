@@ -407,6 +407,15 @@ pub(super) fn query_error(
     {
         return Error::RateLimit { reset };
     }
+    // Only a refusal of the mutation itself is a merge permission failure.
+    // A nested field can fail even after GitHub has accepted the write.
+    if token_kind == "github_app_user"
+        && let [error] = listed
+        && error["type"] == "FORBIDDEN"
+        && error["path"] == serde_json::json!(["mergePullRequest"])
+    {
+        return crate::pr_actions::Error::AppMergeDenied.into();
+    }
     let hidden = listed.iter().any(|error| {
         error["type"].as_str() == Some("NOT_FOUND")
             && error["path"] == serde_json::json!(["repository"])

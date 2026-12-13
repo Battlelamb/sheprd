@@ -12940,6 +12940,7 @@ dependencies = [
  "mdns-sd",
  "p256 0.14.0",
  "percent-encoding",
+ "process-wrap",
  "pulldown-cmark",
  "qrcode",
  "quinn",

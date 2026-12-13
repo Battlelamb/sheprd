@@ -227,28 +227,46 @@ fn sbpl_escape(path: &Path) -> String {
 
 #[cfg(target_os = "macos")]
 fn macos_sbpl_profile(program: &OsStr, rw_dirs: &[PathBuf], real_home: Option<&Path>) -> String {
+    // Default-deny all file reads and writes across the entire filesystem,
+    // allowing only minimal system runtime/certificate paths, the fresh empty
+    // per-turn temp directories, and the exact configured executable.
     let mut p = String::from(
         "(version 1)\n\
          (allow default)\n\
          (deny file-write*)\n\
+         (deny file-read-data)\n\
+         (deny file-read-metadata (subpath \"/Users\"))\n\
          (allow file-write* (literal \"/dev/null\"))\n\
-         (deny file-read* (subpath \"/Users\"))\n\
-         (deny file-read-data (subpath \"/tmp\"))\n\
-         (deny file-read-data (subpath \"/private/tmp\"))\n\
-         (deny file-read-data (subpath \"/private/var/folders\"))\n",
+         (allow file-read-data\n\
+           (literal \"/\")\n\
+           (subpath \"/System\")\n\
+           (subpath \"/usr\")\n\
+           (subpath \"/bin\")\n\
+           (subpath \"/sbin\")\n\
+           (subpath \"/dev\")\n\
+           (subpath \"/Library/Apple\")\n\
+           (subpath \"/Library/Frameworks\")\n\
+           (subpath \"/Library/Preferences/Logging\")\n\
+           (subpath \"/private/var/db/dyld\")\n\
+           (subpath \"/private/var/db/timezone\")\n\
+           (subpath \"/private/etc/ssl\")\n\
+           (literal \"/private/etc/resolv.conf\")\n\
+           (literal \"/private/etc/hosts\")\n\
+           (literal \"/private/etc/localtime\")\n\
+           (subpath \"/opt/homebrew\")\n\
+           (subpath \"/usr/local\"))\n",
     );
     if let Some(home) = real_home {
         let canon = fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
         p.push_str(&format!(
-            "(deny file-read* (subpath \"{}\"))\n",
+            "(deny file-read-metadata (subpath \"{}\"))\n",
             sbpl_escape(&canon)
         ));
     }
     for dir in rw_dirs {
         let esc = sbpl_escape(dir);
         p.push_str(&format!(
-            "(allow file-read* (subpath \"{esc}\"))\n\
-             (allow file-read-data (subpath \"{esc}\"))\n\
+            "(allow file-read-data (subpath \"{esc}\"))\n\
              (allow file-read-metadata (subpath \"{esc}\"))\n\
              (allow file-write* (subpath \"{esc}\"))\n"
         ));

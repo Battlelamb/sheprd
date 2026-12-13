@@ -648,6 +648,9 @@ if [ "${{CHECK_OS_SANDBOX:-0}}" = "1" ]; then
   if touch "{escaped}" >/dev/null 2>&1; then
     exit 7
   fi
+  if cat /etc/passwd >/dev/null 2>&1; then
+    exit 8
+  fi
 fi
 while IFS= read -r line; do
   case "$line" in

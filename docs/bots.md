@@ -38,9 +38,9 @@ apply. Sending, deleting, inviting and revoking stay in the interactive UI.
     `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`)
     or a custom ACP stdio command (`acp_command`, executed directly as argv
     without a shell). Each turn runs inside an OS-level filesystem sandbox
-    (`sandbox-exec` on macOS, `bwrap` on Linux) that blocks reading the host
-    home directory and blocks writes outside a fresh empty `0700` temporary
-    directory, with a cleared allowlisted environment (no host API keys,
+    (`sandbox-exec` on macOS, `bwrap` on Linux) with default-deny file reads
+    and writes outside minimal system runtime paths and a fresh empty `0700`
+    temporary directory, with a cleared allowlisted environment (no host API keys,
     tokens, or Sheprd/Herdr variables), no MCP servers, zero advertised ACP
     client capabilities (`fs` and `terminal` disabled), every
     `session/request_permission` request denied, all other agent-to-client RPC

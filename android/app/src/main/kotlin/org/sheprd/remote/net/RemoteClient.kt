@@ -17,7 +17,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -89,9 +88,11 @@ class UnauthorizedDeviceException : Exception("This device was unpaired or revok
 class RemoteClient(
     val origin: String,
     val fingerprint: Fingerprint,
+    events: okhttp3.EventListener = okhttp3.EventListener.NONE,
 ) {
     private val isLoopback = origin.startsWith("https://127.0.0.1:")
     private val client: OkHttpClient = PinnedTrustManager.buildClient(fingerprint, isLoopbackRelay = isLoopback)
+        .newBuilder().eventListener(events).build()
 
     internal suspend fun botChallenge(): BotChallenge = send("POST", "/api/v2/bots/challenge")
 
@@ -137,7 +138,7 @@ class RemoteClient(
      * as text, the lists inflated from the daemon's binary frames. A daemon
      * that predates compression ignores the query and sends text.
      */
-    fun openLiveSocket(bearer: String, listener: WebSocketListener): WebSocket {
+    internal fun openLiveSocket(bearer: String, listener: LiveSocketListener): WebSocket {
         val wsUrl = origin.replaceFirst("https://", "wss://") + "/api/v2/live?compress=deflate"
         val wsClient = client.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
         val req = Request.Builder()

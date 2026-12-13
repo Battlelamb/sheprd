@@ -52,7 +52,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -83,7 +82,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.repeatOnLifecycle
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -182,15 +183,11 @@ fun ChatScreen(
     }
     val meta by metaFlow.collectAsState(initial = ChatScreenMeta(title = fallbackTitle))
     val settings by fleet.settings.collectAsState()
-    val chatFlow = remember(key) { fleet.observeChat(key) }
+    val chatFlow = remember(key) { fleet.chatState(key) }
     val chatState by chatFlow.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-
-    DisposableEffect(key) {
-        onDispose { fleet.closeChat(key) }
-    }
 
     val item = meta.item
     val terminal = meta.terminal
@@ -390,7 +387,9 @@ fun ChatScreen(
     // Plan credit: the line under the composer, the factors in the settings, and a model for the draft.
     val creditFeed = remember(key) { ChatCreditFeed { words -> fleet.loadChatCredit(key, words) } }
     val credit by creditFeed.credit.collectAsState()
-    LaunchedEffect(creditFeed) { creditFeed.run() }
+    LaunchedEffect(creditFeed, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { creditFeed.run() }
+    }
     val creditTrigger = remember(transcript?.options, transcript?.status, transcript?.answering, transcript?.readOnly) {
         transcript?.takeUnless { it.readOnly }?.let(ChatCreditTrigger::of)
     }
@@ -462,10 +461,14 @@ fun ChatScreen(
     LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
         heldComponents(transcript?.entries, flatItems, promptsOnly)?.let { ChatComponents.store.retain(key, it) }
     }
-    // Their timers only run while the chat shows.
-    LifecycleStartEffect(key) {
+    // Keep the home feed for notifications, but stream the transcript only while visible.
+    LifecycleStartEffect(key, fleet) {
+        fleet.observeChat(key)
         ChatComponents.store.enter(key)
-        onStopOrDispose { ChatComponents.store.leave(key) }
+        onStopOrDispose {
+            fleet.closeChat(key)
+            ChatComponents.store.leave(key)
+        }
     }
     // A result a component put in the message box is the person's to send.
     LaunchedEffect(key) {

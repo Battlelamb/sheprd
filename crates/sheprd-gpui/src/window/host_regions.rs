@@ -18,6 +18,8 @@ pub enum Region {
     Build,
     SidebarActions,
     Worktrees,
+    /// Search and virtualized results inside the new worktree dialog.
+    WorktreeListing,
     Agents,
     /// The device picker under the sidebar's lists, as the sidebar ends with
     /// it, while `[sidebar] device_footer` shows it.
@@ -245,6 +247,9 @@ impl SheprdWindow {
                     Empty.into_any_element()
                 }
             }
+            Region::WorktreeListing if self.luau_new_worktree_open() && self.worktree_listing() => {
+                self.render_hosted_worktree_listing(cx)
+            }
             Region::Overlay => {
                 // See-through: it only holds what draws over the window.
                 let menu_bounds = self.menu.application_bar.content.clone();
@@ -430,7 +435,7 @@ impl SheprdWindow {
         root.extend(self.render_file_transfer(window, cx));
         root.extend(self.render_menu_leaving(window, cx));
         // A custom Luau picker handles the sheet it opened, and the layout's
-        // own new worktree dialog its form.
+        // new worktree dialog handles all its tabs.
         if self.menu.page.is_some() && !self.hosted_picker_open() && !self.luau_new_worktree_open()
         {
             root.extend([self.render_menu(window, cx).into_any_element()]);

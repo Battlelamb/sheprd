@@ -533,6 +533,7 @@ impl SheprdRegion {
         let region = match name {
             Some("activity") => Some(Region::ActivityBar),
             Some("activity_editor") => Some(Region::ActivityBarWithEditor),
+            Some("worktree_listing") => Some(Region::WorktreeListing),
             Some("worktrees") => Some(Region::Worktrees),
             Some("agents") => Some(Region::Agents),
             Some("sidebar_actions") => Some(Region::SidebarActions),

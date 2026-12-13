@@ -50,6 +50,7 @@ mod worktree_note;
 mod worktree_open;
 mod worktree_prompt;
 mod worktree_render;
+mod worktree_review;
 mod worktree_shortcut;
 mod worktree_source;
 #[cfg(test)]

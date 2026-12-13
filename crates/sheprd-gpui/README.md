@@ -163,12 +163,13 @@ are not restored. Geometry is stored in `window-state.json` under
 (`%LOCALAPPDATA%\herdr\gpui` on Windows when `HOME` is unset). Native
 test modes skip this state. Up to 64 main windows are restored.
 
-The Rust GitHub updater verifies signed archive manifests and presents a shared
-GPUI panel through **app updates** in the sidebar menu or **Herdr > Check for
-Updates...**. Background offers change the status version label without taking
-focus. **Download** and **Install Update** are separate approvals; closing the
-panel does not cancel work. Explicit **Cancel** requests cancellation.
-The panel shows archive download progress and an animated bar for work without a
+The Rust GitHub updater verifies signed archive manifests. Open the separate,
+resizable **App Updates** window from the status bar version, the sidebar menu,
+or **Check for Updates...**. You can keep using the workspace while it is open.
+Background offers change the status version label without taking focus.
+With automatic updates off, **Download** and **Install Update** are separate
+approvals. Closing the window leaves work running. **Cancel** requests cancellation.
+The window shows archive download progress and an animated bar for work without a
 known percentage. Homebrew-managed installs use `brew upgrade --cask` on their cask;
 if the installed version is behind the offer, `brew update` refreshes metadata
 before one retry. Linux distribution installs download the signed package matching

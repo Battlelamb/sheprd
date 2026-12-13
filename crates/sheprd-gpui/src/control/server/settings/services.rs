@@ -82,7 +82,7 @@ pub(super) fn update(cx: &mut App) -> Response {
         .unwrap_or_else(|_| no_window())
 }
 
-/// `update install`. Unconfirmed, it opens the window's update dialog and
+/// `update install`. Unconfirmed, it opens the App Updates window and
 /// the user decides there. Confirmed, the user approved it in the Sheprd
 /// that reached this machine over SSH, and the updater is stepped through
 /// download, install, and restart. A caller in one of this app's panes or
@@ -112,8 +112,7 @@ pub(super) fn install_update(caller: &Caller, confirmed: bool, cx: &mut App) -> 
                         "A dialog is open in the window; close it first",
                     );
                 }
-                view.open_app_update(false, window, cx);
-                view.menu.opened_without_user_gesture = view.menu.page.is_some();
+                view.request_update_confirmation(window, cx);
                 reply(&view.updater)
             })
             .unwrap_or_else(|_| no_window());

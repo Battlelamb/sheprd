@@ -1,9 +1,9 @@
-//! Recent beta changes and the latest stable release for the App Updates dialog
+//! Recent beta changes and the latest stable release for the App Updates window
 //! (`update_panel/reader.rs`), which opens from the status bar's version.
 //!
-//! The list is read from GitHub when the dialog opens and kept for every
+//! The list is read from GitHub when the window opens and kept for every
 //! window, so opening it again shows it at once. The version that ran when the
-//! dialog was last opened is kept on disk: releases after it are marked as new,
+//! window was last opened is kept on disk: releases after it are marked as new,
 //! which matters when betas install themselves several times a day.
 
 #[cfg(test)]
@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The version that ran when the dialog was last opened.
+/// The version that ran when the window was last opened.
 const SEEN_FILE: &str = "changelog-seen.json";
 /// One version, with room to spare.
 const SEEN_MAX_BYTES: u64 = 256;
@@ -36,7 +36,7 @@ pub(crate) struct Changelog {
     read: Option<(Instant, UpdateChannel)>,
     failed: Option<Failure>,
     loading: Option<Task<()>>,
-    /// What ran when the dialog was last opened before this launch.
+    /// What ran when the window was last opened before this launch.
     seen: Option<String>,
     seen_path: Option<PathBuf>,
 }
@@ -64,7 +64,7 @@ impl Changelog {
             seen_path,
             ..Self::default()
         });
-        // What comes after the version first run is new, dialog or not.
+        // Count changes after the first run even if the reader was never opened.
         if first {
             Self::mark_seen(cx);
         }
@@ -129,7 +129,7 @@ impl Changelog {
         self.failed.as_ref()
     }
 
-    /// The version that ran when the dialog was last opened, unless a later
+    /// The version that ran when the window was last opened, unless a later
     /// one than the running release.
     pub(crate) fn seen(&self) -> Option<&str> {
         self.seen
@@ -137,7 +137,7 @@ impl Changelog {
             .filter(|seen| !updater::is_newer(seen, &self.running))
     }
 
-    /// Whether `version` came out after the dialog was last opened.
+    /// Whether `version` came out after the window was last opened.
     pub(crate) fn is_new(&self, version: &str) -> bool {
         self.seen()
             .is_some_and(|seen| updater::is_newer(version, seen))
@@ -210,7 +210,7 @@ impl Changelog {
     }
 
     /// Keeps the running version as seen for the next launch. What is marked
-    /// as new stays so until then, so reopening the dialog shows the same.
+    /// as new stays so until then, so reopening the window shows the same.
     pub(crate) fn mark_seen(cx: &mut App) {
         // A local build has no version to compare with.
         if !updater::is_release(APP_VERSION) {

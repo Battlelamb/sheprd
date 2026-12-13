@@ -135,6 +135,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     let (since, caps) = match serde_json::from_value::<ClientMessage>(first) {
         Ok(ClientMessage::Hello {
             auth,
+            client,
             viewed,
             drafts,
             initial_tail,
@@ -142,9 +143,9 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
             revision,
             since,
             version,
-            ..
         }) if version == VERSION => {
             downgrade = Downgrade::new(revision, drafts, auth, viewed).with_lazy_media(lazy_media);
+            downgrade.inbox = matches!(client, sheprd_chat_protocol::ClientKind::RemoteInbox);
             // An older client starts from a snapshot, which tells its
             // downgrade what the client holds.
             let since = since.filter(|_| downgrade.current());

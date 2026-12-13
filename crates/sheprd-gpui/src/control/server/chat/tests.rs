@@ -32,6 +32,17 @@ fn code(response: &Response) -> Option<ErrorCode> {
 fn chat_requests_need_a_window(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         assert_eq!(
+            code(&serve(
+                call(ChatOp::Inbox {
+                    pane: None,
+                    action: None,
+                    until_ms: None
+                }),
+                cx
+            )),
+            Some(ErrorCode::NoWindow)
+        );
+        assert_eq!(
             code(&serve(call(ChatOp::Status), cx)),
             Some(ErrorCode::NoWindow)
         );

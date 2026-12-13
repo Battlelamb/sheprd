@@ -16,6 +16,7 @@ struct SessionSheet: View {
     /// The chat's plan credit, for each other choice's factor.
     var credit: ChatCreditFeed?
     /// The chat's pane is gone; the chat screen leaves with the sheet.
+    var history: (() -> Void)?
     let onClosed: () -> Void
     @State private var problem: String?
     @State private var confirmingClose = false
@@ -28,6 +29,7 @@ struct SessionSheet: View {
     @FocusState private var naming: Bool
     /// Share This Session is open.
     @State private var sharing = false
+    @Environment(\.dismiss) private var dismiss
 
     private var favoriteTarget: FavoriteTarget? {
         guard let item = model.fleet.chatItems.first(where: { $0.key == key }) else { return nil }
@@ -42,17 +44,31 @@ struct SessionSheet: View {
                     VStack(spacing: 14) {
                         nameCard()
                         contextCard(transcript)
-                        shareCard()
-                        if let harnesses = transcript.harnesses, harnesses.available.count > 1 {
-                            // A prompt this phone sent starts a turn before its echo arrives.
-                            agentTiles(harnesses, in: transcript, idle: !transcript.answering && store.outgoing.isEmpty)
+                        if let history, !transcript.readOnly {
+                            Button("Agent history and related chats", systemImage: "clock.arrow.circlepath", action: history)
                         }
-                        let settings = SessionSettings(transcript)
-                        if let mode = settings.mode { choiceCard(mode) }
-                        if let thinking = settings.thinking { choiceCard(thinking) }
-                        if !settings.others.isEmpty { optionsCard(settings.others) }
-                        autoAcceptCard(transcript)
-                        closeButton(transcript)
+                        if key.pane.hasPrefix("core:") {
+                            NavigationLink {
+                                ContinueChat(key: key, store: store, closeSession: { dismiss() })
+                            } label: {
+                                Label(transcript.readOnly ? "View move" : "Continue on another computer", systemImage: "arrow.left.arrow.right")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .card()
+                        }
+                        if !transcript.readOnly {
+                            shareCard()
+                            if let harnesses = transcript.harnesses, harnesses.available.count > 1 {
+                                // A prompt this phone sent starts a turn before its echo arrives.
+                                agentTiles(harnesses, in: transcript, idle: !transcript.answering && store.outgoing.isEmpty)
+                            }
+                            let settings = SessionSettings(transcript)
+                            if let mode = settings.mode { choiceCard(mode) }
+                            if let thinking = settings.thinking { choiceCard(thinking) }
+                            if !settings.others.isEmpty { optionsCard(settings.others) }
+                            autoAcceptCard(transcript)
+                            closeButton(transcript)
+                        }
                         if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
                     }
                     .padding(16)
@@ -411,5 +427,23 @@ private extension View {
         padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(tint.map { AnyShapeStyle($0.opacity(0.12)) } ?? AnyShapeStyle(.background.secondary), in: .rect(cornerRadius: 20))
+    }
+}
+
+struct ContextRing: View {
+    /// How full the context is; nil, an empty ring, before the agent says.
+    var percent: Int?
+    var size: CGFloat = 20
+    var lineWidth: CGFloat = 3
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.quaternary, lineWidth: lineWidth)
+            Circle().trim(from: 0, to: Double(percent ?? 0) / 100)
+                .stroke((percent ?? 0) > 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel(percent.map { "Context \($0) percent full" } ?? "Session")
     }
 }

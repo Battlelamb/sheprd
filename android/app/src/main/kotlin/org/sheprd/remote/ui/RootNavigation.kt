@@ -30,6 +30,29 @@ sealed class DetailRoute {
     @Serializable @SerialName("workspace")
     data class Workspace(val key: WorkspaceKey) : DetailRoute()
 
+    @Serializable @SerialName("files")
+    data class Files(val key: WorkspaceKey, val branch: String, val checkout: String,
+                     val path: String? = null, val line: Int? = null, val expectedHash: String? = null) : DetailRoute()
+
+    @Serializable @SerialName("automations")
+    data class Automations(
+        val device: String,
+        val workspace: String? = null,
+        val script: String? = null,
+        val run: Long? = null,
+        val editing: Boolean = false,
+        val watchPane: String? = null,
+        val watch: org.sheprd.model.AutomationWatch? = null,
+        val repo: String? = null,
+    ) : DetailRoute() {
+        // Keep the draft while visiting the author chat. Never put its text
+        // or the host's script in saved instance state.
+        @kotlinx.serialization.Transient
+        internal var returningDraft: org.sheprd.model.AutomationDraft? = null
+        @kotlinx.serialization.Transient
+        internal var authorPane: PaneKey? = null
+    }
+
     @Serializable @SerialName("changes")
     data class Changes(val key: WorkspaceKey) : DetailRoute()
 
@@ -42,6 +65,9 @@ sealed class DetailRoute {
 
     @Serializable @SerialName("pull")
     data class PullRequest(val pr: GitHubPullSummary) : DetailRoute()
+
+    @Serializable @SerialName("projects")
+    data object Projects : DetailRoute()
 
     @Serializable @SerialName("issue")
     data class Issue(val issue: GitHubIssueSummary) : DetailRoute()
@@ -63,6 +89,10 @@ sealed class DetailRoute {
 /** One screen in the detail stack; [id] tells two pushes of the same route apart. */
 @Serializable
 data class DetailEntry(val id: Long, val route: DetailRoute) {
+    // Downloaded pages belong to this stack entry. Never put them in a saved-state Bundle.
+    @kotlinx.serialization.Transient
+    internal val projectPages = if (route == DetailRoute.Projects) org.sheprd.remote.ui.github.ProjectPages() else null
+
     /** The key its saved UI state is kept under. */
     val stateKey: String get() = "detail:$id"
 }

@@ -110,12 +110,40 @@ impl Source {
         let Some(argv) = landing.chat_argv(&endpoint) else {
             return self.open_shell(cwd, place);
         };
+        self.run_chat(&argv, &endpoint, cwd, place)
+    }
+
+    /// A moved chat gets its own workspace and keeps the incoming thread.
+    pub(in crate::hub) fn receive_chat(
+        &self,
+        agent: Agent,
+        launcher: &Launcher,
+        cwd: &str,
+        thread: sheprd_chat_protocol::thread::ThreadId,
+    ) -> Result<String> {
+        let mut argv = launcher.argv(agent);
+        argv.splice(1..1, ["--thread".to_owned(), thread.to_string()]);
+        self.run_chat(
+            &argv,
+            &EndpointId::random().to_string(),
+            cwd,
+            Some(Place::New { cwd, title: None }),
+        )
+    }
+
+    fn run_chat(
+        &self,
+        argv: &[String],
+        endpoint: &str,
+        cwd: &str,
+        place: Option<Place<'_>>,
+    ) -> Result<String> {
         let mut labels = place_labels(place);
-        labels.insert(TOKEN, endpoint.as_str());
+        labels.insert(TOKEN, endpoint);
         self.run(&Run {
-            argv: &argv,
+            argv,
             cwd: Some(cwd).filter(|cwd| !cwd.is_empty()),
-            env: BTreeMap::from([(ENDPOINT_ENV, endpoint.as_str()), (PANE_ENV, "")]),
+            env: BTreeMap::from([(ENDPOINT_ENV, endpoint), (PANE_ENV, "")]),
             // Keep the tab and folder after an unexpected loss, as on desktop.
             // Core still ends normal exits and explicit kills. Chat projection
             // checks the foreground program, so a recovery shell is a terminal,

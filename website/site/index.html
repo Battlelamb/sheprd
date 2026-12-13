@@ -346,6 +346,7 @@
           <div class="panel-text">
             <p class="step-kicker">Let it work</p>
             <h3>Your agent, in a native chat or its own terminal.</h3>
+            <p>Your terminals keep running when you close Sheprd. Each pane reconnects to its original session, even if you <a href="/docs/terminals/">change the backend</a> for new terminals.</p>
             <p>Run Claude Code, Codex, Gemini, OpenCode, Copilot and the rest as they run in your terminal, or talk to them over ACP in a native chat. Beside the chat, the <strong>Context</strong> pane keeps the plan, sub-agents, shells, pull requests and changed files in view. When an agent needs permission, the question waits above the reply box.</p>
             <ul class="agents" aria-label="Agents with brand icons">
               <li><img src="assets/agent-claude.svg" alt="" width="20" height="20">Claude Code</li>
@@ -371,7 +372,7 @@
               <li>"Viewed" marks, search, huge-diff handling</li>
               <li>Annotate terminal output the same way</li>
             </ul>
-            <p class="caveat">Review works on local checkouts. For an agent in a Herdr 2 terminal, the button copies the notes for you to paste.</p>
+            <p class="caveat">Review works on local checkouts. If no agent is available, use Copy to paste the notes into a chat.</p>
           </div>
           <figure class="panel-fig">
             <a class="zoom" href="assets/shots/review-large.webp" aria-label="Enlarge the review screenshot"><img src="assets/shots/review.webp" width="1800" height="1090" loading="lazy" alt="Review changes tab for feat/rate-limit: a file tree, a diff of three files in src/auth with word-level highlights, and two numbered notes in a side panel."></a>
@@ -762,6 +763,7 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
       </table>
     </div>
     <div class="ft-cards" id="ft-cards" hidden></div>
+    <p class="note">As of <a href="https://github.com/sheprd-labs/sheprd/tree/90e9e14607f599630e8775542e31487ea7868453">December 12, 2026</a>, Sheprd spans 46 Rust crates, about 800,000 lines of production Rust and over 19,000 Rust tests.</p>
   </section>
 
   <section class="get" id="get" aria-labelledby="get-h">
@@ -798,7 +800,7 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
   <div class="colophon-inner">
     <img src="assets/paw.svg" alt="" width="44" height="44">
     <div>
-      <p><a href="/docs/">Read the guides</a> · <a href="https://github.com/sheprd-labs/sheprd/releases">Release notes</a> · <a href="https://github.com/sheprd-labs/sheprd">Source code</a></p>
+      <p><a href="/docs/">Read the guides</a> · <a href="https://github.com/sheprd-labs/sheprd/releases">Release notes</a> · <a href="https://github.com/sheprd-labs/sheprd">Source code</a> · <a href="https://github.com/sheprd-labs/sheprd/blob/main/LICENSE">Apache 2.0</a></p>
     </div>
   </div>
 </footer>

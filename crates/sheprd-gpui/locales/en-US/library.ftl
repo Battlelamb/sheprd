@@ -88,3 +88,5 @@ library-purge-done = { $count ->
        *[other] Purged { $count } files, { $size }.
     }
 library-this-computer = this computer
+library-viewer-actual = Actual size
+library-viewer-fit = Fit

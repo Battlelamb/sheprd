@@ -229,6 +229,7 @@ fn decision_kind(decision: &str) -> PermissionKind {
 
 pub(crate) fn question(question: &InputQuestion) -> Question {
     Question {
+        file_token: None,
         header: question.header.clone(),
         multiple: question.multi_select,
         options: question

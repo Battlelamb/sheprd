@@ -65,6 +65,17 @@ fn open(state: &Shared) {
 }
 
 #[tokio::test]
+async fn mobile_git_needs_a_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = with_workspace(dir.path());
+    let req = post(
+        "/api/v2/workspaces/w1/changes/git",
+        serde_json::json!({"action":"status"}),
+    );
+    assert_eq!(send(&state, req).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn every_route_needs_a_session() {
     let dir = tempfile::tempdir().unwrap();
     let state = with_workspace(dir.path());

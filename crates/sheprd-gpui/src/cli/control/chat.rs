@@ -4,6 +4,11 @@ use std::ffi::OsString;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatCommand {
+    Inbox {
+        pane: Option<String>,
+        action: Option<sheprd_chat_protocol::inbox::Action>,
+        until_ms: Option<u64>,
+    },
     /// The window's chat panes and how each shows.
     Status,
     /// Open a tab running a chat with `agent`, else the caller's own
@@ -118,6 +123,34 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
     };
     let switch = match verb.to_str() {
         Some("status" | "list") => return Ok(ChatCommand::Status),
+        Some("inbox") => {
+            use sheprd_chat_protocol::inbox::Action;
+            let pane = args.text_option("--pane")?;
+            let until_ms = args
+                .text_option("--until-ms")?
+                .map(|v| {
+                    v.parse::<u64>()
+                        .map_err(|_| CliError::InvalidValue("--until-ms"))
+                })
+                .transpose()?;
+            let action = match args.optional_text()?.as_deref() {
+                None => None,
+                Some("settle") => Some(Action::Settle),
+                Some("snooze") => Some(Action::Snooze),
+                Some("wake" | "reopen") => Some(Action::Wake),
+                Some("undo") => Some(Action::Undo),
+                Some("cancel") => Some(Action::Cancel),
+                _ => return Err(CliError::InvalidValue("chat inbox")),
+            };
+            if (action == Some(Action::Snooze)) != until_ms.is_some() {
+                return Err(CliError::InvalidValue("--until-ms"));
+            }
+            return Ok(ChatCommand::Inbox {
+                pane,
+                action,
+                until_ms,
+            });
+        }
         Some("shortcuts") => return Ok(ChatCommand::Shortcuts),
         Some("suggestions") => {
             return Ok(ChatCommand::Suggestions {

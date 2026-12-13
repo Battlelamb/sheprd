@@ -158,7 +158,20 @@ public actor PullRequestReader {
         source: Lenders,
         _ read: @Sendable (GitHubAPI, GitHubToken, String) async throws -> Value
     ) async -> Value? {
-        if let ownSignIn, host == Self.signInHost, let value = await own(ownSignIn, read) { return value }
+        await attemptWithOrigin(host: host, source: source) { api, token, login, _ in
+            try await read(api, token, login)
+        }
+    }
+
+    /// An equal viewer login alone does not establish that a read used phone credentials.
+    func attemptWithOrigin<Value: Sendable>(
+        host: GitHubHost, source: Lenders,
+        _ read: @Sendable (GitHubAPI, GitHubToken, String, Bool) async throws -> Value
+    ) async -> Value? {
+        if let ownSignIn, host == Self.signInHost,
+           let value = await own(ownSignIn, { api, token, login in
+               try await read(api, token, login, true)
+           }) { return value }
         for _ in 0..<2 {
             // A host GitHub asked to wait for is not read, nor a lease
             // fetched for it, until the wait is over.
@@ -166,7 +179,7 @@ public actor PullRequestReader {
                   let lease = try? await leases.lease(for: host, lenders: source.lenders, fetch: source.fetch)
             else { return nil }
             do {
-                return try await read(api, lease.token, lease.login)
+                return try await read(api, lease.token, lease.login, false)
             } catch GitHubError.unauthorized {
                 await leases.rejected(lease)
             } catch {

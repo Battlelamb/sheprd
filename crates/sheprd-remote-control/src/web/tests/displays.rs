@@ -39,6 +39,7 @@ async fn publishes_displays_and_serves_conditional_jpeg_frames() {
 
     let sessions = DisplaySessions {
         boot_id,
+        simulators: vec![],
         displays: vec![DisplaySession {
             id: "dsp-0102030405060708".into(),
             target: "android:R3CT10ABCDE".into(),
@@ -185,6 +186,7 @@ async fn direct_bound_display_wins_over_workspace_vm() {
     }));
     state.displays.send_replace(Arc::new(DisplaySessions {
         boot_id: boot.clone(),
+        simulators: vec![],
         displays: vec![DisplaySession {
             id: "dsp-pixel".into(),
             target: "android:emulator-5554".into(),
@@ -214,4 +216,71 @@ async fn direct_bound_display_wins_over_workspace_vm() {
     let (vm, display) = fragments::active_live_for(&state, &boot, "w1:other", "w1");
     assert_eq!(vm.as_ref().map(|m| m.name.as_str()), Some("workspace-vm"));
     assert!(display.is_none());
+}
+
+#[tokio::test]
+async fn simulator_live_requires_pairing_pane_boot_and_managed_input() {
+    use crate::control::device_live::{Answer, Session};
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let (device, token) = signed_in(&state, 8);
+    let id = "f558c705-c75d-4bde-ae11-f3db5cf02d44";
+    let mut snapshot = DisplaySessions {
+        boot_id: "old".into(),
+        displays: vec![],
+        simulators: vec![Session {
+            id: id.into(),
+            label: "Pixel".into(),
+            pane: "chat".into(),
+            ios: false,
+            managed: false,
+        }],
+    };
+    let post = |pane: &str, kind: &str, token: &str| {
+        HttpRequest::post(format!("/api/v2/simulators/{id}/live"))
+        .header(header::AUTHORIZATION,format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE,"application/json")
+        .body(Body::from(serde_json::json!({"session":"2a9c9059-1054-42da-8542-d77396337d65","pane":pane,"frame":0,"action":{"kind":kind}}).to_string())).unwrap()
+    };
+    state.displays.send_replace(Arc::new(snapshot.clone()));
+    assert_eq!(
+        send(&state, post("chat", "watch", &token)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    snapshot.boot_id = state.hub.layout().boot.clone();
+    state.displays.send_replace(Arc::new(snapshot));
+    assert_eq!(
+        send(&state, post("other", "watch", &token)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        !send(&state, post("chat", "watch", "bad"))
+            .await
+            .0
+            .is_success()
+    );
+    for op in ["claim", "rotate"] {
+        assert_eq!(
+            send(&state, post("chat", op, &token)).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    state.changes.seen();
+    let host = state.clone();
+    let worker = tokio::task::spawn_blocking(move || {
+        let ask = host
+            .changes
+            .take_simulator(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(ask.device, device);
+        assert_eq!(ask.target, id);
+        host.changes.answer_simulator(ask.id, Answer::Waiting);
+    });
+    let (status, _, body) = send(&state, post("chat", "watch", &token)).await;
+    worker.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<Answer>(&body).unwrap(),
+        Answer::Waiting
+    );
 }

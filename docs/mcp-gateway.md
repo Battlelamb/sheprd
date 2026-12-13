@@ -45,7 +45,9 @@ and switch between Claude, Codex and MCP-capable ACP agents. A tool called
 The gateway checks up to eight servers at once. After one second it returns
 the tools that are ready. If more tools arrive, it asks connected clients
 to list tools again. Clients that ignore these notifications may need a
-manual refresh or a new chat.
+manual refresh or a new chat. For HTTP servers, the first list or tool call
+after a minute refreshes the cached tools, even if the server sent no
+notification. An OAuth retry also invalidates the previous tool list.
 
 Never put secrets in a URL, command, arguments or regular environment
 settings. Sheprd saves those fields in the `[mcp]` table of `mcp.toml`

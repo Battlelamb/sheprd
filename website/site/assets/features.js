@@ -35,7 +35,7 @@
   // [area, name, description, status, where]
   var ROWS = [
     ["terminals", "Native terminal painting", "Sheprd draws terminal cells, splits, colors and cursors natively with Rust and GPUI.", "shipped", ""],
-    ["terminals", "Three terminal backends", "Mix Herdr 1, bundled Herdr 2 and tmux. Install tmux on the host to use it.", "shipped", ""],
+    ["terminals", "Choose your terminal backend", "Use the bundled backend or choose another, including tmux, in Settings → Tabs. Existing panes keep their original backend.", "shipped", "tmux must be installed on the host"],
     ["terminals", "Sessions outlive the window", "The terminal server owns every process. Close, detach or update the app and your agents keep running.", "shipped", ""],
     ["terminals", "Agent status everywhere", "Idle, working, blocked and done dots on every tab, row and badge, from the server's own snapshot.", "shipped", ""],
     ["terminals", "Find, copy mode, smooth scroll", "Scrollback search, a Vim-like keyboard copy mode, pixel-smooth scrolling and OSC 52 clipboard.", "shipped", ""],
@@ -84,7 +84,7 @@
     ["look", "Hundreds of themes", "Built-ins plus every Ghostty theme, live preview, favorites, light and dark pairs that follow the OS.", "shipped", ""],
     ["look", "Sidebar and tab layouts", "Comfortable, compact, superset, orca, minimal and more; seven tab styles; status indicator sets.", "shipped", ""],
     ["look", "Fonts, backdrop, contrast", "Four font roles, translucent or picture backdrops, Mica on Windows 11, and a contrast floor for app marks.", "shipped", ""],
-    ["look", "Rebind everything", "A shortcuts editor with per-platform profiles and Herdr prefix chords.", "shipped", ""],
+    ["look", "Rebind everything", "A shortcuts editor with per-platform profiles and prefix chords.", "shipped", ""],
     ["look", "Languages", "English and Korean, plus partial Japanese and Simplified Chinese with English fallback.", "source", "Desktop"],
     ["extend", "Mods in Luau", "Sandboxed scripts that add status items, sidebar sections, panels, palette commands or whole apps, live-reloaded.", "shipped", ""],
     ["extend", "Automations", "Scheduled Luau jobs that pull, test, start agents and notify, run only after you approve the exact script.", "shipped", ""],

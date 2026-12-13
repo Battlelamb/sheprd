@@ -18,6 +18,7 @@ fn tabs_are_listed_one_per_line() {
             opened_by: Some("w_1:p2".into()),
             caller: false,
             mirror: false,
+            phone_controlled: true,
             panes: Vec::new(),
             close_finished: None,
         },
@@ -31,13 +32,14 @@ fn tabs_are_listed_one_per_line() {
             opened_by: None,
             caller: false,
             mirror: false,
+            phone_controlled: false,
             panes: Vec::new(),
             close_finished: None,
         },
     ];
     assert_eq!(
         describe(&tabs),
-        "3\tweb\tDocs\thttps://a.test/\t(workspace w_1, opened by w_1:p2)\n\
+        "3\tweb\tDocs\thttps://a.test/\t(workspace w_1, opened by w_1:p2, phone controlling)\n\
          4\tdevices\tDevices\t(workspace w_2)"
     );
     assert_eq!(describe(&[]), "");
@@ -113,6 +115,7 @@ fn close_finished_summary_and_enriched_tab_list_format_cleanly() {
         opened_by: None,
         caller: false,
         mirror: false,
+        phone_controlled: false,
         panes: vec![TabPaneInfo {
             backend: Some("herdr-core".into()),
             id: "t2".into(),

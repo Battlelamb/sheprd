@@ -350,6 +350,13 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "settings-general-smooth-scroll",
         "settings-general-smooth-scroll-description",
     ),
+    #[cfg(target_os = "linux")]
+    entry(
+        Section::General,
+        "general-xwayland",
+        "settings-general-xwayland",
+        "settings-general-xwayland-description",
+    ),
     // One per `[features]` flag; a test checks none is missing.
     // keep-sorted start
     feature(Feature::AcpChats),

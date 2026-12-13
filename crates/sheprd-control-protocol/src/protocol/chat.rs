@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChatOp {
+    Inbox {
+        pane: Option<String>,
+        action: Option<sheprd_remote_control::control::inbox::Action>,
+        until_ms: Option<u64>,
+    },
     Status,
     /// Opens a tab running a `herdr-acp` chat with a built-in agent, by
     /// name, or with none, the caller's own chat's agent and settings.
@@ -203,6 +208,10 @@ pub struct ChatInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    Inbox {
+        pane_id: String,
+        state: sheprd_remote_control::control::inbox::State,
+    },
     Chats {
         chats: Vec<ChatInfo>,
     },

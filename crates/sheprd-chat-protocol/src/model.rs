@@ -47,9 +47,14 @@ pub struct Transcript {
     pub activities: Vec<Activity>,
     /// The agent's display name, such as `Claude`.
     pub agent: String,
+    /// Accepts guarded delivery from a phone's outbox.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prompt_delivery_v1: bool,
     /// Agent sign-in state when authentication is required or in progress (revision 9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<crate::AuthPrompt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<crate::inbox::State>,
     /// Permission requests are answered with their allow option as they
     /// come, without asking.
     #[serde(default)]
@@ -598,6 +603,9 @@ pub struct Mode {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Queued {
+    /// Present on editable rows only. Rotated by the session on every edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_token: Option<CommandId>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     /// Who wrote it, for a guest's prompt the person allowed (revision 6).
@@ -649,6 +657,10 @@ impl Attachment {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SessionInfo {
+    /// Saved thread IDs to live transcript IDs for entries replayed at startup.
+    /// Entries created in this session keep their own IDs.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub restored_entries: std::collections::BTreeMap<EntryId, EntryId>,
     /// The agent accepts a queued message inside its running turn.
     #[serde(default, skip_serializing_if = "is_false")]
     pub can_steer: bool,
@@ -715,6 +727,10 @@ pub struct TurnSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,
     pub end: TurnEnd,
+    /// The provider's cumulative unified diff for this turn, when available.
+    /// An empty patch means no net changes. Absent on older computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
     /// Tokens the turn used, when the agent reports them.
     #[serde(default)]
     pub tokens: Option<Tokens>,

@@ -51,8 +51,12 @@ extension HomeListController {
         guard let content = content(at: indexPath) else { return nil }
         let model = model
         let close = actions.close
+        let select = actions.selectChat
         return UIContextMenuConfiguration(identifier: content.id as NSString, previewProvider: nil) { [weak self] _ in
             var items: [UIMenuElement] = []
+            if let select, let key = content.summarize {
+                items.append(UIAction(title: String(localized: "Select"), image: UIImage(systemName: "checkmark.circle")) { _ in select(key) })
+            }
             if let read = content.read {
                 items.append(read.unread
                     ? UIAction(title: String(localized: "Mark as Read"), image: UIImage(systemName: "envelope.open")) { _ in

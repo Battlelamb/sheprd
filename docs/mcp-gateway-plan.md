@@ -36,8 +36,8 @@ See the [setup guide](mcp-gateway.md) for the current behavior.
 | --- | --- |
 | Where the gateway runs | One per host, inside the `sheprd-remote-control` daemon, behind a private Unix socket (named pipe on Windows). Not one per chat: one owner refreshes tokens, one HTTP session per server is shared, stdio servers start once, Settings has one place to ask for status, and multi-host sync has a home. |
 | How agents reach it | Agents start MCP servers over stdio, and not every ACP agent takes HTTP MCP, so each chat keeps a thin `sheprd-acp mcp-gateway` forwarder. It holds no token and relays JSON-RPC to the host's gateway. |
-| Without the daemon | The forwarder runs the gateway in-process, refreshing only for that host under the credential store's process lock, so a chat still works on a host without remote control installed. |
-| Tool names | Prefixed `SERVER__TOOL` so servers cannot collide; each description names its server. |
+| Without the daemon | The forwarder runs the gateway in-process. The gateway provides a per-server file lock shared by the daemon and all fallback processes. |
+| Tool names | Use `SERVER__TOOL` and split at the first `__`. Server names cannot contain `__` or end in `_`. Tool names may contain `__`. |
 | Secrets | Tokens, API keys, and secret environment values live in `sheprd-credentials`, never in `mcp.toml`, argv, an agent's environment, a transcript, or a log. |
 | Multi-host | Fleet computers sync server records in a separate encrypted `PURPOSE_MCP` session. Each sign-in's home host keeps the refresh token and supplies short-lived access tokens on request. |
 | Who gets it | Every chat agent by default when a server is enabled. Agents in plain terminal tabs get it through an explicit "Add to…" action. |
@@ -75,9 +75,11 @@ chat: sheprd-acp ──stdio──► sheprd-acp mcp-gateway (forwarder, per cha
 
 ### 2. Config and secrets
 
-- An `[mcp]` table in the gateway's own `mcp.toml`: per server a `name` (letters, digits, `-`, `_`), either
-  `url` or `command` with `args` and non-secret `env`, `enabled`, and `auth`
-  (`oauth`, `bearer`, `header`, or `none`).
+- Each server in the `[mcp]` table of `mcp.toml` has a unique name of 1–64
+  ASCII letters, digits, hyphens or underscores. Reject double and trailing
+  underscores so the separator always begins immediately after the name.
+  Store either a `url` or a `command` with `args` and non-secret `env`, plus
+  `enabled` and `auth` (`oauth`, `bearer`, `header`, or `none`).
 - Credentials keyed per server in `sheprd-credentials`, with the home host
   and expiry beside the token.
 
@@ -86,6 +88,12 @@ chat: sheprd-acp ──stdio──► sheprd-acp mcp-gateway (forwarder, per cha
 - In `sheprd-remote-control`: read the config, connect to enabled servers
   lazily on the first `tools/list`, cache tool lists, and answer
   `notifications/tools/list_changed` when servers change.
+- Before enabling fallback, implement refresh locking in the gateway.
+  `Config::credential` takes `mcp-<server UUID>-refresh.lock` before reading
+  the latest credential and holds it through the refresh and replacement
+  write. A waiter reuses a replacement if another process already renewed
+  the rejected token. Release the separate `mcp.lock` during network I/O
+  and recheck the saved credential before writing so sign-out wins.
 - Refresh an access token shortly before expiry, and once on a 401 before
   retrying. When refresh fails, the tool returns an error that says to sign in
   again in Settings > MCP.
@@ -125,9 +133,12 @@ chat: sheprd-acp ──stdio──► sheprd-acp mcp-gateway (forwarder, per cha
   with help and `docs/cli.md`, per the CLI contract.
 - `docs/mcp-gateway.md` for users; the crate map updated.
 - Tests: a fake OAuth + Streamable HTTP server covering discovery,
-  registration, sign-in, refresh, rotation, and a 401 retry; prefixes and
-  collisions; the gateway listed for ACP, Claude, and Codex agents and after
-  a restore; the forwarder's fallback; no secret in argv, env, or logs.
+  registration, sign-in, refresh, rotation and a 401 retry. Check that a
+  second file handle cannot acquire the refresh lock during rotation.
+- Verify that `a__b__c` routes to tool `b__c` on server `a`. Reject server
+  `a__b` with tool `c`. Also reject `a_` to keep `a___c` unambiguous.
+- Check gateway registration for ACP, Claude and Codex after restore, the
+  forwarder's fallback and the absence of secrets in argv, env and logs.
 
 ### 7. Multi-host sync
 

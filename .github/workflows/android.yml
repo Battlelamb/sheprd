@@ -28,6 +28,7 @@ on:
       - 'assets/card-fonts/**'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
+      - 'ios/SheprdRemoteCore/Sources/SheprdGitHub/Projects/**'
       # What runs a chat's Luau components, and the cases they are tested on.
       - 'design/components/**'
       - '.github/workflows/android.yml'
@@ -49,6 +50,7 @@ on:
       - 'assets/card-fonts/**'
       - 'crates/sheprd-relay/vectors/**'
       - 'ios/SheprdRemoteCore/Tests/**'
+      - 'ios/SheprdRemoteCore/Sources/SheprdGitHub/Projects/**'
       - 'design/components/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
@@ -80,9 +82,13 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       - name: Reject regular expressions Android's ICU cannot compile
         run: python3 -I android/tools/check_icu_regex.py --self-test && python3 -I android/tools/check_icu_regex.py
+      - name: Check Gradle retry policy
+        run: python3 -I android/tools/test_gradle_ci.py
       - name: Run Kotlin unit tests (fixtures and vectors shared with Rust)
         working-directory: android
-        run: ./gradlew test --console=plain
+        # All six app variants share one Kotlin daemon. Compiling four at
+        # once can stall the runner before any app tests start.
+        run: python3 -I tools/gradle_ci.py test --max-workers=2 --console=plain
       # The optimized release APK and the Play bundle build in `publish`, on
       # main. The tests above compile the release variants' sources, and their
       # merged manifests alone are what the policy check below reads.
@@ -98,7 +104,7 @@ jobs:
           bash android/tools/build-fleet-ffi.sh
       - name: Build the direct debug APK and the release manifests
         working-directory: android
-        run: ./gradlew :app:assembleDirectDebug :app:processDirectReleaseManifest :app:processPlayReleaseManifest --console=plain
+        run: python3 -I tools/gradle_ci.py :app:assembleDirectDebug :app:processDirectReleaseManifest :app:processPlayReleaseManifest --console=plain
       - name: Verify Google Play listing metadata and manifest policy
         run: python3 android/tools/test_play_store.py
       - name: Test Google Play internal-track uploader (offline)
@@ -161,7 +167,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build the instrumented tests
         working-directory: android
-        run: ./gradlew :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest --console=plain
+        run: python3 -I tools/gradle_ci.py :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest --console=plain
       - name: Run instrumented tests on an emulator
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -171,7 +177,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android
-          script: ./gradlew :app:connectedPlayDebugAndroidTest --console=plain
+          script: python3 -I tools/gradle_ci.py :app:connectedPlayDebugAndroidTest --console=plain
 
   publish:
     name: Android installable release
@@ -258,7 +264,7 @@ jobs:
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
             export ANDROID_KEYSTORE_PATH="$keystore"
 
-            (cd android && ./gradlew :app:assembleDirectRelease :app:bundlePlayRelease --console=plain)
+            (cd android && python3 -I tools/gradle_ci.py :app:assembleDirectRelease :app:bundlePlayRelease --console=plain)
 
             play_manifest="android/app/build/intermediates/merged_manifests/playRelease/processPlayReleaseManifest/AndroidManifest.xml"
             if grep -q "REQUEST_INSTALL_PACKAGES" "$play_manifest"; then
@@ -278,7 +284,7 @@ jobs:
             signed=true
           else
             echo "::notice::ANDROID_KEYSTORE_* secrets are not set in the android environment; publishing an installable preview debug APK."
-            (cd android && ./gradlew :app:assembleDirectDebug --console=plain)
+            (cd android && python3 -I tools/gradle_ci.py :app:assembleDirectDebug --console=plain)
             apk_out="dist/Sheprd-android-${version}-debug.apk"
             cp android/app/build/outputs/apk/direct/debug/app-direct-debug.apk "$apk_out"
           fi

@@ -66,6 +66,7 @@ extension AppModel {
 /// `StableMenu`, replaced only when what it offers changes, so an open menu
 /// stays where it was scrolled.
 struct AgentFilterMenu: View {
+    var inbox: ((ChatInbox.Folder) -> Void)?
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -73,7 +74,7 @@ struct AgentFilterMenu: View {
         StableMenu(
             systemImage: choices.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
             accessibilityLabel: choices.filtered ? "Filter agents, filtered" : "Filter agents",
-            isDisabled: !choices.filtered && choices.tags.isEmpty && choices.hosts.count < 2 && choices.repositories.isEmpty,
+            isDisabled: inbox == nil && !choices.filtered && choices.tags.isEmpty && choices.hosts.count < 2 && choices.repositories.isEmpty,
             entries: entries(choices)
         )
     }
@@ -98,6 +99,15 @@ struct AgentFilterMenu: View {
                 }
             },
         ]
+        if let inbox {
+            let listed = model.agentListFilter()
+            let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace, $0.chat.labels) }
+            entries.append(.section("Inbox", ChatInbox.Folder.allCases.map { folder in
+                let count = chats.count { $0.inboxFolder == folder }
+                let name = folder == .active ? folder.rawValue : "\(folder.rawValue) (\(count))"
+                return .button(name) { inbox(folder) }
+            }))
+        }
         if !choices.tags.isEmpty {
             entries.append(.section("Tags", choices.tags.map { name in
                 toggle(name, on: name == tag) { model.tagFilter.choose(tag: $0 ? name : nil, among: model.shownComputers) }

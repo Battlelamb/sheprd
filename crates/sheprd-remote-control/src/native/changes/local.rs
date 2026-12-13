@@ -483,7 +483,7 @@ pub(crate) fn git(cwd: &Path, args: &[&str]) -> std::io::Result<String> {
 }
 
 /// Git's output for `args` in `cwd` as it wrote it, when it succeeded.
-fn git_bytes(cwd: &Path, args: &[&str]) -> std::io::Result<Vec<u8>> {
+pub(crate) fn git_bytes(cwd: &Path, args: &[&str]) -> std::io::Result<Vec<u8>> {
     let (bytes, cut) = git_bounded(cwd, args, MAX_LISTING)?;
     if cut {
         return Err(std::io::Error::other("Git's answer is too long"));

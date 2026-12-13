@@ -31,6 +31,15 @@ mod kit;
 mod layouts;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
+#[cfg(target_os = "macos")]
+pub(crate) mod live;
+#[cfg(target_os = "macos")]
+pub(crate) use live::controlled as phone_controlled;
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn phone_controlled(_: TabId, _: &gpui::App) -> bool {
+    false
+}
+
 mod local_files;
 mod location;
 #[cfg(any(not(any(target_os = "macos", windows)), test))]

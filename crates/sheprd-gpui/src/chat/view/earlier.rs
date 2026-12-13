@@ -134,6 +134,7 @@ impl SheprdWindow {
         let rule = Entry {
             id,
             kind: EntryKind::Turn(TurnSummary {
+                patch: None,
                 duration_ms: 0,
                 ended_ms: None,
                 end: TurnEnd::Done,

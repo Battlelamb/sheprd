@@ -1297,6 +1297,8 @@ header shown while that view is active.
 
 Spaces keeps a local Herdr 1 project in the list when its last terminal tab closes. Select the row to reopen its folder or use **Remove from list**. Explicitly closing a workspace through its menu forgets the project. App-kept workspaces continue to use their shared Spaces document.
 
+On each host, the sidebar groups worktrees by Git's common directory. Two clones with the same remote URL stay separate. After you rename the main checkout on macOS or Linux, a linked worktree may still point to the old directory. With the main checkout open, Sheprd can group the worktree if exactly one open repository has a matching Git registration pointing back to it. This leaves Git's files untouched. If Git itself can no longer open a linked worktree, run `git worktree repair` from the renamed main checkout.
+
 When a parent folder and two direct Git projects are open in the same session, their rows form a foldable group. Two child folder names starting with the parent name and an underscore also qualify. Turn off **Group folders automatically** in **Settings > Sidebar** (`[sidebar] auto_workspace_groups = false`) to group only the folders you list. List parent paths under `[sidebar] workspace_groups` to group their direct children either way. Linked worktrees stay with their checkout, one step under it when the checkout is itself in a folder group. A folded group shows the most urgent status among its members.
 
 Compact rows show local line counts when `[sidebar] change_counts = "local"`.
@@ -2657,7 +2659,9 @@ process details or agent sessions, which is why Teleport uses the CLI.
 
 ## Where A New Worktree Opens
 
-In the Moonframe dialog, pick a result under **Existing**, **Branch**, **PR**
+In Moonframe, **New worktree** opens in a separate window. Press Cmd-N
+(Ctrl-Shift-N on Linux and Windows) again to bring your draft forward.
+Pick a result under **Existing**, **Branch**, **PR**
 or **Issues** to fill in the New worktree form. Edit the name, type an optional
 first prompt and choose a terminal or chat agent. **Back** returns to the
 filtered results. The selected checkout, branch or PR determines the Git
@@ -2698,10 +2702,10 @@ in the window and leaves the shell running in the new checkout.
 
 When more than one host is connected, the New worktree dialog (its branch form)
 and the New workspace dialog for a Git checkout offer a host for the new
-checkout. The three hosts with the most room are tiles, best first; every other
-host, offline ones last, opens from the Other field below them. The host the
-window shows stays chosen until you pick another, so pressing Enter still
-creates where it always did.
+checkout. **New worktree** pins **Local** first and selects it when available.
+Otherwise it starts on the current host, as **New workspace** always does.
+The remaining rows show the highest-ranked hosts. Choosing a worktree
+destination from the overflow list keeps it visible alongside Local.
 
 Hosts rank by spare cores: cores less the 5 minute load average (or the CPU
 share where there is none), from the same samples as the CPU and memory
@@ -3573,6 +3577,18 @@ own page for each one. Tabs are saved in
 `$XDG_STATE_HOME/herdr/gpui/browser-tabs.json` (default `~/.local/state/`) and
 come back after a restart; closing a workspace in Herdr removes its tabs.
 
+**Linux on Wayland.** Enable **Settings → General → Browser tabs on Wayland**
+or run `sheprd config set use_xwayland true`, then quit and reopen Sheprd.
+This runs all Sheprd windows through XWayland so WebKitGTK can display pages
+in tabs. **Other apps on the same X11 display may see Sheprd windows and
+record keystrokes, including passwords typed in terminals.** Only enable
+this if you trust those apps. X11 sessions already support tabs.
+
+With the setting off (the default), or if XWayland is unavailable,
+Sheprd uses native Wayland and
+opens local pages in the system browser. To switch back, turn the setting
+off and restart Sheprd.
+
 - Open one from a group's **…** menu, with **New Browser Tab** (`cmd-shift-b`)
   in the command palette, from a clicked link
   (see [Terminal Links](#terminal-links)), or from an agent (below). A new
@@ -3609,8 +3625,9 @@ come back after a restart; closing a workspace in Herdr removes its tabs.
   only its own scripts in pages. On
   Windows, a frame inside a page that links to an application's URL scheme
   gets WebView2's own confirmation prompt rather than being refused outright.
-- Pages are native web views (WebKit on macOS, WebView2 on Windows). On
-  macOS a page lies beneath the window's own drawing. Menus, popovers,
+- Pages are native web views (WebKit on macOS, WebKitGTK on Linux X11 or
+  XWayland, WebView2 on Windows). On macOS a page lies beneath the window's
+  own drawing. Menus, popovers,
   dialogs, tooltips, toasts, notice cards, and the file-transfer card show
   over it, and
   the page stays live around them. The grip between two groups keeps its

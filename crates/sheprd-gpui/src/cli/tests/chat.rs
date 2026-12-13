@@ -1,6 +1,27 @@
 use super::*;
 use control::{ChatCommand, ControlCommand, Invocation, Switch};
 
+#[test]
+fn inbox_cannot_authorize_a_background_turn() {
+    assert!(parse(&["chat", "inbox", "resume"]).is_err());
+    assert!(parse(&["chat", "inbox", "snooze"]).is_err());
+    assert!(matches!(
+        command(&[
+            "chat",
+            "inbox",
+            "snooze",
+            "--until-ms",
+            "123",
+            "--pane",
+            "p"
+        ]),
+        ControlCommand::Chat(ChatCommand::Inbox {
+            until_ms: Some(123),
+            ..
+        })
+    ));
+}
+
 fn parse(args: &[&str]) -> Result<Invocation, CliError> {
     LaunchOptions::parse(args.iter().copied()).map(|options| match options.mode {
         LaunchMode::Control(invocation) => invocation,

@@ -36,6 +36,7 @@ fn english_matches_the_protocol() {
     for end in ends {
         for tokens in &tokens {
             let summary = TurnSummary {
+                patch: None,
                 duration_ms: 12_000,
                 ended_ms: None,
                 end,
@@ -56,6 +57,7 @@ fn divider_shows_the_recorded_local_finish_time_before_usage() -> anyhow::Result
         .single()
         .context("expected a unique local time for the recorded turn")?;
     let mut summary = TurnSummary {
+        patch: None,
         duration_ms: 98_000,
         ended_ms: Some(at.timestamp_millis() as u64),
         end: TurnEnd::Done,

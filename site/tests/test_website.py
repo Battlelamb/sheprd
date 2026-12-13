@@ -139,7 +139,9 @@ class WebsiteTests(unittest.TestCase):
         footer = re.search(r"<footer\b[^>]*>(.*?)</footer>", html, re.S)
         self.assertIsNotNone(footer)
         text = " ".join(re.sub(r"<[^>]+>", "", footer.group(1)).split())
-        self.assertEqual(text, "Read the guides · Release notes · Source code")
+        self.assertEqual(text, "Read the guides · Release notes · Source code · Apache 2.0")
+        self.assertNotIn("herdr", footer.group(1).lower())
+        self.assertIn('href="https://github.com/sheprd-labs/sheprd/blob/main/LICENSE">Apache 2.0</a>', footer.group(1))
 
     def test_page_has_no_mockup_chrome(self):
         html = (WEBSITE / "index.html").read_text()
@@ -169,6 +171,13 @@ class WebsiteTests(unittest.TestCase):
         self.assertIn('id="stars" hidden', nav)
         self.assertIn('id="stars-n"', nav)
         self.assertIn("stargazers_count", (WEBSITE / "assets/site.js").read_text())
+
+    def test_homepage_describes_backend_choice_and_dates_source_figures(self):
+        html = (WEBSITE / "index.html").read_text()
+        features = (WEBSITE / "assets/features.js").read_text()
+        self.assertRegex(html, r'github\.com/sheprd-labs/sheprd/tree/[0-9a-f]{40}">\w+ \d+, \d{4}</a>[^<]*Rust crates')
+        self.assertIn('href="/docs/terminals/"', html)
+        self.assertIn("tmux", features)
 
     def test_masthead_links_to_discord_with_its_icon(self):
         for page in ("index.html", "testflight/index.html"):

@@ -243,3 +243,32 @@ async fn pictures_reach_only_terminal_panes() {
         1
     );
 }
+
+#[tokio::test]
+async fn draft_source_requires_a_paired_device_and_the_original_workspace_tab_and_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = with_terminal(dir.path());
+    let (_, token) = signed_in(&state, 3);
+    let request = |workspace: &str, pane: &str, tab: &str| {
+        HttpRequest::post(format!("/api/v2/workspaces/{workspace}/context"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({"kind":"terminal", "pane":pane, "tab":tab}).to_string(),
+            ))
+            .unwrap()
+    };
+    assert_eq!(
+        send(&state, request("w1", "t2-p1", "t2")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    for req in [
+        request("w2", "t2-p1", "t2"),
+        request("w1", "t2-p1", "other"),
+        request("w1", "c1", "t1"),
+    ] {
+        assert_eq!(
+            send(&state, authorized(req, &token)).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+}

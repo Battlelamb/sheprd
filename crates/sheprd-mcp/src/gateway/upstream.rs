@@ -21,10 +21,12 @@ use std::{
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const TIMEOUT: Duration = Duration::from_secs(15);
+const HTTP_TOOL_TTL: Duration = Duration::from_secs(60);
+
 fn observe(message: &Value, changes: &AtomicU64) {
     if message.get("id").is_none() && message["method"] == "notifications/tools/list_changed" {
         changes.fetch_add(1, Ordering::Relaxed);
@@ -201,6 +203,7 @@ pub(super) struct Upstream {
     id: u64,
     changes: Arc<AtomicU64>,
     listed: u64,
+    http_refresh_at: Option<Instant>,
     pub tools: Vec<crate::Tool>,
     pub credential: Option<SavedCredential>,
 }
@@ -235,6 +238,7 @@ impl Upstream {
             id: 0,
             changes,
             listed: 0,
+            http_refresh_at: None,
             tools: Vec::new(),
             credential,
         };
@@ -266,6 +270,12 @@ impl Upstream {
 
     pub(super) fn stale(&self) -> bool {
         self.changes.load(Ordering::Relaxed) != self.listed
+    }
+
+    // HTTP has no idle reader. Revalidate on demand under the shared
+    // session lock, even if the server never notified us on a POST.
+    pub(super) fn refresh_due(&self, now: Instant) -> bool {
+        self.stale() || self.http_refresh_at.is_some_and(|deadline| now >= deadline)
     }
 
     pub(super) fn refresh(&mut self, config: &Config, r: &Record) -> Result<()> {
@@ -302,6 +312,9 @@ impl Upstream {
             let Some(cursor) = result["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
                 self.tools = tools;
                 self.listed = version;
+                if matches!(self.transport, Transport::Http { .. }) {
+                    self.http_refresh_at = Some(Instant::now() + HTTP_TOOL_TTL);
+                }
                 return Ok(());
             };
             params = json!({"cursor":cursor});
@@ -323,6 +336,8 @@ impl Upstream {
             {
                 self.credential =
                     config.credential(r, self.credential.as_ref().map(super::TokenId::of))?;
+                // The replacement grant can expose a different inventory.
+                self.changes.fetch_add(1, Ordering::Relaxed);
                 self.send(r, &payload)?
             }
             other => other?,

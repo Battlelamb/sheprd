@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 
 pub(super) fn display(command: DisplayCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
+        DisplayCommand::Device { target, pane, mode } => DisplayOp::Device { target, pane, mode },
         DisplayCommand::List { host } => DisplayOp::List { host },
         DisplayCommand::Open { target, pane, host } => DisplayOp::Open { target, pane, host },
         DisplayCommand::Close { pane } => DisplayOp::Close { pane },
@@ -35,6 +36,17 @@ pub(super) fn display(command: DisplayCommand, context: &Context) -> crate::Resu
         }
     };
     match context.call(Request::Display, op)? {
+        Response::Display {
+            reply:
+                Reply::Device {
+                    id,
+                    managed,
+                    phone_controlled,
+                },
+        } => Output::data(
+            format!("{id}  managed={managed}  phone_controlled={phone_controlled}"),
+            &serde_json::json!({"id":id,"managed":managed,"phone_controlled":phone_controlled}),
+        ),
         Response::Display {
             reply: Reply::Displays { host, displays },
         } => {

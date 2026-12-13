@@ -50,6 +50,7 @@ const DELTA_SNAPSHOT: u32 = 16;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
+    pub(super) inbox: bool,
     /// The client asked for interactive agent auth prompts whatever its revision.
     auth: bool,
     /// The attached-client count the client holds, known from its snapshot.
@@ -68,6 +69,7 @@ impl Downgrade {
         Self {
             auth: auth || revision >= AUTH,
             clients: None,
+            inbox: false,
             drafts: drafts || revision >= DRAFTS,
             lazy_media: false,
             revision,
@@ -106,6 +108,9 @@ impl Downgrade {
                 mut transcript,
             } => {
                 self.clients = Some(transcript.clients);
+                if !self.inbox {
+                    transcript.inbox = None;
+                }
                 if self.revision < THREADS {
                     before_threads(&mut transcript);
                 }
@@ -154,6 +159,7 @@ impl Downgrade {
                         self.clients = Some(count);
                         Change::Clients { count }
                     }
+                    change @ Change::Inbox { .. } if self.inbox => change,
                     change @ Change::Draft { .. } if self.drafts => change,
                     change @ Change::Auth { .. } if self.auth => change,
                     change if self.revision < since(&change) => Change::Clients {
@@ -195,6 +201,7 @@ impl Downgrade {
 /// The revision that added `change`.
 fn since(change: &Change) -> u32 {
     match change {
+        Change::Inbox { .. } => 18,
         Change::Activity { .. } => 1,
         Change::Harnesses { .. } => 2,
         Change::PullRequest { .. } => PULL_REQUESTS,

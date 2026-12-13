@@ -112,6 +112,9 @@ impl Plan {
         if config.github_cli {
             args.push("--github-cli".into());
         }
+        if config.github_publish {
+            args.push("--github-publish".into());
+        }
         for host in &config.github_hosts {
             args.extend(["--github-host".into(), host.into()]);
         }

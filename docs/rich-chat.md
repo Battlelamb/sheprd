@@ -183,6 +183,42 @@ Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
 
+## Fork from this response on a phone
+
+Hold a completed answer or use its ••• menu on iOS or Android. **Fork from
+this response** previews the conversation up to and including that turn.
+Name the new chat, choose its agent and review the text before creating it.
+A new chat with context quotes the displayed text on the first ordinary
+prompt. It sends no prompt on creation. Send that prompt before switching
+agents or closing the chat. The excerpt is bounded, redacted on a best-effort
+basis, and excludes attached files, hidden notes, reasoning and tool events.
+Check for private details in visible text, especially before changing providers.
+Earlier messages can be trimmed. Usage can count toward your plan.
+
+For a recent completed turn in the current idle native Codex session,
+**Codex session fork** asks Codex to create an independent session through
+that turn. Codex may retain tools, attachments and other private context
+outside the visible excerpt. No text seed is sent again. Sheprd checks the
+installed server's support, the returned parent and child, and the final
+turn. A failed check stops the operation. Check the new tab before retrying.
+Older chats, ACP adapters and other providers can still use visible text.
+A thread remembers up to 32 recent native boundaries.
+
+Both chats use the current workspace files. The original agent can continue
+editing. Creating a chat never checks out a commit, copies a working tree,
+retries a tool, or moves a draft or pending send. From the session menu,
+**Agent history and related chats** links the two open chats and jumps to
+the source turn when it is still loaded.
+
+Open **Agent history** in a workspace or type `/resume` in a chat for
+recent indexed Claude and Codex sessions on that computer across the
+project's worktrees. An open session takes you to its chat. Resume a closed
+one in its original folder, or hand off its last recorded reply or indexed
+conversation in a new chat in the current workspace. History can lag behind
+the agent. Check partial edits before asking it to continue. On a lost
+connection use **Check request status**. If the computer restarted or the
+preview expired, check open tabs before trying again.
+
 ## Idle chat memory
 
 On Linux, a native Claude or Codex agent can sleep after 30 idle minutes
@@ -905,7 +941,7 @@ with **Run**. **This chat's PR** runs the trigger once, for the pull request of
 the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane
 PANE`); **All open PRs** runs it as its schedule does. The run then shows in a
 strip over the composer: the automation and where it is, the PR, and a row
-per `pr_check` with a pass, fail or pending mark. **Stop** ends it while it
+per `pr_check`, and one for a `pr_land` merge, with a pass, fail or pending mark. **Stop** ends it while it
 goes; once it ends, the strip says whether every check passed or the agent was
 prompted, and × dismisses it. Clicking its title opens the run in the
 Automations section. The automations listed are those of the chat's

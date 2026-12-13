@@ -122,7 +122,7 @@ fn a_picture_opens_over_the_chat_and_the_arrows_browse_the_others(cx: &mut TestA
             reading.is_some(),
             "a waiting viewer leaves another chat's read alone"
         );
-        view.start_waiting_read("elsewhere", cx);
+        view.start_waiting_read(Some("elsewhere"), cx);
     });
     let settle = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();

@@ -18,6 +18,7 @@ mod rail;
 pub(crate) mod sample;
 pub(crate) mod service;
 mod view;
+mod viewer;
 
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
@@ -30,6 +31,7 @@ pub(crate) use inspector::line;
 pub(crate) use purge::Purge;
 pub(crate) use rail::{split, thread};
 pub(crate) use view::{badge, kind_icon, label, tile};
+pub(crate) use viewer::release_picture;
 
 use crate::{
     SheprdWindow,
@@ -45,6 +47,24 @@ use sheprd_control_protocol::ActivityPanel;
 use sheprd_library::{Filter, Item, Kind};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 use uuid::Uuid;
+
+/// Whether the viewer can draw `item`; a video or another format opens in
+/// its own program.
+pub(crate) fn drawable(item: &Item) -> bool {
+    item.kind == Kind::Media
+        && matches!(
+            item.mime.as_deref(),
+            Some("image/gif" | "image/jpeg" | "image/png" | "image/webp")
+        )
+}
+
+/// Only a refresh reads from the beginning. Paging continues after the
+/// last row, even when the viewer has to skip whole pages of non-images.
+#[derive(Clone, Copy)]
+enum Read {
+    Refresh(usize),
+    Older(i64, Uuid),
+}
 
 /// Cards kept decoded on either side of the ones in view.
 const KEPT_ITEMS: usize = 80;
@@ -83,6 +103,11 @@ pub(crate) struct Page {
     pub(crate) selected: Option<Uuid>,
     /// The selected item was picked, which shows it in a narrow window.
     pub(crate) inspecting: bool,
+    /// Indices in listing order, excluding videos and other cards.
+    pictures: Vec<usize>,
+    media_loaded: usize,
+    laid_out: usize,
+    viewer: Option<viewer::Viewer>,
     load: Option<Task<()>>,
     /// Something asked for a read while one was running.
     stale: bool,
@@ -103,7 +128,37 @@ impl Page {
         self.items().iter().find(|item| item.id == id)
     }
 
+    fn keep_thumbnails(&mut self, visible: HashSet<Uuid>, cx: &mut App) {
+        let gone: Vec<Arc<Image>> = self
+            .visible
+            .difference(&visible)
+            .filter_map(|id| self.loaded.as_ref()?.thumbs.get(id).cloned())
+            .collect();
+        self.visible = visible;
+        for image in gone {
+            image.remove_asset(cx);
+        }
+    }
+
+    fn index_pictures(&mut self, start: usize) {
+        if start == 0 {
+            self.pictures.clear();
+            self.media_loaded = 0;
+        }
+        if let Some(loaded) = &self.loaded {
+            for (index, item) in loaded.listing.items.iter().enumerate().skip(start) {
+                if item.kind == Kind::Media {
+                    self.media_loaded += 1;
+                    if drawable(item) {
+                        self.pictures.push(index);
+                    }
+                }
+            }
+        }
+    }
+
     fn relay(&mut self) {
+        self.laid_out = self.items().len();
         self.rows = model::rows(self.items(), self.columns);
         self.list.reset(self.rows.len());
     }
@@ -116,7 +171,7 @@ pub(crate) struct State {
     pub(crate) rail: rail::Rail,
     /// The item a file is being fetched for, here or from a chat's rail.
     pub(crate) fetching: Option<(Uuid, Act)>,
-    /// The picture read for a chat's viewer, one at a time.
+    /// The picture read for the Library or a chat, one at a time.
     pub(crate) picture: Option<crate::chat::view::viewer::Reading>,
     /// The library as the page last read it.
     seen: Option<(i64, u64)>,
@@ -163,6 +218,10 @@ impl SheprdWindow {
             rows: Vec::new(),
             selected: None,
             inspecting: false,
+            pictures: Vec::new(),
+            media_loaded: 0,
+            laid_out: 0,
+            viewer: None,
             load: None,
             stale: false,
             visible: HashSet::new(),
@@ -176,7 +235,8 @@ impl SheprdWindow {
     /// the section or a chat's rail shows it.
     pub(crate) fn poll_library(&mut self, cx: &mut Context<Self>) {
         self.poll_library_rail(cx);
-        if self.activity_section() != Some(ActivityPanel::Library) {
+        if self.activity_section() != Some(ActivityPanel::Library) || self.mod_app().is_some() {
+            self.close_library_viewer(cx);
             return;
         }
         self.ensure_library_page(cx);
@@ -212,6 +272,7 @@ impl SheprdWindow {
                 item_ix: 0,
                 offset_in_item: px(0.),
             });
+            self.close_library_viewer(cx);
             self.load_library(PAGE, cx);
         }
         cx.notify();
@@ -220,6 +281,25 @@ impl SheprdWindow {
     /// Reads `count` items. What is listed stays until they arrive, so a
     /// change never blanks the page.
     fn load_library(&mut self, count: usize, cx: &mut Context<Self>) {
+        self.read_library(Read::Refresh(count), cx);
+    }
+
+    fn load_older_library_items(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = &self.library.page else {
+            return;
+        };
+        if page.load.is_some() || page.failed.is_some() {
+            return;
+        }
+        if let Some(loaded) = &page.loaded
+            && loaded.listing.more
+            && let Some(last) = loaded.listing.items.last()
+        {
+            self.read_library(Read::Older(last.at, last.id), cx);
+        }
+    }
+
+    fn read_library(&mut self, request: Read, cx: &mut Context<Self>) {
         let path = cx
             .try_global::<Service>()
             .map(|service| service.path().to_owned());
@@ -234,13 +314,21 @@ impl SheprdWindow {
             page.stale = true;
             return;
         }
-        let filter = page.filter.clone();
-        let known = page
-            .loaded
-            .as_ref()
-            .map(|loaded| loaded.thumbs.clone())
-            .unwrap_or_default();
-        let wanted = filter.clone();
+        let wanted = page.filter.clone();
+        let mut filter = wanted.clone();
+        let (count, known) = match request {
+            Read::Refresh(count) => (
+                count,
+                page.loaded
+                    .as_ref()
+                    .map(|loaded| loaded.thumbs.clone())
+                    .unwrap_or_default(),
+            ),
+            Read::Older(at, id) => {
+                filter.before = Some((at, id));
+                (PAGE, Default::default())
+            }
+        };
         let read = cx
             .background_executor()
             .spawn(async move { model::read(&path, &filter, count, &known) });
@@ -254,7 +342,10 @@ impl SheprdWindow {
                 // A filter changed meanwhile asks again and keeps the rest.
                 if page.filter == wanted {
                     match loaded {
-                        Ok(loaded) => this.show_library(loaded, cx),
+                        Ok(loaded) => match request {
+                            Read::Refresh(_) => this.show_library(loaded, cx),
+                            Read::Older(at, id) => this.append_library((at, id), loaded, cx),
+                        },
                         Err(error) => page.failed = Some(error.to_string()),
                     }
                 }
@@ -276,6 +367,31 @@ impl SheprdWindow {
         }));
     }
 
+    /// Append only if the cursor still belongs to the visible results.
+    fn append_library(&mut self, cursor: (i64, Uuid), older: Loaded, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.library.page else {
+            return;
+        };
+        let Some(current) = &mut page.loaded else {
+            return;
+        };
+        if current.listing.items.last().map(|item| (item.at, item.id)) != Some(cursor) {
+            return;
+        }
+        let start = current.listing.items.len();
+        current.listing.more = older.listing.more;
+        current.listing.items.extend(older.listing.items);
+        current.thumbs.extend(older.thumbs);
+        page.index_pictures(start);
+        if page.viewer.is_some() {
+            self.prepare_library_strip(cx);
+        } else {
+            let top = page.list.logical_scroll_top();
+            page.relay();
+            page.list.scroll_to(top);
+        }
+    }
+
     /// Lists `loaded`, keeping the place scrolled to and the item selected.
     pub(crate) fn show_library(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
         let Some(page) = &mut self.library.page else {
@@ -291,10 +407,14 @@ impl SheprdWindow {
             }
         }
         page.failed = None;
+        page.index_pictures(0);
         page.relay();
         page.list.scroll_to(top);
         if page.selected_item().is_none() {
             page.selected = page.items().first().map(|item| item.id);
+            self.close_library_viewer(cx);
+        } else {
+            self.refresh_library_viewer(cx);
         }
         cx.notify();
     }
@@ -334,20 +454,9 @@ impl SheprdWindow {
         let items = page.items();
         let kept = first.saturating_sub(KEPT_ITEMS)..(last + KEPT_ITEMS).min(items.len());
         let visible: HashSet<Uuid> = items[kept].iter().map(|item| item.id).collect();
-        let gone: Vec<Arc<Image>> = page
-            .visible
-            .difference(&visible)
-            .filter_map(|id| page.loaded.as_ref()?.thumbs.get(id).cloned())
-            .collect();
-        page.visible = visible;
-        for image in gone {
-            image.remove_asset(cx);
-        }
-        let (count, more) = page.loaded.as_ref().map_or((0, false), |loaded| {
-            (loaded.listing.items.len(), loaded.listing.more)
-        });
-        if near_end && more && page.load.is_none() {
-            self.load_library(count + PAGE, cx);
+        page.keep_thumbnails(visible, cx);
+        if near_end && page.viewer.is_none() {
+            self.load_older_library_items(cx);
         }
     }
 

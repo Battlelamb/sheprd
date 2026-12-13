@@ -128,6 +128,7 @@ fn inline_click_and_y_key_deliver_exact_answer_and_question_commands(cx: &mut Te
                     id: PermissionId(43),
                     options: Vec::new(),
                     question: Some(Question {
+                        file_token: None,
                         header: Some("Rebase".into()),
                         multiple: false,
                         options: vec![
@@ -453,6 +454,7 @@ fn long_project_chips_and_long_inline_answer_buttons_stay_within_narrow_360px_wi
                     id: PermissionId(77),
                     options: Vec::new(),
                     question: Some(Question {
+                        file_token: None,
                         header: Some("Choice".into()),
                         multiple: false,
                         options: vec![

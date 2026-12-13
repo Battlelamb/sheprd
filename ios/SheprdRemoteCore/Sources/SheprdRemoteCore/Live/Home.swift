@@ -47,6 +47,7 @@ public struct Home: Codable, Hashable, Sendable {
     public var machines: [Machine]?
     /// Active remote host displays and ADB-connected Android devices; older computers leave it out.
     public var displays: [Display]?
+    public var simulators: [LiveDevice]?
     /// Secrets that commands run in chats there ask for, which no transcript
     /// shows; older computers leave them out.
     public var secrets: [Secret]?
@@ -472,6 +473,9 @@ public struct Home: Codable, Hashable, Sendable {
 
     /// A chat as a row shows it, from the daemon's live transcript.
     public struct Summary: Codable, Hashable, Sendable {
+        public var epoch: String? = nil
+        public var threadID: String? = nil
+        public var inbox: ChatInbox? = nil
         public var connected: Bool
         public var status: Status
         /// Where the chat stands, which says what `status` cannot: that it
@@ -502,7 +506,8 @@ public struct Home: Codable, Hashable, Sendable {
         public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, standing, question, questions, running
+            case connected, status, standing, question, questions, running, inbox, epoch
+            case threadID = "thread_id"
             case lastText = "last_text"
             case firstPrompt = "first_prompt"
             case rowSummary = "row_summary"

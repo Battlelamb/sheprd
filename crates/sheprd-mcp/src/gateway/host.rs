@@ -279,7 +279,7 @@ impl Host {
             }
         }
         if let Some(up) = guard.as_mut() {
-            if up.stale()
+            if up.refresh_due(Instant::now())
                 && let Err(error) = up.refresh(&self.config, r)
             {
                 *guard = None;

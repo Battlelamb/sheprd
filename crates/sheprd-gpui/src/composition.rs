@@ -21,12 +21,12 @@ use gpui::Application;
 #[cfg(windows)]
 const DISABLE: &str = "GPUI_DISABLE_DIRECT_COMPOSITION";
 
-/// Starts GPUI for windows that begin `translucent` or not. The variable
+/// Selects the window backend at startup. On Windows the override
 /// lasts only while GPUI starts, so terminals and other programs the app
 /// starts never inherit it. A value the user set is left to GPUI.
-pub(crate) fn application(translucent: bool) -> Application {
+pub(crate) fn application(config: &crate::config::Config) -> Application {
     #[cfg(windows)]
-    if !translucent && std::env::var_os(DISABLE).is_none() {
+    if !config.backdrop.translucent() && std::env::var_os(DISABLE).is_none() {
         // SAFETY: Windows guards its environment block, and the standard
         // library's accessors, which other threads use, take its lock.
         unsafe { std::env::set_var(DISABLE, "1") };
@@ -35,14 +35,15 @@ pub(crate) fn application(translucent: bool) -> Application {
         unsafe { std::env::remove_var(DISABLE) };
         return application;
     }
-    let _ = translucent;
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = config;
     #[cfg(target_os = "linux")]
     {
         let platform = gpui_platform::current_platform(false);
         PLATFORM.with(|slot| {
             let _ = slot.set(std::rc::Rc::downgrade(&platform));
         });
-        Application::with_platform(platform)
+        crate::browser::linux::init(Application::with_platform(platform), config.use_xwayland)
     }
     #[cfg(not(target_os = "linux"))]
     gpui_platform::application()

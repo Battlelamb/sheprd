@@ -26,6 +26,10 @@ impl<R: FnMut(Update)> Session<R> {
             self.replace_session(new);
         }
         self.context.forgot();
+        self.inbox = super::inbox::Local::default();
+        self.emit(Change::Inbox {
+            state: sheprd_chat_protocol::inbox::State::new(),
+        });
         if let Some(usage) = self.transcript.usage.clone() {
             self.emit(Change::Usage {
                 usage: Some(Usage { used: 0, ..usage }),

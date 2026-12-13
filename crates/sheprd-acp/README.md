@@ -531,6 +531,11 @@ agent's slash commands complete after `/`, and Up and Down step through the
 session's earlier prompts, whichever client sent them. PgUp/PgDn and the mouse
 wheel scroll back through the transcript without changing the prompt.
 
+A [single-chat move](../../docs/chat-continuation.md) locks the original
+thread across restarts. Only an incoming thread with local move state can
+start with `--thread` without `--load`. Its first ordinary message carries
+the reviewed text through the existing quoted handoff mechanism.
+
 ## Choosing the agent
 
 Every built-in agent chat (whether started interactively, by another agent, or

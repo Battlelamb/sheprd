@@ -39,6 +39,8 @@ pub enum Error {
     ChooseCommand,
     #[error("`{0}` is not a thread id")]
     InvalidThread(String),
+    #[error("--continuation needs a fresh built-in chat without a brief or adapter")]
+    Continuation,
     #[error("`--thread` continues a built-in agent's session named by `--load` or `--resume`")]
     ThreadWithoutLoad,
     #[error("terminal must be a nonempty local identifier without routing or whitespace")]
@@ -129,6 +131,7 @@ pub(crate) struct Options {
     /// Let a client switch to another installed agent until the first
     /// prompt reaches this one.
     pub choose: bool,
+    pub continuation: Option<sheprd_chat_protocol::thread::ThreadId>,
     pub cwd: Option<PathBuf>,
     /// A file holding a search that found nothing and what its client
     /// knows, which this program reads, removes, and looks with; the chat
@@ -162,6 +165,7 @@ impl Options {
             brief_file: None,
             brief_from: None,
             choose: false,
+            continuation: None,
             cwd: None,
             find_file: None,
             headless: false,
@@ -348,6 +352,7 @@ Options:
   --load ID      Continue the agent's session ID instead of starting a new one
   --resume ID    Continue session ID, and stop rather than start a new one
                  when the agent cannot (Sheprd restores chats with it)
+  --continuation ID  Start from a private one-use context prepared by Sheprd
   --thread ID    Keep the continued session in thread ID, its transcript
                  and agents, rather than a new thread
   --name NAME    The name to show for a custom command
@@ -537,6 +542,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 }
                 options.mcp_servers.push(server);
             }
+            Some("--continuation") => {
+                let id = utf8(args.next(), "--continuation")?;
+                options.continuation = Some(id.parse().map_err(|_| Error::InvalidThread(id))?);
+            }
             Some("--thread") => {
                 let id = utf8(args.next(), "--thread")?;
                 options.thread = Some(id.parse().map_err(|_| Error::InvalidThread(id))?);
@@ -594,10 +603,31 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
 /// `options`, with agent switching enabled for every built-in agent and
 /// refused only for a custom command (`-- COMMAND`).
 fn choosable(mut options: Options) -> Result<Parsed, Error> {
-    if options.thread.is_some()
-        && (options.load.is_none() || matches!(options.agent, AgentChoice::Command { .. }))
+    if options.continuation.is_some()
+        && (options.load.is_some()
+            || options.thread.is_some()
+            || options.brief_file.is_some()
+            || options.find_file.is_some()
+            || options.adapter
+            || matches!(options.agent, AgentChoice::Command { .. }))
     {
-        return Err(Error::ThreadWithoutLoad);
+        return Err(Error::Continuation);
+    }
+    if let Some(id) = options.thread {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        let incoming = || {
+            sheprd_chat_protocol::thread::threads_dir().is_some_and(|dir| {
+                matches!(
+                    continuation::read(&dir, id),
+                    Ok(Some(Fence::Receiving { .. } | Fence::Arrived { .. }))
+                )
+            })
+        };
+        if matches!(options.agent, AgentChoice::Command { .. })
+            || (options.load.is_none() && !incoming())
+        {
+            return Err(Error::ThreadWithoutLoad);
+        }
     }
     match &options.agent {
         AgentChoice::Builtin { .. } => options.choose = true,

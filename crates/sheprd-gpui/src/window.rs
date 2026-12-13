@@ -905,11 +905,11 @@ impl SheprdWindow {
         self.sync_remote_hosts(window, cx);
         self.reach_device_tags(cx);
         self.report_agent_focus(window, cx);
-        self.update_merged_cleanup(window, cx);
-        self.follow_removed_front(cx);
         if self.update_git() | self.update_rail_merge(cx) {
             cx.notify();
         }
+        self.update_merged_cleanup(window, cx);
+        self.follow_removed_front(cx);
         self.update_auto_pull(cx);
         if self.follow_changes_panel(cx) {
             cx.notify();

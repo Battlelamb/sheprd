@@ -229,11 +229,14 @@ impl SheprdWindow {
                 .min_h_0()
                 .child(self.render_new_worktree_form(destination, creating, cx)),
             WorkspaceAction::DeleteWorktree => body
-                .children(deletion.and_then(|deletion| deletion.merged).map(|number| {
-                    div()
-                        .debug_selector(|| "dialog-merged-pr".into())
-                        .child(fl!("workspace-dialog-merged", number = number))
-                }))
+                .children(deletion.and_then(|deletion| deletion.merged.as_ref()).map(
+                    |suggestion| {
+                        let number = suggestion.candidate.number;
+                        div()
+                            .debug_selector(|| "dialog-merged-pr".into())
+                            .child(fl!("workspace-dialog-merged", number = number))
+                    },
+                ))
                 .child(if force {
                     fl!("workspace-dialog-force-removes")
                 } else {

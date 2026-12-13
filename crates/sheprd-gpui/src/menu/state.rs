@@ -246,7 +246,7 @@ pub(super) struct Deletion {
     /// Whether the checkout has an archive script to run first.
     pub(super) archive: crate::worktree_scripts::ArchiveCheck,
     /// The merged pull request that opened this dialog without being asked.
-    pub(super) merged: Option<u64>,
+    pub(super) merged: Option<crate::merged_cleanup::Suggestion>,
 }
 
 impl Deletion {

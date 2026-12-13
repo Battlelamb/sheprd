@@ -221,9 +221,8 @@ and nothing goes through your phone.
    - `-renameWorkspace YES` opens a workspace's rename alert. It lists the
      local Herdr daemon's real workspaces, so pressing Rename changes one.
      `-renamePending NAME` shows a rename to NAME on its way, sending nothing.
-     `-askAgentName YES` asks the workspace's most recent agent chat for a
-     short name and renames the workspace to it, as the alert's Ask button
-     does; that prompts the chat's agent once.
+     `-askAgentName YES` uses the latest active chat’s agent in a fresh
+     session to name the workspace, as the alert’s Ask button does.
    - `-summarizeFirst YES` asks for the row summary of a workspace's first
      chat with a reply, as its row's swipe does. It runs Claude Code once
      on the computer, which costs a model call.

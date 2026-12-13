@@ -3,7 +3,7 @@
 //! for a chat, tab, or workspace. Nothing is sent to any chat or terminal,
 //! so their sessions, history, and context are untouched.
 //!
-//! Claude answers, or Codex where the caller names it ([`ask_agent`]).
+//! Naming uses a fresh session of the requested agent ([`ask_agent`]).
 //!
 //! Blocking: run it on a worker thread, never on a UI thread.
 
@@ -78,16 +78,12 @@ pub fn ask(prompt: &str, input: &str, cancelled: &AtomicBool) -> Result<String, 
     )
 }
 
-/// Blocking: Claude's answer when the complete prompt (instructions and
-/// context together, such as a rendered template) is sent on standard input.
-pub fn ask_stdin(prompt: &str, cancelled: &AtomicBool) -> Result<String, Error> {
-    ask_agent(Agent::Claude, prompt, cancelled).map_err(|unanswered| unanswered.error)
-}
-
-/// Whether `agent` can be run on its own for one answer. The others cannot
-/// be run without tools or MCP servers that reach past the answer.
-pub fn answers_alone(agent: Agent) -> bool {
-    matches!(agent, Agent::Claude | Agent::Codex)
+/// Resolve both transcript display names and terminal agent IDs.
+pub fn naming_agent(name: &str) -> Option<Agent> {
+    Agent::ALL.iter().copied().find(|agent| {
+        agent.display_name().eq_ignore_ascii_case(name.trim())
+            || agent.name().eq_ignore_ascii_case(name.trim())
+    })
 }
 
 /// Why [`ask_agent`] got no answer: the last agent run, and its failure.
@@ -97,11 +93,19 @@ pub struct Unanswered {
     pub error: Error,
 }
 
-/// Blocking: [`ask_stdin`] answered by `agent`, or by Claude when `agent`
-/// does not answer alone ([`answers_alone`]), is not installed, or fails,
-/// as when it is signed out.
+/// Run only the requested provider. A failure must never forward a
+/// transcript to another provider.
 pub fn ask_agent(agent: Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String, Unanswered> {
-    run_candidates(candidates(agent), prompt, WAIT, cancelled)
+    let candidate = naming_candidate(agent).ok_or(Unanswered {
+        agent,
+        error: Error::NoAgent,
+    })?;
+    let answer = run_candidates([candidate], prompt, WAIT, cancelled)?;
+    if agent == Agent::Copilot {
+        // Even in silent mode Copilot prefixes its reply with a bullet.
+        return Ok(answer.trim_start_matches('●').trim_start().to_owned());
+    }
+    Ok(answer)
 }
 
 /// A program [`ask_agent`] may run, and how its answer comes.
@@ -113,22 +117,39 @@ struct Candidate {
     args: Vec<OsString>,
 }
 
-/// What [`ask_agent`] runs for `agent`, in order.
-fn candidates(agent: Agent) -> Vec<Candidate> {
-    let mut candidates = Vec::new();
-    if agent == Agent::Codex {
-        candidates.push(Candidate {
-            agent,
-            program: "codex".into(),
-            args: codex_stdin_args(),
-        });
-    }
-    candidates.push(Candidate {
-        agent: Agent::Claude,
-        program: "claude".into(),
-        args: claude_stdin_args(),
-    });
-    candidates
+/// Keep excerpts on stdin, out of process listings. Only use agents that
+/// can run with tools disabled in a fresh directory.
+fn naming_candidate(agent: Agent) -> Option<Candidate> {
+    let args = match agent {
+        Agent::Codex => codex_stdin_args(),
+        Agent::Claude => {
+            let mut args = claude_stdin_args();
+            args.extend([OsString::from("--model"), OsString::from("haiku")]);
+            args
+        }
+        Agent::Copilot => [
+            "--silent",
+            "--stream",
+            "off",
+            "--model",
+            "claude-haiku-4.5",
+            "--disable-builtin-mcps",
+            "--available-tools=sheprd_no_tools",
+            // With -p Copilot ignores stdin. The nonmatching allowlist
+            // excludes even tools introduced by a newer CLI.
+            "--no-custom-instructions",
+            "--no-color",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect(),
+        _ => return None,
+    };
+    Some(Candidate {
+        agent,
+        program: agent.name().into(),
+        args,
+    })
 }
 
 /// The answer of the first of `candidates` that gives one, each run for at
@@ -200,6 +221,10 @@ fn run_one(
     // A user service's or a desktop app's `PATH` is bare; the login
     // shell's finds the agents the user's own shell runs.
     crate::login_env::apply(&mut command);
+    if agent == Agent::Copilot {
+        // Keep session files and user MCP configuration out of this run.
+        command.env("COPILOT_HOME", folder.path());
+    }
     // Its own process group, so what it starts ends with it.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);

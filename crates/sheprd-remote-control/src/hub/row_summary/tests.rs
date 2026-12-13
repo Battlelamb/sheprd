@@ -1,4 +1,4 @@
-use super::*;
+use crate::hub::row_summary::*;
 
 #[test]
 fn running_summaries_are_bounded() {
@@ -24,4 +24,15 @@ fn failures_answer_with_their_own_status() {
         Error::from(one_shot::Error::Empty).status(),
         StatusCode::BAD_GATEWAY
     );
+}
+
+#[test]
+fn naming_failures_identify_the_selected_agent_and_keep_the_status() {
+    let error = Error::Naming {
+        agent: "Codex",
+        source: one_shot::Error::TimedOut,
+    };
+    assert!(error.to_string().contains("Codex"));
+    assert!(!error.to_string().contains("Claude"));
+    assert_eq!(error.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
 }

@@ -37,12 +37,11 @@ Right-click a workspace or worktree row to open its popover. Double-click a row 
 
 ### Naming with an agent
 
-The Rename dialog of a workspace, and of a tab (right-click the tab, then **Rename**), can ask an agent for a name:
+In a workspace or tab’s **Rename** dialog, choose **Name with** followed by the agent’s name. Sheprd runs a separate session on this computer with a short excerpt of recent chats and terminal output. A busy agent can keep working. The naming prompt and reply stay out of your conversation.
 
-- **Name with Claude** (or **Name with Codex** where Codex is working) runs that agent once on its own on this computer. It reads the end of the chats and terminals there and suggests a title of a few words. Nothing is sent to them, so their sessions and context are untouched. Codex runs with no shell, no file access, none of your Codex configuration and no MCP servers, and is stopped if it tries to use any tool; when it cannot answer, as when it is signed out, Claude does. Where another agent is working, Claude names it. It needs `claude` (or `codex`) installed on this computer.
-- **Ask Claude** (or Codex, or whichever agent is working there) asks that agent in its own conversation, a chat's or a terminal agent's, and reads its answer back. The question and the answer stay in that conversation. An agent that is waiting for your answer is not asked; reply to it first.
+Sheprd uses Codex with GPT-6 Luna, Claude with Haiku, or Copilot with Claude Haiku 4.5. Install and sign in to the corresponding CLI on the computer. If the request fails, Sheprd shows an error and keeps the current name. It never retries with a different provider. For a terminal without an agent, the dialog offers Claude.
 
-Either way the name is applied as soon as it comes and the dialog closes, as if you had pressed **Rename**. If you type a name of your own while the agent works, yours stays in the field instead. Turn on **Settings > Chat > Automatically rename spaces** to have a space named this way once its agent has answered its first prompt.
+On a phone, **Ask** uses the most recently active connected chat in the workspace. The paired computer reads the recent conversation and runs the naming session. Android puts the suggestion in the field for you to review. On iOS and desktop, the name is applied as soon as it comes and the dialog closes, as if you had pressed **Rename**. If you type a name of your own while the agent works, yours stays in the field instead. Turn on **Settings > Chat > Automatically rename spaces** to have a space named this way once its agent has answered its first prompt.
 
 Closing a workspace ends its terminals but never touches checkout files or branches. Before it closes, Sheprd checks every affected local checkout for uncommitted files and for commits that are on no remote-tracking branch. If it finds either, or cannot check (for example on a remote host), you type `close` to confirm.
 

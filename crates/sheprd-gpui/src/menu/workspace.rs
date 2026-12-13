@@ -748,7 +748,7 @@ impl SheprdWindow {
             self.menu.target = Some(target);
         }
         if action == WorkspaceAction::Rename {
-            self.offer_naming(crate::naming::Field::Workspace);
+            self.offer_naming(crate::naming::Field::Workspace, cx);
         }
         let note = (action == WorkspaceAction::Note).then(|| self.note_draft(cx));
         let Some(target) = &self.menu.target else {

@@ -315,7 +315,7 @@ sheprd space closed forget ID... | --gone | --merged | --repo PATH | --all [--dr
             "sheprd logs [--lines N] [--path]\n    The app's latest log records (default 100, at most 5000), or the log file's path.\n    Runs here; Sheprd need not run. Exits 4 when there is no log yet."
         }
         "update" => {
-            "sheprd update [status]\nsheprd update check\n    Ask for the latest release. Never downloads or installs. Local\n    builds report updates as off.\nsheprd update install\n    Open the App Updates window for the user to approve installation.\n    Another Sheprd that reaches this machine over SSH runs it with\n    --confirmed once its user approved the update there, and the app\n    then downloads, installs, and restarts. --confirmed is refused from\n    this app's own panes and terminals."
+            "sheprd update [status]\nsheprd update check\n    Ask for the latest release. Never downloads or installs. Local\n    builds report updates as off.\nsheprd update install\n    Open the App Updates window for the user to approve installation.\n    Returns busy (exit 6) if App Updates is already open or opening.\n    Another Sheprd that reaches this machine over SSH runs it with\n    --confirmed once its user approved the update there, and the app\n    then downloads, installs, and restarts. --confirmed is refused from\n    this app's own panes and terminals."
         }
         "diagnostics" => {
             "sheprd diagnostics bundle PATH\n    Write build information, settings diagnostics, your settings\n    overrides, and recent logs to a new file at PATH for a bug report,\n    with home paths shortened and secret-looking values redacted. Read\n    it before sharing. Never replaces an existing file. Runs here."

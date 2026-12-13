@@ -14,7 +14,7 @@ pub(crate) fn test_window(
 ) -> &'static mut VisualTestContext {
     main.run_until_parked();
     let handle = main
-        .update(|_, cx| view.read(cx).update_window.handle)
+        .update(|_, cx| view.read(cx).update_window.handle())
         .expect("App Updates opened");
     let cx = VisualTestContext::from_window(handle.into(), main).into_mut();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
@@ -31,6 +31,37 @@ pub(crate) fn update_fixture(
     main.update(|window, cx| view.update(cx, |view, cx| view.open_app_update(false, window, cx)));
     let updates = test_window(&view, main);
     (view, updates)
+}
+
+#[gpui::test]
+fn scripted_requests_cannot_raise_or_replace_app_updates(cx: &mut TestAppContext) {
+    let (view, main) = cx.add_window_view(fixture_window);
+    main.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.request_update_confirmation(window, cx));
+            assert!(view.update_window.handle().is_none());
+            assert!(!view.request_update_confirmation(window, cx));
+        });
+    });
+    let updates = test_window(&view, main);
+    main.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.update_window.guarded);
+            assert!(!view.request_update_confirmation(window, cx));
+            view.open_app_update(true, window, cx);
+            assert!(!view.request_update_confirmation(window, cx));
+            assert!(!view.update_window.guarded);
+            assert!(view.update_window.preview.is_some());
+        });
+    });
+    main.run_until_parked();
+    updates.simulate_keystrokes("escape");
+    main.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.request_update_confirmation(window, cx));
+        });
+    });
+    test_window(&view, main).simulate_keystrokes("escape");
 }
 
 #[gpui::test]

@@ -17,8 +17,15 @@ pub(crate) fn close_binding() -> KeyBinding {
     KeyBinding::new(key, Close, Some("AppUpdates"))
 }
 
+#[derive(Clone, Copy)]
+enum WindowState {
+    Closed,
+    Opening,
+    Open(WindowHandle<Updates>),
+}
+
 pub(crate) struct Panel {
-    pub(super) handle: Option<WindowHandle<Updates>>,
+    state: WindowState,
     main: AnyWindowHandle,
     focus: FocusHandle,
     confirm: FocusHandle,
@@ -32,7 +39,7 @@ pub(crate) struct Panel {
 impl Panel {
     pub(crate) fn new(window: &Window, cx: &App) -> Self {
         Self {
-            handle: None,
+            state: WindowState::Closed,
             main: window.window_handle(),
             focus: cx.focus_handle(),
             confirm: cx.focus_handle(),
@@ -45,7 +52,14 @@ impl Panel {
     }
 
     pub(crate) fn is_open(&self) -> bool {
-        self.handle.is_some()
+        !matches!(self.state, WindowState::Closed)
+    }
+
+    pub(super) fn handle(&self) -> Option<WindowHandle<Updates>> {
+        match self.state {
+            WindowState::Open(handle) => Some(handle),
+            WindowState::Closed | WindowState::Opening => None,
+        }
     }
 
     pub(crate) fn present(&mut self, preview: Option<State>) {
@@ -96,18 +110,31 @@ impl SheprdWindow {
         self.update_window.present(preview);
         self.update_window.guarded = guarded;
         self.refresh_changelog(cx);
-        let owner = cx.weak_entity();
-        cx.defer(move |cx| crate::opening::settled(move |cx| open(owner, cx), cx));
+        // Reserve the window before deferring. A burst of requests can arrive
+        // before GPUI has returned a handle for the first one.
+        if !matches!(self.update_window.state, WindowState::Opening) {
+            if !self.update_window.is_open() {
+                self.update_window.state = WindowState::Opening;
+            }
+            let owner = cx.weak_entity();
+            cx.defer(move |cx| crate::opening::settled(move |cx| open(owner, cx), cx));
+        }
         cx.notify();
     }
 
+    /// A script may ask once, but only a user gesture can raise an existing
+    /// window. Reject repeats before changing focus, guard or preview state.
     pub(crate) fn request_update_confirmation(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        if self.menu.page.is_some() || self.update_window.is_open() {
+            return false;
+        }
         self.open_app_update(false, window, cx);
         self.update_window.guarded = true;
+        true
     }
 
     // The fleet confirmation belongs to the main window. Never focus a
@@ -160,7 +187,7 @@ impl SheprdWindow {
 
 fn open(owner: WeakEntity<SheprdWindow>, cx: &mut App) {
     let Ok((handle, scale)) = owner.read_with(cx, |view, _| {
-        (view.update_window.handle, view.config.ui.size / 12.)
+        (view.update_window.handle(), view.config.ui.size / 12.)
     }) else {
         return;
     };
@@ -188,13 +215,16 @@ fn open(owner: WeakEntity<SheprdWindow>, cx: &mut App) {
         },
         move |opened, cx| match opened {
             Ok(handle) => {
-                let _ = owner.update(cx, |view, _| view.update_window.handle = Some(handle));
+                let _ = owner.update(cx, |view, _| {
+                    view.update_window.state = WindowState::Open(handle)
+                });
                 let _ = handle.update(cx, |view, window, cx| view.focus(window, cx));
                 crate::changelog::Changelog::mark_seen(cx);
             }
             Err(error) => {
                 tracing::error!(%error, "Unable to open App Updates");
                 let _ = owner.update(cx, |view, cx| {
+                    view.update_window.state = WindowState::Closed;
                     view.update_window.preview = None;
                     view.show_flash(
                         crate::window::Flash::warning(fl!("update-panel-open-failed")),
@@ -221,8 +251,8 @@ impl Updates {
         cx.on_release(move |this, cx| {
             let _ = this.owner.update(cx, |view, cx| {
                 let panel = &mut view.update_window;
-                if panel.handle.map(AnyWindowHandle::from) == Some(handle) {
-                    panel.handle = None;
+                if panel.handle().map(AnyWindowHandle::from) == Some(handle) {
+                    panel.state = WindowState::Closed;
                     panel.preview = None;
                     panel.reader = Reader::default();
                     panel.notes = Default::default();

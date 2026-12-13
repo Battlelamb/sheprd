@@ -106,13 +106,12 @@ pub(super) fn install_update(caller: &Caller, confirmed: bool, cx: &mut App) -> 
     if !confirmed {
         return handle
             .update(cx, |view, window, cx| {
-                if view.menu.page.is_some() {
+                if !view.request_update_confirmation(window, cx) {
                     return Response::error(
                         ErrorCode::WindowBusy,
-                        "A dialog is open in the window; close it first",
+                        "App Updates or another dialog is already open; close it first",
                     );
                 }
-                view.request_update_confirmation(window, cx);
                 reply(&view.updater)
             })
             .unwrap_or_else(|_| no_window());

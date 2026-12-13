@@ -1297,6 +1297,8 @@ header shown while that view is active.
 
 Spaces keeps a local Herdr 1 project in the list when its last terminal tab closes. Select the row to reopen its folder or use **Remove from list**. Explicitly closing a workspace through its menu forgets the project. App-kept workspaces continue to use their shared Spaces document.
 
+On each host, the sidebar groups worktrees by Git's common directory. Two clones with the same remote URL stay separate. After you rename the main checkout on macOS or Linux, a linked worktree may still point to the old directory. With the main checkout open, Sheprd can group the worktree if exactly one open repository has a matching Git registration pointing back to it. This leaves Git's files untouched. If Git itself can no longer open a linked worktree, run `git worktree repair` from the renamed main checkout.
+
 When a parent folder and two direct Git projects are open in the same session, their rows form a foldable group. Two child folder names starting with the parent name and an underscore also qualify. Turn off **Group folders automatically** in **Settings > Sidebar** (`[sidebar] auto_workspace_groups = false`) to group only the folders you list. List parent paths under `[sidebar] workspace_groups` to group their direct children either way. Linked worktrees stay with their checkout, one step under it when the checkout is itself in a folder group. A folded group shows the most urgent status among its members.
 
 Compact rows show local line counts when `[sidebar] change_counts = "local"`.

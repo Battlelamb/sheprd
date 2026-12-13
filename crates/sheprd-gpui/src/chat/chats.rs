@@ -139,7 +139,9 @@ pub(crate) struct ChatPane {
     /// the default of opening the first failed one.
     pub(crate) rail_ci_toggled: HashSet<u64>,
     pub(crate) rail_state: super::rail_state::RailPanelState,
-    pub(super) place: super::home::Place,
+    /// Only a global launcher can choose a destination. Pane chats are already there.
+    pub(super) place: Option<super::home::Place>,
+    pub(super) home_sent: Option<Instant>,
     /// The `/resume` picker's project folders, found when it opens.
     pub(crate) resume: super::resume::Picker,
     /// A read-only overlay owns the keyboard without installing an input handler.
@@ -307,7 +309,8 @@ impl ChatPane {
             #[cfg(feature = "integration-test")]
             preview: false,
             rail: true,
-            place: Default::default(),
+            place: None,
+            home_sent: None,
             resume: Default::default(),
             rail_folds: Default::default(),
             rail_ci_toggled: HashSet::new(),

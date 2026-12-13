@@ -4007,18 +4007,15 @@ button for the agent last started, the others sliding out beside it; `off`
 hides them. Settings > General picks one while ACP chats are on, and
 `sheprd config set chat.launcher beside` sets it from a script.
 
-**Chat home.** An empty local chat opens with **What should we work on?**
-The row under the composer shows the current computer, branch when known,
-and the agent’s mode. Click the mode to see permissions, or press Shift+Tab
-in an idle local composer to cycle modes. **Here** sends to this chat.
-Choose **New worktree** to branch from the displayed base, or click the
-computer to choose another online host. **Here** on another host uses the
-repository’s main checkout there. The new chat uses herdr-core and carries
-the current agent and settings. For a new worktree, Sheprd waits up to
-five minutes for setup on the destination, including the trust decision.
-The agent starts when setup succeeds, you skip it, or there is no script.
-The draft stays until the new chat accepts it. A launch failure can leave
-a checkout or chat open on the destination.
+**Chat home.** A new local chat opens with **What should we work on?**
+You can type while the agent starts. The composer stays centered until
+you send your first prompt, then moves to the bottom of the conversation.
+The right sidebar starts closed on this screen. Use its header button
+to open it. Prompts go to the current chat on its current computer and
+checkout. The row under the composer shows the branch when known and
+the agent’s mode. Click the mode to see permissions, or press Shift+Tab
+in an idle local composer to cycle modes.
+
 The command `sheprd worktree create --agent codex --prompt "Run the tests" --yes`
 starts a worktree chat in the background.
 

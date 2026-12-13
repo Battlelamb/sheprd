@@ -69,12 +69,22 @@ impl SheprdWindow {
             })
             .collect();
         let origin = Some(pane.target.origin(cx));
+        let home = pane.shows_home();
         match pane.send(Command::Prompt {
             attachments,
             origin,
             text,
         }) {
             Ok(_) => {
+                if home {
+                    pane.home_sent = Some(crate::motion::now());
+                    if matches!(
+                        pane.menu,
+                        Some(chats::Menu::HomeModes | chats::Menu::HomeHosts)
+                    ) {
+                        pane.menu = None;
+                    }
+                }
                 pane.error = None;
                 pane.attachments.clear();
                 if pane.menu == Some(chats::Menu::Shortcuts) {

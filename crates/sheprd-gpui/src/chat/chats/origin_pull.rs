@@ -1,6 +1,5 @@
 //! A chat that starts in a checkout made for a pull request lists that pull
-//! request at once, so its rail shows it before the first prompt rather
-//! than only once the agent runs `gh`.
+//! request at once, ready for when the rail opens.
 
 use super::{Chats, Target};
 use crate::i18n::Localize;

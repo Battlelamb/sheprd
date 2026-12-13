@@ -213,7 +213,8 @@ pub(super) fn exchange_agent(
                         stream
                             .set_write_timeout(Some(write_timeout))
                             .map_err(agent::Error::Io)?;
-                        agent::exchange_on(&stream, &request, None)
+                        sheprd_machine_protocol::exchange(&stream, &request)
+                            .map_err(agent::Error::from)
                     })
                     .await
             })

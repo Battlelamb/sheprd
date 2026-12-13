@@ -312,9 +312,27 @@ public struct Home: Codable, Hashable, Sendable {
         public var memory: Int
         /// Total memory in bytes.
         public var memoryBytes: Int64? = nil
+        /// The volume holding the computer's home folder, when reported.
+        public var disk: Disk? = nil
+
+        public struct Disk: Codable, Hashable, Sendable {
+            public var available: Int64
+            public var total: Int64
+
+            /// Reserve 100% for a disk with no space left.
+            public var usedPercent: Int? {
+                guard total > 0, (0...total).contains(available) else { return nil }
+                if available == 0 { return 100 }
+                return min(99, Int(Double(total - available) * 100 / Double(total)))
+            }
+
+            public var freeSpace: String {
+                ByteCountFormatter.string(fromByteCount: available, countStyle: .file)
+            }
+        }
 
         enum CodingKeys: String, CodingKey {
-            case cores, cpu, memory
+            case cores, cpu, memory, disk
             case load5Tenths = "load5_tenths"
             case memoryBytes = "memory_bytes"
         }
@@ -412,6 +430,7 @@ public struct Home: Codable, Hashable, Sendable {
 
     public struct ChatRow: Codable, Hashable, Sendable, Identifiable {
         public var labels: [String]? = nil
+        public var labelTarget: String? = nil
         public var pane: String
         public var tab: String
         public var title: String
@@ -431,6 +450,11 @@ public struct Home: Codable, Hashable, Sendable {
         public var summary: Summary?
 
         public var id: String { pane }
+
+        enum CodingKeys: String, CodingKey {
+            case labels, pane, tab, title, agent, status, favorite, unread, backend, summary
+            case labelTarget = "label_target"
+        }
 
         /// The backend as the desktop names it, such as `Herdr 2`; a
         /// backend this app does not know shows as sent.
@@ -592,6 +616,7 @@ public struct Home: Codable, Hashable, Sendable {
 
         public struct DetectedAgent: Codable, Hashable, Sendable {
             public var labels: [String]? = nil
+            public var labelTarget: String? = nil
             public var name: String?
             public var status: AgentStatus
             /// The pane it runs in; older computers leave it out.
@@ -617,6 +642,7 @@ public struct Home: Codable, Hashable, Sendable {
 
             enum CodingKeys: String, CodingKey {
                 case name, status, pane, title, labels, preview, transcript, favorite, unread
+                case labelTarget = "label_target"
                 case changedMs = "changed_ms"
             }
 

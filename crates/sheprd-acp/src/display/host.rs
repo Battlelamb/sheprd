@@ -302,7 +302,7 @@ mod linux {
             && let Some(ffmpeg) = scrcpy::find_ffmpeg()
         {
             let q = scrcpy::quality_to_ffmpeg_q(spec.quality).to_string();
-            let max_dim = spec.width.clamp(160, 1920);
+            let max_dim = spec.width.clamp(160, 2560);
             let vf = format!(
                 "scale='if(gte(iw,ih),min({max_dim},iw),-2)':'if(gte(iw,ih),-2,min({max_dim},ih))'"
             );
@@ -393,8 +393,8 @@ mod linux {
                 let gen_start = control.generation();
                 let spec = control.spec();
                 let q = scrcpy::quality_to_ffmpeg_q(spec.quality).to_string();
-                let max_dim = spec.width.clamp(160, 1920);
-                let fps = spec.max_fps.clamp(1, 30).to_string();
+                let max_dim = spec.width.clamp(160, 2560);
+                let fps = spec.max_fps.clamp(1, 60).to_string();
                 let vf = format!(
                     "mpdecimate=hi=64*4:lo=64*2:frac=0.05,\
                      scale='if(gte(iw,ih),min({max_dim},iw),-2)':'if(gte(iw,ih),-2,min({max_dim},ih))'"
@@ -645,7 +645,7 @@ mod windows {
             ));
         };
         let q = scrcpy::quality_to_ffmpeg_q(spec.quality).to_string();
-        let max_dim = spec.width.clamp(160, 1920);
+        let max_dim = spec.width.clamp(160, 2560);
         let vf = format!(
             "scale='if(gte(iw,ih),min({max_dim},iw),-2)':'if(gte(iw,ih),-2,min({max_dim},ih))'"
         );
@@ -706,8 +706,8 @@ mod windows {
             let gen_start = control.generation();
             let spec = control.spec();
             let q = scrcpy::quality_to_ffmpeg_q(spec.quality).to_string();
-            let max_dim = spec.width.clamp(160, 1920);
-            let fps = spec.max_fps.clamp(1, 30).to_string();
+            let max_dim = spec.width.clamp(160, 2560);
+            let fps = spec.max_fps.clamp(1, 60).to_string();
             let vf = format!(
                 "mpdecimate=hi=64*4:lo=64*2:frac=0.05,\
                  scale='if(gte(iw,ih),min({max_dim},iw),-2)':'if(gte(iw,ih),-2,min({max_dim},ih))'"

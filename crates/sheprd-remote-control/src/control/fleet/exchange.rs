@@ -44,7 +44,10 @@ const _: () = assert!(MAX_BATCHES * MAX_BATCH >= super::saved::MAX_HELD);
 /// What this build understands beyond the first sync: 1 takes fleets of
 /// up to [`super::MAX_COMPUTERS`] computers, and `Roster` and `Below` with
 /// levels. Sent in `Hello`.
-pub const LEVEL: u8 = 1;
+/// Level 2 accepts a separate MCP session. Level 3 identifies rejected
+/// grants in renewal requests. The fleet log stays at version 1.
+pub const LEVEL: u8 = 3;
+pub const LARGE_FLEET_LEVEL: u8 = 1;
 /// Members one `Roster` names.
 pub const MAX_ROSTER: usize = 1024;
 /// The largest frame: a full `Ops` batch with its lengths.

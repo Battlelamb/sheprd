@@ -160,11 +160,6 @@ pub(crate) struct SheprdWindow {
     /// The expanded Sheprd announcement's text, scrolled by the keyboard
     /// as well as the mouse; see `sheprd_announcement`.
     pub(crate) announcement_scroll: ScrollHandle,
-    /// The App Updates dialog's own notes cache, so scrolling and redraws do not
-    /// re-parse the release body.
-    pub(crate) app_update_notes: crate::release_notes::Prepared,
-    /// Where the App Updates notes are scrolled, read back to draw their bar.
-    pub(crate) app_update_notes_scroll: ScrollHandle,
     /// A tab torn off another window, waiting for its host to be listed.
     pub(crate) arrival: Option<tab_tear::TornTab>,
     /// Automatic background renaming of unnamed spaces after an agent round trip.
@@ -186,6 +181,8 @@ pub(crate) struct SheprdWindow {
     /// the tick redraws then, so the button shows it no longer opens.
     pub(crate) chat_button_expiry: std::cell::Cell<Option<u64>>,
     pub(crate) chat_drafts: std::sync::Arc<crate::chat::drafts::Marks>,
+    /// Which sections start folded the next time they appear in a new chat.
+    pub(crate) chat_rail_folded: Vec<String>,
     /// Section keys the user hid from the chat right sidebar.
     pub(crate) chat_rail_hidden: Vec<String>,
     /// Section keys of the chat right sidebar, in user-dragged order.
@@ -566,8 +563,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) traces: crate::traces::State,
     /// SSH tunnels to remote ports that listen on their host's loopback only.
     pub(crate) tunnels: crate::listening_ports::Tunnels,
-    pub(crate) update_preview: Option<updater::State>,
-    pub(crate) update_reader: crate::update_panel::reader::Reader,
+    pub(crate) update_window: crate::update_panel::Panel,
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
     pub(crate) usage_activity: crate::usage::activity::Activity,
@@ -690,6 +686,9 @@ impl SheprdWindow {
         if self.chat_rail_order.is_empty() {
             self.chat_rail_order = chrome.chat_rail_order;
         }
+        if self.chat_rail_folded.is_empty() {
+            self.chat_rail_folded = chrome.chat_rail_folded;
+        }
         if self.chat_rail_hidden.is_empty() {
             self.chat_rail_hidden = chrome.chat_rail_hidden;
         }
@@ -730,7 +729,7 @@ impl SheprdWindow {
                 // i18n: data
                 Err(error) => eprintln!("App update restart failed: {error}"),
             }
-            if self.menu.page == Some(menu::Page::AppUpdate) {
+            if self.update_window.is_open() {
                 self.refresh_changelog(cx);
             }
             cx.notify();

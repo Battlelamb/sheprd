@@ -24,7 +24,7 @@ fn key(handle: WindowHandle<SheprdWindow>, key: &str, cx: &mut AsyncApp) -> Resu
 }
 
 pub(crate) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()> {
-    for width in [1200., 360.] {
+    for (width, compact) in [(1200., false), (360., true)] {
         handle.update(cx, |view, window, cx| {
             view.dismiss_menu(window, cx);
             view.sidebar_visible = false;
@@ -43,7 +43,7 @@ pub(crate) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -
             let buttons = view.menu.application_bar.buttons.borrow();
             ensure!(
                 buttons.len()
-                    == if width < 560. {
+                    == if compact {
                         1
                     } else {
                         super::super::menus(&view.config).len()
@@ -80,7 +80,7 @@ pub(crate) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -
             );
         })?;
         settle(cx).await;
-        if width < 560. {
+        if compact {
             key(handle, "enter", cx)?;
             settle(cx).await;
         }
@@ -90,6 +90,16 @@ pub(crate) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -
                 "button did not open menu"
             );
             ensure!(view.menu.focus.is_focused(window), "menu lost focus");
+            if compact {
+                let menu = view.menu.application.as_ref().context("no menu")?;
+                let parent = menu.panels[0].bounds.get();
+                let child = menu.panels.get(1).context("missing cascade")?.bounds.get();
+                ensure!(parent.size.width > px(0.) && child.size.width > px(0.));
+                ensure!(
+                    child.left() >= parent.right() - px(2.),
+                    "child covers parent"
+                );
+            }
             let crate::menu::Cover::Panel(panel) = view.menu.cover.get() else {
                 anyhow::bail!("menu did not paint")
             };

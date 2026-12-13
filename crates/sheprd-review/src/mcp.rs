@@ -10,14 +10,11 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 use sheprd_updater::rate_limit_reset;
 use std::{
-    io::Read,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 use zeroize::Zeroizing;
 
-/// Maximum response payload read from Greptile (4 MiB).
-pub(crate) const RESPONSE_LIMIT: u64 = 4 * 1024 * 1024;
 /// Default per-request HTTP timeout.
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
 /// MCP protocol revision advertised during `initialize`.
@@ -30,23 +27,14 @@ const MAX_TOOLS: usize = 256;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Builds a bounded `ureq::Agent`. Custom servers use platform root certificates
-/// so self-hosted corporate CAs work.
-pub(crate) fn build_agent(custom_server: bool, timeout: Duration) -> ureq::Agent {
-    let roots = if custom_server {
-        ureq::tls::RootCerts::PlatformVerifier
-    } else {
-        ureq::tls::RootCerts::WebPki
-    };
-    ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(roots).build())
-        .build()
-        .into()
+pub(crate) use sheprd_mcp::client::http::build_agent;
+#[cfg(test)]
+pub(crate) use sheprd_mcp::client::http::parse_sse_json;
+pub(crate) fn read_bounded(
+    response: ureq::http::Response<ureq::Body>,
+) -> Result<Zeroizing<Vec<u8>>> {
+    Ok(sheprd_mcp::client::http::read_bounded(response)?)
 }
-
 /// Stateful Streamable HTTP MCP session against `<api_url>/mcp`.
 pub(crate) struct McpTransport {
     agent: ureq::Agent,
@@ -170,84 +158,37 @@ impl McpTransport {
         Ok(())
     }
 
+    fn send(&self, payload: &Value) -> Result<ureq::http::Response<ureq::Body>> {
+        let auth = format!("Bearer {}", self.token.expose_secret());
+        let mut headers = vec![("Authorization", auth.as_str())];
+        if let Some(tenant) = self.tenant.as_deref() {
+            headers.push(("X-Greptile-Tenant", tenant));
+        }
+        Ok(sheprd_mcp::client::http::post(
+            &self.agent,
+            &self.endpoint,
+            self.session_id.as_deref(),
+            &headers,
+            payload,
+        )?)
+    }
     fn notify(&mut self, payload: Value) -> Result<()> {
-        let mut req = self
-            .agent
-            .post(&self.endpoint)
-            .header("Accept", "application/json, text/event-stream")
-            .header("Content-Type", "application/json")
-            .header(
-                "User-Agent",
-                &format!("sheprd/{}", sheprd_updater::APP_VERSION),
-            )
-            .header(
-                "Authorization",
-                &format!("Bearer {}", self.token.expose_secret()),
-            );
-        if let Some(tenant) = &self.tenant {
-            req = req.header("X-Greptile-Tenant", tenant);
-        }
-        if let Some(session_id) = &self.session_id {
-            req = req.header("Mcp-Session-Id", session_id);
-        }
-        let body = serde_json::to_vec(&payload)?;
-        let _ = req.send(&body[..])?;
+        self.send(&payload)?;
         Ok(())
     }
-
     fn rpc(&mut self, payload: Value) -> Result<Value> {
-        let mut req = self
-            .agent
-            .post(&self.endpoint)
-            .header("Accept", "application/json, text/event-stream")
-            .header("Content-Type", "application/json")
-            .header(
-                "User-Agent",
-                &format!("sheprd/{}", sheprd_updater::APP_VERSION),
-            )
-            .header(
-                "Authorization",
-                &format!("Bearer {}", self.token.expose_secret()),
-            );
-        if let Some(tenant) = &self.tenant {
-            req = req.header("X-Greptile-Tenant", tenant);
+        let response = self.send(&payload)?;
+        match response.status().as_u16() {
+            403 => return Err(Error::Forbidden),
+            429 => {
+                return Err(Error::RateLimit {
+                    reset: rate_limit_reset(response.headers(), Utc::now()),
+                });
+            }
+            _ => {}
         }
-        if let Some(session_id) = &self.session_id {
-            req = req.header("Mcp-Session-Id", session_id);
-        }
-        let body = serde_json::to_vec(&payload)?;
-        let response = req.send(&body[..])?;
-        let status = response.status().as_u16();
-        if let Some(session) = response
-            .headers()
-            .get("mcp-session-id")
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            self.session_id = Some(session.to_owned());
-        }
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if !(200..=299).contains(&status) {
-            let reset = rate_limit_reset(response.headers(), Utc::now());
-            return Err(match status {
-                401 => Error::Authentication,
-                403 => Error::Forbidden,
-                429 => Error::RateLimit { reset },
-                other => Error::Status(other),
-            });
-        }
-        let bytes = read_bounded(response)?;
-        let envelope = if content_type.contains("text/event-stream") {
-            parse_sse_json(&bytes)?
-        } else {
-            serde_json::from_slice::<Value>(&bytes)?
-        };
+        let envelope =
+            sheprd_mcp::client::http::response(response, &mut self.session_id, &payload["id"])?;
         if let Some(error) = envelope.get("error") {
             let code = error.get("code").and_then(Value::as_i64).unwrap_or(-1);
             let raw = error
@@ -268,60 +209,6 @@ impl McpTransport {
         }
         Ok(envelope.get("result").cloned().unwrap_or(envelope))
     }
-}
-
-/// Reads an HTTP response body up to [`RESPONSE_LIMIT`] bytes into a zeroizing buffer.
-pub(crate) fn read_bounded(
-    mut response: ureq::http::Response<ureq::Body>,
-) -> Result<Zeroizing<Vec<u8>>> {
-    let mut bytes = Zeroizing::new(Vec::new());
-    response
-        .body_mut()
-        .as_reader()
-        .take(RESPONSE_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(Error::Read)?;
-    if bytes.len() as u64 > RESPONSE_LIMIT {
-        return Err(Error::Size);
-    }
-    Ok(bytes)
-}
-
-/// Extracts the JSON-RPC response object from a `text/event-stream` response.
-pub(crate) fn parse_sse_json(bytes: &[u8]) -> Result<Value> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        Error::Read(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid UTF-8 SSE",
-        ))
-    })?;
-    let mut last_json: Option<Value> = None;
-    let mut event_data = String::new();
-    for line in text.lines().chain(std::iter::once("")) {
-        let line = line.trim_end_matches('\r');
-        if line.is_empty() {
-            if !event_data.is_empty() {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&event_data) {
-                    if parsed.get("result").is_some() || parsed.get("error").is_some() {
-                        return Ok(parsed);
-                    }
-                    last_json = Some(parsed);
-                }
-                event_data.clear();
-            }
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("data:") {
-            if !event_data.is_empty() {
-                event_data.push('\n');
-            }
-            event_data.push_str(rest.trim_start());
-        }
-    }
-    last_json.ok_or_else(|| Error::Mcp {
-        code: -32700,
-        message: "empty SSE stream from the review service".to_owned(),
-    })
 }
 
 /// Decodes an MCP `tools/call` `result` object: handles `isError`,

@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+use super::metadata::GuestOs;
 #[cfg(target_os = "macos")]
 use super::picture;
 use gpui::{App, Global, RenderImage};
@@ -26,7 +27,7 @@ pub(crate) use sheprd_chat_protocol::screen::{
     MAX_SCREEN_DIMENSION, StreamSpec, validate_jpeg_dimensions,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -37,6 +38,7 @@ use std::{
 /// Most recent decoded frame published by a guest push stream.
 #[derive(Clone)]
 pub(crate) struct StreamFrame {
+    pub(crate) feed: crate::display::recording::Feed,
     pub(crate) hash: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -76,6 +78,7 @@ struct ViewerLease {
 }
 
 struct SharedState {
+    feed: crate::display::recording::Feed,
     latest: Mutex<Option<Arc<StreamFrame>>>,
     status: Mutex<StreamStatus>,
     desired: Mutex<StreamSpec>,
@@ -97,6 +100,7 @@ impl SharedState {
             .try_into()
             .unwrap_or(u64::MAX);
         Self {
+            feed: Default::default(),
             latest: Mutex::new(None),
             status: Mutex::new(StreamStatus::Connecting),
             desired: Mutex::new(spec),
@@ -129,6 +133,7 @@ impl SharedState {
     }
 
     fn shutdown(&self) {
+        self.feed.end();
         self.stop.store(true, Ordering::Release);
         #[cfg(target_os = "macos")]
         if let Some(stream) = self
@@ -185,10 +190,25 @@ struct MachineStream {
 #[derive(Default)]
 pub(crate) struct StreamHub {
     streams: HashMap<String, MachineStream>,
-    unsupported: HashSet<String>,
+    unsupported: HashMap<String, Option<Instant>>,
 }
 
 impl Global for StreamHub {}
+
+impl StreamHub {
+    fn use_polling(&self, name: &str, now: Instant) -> bool {
+        self.unsupported
+            .get(name)
+            .is_some_and(|retry| retry.is_none_or(|at| now < at))
+    }
+
+    fn remember_fallback(&mut self, name: &str, guest: Option<GuestOs>, now: Instant) {
+        // Linux can also reach this path on a slow first frame. Give the
+        // stream another chance without reopening it for every poll.
+        let retry = (guest == Some(GuestOs::Linux)).then(|| now + Duration::from_secs(60));
+        self.unsupported.insert(name.to_owned(), retry);
+    }
+}
 
 /// Clears cached `stream`-op fallback for `name`, e.g. when a VM restarts.
 pub(crate) fn reset_capability(name: &str, cx: &mut App) {
@@ -228,7 +248,7 @@ pub(crate) fn subscribe(
     {
         let unsupported = cx
             .try_global::<StreamHub>()
-            .is_some_and(|hub| hub.unsupported.contains(name));
+            .is_some_and(|hub| hub.use_polling(name, now));
         if unsupported {
             return StreamSnapshot {
                 status: StreamStatus::Unsupported,
@@ -268,9 +288,9 @@ pub(crate) fn subscribe(
             let snap = entry.shared.snapshot();
             match snap.status {
                 StreamStatus::Unsupported => {
-                    hub.unsupported.insert(name.to_owned());
                     entry.shared.shutdown();
                     hub.streams.remove(name);
+                    hub.remember_fallback(name, super::guest_os(&parsed_name), now);
                     return StreamSnapshot {
                         status: StreamStatus::Unsupported,
                         frame: None,
@@ -388,6 +408,7 @@ fn spawn_macos_stream(
     use gpui::AsyncApp;
     use std::{os::unix::net::UnixStream, sync::mpsc};
 
+    let guest = super::guest_os(&name);
     let connecting = super::vm::connect_agent(&name, wire::PORT, cx);
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -407,7 +428,7 @@ fn spawn_macos_stream(
         let stream = UnixStream::from(fd);
         if std::thread::Builder::new()
             .name(format!("sheprd-vm-stream-{name}"))
-            .spawn(move || run_reader(stream, initial_spec, shared, wake_tx))
+            .spawn(move || run_reader(stream, guest, initial_spec, shared, wake_tx))
             .is_err()
         {
             return;
@@ -423,9 +444,17 @@ fn spawn_macos_stream(
     .detach();
 }
 
+// Some Linux agents acknowledge the stream before running grim, then retry
+// silently forever without JPEG support. Only fall back on a first-frame
+// timeout. A static desktop after the first frame is normal.
+fn poll_after_timeout(guest: Option<GuestOs>, initial_seq: u64, seq: u64) -> bool {
+    guest == Some(GuestOs::Linux) && seq == initial_seq
+}
+
 #[cfg(target_os = "macos")]
 fn run_reader(
     mut stream: std::os::unix::net::UnixStream,
+    guest: Option<GuestOs>,
     initial_spec: StreamSpec,
     shared: Arc<SharedState>,
     wake: std::sync::mpsc::SyncSender<()>,
@@ -492,6 +521,7 @@ fn run_reader(
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
         .map_or(0, |f| f.seq);
+    let initial_seq = seq;
     let stream_origin = Instant::now();
     let mut limiter = StreamRateLimiter::new(Duration::ZERO, current_desired.max_fps);
     // Single-slot buffer holding the newest frame deferred by `max_fps` pacing
@@ -538,6 +568,11 @@ fn run_reader(
             }
             Ok(_) => {}
             Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if deferred.is_none() && poll_after_timeout(guest, initial_seq, seq) {
+                    shared.shutdown();
+                    set_status(&shared, StreamStatus::Unsupported, &wake);
+                    return;
+                }
                 continue;
             }
             Err(err) => {
@@ -653,6 +688,7 @@ fn publish_stream_frame(
     };
     *seq = seq.wrapping_add(1);
     let frame = Arc::new(StreamFrame {
+        feed: shared.feed.clone(),
         hash: format!("{:016x}", header.hash),
         width: header.screen_w,
         height: header.screen_h,
@@ -663,6 +699,9 @@ fn publish_stream_frame(
         seq: *seq,
         received_at: Instant::now(),
     });
+    shared
+        .feed
+        .jpeg(frame.jpeg.clone(), (frame.width, frame.height));
     *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
     let _ = wake.try_send(());
     true
@@ -674,6 +713,9 @@ fn set_status(
     status: StreamStatus,
     wake: &std::sync::mpsc::SyncSender<()>,
 ) {
+    if !matches!(status, StreamStatus::Connecting | StreamStatus::Streaming) {
+        shared.feed.end();
+    }
     *shared.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     let _ = wake.try_send(());
 }

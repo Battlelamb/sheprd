@@ -14,8 +14,10 @@ workspace = true
 # The daemon itself. Sheprd depends on this crate without it, for the
 # control protocol and `app` alone, so Tokio never reaches the GUI.
 default = ["server", "tmux"]
+disk = ["dep:sysinfo"]
 tmux = ["dep:sheprd-tmux"]
 server = [
+    "dep:sheprd-mcp",
     "dep:aes-gcm",
     "dep:axum",
     "dep:flate2",
@@ -51,7 +53,7 @@ server = [
     "dep:sheprd-usage",
     "dep:sheprd-vcs",
     "dep:socket2",
-    "dep:sysinfo",
+    "disk",
     "dep:time",
     "dep:tokio",
     "dep:tokio-rustls",
@@ -72,6 +74,7 @@ path              = "src/main.rs"
 required-features = ["server"]
 
 [dependencies]
+sheprd-mcp = { optional = true, features = ["gateway"], workspace = true }
 # A borrowed GitHub token on the control socket, redacted in `Debug`.
 secrecy.workspace              = true
 sheprd-apns                    = { optional = true, workspace = true }

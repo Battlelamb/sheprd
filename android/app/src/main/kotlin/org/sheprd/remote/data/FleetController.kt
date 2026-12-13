@@ -38,6 +38,8 @@ import org.sheprd.github.PullRequestDetail
 import org.sheprd.github.PullRequestLists
 import org.sheprd.github.ReactionContent
 import org.sheprd.github.ReactionGroup
+import org.sheprd.github.WorktreeItem
+import org.sheprd.github.worktreeItems
 import org.sheprd.model.AgentPicks
 import org.sheprd.model.ApiModels
 import org.sheprd.model.AskAgent
@@ -52,6 +54,7 @@ import org.sheprd.model.Cursor
 import org.sheprd.model.CursorChange
 import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
+import org.sheprd.model.AgentLabels
 import org.sheprd.model.Home
 import org.sheprd.model.LinkAttempts
 import org.sheprd.model.LiveEvent
@@ -624,6 +627,21 @@ class FleetController(
         }
     }
 
+    suspend fun saveLabels(draft: AgentLabels): Result<Unit> = runCatching {
+        val edit = draft.edit ?: return@runCatching
+        val device = draft.key.device
+        if (DemoData.owns(device)) {
+            _state.update { st ->
+                st.copy(machines = st.machines.map { m ->
+                    if (m.computer.device == device) m.copy(home = m.home?.let(draft::applyTo)) else m
+                })
+            }
+        } else {
+            val (client, bearer) = sessionFor(device)
+            client.saveLabels(edit, bearer)
+        }
+    }
+
     fun setFavorite(key: PaneKey, favorite: Boolean) {
         if (DemoData.owns(key.device)) {
             _state.update { st ->
@@ -901,6 +919,7 @@ class FleetController(
         device: String,
         req: NewWorkspaceRequest,
         images: List<ByteArray>,
+        onMade: () -> Unit,
         onStep: (String) -> Unit = {},
     ): Result<Unit> =
         if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
@@ -911,15 +930,11 @@ class FleetController(
             val created = try {
                 val accepted = client.startCreation(built, bearer)
                 onStep(accepted.step)
-                awaitCreation(client, bearer, accepted.id, onStep)
+                awaitCreation(client, bearer, accepted.id, built.shareCreationTimeoutMs, onStep)
             } catch (e: org.sheprd.remote.net.RemoteStatusException) {
                 if (e.statusCode == 404) client.createWorkspace(built, bearer) else throw e
             }
-            if (expectsPrompt && !created.prompted) {
-                throw IllegalStateException(
-                    "Worktree was created, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
-                )
-            }
+            finishWorktreeShare(created, expectsPrompt, onMade)
         }.onFailure { if (it is CancellationException) throw it }
 
     suspend fun startChatInWorktreeFromShare(
@@ -945,11 +960,12 @@ class FleetController(
         client: RemoteClient,
         bearer: String,
         id: String,
+        timeoutMs: Long,
         onStep: (String) -> Unit,
-    ): org.sheprd.model.Created {
-        val deadlineMs = System.currentTimeMillis() + 90_000L
+    ): Created {
+        val deadlineMs = android.os.SystemClock.elapsedRealtime() + timeoutMs
         var lastStep: String? = null
-        while (System.currentTimeMillis() < deadlineMs) {
+        while (android.os.SystemClock.elapsedRealtime() < deadlineMs) {
             val status = client.creationStatus(id, bearer)
             if (status.step != lastStep) {
                 lastStep = status.step
@@ -1067,6 +1083,11 @@ class FleetController(
         }
         return first
     }
+
+    /** Null when no signed-in account or online computer can supply a token. */
+    internal suspend fun worktreeItems(repo: NewSources.Repository, pulls: Boolean): List<WorktreeItem>? =
+        withGitHubRetry("github.com") { token -> github.worktreeItems(token, repo, pulls) }
+            .getOrElse { if (it.message == "NO_GITHUB_TOKEN") null else throw it }
 
     fun refreshPullRequests(force: Boolean = true) {
         if (_state.value.demoMode) {
@@ -1636,5 +1657,13 @@ class FleetController(
             ws?.close(1000, "stopped")
             ws = null
         }
+    }
+}
+
+/** The worktree exists even when delivery of its first prompt failed. */
+internal fun finishWorktreeShare(created: Created, expectsPrompt: Boolean, onMade: () -> Unit) {
+    onMade()
+    check(!expectsPrompt || created.prompted) {
+        "Worktree was created, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
     }
 }

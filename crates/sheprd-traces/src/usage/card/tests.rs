@@ -138,7 +138,7 @@ fn designs_round_trip_their_names() {
     for design in Design::ALL {
         assert_eq!(Design::parse(design.as_str()), Some(design));
     }
-    assert_eq!(Design::parse("story"), None);
+    assert_eq!(Design::parse("poster"), None);
     assert_eq!(Design::default(), Design::Classic);
 }
 
@@ -165,6 +165,32 @@ fn an_empty_or_partial_summary_still_draws() {
         for design in Design::ALL {
             assert!(png(&summary, design).is_ok(), "{design:?}");
         }
+    }
+}
+
+#[test]
+fn story_and_grid_follow_the_selected_range() {
+    for range in Range::ALL {
+        let mut summary = Summary::empty(&Query::ending(range, NOW, 0, None));
+        let unit = if range == Range::Day { "hour" } else { "day" };
+        summary.series[0].agents = vec![AgentPoint {
+            tokens: 500,
+            cost: 2.,
+            ..Default::default()
+        }];
+        summary.totals.processed = 500;
+        let story = svg(&summary, Design::Story);
+        assert!(story.contains(&format!("Cost per {unit}")));
+        assert!(story.contains(&share::period(range).to_uppercase()));
+        let grid = svg(&summary, Design::Grid);
+        assert!(grid.contains(&format!("Tokens per {unit}")));
+        assert!(grid.contains(share::period(range)));
+        // Each point has a square, in addition to the canvas and five key colours.
+        assert_eq!(grid.matches("<rect ").count(), summary.series.len() + 6);
+        summary.series[0].agents[0].cost = 0.;
+        assert_eq!(svg(&summary, Design::Grid), grid);
+        summary.series[0].agents[0].tokens = 0;
+        assert_ne!(svg(&summary, Design::Grid), grid);
     }
 }
 
@@ -207,7 +233,7 @@ fn numbers_and_names_read_as_people_say_them() {
 
 /// Writes the demo cards the phones bundle, from [`sample`], to the
 /// directory `SHEPRD_COST_CARD_DEMO` names:
-/// `SHEPRD_COST_CARD_DEMO=/tmp/cards cargo test -p sheprd-traces --features card -- --ignored cost_card_demos`.
+/// `SHEPRD_COST_CARD_DEMO=/tmp/cards cargo test -p sheprd-traces --features mobile-card -- --ignored cost_card_demos`.
 #[test]
 #[ignore = "writes files; run by hand to refresh the phones' demo cards"]
 fn cost_card_demos() {
@@ -216,7 +242,11 @@ fn cost_card_demos() {
     for design in Design::ALL {
         for (name, summary) in [("demo", sample()), ("extreme", extreme())] {
             let path = dir.join(format!("cost-card-{name}-{}.png", design.as_str()));
-            std::fs::write(path, png(&summary, design).unwrap()).unwrap();
+            #[cfg(feature = "mobile-card")]
+            let image = super::mobile_png(&summary, design);
+            #[cfg(not(feature = "mobile-card"))]
+            let image = png(&summary, design);
+            std::fs::write(path, image.unwrap()).unwrap();
         }
     }
 }

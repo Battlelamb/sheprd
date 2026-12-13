@@ -1,12 +1,14 @@
 //! The calls the app makes, each on the log bytes it keeps.
 
 use crate::{Error, Result};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sheprd_remote_control::control::fleet::{
     self, Body, Inserted, Link, Log, MemberId, Op, OpId, Reason, Remove, View, phone::Linked,
     saved, sync,
 };
+use sheprd_traces::{habits, usage};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Operations one sync may carry: a member daemon refuses more.
@@ -26,6 +28,13 @@ const MAX_HEADS: usize = 1024;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "call")]
 pub enum Call {
+    /// MP4 metadata for a locally recorded stream. No pixels or file paths.
+    RecordingIndex {
+        samples: Vec<(u32, u32)>,
+        end: u32,
+        width: u32,
+        height: u32,
+    },
     /// Checks the exact downloaded bytes with the same verifier as desktop.
     VerifyRelayDirectory {
         directory: String,
@@ -105,6 +114,18 @@ pub enum Call {
         log: String,
         ops: Vec<String>,
         now_ms: u64,
+    },
+    /// Usage cards drawn locally from the same summary as the post text.
+    CostCard {
+        design: String,
+        summary: Box<usage::summary::Summary>,
+    },
+    YouCard {
+        design: String,
+        frame: Option<u8>,
+        #[serde(default)]
+        thumbnail: bool,
+        summary: Box<habits::Summary>,
     },
     /// A chat's closed Mermaid or DOT fence (`language` is its info string)
     /// as an SVG in the `dark` or light palette, as the desktop draws it.
@@ -250,6 +271,49 @@ pub(crate) fn refusal(error: &Error) -> Vec<u8> {
 
 fn handle(call: Call) -> Result<Value> {
     let value = match call {
+        Call::RecordingIndex {
+            samples,
+            end,
+            width,
+            height,
+        } => {
+            if samples.len() > 36_000 {
+                return Err(Error::Bounds);
+            }
+            let parts = sheprd_remote_control::recording::parts(&samples, end, (width, height))
+                .ok_or(Error::Bounds)?;
+            json!({"header":sync::text(&parts.header),"index":sync::text(&parts.index)})
+        }
+        Call::CostCard { design, summary } => {
+            let design = usage::card::Design::parse(&design).ok_or(Error::Design)?;
+            let bounded = summary.bounded().map_err(|_| Error::Bounds)?;
+            json!({ "png": STANDARD.encode(usage::card::mobile_png(&bounded, design)?) })
+        }
+        Call::YouCard {
+            design,
+            frame,
+            thumbnail,
+            summary,
+        } => {
+            use habits::card::multiplier::{self, LAST_FRAME};
+            let bounded = summary.bounded().map_err(|_| Error::Bounds)?;
+            if thumbnail && (design != "replay" || frame.is_none()) {
+                return Err(Error::Design);
+            }
+            let png = match (design.as_str(), frame) {
+                ("replay", None | Some(0..=LAST_FRAME)) => {
+                    multiplier::replay(&bounded, frame.unwrap_or(LAST_FRAME), thumbnail)?
+                }
+                ("replay", _) => return Err(Error::Bounds),
+                (_, Some(_)) => return Err(Error::Design),
+                ("square", None) => multiplier::square(&bounded)?,
+                (name, None) => {
+                    let design = habits::card::Design::parse(name).ok_or(Error::Design)?;
+                    habits::card::mobile_png(&bounded, design)?
+                }
+            };
+            json!({ "png": STANDARD.encode(png) })
+        }
         Call::Diagram {
             language,
             source,

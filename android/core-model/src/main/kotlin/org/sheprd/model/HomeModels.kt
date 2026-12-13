@@ -258,6 +258,7 @@ data class Home(
         /** The terminal backend its pane runs on (`herdr`, `herdr-core`, `tmux`); absent from older computers. */
         val backend: String? = null,
         val summary: Summary? = null,
+        @SerialName("label_target") val labelTarget: String? = null,
     ) {
         /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */
         val backendName: String?
@@ -399,6 +400,7 @@ data class Home(
             val transcript: Boolean? = null,
             val favorite: Boolean? = null,
             val unread: Boolean? = null,
+            @SerialName("label_target") val labelTarget: String? = null,
         ) {
             val opensAsChat: Boolean get() = transcript == true && pane != null
         }
@@ -461,6 +463,10 @@ data class ChatStart(
     @SerialName("thought_option") val thoughtOption: String? = null,
 )
 
+enum class WorktreeBackend(val wire: String, val label: String) {
+    HERDR("herdr", "Herdr"), CORE("herdr-core", "Herdr"), T3("t3code", "T3 Code"), TMUX("tmux", "tmux"),
+}
+
 @Serializable
 data class NewOptions(
     val agents: List<AgentChoice> = emptyList(),
@@ -468,7 +474,27 @@ data class NewOptions(
     val home: String? = null,
     val recent: List<String> = emptyList(),
     val roots: List<Root> = emptyList(),
+    val backends: List<String> = emptyList(),
+    val terminals: List<String> = emptyList(),
 ) {
+    // One Herdr segment, with the actual wire value the host should launch.
+    val offeredBackends: List<WorktreeBackend>
+        get() {
+            val hasCore = WorktreeBackend.CORE.wire in backends
+            return WorktreeBackend.entries.filter {
+                it.wire in backends && !(it == WorktreeBackend.HERDR && hasCore)
+            }
+        }
+
+    fun backend(preferred: String?): WorktreeBackend? {
+        val offered = offeredBackends
+        return offered.firstOrNull { it.wire == preferred } ?: offered.firstOrNull()
+    }
+
+    /** Only a Herdr 2 terminal can take shared text. Pictures always need a chat. */
+    fun shareTerminals(backend: WorktreeBackend?, hasPictures: Boolean): List<String> =
+        if (backend == WorktreeBackend.CORE && !hasPictures) terminals else emptyList()
+
     @Serializable
     data class Root(
         val path: String,
@@ -509,7 +535,13 @@ data class NewSources(
     val branches: List<String> = emptyList(),
     val checkouts: List<Checkout> = emptyList(),
     val repository: Repository? = null,
+    val bases: List<Base> = emptyList(),
 ) {
+    @Serializable
+    data class Base(val name: String, val commit: String) {
+        val label get() = "$name · ${commit.take(8)}"
+    }
+
     @Serializable
     data class Checkout(
         val path: String,
@@ -549,7 +581,14 @@ data class NewWorkspaceRequest(
     val separate: Boolean = false,
     /** What a finder chat looks through ([AskAgent]); an older computer ignores it. */
     val find: Find? = null,
+    val backend: String? = null,
+    val base: String? = null,
+    val terminal: String? = null,
 ) {
+    /** Keep the checkout budget, then allow 90s for agent readiness and 30s for delivery and polling. */
+    val shareCreationTimeoutMs: Long
+        get() = if (terminal != null && prompt.isNotBlank()) 210_000L else 90_000L
+
     @Serializable
     data class Source(
         val kind: String,
@@ -569,6 +608,20 @@ data class NewWorkspaceRequest(
     companion object {
         private val adjectives = listOf("brave", "calm", "clear", "green", "lucky", "quiet", "rapid", "silver")
         private val nouns = listOf("river", "cloud", "field", "forest", "harbor", "meadow", "stone", "valley")
+
+        /** Keep namespaces and case, replacing characters the computer refuses. */
+        fun branchText(text: String): String = buildString {
+            for (ch in text.take(200)) {
+                val next = if (ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch in "_./-") ch else '-'
+                if (isEmpty() && next in "-./") continue
+                if (next == '/' && lastOrNull() == '/') continue
+                if (next == '.' && (lastOrNull() == '.' || lastOrNull() == '/')) continue
+                append(next)
+            }
+        }
+
+        fun plausibleBranch(branch: String): Boolean =
+            branch.isNotBlank() && !branch.endsWith("/") && !branch.endsWith(".") && !branch.endsWith(".lock")
 
         fun proposedBranch(seed: Long = System.currentTimeMillis() * 1000L): String {
             val u = seed.coerceAtLeast(0L)

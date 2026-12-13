@@ -127,7 +127,7 @@ internal fun AgentSectionHeader(
             )
         }
         Text(
-            text = section.items.size.toString(),
+            text = section.countLabel,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -143,6 +143,8 @@ internal fun ChatListCard(
     titleLines: Int,
     detailLines: Int,
     onClick: () -> Unit,
+    onManageLabels: (() -> Unit)? = null,
+    onFilterLabel: ((String) -> Unit)? = null,
     onToggleFavorite: () -> Unit,
     onToggleRead: () -> Unit,
     onSummarize: () -> Unit,
@@ -167,6 +169,8 @@ internal fun ChatListCard(
             showsPullRequest = true,
             onClick = onClick,
             onToggleFavorite = onToggleFavorite,
+            onManageLabels = onManageLabels,
+            onFilterLabel = onFilterLabel,
             onSummarize = onSummarize,
             onToggleRead = onToggleRead,
             onOpenWorkspace = onOpenWorkspace,
@@ -187,6 +191,8 @@ internal fun AgentTerminalCard(
     titleLines: Int,
     detailLines: Int,
     onClick: () -> Unit,
+    onManageLabels: (() -> Unit)? = null,
+    onFilterLabel: ((String) -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
     onToggleRead: (() -> Unit)? = null,
@@ -209,6 +215,8 @@ internal fun AgentTerminalCard(
             showsPullRequest = true,
             onClick = onClick,
             onToggleFavorite = onToggleFavorite,
+            onManageLabels = onManageLabels,
+            onFilterLabel = onFilterLabel,
             onOpenWorkspace = onOpenWorkspace,
             shape = shape,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,

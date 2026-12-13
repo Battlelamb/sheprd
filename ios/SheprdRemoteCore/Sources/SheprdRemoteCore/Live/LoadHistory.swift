@@ -127,7 +127,9 @@ public struct LoadHistory: Decodable, Hashable, Sendable {
     }
 
     /// What one bar covers, such as "A bar per 4 hours".
-    public var stepText: String {
+    public var stepText: String { "A bar per \(stepUnit)" }
+
+    public var stepUnit: String {
         let unit: String
         switch stepMinutes {
         case let minutes where minutes % 1440 == 0:
@@ -137,6 +139,32 @@ public struct LoadHistory: Decodable, Hashable, Sendable {
         case let minutes:
             unit = "\(minutes) minutes"
         }
-        return "A bar per \(unit)"
+        return unit
+    }
+
+    /// Hardware guidance always uses recent daily peaks, even when the chart shows a single day.
+    public var hardwareAdvice: String {
+        let recent = zip(cpu.suffix(14), memory.suffix(14)).compactMap { pair -> (Int, Int)? in
+            guard let processor = pair.0, let ram = pair.1,
+                  (0...100).contains(processor), (0...100).contains(ram) else { return nil }
+            return (processor, ram)
+        }
+        guard stepMinutes == 1440, cpu.count == memory.count, recent.count >= 3 else {
+            return "Collecting data · need 3 recorded days in the last 14."
+        }
+        let processor = recent.reduce(0) { $0 + $1.0 }
+        let ram = recent.reduce(0) { $0 + $1.1 }
+        let memoryFirst = ram >= 85 * recent.count || (processor < 80 * recent.count && ram >= processor)
+        let resource = memoryFirst ? "Memory" : "CPU"
+        let average = (memoryFirst ? ram : processor) / recent.count
+        let reason = "\(resource) daily peaks averaged \(average)% over \(recent.count) of the last 14 days."
+        if ram >= 85 * recent.count || processor >= 80 * recent.count {
+            let values = (memoryFirst ? memory : cpu).suffix(30).compactMap { $0 }
+            let hot = values.filter { $0 >= 90 }.count
+            let action = memoryFirst ? "Consider more RAM" : "Consider more CPU capacity"
+            return "\(action) · \(reason) In the last 30 days, \(hot) of \(values.count) readings hit 90%."
+        }
+        if average >= 65 { return "Getting tight · \(reason)" }
+        return "Room to grow · No upgrade indicated. \(reason)"
     }
 }

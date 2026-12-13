@@ -17,6 +17,7 @@ use std::{
         mpsc::{self, TrySendError},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 /// Requests that may wait behind the one running. More are refused with
@@ -34,7 +35,21 @@ struct Pending {
 /// Serves `input` until it ends, answering on `output`. Tool calls run on
 /// the calling thread, so `handler` need not be `Send`. Returns once every
 /// request read has been answered or cancelled.
-pub fn serve<R, W>(info: ServerInfo, input: R, output: W, mut handler: impl Handler) -> Result<()>
+pub fn serve<R, W>(info: ServerInfo, input: R, output: W, handler: impl Handler) -> Result<()>
+where
+    R: BufRead + Send + 'static,
+    W: Write + Send + 'static,
+{
+    serve_with_clock(info, input, output, handler, Instant::now)
+}
+
+pub(crate) fn serve_with_clock<R, W>(
+    info: ServerInfo,
+    input: R,
+    output: W,
+    mut handler: impl Handler,
+    now: impl Fn() -> Instant,
+) -> Result<()>
 where
     R: BufRead + Send + 'static,
     W: Write + Send + 'static,
@@ -51,7 +66,34 @@ where
             .map_err(Error::Spawn)?
     };
     let mut session = Session::new(info);
-    for request in queue {
+    let mut revision = handler.tools_revision();
+    let interval = Duration::from_secs(1);
+    let mut next_poll = now() + interval;
+    loop {
+        let request = if revision.is_some() && session.initialized() {
+            // Poll before receiving, even when the queue is never empty.
+            let time = now();
+            if time >= next_poll {
+                next_poll = time + interval;
+                let current = handler.tools_revision();
+                if current != revision {
+                    revision = current;
+                    write(
+                        &output,
+                        &json!({"jsonrpc":"2.0","method":"notifications/tools/list_changed"}),
+                    )?;
+                }
+            }
+            match queue.recv_timeout(next_poll.saturating_duration_since(now())) {
+                Ok(request) => request,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            }
+        } else if let Ok(request) = queue.recv() {
+            request
+        } else {
+            break;
+        };
         let id = request.id.clone();
         // A request cancelled while it waited never runs: a tool that
         // changes something must not act for a call its client gave up on.

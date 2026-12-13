@@ -14,6 +14,8 @@ pub mod control;
 pub mod core_target;
 #[cfg(feature = "server")]
 pub mod desktop;
+#[cfg(feature = "disk")]
+pub mod disk;
 mod error;
 #[cfg(feature = "server")]
 pub mod fleet;
@@ -27,6 +29,7 @@ mod native;
 pub mod ops;
 #[cfg(feature = "server")]
 mod push;
+pub mod recording;
 #[cfg(feature = "server")]
 mod relay;
 pub mod relay_label;

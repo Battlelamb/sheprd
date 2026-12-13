@@ -148,6 +148,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Ok(cli::Parsed::Gateway(agent)) => match sheprd_mcp::gateway::forward(agent) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::RailMcp(id)) => match rail_mcp::run(id) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

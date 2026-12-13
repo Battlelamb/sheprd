@@ -86,7 +86,7 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn menu_key_down(
+    pub(in crate::menu) fn menu_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -372,9 +372,6 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::OverviewReply) => {
                 self.submit_overview_reply(window, cx)
             }
-            "up" | "down" if self.menu.page == Some(Page::AppUpdate) => {
-                self.step_changelog(event.keystroke.key == "down", cx)
-            }
             "up" | "down" if self.menu.page == Some(Page::PrMerge) => {
                 self.cycle_merge_method(event.keystroke.key == "down", cx)
             }
@@ -497,7 +494,6 @@ impl SheprdWindow {
             {
                 self.dismiss_menu(window, cx);
             }
-            "enter" if self.menu.page == Some(Page::AppUpdate) => self.app_update_enter(window, cx),
             "enter"
                 if matches!(
                     self.menu.page,

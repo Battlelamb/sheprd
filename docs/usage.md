@@ -1,14 +1,29 @@
 # Usage
 
 Open **Usage** in the activity bar, or **Settings > Usage** on the phone apps,
-to see what agents used and what it would cost. The section has four pages:
+to see what agents used and what it would cost. The section includes the following views.
 
 - **Cost** and **Tokens**: token usage over the last 24 hours, 7, 30, or 90
   days, from the agents' own session files. Both pages show the same cards.
   Cost leads with the estimated cost and Tokens with processed tokens.
 - **Limits**: each signed-in service's plan limits on the selected computer,
   read by `sheprd-usage` (see [Usage providers](usage-providers.md)).
-- **Machines**: each device's CPU and memory history (desktop only).
+- **You** shows your prompts, hours, streaks and agent activity.
+- **Machines** shows CPU and memory history for each computer. On phones,
+  tap the computer icon in the Usage toolbar.
+
+## Machine history on phones
+
+Choose **Heatmap**, **Bars** or **Lines** for 24 hours, 7 days, 30 days or
+90 days. Each step shows its busiest half hour, oldest first. Amber starts
+at 65%, red at 85%. A gap means no samples were recorded. Pull to refresh.
+A computer needs to support `GET /api/v2/load/history` to show its history.
+
+Hardware advice always uses daily peaks from the 30-day history. It needs
+at least three days with both readings in the last 14 days. An average
+memory peak of 85% or more suggests more RAM. Otherwise, an average CPU
+peak of 80% or more suggests more CPU capacity. The 30-day count shows how
+often that resource reached 90%. Phones do not project future usage.
 
 ## What the Cost and Tokens pages show
 
@@ -178,8 +193,14 @@ late answers from the old one.
 ### Sharing the cost
 
 The phones' **Cost** and **Tokens** pages share a cost card of exactly what
-the page shows, one machine or every machine added up. The phone posts the
-summary it shows to a computer, which draws it:
+the page shows, one machine or every machine added up. Open **Share on X**,
+tap a thumbnail and choose **Copy Image**, **Save Image** or **Share**.
+The phone draws the card from the selected summary, even if the computers
+disconnect after it loads.
+Refreshing the numbers requires a connection.
+
+Clients that need a computer to render the card can post that same summary
+to the activity endpoint.
 
 ```sh
 POST /api/v2/usage/activity/card
@@ -187,15 +208,17 @@ POST /api/v2/usage/activity/card
 ```
 
 The answer is a PNG whose `X-Sheprd-Card-Design` header names the design
-drawn. `design` is `classic` (the default) or `receipt`. Every summary field
+drawn. `design` is `classic` (the default), `receipt`, `story` or `grid`. Every summary field
 defaults when missing. A body over 1 MiB, a series over 400 points, or an
 unknown design is refused with 400. Lists are cut to 24 entries and names to
-64 characters before drawing:
+64 characters before drawing.
 
 | Design | Size | What it shows |
 |---|---|---|
 | Classic | 1200 × 675 | The estimated cost large, tiles (tokens processed, sessions, top model, agents, machines, cost a day), a bar per point stacked by agent, and a persona |
 | Receipt | 1080 × 1350 | A token receipt itemizing models (tokens, cost), input, output and cache subtotals, the total, and a barcode of the series |
+| Story | 1080 × 1920 | A portrait recap with estimated cost, a spending chart, tokens, sessions and top model |
+| Grid | 1200 × 675 | Token total, estimated cost and sessions beside a heatmap of token volume. Squares run left to right from the oldest hour (24h) or day (7d, 30d and 90d). |
 
 The persona is read from the numbers (*Token Tycoon*, *Speed Runner*,
 *Polyglot*, *Cache Whisperer*, *The Builder*). Cost cards name models and
@@ -204,6 +227,8 @@ agents, never a project or session. One renderer
 
 ```sh
 sheprd-acp traces usage --range 30d --card cost.png --design receipt
+sheprd-acp traces usage --range 7d --card story.png --design story
+sheprd-acp traces usage --range 24h --card grid.png --design grid
 ```
 
 `--card` writes the card and prints the X link, whose text reads like "My
@@ -235,10 +260,10 @@ sheprd-acp traces habits --range 30d --host HOST_ID --json
 
 ### Sharing on X
 
-**Share on X** sits in the Usage header on every page, on the desktop and
-in the phones' Usage bar, and always shares the You span picked (the You
-page's range). It opens a picker of card designs, each previewed as the card
-it shares; the one picked last is marked next time:
+On desktop, **Share on X** in the Usage header shares the selected You
+range. On phones, You and Limits share this range, while Cost and Tokens
+share the cost card above. The picker previews each design and marks the
+last one shared.
 
 | Design | Size | What it shows |
 |---|---|---|
@@ -246,14 +271,27 @@ it shares; the one picked last is marked next time:
 | Receipt | 1080 × 1350 | A till receipt itemizing the span, totalling its leverage, with a barcode of its days |
 | Story | 1080 × 1920 | A portrait card for phone stories: the persona and leverage, large; snow when the span ends in December |
 | Grid | 1200 × 675 | A square per day, like a contribution graph, over the main totals |
+| Square (mobile) | 1080 × 1080 | Me vs. my agents, with a cumulative chart and the final multiplier as a PNG |
+| Replay (mobile) | 720 × 1280 | A six-second vertical H.264 MP4 that draws the chart and holds the result for three seconds |
+
+**Square** and **Replay** use your selected period. The multiplier divides
+estimated agent hours by your active hours. It measures time spent, and
+doesn't estimate time saved. If either total is missing, the card shows
+your prompt count instead. Both designs open the system share sheet,
+including when X is installed.
+
+Selecting **Replay** plays a small preview once unless reduced motion is
+on. **Copy Cover** copies the final PNG. **Save Video** and **Share Video**
+encode the MP4 on the phone. Save writes to Photos or Movies/Sheprd.
+You can use both designs offline after the summary has loaded.
 
 The persona is read from the numbers (*The Conductor*, *Night Owl*, *Early
 Bird*, *Couch Commander*, *On a Streak*, *The Builder*). Cards and their
-text hold only totals, never a project, model, or prompt. One renderer
-(`sheprd_traces::habits::card`) draws them everywhere, so desktop and phones
-share the same cards.
+text hold only totals and daily counts, never a project, model, or prompt.
+The renderer in `sheprd_traces::habits::card` draws the four shared designs
+and the mobile cards, including the frames of Replay.
 
-Every card includes **a day with Sheprd**: your estimated hours per day,
+The four shared designs include **a day with Sheprd**, your estimated hours per day,
 averaged over the days since your history began (`daily` in the summary).
 Days before your first prompt the index holds, such as before you installed
 Sheprd, never pull the average down.
@@ -262,21 +300,22 @@ Sheprd, never pull the average down.
   to the clipboard and saved to Downloads as
   `Sheprd-You-30d-receipt-DATE.png`. X then opens with the text filled in,
   and a toast says to paste the card.
-- **iPhone and Android:** the phone fetches the card from its computer
-  (`GET /api/v2/usage/you/card?range=30d&tz=MINUTES&design=receipt`, a PNG;
-  `design` is `classic` by default, and the `X-Sheprd-Card-Design` response
-  header names the design drawn) and opens the share sheet with the image
-  and text, so X gets both. A computer whose Sheprd predates the designs
-  sends no header and draws Classic whatever is asked, so the phones show
-  "Update Sheprd on this computer" for the other designs rather than the
-  wrong card. To share exactly what the You page shows, including every
-  computer added up, the phone posts it instead:
-  `POST /api/v2/usage/you/card` with
-  `{"design": "receipt", "summary": { ...the You summary... }}`. The answer
-  has the same headers. Every summary field defaults; a body over 1 MiB or
-  over 366 days is refused with 400, lists are cut to 24 entries, names to
-  64 characters, and `hours` to 24. Android goes straight to X when it is
-  installed. Demo mode shares bundled sample cards.
+- **iPhone and Android** draw the You card from the loaded summary on the
+  phone, including combined usage across computers. **Copy Image** puts the
+  selected PNG on the clipboard. **Save Image** saves it to Photos on iOS
+  or Pictures/Sheprd on Android. Both keep the full resolution and also
+  work on Cost and Tokens. Android opens X directly for the four shared
+  designs when installed. Demo mode uses bundled samples for those designs
+  and renders Square and Replay from the demo summary.
+- **Remote rendering** remains available with
+  `POST /api/v2/usage/you/card` and
+  `{"design": "receipt", "summary": { ...the You summary... }}`, or
+  `GET /api/v2/usage/you/card?range=30d&tz=MINUTES&design=receipt` for
+  one computer’s own summary. The PNG response names its design in
+  `X-Sheprd-Card-Design`. Older computers without this header draw Classic.
+  Every summary field defaults. A body over 1 MiB or over 366 days is
+  refused with 400, lists are cut to 24 entries, names to 64 characters,
+  and `hours` to 24.
 - **Command line:** `sheprd-acp traces habits --card FILE --design receipt`
   writes the card and prints the X link.
 

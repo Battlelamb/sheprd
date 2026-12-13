@@ -664,3 +664,24 @@ fn use_terminal_on_loading_acp_pane_focuses_inactive_split(cx: &mut TestAppConte
         .expect("a pane focus request");
     assert_eq!(focus["params"]["pane_id"], "w1:p1");
 }
+
+#[test]
+fn an_empty_local_cache_waits_for_the_live_transcript() {
+    let mut chats = Chats::default();
+    chats.set_cache_enabled(true);
+    let target = local_target("local", EP_A);
+    chats.reconcile(
+        vec![target.clone()],
+        Instant::now(),
+        &mut |_, _, _| unreachable!(),
+    );
+    let cached = CachedTranscript {
+        cursor: cursor(1, 0),
+        transcript: Transcript::new("Claude"),
+        history_loaded: false,
+    };
+    assert!(!chats.finish_cache_lookup(&target, Some(cached), true));
+    let pane = chats.pane("local").unwrap();
+    assert!(!pane.available());
+    assert!(pane.session.since().is_none());
+}

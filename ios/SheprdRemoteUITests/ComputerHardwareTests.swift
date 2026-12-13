@@ -88,6 +88,9 @@ final class ComputerHardwareTests: XCTestCase {
         )).firstMatch
         XCTAssertTrue(studioRow.waitForExistence(timeout: 5))
         XCTAssertTrue(laptopRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(studioRow.label.contains("Disk 96 percent used, 40"))
+        XCTAssertTrue(studioRow.label.contains("GB free"))
+        XCTAssertFalse(laptopRow.label.contains("percent used,"))
 
         let listingShot = XCTAttachment(screenshot: app.screenshot())
         listingShot.name = "Computers listing compact total usage"
@@ -95,7 +98,13 @@ final class ComputerHardwareTests: XCTestCase {
         add(listingShot)
 
         totalUsageRow.tap()
-        XCTAssertTrue(app.staticTexts["A bar per 30 minutes, combined across 2 computers."].waitForExistence(timeout: 5))
+        func combinedLabel(_ unit: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Busiest half hour per \(unit) · 2 of 2 computers")).firstMatch
+        }
+        XCTAssertTrue(combinedLabel("30 minutes").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Heatmap"].isSelected)
+        app.buttons["Lines"].tap()
+        XCTAssertTrue(app.buttons["Lines"].isSelected)
         let combinedCPU = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH 'CPU, busiest'")).firstMatch
         let combinedMem = app.descendants(matching: .any)
@@ -111,7 +120,9 @@ final class ComputerHardwareTests: XCTestCase {
         let week = app.buttons["7d"]
         XCTAssertTrue(week.waitForExistence(timeout: 5))
         week.tap()
-        XCTAssertTrue(app.staticTexts["A bar per 4 hours, combined across 2 computers."].waitForExistence(timeout: 5))
+        XCTAssertTrue(combinedLabel("4 hours").waitForExistence(timeout: 5))
+        app.buttons["Bars"].tap()
+        XCTAssertTrue(app.buttons["Bars"].isSelected)
 
         let weekShot = XCTAttachment(screenshot: app.screenshot())
         weekShot.name = "Total Usage pushed screen 7d"

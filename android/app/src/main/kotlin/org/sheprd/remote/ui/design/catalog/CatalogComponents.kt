@@ -117,6 +117,7 @@ import org.sheprd.remote.ui.design.StatusBadge
 import org.sheprd.remote.ui.design.StatusGlyph
 import org.sheprd.remote.ui.design.StatusLine
 import org.sheprd.remote.ui.design.StatusRail
+import org.sheprd.remote.ui.design.EditableLabelPill
 import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.Toast
 import org.sheprd.remote.ui.design.ToastLead
@@ -186,6 +187,7 @@ internal fun StatusPage() {
         }
     }
     CatalogSection("Pills") {
+        EditableLabelPill("Review", rename = {}, remove = {})
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             TagPill("ios")
             TagPill("urgent")
@@ -478,10 +480,10 @@ internal fun SurfacesPage() {
     CatalogSection("Sheet") {
         SheetMock("New workspace") { CreateSheetBody() }
     }
-    CatalogSection("Card design picker · swipe the designs, Grid unavailable") {
+    CatalogSection("Card design picker · tap a thumbnail, Grid unavailable") {
         CardDesignPickerSample()
     }
-    CatalogSection("Cost card picker · Classic and Receipt") {
+    CatalogSection("Cost card picker · Classic, Receipt, Story and Grid") {
         CostCardPickerSample()
     }
     CatalogSection("Computer picker · All computers, counting note") {

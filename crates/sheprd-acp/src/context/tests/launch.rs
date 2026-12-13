@@ -30,6 +30,7 @@ fn the_agent_is_told_it_is_a_chat_and_how_to_start_another() {
     assert!(note.contains("/Apps/Sheprd.app/sheprd chat new --new-space NAME --json"));
     assert!(note.contains("Do not create a space or terminal first"));
     assert!(note.contains("/Apps/Sheprd.app/sheprd chat new --pane PANE"));
+    assert!(note.contains("worktree create BRANCH --base BASE --agent claude --yes --json"));
     assert!(
         note.contains("/Apps/Sheprd.app/sheprd worktree create BRANCH --base BASE --yes --json")
     );
@@ -47,7 +48,9 @@ fn the_agent_is_told_again_when_its_settings_or_agent_change() {
     context.running(running("Sonnet"));
     assert!(context.before(None).unwrap().contains("model Sonnet"));
     context.switched("Codex");
-    assert!(context.before(None).unwrap().contains("You are Codex"));
+    let note = context.before(None).unwrap();
+    assert!(note.contains("You are Codex"));
+    assert!(note.contains("worktree create BRANCH --base BASE --agent codex --yes --json"));
     assert_eq!(context.before(None), None);
 }
 

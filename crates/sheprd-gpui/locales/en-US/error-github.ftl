@@ -62,6 +62,7 @@ error-github-accounts-too-many = [github] accounts may list at most { $limit } a
 
 ## The GitHub CLI (gh). `gh auth login` and `gh auth status` are commands.
 
+error-github-cli-account-mismatch = GitHub CLI is signed in to a different account. Use `gh auth switch` to select the same account as Sheprd.
 error-github-cli-host-keychain = GitHub CLI on this device keeps its token in the macOS keychain, which SSH sessions cannot read. Sign in here instead, or run `gh auth login --insecure-storage` there.
 error-github-cli-host-missing = GitHub CLI (gh) was not found on this device. Install it there and run `gh auth login`, or sign in here.
 error-github-cli-host-timeout = This device's GitHub CLI did not answer within 20 seconds. Check that the device is reachable and `gh auth status` there, then try again.
@@ -106,6 +107,7 @@ error-github-pull-request-worktree-lookup = Local repository unavailable for wor
 
 ## Commenting on, merging, or reading reviews of a pull request.
 
+error-github-pr-actions-app-merge-denied = The GitHub App lacks permission to merge this pull request. Check its repository access or merge on GitHub.
 error-github-pr-actions-busy = A pull request action is already running.
 error-github-pr-actions-comment-body = Enter a comment of at most 4096 characters.
 error-github-pr-actions-merge-changed = The branch changed since this dialog opened. Review the pull request again.

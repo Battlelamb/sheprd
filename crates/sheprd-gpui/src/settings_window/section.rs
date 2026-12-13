@@ -11,6 +11,8 @@ pub(super) enum Pane {
     Workspace,
     Agents,
     Code,
+    #[cfg(feature = "mcp")]
+    Mcp,
     Providers,
     Notifications,
     #[cfg(feature = "cloud")]
@@ -32,6 +34,8 @@ impl Pane {
         Self::Workspace,
         Self::Agents,
         Self::Code,
+        #[cfg(feature = "mcp")]
+        Self::Mcp,
         Self::Providers,
         Self::Notifications,
         #[cfg(feature = "cloud")]
@@ -52,6 +56,8 @@ impl Pane {
             Self::Workspace => Section::Sidebar,
             Self::Agents => Section::Chat,
             Self::Code => Section::Code,
+            #[cfg(feature = "mcp")]
+            Self::Mcp => Section::Mcp,
             Self::Providers => Section::Providers,
             Self::Notifications => Section::Notifications,
             #[cfg(feature = "cloud")]
@@ -70,6 +76,8 @@ impl Pane {
     pub(super) const fn cluster(self) -> u8 {
         match self {
             Self::General | Self::Appearance | Self::Workspace => 0,
+            #[cfg(feature = "mcp")]
+            Self::Mcp => 1,
             Self::Agents | Self::Code | Self::Providers | Self::Notifications => 1,
             #[cfg(feature = "cloud")]
             Self::Cloud => 2,
@@ -91,6 +99,8 @@ impl Pane {
             Self::Workspace => "settings-pane-workspace",
             Self::Agents => "settings-pane-agents",
             Self::Code => "settings-pane-code",
+            #[cfg(feature = "mcp")]
+            Self::Mcp => "settings-section-mcp",
             Self::Providers => "settings-section-providers",
             Self::Notifications => "settings-section-notifications",
             #[cfg(feature = "cloud")]
@@ -111,6 +121,8 @@ impl Pane {
             Self::Workspace => "icons/panel-left.svg",
             Self::Agents => "icons/chat.svg",
             Self::Code => "icons/vscode.svg",
+            #[cfg(feature = "mcp")]
+            Self::Mcp => "icons/link.svg",
             Self::Providers => "icons/plug.svg",
             Self::Notifications => "icons/bell.svg",
             #[cfg(feature = "cloud")]
@@ -132,6 +144,8 @@ impl Pane {
             Self::Workspace => 0x0a84ff,
             Self::Agents => 0x5e5ce6,
             Self::Code => 0x0284c7,
+            #[cfg(feature = "mcp")]
+            Self::Mcp => 0x0e7490,
             Self::Providers => 0x059669,
             Self::Notifications => 0xe11d48,
             #[cfg(feature = "cloud")]
@@ -189,6 +203,8 @@ pub(super) enum Section {
     Code,
     Integrations,
     Plugins,
+    #[cfg(feature = "mcp")]
+    Mcp,
     Providers,
     Notifications,
     #[cfg(feature = "cloud")]
@@ -231,6 +247,8 @@ impl Section {
         Self::Code,
         Self::Integrations,
         Self::Plugins,
+        #[cfg(feature = "mcp")]
+        Self::Mcp,
         Self::Providers,
         Self::Notifications,
         #[cfg(feature = "cloud")]
@@ -252,6 +270,8 @@ impl Section {
             Self::Sidebar | Self::Tabs | Self::StatusBar | Self::Indicators => Pane::Workspace,
             Self::Chat | Self::Voice | Self::TextShortcuts => Pane::Agents,
             Self::Code | Self::Integrations | Self::Plugins => Pane::Code,
+            #[cfg(feature = "mcp")]
+            Self::Mcp => Pane::Mcp,
             Self::Providers => Pane::Providers,
             Self::Notifications => Pane::Notifications,
             #[cfg(feature = "cloud")]
@@ -291,6 +311,8 @@ impl Section {
             Self::TextShortcuts => "settings-text-shortcuts-section",
             Self::Integrations => "settings-section-integrations",
             Self::Plugins => "settings-section-plugins",
+            #[cfg(feature = "mcp")]
+            Self::Mcp => "settings-section-mcp",
             Self::Providers => "settings-section-providers",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "settings-section-cloud-devices",
@@ -316,6 +338,8 @@ impl Section {
             Self::Code => "settings-lead-code",
             Self::Integrations => "settings-lead-integrations",
             Self::Plugins => "settings-lead-plugins",
+            #[cfg(feature = "mcp")]
+            Self::Mcp => "settings-lead-mcp",
             Self::Providers => "settings-lead-providers",
             Self::Voice => "settings-voice-lead",
             Self::TextShortcuts => "settings-text-shortcuts-lead",
@@ -349,6 +373,8 @@ impl Section {
             Self::TextShortcuts => "icons/note.svg",
             Self::Integrations => "icons/agent-generic.svg",
             Self::Plugins => "icons/plug.svg",
+            #[cfg(feature = "mcp")]
+            Self::Mcp => "icons/link.svg",
             Self::Providers => "icons/plug.svg",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "icons/globe.svg",

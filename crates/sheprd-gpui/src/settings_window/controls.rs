@@ -350,6 +350,8 @@ impl SettingsWindow {
             Section::Notifications => self.render_notifications(cx),
             Section::Voice => self.render_voice(cx),
             Section::TextShortcuts => self.render_text_shortcuts(cx),
+            #[cfg(feature = "mcp")]
+            Section::Mcp => self.render_gateway(cx),
             Section::Labs => self.render_labs(cx),
             Section::Configuration => self.render_configuration(cx),
             Section::Theme

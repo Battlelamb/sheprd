@@ -108,11 +108,7 @@ impl SheprdWindow {
                     .and_then(|teleport| teleport.progress())
             })
             .or_else(|| self.pane_carry.as_ref().and_then(|carry| carry.progress()))
-            .or_else(|| {
-                crate::update_panel::taskbar_progress(
-                    self.update_preview.as_ref().unwrap_or(self.updater.state()),
-                )
-            })
+            .or_else(|| crate::update_panel::taskbar_progress(self.update_state()))
     }
 }
 

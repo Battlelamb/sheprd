@@ -1,4 +1,4 @@
-//! What every share card is drawn with: the system's fonts, SVG to PNG,
+//! What every share card is drawn with: fonts, SVG to PNG,
 //! Sheprd's mark, the receipt's torn paper, and fitting text that comes
 //! from a posted summary (a model's name) into the room it has. The You
 //! cards ([`crate::habits::card`]) and the cost cards
@@ -12,6 +12,53 @@ use std::{
     fmt::Write,
     sync::{Arc, OnceLock},
 };
+
+pub(crate) mod story;
+
+/// The landscape cards' size, the shape X shows whole in a timeline.
+pub const WIDTH: u32 = 1200;
+pub const HEIGHT: u32 = 675;
+
+/// How a card looks. The first is the default.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum Design {
+    /// A headline total, six tiles, and a bar per time bucket.
+    #[default]
+    Classic,
+    /// A till receipt with a barcode of the series.
+    Receipt,
+    /// A portrait story with the persona and main totals.
+    Story,
+    /// A square per time bucket, like a contribution graph.
+    Grid,
+}
+
+impl Design {
+    pub const ALL: [Self; 4] = [Self::Classic, Self::Receipt, Self::Story, Self::Grid];
+
+    /// Its name in URLs and on the command line.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Receipt => "receipt",
+            Self::Story => "story",
+            Self::Grid => "grid",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|design| design.as_str() == text)
+    }
+
+    /// Width and height in pixels.
+    pub fn size(self) -> (u32, u32) {
+        match self {
+            Self::Classic | Self::Grid => (WIDTH, HEIGHT),
+            Self::Receipt => (1080, 1350),
+            Self::Story => (1080, 1920),
+        }
+    }
+}
 
 /// Monospaced families the receipts try in order.
 const MONO: &[&str] = &[
@@ -83,9 +130,41 @@ fn fonts() -> Result<Arc<fontdb::Database>, Error> {
 
 /// `svg` drawn as a PNG of `width` by `height`. Blocking: reads the
 /// system's fonts once, then draws.
-pub(crate) fn png(svg: &str, (width, height): (u32, u32)) -> Result<Vec<u8>, Error> {
+pub(crate) fn png(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, Error> {
+    render(svg, size, fonts()?)
+}
+
+/// Mobile sandboxes have no portable system font directory. Use the same
+/// faces on both platforms and in tests, including the apps' Fira Code
+/// for fixed-width receipts.
+#[cfg(feature = "mobile-card")]
+pub(crate) fn mobile_png(svg: &str, size: (u32, u32)) -> Result<Vec<u8>, Error> {
+    static FONTS: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        let faces: &[&[u8]] = &[
+            include_bytes!("../../../assets/card-fonts/NotoSans-Regular.latin-subset.ttf"),
+            include_bytes!("../../../assets/card-fonts/NotoSans-Bold.latin-subset.ttf"),
+            include_bytes!("../../../assets/card-fonts/FiraCode-Regular.ttf"),
+            include_bytes!("../../../assets/card-fonts/FiraCode-Bold.ttf"),
+        ];
+        for face in faces {
+            db.load_font_data(face.to_vec());
+        }
+        db.set_sans_serif_family("Noto Sans");
+        db.set_monospace_family("Fira Code");
+        Arc::new(db)
+    });
+    render(svg, size, Arc::clone(fonts))
+}
+
+fn render(
+    svg: &str,
+    (width, height): (u32, u32),
+    fontdb: Arc<fontdb::Database>,
+) -> Result<Vec<u8>, Error> {
     let options = usvg::Options {
-        fontdb: fonts()?,
+        fontdb,
         ..usvg::Options::default()
     };
     let tree =

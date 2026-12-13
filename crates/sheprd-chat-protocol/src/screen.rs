@@ -62,20 +62,20 @@ pub enum ScreenError {
 /// Requested capture profile for a viewer lease.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct StreamSpec {
-    /// Maximum longest-edge (or width) pixel bound (`160..=1920`).
+    /// Maximum longest-edge (or width) pixel bound (`160..=2560`).
     pub width: u32,
     /// JPEG quality (`20..=95`).
     pub quality: u8,
-    /// Maximum frame rate (`1..=30`).
+    /// Maximum frame rate (`1..=60`).
     pub max_fps: u8,
 }
 
 impl StreamSpec {
     pub fn new(width: u32, quality: u8, max_fps: u8) -> Self {
         Self {
-            width: width.clamp(160, 1920),
+            width: width.clamp(160, 2560),
             quality: quality.clamp(20, 95),
-            max_fps: max_fps.clamp(1, 30),
+            max_fps: max_fps.clamp(1, 60),
         }
     }
 
@@ -94,7 +94,7 @@ impl StreamSpec {
         if screen_w == 0 || screen_h == 0 {
             return (0, 0);
         }
-        let max_dim = self.width.clamp(160, 1920);
+        let max_dim = self.width.clamp(160, 2560);
         let longest = screen_w.max(screen_h);
         if longest <= max_dim {
             return (screen_w, screen_h);
@@ -282,20 +282,20 @@ impl StreamRateLimiter {
             window_start: now,
             window_bytes: 0,
             window_frames: 0,
-            window_max_fps: initial_max_fps.clamp(1, 30),
+            window_max_fps: initial_max_fps.clamp(1, 60),
             last_published: None,
         }
     }
 
     fn jitter_gap(max_fps: u8) -> Duration {
-        let min_gap = Duration::from_millis(1_000 / u64::from(max_fps.clamp(1, 30)));
+        let min_gap = Duration::from_millis(1_000 / u64::from(max_fps.clamp(1, 60)));
         min_gap.mul_f32(0.85)
     }
 
     /// Charges an incoming packet's bytes and frame count against the 1-second
     /// flood budget without altering `last_published`. Returns `false` on flood.
     pub fn record_budget(&mut self, now: Duration, payload_bytes: usize, max_fps: u8) -> bool {
-        let clamped_fps = max_fps.clamp(1, 30);
+        let clamped_fps = max_fps.clamp(1, 60);
         if now.saturating_sub(self.window_start) >= Duration::from_secs(1) {
             self.window_start = now;
             self.window_bytes = 0;
@@ -311,7 +311,7 @@ impl StreamRateLimiter {
     }
 
     pub fn check(&mut self, now: Duration, payload_bytes: usize, max_fps: u8) -> RateVerdict {
-        let clamped_fps = max_fps.clamp(1, 30);
+        let clamped_fps = max_fps.clamp(1, 60);
         if !self.record_budget(now, payload_bytes, clamped_fps) {
             return RateVerdict::Flood;
         }

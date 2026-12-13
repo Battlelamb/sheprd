@@ -3,7 +3,7 @@
 //! Every request is started by the user here and run by `pr_actions`.
 // i18n: migrated
 use super::{Page, accent, danger, git::Row};
-use crate::i18n::fl;
+use crate::i18n::{Localize, fl};
 use crate::{
     SheprdWindow,
     dialog_input::DialogInput,
@@ -203,7 +203,7 @@ impl SheprdWindow {
                     .debug_selector(|| "pr-action-error".into())
                     .p(px(8.))
                     .text_color(danger(theme))
-                    .child(error.to_owned()),
+                    .child(error.localize()),
             );
         }
         panel

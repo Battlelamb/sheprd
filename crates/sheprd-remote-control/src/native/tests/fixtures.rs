@@ -82,7 +82,8 @@ fn transcript() -> Transcript {
 }
 
 pub(super) fn home() -> Home {
-    let mut layout = layout(EndpointId::random());
+    // The label targets in Home are derived from these endpoint IDs.
+    let mut layout = layout(EndpointId::from(uuid::Uuid::from_u128(1)));
     layout.name_session("default");
     // A named session the daemon follows beside the default one.
     layout.workspaces.push(Workspace {
@@ -114,7 +115,7 @@ pub(super) fn home() -> Home {
     layout.workspaces[0].chats.push(ChatRow {
         pane: "p3".into(),
         tab: "t3".into(),
-        endpoint: EndpointId::random(),
+        endpoint: EndpointId::from(uuid::Uuid::from_u128(3)),
         agent: None,
         title: "Starting".into(),
         named: true,
@@ -180,6 +181,7 @@ pub(super) fn home() -> Home {
             load5_tenths: Some(42),
             memory: 67,
             memory_bytes: Some(34_359_738_368),
+            disk: None,
         }),
         summaries: [("p1".to_owned(), summary)].into(),
         pull_requests: &pull_requests,
@@ -196,6 +198,8 @@ pub(super) fn home() -> Home {
         start: "new_branch".into(),
         opens: "chat".into(),
         agent: "codex".into(),
+        backend: None,
+        terminal: None,
         least_busy: false,
         updated_ms: 1_770_000_000_000,
     });

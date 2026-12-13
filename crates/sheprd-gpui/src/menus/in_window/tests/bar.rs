@@ -1,4 +1,5 @@
 use super::*;
+use crate::keymap::{DaemonKeys, Keymap};
 
 struct InsetWindow(Entity<SheprdWindow>);
 
@@ -46,16 +47,12 @@ fn bar_uses_every_shared_heading_and_stays_with_sidebar_hidden(cx: &mut TestAppC
         cx.notify();
     });
     draw(cx);
-    for selector in [
-        "application-menu-Sheprd",
-        "application-menu-File",
-        "application-menu-Edit",
-        "application-menu-View",
-        "application-menu-Terminal",
-        "application-menu-Window",
-    ] {
-        assert!(cx.debug_bounds(selector).is_some());
-    }
+    view.read_with(cx, |view, _| {
+        let buttons = view.menu.application_bar.buttons.borrow();
+        assert_eq!(buttons.len(), crate::menus::menus(&view.config).len());
+        assert!(buttons.iter().all(|button| button.size.width > px(0.)));
+    });
+    assert!(cx.debug_bounds("application-menu-Help").is_some());
     let button = cx.debug_bounds("application-menu-File").unwrap();
     cx.simulate_click(button.center(), Modifiers::none());
     draw(cx);
@@ -82,13 +79,66 @@ fn compact_menu_and_long_lists_fit_a_narrow_short_window(cx: &mut TestAppContext
     draw(cx);
     cx.simulate_keystrokes("end");
     draw(cx);
-    let panel = cx.debug_bounds("application-menu-panel").unwrap();
+    let panel = cx.debug_bounds("application-menu-panel-1").unwrap();
     let last = cx.debug_bounds("application-item-Reconnect").unwrap();
     assert!(panel.contains(&last.center()));
     assert!(panel.left() >= px(0.) && panel.right() <= px(360.));
     assert!(panel.top() >= px(0.) && panel.bottom() <= px(300.));
     cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(cx.debug_bounds("application-menu-panel-1").is_none());
+    assert!(cx.debug_bounds("application-item-Terminal").is_some());
+    cx.simulate_keystrokes("escape");
     assert!(view.read_with(cx, |view, _| view.menu.page.is_none()));
+}
+
+#[gpui::test]
+fn configured_f10_prefix_runs_its_chord_instead_of_opening_the_menu(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let keys = "prefix = 'f10'\ntoggle_sidebar = 'prefix+b'"
+        .parse()
+        .unwrap();
+    view.update(cx, |view, _| {
+        view.config.keybindings = Keymap::with_overrides(
+            &Default::default(),
+            &Default::default(),
+            &DaemonKeys::from_table(Some(&keys)),
+        )
+        .unwrap();
+    });
+    draw(cx);
+    cx.simulate_keystrokes("f10");
+    view.read_with(cx, |view, _| {
+        assert!(view.prefix_armed);
+        assert!(view.menu.page.is_none());
+        assert!(view.sidebar_visible);
+    });
+    cx.simulate_keystrokes("b");
+    view.read_with(cx, |view, _| {
+        assert!(!view.prefix_armed);
+        assert!(view.menu.page.is_none());
+        assert!(!view.sidebar_visible);
+    });
+}
+
+#[gpui::test]
+fn direct_f10_shortcut_takes_priority_over_the_menu(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let overrides = toml::from_str("toggle_sidebar = 'f10'").unwrap();
+    let bindings =
+        Keymap::with_overrides(&overrides, &Default::default(), &DaemonKeys::default()).unwrap();
+    view.update(cx, |view, cx| {
+        view.config.keybindings = bindings.clone();
+        cx.set_global(crate::window::ActiveServerKeymap(Some(bindings)));
+        crate::actions::rebind_keys(cx);
+    });
+    draw(cx);
+    cx.simulate_keystrokes("f10");
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert!(!view.sidebar_visible);
+        assert!(view.menu.page.is_none());
+    });
 }
 
 #[gpui::test]

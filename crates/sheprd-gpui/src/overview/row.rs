@@ -1,8 +1,9 @@
-//! One row of the Overview's compact triage table: a 31px single-line row
-//! showing the agent's state/kind disc, task title and live status, repository
-//! and worktree/branch, pull request with CI status, host, and elapsed time.
-//! Blocked rows expand a slim inline prompt strip underneath with direct
-//! quick-reply (no modal required). Hovering reveals Reply, Snooze, Settle,
+//! One row of the Overview, read like the phone's agent list: a state rail
+//! and the agent's kind disc, the task title with its live status and elapsed
+//! time, what the agent last said, then where it runs (repository, worktree,
+//! branch, host) with its pull request and CI. Blocked rows show what the
+//! agent asks in place of what it said, with direct quick-reply (no modal
+//! required). Hovering reveals Reply, Snooze, Settle,
 //! Pin, and Open (or Reopen and Forget on a closed agent). Clicking inspects
 //! the row in the bottom peek drawer, double-clicking opens it, and Shift or
 //! Cmd/Ctrl click selects it for the batch bar.
@@ -26,8 +27,10 @@ use std::time::SystemTime;
 
 /// How wide a row's state disc is.
 pub(super) const DISC: f32 = 20.;
-/// Minimum height of a single-line triage row.
-const ROW_HEIGHT: f32 = 31.;
+/// Minimum height of a row's title line.
+const ROW_HEIGHT: f32 = 26.;
+/// Where a row's lines under the title start: past the disc and its gap.
+const TEXT_INDENT: f32 = 12. + DISC + 8.;
 /// The least a title keeps when the window is narrow.
 const TITLE_MIN: f32 = 140.;
 
@@ -74,7 +77,6 @@ impl SheprdWindow {
             Shelf::Closed(_, closed) => Some(closed),
             _ => row.since,
         };
-        let wide = self.viewport_width >= 960.;
         let medium = self.viewport_width >= 760.;
         let status_hint = match shelf {
             Shelf::Snoozed(until) => Some(
@@ -88,19 +90,18 @@ impl SheprdWindow {
                         time = presets::wakes(until, &frame.local)
                     )),
             ),
-            _ if medium => Some(
+            _ => Some(
                 div()
-                    .min_w_0()
+                    .flex_shrink_0()
+                    .max_w(px(260.))
                     .truncate()
                     .text_size(look.small())
-                    .text_color(rgb(if row.state == State::Failed {
-                        look.status(AgentStatus::Blocked)
-                    } else {
-                        theme.muted
+                    .text_color(rgb(match row.state {
+                        State::Idle => theme.muted,
+                        state => look.status(state.status()),
                     }))
                     .child(doing(row)),
             ),
-            _ => None,
         };
 
         let inline_prompt = (shelf == Shelf::Active && row.state == State::Blocked)
@@ -118,11 +119,12 @@ impl SheprdWindow {
             None
         };
 
+        let state_color = look.status(row.state.status());
         let main_line = div()
             .relative()
             .min_h(px(ROW_HEIGHT))
             .px_3()
-            .py(px(3.))
+            .pt(px(4.))
             .flex()
             .items_center()
             .gap_2()
@@ -149,47 +151,65 @@ impl SheprdWindow {
                     })
                     .children(status_hint),
             )
-            .when(medium, |line| {
-                let place_width = if self.viewport_width >= 1100. {
-                    260.
-                } else if wide {
-                    210.
-                } else {
-                    150.
-                };
-                line.child(
-                    div()
-                        .w(px(place_width))
-                        .flex_none()
-                        .overflow_hidden()
-                        .text_size(look.small())
-                        .child(place_parts(look, row, false)),
-                )
-            })
-            .when_some(row.pr, |line, pr| line.child(pr_chip(look, pr)))
-            .when(wide && !row.host.is_empty(), |line| {
-                line.child(
-                    div()
-                        .w(px(76.))
-                        .flex_none()
-                        .truncate()
-                        .text_right()
-                        .text_size(look.small())
-                        .text_color(rgb(theme.muted))
-                        .child(row.host.clone()),
-                )
-            })
             .child(
                 look.mono(
                     since
                         .map(|since| presets::elapsed(since, frame.now))
                         .unwrap_or_default(),
                 )
-                .w(px(30.))
+                .min_w(px(30.))
                 .flex_none()
                 .text_right(),
             )
             .child(actions);
+
+        // What the agent last said, under its title.
+        let said = row
+            .said
+            .clone()
+            .filter(|_| inline_prompt.is_none())
+            .map(|said| {
+                let selector = format!("overview-said-{}", row.key.selector());
+                div()
+                    .debug_selector(move || selector.clone())
+                    .pl(px(TEXT_INDENT))
+                    .pr_3()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgb(theme.subtext()))
+                    .child(said)
+            });
+
+        // Where it runs: repository, worktree, branch, host, pull request.
+        let footer = div()
+            .pl(px(TEXT_INDENT))
+            .pr_3()
+            .pb(px(5.))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(look.small())
+            .child(
+                div()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(place_parts(look, row, false)),
+            )
+            .when(medium && !row.host.is_empty(), |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_color(rgb(theme.muted))
+                        .child("·")
+                        .child(row.host.clone()),
+                )
+            })
+            .when_some(row.pr, |line, pr| line.child(pr_chip(look, pr)));
 
         div()
             .id(SharedString::from(selector.clone()))
@@ -205,11 +225,26 @@ impl SheprdWindow {
                 mix(theme.background, theme.active, 65)
             }))
             .when_some(base_bg, |row, bg| row.bg(rgb(bg)))
+            .relative()
             .cursor_pointer()
             .hover(|style| style.bg(rgb(theme.active)))
             .when(shelf != Shelf::Active, |row| row.opacity(0.7))
+            .when(row.state != State::Idle && shelf == Shelf::Active, |line| {
+                line.child(
+                    div()
+                        .absolute()
+                        .left(px(2.))
+                        .top(px(6.))
+                        .bottom(px(6.))
+                        .w(px(3.))
+                        .rounded_full()
+                        .bg(rgb(state_color)),
+                )
+            })
             .child(main_line)
+            .children(said)
             .children(inline_prompt)
+            .child(footer)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let modifiers = event.modifiers();
                 if shelf == Shelf::Active && (modifiers.shift || modifiers.secondary(cx)) {
@@ -254,9 +289,9 @@ impl SheprdWindow {
 
         Some(
             div()
-                .pl(px(40.))
+                .pl(px(TEXT_INDENT))
                 .pr_3()
-                .pb(px(5.))
+                .pb(px(2.))
                 .pt(px(1.))
                 .flex()
                 .items_center()
@@ -606,9 +641,6 @@ pub(super) fn disc(look: &Look, row: &Row) -> Div {
     let color = look.status(row.state.status());
     let icon = match row.state {
         State::Failed => crate::icons::icon("icons/error.svg", 11., color),
-        _ if row.identity.is_none() && matches!(row.open, super::Open::Run(_)) => {
-            crate::icons::icon("icons/fan-out.svg", 11., theme.foreground)
-        }
         _ => crate::icons::icon(
             AgentIcon::from_identity(row.identity.as_deref()).path(),
             11.,

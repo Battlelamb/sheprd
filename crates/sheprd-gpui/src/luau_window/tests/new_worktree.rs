@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used)]
 //! The new worktree dialog `mods/new_worktree` draws from
 //! `app.sheprd_new_worktree`, and the edits it sends back.
-use super::{Action, Data, action};
 use crate::embed::NewWorktreeEdit;
-use moonframe::moonframe_core::{Roots, Workspace};
+use crate::luau_window::{Action, Data, action};
+use moonframe::moonframe_core::{Node, Pressed, Roots, Workspace};
 
 fn data(value: &serde_json::Value) -> Data {
     match value {
@@ -29,10 +29,14 @@ fn state() -> serde_json::Value {
         "tabs": [
             { "key": "new", "label": "new", "count": null, "enabled": true, "selected": true },
             { "key": "existing", "label": "existing", "count": 8, "enabled": true, "selected": false },
+            { "key": "branch", "label": "branch", "count": 500, "enabled": true, "selected": false },
+            { "key": "PR", "label": "PR", "enabled": true, "selected": false },
+            { "key": "issues", "label": "issues", "enabled": true, "selected": false },
         ],
         "captions": {
             "name": "Name", "prompt": "First prompt", "where": "Where", "branch": "Branch",
             "base": "Base", "backend": "Backend", "cancel": "Cancel", "search": "Search",
+            "source": "Worktree source", "back": "Back", "choose": "Choose a result",
         },
         "name": { "placeholder": "Default name" },
         "branch": { "value": "worktree/brave-valley" },
@@ -52,9 +56,11 @@ fn state() -> serde_json::Value {
             "rows": [{ "index": 0, "label": "HEAD (main)", "commit": "159b3c4", "chosen": true }],
         },
         "backends": [
-            { "key": "herdr", "label": "Herdr 1", "on": false, "enabled": true },
-            { "key": "core", "label": "Herdr 2", "on": true, "enabled": true },
+            { "key": "herdr", "label": "Herdr", "on": true, "enabled": true },
+            { "key": "t3code", "label": "T3 Code", "on": false, "enabled": true },
+            { "key": "tmux", "label": "tmux", "on": false, "enabled": true },
         ],
+        "backend_hint": "Using Herdr 1 because Herdr 2 is unavailable on this computer.",
         "t3_note": null,
         "landing": {
             "terminal": { "label": "Terminal", "tiles": [
@@ -87,6 +93,31 @@ fn the_mod_draws_the_form_from_sheprds_state() -> anyhow::Result<()> {
         .unwrap_or_else(|| panic!("missing the new_worktree mod"));
     assert!(slot.error().is_none(), "{:?}", slot.error());
     let view = slot.view().unwrap_or_else(|| panic!("missing its view"));
+    let Node::Overlay(dialog) = view else {
+        panic!("expected the worktree dialog");
+    };
+    assert_eq!(dialog.to.as_deref(), Some("provider:sheprd"));
+    for (cmd, ctrl, shift) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let key = Pressed {
+            key: "enter",
+            text: None,
+            cmd,
+            ctrl,
+            shift,
+            alt: false,
+        };
+        let message = dialog
+            .keys
+            .message(dialog.dismiss.as_ref(), &key, cmd, true);
+        assert_eq!(
+            message.and_then(action),
+            (!shift).then_some(Action::NewWorktree(NewWorktreeEdit::Submit))
+        );
+    }
     let debug = format!("{view:?}");
     // A key Moonframe does not know leaves a problem in its element's place.
     assert!(!debug.contains("Problem("), "{debug}");
@@ -96,7 +127,10 @@ fn the_mod_draws_the_form_from_sheprds_state() -> anyhow::Result<()> {
         "m4-pro-1",
         "7 more hosts",
         "HEAD (main)",
-        "Herdr 2",
+        "Herdr",
+        "T3 Code",
+        "tmux",
+        "Using Herdr 1 because Herdr 2 is unavailable on this computer.",
         "Create",
         "~/.herdr/worktrees/sheprd/brave-valley",
     ] {
@@ -110,6 +144,78 @@ fn the_mod_draws_the_form_from_sheprds_state() -> anyhow::Result<()> {
     let debug = format!("{:?}", slot.view());
     assert!(!debug.contains("First prompt"), "{debug}");
     Ok(())
+}
+
+#[test]
+fn all_tabs_keep_one_overlay_and_only_listings_mount_the_native_picker() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    let mut dialog = state();
+    for key in ["new", "existing", "branch", "PR", "issues", "new"] {
+        let listing = key != "new";
+        dialog["listing"] = serde_json::json!(listing.then_some(key));
+        for tab in dialog["tabs"].as_array_mut().unwrap() {
+            tab["selected"] = (tab["key"] == key).into();
+        }
+        workspace.set_host("sheprd_new_worktree", data(&dialog));
+        workspace.flush();
+        let slot = workspace.slot("new_worktree").unwrap();
+        assert!(slot.error().is_none(), "{:?}", slot.error());
+        let Some(Node::Overlay(sheet)) = slot.view() else {
+            panic!("missing overlay on {key}")
+        };
+        assert!(sheet.open && sheet.backdrop);
+        assert_eq!((sheet.width, sheet.height), (Some(720.), Some(500.)));
+        let Node::Stack(content) = sheet.content.as_ref() else {
+            panic!("missing dialog")
+        };
+        let [header, body, footer] = content.children.as_slice() else {
+            panic!("unexpected content on {key}: {content:?}")
+        };
+        let header = format!("{header:?}");
+        for label in ["New worktree", "existing  8", "branch  500", "PR", "issues"] {
+            assert!(header.contains(label), "{header}");
+        }
+        assert_eq!(
+            matches!(body, Node::View(view) if view.name == "sheprd" && view.id == "worktree_listing"),
+            listing
+        );
+        let footer = format!("{footer:?}");
+        assert!(footer.contains("Cancel"));
+        assert_eq!(footer.contains("Create"), !listing);
+        assert_eq!(footer.contains("Choose a result"), listing);
+        assert!(!format!("{sheet:?}").contains("Problem("));
+        if listing {
+            let mut review = dialog.clone();
+            review["listing"] = serde_json::Value::Null;
+            review["review"] =
+                serde_json::json!({"key": key, "label": "Login fix", "editable": key == "issues"});
+            review["name"]["value"] = "Login fix".into();
+            review["create"] = if key == "existing" { "Open" } else { "Create" }.into();
+            workspace.set_host("sheprd_new_worktree", data(&review));
+            workspace.flush();
+            let slot = workspace.slot("new_worktree").unwrap();
+            assert!(slot.error().is_none(), "{:?}", slot.error());
+            let Some(Node::Overlay(sheet)) = slot.view() else {
+                panic!("missing review on {key}")
+            };
+            assert_eq!((sheet.width, sheet.height), (Some(720.), Some(500.)));
+            let debug = format!("{sheet:?}");
+            for text in [
+                "First prompt",
+                "Login fix",
+                "Back",
+                "Terminal",
+                "Chat",
+                "Herdr",
+                review["create"].as_str().unwrap(),
+            ] {
+                assert!(debug.contains(text), "{key} missing {text}");
+            }
+            assert_eq!(debug.contains("nw-branch-"), key == "issues");
+            assert!(!debug.contains("worktree_listing") && !debug.contains("Problem("));
+        }
+    }
 }
 
 #[test]

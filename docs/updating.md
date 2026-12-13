@@ -6,7 +6,7 @@ embedded in the executable. macOS updates replace the installed app with the
 contract replaces a standalone executable. By default (`[updates] auto_update = true`,
 Settings > General > Automatically install updates), new releases download, install,
 and restart Sheprd on their own with the same signature and digest checks; turning
-that setting off restores explicit approval in the update dialog. Updating the GUI
+that setting off restores explicit approval in the App Updates window. Updating the GUI
 must not stop or upgrade the daemon or its terminals.
 
 The protected release pipeline builds macOS on Apple Silicon and Intel, combining
@@ -543,8 +543,10 @@ latest, and the Homebrew job is skipped. Betas take the next calendar version
 like any release. Release notes fold every unpromoted beta into the release after
 it, listing the changes since the newest non-beta tag.
 
-Open **App Updates** from the version in the status bar to see the latest
-production release. On the beta channel, **Recent** combines all newer betas into
+Click the version in the status bar to open **App Updates** in its own
+resizable window. You can keep working while you read the latest production
+release notes. Clicking the version again brings the window forward and keeps
+your selection. On the beta channel, **Recent** combines all newer betas into
 one entry, with the newest build's version, date, and GitHub link. Promotion
 moves the cutoff to the promoted version. **Recent** disappears until there is
 a newer beta. The reader removes repeated notes and skips changes scoped to
@@ -552,10 +554,10 @@ phone apps, the website, CI, docs, or release tooling
 (`crates/sheprd-updater/src/release/changelog.rs`).
 
 A dot marks a section with changes whose version is newer than the one running
-when the dialog was last opened. The dialog reads the public releases API on
-opening and refreshes after ten minutes or when an offer falls outside the
+when the window was last opened. The reader checks the public releases API
+on opening and refreshes after ten minutes or when an offer falls outside the
 listed versions. A window under 600 by 420 points, or a list that cannot be
-read, gets the single-column dialog with the offered release's cumulative
+read, gets the single-column view with the offered release's cumulative
 notes and any skipped production releases.
 
 `just release-promote VERSION` dispatches `promote.yml`. After checking that

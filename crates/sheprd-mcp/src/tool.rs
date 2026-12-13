@@ -1,7 +1,7 @@
 //! Tools as MCP describes them, the calls a client makes, and the
 //! [`Handler`] that answers both.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// The longest client name kept, in bytes. A client chooses it, and it is
@@ -17,14 +17,23 @@ pub trait Handler {
         None
     }
 
-    /// The tools to list now. The list may change between calls, but this
-    /// server does not announce it, so clients read it when they connect.
+    /// Changed when a client should request the tool list again. Static
+    /// handlers do not poll or advertise notifications.
+    fn tools_revision(&self) -> Option<u64> {
+        None
+    }
+
+    /// The tools to list now.
     fn tools(&mut self) -> Vec<Tool>;
 
     /// Runs a tool. A failure the model can act on, including arguments
     /// that do not fit the tool's schema, is a [`ToolResult::error`]; only a
     /// name with no tool is [`UnknownTool`].
     fn call(&mut self, call: Call) -> Result<ToolResult, UnknownTool>;
+    /// A proxy can preserve upstream MCP content types (images, audio and resources).
+    fn call_value(&mut self, call: Call) -> Result<Value, UnknownTool> {
+        serde_json::to_value(self.call(call)?).map_err(|_| UnknownTool)
+    }
 }
 
 /// No tool has the name a call gave.
@@ -67,7 +76,7 @@ pub struct Call {
     pub client: Option<ClientInfo>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tool {
     pub name: String,
@@ -82,7 +91,7 @@ pub struct Tool {
 
 /// Hints for clients deciding whether to ask before a call. They are not
 /// enforced, and clients must not trust them from servers they do not trust.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Annotations {
     pub read_only_hint: bool,
@@ -91,14 +100,14 @@ pub struct Annotations {
     pub open_world_hint: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {
     Text { text: String },
 }
 
 /// What a call returned, success or a failure the model should see.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResult {
     pub content: Vec<Content>,
@@ -106,6 +115,7 @@ pub struct ToolResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub structured_content: Option<Map<String, Value>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub is_error: bool,
 }
 

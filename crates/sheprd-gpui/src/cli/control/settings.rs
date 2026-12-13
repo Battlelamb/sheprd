@@ -6,6 +6,9 @@ use super::{Args, CliError, Sound, Switch, duration, switch, unknown};
 pub enum ConfigCommand {
     /// Where the settings files are.
     Path,
+    /// Settings with descriptions and their current file values.
+    List,
+    Search(String),
     /// A setting's value, by its dotted key.
     Get(String),
     /// Change a setting in the local overrides file; the app picks it up.
@@ -92,6 +95,17 @@ pub(super) fn config(args: &mut Args) -> Result<ConfigCommand, CliError> {
     };
     Ok(match verb.to_str() {
         Some("path") => ConfigCommand::Path,
+        Some("list") => ConfigCommand::List,
+        Some("search") => {
+            let query = args.words()?.ok_or(CliError::MissingArgument {
+                command: "config search",
+                what: "QUERY",
+            })?;
+            if query.trim().is_empty() {
+                return Err(CliError::InvalidValue("QUERY"));
+            }
+            ConfigCommand::Search(query)
+        }
         Some("get") => ConfigCommand::Get(key(args.required_text("KEY")?)?),
         Some("set") => ConfigCommand::Set {
             key: key(args.required_text("KEY")?)?,

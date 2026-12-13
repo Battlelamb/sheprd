@@ -437,6 +437,16 @@ class AgentProtocolTests(unittest.TestCase):
             thread.join(timeout=5.0)
         self.assertFalse(thread.is_alive())
 
+    def test_recording_profile_and_preview_share_one_stream(self) -> None:
+        client, peer = socket.socketpair()
+        with client, peer:
+            for width, quality, fps in [(2560, 85, 60), (960, 62, 20)]:
+                client.sendall(stream.CONFIG_STRUCT.pack(stream.CONFIG_MAGIC, width, quality, fps, 0))
+                self.assertEqual(
+                    stream._poll_control(peer, 640, 60, 10),
+                    (True, width, quality, fps, True),
+                )
+
     def test_stream_requires_auth_token_when_configured(self) -> None:
         server = agent.AgentServer(StubWaylandBackend(), auth_token="t" * 32)
         reply = exchange(server, {"op": "stream", "width": 640, "quality": 60, "max_fps": 10})

@@ -2656,6 +2656,15 @@ process details or agent sessions, which is why Teleport uses the CLI.
 
 ## Where A New Worktree Opens
 
+In the Moonframe dialog, pick a result under **Existing**, **Branch**, **PR**
+or **Issues** to fill in the New worktree form. Edit the name, type an optional
+first prompt and choose a terminal or chat agent. **Back** returns to the
+filtered results. The selected checkout, branch or PR determines the Git
+branch. An issue suggests a new branch you can edit and a base you can choose.
+**Create** fetches the PR if needed and creates the checkout. **Open** uses
+the existing checkout without running setup. On the Herdr 1 fallback, opening
+an existing checkout leaves its terminal alone and offers no agent launch.
+
 In **New worktree**, **Backend** shows the selection for this checkout. Choose
 **Herdr**, **T3 Code**, or **tmux** when available on the destination host.
 Sheprd remembers the last choice and defaults to Herdr. Herdr uses Herdr 2
@@ -4894,6 +4903,13 @@ Ctrl+Shift+U is left unbound for
    one more sign-in to obtain a refresh token. Revoked or expired refresh tokens
    also require sign-in. See
   [setup, cancellation, scopes, and sign-out](../../README.md#native-github-sign-in).
+- If GitHub denies the GitHub App permission to merge the branch's pull
+  request, the chat rail offers **Merge with GitHub CLI** for that commit.
+  Confirming it uses this computer's `gh` sign-in for just that merge. Sheprd
+  checks that it belongs to the same GitHub account and checks the pull
+  request's head and readiness again. The CLI token stays in memory and the
+  saved sign-in is unchanged. **Merge when ready** never switches sign-ins
+  automatically. Stacks and merge queues keep their own merge flow.
 - When the GitHub CLI is signed in to github.com, the main account's GitHub
   panel offers **Use GitHub CLI authentication** beside the device sign-in. The
   panel asks `gh auth token --hostname github.com` on a background thread, at
@@ -4983,7 +4999,8 @@ Ctrl+Shift+U is left unbound for
   since no base is used then, and for a Herdr 1 workspace on another host,
   whose branches the window cannot read; creation then starts from `HEAD`,
   or from a linked worktree's branch.
-  Pull request, issue, and branch rows of the listing tabs keep their own base.
+  Pull requests and local branches keep their own base. The classic dialog
+  also uses the default base for issues.
   As with a typed branch, one that already exists is checked out as it is, at
   its own commit, such as a branch left behind by a removed worktree of the
   same name, and one still checked out elsewhere is refused with Git's

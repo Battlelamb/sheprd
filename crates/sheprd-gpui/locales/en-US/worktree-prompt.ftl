@@ -7,7 +7,7 @@ worktree-prompt-label = First prompt
 # where the dialog starts no agent.
 worktree-prompt-elsewhere = Agents start only for checkouts made on this computer, so the prompt is not sent.
 # Why a typed prompt is not sent: tmux and T3 Code checkouts take no prompt.
-worktree-prompt-backend = Prompts go to agents on Herdr 1 or Herdr 2.
+worktree-prompt-backend = Choose Herdr to send a prompt to an agent.
 # Why a typed prompt is not sent: no agent can start on this host.
 worktree-prompt-no-agent = No agent can start here, so the prompt is not sent.
 # Why a typed prompt is not sent: the shell is chosen rather than an agent.
@@ -16,3 +16,5 @@ worktree-prompt-shell = Choose an agent below to send the prompt.
 worktree-prompt-create = Create and send
 # The heading over the dialog's right column: where the checkout is made.
 worktree-prompt-where = Where
+worktree-prompt-open = Open and send
+worktree-prompt-choose = Choose a result to edit the name, add a prompt, and pick an agent.

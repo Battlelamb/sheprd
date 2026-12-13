@@ -5,8 +5,8 @@
 -- Sheprd keeps the dialog's state and creates the worktree; it publishes
 -- what to show as `app.sheprd_new_worktree` (nil while closed) and takes
 -- each edit as `{ new_worktree = what, ... }` sent to `provider:sheprd`
--- (see src/luau_window/new_worktree.rs). The listing tabs (existing,
--- branch, PR, issues) are Sheprd's own: choosing one hands the dialog back.
+-- (see src/luau_window/new_worktree.rs). All tabs share the same overlay.
+-- Sheprd draws the search field and virtual list inside the listing tabs.
 --
 -- Two columns, so it never scrolls: what the checkout is for on the left
 -- (name, first prompt, agent), where it is made on the right (host, branch,
@@ -30,16 +30,16 @@ local function caption(text: string)
 end
 
 -- A pill that sends `msg` to Sheprd, marked when `on`.
-local function pill(label: string, on: boolean, enabled: boolean, msg: any, theme: any)
+local function pill(label: string, on: boolean, enabled: boolean, msg: any, theme: any, hint: string?)
 	return ui.row {
-		align = "center", shrink = false,
+		align = "center", shrink = false, tooltip = hint,
 		cursor = if enabled then "pointer" else nil,
 		msg = if enabled then msg else nil, to = if enabled then SHEPRD else nil,
 		style = {
 			padding = { x = 8, y = 3 }, radius = 6, border = "all",
 			border_color = if on then theme.accent else theme.active,
 			background = if on then theme.active else nil,
-			opacity = if enabled then 1 else 0.45,
+			opacity = if enabled or on then 1 else 0.45,
 		},
 		ui.text { label, size = "small" },
 	}
@@ -158,11 +158,12 @@ local function backends(nw: any, theme: any)
 	for _, backend in nw.backends do
 		table.insert(row, pill(backend.label, backend.on, backend.enabled, send("backend", { key = backend.key }), theme))
 	end
+	local hint = nw.backend_hint or nw.t3_note
 	return ui.column {
 		gap = "small",
 		caption(nw.captions.backend),
 		ui.row(row),
-		if nw.backend_hint or nw.t3_note then ui.text { nw.backend_hint or nw.t3_note, size = "small", tone = "muted" } else false,
+		if hint then caption(hint) else false,
 	}
 end
 
@@ -204,9 +205,85 @@ local function tabs(nw: any, theme: any)
 		if tab.count then
 			label = label .. "  " .. tostring(tab.count)
 		end
-		table.insert(row, pill(label, tab.selected, tab.enabled and not tab.selected, send("tab", { key = tab.key }), theme))
+		table.insert(row, pill(label, tab.selected, tab.enabled and (not tab.selected or nw.review ~= nil), send("tab", { key = tab.key }), theme, tab.hint))
 	end
 	return ui.row(row)
+end
+
+local function source(nw: any, theme: any)
+	local review = nw.review
+	if not review then
+		return where(nw, theme)
+	end
+	return ui.column {
+		gap = "small",
+		caption(nw.captions.source),
+		ui.row {
+			class = "nw-host", align = "center", gap = "small", height = 28,
+			cursor = "pointer", tooltip = review.label,
+			msg = send("tab", { key = review.key }), to = SHEPRD,
+			style = { padding = { x = 8 }, radius = 6, border = "all", border_color = theme.active },
+			ui.icon { "chevron-left", size = "small", tone = "muted" },
+			ui.row { grow = true, ui.text { review.label, truncate = true } },
+			caption(nw.captions.back),
+		},
+	}
+end
+
+local function form(nw: any, theme: any, session: number, typed: boolean)
+	local editable = not nw.review or nw.review.editable
+	local left = if nw.review and nw.review.shell_only then ui.column {
+		grow = true, caption(nw.review.shell_only),
+	} else ui.column {
+		grow = true, gap = "small",
+		caption(nw.captions.name),
+		ui.input {
+			id = (if nw.review then "nw-review-name-" else "nw-name-") .. tostring(session),
+			value = nw.name.value,
+			placeholder = nw.name.placeholder,
+			change = send("name"), to = SHEPRD,
+			submit = send("submit"),
+		},
+		caption(nw.captions.prompt),
+		ui.input {
+			id = "nw-prompt-" .. tostring(session),
+			multiline = true, grow = true, focus = true,
+			placeholder = nw.prompt.placeholder,
+			enter = "submit",
+			change = { prompt = true, session = session },
+			submit = send("submit"),
+		},
+		-- Kept as a line either way, so the field never jumps.
+		ui.row { height = 18, shrink = false,
+			if typed and nw.prompt.unasked then ui.text { nw.prompt.unasked, size = "small", tone = "muted", truncate = true } else false,
+		},
+		landing(nw, theme),
+	}
+	local right = ui.column {
+		width = WHERE, shrink = false, gap = "normal",
+		source(nw, theme),
+		ui.column {
+			gap = "small",
+			caption(nw.captions.branch),
+			if editable then ui.input {
+				id = "nw-branch-" .. tostring(session),
+				value = nw.branch.value, caret = "end", mono = true,
+				change = send("branch"), to = SHEPRD,
+				submit = send("submit"),
+			} else ui.row {
+				height = 28, align = "center", tooltip = nw.branch.value,
+				ui.text { nw.branch.value, truncate = true, style = { font = "mono" } },
+			},
+		},
+		if editable then base(nw, theme) else false,
+		backends(nw, theme),
+	}
+	return ui.row {
+		grow = true, gap = "large",
+		style = { padding = { x = 16, y = 12 } },
+		left,
+		right,
+	}
 end
 
 return mod {
@@ -240,58 +317,19 @@ return mod {
 		local theme = app.sheprd_theme or {}
 		local session = nw.session
 		local typed = state.session == session and (state.prompt or "") ~= ""
-		local sends = typed and nw.prompt.unasked == nil
-		local left = ui.column {
-			grow = true, gap = "small",
-			caption(nw.captions.name),
-			ui.input {
-				id = "nw-name-" .. tostring(session),
-				placeholder = nw.name.placeholder,
-				change = send("name"), to = SHEPRD,
-				submit = send("submit"),
-			},
-			caption(nw.captions.prompt),
-			ui.input {
-				id = "nw-prompt-" .. tostring(session),
-				multiline = true, grow = true, focus = true,
-				placeholder = nw.prompt.placeholder,
-				enter = "submit",
-				change = { prompt = true, session = session },
-				submit = send("submit"),
-			},
-			-- Kept as a line either way, so the field never jumps.
-			ui.row { height = 18, shrink = false,
-				if typed and nw.prompt.unasked then ui.text { nw.prompt.unasked, size = "small", tone = "muted", truncate = true } else false,
-			},
-			landing(nw, theme),
-		}
-		local right = ui.column {
-			width = WHERE, shrink = false, gap = "normal",
-			where(nw, theme),
-			ui.column {
-				gap = "small",
-				caption(nw.captions.branch),
-				ui.input {
-					id = "nw-branch-" .. tostring(session),
-					value = nw.branch.value, caret = "end", mono = true,
-					change = send("branch"), to = SHEPRD,
-					submit = send("submit"),
-				},
-			},
-			base(nw, theme),
-			backends(nw, theme),
-		}
+		local sends = typed and nw.prompt.unasked == nil and not (nw.review and nw.review.shell_only)
 		local footer = ui.row {
 			align = "center", gap = "small", shrink = false,
 			style = { padding = { x = 16, y = 12 }, border = "top", border_color = theme.active },
-			ui.row { grow = true, tooltip = nw.creates, ui.text { nw.folder, size = "small", tone = "muted", truncate = true } },
+			if nw.listing then ui.row { grow = true, ui.text { nw.captions.choose, size = "small", tone = "muted", truncate = true } }
+				else ui.row { grow = true, tooltip = nw.creates, ui.text { nw.folder, size = "small", tone = "muted", truncate = true } },
 			ui.button { nw.captions.cancel, variant = "ghost", msg = send("cancel"), to = SHEPRD },
-			ui.button {
+			if not nw.listing then ui.button {
 				if nw.waiting then nw.waiting elseif sends then nw.create_send else nw.create,
 				variant = "primary",
 				disabled = not nw.armed,
 				msg = send("submit"), to = SHEPRD,
-			},
+			} else false,
 		}
 		return ui.overlay {
 			open = true, place = "center", backdrop = true,
@@ -311,13 +349,10 @@ return mod {
 					},
 					tabs(nw, theme),
 				},
-				ui.row {
-					grow = true, gap = "large",
-					style = { padding = { x = 16, y = 12 } },
-					left,
-					right,
-				},
-				if nw.error then ui.text { nw.error, size = "small", style = { color = theme.danger, padding = { x = 16 } } } else false,
+				if nw.listing then ui.view {
+					name = "sheprd", id = "worktree_listing", props = { region = "worktree_listing" },
+				} else form(nw, theme, session, typed),
+				if not nw.listing and nw.error then ui.text { nw.error, size = "small", style = { color = theme.danger, padding = { x = 16 } } } else false,
 				footer,
 			},
 		}

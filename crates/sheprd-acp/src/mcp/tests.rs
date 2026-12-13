@@ -149,3 +149,37 @@ fn a_repeated_variable_keeps_its_last_value_for_every_harness() {
         2
     );
 }
+
+#[test]
+fn gateway_is_rebuilt_for_each_agent_without_passing_upstream_settings() {
+    use sheprd_mcp::gateway::{Record, Settings};
+    let mut settings = Settings::default();
+    let mut r = Record::new(sheprd_mcp::gateway::Server {
+        name: "issues".into(),
+        url: Some("https://private.example/mcp".into()),
+        enabled: true,
+        ..Default::default()
+    });
+    r.server
+        .agents
+        .extend(["codex".into(), "claude".into(), "opencode".into()]);
+    settings.put(None, r).unwrap();
+    for agent in ["claude", "codex", "opencode"] {
+        for base in [vec![], vec![thread()]] {
+            let servers = configured(&base, agent, &settings);
+            let added = servers.last().unwrap();
+            assert_eq!(added.args, ["mcp-gateway", agent]);
+            assert!(added.env.is_empty());
+            let acp = serde_json::to_string(&added.acp()).unwrap();
+            let claude = claude_config(&servers);
+            let codex = codex_overrides(&servers).join(" ");
+            for text in [acp, claude, codex] {
+                assert!(text.contains("sheprd-gateway"));
+                assert!(!text.contains("private.example"));
+            }
+        }
+    }
+    assert!(configured(&[], "custom", &settings).is_empty());
+    settings.servers[0].server.enabled = false;
+    assert!(configured(&[], "codex", &settings).is_empty());
+}

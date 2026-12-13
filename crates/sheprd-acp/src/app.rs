@@ -73,7 +73,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                     .map_or_else(|| "Agent".to_owned(), |n| n.to_string_lossy().into_owned())
             }),
             // A custom command speaks ACP; the chat keeps no thread for it.
-            given: in_session(servers),
+            given: in_session(&crate::mcp::with_gateway(servers, "custom")),
             history: None,
             login_hint: None,
             start: Start {
@@ -109,6 +109,7 @@ fn builtin(
     pi_program: Option<PiProgram>,
 ) -> Agent {
     use crate::mcp::Given;
+    let servers = &crate::mcp::with_gateway(servers, agent.name());
     let path = search_path();
     let mut env = Vec::new();
     let mut history = None;

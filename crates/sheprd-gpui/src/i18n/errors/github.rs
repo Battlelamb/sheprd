@@ -101,6 +101,7 @@ impl Localize for cli::Error {
     fn localize(&self) -> String {
         match self {
             // keep-sorted start
+            Self::AccountMismatch => fl!("error-github-cli-account-mismatch"),
             Self::HostKeychain => fl!("error-github-cli-host-keychain"),
             Self::HostMissing => fl!("error-github-cli-host-missing"),
             Self::HostTimeout => fl!("error-github-cli-host-timeout"),
@@ -177,6 +178,7 @@ impl Localize for pr_actions::Error {
     fn localize(&self) -> String {
         match self {
             // keep-sorted start
+            Self::AppMergeDenied => fl!("error-github-pr-actions-app-merge-denied"),
             Self::Busy => fl!("error-github-pr-actions-busy"),
             Self::CommentBody => fl!("error-github-pr-actions-comment-body"),
             Self::MergeChanged => fl!("error-github-pr-actions-merge-changed"),

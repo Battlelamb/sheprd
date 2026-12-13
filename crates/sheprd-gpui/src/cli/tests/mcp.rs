@@ -37,3 +37,21 @@ fn mcp_refuses_unknown_verbs_clients_and_leftovers() {
     assert!(mcp(&["config", "--client", "vscode"]).is_err());
     assert!(mcp(&["serve", "extra"]).is_err());
 }
+
+#[test]
+fn gateway_changes_open_a_review_and_never_take_secrets() {
+    use crate::control::protocol::app::McpAction;
+    assert_eq!(
+        mcp(&["servers", "list"]).unwrap(),
+        ControlCommand::Mcp(McpCommand::Servers(None))
+    );
+    assert!(
+        matches!(mcp(&["servers","add","sample","tool","--","--stdio"]),Ok(ControlCommand::Mcp(McpCommand::Review{action:McpAction::Add{args,..},..})) if args==["--stdio"])
+    );
+    assert!(mcp(&["servers", "sign-in", "sample", "--token", "no"]).is_err());
+    assert!(mcp(&["servers", "enable", "bad/name"]).is_err());
+    assert_eq!(
+        mcp(&["servers", "status", "sample"]).unwrap(),
+        ControlCommand::Mcp(McpCommand::Servers(Some("sample".into())))
+    );
+}

@@ -38,10 +38,8 @@ impl SheprdWindow {
     /// that run them, and a shell has nothing to ask.
     pub(super) fn worktree_prompt_unasked(&self) -> Option<String> {
         let elsewhere = self
-            .menu
-            .dispatch
-            .as_ref()
-            .is_some_and(|picker| picker.destination() != Destination::Here);
+            .worktree_destination()
+            .is_some_and(|destination| destination != Destination::Here);
         if elsewhere {
             return Some(fl!("worktree-prompt-elsewhere"));
         }

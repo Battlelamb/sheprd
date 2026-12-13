@@ -557,6 +557,16 @@ pub(crate) fn run(invocation: Invocation) -> ExitCode {
         }
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(crate::cli::control::McpCommand::Serve) => return crate::mcp::serve(),
+        #[cfg(feature = "mcp")]
+        ControlCommand::Mcp(crate::cli::control::McpCommand::Gateway) => {
+            return match sheprd_mcp::gateway::forward("external".into()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("sheprd: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         ControlCommand::Lock(crate::cli::control::LockCommand::Hook(hook)) => {
             return locks::hook::run(hook, &context);
         }
@@ -600,6 +610,12 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Notes(command) => work::notes(command, context),
         ControlCommand::Library(command) => work::library(command, context),
         ControlCommand::Memory(command) => work::memory(command, context),
+        #[cfg(feature = "mcp")]
+        ControlCommand::Mcp(crate::cli::control::McpCommand::Review { name, action }) => context
+            .act(
+                Request::Ui,
+                crate::control::protocol::app::UiOp::Mcp { name, action },
+            ),
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),
         ControlCommand::Worktree(command) => work::worktree(command, context),

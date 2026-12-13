@@ -8,7 +8,11 @@
 //! Every message is bounded by [`MAX_MESSAGE`], calls run one at a time in
 //! the order they arrived, and a `ping` is answered while a call runs.
 
+#[cfg(feature = "client")]
+pub mod client;
 mod error;
+#[cfg(feature = "gateway")]
+pub mod gateway;
 mod jsonrpc;
 mod line;
 mod server;

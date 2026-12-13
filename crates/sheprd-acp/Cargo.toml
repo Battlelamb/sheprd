@@ -22,7 +22,7 @@ sheprd-backend = { optional = true, workspace = true }
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace        = true
 sheprd-library.workspace       = true
-sheprd-mcp.workspace           = true
+sheprd-mcp = { features = ["gateway"], workspace = true }
 sheprd-memory.workspace        = true
 sheprd-core-client.workspace   = true
 sheprd-t3.workspace            = true

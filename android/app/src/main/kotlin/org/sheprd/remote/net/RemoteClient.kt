@@ -46,7 +46,9 @@ import org.sheprd.model.Home
 import org.sheprd.model.ChatInbox
 import org.sheprd.model.InstallLink
 import org.sheprd.model.LabelEdit
+import org.sheprd.model.ChatVideoRequest
 import org.sheprd.model.LibraryCursor
+import org.sheprd.model.LibraryItem
 import org.sheprd.model.LibraryListing
 import org.sheprd.model.LibraryPurged
 import org.sheprd.model.LibraryQuery
@@ -315,6 +317,16 @@ class RemoteClient(
         withContext(Dispatchers.IO) {
             LibraryListing.decode(executeRaw("GET", "/api/v2/library?${query.parameters(before, limit)}", null, bearer, 20))
         }
+
+    suspend fun chatVideo(request: ChatVideoRequest, bearer: String): LibraryItem? = withContext(Dispatchers.IO) {
+        val body = SheprdJson.encodeToString(ChatVideoRequest.serializer(), request)
+        try {
+            val text = executeRaw("POST", "/api/v2/library/video", body, bearer, 20)
+            LibraryItem.decode(SheprdJson.parseToJsonElement(text))
+        } catch (e: RemoteStatusException) {
+            if (e.statusCode == 404) null else throw e
+        }
+    }
 
     /** A Library item's JPEG preview, or null when the computer has none. */
     suspend fun libraryThumb(id: String, bearer: String): ByteArray? = withContext(Dispatchers.IO) {

@@ -39,6 +39,27 @@ impl Chat {
         lock(&self.state).thread.as_ref().map(|t| t.id)
     }
 
+    /// Match the recorder's session at the cursor the phone displayed.
+    pub(crate) fn library_session(&self, epoch: uuid::Uuid, entry: u64) -> Option<String> {
+        let state = lock(&self.state);
+        if state.cursor?.epoch != epoch
+            || !matches!(
+                state
+                    .transcript
+                    .entry(sheprd_chat_protocol::EntryId(entry))?
+                    .kind,
+                EntryKind::Agent { .. }
+            )
+        {
+            return None;
+        }
+        Some(match (&state.thread, &state.transcript.session) {
+            (Some(thread), _) => thread.id.to_string(),
+            (None, Some(session)) => session.id.clone(),
+            (None, None) => epoch.to_string(),
+        })
+    }
+
     /// Read the transcript and its private thread at the same cursor.
     pub(crate) fn continuation_view(&self) -> View {
         let state = lock(&self.state);
@@ -55,6 +76,36 @@ impl Chat {
 mod tests {
     use super::*;
     use sheprd_chat_protocol::{Agent, Cursor, EntryId, HandedOver, ServerMessage, thread::Thread};
+
+    #[test]
+    fn library_session_checks_the_visible_reply_and_epoch() {
+        let chat = Chat::dummy_for_test("core:fixture");
+        let cursor = Cursor::new_epoch();
+        let thread = Thread::new(ThreadId::random(), Agent::Codex);
+        let transcript = Transcript {
+            thread: Some(thread.clone()),
+            entries: vec![Entry {
+                id: EntryId(1),
+                kind: EntryKind::Agent {
+                    text: "clip".into(),
+                },
+            }],
+            ..Default::default()
+        };
+        assert!(chat.receive(
+            ServerMessage::Snapshot {
+                cursor,
+                transcript: Box::new(transcript)
+            },
+            &chat.all
+        ));
+        assert_eq!(
+            chat.library_session(cursor.epoch, 1),
+            Some(thread.id.to_string())
+        );
+        assert_eq!(chat.library_session(cursor.epoch, 2), None);
+        assert_eq!(chat.library_session(Cursor::new_epoch().epoch, 1), None);
+    }
 
     #[test]
     fn continuation_keeps_identity_on_host_without_sending_new_variants_to_phones() {

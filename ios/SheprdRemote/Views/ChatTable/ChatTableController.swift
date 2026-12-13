@@ -362,6 +362,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = Self.idString(row.id)
                 var h = Hasher()
                 h.combine(text)
+                h.combine(store.cursor?.epoch)
                 switch interactionStates[entryId] {
                 case nil:
                     h.combine(0)
@@ -687,8 +688,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
 
         case let .agentMessage(entryId, text, message):
+            let epoch = store.cursor?.epoch
             return hostedCell(table, indexPath, id: id) {
-                AgentMessageView(id: entryId, text: text, parsed: message)
+                AgentMessageView(id: entryId, text: text, parsed: message, epoch: epoch)
             }
 
         case let .showFullHere(turnId):

@@ -716,7 +716,7 @@ fun ChatScreen(
                                         row.point, key, transcript, false, ::fork,
                                     ) {
                                         if (row.video != null) {
-                                            PlayChatVideo(row.video, row.entry, fleet, key.device)
+                                            PlayChatVideo(row.video, row.entry, fleet, key, chatState.cursor?.epoch)
                                         } else {
                                             MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering)
                                         }

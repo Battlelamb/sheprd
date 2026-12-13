@@ -2,7 +2,6 @@ package org.sheprd.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,20 +29,13 @@ class ChatVideoTests {
     }
 
     @Test
-    fun lookupRequiresExactComputerPathAndEntry() {
+    fun lookupIdentifiesTheChatAndReply() {
         val video = requireNotNull(ChatVideo.from(MarkdownBlock.Paragraph("[demo](</tmp/a clip.mp4>)")))
-        assertEquals(LibraryQuery(LibraryKind.MEDIA, LibraryAuthor.AGENT, words = "a clip.mp4"), video.query)
-        val page = LibraryListing.decode(
-            """{"here":{"id":"h","label":"Mac"},"items":[
-              {"id":"07e1c5d1-fbf4-5408-a41e-c08ed978d184","kind":"media","author":"agent","at":1,
-               "host":{"id":"h","label":"Mac"},"entry":139,"name":"a clip.mp4","path":"/tmp/a clip.mp4","mime":"video/mp4"}
-            ]}""",
+        val epoch = "07e1c5d1-fbf4-5408-a41e-c08ed978d184"
+        val json = SheprdJson.encodeToString(ChatVideoRequest.serializer(), video.request("core:a", epoch, 139))
+        assertEquals(
+            SheprdJson.parseToJsonElement("""{"pane":"core:a","epoch":"$epoch","entry":139,"path":"/tmp/a clip.mp4"}"""),
+            SheprdJson.parseToJsonElement(json),
         )
-        val item = page.items.single()
-        assertEquals(item, video.item(page, 139))
-        assertNull(video.item(page, 140))
-        assertNull(video.item(page.copy(items = listOf(item.copy(path = "/other/a clip.mp4"))), 139))
-        assertNull(video.item(page.copy(items = listOf(item, item)), 139))
-        assertNull(video.item(page.copy(here = LibraryHost("different", "Mac")), 139))
     }
 }

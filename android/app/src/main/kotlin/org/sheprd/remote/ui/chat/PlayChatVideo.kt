@@ -13,28 +13,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.sheprd.model.ChatVideo
+import org.sheprd.model.LibraryAuthor
 import org.sheprd.model.LibraryEntry
+import org.sheprd.model.LibraryKind
+import org.sheprd.model.PaneKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.LibraryFile
 import org.sheprd.remote.ui.components.openLocalFile
 import org.sheprd.remote.ui.library.LibraryWords
 
 @Composable
-internal fun PlayChatVideo(video: ChatVideo, entry: Long, fleet: FleetController, device: String) {
+internal fun PlayChatVideo(video: ChatVideo, entry: Long, fleet: FleetController, key: PaneKey, epoch: String?) {
+    val device = key.device
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var step by remember(entry, video.name) { mutableStateOf<String?>(null) }
     Button(
-        enabled = step == null,
+        enabled = step == null && epoch != null,
         onClick = {
+            val request = video.request(key.pane, epoch ?: return@Button, entry)
             step = "Finding video…"
             scope.launch {
                 try {
                     val (client, bearer) = fleet.sessionFor(device)
-                    val page = client.library(video.query, null, 60, bearer)
-                    val item = video.item(page, entry)
-                    if (item == null) {
-                        fleet.notify("Couldn’t find this video in the computer’s Library.")
+                    val item = client.chatVideo(request, bearer)
+                    if (item == null || !item.isVideo || item.kind != LibraryKind.MEDIA || item.author != LibraryAuthor.AGENT) {
+                        fleet.notify("Video unavailable. Check the Library or update Sheprd on the computer.")
                         return@launch
                     }
                     step = "Downloading video…"

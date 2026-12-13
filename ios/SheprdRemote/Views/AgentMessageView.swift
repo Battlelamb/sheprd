@@ -12,6 +12,7 @@ struct AgentMessageView: View {
     /// Pre-parsed message from `ChatRowCache` when available, avoiding a
     /// second `AgentMessage.parse` pass.
     var parsed: AgentMessage?
+    var epoch: UUID?
     @Environment(\.chatEffects) private var effects
     @Environment(\.interactionReplies) private var replies
 
@@ -28,7 +29,7 @@ struct AgentMessageView: View {
                 switch part {
                 case let .markdown(blocks):
                     ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                        if let video = ChatVideo(block), pane != nil {
+                        if let video = ChatVideo(block), pane != nil, epoch != nil {
                             Button {
                                 finding = video
                             } label: {
@@ -69,16 +70,22 @@ struct AgentMessageView: View {
         }
         .opensLibrary($opened)
         .task(id: finding) {
-            guard let video = finding, let device = pane?.device else { return }
+            guard let video = finding, let pane, let epoch else { return }
+            let device = pane.device
             defer { finding = nil }
             do {
-                let page = try await model.fleet.library(device, query: video.query)
+                let request = video.request(pane: pane.pane, epoch: epoch, entry: id)
+                let item = try await model.fleet.call(device) { client, token in
+                    try await client.chatVideo(request, bearer: token)
+                }
                 try Task.checkCancellation()
-                guard let item = video.item(in: page, entry: id) else {
+                guard item.kind == .media, item.author == .agent, item.isVideo else {
                     model.message = "Couldn’t find this video in the computer’s Library."
                     return
                 }
                 opened = LibraryOpening(entry: LibraryEntry(item: item, sources: [device], owner: device))
+            } catch RemoteError.status(404, _) {
+                if !Task.isCancelled { model.message = "Video unavailable. Check the Library or update Sheprd on the computer." }
             } catch {
                 if !Task.isCancelled { model.message = error.localizedDescription }
             }

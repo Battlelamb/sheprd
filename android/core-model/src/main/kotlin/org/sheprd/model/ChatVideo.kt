@@ -1,6 +1,7 @@
 package org.sheprd.model
 
 import java.net.URI
+import kotlinx.serialization.Serializable
 
 object VideoSource {
     private val extensions = setOf("mp4", "mov", "m4v", "webm")
@@ -16,12 +17,7 @@ object VideoSource {
 
 /** A desktop file card. Its path is only matched against Library metadata, never opened. */
 class ChatVideo private constructor(private val path: String, val name: String) {
-    val query get() = LibraryQuery(kind = LibraryKind.MEDIA, author = LibraryAuthor.AGENT, words = name)
-
-    fun item(page: LibraryListing, entry: Long): LibraryItem? = page.items.singleOrNull {
-        it.host.id == page.here?.id && it.kind == LibraryKind.MEDIA && it.author == LibraryAuthor.AGENT &&
-            it.isVideo && it.path == path && it.entry == entry && it.name == name
-    }
+    fun request(pane: String, epoch: String, entry: Long) = ChatVideoRequest(pane, epoch, entry, path)
 
     companion object {
         fun from(block: MarkdownBlock): ChatVideo? {
@@ -43,3 +39,6 @@ class ChatVideo private constructor(private val path: String, val name: String) 
         }
     }
 }
+
+@Serializable
+data class ChatVideoRequest(val pane: String, val epoch: String, val entry: Long, val path: String)

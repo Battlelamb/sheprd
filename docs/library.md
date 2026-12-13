@@ -41,8 +41,14 @@ left out.
 On iPhone, iPad and Android, tap **Play** on a video in an agent’s reply.
 Use a Markdown link in its own paragraph, such as
 `[Walkthrough](</Users/me/Movies/short demo.mp4>)`. The app looks up the
-video in the chat computer’s Library and downloads it on tap. iPhone and
-iPad open the Library viewer with Save and Share. On Android, choose
+video in the chat computer’s Library and downloads it on tap. Update Sheprd
+on that computer to use Play in chat. The computer matches the conversation,
+reply and path against saved items. It never opens a path supplied by the
+phone. Repeated clips still have one Library item, with a local index of up
+to 50,000 video cards. Older versions kept only the latest reply for each
+item, so earlier links from before the update may need the Library.
+
+iPhone and iPad open the Library viewer with Save and Share. On Android, choose
 **Play** in the Library or tap the video in chat to watch it inside Sheprd.
 
 Shared video files also open in the player. When web links open in Sheprd,

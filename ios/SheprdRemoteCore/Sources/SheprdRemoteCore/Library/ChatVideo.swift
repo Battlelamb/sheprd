@@ -38,14 +38,14 @@ public struct ChatVideo: Hashable, Sendable {
         name = String(filename)
     }
 
-    public var query: LibraryQuery { LibraryQuery(kind: .media, author: .agent, words: name) }
-
-    public func item(in page: LibraryListing, entry: EntryId) -> LibrarySentItem? {
-        guard let host = page.here else { return nil }
-        let matches = page.items.filter {
-            $0.host.id == host.id && $0.kind == .media && $0.author == .agent && $0.isVideo
-                && $0.path == path && $0.entry == entry && $0.name == name
-        }
-        return matches.count == 1 ? matches.first : nil
+    public func request(pane: String, epoch: UUID, entry: EntryId) -> ChatVideoRequest {
+        ChatVideoRequest(pane: pane, epoch: epoch, entry: entry, path: path)
     }
+}
+
+public struct ChatVideoRequest: Encodable, Sendable {
+    let pane: String
+    let epoch: UUID
+    let entry: EntryId
+    let path: String
 }

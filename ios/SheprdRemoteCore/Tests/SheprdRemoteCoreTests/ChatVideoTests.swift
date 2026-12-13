@@ -44,24 +44,15 @@ struct ChatVideoTests {
         #expect(ChatVideo(.paragraph("[watch](/tmp/movie.MOV)"))?.name == "movie.MOV")
     }
 
-    @Test func lookupRequiresTheExactComputerPathAndEntry() throws {
+    @Test func lookupIdentifiesTheChatAndReply() throws {
         let video = try #require(ChatVideo(.paragraph("[demo](</tmp/a clip.mp4>)")))
-        #expect(video.query == LibraryQuery(kind: .media, author: .agent, words: "a clip.mp4"))
-        let json = #"""
-        {"here":{"id":"h","label":"Mac"},"items":[
-          {"id":"07e1c5d1-fbf4-5408-a41e-c08ed978d184","kind":"media","author":"agent","at":1,
-           "host":{"id":"h","label":"Mac"},"entry":139,"name":"a clip.mp4","path":"/tmp/a clip.mp4","mime":"video/mp4"}
-        ]}
-        """#
-        var page = try JSONDecoder().decode(LibraryListing.self, from: Data(json.utf8))
-        let item = try #require(video.item(in: page, entry: 139))
-        #expect(video.item(in: page, entry: 140) == nil)
-        page.items[0].path = "/other/a clip.mp4"
-        #expect(video.item(in: page, entry: 139) == nil)
-        page.items = [item, item]
-        #expect(video.item(in: page, entry: 139) == nil)
-        page.items = [item]
-        page.here?.id = "different"
-        #expect(video.item(in: page, entry: 139) == nil)
+        let epoch = UUID()
+        let request = video.request(pane: "core:a", epoch: epoch, entry: 139)
+        let data = try JSONEncoder().encode(request)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["pane"] as? String == "core:a")
+        #expect(json["epoch"] as? String == epoch.uuidString)
+        #expect(json["entry"] as? Int == 139)
+        #expect(json["path"] as? String == "/tmp/a clip.mp4")
     }
 }

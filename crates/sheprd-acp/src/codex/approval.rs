@@ -4,13 +4,15 @@
 use acp::v1 as wire;
 use serde_json::{Value, json};
 
-use crate::harness::out;
+use crate::harness::{Out, out};
 
 /// A question waiting for its answer: what each option tells Codex.
 #[derive(Debug)]
 pub(super) struct Ask {
     /// Codex's request id, answered with the reply.
-    pub request: Value,
+    request: Value,
+    /// A standalone approval has no Codex item/completed to close its card.
+    standalone: Option<String>,
     choices: Vec<(String, Value)>,
     /// What a dropped question tells Codex.
     dropped: Value,
@@ -25,7 +27,7 @@ pub(super) fn ask(
     params: &Value,
 ) -> Option<(wire::ToolCallUpdate, Vec<wire::PermissionOption>, Ask)> {
     let field = |key: &str| params.get(key).and_then(Value::as_str);
-    let call = field("itemId").unwrap_or("approval").to_owned();
+    let mut standalone = None;
     let reason = field("reason").map(str::to_owned);
     let decision = |decision: &str| json!({"decision": decision});
     // Titles say what the request does; Codex's own reason only follows,
@@ -106,9 +108,16 @@ pub(super) fn ask(
             because(&mut content);
             ("Codex asks for more access".to_owned(), options, refused)
         }
+        "mcpServer/elicitation/request" => {
+            standalone = Some(format!("codex-mcp-approval-{request}"));
+            mcp_tool(params, &mut content)?
+        }
         "item/tool/requestUserInput" => question(params)?,
         _ => return None,
     };
+    let call = standalone
+        .clone()
+        .unwrap_or_else(|| field("itemId").unwrap_or("approval").to_owned());
     let (options, choices) = options.into_iter().unzip();
     let mut fields = wire::ToolCallUpdateFields::new().title(Some(title));
     if !content.is_empty() {
@@ -119,6 +128,7 @@ pub(super) fn ask(
         options,
         Ask {
             request,
+            standalone,
             choices,
             dropped,
         },
@@ -126,8 +136,9 @@ pub(super) fn ask(
 }
 
 impl Ask {
-    /// The JSON-RPC response for the session's answer.
-    pub(super) fn answer(self, result: &Result<Value, wire::Error>) -> Value {
+    /// Answer Codex and finish the standalone question, if any. The tool
+    /// itself reports its result separately.
+    pub(super) fn answer(self, session: &str, result: &Result<Value, wire::Error>) -> Vec<Out> {
         let reply = out::selected(result)
             .and_then(|id| {
                 self.choices
@@ -136,8 +147,76 @@ impl Ask {
                     .map(|(_, reply)| reply)
             })
             .unwrap_or(self.dropped);
-        json!({"id": self.request, "result": reply})
+        let mut outs = vec![Out::Harness(json!({"id": self.request, "result": reply}))];
+        if let Some(call) = self.standalone {
+            let fields =
+                wire::ToolCallUpdateFields::new().status(Some(wire::ToolCallStatus::Completed));
+            outs.push(out::update(
+                session,
+                wire::SessionUpdate::ToolCallUpdate(wire::ToolCallUpdate::new(call, fields)),
+            ));
+        }
+        outs
     }
+}
+
+/// Codex marks its own tool confirmations with this discriminator. Other
+/// elicitations can require form data, sign-in, or a different kind of grant.
+fn mcp_tool(
+    params: &Value,
+    content: &mut Vec<wire::ToolCallContent>,
+) -> Option<(String, Vec<Offered>, Value)> {
+    fn name(value: &Value) -> Option<&str> {
+        value.as_str().filter(|name| {
+            !name.trim().is_empty() && name.len() <= 160 && !name.chars().any(char::is_control)
+        })
+    }
+
+    let meta = params.get("_meta")?;
+    let schema = params.get("requestedSchema")?;
+    if params.get("mode")? != "form"
+        || meta.get("codex_approval_kind")? != "mcp_tool_call"
+        || meta
+            .get("codex_requires_user_input")
+            .is_some_and(|flag| flag.as_bool() != Some(false))
+        || schema.get("type")? != "object"
+        || !schema.get("properties")?.as_object()?.is_empty()
+        || schema.get("required").is_some_and(|required| {
+            !required.is_null() && !required.as_array().is_some_and(Vec::is_empty)
+        })
+    {
+        return None;
+    }
+    let server = name(params.get("serverName")?)?;
+    let tool = name(meta.get("tool_name")?)?;
+    let title = format!("Allow MCP tool {tool} on {server}?");
+    let message = params.get("message")?.as_str()?;
+    content.push(out::text(&super::items::bounded_text(message)));
+    // Prefer the parameters Codex prepared for display to raw arguments.
+    if let Some(args) = meta
+        .get("tool_params_display")
+        .filter(|args| args.as_array().is_some_and(|fields| !fields.is_empty()))
+        .or_else(|| meta.get("tool_params").filter(|args| !args.is_null()))
+    {
+        content.push(out::text(&compact(args)));
+    }
+    // A tool may act on an external account. Only a person can grant this
+    // call, and no persistence metadata goes back even if Codex offers it.
+    let options = vec![
+        manual(
+            "accept",
+            "Allow once",
+            wire::PermissionOptionKind::AllowOnce,
+            json!({"action": "accept", "content": {}}),
+        ),
+        choice(
+            "decline",
+            "Decline",
+            wire::PermissionOptionKind::RejectOnce,
+            json!({"action": "decline"}),
+        ),
+    ];
+    Some((title, options, json!({"action": "cancel"})))
 }
 
 /// What an extra-access request grants, as the user reads it.

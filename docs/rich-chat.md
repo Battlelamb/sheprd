@@ -662,6 +662,12 @@ when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
+**Review issues** shows findings from your connected review services for the
+worktree's pull request, even in a new chat. **Review** requests a fresh review
+of that pull request. The rail also includes recent pull requests the agent
+worked on, up to four in total. If the worktree has no known pull request,
+**Review** targets the most recent one the agent worked on.
+
 Agents add their own sections to the rail with the `sheprd-rail` MCP tools
 (`rail_upsert`). A section's buttons can draft a prompt into the composer,
 send one to the agent, open a link, copy text, or merge a pull request. A

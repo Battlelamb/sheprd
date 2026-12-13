@@ -200,6 +200,63 @@ fn pull_requests_lead_the_rail_above_the_changed_files(cx: &mut TestAppContext) 
     );
 }
 
+#[cfg(feature = "reviews")]
+#[gpui::test]
+fn the_branchs_review_issues_show_without_a_pull_request_in_the_chat(cx: &mut TestAppContext) {
+    use sheprd_review::{
+        ChatInsights, Finding, FindingKind, FindingStatus, ServiceConfig, Severity,
+    };
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let tree = snapshot.workspaces[0].worktree.as_mut().unwrap();
+        tree.key = crate::sidebar::layout_tests::REPO_KEY.into();
+    });
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(vec![agent(1, "Ready.")]), cx);
+    view.update(cx, |view, cx| {
+        let chat = view.chats.pane("w1:p1").unwrap();
+        assert!(view.chat_review_scope(chat).is_none());
+
+        let mut pr = crate::pull_request::fixture().unwrap();
+        pr.base_ref_name = "release".into();
+        view.seed_chat_own_pull_request("w1:p1", pr);
+        let chat = view.chats.pane("w1:p1").unwrap();
+        let (key, targets) = view.chat_review_scope(chat).expect("worktree review");
+        assert_eq!(key.pulls, [("example/project".into(), 8)]);
+        assert_eq!(targets[0].default_branch, "release");
+        let finding = Finding {
+            id: "p2".into(),
+            title: "Keep the sent marker".into(),
+            body: String::new(),
+            severity: Severity::P2,
+            kind: FindingKind::Review,
+            status: FindingStatus::Open,
+            file_path: None,
+            line_start: None,
+            line_end: None,
+            repository: Some("example/project".into()),
+            pr_number: Some(8),
+            url: None,
+            suggested_code: None,
+            rule: None,
+            created_at: None,
+        };
+        view.review_services.seed(
+            ServiceConfig::default(),
+            key,
+            ChatInsights {
+                review_findings: vec![finding],
+                ..ChatInsights::default()
+            },
+        );
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-review-issue-0").is_some());
+}
+
 #[gpui::test]
 fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestAppContext) {
     const OWN: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1400";
@@ -249,6 +306,15 @@ fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestA
         let mut pr = crate::pull_request::fixture().unwrap();
         pr.url = OWN.into();
         view.seed_chat_own_pull_request("w1:p1", pr);
+        #[cfg(feature = "reviews")]
+        {
+            let chat = view.chats.pane("w1:p1").unwrap();
+            let (_, targets) = view.chat_review_scope(chat).unwrap();
+            // The branch PR leads even when the agent only viewed it and
+            // later created another one.
+            let numbers: Vec<_> = targets.iter().map(|target| target.pr_number).collect();
+            assert_eq!(numbers, [1400, 1446]);
+        }
         cx.notify();
     });
     poll(&view, &program, cx);

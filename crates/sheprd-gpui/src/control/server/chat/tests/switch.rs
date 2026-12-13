@@ -47,7 +47,10 @@ fn gemini_transcript() -> Transcript {
     transcript
 }
 
-fn attach_gemini_pane(view: &gpui::Entity<crate::SheprdWindow>, cx: &mut gpui::VisualTestContext) {
+pub(super) fn attach_gemini_pane(
+    view: &gpui::Entity<crate::SheprdWindow>,
+    cx: &mut gpui::VisualTestContext,
+) {
     view.update(cx, |view, _| {
         let target = crate::chat::Target {
             endpoint: EndpointId::random(),

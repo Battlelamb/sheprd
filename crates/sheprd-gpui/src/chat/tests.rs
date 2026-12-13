@@ -113,6 +113,7 @@ mod start_resume;
 mod stop;
 mod streaming;
 mod subagents;
+mod suggestions;
 mod terminal_input;
 mod timeline;
 mod tool_glance;

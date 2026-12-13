@@ -116,3 +116,53 @@ fn a_caller_in_a_core_terminal_converts_its_own_terminal() {
 }
 
 mod shortcuts;
+
+#[gpui::test]
+fn suggestions_read_only_the_target_chat(cx: &mut gpui::TestAppContext) {
+    use crate::control::protocol::chat::SuggestionInfo;
+    use sheprd_chat_protocol::{Cursor, Entry, EntryId, EntryKind, ServerMessage, Transcript};
+    let (view, cx) = cx.add_window_view(fixture_window);
+    switch::attach_gemini_pane(&view, cx);
+    view.update(cx, |view, _| {
+        let mut transcript = Transcript::new("Gemini");
+        transcript.entries.push(Entry {
+            id: EntryId(1),
+            kind: EntryKind::Agent {
+                text: "Done.\n::next Run it".into(),
+            },
+        });
+        view.chats
+            .pane_mut("p1")
+            .unwrap()
+            .session
+            .receive(ServerMessage::Snapshot {
+                cursor: Cursor::new_epoch(),
+                transcript: Box::new(transcript),
+            })
+            .unwrap();
+    });
+    cx.cx.update(|cx| {
+        let request = |pane: &str| {
+            call(ChatOp::Suggestions {
+                pane: Some(pane.into()),
+            })
+        };
+        assert_eq!(
+            code(&serve(request("missing"), cx)),
+            Some(ErrorCode::NotFound)
+        );
+        assert_eq!(
+            serve(request("p1"), cx),
+            Response::Chat {
+                reply: Reply::Suggestions {
+                    pane_id: "p1".into(),
+                    suggestions: vec![SuggestionInfo {
+                        label: "Run it".into(),
+                        shortcut: None,
+                        sent: false
+                    }],
+                },
+            }
+        );
+    });
+}

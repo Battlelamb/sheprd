@@ -21,6 +21,7 @@ pub(crate) enum Completion<'a> {
     Shortcut(&'a TextShortcut),
     /// Sheprd's own `/resume`, which opens its picker.
     Resume,
+    Suggestions,
     Command(&'a SlashCommand),
 }
 
@@ -29,9 +30,13 @@ pub(crate) enum Completion<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Chosen {
     /// A shortcut's id and text.
-    Shortcut { id: String, text: String },
+    Shortcut {
+        id: String,
+        text: String,
+    },
     /// The `/resume` picker.
     Resume,
+    Suggestions,
     /// A command's name.
     Command(String),
 }
@@ -44,6 +49,7 @@ impl Completion<'_> {
                 text: shortcut.text.clone(),
             },
             Self::Resume => Chosen::Resume,
+            Self::Suggestions => Chosen::Suggestions,
             Self::Command(command) => Chosen::Command(command.name.clone()),
         }
     }
@@ -51,9 +57,8 @@ impl Completion<'_> {
 
 /// What the slash list offers for `text`: the person's shortcuts (never a
 /// reserved one) whose label or text holds what follows the slash, then the agent's commands
-/// that name completes to, less any `/resume` of its own, then `/resume`
-/// when this window can `resume` a session and its name completes. It comes
-/// last so Tab still completes the agent's own command, as before it.
+/// that name completes to, then local pickers. An exact `/suggestions` wins
+/// even over a shortcut whose body happens to contain the word.
 pub(crate) fn completions<'a>(
     shortcuts: &'a [TextShortcut],
     transcript: &'a Transcript,
@@ -67,6 +72,10 @@ pub(crate) fn completions<'a>(
         return Vec::new();
     };
     let resume = resume && super::resume::offered(text);
+    let suggestions = super::next_steps::COMMAND.starts_with(typed);
+    if typed == super::next_steps::COMMAND {
+        return vec![Completion::Suggestions];
+    }
     shortcuts
         .iter()
         .filter(|shortcut| !shortcut.is_reserved() && text_shortcuts::matches(shortcut, typed))
@@ -76,9 +85,11 @@ pub(crate) fn completions<'a>(
             assist::completions(transcript, text)
                 .into_iter()
                 .filter(move |command| !resume || command.name != super::resume::COMMAND)
+                .filter(|command| command.name != super::next_steps::COMMAND)
                 .map(Completion::Command),
         )
         .chain(resume.then_some(Completion::Resume))
+        .chain(suggestions.then_some(Completion::Suggestions))
         .collect()
 }
 

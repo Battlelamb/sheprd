@@ -449,8 +449,12 @@ The same holds for two more agents, each through a translator of its own
   extension and Python SDK drive; OpenAI marks it experimental. Its modes are
   Codex's approval presets (Read Only, Auto, Full Access), its models and
   reasoning efforts come from `model/list` and go with each turn, and command,
-  file-change, and extra-access approvals become permission requests. A
-  configured model the account does not offer gives way to Codex's default.
+  file-change, extra-access and MCP tool approvals become permission requests.
+  For MCP tools the bridge handles Codex's empty `mcp_tool_call` confirmation
+  forms. Only an explicit **Allow once** approves a call. Dismissing the
+  question cancels it. Forms that request data or a sign-in URL remain
+  unsupported. A configured model the account does not offer gives way to
+  Codex's default.
   `--load` shows earlier messages from Codex's own rollout log, as for Claude.
 - **pi** (`@earendil-works/pi-coding-agent`) runs as `--mode rpc`, the JSON
   lines pi's `docs/rpc.md` documents. Which pi-family program starts is the

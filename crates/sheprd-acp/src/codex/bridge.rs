@@ -107,9 +107,8 @@ impl Translator for Bridge {
                 };
                 self.asks
                     .remove(&id)
-                    .map(|ask| Out::Harness(ask.answer(&result)))
-                    .into_iter()
-                    .collect()
+                    .map(|ask| ask.answer(self.session(), &result))
+                    .unwrap_or_default()
             }
             Inbound::Notification { .. } | Inbound::Closed(_) => Vec::new(),
         }

@@ -201,6 +201,11 @@ struct TextColors(std::collections::BTreeMap<String, gpui::Hsla>);
 #[cfg(test)]
 impl Global for TextColors {}
 
+/// The native driver has no VisualTestContext to look up the icon button.
+#[derive(Default)]
+pub(crate) struct AccountClose(pub Option<Bounds<Pixels>>);
+impl Global for AccountClose {}
+
 #[derive(Default)]
 pub(crate) struct PaintedProbes(
     pub std::collections::BTreeMap<String, PaintedText>,

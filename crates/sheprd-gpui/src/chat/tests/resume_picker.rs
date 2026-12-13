@@ -236,6 +236,14 @@ fn the_worktree_switch_uses_the_chat_checkout_and_preserves_the_draft(cx: &mut T
     view.update(cx, |view, cx| view.poll_chat_home("w1:p1", cx));
     settle(&view, &program, cx);
     cx.simulate_input("make it faster");
+    assert!(cx.debug_bounds("chat-home").is_some());
+    for selector in ["chat-home-host", "chat-home-worktree", "chat-home-here"] {
+        assert!(cx.debug_bounds(selector).is_none());
+    }
+    view.update(cx, |view, _| {
+        view.chats.pane_mut("w1:p1").unwrap().place = Some(Default::default())
+    });
+    settle(&view, &program, cx);
     for (selector, selected) in [("chat-home-worktree", true), ("chat-home-here", false)] {
         let button = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(button.center(), Modifiers::default());
@@ -243,7 +251,7 @@ fn the_worktree_switch_uses_the_chat_checkout_and_preserves_the_draft(cx: &mut T
         view.read_with(cx, |view, _| {
             let pane = view.chats.pane("w1:p1").unwrap();
             assert!(view.home_workspace(pane).is_some());
-            assert_eq!(pane.place.worktree, selected);
+            assert_eq!(pane.place.as_ref().unwrap().worktree, selected);
         });
         assert_eq!(composer_text(&view, cx), "make it faster");
     }

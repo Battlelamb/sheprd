@@ -32,7 +32,7 @@ const MAX_SPECKS: usize = 2_400;
 const SHIMMER_RATE: f32 = 14.;
 
 /// Keeps frames coming while something it sits in moves.
-fn next_frame() -> impl IntoElement {
+pub(super) fn next_frame() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| window.request_animation_frame(),

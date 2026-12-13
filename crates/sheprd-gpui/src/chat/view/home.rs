@@ -2,7 +2,7 @@
 
 mod hosts;
 
-use super::{Hues, settings::bypass};
+use super::{ChatInput, Hues, Status, agent_icon, settings::bypass};
 use crate::{
     SheprdWindow,
     chat::{
@@ -13,6 +13,7 @@ use crate::{
     },
     config::{corners, mix},
     i18n::fl,
+    motion,
     notifications::safe_text,
 };
 use gpui::{prelude::*, *};
@@ -62,7 +63,108 @@ fn icon(path: &'static str, color: u32) -> Svg {
         .text_color(rgb(color))
 }
 
+impl ChatPane {
+    pub(super) fn home_progress(&self, cx: &App) -> Option<f32> {
+        let since = self.home_sent?;
+        if cx.reduce_motion() || self.shows_home() {
+            return None;
+        }
+        motion::progress(since, motion::now(), motion::ENTER)
+    }
+}
+
+/// Give the footer half of the spare height at rest, independent of how
+/// many suggestions have loaded. As it leaves, the transcript (grow = 1)
+/// gets its space. Changing layout moves the real input and its IME bounds.
+pub(super) fn spacer(progress: f32) -> Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex_grow((1. - progress) / (1. + progress))
+        .child(super::effects::next_frame())
+}
+
 impl SheprdWindow {
+    /// What to do while a connected chat has no transcript entries yet.
+    pub(super) fn render_chat_empty(&self, chat: &ChatPane) -> Div {
+        let theme = &self.theme;
+        let transcript = chat.session.transcript();
+        // The prompt can be on its way while the first entry is still
+        // missing. Don't flash the old "start a chat" prompt in the gap.
+        if chat.home_sent.is_some() && matches!(transcript.status, Status::Starting | Status::Idle)
+        {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(theme.subtext()))
+                .when(chat.session.sending_prompt(), |view| {
+                    view.child(fl!("chat-home-sending"))
+                });
+        }
+        let (title, detail) = match &transcript.status {
+            Status::Starting => (
+                fl!("chat-empty-starting-title"),
+                fl!("chat-empty-starting-hint"),
+            ),
+            Status::Working => (
+                fl!("chat-empty-working-title"),
+                fl!("chat-empty-working-hint"),
+            ),
+            Status::Failed { .. } | Status::Exited { .. } => {
+                (fl!("chat-empty-ended-title"), fl!("chat-empty-ended-hint"))
+            }
+            _ => {
+                let detail = match chat.input() {
+                    ChatInput::Composer => fl!("chat-empty-prompt-hint"),
+                    ChatInput::Terminal => fl!("chat-empty-terminal-hint"),
+                    ChatInput::ReadOnly => fl!("chat-empty-read-only-hint"),
+                };
+                (fl!("chat-empty-title"), detail)
+            }
+        };
+
+        div()
+            .debug_selector(|| "chat-empty".into())
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(24.))
+            .child(
+                div()
+                    .max_w(px(360.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        svg()
+                            .path(agent_icon(chat.session.agent()))
+                            .size(px(40.))
+                            .text_color(rgb(theme.foreground)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(self.chat_text_size() + 4.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(theme.foreground))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(self.chat_small_text())
+                            .text_color(rgb(theme.subtext()))
+                            .text_center()
+                            .child(detail),
+                    ),
+            )
+    }
+
     pub(in crate::chat) fn chat_mode_key(
         &mut self,
         pane_id: &str,
@@ -86,8 +188,8 @@ impl SheprdWindow {
         if event.keystroke.key != "tab"
             || event.keystroke.modifiers != Modifiers::shift()
             || !chat.target.is_local()
-            || chat.input() != super::ChatInput::Composer
-            || chat.session.transcript().status != super::Status::Idle
+            || chat.input() != ChatInput::Composer
+            || chat.session.transcript().status != Status::Idle
             || (chat.menu.is_some() && !open)
             || !chat.composer.as_ref().is_some_and(|input| {
                 let input = input.read(cx);
@@ -161,8 +263,10 @@ impl SheprdWindow {
                 project.and_then(|repo| repo.branch.as_deref()),
                 cx,
             ));
-            if chat.menu == Some(Menu::HomeHosts) {
-                content = content.child(self.home_hosts(chat, cx));
+            if let Some(place) = &chat.place
+                && chat.menu == Some(Menu::HomeHosts)
+            {
+                content = content.child(self.home_hosts(chat, place, cx));
             } else if chat.menu == Some(Menu::HomeModes) {
                 content = content.child(self.home_permissions(chat, cx));
             } else {
@@ -177,7 +281,7 @@ impl SheprdWindow {
         div()
             .id("chat-home-footer")
             .min_h_0()
-            .flex_grow(1.)
+            .flex_1()
             .overflow_y_scroll()
             .child(self.chat_column(content))
     }
@@ -188,13 +292,20 @@ impl SheprdWindow {
         let pending = chat.session.pending_mode();
         let current =
             modes(transcript).find(|mode| pending.map_or(mode.selected, |id| id == mode.id));
-        let place = self.home_location(chat, cx);
-        let branch = if chat.place.worktree {
+        let place = chat
+            .place
+            .as_ref()
+            .map(|place| self.home_location(chat, place, cx));
+        let branch = if chat.place.as_ref().is_some_and(|place| place.worktree) {
             Some(fl!(
                 "chat-home-base",
                 branch = safe_text(branch.unwrap_or("HEAD"), 120)
             ))
-        } else if chat.place.host.is_some() {
+        } else if chat
+            .place
+            .as_ref()
+            .is_some_and(|place| place.host.is_some())
+        {
             Some(fl!("chat-home-main-checkout"))
         } else {
             branch.map(|branch| safe_text(branch, 120))
@@ -214,7 +325,7 @@ impl SheprdWindow {
             .flex_wrap()
             .gap(px(8.))
             .items_center()
-            .child(place)
+            .children(place)
             .child(
                 div()
                     .flex_1()

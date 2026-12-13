@@ -157,7 +157,7 @@ impl SheprdWindow {
         };
         self.open_workspace_dialog_for(id, action, Point::default(), window, cx);
         if action == WorkspaceAction::NewWorktree {
-            self.select_worktree_tab(super::worktree_source::Tab::Existing, window, cx);
+            self.show_existing_worktrees(window, cx);
         }
     }
 

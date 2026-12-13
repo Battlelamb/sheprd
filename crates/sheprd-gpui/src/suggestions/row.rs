@@ -196,6 +196,9 @@ impl SheprdWindow {
             .id(row_id)
             .debug_selector(move || row_selector.clone())
             .role(Role::Group)
+            .when(self.suggestions.selected.as_ref() == Some(&key), |row| {
+                row.bg(rgb(theme.active))
+            })
             .aria_label(suggestion.title.clone())
             .flex()
             .items_start()

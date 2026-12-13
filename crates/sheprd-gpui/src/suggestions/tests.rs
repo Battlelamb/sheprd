@@ -359,3 +359,58 @@ fn the_list_closes_when_its_last_suggestion_goes_elsewhere(cx: &mut TestAppConte
         assert!(!view.suggestions.popover);
     });
 }
+
+#[gpui::test]
+fn explicit_list_takes_the_selected_suggestion_from_the_keyboard(cx: &mut TestAppContext) {
+    for (bulb, key, remaining) in [(true, "enter", "b"), (false, "down enter", "a")] {
+        let (view, cx) = window(cx);
+        view.update_in(cx, |view, window, cx| {
+            view.config.sidebar_style.activity_bar = true;
+            view.config.status_bar.suggestions = bulb;
+            window.focus(&view.focus, cx);
+            let now = SystemTime::now();
+            view.offer_suggestions(vec![open("a", now), open("b", now)], cx);
+            view.open_suggestions(cx);
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("suggestions-list").is_some());
+        cx.simulate_keystrokes(key);
+        view.read_with(cx, |view, cx| {
+            assert!(!view.suggestions.popover);
+            assert_eq!(
+                view.activity_section(),
+                Some(crate::sidebar::ActivityPanel::Usage)
+            );
+            assert_eq!(keys(Store::of(cx).unwrap(), SystemTime::now()), [remaining]);
+        });
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn both_suggestion_lists_cover_native_pages_until_closed(cx: &mut TestAppContext) {
+    #[cfg(target_os = "linux")]
+    let _embedded = crate::browser::linux::set_embedded_for_test(true);
+    let (view, cx) = window(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(860.)));
+    for bulb in [false, true] {
+        view.update(cx, |view, cx| {
+            view.config.status_bar.suggestions = bulb;
+            view.offer_suggestions(vec![open("a", SystemTime::now())], cx);
+            view.open_suggestions(cx);
+        });
+        draw(cx);
+        draw(cx);
+        let list = cx.debug_bounds("suggestions-list").unwrap();
+        view.update(cx, |view, cx| {
+            assert!(
+                view.presented_overlays()
+                    .iter()
+                    .any(|bounds| bounds.contains(&list.center()))
+            );
+            view.close_suggestions(cx);
+        });
+        draw(cx);
+        assert!(view.read_with(cx, |view, _| view.presented_overlays().is_empty()));
+    }
+}

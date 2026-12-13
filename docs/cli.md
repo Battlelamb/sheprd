@@ -938,7 +938,7 @@ Review services, or under `[[reviews.services]]` in `config-gpui.toml`.
 | `suggest [list]` | The suggestions waiting, newest first: key, title, what taking it does, age, and why. Exits 4 when there are none |
 | `suggest add TITLE (--prompt TEXT [--agent AGENT] \| --open SECTION) [--reason TEXT] [--key KEY]` | Offer a suggestion behind the status bar lightbulb. Taking it starts a chat with AGENT (else Claude when the window offers it, else the first agent offered) whose first prompt is TEXT (at most 8 KB), or shows an activity bar SECTION, as `ui panel` names them. One with the same KEY replaces it. Not offered while KEY was dismissed in the last day or command suggestions are off; the answer says so |
 | `suggest dismiss KEY` | Withdraw it; KEY is not suggested again for a day |
-| `suggest show` | Open the suggestions list, even when the status bar is hidden. Exits 4 when there are none |
+| `suggest show` | Open the suggestions list, even when the status bar is hidden. Use Up and Down to select, Enter to accept, and Escape to close. Exits 4 when there are none |
 
 Suggestions propose what to do next outside any prompt, each with why it is
 offered and one action. Besides those scripts and agents add, Sheprd offers

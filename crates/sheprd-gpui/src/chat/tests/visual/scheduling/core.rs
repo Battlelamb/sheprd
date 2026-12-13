@@ -69,6 +69,14 @@ fn inline_html_follows_the_visible_core_chat_without_a_herdr_surface(cx: &mut Te
         assert!(view.presentable_pages(cx).contains(&id));
         assert_eq!(view.chats.presented.borrow().as_slice(), &[id]);
 
+        let menu = crate::chat::chats::Menu::Resume;
+        view.chats.pane_mut("core:t2").unwrap().menu = Some(menu.clone());
+        assert!(!view.chat_menu_covers_page(id));
+        view.chats.pane_mut("core:t1").unwrap().menu = Some(menu);
+        assert!(view.chat_menu_covers_page(id));
+        view.chats.pane_mut("core:t1").unwrap().menu = None;
+        assert!(!view.chat_menu_covers_page(id));
+
         // Keep the last frame's rectangle through a switch to a mirror or raw terminal.
         view.ensure_layout()
             .unwrap()

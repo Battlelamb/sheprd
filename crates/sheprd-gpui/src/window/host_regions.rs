@@ -187,6 +187,7 @@ impl SheprdWindow {
         // listener, Escape would leave focus in a panel or bar it reached.
         div()
             .size_full()
+            .capture_key_down(cx.listener(Self::suggestion_key))
             .capture_key_down(cx.listener(Self::chrome_focus_key))
             .child(content)
             .into_any_element()

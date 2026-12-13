@@ -144,6 +144,8 @@ impl SheprdWindow {
             .id("suggestions-list")
             .debug_selector(|| "suggestions-list".into())
             .occlude()
+            .relative()
+            .children(self.overlay_probe(crate::browser::Overlay::Suggestions))
             .mb_1()
             .w(px(LIST_WIDTH))
             .p_2()
@@ -170,6 +172,7 @@ impl SheprdWindow {
                     .flex()
                     .flex_col()
                     .max_h(px(LIST_HEIGHT))
+                    .track_scroll(&self.suggestions.scroll)
                     .overflow_y_scroll()
                     .children(rows),
             )

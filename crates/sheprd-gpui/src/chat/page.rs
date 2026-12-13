@@ -283,6 +283,15 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    #[cfg(any(test, not(target_os = "macos")))]
+    pub(crate) fn chat_menu_covers_page(&self, id: TabId) -> bool {
+        id.is_panel()
+            && self
+                .chats
+                .panes()
+                .any(|pane| pane.menu.is_some() && pane.pages.iter().any(|page| page.id == id))
+    }
+
     /// The chat pages to show this frame: those of chats on screen that the
     /// last frame drew, and on Windows/Linux drew whole.
     pub(crate) fn shown_chat_pages(&self, cx: &gpui::App) -> Vec<TabId> {

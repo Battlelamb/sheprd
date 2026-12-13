@@ -21,6 +21,8 @@ const PRESENT: Duration = Duration::from_secs(60);
 pub(crate) struct Shown {
     /// The status bar chip's list is open.
     pub(crate) popover: bool,
+    pub(super) selected: Option<String>,
+    pub(super) scroll: gpui::ScrollHandle,
     /// Start of the one-shot wiggle. The tint lasts until the list opens.
     pub(super) returned: Option<Instant>,
     /// The store's revision this window last drew.
@@ -99,8 +101,64 @@ impl SheprdWindow {
     pub(crate) fn open_suggestions(&mut self, cx: &mut Context<Self>) {
         Store::update(cx, |store| store.opened(SystemTime::now()));
         self.suggestions.returned = None;
+        self.suggestions.selected = self
+            .shown_suggestions(cx)
+            .into_iter()
+            .next()
+            .map(|item| item.key);
+        self.suggestions.scroll = gpui::ScrollHandle::new();
         self.suggestions.popover = true;
         cx.notify();
+    }
+
+    /// Capture list keys before the focused terminal or composer can consume them.
+    pub(crate) fn suggestion_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.suggestions.popover
+            || self.menu.page.is_some()
+            || self.menu.application.is_some()
+            || self.tour_drawn()
+            || self.agent_interaction_shown(window, cx)
+            || event.keystroke.modifiers != gpui::Modifiers::default()
+        {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        if !matches!(key, "escape" | "up" | "down" | "enter") {
+            return;
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+        if key == "escape" {
+            self.close_suggestions(cx);
+            return;
+        }
+        let items = self.shown_suggestions(cx);
+        let current = items
+            .iter()
+            .position(|item| Some(&item.key) == self.suggestions.selected.as_ref());
+        if key == "enter" {
+            if !event.is_held
+                && let Some(item) = current.and_then(|index| items.get(index))
+            {
+                self.take_suggestion(&item.key, window, cx);
+            }
+            return;
+        }
+        let index = match (current, key) {
+            (Some(i), "down") => (i + 1).min(items.len().saturating_sub(1)),
+            (Some(i), _) => i.saturating_sub(1),
+            (None, _) => 0,
+        };
+        if let Some(item) = items.get(index) {
+            self.suggestions.selected = Some(item.key.clone());
+            self.suggestions.scroll.scroll_to_item(index);
+            cx.notify();
+        }
     }
 
     pub(crate) fn close_suggestions(&mut self, cx: &mut Context<Self>) -> bool {
@@ -158,8 +216,16 @@ impl SheprdWindow {
     }
 
     fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
-        if self.suggestion_count(cx) == 0 {
-            self.suggestions.popover = false;
+        if self.suggestions.popover {
+            let items = self.shown_suggestions(cx);
+            if !items
+                .iter()
+                .any(|item| Some(&item.key) == self.suggestions.selected.as_ref())
+            {
+                self.suggestions.selected = items.into_iter().next().map(|item| item.key);
+                self.suggestions.scroll.scroll_to_item(0);
+            }
+            self.suggestions.popover = self.suggestions.selected.is_some();
         }
         if self.suggestions.returned.is_some()
             && !Store::of(cx).is_some_and(|store| {

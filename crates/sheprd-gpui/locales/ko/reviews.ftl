@@ -7,6 +7,7 @@ reviews-rail-sign-in-again = 다시 로그인하세요
 reviews-rail-pr = PR #{ $number }
 reviews-rail-trigger = 리뷰
 reviews-rail-triggering = 대기열에 넣는 중…
+reviews-rail-fix-all = 모두 수정
 reviews-rail-refresh = 새로 고침
 reviews-rail-more = +{ $count }개 더
 reviews-rail-sources = 보고한 곳: { $services }

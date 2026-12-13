@@ -339,14 +339,18 @@ fn the_shipped_chat_rail_renders_review_and_security_sections() {
     let Node::Column(body) = &issues_col.children[1] else {
         panic!("expected body column");
     };
-    // 2 findings + hairline divider + compact confidence/PR + Refresh footer.
-    assert_eq!(body.children.len(), 4);
+    assert_eq!(body.children.len(), 5);
     assert!(matches!(
         &body.children[0],
+        Node::Button(b) if b.id.as_deref() == Some("chat-rail-review-fix-all")
+            && b.action == sheprd_mods::Action::ChatDraftAllReviews
+    ));
+    assert!(matches!(
+        &body.children[1],
         Node::Column(col) if col.action == Some(sheprd_mods::Action::ChatDraftReview("greptile:sec-1".into()))
     ));
-    assert!(matches!(body.children[2], Node::Divider));
-    let Node::Row(footer) = &body.children[3] else {
+    assert!(matches!(body.children[3], Node::Divider));
+    let Node::Row(footer) = &body.children[4] else {
         panic!("expected footer row");
     };
     assert!(footer.children.iter().any(|child| matches!(

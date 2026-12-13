@@ -537,6 +537,18 @@ local function review_issues_section(state, chat)
 	)
 	if not folded then
 		local body = ui.column({ id = "chat-review-issues", gap = "small" })
+		if total > 0 then
+			table.insert(
+				body,
+				ui.button({
+					id = "chat-rail-review-fix-all",
+					label = label_or(labels.review_fix_all, "Fix all"),
+					tone = "accent",
+					filled = true,
+					draft_all_reviews = true,
+				})
+			)
+		end
 		local shown = math.min(total, MAX_ROWS)
 		for i = 1, shown do
 			table.insert(body, review_issue_row(i, items[i]))

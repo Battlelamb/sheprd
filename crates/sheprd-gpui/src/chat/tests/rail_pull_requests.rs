@@ -298,6 +298,16 @@ fn the_branchs_review_issues_show_without_a_pull_request_in_the_chat(cx: &mut Te
     });
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail-review-issue-0").is_some());
+    let composer = view.read_with(cx, |view, _| {
+        view.chats.pane("w1:p1").unwrap().composer.clone().unwrap()
+    });
+    composer.update(cx, |input, cx| input.set_text_at("Existing", 8, cx));
+    let button = cx.debug_bounds("chat-rail-review-fix-all").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    let draft = composer.read_with(cx, |input, _| input.text().to_owned());
+    assert!(draft.starts_with("Existing\n\nFix all"));
+    assert!(draft.contains("Keep the sent marker"));
 }
 
 #[gpui::test]

@@ -174,6 +174,12 @@ impl SheprdWindow {
         )
     }
 
+    #[cfg(feature = "reviews")]
+    pub(super) fn rail_primary_button(&self, id: &'static str, label: String) -> Stateful<Div> {
+        self.rail_merge_pill(id, label, Look::Primary)
+            .role(Role::Button)
+    }
+
     fn rail_merge_pill(&self, id: &'static str, label: String, look: Look) -> Stateful<Div> {
         let theme = &self.theme;
         let hues = super::super::Hues::of(theme);

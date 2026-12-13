@@ -133,7 +133,17 @@ impl SheprdWindow {
             0.
         };
         let folds = usize::from(!reviews.resolved.is_empty()) as f32 + resolved_rows;
-        let full = (chat_section_rows(findings.len().max(1)) + folds) * (LINE + 14.) + 32.;
+        let fix_all = (!findings.is_empty()).then(|| {
+            let pane = pane_id.clone();
+            self.rail_primary_button("chat-rail-review-fix-all", fl!("reviews-rail-fix-all"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.draft_all_review_fixes(&pane, window, cx);
+                }))
+        });
+        let full = (chat_section_rows(findings.len().max(1)) + folds) * (LINE + 14.)
+            + 32.
+            + if fix_all.is_some() { 30. } else { 0. };
 
         let footer_text = reviews.footer_label(primary_pr);
         let refresh_pane = pane_id.clone();
@@ -220,6 +230,7 @@ impl SheprdWindow {
             .flex()
             .flex_col()
             .gap(px(4.))
+            .children(fix_all)
             .children(rows)
             .children((findings.len() > ROWS).then(|| {
                 div()

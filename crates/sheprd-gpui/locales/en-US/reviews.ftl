@@ -10,6 +10,7 @@ reviews-rail-sign-in-again = Sign in again
 reviews-rail-pr = PR #{ $number }
 reviews-rail-trigger = Review
 reviews-rail-triggering = Queuing…
+reviews-rail-fix-all = Fix all
 reviews-rail-refresh = Refresh
 reviews-rail-more = +{ $count } more
 reviews-rail-sources = Reported by { $services }

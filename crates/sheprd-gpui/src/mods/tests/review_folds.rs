@@ -59,7 +59,7 @@ fn resolved_findings_fold_under_the_open_ones() {
     let sources = crate::mods::chat_rail::bundled_sources().unwrap();
     let now = SystemTime::now();
     let mut module = Mod::load(&sources, crate::mods::chat_rail::rail_limits(), now).unwrap();
-    let state = State {
+    let mut state = State {
         chat: Some(Chat {
             pane: "w1:p2".into(),
             reviews: Some(ChatReviews {
@@ -108,4 +108,11 @@ fn resolved_findings_fold_under_the_open_ones() {
         action("chat-rail-review-resolved-0"),
         Some(Action::OpenUrl("https://github.com/a/b/pull/17".into()))
     );
+
+    let reviews = state.chat.as_mut().unwrap().reviews.as_mut().unwrap();
+    reviews.findings.clear();
+    let resolved_only = body(&mut module, &state, now);
+    assert!(!resolved_only.iter().any(|node| matches!(
+        node, Node::Button(button) if button.action == Action::ChatDraftAllReviews
+    )));
 }

@@ -182,7 +182,8 @@ scrollbar_grab_width = 16
 # show_window_controls = true
 
 # Linux: run Sheprd through XWayland on a Wayland desktop to embed browser
-# tabs. Requires XWayland. Restart Sheprd after changing this setting.
+# tabs. Restart Sheprd to apply. Other apps on the same X11 display may
+# see all Sheprd windows and record keystrokes, including terminal passwords.
 use_xwayland = false
 
 # Linux and Windows: the row of menus at the top of the window, also under

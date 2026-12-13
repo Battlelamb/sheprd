@@ -394,9 +394,12 @@ CLI installed on the host.
 On Linux, behavior depends on the window's display server (`sheprd status`
 reports `browser_tabs: true` when embedded pages are active):
 
-- **X11 and XWayland** (on Wayland, the person can enable **Settings →
-  General → Browser tabs on Wayland** and restart Sheprd with XWayland available):
-  web addresses and local files open in embedded WebKitGTK tabs beside
+On Wayland, the person can opt into **Settings → General → Browser tabs on
+Wayland** and restart Sheprd. Leave that choice to them. XWayland applies
+to all Sheprd windows. Other apps on the same X11 display may see their
+contents and record keystrokes, including terminal passwords.
+
+- **X11 and XWayland**: web addresses and local files open in embedded WebKitGTK tabs beside
   terminals, with `--beside`, reload, `herdr-preview://`, `/.sheprd/` kit,
   `sheprd.send`, zoom, history, text extraction, annotations, and page screenshots.
 - **Native Wayland**: background web tabs offer a button to open the system browser,

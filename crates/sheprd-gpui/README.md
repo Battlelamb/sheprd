@@ -3576,8 +3576,12 @@ come back after a restart; closing a workspace in Herdr removes its tabs.
 **Linux on Wayland.** Enable **Settings → General → Browser tabs on Wayland**
 or run `sheprd config set use_xwayland true`, then quit and reopen Sheprd.
 This runs all Sheprd windows through XWayland so WebKitGTK can display pages
-in tabs. X11 sessions already support tabs. With the setting off (the
-default), or if XWayland is unavailable, Sheprd uses native Wayland and
+in tabs. **Other apps on the same X11 display may see Sheprd windows and
+record keystrokes, including passwords typed in terminals.** Only enable
+this if you trust those apps. X11 sessions already support tabs.
+
+With the setting off (the default), or if XWayland is unavailable,
+Sheprd uses native Wayland and
 opens local pages in the system browser. To switch back, turn the setting
 off and restart Sheprd.
 

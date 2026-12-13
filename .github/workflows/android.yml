@@ -101,26 +101,30 @@ jobs:
         with:
           cache-disabled: ${{ runner.environment == 'self-hosted' }}
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Configure Gradle worker and memory limits
+        run: |
+          # All six app variants share one Kotlin daemon. Bound concurrent workers
+          # so the hosted Ubuntu runner does not stall and the Tart guest stays
+          # within its memory budget across every Gradle call in this job.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            echo "GRADLE_CHECK_ARGS=--max-workers=3 -Pkotlin.daemon.jvmargs=-Xmx7168m" >> "$GITHUB_ENV"
+          else
+            echo "GRADLE_CHECK_ARGS=--max-workers=2" >> "$GITHUB_ENV"
+          fi
       - name: Reject regular expressions Android's ICU cannot compile
         run: python3 -I android/tools/check_icu_regex.py --self-test && python3 -I android/tools/check_icu_regex.py
       - name: Run Kotlin unit tests (fixtures and vectors shared with Rust)
         working-directory: android
-        # All six app variants share one Kotlin daemon. Bound concurrent workers
-        # so the hosted Ubuntu runner does not stall and the Tart guest stays
-        # within its memory budget.
         run: |
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            set -- --max-workers=3 -Pkotlin.daemon.jvmargs=-Xmx7168m
-          else
-            set -- --max-workers=2
-          fi
-          ./gradlew test --console=plain "$@"
+          read -r -a gradle_args <<< "$GRADLE_CHECK_ARGS"
+          ./gradlew "${gradle_args[@]}" test --console=plain
       # The emulator needs only x86_64. Build before the preview adds its Rust libraries.
       - name: Build the Play and test APKs for the x86_64 emulator
         working-directory: android
         run: |
-          ./gradlew -Pandroid.injected.build.abi=x86_64 :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest --console=plain
-          mkdir emulator-apks
+          read -r -a gradle_args <<< "$GRADLE_CHECK_ARGS"
+          ./gradlew "${gradle_args[@]}" -Pandroid.injected.build.abi=x86_64 :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest --console=plain
+          mkdir -p emulator-apks
           cp app/build/intermediates/apk/play/debug/app-play-debug.apk emulator-apks/app.apk
           cp app/build/intermediates/apk/androidTest/play/debug/app-play-debug-androidTest.apk emulator-apks/tests.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -145,7 +149,9 @@ jobs:
           bash android/tools/build-fleet-ffi.sh
       - name: Build the direct debug APK and the release manifests
         working-directory: android
-        run: ./gradlew :app:assembleDirectDebug :app:processDirectReleaseManifest :app:processPlayReleaseManifest --console=plain
+        run: |
+          read -r -a gradle_args <<< "$GRADLE_CHECK_ARGS"
+          ./gradlew "${gradle_args[@]}" :app:assembleDirectDebug :app:processDirectReleaseManifest :app:processPlayReleaseManifest --console=plain
       - name: Verify Google Play listing metadata and manifest policy
         run: python3 android/tools/test_play_store.py
       - name: Test Google Play internal-track uploader (offline)

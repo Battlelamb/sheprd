@@ -134,9 +134,15 @@ class WebsiteTests(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertIn(f"/{name}\n  Content-Type: text/plain; charset=utf-8", headers)
 
-    def test_page_carries_attribution_and_no_mockup_chrome(self):
+    def test_homepage_footer_contains_only_resource_links(self):
         html = (WEBSITE / "index.html").read_text()
-        self.assertIn("It is not made, endorsed or supported by the", html)
+        footer = re.search(r"<footer\b[^>]*>(.*?)</footer>", html, re.S)
+        self.assertIsNotNone(footer)
+        text = " ".join(re.sub(r"<[^>]+>", "", footer.group(1)).split())
+        self.assertEqual(text, "Read the guides · Release notes · Source code")
+
+    def test_page_has_no_mockup_chrome(self):
+        html = (WEBSITE / "index.html").read_text()
         for leftover in ("concept-ribbon", "Back to gallery", "../", "(future)"):
             with self.subTest(leftover=leftover):
                 self.assertNotIn(leftover, html)

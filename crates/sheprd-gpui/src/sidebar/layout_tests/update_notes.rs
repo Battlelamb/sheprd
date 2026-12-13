@@ -22,22 +22,11 @@ fn offered(notes: String) -> crate::updater::State {
     }
 }
 
-fn fixture(cx: &mut gpui::TestAppContext) -> (Entity<SheprdWindow>, &mut gpui::VisualTestContext) {
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        crate::bind_keys(cx);
-        let view = cx.new(|cx| fixture_window(window, cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        SidebarFixture(view)
-    });
-    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
-    (view, cx)
-}
-
 #[gpui::test]
 fn huge_release_notes_stay_inside_the_dialog_and_scroll(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = fixture(cx);
+    let (view, cx) = crate::update_panel::update_fixture(cx);
     let notes = huge_notes();
-    let lines = cx.update(|_, cx| view.read(cx).app_update_notes.lines(&notes).len());
+    let lines = cx.update(|_, cx| view.read(cx).update_window.notes.lines(&notes).len());
     let last: &'static str = format!("app-update-notes-line-{}", lines - 1).leak();
     for (width, height) in [
         (320., 360.),
@@ -87,10 +76,6 @@ fn huge_release_notes_stay_inside_the_dialog_and_scroll(cx: &mut gpui::TestAppCo
         if height < 400. {
             // Header and wrapped footer leave less than the notes' minimum, so
             // only the dialog's own scroll can reach them; containment is all.
-            cx.update(|window, cx| {
-                view.update(cx, |view, cx| view.dismiss_menu(window, cx));
-                full_draw(window, cx).clear(cx);
-            });
             continue;
         }
         assert!(
@@ -123,16 +108,12 @@ fn huge_release_notes_stay_inside_the_dialog_and_scroll(cx: &mut gpui::TestAppCo
             end.bottom() <= body.bottom() + px(1.) && end.top() >= body.top(),
             "{width}x{height}: last line {end:?} not scrolled into {body:?}"
         );
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| view.dismiss_menu(window, cx));
-            full_draw(window, cx).clear(cx);
-        });
     }
 }
 
 #[gpui::test]
 fn release_notes_open_the_release_page_in_the_browser(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = fixture(cx);
+    let (view, cx) = crate::update_panel::update_fixture(cx);
     cx.simulate_resize(size(px(800.), px(600.)));
     // Notes or not, the page is offered: an empty body still has a release.
     for notes in ["", "- Change"] {
@@ -144,10 +125,6 @@ fn release_notes_open_the_release_page_in_the_browser(cx: &mut gpui::TestAppCont
             Some("https://github.com/sheprd-labs/sheprd/releases/tag/v20261008.1")
         );
         // Opening the page is not a menu action: the dialog stays.
-        cx.update(|_, cx| assert_eq!(view.read(cx).menu.page, Some(crate::menu::Page::AppUpdate)));
-        cx.update(|window, cx| {
-            view.update(cx, |view, cx| view.dismiss_menu(window, cx));
-            full_draw(window, cx).clear(cx);
-        });
+        cx.update(|_, cx| assert!(view.read(cx).update_window.is_open()));
     }
 }

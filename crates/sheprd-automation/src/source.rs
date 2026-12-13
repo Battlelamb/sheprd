@@ -1,7 +1,9 @@
 //! A script's text, its name and the hash approval is pinned to. Runs and
 //! plans load a fresh state from it each time.
 
-use crate::{Error, Limits, Result, Script};
+use crate::{Error, Result};
+#[cfg(feature = "engine")]
+use crate::{Limits, Script};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
@@ -57,6 +59,7 @@ impl Source {
     }
 
     /// A fresh state with this script loaded.
+    #[cfg(feature = "engine")]
     pub fn load(&self, limits: Limits) -> Result<Script> {
         Script::load(self.name.clone(), &self.text, limits)
     }

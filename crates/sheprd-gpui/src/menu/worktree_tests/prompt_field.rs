@@ -87,6 +87,52 @@ fn the_prompt_field_keeps_its_keys(cx: &mut gpui::TestAppContext) {
     cx.update(|_, cx| assert!(view.read(cx).menu.page.is_none()));
 }
 
+#[gpui::test]
+fn create_and_send_shortcuts_follow_focus_across_the_form(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(760.)));
+    view.update(cx, |view, _| {
+        view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
+    });
+    open_dialog(&view, cx, false, Tab::New);
+    choose(&view, cx, Landing::Agent(AgentKind::Claude));
+    let field = cx.debug_bounds("worktree-prompt").unwrap();
+    cx.simulate_click(field.center(), gpui::Modifiers::none());
+    cx.simulate_input("Fix the login");
+
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("ctrl-enter").unwrap(),
+                is_held: true,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+        let landing = view.read(cx).menu.landing.as_ref().unwrap();
+        assert!(landing.prompt.is_none());
+    });
+
+    // Without a daemon the dialog stays open, so each submission can be
+    // checked independently by taking the prompt captured for the agent.
+    for selector in ["worktree-prompt", "worktree-name", "dialog-input"] {
+        let field = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(field.center(), gpui::Modifiers::none());
+        for key in ["cmd-enter", "ctrl-enter"] {
+            cx.simulate_keystrokes(key);
+            view.update(cx, |view, _| {
+                assert!(view.menu.error.take().is_some(), "{selector} {key}");
+                assert_eq!(
+                    view.menu.landing.as_mut().unwrap().prompt.take().as_deref(),
+                    Some("Fix the login"),
+                    "{selector} {key}"
+                );
+            });
+        }
+    }
+    assert_eq!(prompt(&view, cx), "Fix the login");
+}
+
 /// The form fits the dialog: nothing in it needs scrolling at the dialog's
 /// settled size.
 #[gpui::test]

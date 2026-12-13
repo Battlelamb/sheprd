@@ -39,6 +39,7 @@ fn a_slash_lists_shortcuts_before_the_agents_commands() {
             Completion::Shortcut(&shortcuts[1]),
             Completion::Command(&transcript.commands[0]),
             Completion::Command(&transcript.commands[1]),
+            Completion::Suggestions,
         ]
     );
     let found = completions(&shortcuts, &transcript, "/rev", false);
@@ -70,7 +71,10 @@ fn the_slash_list_shows_a_bounded_number_of_shortcuts() {
         .collect();
     let transcript = transcript(&[]);
     assert_eq!(
-        completions(&shortcuts, &transcript, "/", false).len(),
+        completions(&shortcuts, &transcript, "/", false)
+            .iter()
+            .filter(|row| matches!(row, Completion::Shortcut(_)))
+            .count(),
         SLASH_SHORTCUTS
     );
 }
@@ -142,10 +146,25 @@ fn the_reserved_issue_prompt_is_never_offered() {
     let transcript = transcript(&[]);
     assert_eq!(
         completions(&shortcuts, &transcript, "/", false),
-        [Completion::Shortcut(&shortcuts[1])]
+        [Completion::Shortcut(&shortcuts[1]), Completion::Suggestions]
     );
     assert!(completions(&shortcuts, &transcript, "/issue", false).is_empty());
     let ids: Vec<_> = found(&shortcuts, "").map(|own| own.id.as_str()).collect();
     assert_eq!(ids, ["a"]);
     assert_eq!(found(&shortcuts, "worktree").count(), 0);
+}
+
+#[test]
+fn suggestions_opens_locally_even_with_a_matching_command_or_shortcut() {
+    let shortcuts = [shortcut("a", "Review", "Review my suggestions")];
+    let transcript = transcript(&["suggestions"]);
+    assert_eq!(
+        completions(&[], &transcript, "/sug", false),
+        [Completion::Suggestions]
+    );
+    assert_eq!(
+        completions(&shortcuts, &transcript, "/suggestions", false),
+        [Completion::Suggestions]
+    );
+    assert!(completions(&[], &transcript, "/suggestions extra", true).is_empty());
 }

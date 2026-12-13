@@ -225,7 +225,7 @@ impl SheprdWindow {
         };
         match event.keystroke.key.as_str() {
             "enter" if send && !modifiers.shift && !modifiers.alt => {
-                self.submit_chat_prompt(pane_id, &input, cx);
+                self.submit_chat_draft(pane_id, window, cx);
             }
             "enter" if in_field && (!modifiers.modified() || modifiers == shift()) => {
                 input.update(cx, |input, cx| {

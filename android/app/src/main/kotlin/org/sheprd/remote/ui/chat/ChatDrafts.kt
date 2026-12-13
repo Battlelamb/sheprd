@@ -10,8 +10,9 @@ import org.sheprd.model.PaneKey
 internal data class ChatDraft(
     val text: String = "",
     val images: List<Uri> = emptyList(),
+    val context: List<org.sheprd.model.DraftContext> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = text.isEmpty() && images.isEmpty()
+    val isEmpty: Boolean get() = text.isEmpty() && images.isEmpty() && context.isEmpty()
 }
 
 /**
@@ -30,6 +31,10 @@ internal object ChatDrafts {
     fun update(key: PaneKey, transform: (ChatDraft) -> ChatDraft) {
         val next = transform(get(key))
         if (next.isEmpty) drafts.remove(key) else drafts[key] = next
+    }
+
+    fun forgetContext(device: String) {
+        drafts.keys.filter { it.device == device }.forEach { key -> update(key) { it.copy(context = emptyList()) } }
     }
 
     fun clear(key: PaneKey) {

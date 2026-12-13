@@ -20,6 +20,8 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     case answerQuestion(permission: PermissionId, answers: [String])
     case setMode(String)
     case setOption(id: String, value: OptionValue)
+    case editQueued(id: UUID, token: UUID, text: String, keep: [Int], uploads: [String])
+    case answerWithFile(permission: PermissionId, token: UUID, text: String, upload: String)
     case unqueue(UUID)
     /// Sends a queued or held prompt ahead of the others: into the running
     /// turn when the agent steers, else in place of it.
@@ -63,6 +65,9 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey { case command, text, attachments, option, permission, id, value, on, answers, agent, origin, editor
+        case editToken = "edit_token"
+        case fileToken = "file_token"
+        case keep, attachment
         case callId = "call_id"
         case methodId = "method_id"
         case whenIdle = "when_idle"
@@ -114,6 +119,19 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
                 try nested.encode("toggle", forKey: .type)
                 try nested.encode(on, forKey: .value)
             }
+        case let .editQueued(id, token, text, keep, uploads):
+            try c.encode("edit_queued", forKey: .command)
+            try c.encode(id, forKey: .id)
+            try c.encode(token, forKey: .editToken)
+            try c.encode(text, forKey: .text)
+            try c.encode(keep, forKey: .keep)
+            try c.encode(uploads.map { ["path": $0] }, forKey: .attachments)
+        case let .answerWithFile(permission, token, text, upload):
+            try c.encode("answer_with_file", forKey: .command)
+            try c.encode(permission, forKey: .permission)
+            try c.encode(token, forKey: .fileToken)
+            try c.encode(text, forKey: .text)
+            try c.encode(["path": upload], forKey: .attachment)
         case let .unqueue(id):
             try c.encode("unqueue", forKey: .command)
             try c.encode(id, forKey: .id)

@@ -4,13 +4,21 @@ use super::*;
 use sheprd_chat_protocol::{Question, QuestionOption};
 
 fn ask_question(harness: &mut Harness, request: i64, multiple: bool) -> PermissionId {
+    ask_with_files(harness, request, multiple, false)
+}
+fn ask_with_files(
+    harness: &mut Harness,
+    request: i64,
+    multiple: bool,
+    files: bool,
+) -> PermissionId {
     harness.input(Input::Agent(HarnessId::default(), Inbound::Request {
         id: wire::RequestId::Number(request),
         method: "session/request_permission".to_owned(),
         params: json!({"sessionId": "s1",
             "toolCall": {"toolCallId": "call-q", "title": "Which details?", "kind": "other"},
             "options": [{"optionId": "reject", "name": "Answer in the chat", "kind": "reject_once"}],
-            "_meta": {"herdr.question": {
+            "_meta": {"herdr.questionFiles": files, "herdr.question": {
                 "header": "Row details",
                 "multiple": multiple,
                 "options": [{"label": "Running command", "description": "The process."}, {"label": "Git branch"}],
@@ -33,6 +41,7 @@ fn the_question_reaches_clients_whole() {
     assert_eq!(
         asked.question,
         Some(Question {
+            file_token: None,
             header: Some("Row details".to_owned()),
             multiple: true,
             options: vec![
@@ -116,4 +125,38 @@ fn a_permission_without_a_question_takes_only_its_options() {
     );
     assert_eq!(rejection(&harness), Some(Rejection::UnknownOption));
     assert!(harness.transcript().is_blocked());
+}
+
+#[test]
+fn mobile_edit_file_answers_are_explicit_and_bound_to_one_live_question() {
+    let mut h = ready();
+    prompt(&mut h, 0, "test");
+    let permission = ask_with_files(&mut h, 9, false, true);
+    let token = h.transcript().permissions[0]
+        .question
+        .as_ref()
+        .unwrap()
+        .file_token
+        .unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let path = file.path().display().to_string();
+    let answer = |file_token, text: &str| Command::AnswerWithFile {
+        permission,
+        file_token,
+        text: text.into(),
+        attachment: sheprd_chat_protocol::Attachment { path: path.clone() },
+    };
+    h.command(0, answer(CommandId::random(), ""));
+    assert_eq!(rejection(&h), Some(Rejection::UnknownPermission));
+    h.command(0, answer(token, "Git branch"));
+    assert_eq!(rejection(&h), Some(Rejection::InvalidAnswer));
+    h.command(0, answer(token, ""));
+    assert_eq!(rejection(&h), None);
+    let response = h.sent().into_iter().find(|m| m["id"] == 9).unwrap();
+    assert_eq!(
+        response["result"]["outcome"]["_meta"]["herdr.answers"],
+        json!([format!("Attached file: {path}")])
+    );
+    h.command(0, answer(token, "again"));
+    assert_eq!(rejection(&h), Some(Rejection::UnknownPermission));
 }

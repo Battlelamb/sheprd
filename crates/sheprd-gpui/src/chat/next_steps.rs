@@ -154,3 +154,58 @@ fn continuing(entry: EntryId, dismissed: Option<EntryId>) -> Option<Offer> {
         steps: vec![fl!("chat-next-continue")],
     })
 }
+
+pub(super) const COMMAND: &str = "suggestions";
+
+/// A previous offer. "Sent" means the next prompt matched it verbatim,
+/// whether it was typed or picked. Edited prompts cannot be inferred.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Suggestion {
+    pub(crate) chip: Chip,
+    pub(crate) sent: bool,
+}
+
+/// Take a snapshot on demand, never on each frame or search keystroke.
+/// The latest occurrence wins, keeping each reply's original order.
+pub(crate) fn history(transcript: &Transcript, shortcuts: &TextShortcuts) -> Vec<Suggestion> {
+    const LIMIT: usize = 100;
+    let mut rows = Vec::new();
+    // A reply can span several agent entries. They all share the same
+    // following prompt until the reverse scan reaches another user entry.
+    let mut next_prompt = None;
+    for entry in transcript.entries.iter().rev() {
+        match &entry.kind {
+            EntryKind::User { text, .. } => next_prompt = Some(text.as_str()),
+            EntryKind::Image {
+                author: Author::User,
+                ..
+            } => next_prompt = None,
+            EntryKind::Agent { text } => {
+                for chip in chips(steps(text), shortcuts) {
+                    if rows.iter().any(|row: &Suggestion| row.chip == chip) {
+                        continue;
+                    }
+                    let sent = next_prompt == Some(chip.text.as_str());
+                    rows.push(Suggestion { chip, sent });
+                    if rows.len() == LIMIT {
+                        return rows;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
+pub(super) fn matching<'a>(
+    rows: &'a [Suggestion],
+    query: &str,
+) -> impl Iterator<Item = &'a Suggestion> {
+    let query = query.trim().to_lowercase();
+    rows.iter()
+        .filter(move |row| query.is_empty() || row.chip.label.to_lowercase().contains(&query))
+}
+
+#[cfg(test)]
+mod tests;

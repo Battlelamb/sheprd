@@ -105,10 +105,14 @@ jobs:
         run: python3 -I android/tools/check_icu_regex.py --self-test && python3 -I android/tools/check_icu_regex.py
       - name: Run Kotlin unit tests (fixtures and vectors shared with Rust)
         working-directory: android
+        # All six app variants share one Kotlin daemon. Bound concurrent workers
+        # so the hosted Ubuntu runner does not stall and the Tart guest stays
+        # within its memory budget.
         run: |
-          # Keep concurrent app variants within the Tart guest's memory budget.
           if [[ "$RUNNER_OS" == macOS ]]; then
             set -- --max-workers=3 -Pkotlin.daemon.jvmargs=-Xmx7168m
+          else
+            set -- --max-workers=2
           fi
           ./gradlew test --console=plain "$@"
       # The emulator needs only x86_64. Build before the preview adds its Rust libraries.

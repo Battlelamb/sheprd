@@ -78,6 +78,8 @@ impl SheprdWindow {
                     .map_or((false, false), |core| (core.zoomed, core.muted));
                 let core = core.is_some();
                 let label = tab_label(&tab.label());
+                #[cfg(target_os = "macos")]
+                let label = crate::browser::live::tab_label(id, label, cx);
                 let lock = self.core_tab_lock_badge(&tab, label.as_ref(), cx);
                 let face = TabFace {
                     label,
@@ -246,6 +248,27 @@ impl SheprdWindow {
         } else {
             (None, None)
         };
+        #[cfg(target_os = "macos")]
+        let sharing = self.live_banner(id, cx);
+        #[cfg(not(target_os = "macos"))]
+        let sharing: Option<Div> = None;
+        #[cfg(target_os = "macos")]
+        if crate::browser::live::controlled(id, cx) {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(sharing)
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(fl!("browser-phone-in-use")),
+                )
+                .into_any_element();
+        }
         let page = self.browser.pages.element(id);
         let failure = self.browser.failed.get(&id).cloned();
         let placeholder: SharedString = match (&failure, loaded) {
@@ -408,6 +431,7 @@ impl SheprdWindow {
             // VS Code fills its tab: it is an editor, not a page to browse,
             // so it has no address, navigation, or notes of a browser's.
             .when(!code, |browser| browser.child(toolbar))
+            .children(sharing)
             // A sticky flash wants a full read and a close button, which the
             // toolbar's one line has no room for.
             .when(!code, |browser| {

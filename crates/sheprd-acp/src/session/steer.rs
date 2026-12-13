@@ -204,6 +204,9 @@ impl<R: FnMut(Update)> Session<R> {
             .ok_or(Rejection::UnknownQueued)?;
         let mut next = queued.remove(index);
         next.held = false;
+        // An attempted steer may retain the exact prepared bytes even when
+        // returned to the queue. Never advertise an edit for those bytes.
+        next.edit_token = None;
         if self.steers_now() {
             let origin = self.queued_origin(&next);
             next.steered = self.steer(id, &next.text, &next.attachments, origin);

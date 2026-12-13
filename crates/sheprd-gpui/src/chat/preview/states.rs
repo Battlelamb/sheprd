@@ -14,6 +14,7 @@ fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
     Entry {
         id: EntryId(3),
         kind: EntryKind::Turn(TurnSummary {
+            patch: None,
             duration_ms: 42_000,
             ended_ms: Some(ended_ms),
             end,

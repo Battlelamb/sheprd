@@ -49,6 +49,33 @@ fn users(harness: &Harness) -> Vec<String> {
 }
 
 #[test]
+fn mobile_edit_never_overwrites_a_returned_steer() {
+    let mut h = steering();
+    prompt(&mut h, 0, "one");
+    let id = typed(&mut h, "original");
+    let edit_token = h.transcript().queued[0].edit_token.unwrap();
+    h.command(0, Command::SendNow { id });
+    notify(&mut h, steer::UNSTEERED, id);
+    assert!(!h.transcript().queued[0].steered);
+    assert_eq!(h.transcript().queued[0].edit_token, None);
+    h.command(
+        0,
+        Command::EditQueued {
+            id,
+            edit_token,
+            text: "too late".into(),
+            keep: vec![],
+            attachments: vec![],
+        },
+    );
+    assert_eq!(
+        h.session.handled.back().unwrap().1,
+        Some(Rejection::UnknownQueued)
+    );
+    assert_eq!(h.transcript().queued[0].text, "original");
+}
+
+#[test]
 fn a_busy_prompt_stays_queued_until_explicitly_steered_and_shows_once_taken() {
     let mut harness = steering();
     prompt(&mut harness, 0, "one");

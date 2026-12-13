@@ -348,3 +348,43 @@ fn state_is_private_to_the_user() {
     assert_eq!(mode(&state), 0o700, "an existing directory is tightened");
     assert_eq!(mode(&database), 0o600);
 }
+
+#[test]
+fn bound_cursor_survives_restart_and_resets_only_its_script() {
+    let (dir, store) = store();
+    store
+        .save_linked_cursor("a", "rev", None, "one", 1)
+        .unwrap();
+    store
+        .save_linked_cursor("a", "rev", Some("one"), "two", 2)
+        .unwrap();
+    store
+        .save_linked_cursor("b", "rev", None, "three", 2)
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(&dir.path().join("state.sqlite")).unwrap();
+    assert_eq!(
+        reopened.linked_cursor("a", "rev").unwrap().as_deref(),
+        Some("two")
+    );
+    reopened
+        .set_switch(
+            "a",
+            &Switch {
+                disabled: true,
+                ..Switch::default()
+            },
+        )
+        .unwrap();
+    reopened.set_switch("a", &Switch::default()).unwrap();
+    assert!(
+        !reopened
+            .save_linked_cursor("a", "rev", Some("two"), "late", 3)
+            .unwrap()
+    );
+    assert!(reopened.linked_cursor("a", "rev").unwrap().is_none());
+    assert_eq!(
+        reopened.linked_cursor("b", "rev").unwrap().as_deref(),
+        Some("three")
+    );
+}

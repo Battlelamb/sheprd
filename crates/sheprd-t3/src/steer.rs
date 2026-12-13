@@ -232,7 +232,12 @@ pub fn dispatch(
         }
         | Command::GuestPrompt { .. } => return Err(Rejection::Unsupported),
         // T3 threads keep no drafts, and their transcripts offer none.
-        Command::SetDraft { .. }
+        Command::Inbox { .. }
+        | Command::EditQueued { .. }
+        | Command::AnswerWithFile { .. }
+        | Command::BoundPrompt { .. }
+        | Command::DeliverPrompt { .. }
+        | Command::SetDraft { .. }
         | Command::StartAuth { .. }
         | Command::SubmitAuthCode { .. }
         | Command::CancelAuth
@@ -312,7 +317,10 @@ pub fn dispatch(
         | Command::RemoveWorktreeRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
-        Command::LoadHistory { .. } | Command::LoadMedia { .. } | Command::LoadOutline { .. } => {
+        Command::SyncHandoff { .. }
+        | Command::LoadHistory { .. }
+        | Command::LoadMedia { .. }
+        | Command::LoadOutline { .. } => {
             return Err(Rejection::Unsupported);
         }
     };

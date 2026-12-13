@@ -1,14 +1,41 @@
 # Sheprd for Android
 
+[Git from Changes](../docs/mobile-git.md) covers staged commits, publishing, permissions and recovery.
+
+
+See [Mobile chat inbox](../docs/mobile-inbox.md) for bulk actions, snoozing and one-time quota recovery.
+
 Native Android client for Sheprd's remote control (`sheprd-remote-control`), built with Jetpack Compose, Material 3 Expressive (Material You dynamic color), and a modular Kotlin/JVM core verified against the repository's Rust test vectors and v2 JSON fixtures.
+
+See [offline messages and delivery recovery](../docs/mobile-outbox.md).
 
 **Settings → Version** opens the changelog. Recent betas share one list
 above the production releases, newest first. Tap **View all** for the
 full notes. See [publishing mobile changelogs](../website/README.md#mobile-changelogs)
 when promoting a build.
 
+## Pull requests
+
+Open the native PR detail from a workspace or GitHub to review a specific
+commit, inspect checks, send a log privately, manage reviewers and merge.
+See [Pull requests on mobile](../docs/mobile-pull-requests.md) for confirmation,
+permissions, protected local drafts, offline patches and revision recovery.
+
+## Workspace Files
+
+Open Files beside Changes in a supported workspace to search the checkout,
+select source lines for an agent and edit small text files. See
+[Workspace Files](../docs/mobile-worktree-files.md) for access, local drafts,
+conflicts and limits.
+
+Use **+** in a chat or type `@` or `#` to collect
+[draft context](../docs/mobile-draft-context.md) before sending.
+
 ## Highlights (À la Android)
 
+- Open [Automations](../docs/automations.md#on-a-paired-phone) from a computer’s Workspaces menu or inside a workspace. Review runs, control scheduling and prepare scripts for approval on the computer.
+- [Virtual devices](../docs/mobile-devices.md) let you watch an attached simulator or emulator and request control of isolated targets.
+- [Live workspace tabs](../docs/mobile-browser.md) let you watch a paired Mac’s page and request control.
 - **Material 3 Expressive + Dynamic Color:** Adapts to the device wallpaper on Android 12+, supports Light / Dark / System appearance (terminals always stay dark), edge-to-edge drawing, and predictive back gestures.
 - **Adaptive Phone, Foldable & Tablet UI:** a floating tab bar with a New Workspace button on compact phones, where Settings opens from the avatar in each tab's header; `NavigationRail` + split List/Detail layout on foldables, tablets, and desktop windows (`>= 600dp`).
 - **End-to-End Trust Model:** Pins each computer's self-signed CA certificate by SHA-256 (`PinnedTrustManager`), refuses cleartext HTTP and redirects, and keeps a hardware-backed EC P-256 `DeviceKey` in Android Keystore (StrongBox when available, TEE fallback).
@@ -21,6 +48,7 @@ when promoting a build.
 - **Usage → Machines** shows CPU and memory history as heatmaps, lines or bars. Hardware advice uses daily peaks even when you change the chart range.
 - **Usage → Share on X** draws every design on your phone from the selected usage summary. Tap a thumbnail to copy, save or share it. On You, **Square** exports a PNG and **Replay** exports a six-second portrait MP4. **Copy Cover** copies the final Replay image. Once loaded, the summary stays available in memory if your computers disconnect. Refreshing it requires a connection.
 - **Workspaces, Changes & GitHub PRs:** Collapsible computer cards with CPU/MEM gauges and tags, Herdr session groups, repository worktrees, Uncommitted/Branch diff viewer, PR checks with "Send failing log to agent", New Project / New Workspace / New Chat sheets, and direct GitHub GraphQL/REST Pull Requests tab.
+- **[Review changes](../docs/mobile-design-system.md#reviewing-a-response):** Compare a completed response with other turns or browse live Git changes. Hide test files, quote lines into a draft, or send comments and up to four images in one prompt to that chat. Sending a review preserves the composer draft.
 - **Ratings & Feedback:** The `play` flavor asks Google Play for its rating prompt when a regular user returns to Home from a finished chat (`ReviewPrompt`, `ReviewAsker`); Google Play decides whether it shows. Settings › Feedback links to the store page and to a public GitHub form (`mobile_report.yml`). Never ask for an opinion before the prompt: Google Play forbids it.
 - **Dictation:** The chat composer's microphone types what you say, through the phone's own speech service and in its language.
 - **Voice Commands & TTS:** Android `SpeechRecognizer` live transcription + real-time rule-based `VoiceParser`, `VoicePlan` confirmation card, and on-device `TextToSpeech` / cloud voice provider settings.
@@ -33,6 +61,19 @@ when promoting a build.
   - **App Shortcuts** for Talk to Sheprd and New Workspace.
   - **Biometric App Lock** (`BiometricPrompt` + `FLAG_SECURE` recents privacy).
   - **Demo Mode:** Explore Studio & MacBook Air sample chats, effects, diffs, PRs, and terminals without pairing a computer.
+
+## Continue on another computer
+
+In Session, [review and move an idle chat](../docs/chat-continuation.md) to another authorized fleet computer.
+
+## Local storage
+
+**Settings → Privacy & Storage** shows downloads, previews, and lists. Downloads
+from chats and the Library share 64 MiB. Library previews get 12 MiB. The app
+trims old copies on launch and after use. An open file can exceed the budget
+while being used. Files handed to another app get two minutes to open.
+**Clear Cached Data** also removes chat downloads. It leaves pasted draft
+images, exported cards, pairings, and originals on your computers alone.
 
 ## Modules
 

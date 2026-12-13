@@ -8,7 +8,7 @@ private let maxDecodedFramePixels = 4096 * 2560
 
 /// Verifies JPEG header pixel dimensions via ImageIO without decoding pixels so a
 /// crafted decompression-bomb image can never OOM the iOS app.
-private func safeDecodeMachineImage(_ data: Data) -> UIImage? {
+func safeDecodeMachineImage(_ data: Data) -> UIImage? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = props[kCGImagePropertyPixelWidth] as? Int,

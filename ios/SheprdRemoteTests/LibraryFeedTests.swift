@@ -54,6 +54,19 @@ final class LibraryFeedTests: XCTestCase {
         XCTAssertNil(model.fleet.libraryRoute(LibraryEntry(item: item, sources: [DemoData.studio.device])))
     }
 
+    func testSwipingPastAPictureReleasesItsDownloadedCopy() async throws {
+        let model = demo()
+        let picture = try XCTUnwrap(DemoData.library(LibraryQuery(kind: .media)).items.first { $0.kept })
+        let entry = LibraryEntry(item: picture, sources: [DemoData.studio.device])
+        let downloads = LibraryDownloads()
+        await downloads.load(entry, fleet: model.fleet)
+        let url = try XCTUnwrap(downloads.file(entry.id)?.url)
+        downloads.keepPictures([entry.id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        downloads.keepPictures([])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testAPurgedFileIsNotAskedFor() async throws {
         let model = demo()
         let purged = try XCTUnwrap(DemoData.library(LibraryQuery()).items.first { !$0.kept })

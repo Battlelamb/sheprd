@@ -135,6 +135,11 @@ impl SheprdWindow {
     }
 
     fn chat_rail_has_view(&self, chat: &ChatPane) -> bool {
+        // Project-wide checks, panels and files can be present before the
+        // first prompt. Only an explicit toggle opens the rail on home.
+        if chat.shows_home() {
+            return false;
+        }
         if !self.chat_rail_uses_luau() {
             return self.chat_rail_has_content(chat);
         }
@@ -370,15 +375,26 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         bounds: Bounds<Pixels>,
+        docking: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         if !self.chat_rail_shows(chat, bounds) {
             return None;
         }
-        if self.chat_rail_uses_luau() {
-            return self.render_luau_chat_rail(chat, cx);
-        }
-        self.render_native_chat_rail(chat, cx)
+        let rail = if self.chat_rail_uses_luau() {
+            self.render_luau_chat_rail(chat, cx)?
+        } else {
+            self.render_native_chat_rail(chat, cx)?
+        };
+        // Let the composer follow its new center as the rail slides in.
+        Some(rail.when_some(
+            docking.filter(|_| !chat.rail_state.pinned_open),
+            |rail, progress| {
+                let width = px(self.chat_rail_width.width(self.viewport_width))
+                    .min(bounds.size.width * MAX_SHARE);
+                rail.mr(width * (progress - 1.)).opacity(progress)
+            },
+        ))
     }
 
     fn render_luau_chat_rail(

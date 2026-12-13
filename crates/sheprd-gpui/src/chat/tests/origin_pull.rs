@@ -1,5 +1,5 @@
 //! A chat in a checkout made for a pull request lists it as soon as it
-//! attaches, so the rail shows the pull request before the first prompt.
+//! attaches, without opening the rail over the first prompt.
 
 use super::{
     overlay::{attach_with, open, poll},
@@ -138,10 +138,22 @@ fn a_chat_in_a_pull_request_checkout_lists_it_on_attach(cx: &mut TestAppContext)
         poll(&view, &program, cx);
         listed(&view, cx) == 1
     });
-    assert!(
-        cx.debug_bounds("chat-pull-requests").is_some(),
-        "the rail shows the pull request before any prompt"
+    assert!(cx.debug_bounds("chat-home").is_some());
+    assert!(cx.debug_bounds("chat-rail").is_none());
+    send(
+        &mut stream,
+        &change(
+            Change::Push {
+                entry: agent(1, "Reviewing the checkout."),
+            },
+            cursor(1, 2),
+        ),
     );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-pull-requests").is_some()
+    });
+    assert!(cx.debug_bounds("chat-home").is_none());
     for _ in 0..3 {
         poll(&view, &program, cx);
     }

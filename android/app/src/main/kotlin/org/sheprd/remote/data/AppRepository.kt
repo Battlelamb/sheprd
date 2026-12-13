@@ -17,6 +17,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
@@ -89,12 +91,12 @@ data class UserSettings(
  * Persists user settings, paired computers, and instant-launch cached homes/transcripts.
  */
 class AppRepository(private val context: Context) {
-    private val cacheDir = File(context.cacheDir, "sheprd_cache").apply { mkdirs() }
+    internal val cache = MobileCache(context.cacheDir, CoroutineScope(Dispatchers.IO))
     private val computersFile = File(context.filesDir, "computers.json")
-    private val homesCacheFile = File(cacheDir, "homes.json")
+    private val homesCacheFile = File(cache.lists, "homes.json")
 
     /** The Library's first pages, previews, and opened files; cleared with the rest of the cache. */
-    internal val libraryCacheDir: File get() = File(cacheDir, "library")
+    internal val libraryCacheDir: File get() = cache.library
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
         UserSettings(
@@ -254,15 +256,12 @@ class AppRepository(private val context: Context) {
 
     fun saveCachedHomes(homes: Map<String, Home>) {
         runCatching {
+            cache.lists.mkdirs()
             homesCacheFile.writeText(SheprdJson.encodeToString(MapSerializer(String.serializer(), Home.serializer()), homes))
         }
     }
 
-    fun cacheSizeBytes(): Long = cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-
-    fun clearCache() {
-        cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-    }
+    fun clearCache() = cache.clear()
 
     @Synchronized
     private fun secretWrappingKey(): SecretKey {

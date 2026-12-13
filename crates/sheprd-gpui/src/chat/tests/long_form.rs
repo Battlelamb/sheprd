@@ -267,3 +267,21 @@ fn preview_keeps_escape_and_the_send_key(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(send_key());
     assert_eq!(prompt_text(&mut stream), "draft");
 }
+
+#[gpui::test]
+fn suggestions_keeps_enter_for_newlines_and_opens_on_send(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+    click("chat-long-form", cx);
+    poll(&view, &program, cx);
+    cx.simulate_input("/suggestions");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(composer_text(&view, cx), "/suggestions\n");
+    cx.simulate_keystrokes(send_key());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-long-form-editor").is_none());
+    assert!(cx.debug_bounds("chat-suggestions-popover").is_some());
+    assert_eq!(composer_text(&view, cx), "");
+}

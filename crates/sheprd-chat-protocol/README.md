@@ -6,6 +6,11 @@ terminal view and Sheprd. The program is the only ACP client of the agent;
 everything here is the conversation as it already projected it, so a client
 needs no ACP types and no per-agent knowledge.
 
+Local scheduled tasks use `Command::BoundPrompt` on the selected attach
+socket. The chat recomputes the approved identity immediately before
+acceptance. Only a definite `WatchBusy` refusal allows a watch to retry.
+There is no fallback to an ordinary prompt on older programs.
+
 ## Model
 
 `Transcript` is the whole conversation a client draws: entries (user, agent,
@@ -143,6 +148,15 @@ completing the agent's slash commands, recalling earlier prompts, and stepping
 a setting or the agent. `display` formats durations, token counts, costs, and turn
 summaries alike in every client.
 
+A turn entry can carry an optional `patch` string containing the provider's
+cumulative unified diff. The Codex bridge keeps the latest matching
+`turn/diff/updated` and includes it once when the turn finishes. An empty
+string records no net change. Omission means no patch is available, including
+an update larger than the 256 KiB entry limit. Both the transcript and
+history pages count these bytes toward their limits. Old senders omit the
+field and old readers ignore it. Review clients may show successful tool
+edits separately when the field is absent.
+
 ## Wire
 
 Frames are a little-endian `u32` byte length and a JSON payload, at most
@@ -179,6 +193,11 @@ the command, not that the agent finished acting on it.
 A client that falls behind is disconnected rather than buffered without bound;
 it reconnects with its cursor and gets the changes it missed, or a snapshot when
 they are no longer kept.
+
+The optional `SyncHandoff` command asks the ACP writer to reread its private
+[move decision](../../docs/chat-continuation.md). The command cannot supply a
+decision or transcript. A successful change replaces the snapshot with a new
+epoch and the existing `read_only` flag.
 
 ## Discovery
 

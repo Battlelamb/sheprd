@@ -95,6 +95,7 @@ fn a_changed_extra_sends_the_extras_region() {
     let before = turn(vec![user(1, "hi")]);
     let now = turn_of(vec![user(1, "hi")], |transcript| {
         transcript.queued.push(Queued {
+            edit_token: None,
             guest: None,
             attachments: Vec::new(),
             id: CommandId::random(),
@@ -121,6 +122,7 @@ fn a_new_prompt_or_dropped_entries_replace_the_whole_turn() {
         entry(
             3,
             EntryKind::Turn(TurnSummary {
+                patch: None,
                 ended_ms: None,
                 duration_ms: 1,
                 end: TurnEnd::Done,

@@ -10,6 +10,16 @@ turned on, and it keeps running when the app quits. It never stops or
 upgrades a Herdr daemon, and starts only herdr-core, only on a machine
 without Herdr 1 (below).
 
+## Workspace Git
+
+[Git from Changes](../../docs/mobile-git.md) describes checkout claims,
+paired requests, operation receipts and the separate `--github-publish`
+permission. Enabling GitHub CLI reads alone never enables publishing.
+
+## Single-chat moves
+
+[Continue on another computer](../../docs/chat-continuation.md) describes the authenticated chat move API, fleet transfer, limits and recovery.
+
 ## Recording a live screen
 
 Open a live VM, Android device or host display in a chat and tap **Record**.

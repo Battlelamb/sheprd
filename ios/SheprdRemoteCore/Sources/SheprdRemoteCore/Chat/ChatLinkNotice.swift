@@ -15,7 +15,7 @@ public struct ChatLinkNotice: Equatable, Sendable {
         case .offline(let reason):
             let reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             self.init(.offline, "Can't reach \(computer)",
-                      reason.isEmpty ? "Prompts can't be sent until it's back. Retrying…" : reason)
+                      reason.isEmpty ? "Chat messages can wait on this phone. Retrying…" : reason)
         case .relayBanned:
             self.init(.offline, "Can't reach \(computer)", "The relay banned this network address.")
         case .connecting:

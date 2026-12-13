@@ -25,6 +25,8 @@ pub struct DisplaySessions {
     pub boot_id: String,
     #[serde(default)]
     pub displays: Vec<DisplaySession>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub simulators: Vec<super::device_live::Session>,
 }
 
 /// One streamable remote host display or Android device advertised to phones.
@@ -68,6 +70,18 @@ impl DisplaySessions {
     pub fn valid(&self) -> bool {
         !self.boot_id.is_empty()
             && self.boot_id.len() <= 128
+            && self.simulators.len() <= 8
+            && self
+                .simulators
+                .iter()
+                .all(super::device_live::Session::valid)
+            && self
+                .simulators
+                .iter()
+                .map(|s| &s.id)
+                .collect::<HashSet<_>>()
+                .len()
+                == self.simulators.len()
             && self.displays.len() <= MAX_DISPLAY_SESSIONS
             && self.displays.iter().all(DisplaySession::valid)
             && self

@@ -108,14 +108,17 @@ impl SheprdWindow {
         if !self.reviews_enabled() {
             return None;
         }
-        // Only the chat's own pull requests, not those it only read: the Git menu's PR belongs to
-        // whichever workspace that menu last opened on, not to this chat.
-        // The transcript keeps github.com pull requests only, so GitLab merge
-        // requests reach review services through `sheprd pr review URL`.
-        let pulls = chat.session.transcript().worked_pull_requests();
+        // Match the rail's branch PR even when the transcript never recorded it.
+        // It comes first because the Review button targets the first PR.
+        let own = self.chat_own_pull_request(chat);
+        let others = chat
+            .session
+            .transcript()
+            .mentioned_pull_requests(own.as_ref())
+            .filter(|pull| !pull.only_viewed());
         let mut key = InsightsKey { pulls: Vec::new() };
         let mut targets = Vec::new();
-        for pull in pulls.rev().take(4) {
+        for pull in own.iter().chain(others).take(4) {
             let default_branch = self
                 .menu
                 .pr_cache

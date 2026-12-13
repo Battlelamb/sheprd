@@ -292,9 +292,10 @@ public struct TurnSummary: Codable, Hashable, Sendable {
     public var endedMs: UInt64?
     public var end: TurnEnd
     public var tokens: Tokens?
+    public var patch: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case end, tokens
+        case end, tokens, patch
         case durationMs = "duration_ms"
         case endedMs = "ended_ms"
     }
@@ -373,6 +374,7 @@ public struct Permission: Codable, Hashable, Sendable, Identifiable {
 /// `sheprd_chat_protocol::Question`: the question, its options with what
 /// the agent said about each, and whether several may be chosen.
 public struct AskedQuestion: Codable, Hashable, Sendable {
+    public var fileToken: UUID?
     public var header: String?
     public var multiple: Bool
     public var options: [Option]
@@ -389,7 +391,7 @@ public struct AskedQuestion: Codable, Hashable, Sendable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case header, multiple, options, text }
+    enum CodingKeys: String, CodingKey { case header, multiple, options, text, fileToken = "file_token" }
 
     public init(text: String, header: String? = nil, multiple: Bool = false, options: [Option]) {
         self.text = text
@@ -400,6 +402,7 @@ public struct AskedQuestion: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        fileToken = try c.decodeIfPresent(UUID.self, forKey: .fileToken)
         header = try c.decodeIfPresent(String.self, forKey: .header)
         multiple = try c.decodeIfPresent(Bool.self, forKey: .multiple) ?? false
         options = try c.decodeIfPresent([Option].self, forKey: .options) ?? []

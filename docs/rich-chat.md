@@ -16,6 +16,9 @@ render_existing = true
 ```
 
 `[chat] auto_accept = true` opts into auto-accepting permission requests once per session when writable chats attach in this window (default off); later manual toggles win, and read-only observers are skipped.
+When Codex asks for permission to run an MCP tool, Sheprd shows the tool
+and server names. Choose **Allow once** or **Decline** for that call.
+These confirmations always wait for your answer, even with auto-accept on.
 
 `render_existing` opts into discovery of running Codex and Claude sessions.
 It is disabled by default. The chat header cycles
@@ -688,6 +691,12 @@ when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
+**Review issues** shows findings from your connected review services for the
+worktree's pull request, even in a new chat. **Review** requests a fresh review
+of that pull request. The rail also includes recent pull requests the agent
+worked on, up to four in total. If the worktree has no known pull request,
+**Review** targets the most recent one the agent worked on.
+
 Agents add their own sections to the rail with the `sheprd-rail` MCP tools
 (`rail_upsert`). A section's buttons can draft a prompt into the composer,
 send one to the agent, open a link, copy text, or merge a pull request. A
@@ -1175,6 +1184,14 @@ list row's excerpt, and a push's text. The rule for a line
   dropped, three at most; the first is the main one. One longer than 200
   characters is dropped, not cut, and its line is still hidden.
 
+On desktop, type `/suggestions` and press Enter to revisit up to 100 distinct
+suggestions from this chat's loaded messages, newest replies first. They
+remain available after you pick or dismiss a chip. **Sent** means the next
+prompt matched the suggestion exactly. Search by label, then click a row or
+press Enter for the first match to put it in the composer. You can edit it
+before sending. Escape closes the picker. The [command line](cli.md) lists
+the same suggestions with `sheprd chat suggestions`.
+
 A client that shows the suggestions sets `suggests` in each prompt's origin,
 and only then does the agent's note ask for the lines ([What the agent is
 told](#what-the-agent-is-told)). A finished turn's push carries this turn's
@@ -1376,7 +1393,12 @@ only tab in the background and returns the workspace and pane IDs. An
 explicit `sheprd space create` starts a shell. Following that with
 `sheprd chat new --pane PANE` adds a second tab.
 
-Run from a chat, with no agent named, the app starts the caller's own agent, and when
+For an agent on a new branch, the block gives the agent's CLI name in
+`sheprd worktree create BRANCH --base BASE --agent AGENT --yes --json`.
+This creates the Herdr 2 worktree without a default shell and starts the
+chat after setup. An optional `--prompt TEXT` supplies up to 16 KiB.
+
+When run from a chat with no agent named, `chat new` starts the caller's own agent, and when
 the agent is the caller's own it copies the chat's settings
 (`sheprd_chat_protocol::Settings`: the model, its settings, the thinking level,
 the mode, and auto-accepting) into the new tab's environment as

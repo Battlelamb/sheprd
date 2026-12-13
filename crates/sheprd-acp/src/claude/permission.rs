@@ -145,6 +145,7 @@ impl Ask {
         let question = serde_json::to_value(self.shown.as_ref()?).ok()?;
         let mut meta = wire::Meta::new();
         meta.insert(out::QUESTION.to_owned(), question);
+        meta.insert(out::QUESTION_FILES.to_owned(), Value::Bool(true));
         Some(meta)
     }
 
@@ -339,6 +340,7 @@ fn shown_question(input: &Value, index: usize) -> Option<Question> {
     let field =
         |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     Some(Question {
+        file_token: None,
         header: field(asked, "header"),
         multiple: asked.get("multiSelect") == Some(&Value::Bool(true)),
         options: asked

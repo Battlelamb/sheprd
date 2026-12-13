@@ -21,6 +21,9 @@ fn a_chat_pane_reads_as_one_line() {
         chat::describe(&chat),
         "w1:p1  Claude  working  chat view  1 waiting for permission  2 queued"
     );
+    chat.input_mode = crate::control::protocol::chat::InputMode::ReadOnly;
+    assert!(chat::describe(&chat).contains("read-only"));
+    chat.input_mode = crate::control::protocol::chat::InputMode::Chat;
     chat.attached = false;
     chat.shown = false;
     chat.permissions = 0;

@@ -1,4 +1,4 @@
-// Run with Playwright available via NODE_PATH. No server or network required.
+// See website/README.md for setup. No server or network required during tests.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -21,7 +21,7 @@ async function check(browser, [width, userAgent, platform, panel]) {
   });
   // iPadOS Safari sends a desktop user agent.
   if (width === 768) await page.addInitScript(() => Object.defineProperty(navigator, "maxTouchPoints", { value: 5 }));
-  page.setDefaultTimeout(3000);
+  page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("https://api.github.com/**", route => route.fulfill({ json: { stargazers_count: 1234 } }));

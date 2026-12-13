@@ -71,9 +71,18 @@ raise the `?v=` number on `og:image` and `twitter:image` in `site/index.html`.
 Crawlers then treat it as a new image rather than using their cached copy.
 
 Run `python3 -m unittest discover -s site/tests` for the publishing contracts.
-With Playwright on `NODE_PATH`, run `node website/tools/test_homepage.cjs`
-from the repository root for the platform picker, tour, image zoom, feature
-filters and Replay. Set `SHEPRD_TEST_CHROMIUM` to use an existing Chromium
+The **Website and docs** job also tests the platform picker, tour, image zoom,
+feature filters and Replay in Chromium. To run those tests from the repository
+root with Node.js 22:
+
+```sh
+npm ci --prefix website/tools --ignore-scripts
+website/tools/node_modules/.bin/playwright install --only-shell chromium
+node website/tools/test_homepage.cjs
+```
+
+On Linux, add `--with-deps` to the install command for system libraries.
+Set `SHEPRD_TEST_CHROMIUM` to use an existing Chromium
 binary, `SHEPRD_SITE_SCREENSHOTS` to save captures in a local directory, or
 `SHEPRD_SITE_URL` to test a locally served homepage.
 

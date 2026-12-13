@@ -70,7 +70,20 @@ To update the social card, replace `site/assets/sheprd-social-preview.png` and
 raise the `?v=` number on `og:image` and `twitter:image` in `site/index.html`.
 Crawlers then treat it as a new image rather than using their cached copy.
 
-Tests: `python3 -m unittest discover -s site/tests`.
+Run `python3 -m unittest discover -s site/tests` for the publishing contracts.
+With Playwright on `NODE_PATH`, run `node website/tools/test_homepage.cjs`
+from the repository root for the platform picker, tour, image zoom, feature
+filters and Replay. Set `SHEPRD_TEST_CHROMIUM` to use an existing Chromium
+binary, `SHEPRD_SITE_SCREENSHOTS` to save captures in a local directory, or
+`SHEPRD_SITE_URL` to test a locally served homepage.
+
+The homepage is static. The tour panels in `site/index.html` use stable
+fragments such as `#tour-sharing` in `data-fragment`. Keep each tab’s `aria-controls` paired
+with its panel ID. The screenshots are WebP versions of the native captures
+in `docs/screenshots/` at the repository root. Preserve their dimensions
+and add descriptive alt text when replacing them. Mark additions verified
+only in the code as `source` in `site/assets/features.js` until the release
+and platform coverage are confirmed.
 
 ## Docs
 

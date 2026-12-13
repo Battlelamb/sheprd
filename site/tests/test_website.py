@@ -177,9 +177,16 @@ class WebsiteTests(unittest.TestCase):
                 self.assertIsNotNone(link)
                 self.assertIn('<svg class="mark"', link.group(0))
 
-    def test_ios_app_links_to_the_public_testflight(self):
+    def test_mobile_install_routes_and_optional_testflight(self):
         html = (WEBSITE / "index.html").read_text()
-        self.assertGreaterEqual(html.count('href="/testflight/"'), 3)
+        for section in ("hero-install", "ch4", "p-phone"):
+            with self.subTest(section=section):
+                content = html.split(f'id="{section}"', 1)[1].split("</section>", 1)[0]
+                self.assertIn('href="/ios/"', content)
+                self.assertIn('href="/android/"', content)
+        self.assertIn('href="/testflight/"', html)
+        self.assertIn("Google Play closed beta", html)
+        self.assertNotIn("native app in TestFlight beta", html)
         self.assertNotIn("No public link", html)
         self.assertNotIn("no public link", html)
         page = (WEBSITE / "testflight/index.html").read_text()

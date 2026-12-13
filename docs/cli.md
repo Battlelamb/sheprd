@@ -397,7 +397,8 @@ not take it either.
 | `config [path]` | The settings files (no app needed) |
 | `config list` | List settings by dotted key with descriptions, current file values, and sources (no app needed) |
 | `config search QUERY...` | Match every word in the key or description, ignoring case. An empty search result returns exit code 4 and `[]` under `--json` |
-| `config get\|set\|unset KEY [VALUE]` | Read or change `config-gpui.local.toml`, keeping its comments. A value that would not load, or an unknown key, is refused and nothing is written; the app applies the rest at once (no app needed) |
+| `config get\|set\|unset KEY [VALUE]` | Read or change `config-gpui.local.toml`, keeping its comments. Sheprd rejects unknown keys and invalid values without writing to disk. Most changes apply at once (no app needed) |
+| `config set use_xwayland true` | Enable embedded browser tabs on a Linux Wayland desktop with XWayland. Quit and reopen Sheprd to run all its windows through XWayland. Other apps on the same X11 display may see window contents and record keystrokes, including terminal passwords. Set it to `false` and restart to return to native Wayland |
 | `config set scrollbar_width 8` | Set the resting width of vertical scrollbars in logical pixels (integer from 2 to 12). Use `config unset scrollbar_width` to restore the default of 6 |
 | `config set scrollbar_grab_width 24` | Set the hover and drag area for vertical scrollbars in chat, orchestrator, review and Settings (8–48 logical pixels, at least the expanded thumb plus 2). Use `config unset scrollbar_grab_width` to restore the default of 16 |
 | `config set sidebar.show_agent_tab_names true` | Show tab names beside agents in Spaces when `agents_placement` is `nested` |

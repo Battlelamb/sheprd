@@ -101,6 +101,7 @@ pub(super) struct Settings {
     pub(super) undo_close_tab: undo_close::UndoCloseTabSettings,
     pub(super) updates: UpdatesConfig,
     pub(super) usage: crate::usage::UsageConfig,
+    pub(super) use_xwayland: bool,
     pub(super) worktrees: worktrees::WorktreeSettings,
     pub(super) zen: zen::ZenSettings,
     // keep-sorted end

@@ -1,4 +1,5 @@
 browser-unsupported = 浏览器标签页需要 macOS 或 Windows
+browser-xwayland-hint = 请在“设置”→“通用”中启用“在 Wayland 上使用浏览器标签页”，然后重启 Sheprd。
 browser-no-pages = 此版本无法显示网页
 browser-open-workspace-first = 请先打开工作区
 browser-too-many-tabs = 打开的浏览器标签页过多

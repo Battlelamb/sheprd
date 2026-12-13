@@ -1,5 +1,7 @@
 use super::*;
 
+mod xwayland;
+
 fn sample() -> Vec<Setting> {
     vec![
         Setting {

@@ -1,6 +1,6 @@
 //! `config`: the settings files, read and changed here. The app's config
-//! watcher applies a saved change on its own, so only `reload` asks it, and
-//! `check` asks it about fonts when it runs.
+//! watcher reloads saved changes. Window backend changes take effect on
+//! restart. Only `reload` and the font check in `check` contact the app.
 use super::{Context, Output, not_running, refused, settings};
 use crate::{
     cli::control::ConfigCommand,
@@ -29,19 +29,39 @@ pub(in crate::control::client) fn config(
         ConfigCommand::Set { key, value } => {
             let value = parse_value(&value);
             Config::set_key(&key, value.clone())?;
-            Ok(Output::message(format!(
-                "{key} = {} in {LOCAL}; Sheprd applies it at once",
-                value.to_string().trim()
-            )))
+            Ok(saved(&key, Some(&value)))
         }
         ConfigCommand::Unset(key) => Ok(if Config::unset_key(&key)? {
-            Output::message(format!("Removed {key} from {LOCAL}; the default applies"))
+            saved(&key, None)
         } else {
             Output::message(format!("{key} is not set in {LOCAL}")).nothing()
         }),
         ConfigCommand::Reload => context.act(Request::Settings, SettingsOp::ReloadConfig),
         ConfigCommand::Check => check(context),
     }
+}
+
+fn saved(key: &str, value: Option<&toml_edit::Value>) -> Output {
+    let change = match value {
+        Some(value) => format!("{key} = {} in {LOCAL}", value.to_string().trim()),
+        None => format!("Removed {key} from {LOCAL}"),
+    };
+    if key == "use_xwayland" {
+        let warning = if value.and_then(toml_edit::Value::as_bool) == Some(true) {
+            " All Sheprd windows will use XWayland when available. Other apps on the same X11 display may see window contents and record keystrokes, including terminal passwords."
+        } else {
+            ""
+        };
+        return Output::message(format!(
+            "{change}. Quit and reopen Sheprd to apply this change on Wayland.{warning}"
+        ));
+    }
+    let effect = if value.is_some() {
+        "Sheprd applies it at once"
+    } else {
+        "the default applies"
+    };
+    Output::message(format!("{change}; {effect}"))
 }
 
 fn paths() -> crate::Result<Output> {

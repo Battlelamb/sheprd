@@ -3573,6 +3573,18 @@ own page for each one. Tabs are saved in
 `$XDG_STATE_HOME/herdr/gpui/browser-tabs.json` (default `~/.local/state/`) and
 come back after a restart; closing a workspace in Herdr removes its tabs.
 
+**Linux on Wayland.** Enable **Settings → General → Browser tabs on Wayland**
+or run `sheprd config set use_xwayland true`, then quit and reopen Sheprd.
+This runs all Sheprd windows through XWayland so WebKitGTK can display pages
+in tabs. **Other apps on the same X11 display may see Sheprd windows and
+record keystrokes, including passwords typed in terminals.** Only enable
+this if you trust those apps. X11 sessions already support tabs.
+
+With the setting off (the default), or if XWayland is unavailable,
+Sheprd uses native Wayland and
+opens local pages in the system browser. To switch back, turn the setting
+off and restart Sheprd.
+
 - Open one from a group's **…** menu, with **New Browser Tab** (`cmd-shift-b`)
   in the command palette, from a clicked link
   (see [Terminal Links](#terminal-links)), or from an agent (below). A new
@@ -3609,8 +3621,9 @@ come back after a restart; closing a workspace in Herdr removes its tabs.
   only its own scripts in pages. On
   Windows, a frame inside a page that links to an application's URL scheme
   gets WebView2's own confirmation prompt rather than being refused outright.
-- Pages are native web views (WebKit on macOS, WebView2 on Windows). On
-  macOS a page lies beneath the window's own drawing. Menus, popovers,
+- Pages are native web views (WebKit on macOS, WebKitGTK on Linux X11 or
+  XWayland, WebView2 on Windows). On macOS a page lies beneath the window's
+  own drawing. Menus, popovers,
   dialogs, tooltips, toasts, notice cards, and the file-transfer card show
   over it, and
   the page stays live around them. The grip between two groups keeps its

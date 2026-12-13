@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -76,6 +77,8 @@ data class UserSettings(
     val githubLogin: String = "",
     val githubSection: String = "pullRequests",
     val recentAgent: String = "",
+    /** Agent preferences: mode and auto-accept settings per agent. */
+    val agentSettings: Map<String, AgentStartSetting> = emptyMap(),
     /** Computer device ids folded in the Workspaces list. */
     val collapsedComputers: Set<String> = emptySet(),
 ) {
@@ -86,6 +89,12 @@ data class UserSettings(
         )
     }
 }
+
+@Serializable
+data class AgentStartSetting(
+    val autoAccept: Boolean = false,
+    val mode: String? = null,
+)
 
 /**
  * Persists user settings, paired computers, and instant-launch cached homes/transcripts.
@@ -131,6 +140,7 @@ class AppRepository(private val context: Context) {
             githubLogin = p[KEY_GH_LOGIN] ?: "",
             githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
             recentAgent = p[KEY_RECENT_AGENT] ?: "",
+            agentSettings = p[KEY_AGENT_SETTINGS]?.let { runCatching { SheprdJson.decodeFromString(MapSerializer(String.serializer(), AgentStartSetting.serializer()), it) }.getOrNull() } ?: emptyMap(),
             collapsedComputers = p[KEY_COLLAPSED_COMPUTERS] ?: emptySet(),
         )
     }
@@ -169,6 +179,7 @@ class AppRepository(private val context: Context) {
                 githubLogin = p[KEY_GH_LOGIN] ?: "",
                 githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
                 recentAgent = p[KEY_RECENT_AGENT] ?: "",
+                agentSettings = p[KEY_AGENT_SETTINGS]?.let { runCatching { SheprdJson.decodeFromString(MapSerializer(String.serializer(), AgentStartSetting.serializer()), it) }.getOrNull() } ?: emptyMap(),
                 collapsedComputers = p[KEY_COLLAPSED_COMPUTERS] ?: emptySet(),
             )
             val next = transform(current)
@@ -202,6 +213,7 @@ class AppRepository(private val context: Context) {
             p[KEY_GH_LOGIN] = next.githubLogin
             p[KEY_GH_SECTION] = next.githubSection
             p[KEY_RECENT_AGENT] = next.recentAgent
+            p[KEY_AGENT_SETTINGS] = SheprdJson.encodeToString(MapSerializer(String.serializer(), AgentStartSetting.serializer()), next.agentSettings)
             p[KEY_COLLAPSED_COMPUTERS] = next.collapsedComputers
         }
     }
@@ -346,6 +358,7 @@ class AppRepository(private val context: Context) {
         private val KEY_GH_LOGIN = stringPreferencesKey("github_login")
         private val KEY_GH_SECTION = stringPreferencesKey("github_section")
         private val KEY_RECENT_AGENT = stringPreferencesKey("recent_agent")
+        private val KEY_AGENT_SETTINGS = stringPreferencesKey("agent_settings")
         private val KEY_REVIEW_PROMPT = stringPreferencesKey("review_prompt")
         private val KEY_COLLAPSED_COMPUTERS = stringSetPreferencesKey("collapsed_computers")
     }

@@ -82,6 +82,7 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.AgentChoice
 import org.sheprd.github.GitHubTextSanitizer
 import org.sheprd.github.WorktreeItem
+import org.sheprd.model.ChatStart
 import org.sheprd.model.NewOptions
 import org.sheprd.model.NewSources
 import org.sheprd.model.WorktreeBackend
@@ -351,10 +352,18 @@ fun NewWorkspaceSheet(
                     return@launch
                 }
             }
+            val agentId = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } }
+            val agentSettings = fleet.settings.value.agentSettings[agentId]
+            val start = if (agentSettings?.autoAccept == true || agentSettings?.mode != null) {
+                ChatStart(
+                    mode = agentSettings?.mode,
+                    autoAccept = agentSettings?.autoAccept ?: false,
+                )
+            } else null
             val request = NewWorkspaceRequest(
                 cwd = folder.trim(),
                 branch = branchName,
-                agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
+                agent = agentId,
                 prompt = when {
                     promptsTerminal -> terminalPrompt.trim()
                     shell -> ""
@@ -365,6 +374,7 @@ fun NewWorkspaceSheet(
                 terminal = terminalAgent,
                 base = base?.commit.takeIf { worktree },
                 attachments = ids,
+                start = start,
                 source = if (startMode == WorkspaceStartMode.CHECKOUT) {
                     checkout?.let { NewWorkspaceRequest.Source.checkout(it.path) }
                 } else item?.source,
@@ -727,6 +737,14 @@ fun NewWorkspaceSheet(
                                         selectedId = selectedAgent,
                                         onSelect = { selectedAgent = it },
                                     )
+                                    // Show settings for the selected agent
+                                    agents.firstOrNull { it.id == selectedAgent }?.let { agent ->
+                                        AgentSettingsCard(
+                                            agent = agent,
+                                            repository = fleet.repository,
+                                            onSettingsChanged = {},
+                                        )
+                                    }
                                 }
                             }
 

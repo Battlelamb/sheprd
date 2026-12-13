@@ -46,6 +46,7 @@ enum class SettingsPage(val title: String) {
     FLEET("Fleet"),
     RELAYS("Relays"),
     GITHUB("GitHub"),
+    MCP("MCP"),
     PROVIDERS("Usage"),
     NOTIFICATIONS("Notifications"),
     CHATS("Chats & Shortcuts"),
@@ -62,7 +63,7 @@ enum class SettingsPage(val title: String) {
     val agentPage: AgentSettingsPage?
         get() = when (this) {
             // The vault is not an agent-visible page: agents must not browse it.
-            HUB, FONT, VAULT -> null
+            HUB, FONT, VAULT, MCP -> null
             COMPUTERS -> AgentSettingsPage.COMPUTERS
             FLEET -> AgentSettingsPage.FLEET
             RELAYS -> AgentSettingsPage.RELAYS
@@ -222,6 +223,8 @@ fun SettingsScreen(
                     onUpdate = ::update,
                     onOpenDeployServer = onOpenDeployServer,
                 )
+
+                SettingsPage.MCP -> McpSettingsPage(fleet, state.machines)
 
                 SettingsPage.GITHUB -> GitHubSettingsPage(
                     fleet = fleet,

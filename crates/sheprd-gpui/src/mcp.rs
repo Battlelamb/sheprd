@@ -10,7 +10,7 @@
 
 mod arguments;
 mod error;
-mod setup;
+pub(crate) mod setup;
 mod tools;
 
 use crate::cli::control::{ControlCommand, McpCommand};
@@ -50,7 +50,36 @@ pub(crate) fn serve() -> ExitCode {
 /// `sheprd mcp ...` other than serving, as `dispatch` runs it.
 pub(crate) fn command(command: McpCommand) -> crate::Result<Output> {
     match command {
-        McpCommand::Serve => Err(Error::ServeOnly.into()),
+        McpCommand::Servers(name) => {
+            let config = sheprd_mcp::gateway::Config::local().map_err(Error::from)?;
+            let settings = config.read().map_err(Error::from)?;
+            if let Some(name) = name.as_ref() {
+                settings.find(name).map_err(Error::from)?;
+            }
+            let mut lines = Vec::new();
+            let mut rows = Vec::new();
+            for record in settings
+                .active()
+                .filter(|r| name.as_ref().is_none_or(|n| n == &r.server.name))
+            {
+                let server = &record.server;
+                let status = if !settings.trusted(record) {
+                    "approval required"
+                } else if !server.enabled {
+                    "disabled"
+                } else if !config.signed_in(record).map_err(Error::from)? {
+                    "sign-in required"
+                } else {
+                    "enabled"
+                };
+                lines.push(format!("{}  {status}", server.name));
+                rows.push(serde_json::json!({"name":server.name,"enabled":server.enabled,"status":status,"auth":server.auth,"shared":record.shared,"home":record.home,"agents":server.agents,"tools":server.tools}));
+            }
+            Output::data(lines.join("\n"), &rows)
+        }
+        McpCommand::Gateway | McpCommand::Review { .. } | McpCommand::Serve => {
+            Err(Error::ServeOnly.into())
+        }
         McpCommand::Config { client } => setup::config(client),
     }
 }

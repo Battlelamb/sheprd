@@ -269,6 +269,14 @@ internal fun LazyListScope.settingsSections(model: SettingsHubModel, actions: Se
                 position = SettingsItemPosition.MIDDLE,
                 onClick = { actions.onNavigate(SettingsPage.GITHUB) },
             )
+            SettingsNavRow(
+                icon = Icons.Rounded.Code,
+                tint = SettingsAccents.Fleet,
+                title = "MCP",
+                subtitle = "Manage shared tools on paired computers",
+                position = SettingsItemPosition.MIDDLE,
+                onClick = { actions.onNavigate(SettingsPage.MCP) },
+            )
             val providersSubtitle = when {
                 providersSummary.connected == 1 -> "1 connected"
                 providersSummary.connected > 1 -> "${providersSummary.connected} connected"

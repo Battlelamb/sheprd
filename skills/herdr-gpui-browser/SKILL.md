@@ -612,6 +612,7 @@ what Sheprd shows or keeps.
 
 | To | Run |
 | --- | --- |
+| List the computer's MCP servers and sign-in state | `sheprd mcp servers status --json`. Open changes for review with `sheprd mcp servers add NAME URL` or `sheprd mcp servers sign-in NAME`. Enter secrets only in Settings > MCP. |
 | Show a file at a line, read-only | `sheprd code open src/main.rs:42` |
 | List, stream in chat, or screenshot remote host displays and ADB Android devices | `sheprd display list [--host HOST] --json`, `sheprd display open TARGET [--pane ID] [--host HOST]`, `sheprd display close [--pane ID]`, `sheprd display screenshot TARGET PATH [--host HOST]` |
 | Open the review of your uncommitted changes | `sheprd review` |

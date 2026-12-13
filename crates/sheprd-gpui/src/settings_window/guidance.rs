@@ -17,7 +17,21 @@ pub(crate) fn apply(source: WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) ->
         return Response::error(ErrorCode::NoWindow, "The window closed");
     };
     let guide = owner.read(cx).agent_guidance.clone();
+    #[cfg(feature = "mcp")]
+    let mut review = None;
     let (page, text, target) = match op {
+        #[cfg(feature = "mcp")]
+        UiOp::Mcp { name, action } => {
+            if !sheprd_mcp::gateway::valid_name(&name) {
+                return Response::error(
+                    ErrorCode::InvalidRequest,
+                    // i18n: data
+                    "Invalid MCP server name",
+                );
+            }
+            review = Some((name, action));
+            (Some(Section::Mcp), None, None)
+        }
         UiOp::Guide {
             text: None,
             highlight: None,
@@ -107,6 +121,12 @@ pub(crate) fn apply(source: WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) ->
                 Response::done(format!("Highlighted {}", entry.id))
             } else if let Some(page) = page {
                 view.select_section(page, window, cx);
+                #[cfg(feature = "mcp")]
+                if let Some((name, action)) = review {
+                    view.review_gateway(name, action, cx);
+                    // i18n: data
+                    return Response::done("Review this request in Settings > MCP");
+                }
                 // i18n: data
                 Response::done(format!("Opened Settings > {}", page.name()))
             } else {

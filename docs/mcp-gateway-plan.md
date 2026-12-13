@@ -11,7 +11,9 @@ This is the reverse of `docs/mcp-plan.md`, where Sheprd is an MCP server for
 other clients. Here Sheprd is an MCP client of the person's servers and hands
 them on to its agents.
 
-## What exists
+See the [setup guide](mcp-gateway.md) for the current behavior.
+
+## Starting point
 
 - `crates/sheprd-acp/src/mcp.rs` gives each chat's agent its stdio MCP
   servers (the thread reader and the rail): ACP agents in `session/new` and
@@ -36,14 +38,14 @@ them on to its agents.
 | How agents reach it | Agents start MCP servers over stdio, and not every ACP agent takes HTTP MCP, so each chat keeps a thin `sheprd-acp mcp-gateway` forwarder. It holds no token and relays JSON-RPC to the host's gateway. |
 | Without the daemon | The forwarder runs the gateway in-process, refreshing only for that host under the credential store's process lock, so a chat still works on a host without remote control installed. |
 | Tool names | Prefixed `SERVER__TOOL` so servers cannot collide; each description names its server. |
-| Secrets | Tokens, API keys, and secret environment values live in `sheprd-credentials`, never in `config.toml`, argv, an agent's environment, a transcript, or a log. |
+| Secrets | Tokens, API keys, and secret environment values live in `sheprd-credentials`, never in `mcp.toml`, argv, an agent's environment, a transcript, or a log. |
 | Multi-host | Fleet computers sync server records in a separate encrypted `PURPOSE_MCP` session. Each sign-in's home host keeps the refresh token and supplies short-lived access tokens on request. |
 | Who gets it | Every chat agent by default when a server is enabled. Agents in plain terminal tabs get it through an explicit "Add to…" action. |
 
 ## Shape
 
 ```text
-Settings > MCP ──► config.toml [mcp]       (servers, no secrets)
+Settings > MCP ──► mcp.toml [mcp]          (servers, no secrets)
                    sheprd-credentials      (tokens, keys, secret env)
 
 chat: sheprd-acp ──stdio──► sheprd-acp mcp-gateway (forwarder, per chat)
@@ -73,7 +75,7 @@ chat: sheprd-acp ──stdio──► sheprd-acp mcp-gateway (forwarder, per cha
 
 ### 2. Config and secrets
 
-- An `[mcp]` table: per server a `name` (letters, digits, `-`, `_`), either
+- An `[mcp]` table in the gateway's own `mcp.toml`: per server a `name` (letters, digits, `-`, `_`), either
   `url` or `command` with `args` and non-secret `env`, `enabled`, and `auth`
   (`oauth`, `bearer`, `header`, or `none`).
 - Credentials keyed per server in `sheprd-credentials`, with the home host
@@ -89,7 +91,7 @@ chat: sheprd-acp ──stdio──► sheprd-acp mcp-gateway (forwarder, per cha
   again in Settings > MCP.
 - Stdio servers start once per host, or once per working directory when the
   server is marked as depending on it.
-- The private socket admits only the same user (peer credentials on Unix, the
+- The private socket is restricted to the user (private directory and socket on Unix, the
   pipe's ACL on Windows). Bounds on connections, tools per server, message
   size, and call time.
 
@@ -139,10 +141,13 @@ the checkpoint state would also change its hash.
 - Add `PURPOSE_MCP` to the recognized purposes and dispatch it after the
   fleet proof in `relay/serve.rs`. Use the existing end-to-end encrypted
   tunnel. Only current computer members participate. Phones are excluded.
-- Raise `exchange::LEVEL` from 1 to 2 in `control/fleet/exchange.rs`. Dial
+- Advertise `exchange::LEVEL` 3 in `control/fleet/exchange.rs`. Dial
   only after the peer's own `Hello` advertises level 2 or higher. Skip
   unknown or older peers because an unrecognized first byte can reach SSH.
-  Wait for an MCP acknowledgement before sending records or secrets.
+  Wait for an MCP acknowledgement and verify the peer’s proof. Recheck sync
+  and membership and read the latest records before sending to each peer.
+  Level 3 also accepts a fingerprint of the rejected token on a 401.
+  Request the current grant from level 2 peers without forcing rotation.
 - Keep the minimum level for `Roster`, `Below` and larger fleets at 1.
   In `fleet/spread.rs`, make the admission checks use that fixed minimum
   so raising the advertised level leaves existing fleets working.
@@ -157,29 +162,42 @@ the checkpoint state would also change its hash.
   the greater `(counter, writer member ID)` pair so concurrent edits resolve
   the same way everywhere. Retain a versioned deletion marker so an offline
   peer cannot restore an older copy when it reconnects.
+  Apply deletions first and retry name conflicts on later exchanges.
+  Local disabling and removal remain available while sync is paused.
+  Approving an unchanged target leaves the shared version and writer intact.
+- When the fleet or local member identity changes, keep previous servers
+  local with their approval status intact. Drop old deletion markers and
+  borrowed tokens. Require an explicit action to share each server again.
 
 #### Credentials and removal
 
 - Only the host where the person signed in holds and rotates the refresh
   token. Other computers request a short-lived access token directly from
   that home over `PURPOSE_MCP` on first use, near expiry or once after a
-  401. Cache it in the local credential store. Fetch secret environment
-  values for stdio servers separately over the same session. Each host
-  reports whether the command exists locally.
+  401. Cache it in the local credential store. Only grant tokens with a
+  known expiry at most one hour away. Keep API keys, secret headers and
+  command environment secrets local to each computer.
+- Require local approval of received definitions before connecting or
+  launching a command. Bind secrets to the server ID and exact target.
+  A remote edit cannot grant local approval.
+- Include recent successful connections in the reply to a sync request.
+  Keep this transient status out of the settings and the fleet log.
 - Recheck membership before releasing credentials. As soon as a daemon
   learns of a removal, close that member's sessions and refuse new requests.
   Already issued access tokens may remain valid until expiry.
 - If the home is offline, use a valid cached token until it expires. If
   the home was removed, stop using its credentials immediately. When a new
   token is needed and the home is unavailable, show "waiting for HOST" and
-  **Move sign-in here**. A fresh browser sign-in updates the home member ID
-  in the server record.
+  **Move sign-in here**. Save the new credential before publishing the new
+  home member ID. Sign-out invalidates pending browser sign-ins on this host.
 
 Test mixed versions (including large fleet admission and removal), malformed
 and oversized frames, concurrent edits, deletion across reconnects, token
 rotation, offline expiry, moving a sign-in and removal during a session.
 
-## Open questions
+## Agent and mobile controls
 
-- Per-tool switches and per-agent server choice.
-- The same list in the iOS and Android settings.
+- Each server can limit the agents and tool names it allows. Check both
+  when listing tools and when forwarding a call.
+- Paired iOS and Android devices can list, enable, disable and sign out
+  approved servers. Keep executable approval and OAuth on the computer.

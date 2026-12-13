@@ -44,7 +44,7 @@ sheprd-diagnostics.workspace    = true
 sheprd-github.workspace         = true
 sheprd-review = { optional = true, workspace = true }
 sheprd-i18n.workspace           = true
-sheprd-mcp                      = { optional = true, workspace = true }
+sheprd-mcp = { optional = true, features = ["gateway"], workspace = true }
 sheprd-library.workspace        = true
 sheprd-memory.workspace         = true
 sheprd-mods.workspace           = true

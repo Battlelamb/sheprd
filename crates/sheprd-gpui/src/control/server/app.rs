@@ -287,7 +287,10 @@ pub(super) fn window(call: Call<WindowOp>, cx: &mut App) -> Response {
 }
 
 pub(super) fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
-    if matches!(call.op, UiOp::Settings { .. } | UiOp::Guide { .. }) {
+    if matches!(
+        call.op,
+        UiOp::Settings { .. } | UiOp::Guide { .. } | UiOp::Mcp { .. }
+    ) {
         let handle = match window_for(&call.caller, cx) {
             Ok(handle) => handle,
             Err(response) => return response,
@@ -299,7 +302,7 @@ pub(super) fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
         return crate::settings_window::guidance::apply(source, call.op, cx);
     }
     in_window(&call.caller, cx, |view, window, cx| match call.op {
-        UiOp::Settings { .. } | UiOp::Guide { .. } => {
+        UiOp::Settings { .. } | UiOp::Guide { .. } | UiOp::Mcp { .. } => {
             Response::error(ErrorCode::InvalidRequest, "Invalid UI operation")
         }
         UiOp::Traces {} => traces_reply(view),

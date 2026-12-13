@@ -59,10 +59,10 @@ fn expiring_oauth(token_endpoint: String) -> SavedCredential {
         refresh_token: Some(SecretString::from("refresh_me".to_owned())),
         expires_at: Some(Utc::now() - chrono::Duration::minutes(5)),
         client_id: Some("sheprd".into()),
+        api_url: Some(token_endpoint.clone()),
         token_endpoint: Some(token_endpoint),
         tenant: None,
         email: None,
-        api_url: None,
     }
 }
 

@@ -611,6 +611,10 @@ impl SettingsWindow {
         if section == Section::TextShortcuts {
             self.open_text_shortcuts_page(cx);
         }
+        #[cfg(feature = "mcp")]
+        if section == Section::Mcp {
+            self.open_gateway(cx);
+        }
         if section == Section::Providers {
             self.open_providers(cx);
         }

@@ -376,7 +376,7 @@ fn a_page_holds_the_bytes_the_library_kept_of_it() {
     let shown = parts
         .iter()
         .find_map(|part| match part {
-            Part::Html { code } => Some(code.source.to_string()),
+            Part::Html { code, .. } => Some(code.source.to_string()),
             _ => None,
         })
         .unwrap();

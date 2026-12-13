@@ -10,6 +10,8 @@ pub enum Error {
     },
     #[error("Could not tell where this sheprd executable is")]
     Executable,
+    #[error(transparent)]
+    Gateway(#[from] sheprd_mcp::gateway::Error),
     #[error("{name} is required")]
     Missing { name: &'static str },
     #[error("The MCP server is off; turn on MCP server in Sheprd's Settings > General")]

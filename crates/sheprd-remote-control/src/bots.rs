@@ -5,8 +5,10 @@
 mod acp;
 mod credentials;
 mod model;
+mod sandbox;
 mod store;
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
@@ -48,6 +50,10 @@ pub enum Error {
         "API key required for this provider. Save it in Bots or set the provider environment variable on this computer."
     )]
     Credentials,
+    #[error(
+        "This computer cannot isolate an ACP agent for bot chats. Use Claude CLI or a direct model provider, or install bwrap on Linux."
+    )]
+    Sandbox,
     #[error("Could not verify the host clock")]
     Clock,
 }
@@ -519,10 +525,10 @@ impl Profile {
         {
             return Err(Error::Invalid);
         }
-        if !self.endpoint.is_empty() {
-            if !self.backend.uses_endpoint() || !valid_endpoint(&self.endpoint) {
-                return Err(Error::Invalid);
-            }
+        if !self.endpoint.is_empty()
+            && (!self.backend.uses_endpoint() || !valid_endpoint(&self.endpoint))
+        {
+            return Err(Error::Invalid);
         }
         if !self.acp_command.is_empty() {
             if self.backend != Backend::Acp || self.acp_command.len() > 16 {

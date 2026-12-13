@@ -1,10 +1,17 @@
 //! Isolated text-only execution for built-in Sheprd ACP agents and custom ACP
-//! stdio commands. Every turn runs in a fresh empty temporary directory with no
-//! MCP servers, zero advertised ACP client capabilities, all permission
-//! requests denied, stripped Sheprd/Herdr environment variables, a hard
-//! wall-clock timeout, and process-group teardown on exit.
+//! stdio commands. Every turn runs inside an OS-level filesystem sandbox
+//! (`sandbox-exec` on macOS, `bwrap` on Linux, failing closed when unavailable
+//! unless built-in tools are disabled as with Claude `--tools ""`), in a fresh
+//! empty temporary directory with a cleared allowlisted environment, no MCP
+//! servers, zero advertised ACP client capabilities, all permission requests
+//! denied, deadline-bounded stdin writes, and cross-platform process-tree
+//! teardown.
 
-use super::{AgentInfo, Backend, Error, Result, Runtime, Turn, credentials::Credentials};
+use super::{
+    AgentInfo, Backend, Error, Result, Runtime, Turn,
+    credentials::Credentials,
+    sandbox::{self, ChildGuard, DeadlineWriter, TurnSandbox},
+};
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use sheprd_chat_protocol::Agent;
@@ -12,9 +19,9 @@ use sheprd_client::agent_manage::{find_program, search_path};
 use std::{
     ffi::{OsStr, OsString},
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Command,
     sync::mpsc::{self, RecvTimeoutError},
     thread,
     time::{Duration, Instant},
@@ -40,7 +47,7 @@ pub(super) fn installed_agents() -> Vec<AgentInfo> {
         .collect()
 }
 
-fn host_search_path() -> OsString {
+pub(super) fn host_search_path() -> OsString {
     let home = sheprd_client::local_path::home_dir();
     search_path(std::env::var_os("PATH").as_deref(), home.as_deref())
 }
@@ -66,7 +73,7 @@ pub(super) fn answer(
     question: &str,
     creds: &Credentials,
 ) -> Result<String> {
-    let sandbox = isolated_dir()?;
+    let turn_sandbox = TurnSandbox::create()?;
     let path = host_search_path();
     if !runtime.acp_command.is_empty() {
         let program = resolve_program(&runtime.acp_command[0], Some(&path))?;
@@ -75,27 +82,22 @@ pub(super) fn answer(
             .map(OsString::from)
             .collect();
         let prompt = format_conversation(system, turns, question);
-        return run_acp_stdio(
-            &program,
-            &args,
-            sandbox.path(),
-            &path,
-            &[],
-            &runtime.model,
-            &prompt,
-            TIMEOUT,
-        );
+        let cmd =
+            sandbox::build_command(&program, &args, &turn_sandbox, &[], &path, &[], false, true)?;
+        return run_acp_command(cmd, &turn_sandbox.cwd, &runtime.model, &prompt, TIMEOUT);
     }
 
     let agent: Agent = runtime.agent.parse().map_err(|_| Error::Model)?;
-    let extra_env = agent_provider_env(agent, creds);
     match agent {
         Agent::Claude => {
             if let Some(claude) = find_program("claude", Some(&path)) {
                 let prompt = format_turns_only(turns, question);
+                // Claude's `--tools ""` removes every file and shell tool, so
+                // passing ANTHROPIC_API_KEY cannot be exfiltrated via printenv.
+                let extra_env = claude_api_key_env(creds);
                 return run_claude_cli(
                     &claude,
-                    sandbox.path(),
+                    &turn_sandbox,
                     &path,
                     &extra_env,
                     system,
@@ -110,9 +112,8 @@ pub(super) fn answer(
                 let prompt = format_conversation(system, turns, question);
                 return run_codex_cli(
                     &codex,
-                    sandbox.path(),
+                    &turn_sandbox,
                     &path,
-                    &extra_env,
                     &runtime.model,
                     &prompt,
                     TIMEOUT,
@@ -136,34 +137,25 @@ pub(super) fn answer(
         })
         .ok_or(Error::Model)?;
     let prompt = format_conversation(system, turns, question);
-    run_acp_stdio(
-        &program,
-        &args,
-        sandbox.path(),
-        &path,
-        &extra_env,
-        &runtime.model,
-        &prompt,
-        TIMEOUT,
-    )
+    let cmd = sandbox::build_command(&program, &args, &turn_sandbox, &[], &path, &[], false, true)?;
+    run_acp_command(cmd, &turn_sandbox.cwd, &runtime.model, &prompt, TIMEOUT)
 }
 
-fn agent_provider_env(agent: Agent, creds: &Credentials) -> Vec<(String, String)> {
-    let mapping = match agent {
-        Agent::Claude => Some((Backend::Anthropic, "ANTHROPIC_API_KEY")),
-        Agent::Codex => Some((Backend::Openai, "OPENAI_API_KEY")),
-        Agent::Gemini | Agent::Antigravity => Some((Backend::Gemini, "GEMINI_API_KEY")),
-        _ => None,
-    };
-    let Some((provider, env_name)) = mapping else {
-        return Vec::new();
-    };
-    if std::env::var(env_name).is_ok_and(|v| !v.trim().is_empty()) {
-        return Vec::new();
+fn claude_api_key_env(creds: &Credentials) -> Vec<(String, String)> {
+    if let Ok(value) = std::env::var("ANTHROPIC_API_KEY") {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return vec![("ANTHROPIC_API_KEY".to_owned(), trimmed.to_owned())];
+        }
     }
     creds
-        .resolve(provider)
-        .map(|secret| vec![(env_name.to_owned(), secret.expose_secret().to_owned())])
+        .resolve(Backend::Anthropic)
+        .map(|secret| {
+            vec![(
+                "ANTHROPIC_API_KEY".to_owned(),
+                secret.expose_secret().to_owned(),
+            )]
+        })
         .unwrap_or_default()
 }
 
@@ -179,18 +171,6 @@ fn resolve_program(program: &str, path: Option<&OsStr>) -> Result<OsString> {
     find_program(program, path)
         .map(PathBuf::into_os_string)
         .ok_or(Error::Model)
-}
-
-fn isolated_dir() -> Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("sheprd-bot-acp-");
-    let dir = builder.tempdir()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(dir)
 }
 
 fn format_turns_only(turns: &[Turn], question: &str) -> String {
@@ -223,82 +203,10 @@ fn format_conversation(system: &str, turns: &[Turn], question: &str) -> String {
     out
 }
 
-fn sanitized_command(
-    program: &OsStr,
-    args: &[OsString],
-    cwd: &Path,
-    path: &OsStr,
-    extra_env: &[(String, String)],
-) -> Command {
-    let mut cmd = sheprd_client::new_command(program);
-    cmd.args(args)
-        .current_dir(cwd)
-        .env("PATH", path)
-        .env("NO_COLOR", "1")
-        .env("CLICOLOR", "0")
-        .env("TERM", "dumb")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    for (k, _) in std::env::vars_os() {
-        if let Some(name) = k.to_str()
-            && (name.starts_with("SHEPRD_")
-                || name.starts_with("HERDR_")
-                || matches!(name, "TMUX" | "TMUX_PANE"))
-        {
-            cmd.env_remove(&k);
-        }
-    }
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    cmd
-}
-
-struct ChildGuard(Option<Child>);
-
-impl ChildGuard {
-    fn new(child: Child) -> Self {
-        Self(Some(child))
-    }
-
-    fn as_mut(&mut self) -> Option<&mut Child> {
-        self.0.as_mut()
-    }
-
-    fn kill_now(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            kill_tree(&mut child);
-        }
-    }
-}
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        self.kill_now();
-    }
-}
-
-fn kill_tree(child: &mut Child) {
-    #[cfg(unix)]
-    if let Ok(raw) = i32::try_from(child.id())
-        && let Some(pid) = rustix::process::Pid::from_raw(raw)
-    {
-        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 #[allow(clippy::too_many_arguments)]
 fn run_claude_cli(
     program: &Path,
-    cwd: &Path,
+    turn_sandbox: &TurnSandbox,
     path: &OsStr,
     extra_env: &[(String, String)],
     system: &str,
@@ -308,6 +216,7 @@ fn run_claude_cli(
 ) -> Result<String> {
     let mut args: Vec<OsString> = [
         "-p",
+        "--restricted",
         "--output-format",
         "text",
         "--tools",
@@ -327,26 +236,29 @@ fn run_claude_cli(
         args.push("--model".into());
         args.push(model.into());
     }
-    let mut child = ChildGuard::new(
-        sanitized_command(program.as_os_str(), &args, cwd, path, extra_env)
-            .spawn()
-            .map_err(|_| Error::Model)?,
-    );
-    if let Some(mut stdin) = child.as_mut().and_then(|c| c.stdin.take()) {
-        let _ = stdin.write_all(prompt.as_bytes());
-    }
-    let stdout = child
-        .as_mut()
-        .and_then(|c| c.stdout.take())
-        .ok_or(Error::Model)?;
+    let cmd = sandbox::build_command(
+        program.as_os_str(),
+        &args,
+        turn_sandbox,
+        &[],
+        path,
+        extra_env,
+        true,
+        true,
+    )?;
+    let deadline = Instant::now() + timeout;
+    let mut child = ChildGuard::spawn(cmd)?;
+    let stdout = child.take_stdout().ok_or(Error::Model)?;
     let (tx, rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut buf = Vec::new();
         let res = stdout.take(MAX_REPLY_BYTES as u64).read_to_end(&mut buf);
         let _ = tx.send(res.map(|_| buf));
     });
-    let deadline = Instant::now() + timeout;
-    let status = wait_until(&mut child, deadline)?;
+    if let Some(stdin) = child.take_stdin() {
+        sandbox::write_all_and_close(stdin, prompt.as_bytes().to_vec(), deadline, &mut child)?;
+    }
+    let status = sandbox::wait_until(&mut child, deadline)?;
     if !status.success() {
         return Err(Error::Model);
     }
@@ -362,17 +274,27 @@ fn run_claude_cli(
 
 fn run_codex_cli(
     program: &Path,
-    cwd: &Path,
+    turn_sandbox: &TurnSandbox,
     path: &OsStr,
-    extra_env: &[(String, String)],
     model: &str,
     prompt: &str,
     timeout: Duration,
 ) -> Result<String> {
-    let out_dir = isolated_dir()?;
-    let reply_path = out_dir.path().join("reply.txt");
+    let reply_path = turn_sandbox.tmp.join("reply.txt");
     let mut args: Vec<OsString> = vec![
         "exec".into(),
+        "--disable".into(),
+        "shell_tool".into(),
+        "--disable".into(),
+        "unified_exec".into(),
+        "--disable".into(),
+        "apps".into(),
+        "--disable".into(),
+        "browser_use".into(),
+        "--disable".into(),
+        "computer_use".into(),
+        "-c".into(),
+        "approval_policy=\"never\"".into(),
         "--sandbox".into(),
         "read-only".into(),
         "--skip-git-repo-check".into(),
@@ -382,7 +304,7 @@ fn run_codex_cli(
         "--color".into(),
         "never".into(),
         "-C".into(),
-        cwd.as_os_str().to_owned(),
+        turn_sandbox.cwd.as_os_str().to_owned(),
         "-o".into(),
         reply_path.as_os_str().to_owned(),
     ];
@@ -391,17 +313,22 @@ fn run_codex_cli(
         args.push(model.into());
     }
     args.push("-".into());
-    let mut child = ChildGuard::new(
-        sanitized_command(program.as_os_str(), &args, cwd, path, extra_env)
-            .stdout(Stdio::null())
-            .spawn()
-            .map_err(|_| Error::Model)?,
-    );
-    if let Some(mut stdin) = child.as_mut().and_then(|c| c.stdin.take()) {
-        let _ = stdin.write_all(prompt.as_bytes());
-    }
+    let cmd = sandbox::build_command(
+        program.as_os_str(),
+        &args,
+        turn_sandbox,
+        &[],
+        path,
+        &[],
+        false,
+        false,
+    )?;
     let deadline = Instant::now() + timeout;
-    let status = wait_until(&mut child, deadline)?;
+    let mut child = ChildGuard::spawn(cmd)?;
+    if let Some(stdin) = child.take_stdin() {
+        sandbox::write_all_and_close(stdin, prompt.as_bytes().to_vec(), deadline, &mut child)?;
+    }
+    let status = sandbox::wait_until(&mut child, deadline)?;
     if !status.success() {
         return Err(Error::Model);
     }
@@ -415,53 +342,19 @@ fn run_codex_cli(
         .map_err(|_| Error::Model)
 }
 
-fn wait_until(child: &mut ChildGuard, deadline: Instant) -> Result<std::process::ExitStatus> {
-    loop {
-        let Some(proc) = child.as_mut() else {
-            return Err(Error::Model);
-        };
-        match proc.try_wait() {
-            Ok(Some(status)) => return Ok(status),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    child.kill_now();
-                    return Err(Error::Model);
-                }
-                thread::sleep(Duration::from_millis(25));
-            }
-            Err(_) => {
-                child.kill_now();
-                return Err(Error::Model);
-            }
-        }
-    }
-}
-
-/// Runs one isolated ACP v1 JSON-RPC 2.0 turn against `program` in `cwd`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn run_acp_stdio(
-    program: &OsStr,
-    args: &[OsString],
+/// Runs one isolated ACP v1 JSON-RPC 2.0 turn against `cmd` in `cwd`.
+pub(super) fn run_acp_command(
+    cmd: Command,
     cwd: &Path,
-    path: &OsStr,
-    extra_env: &[(String, String)],
     model: &str,
     prompt: &str,
     timeout: Duration,
 ) -> Result<String> {
-    let mut child = ChildGuard::new(
-        sanitized_command(program, args, cwd, path, extra_env)
-            .spawn()
-            .map_err(|_| Error::Model)?,
-    );
-    let mut stdin = child
-        .as_mut()
-        .and_then(|c| c.stdin.take())
-        .ok_or(Error::Model)?;
-    let stdout = child
-        .as_mut()
-        .and_then(|c| c.stdout.take())
-        .ok_or(Error::Model)?;
+    let deadline = Instant::now() + timeout;
+    let mut child = ChildGuard::spawn(cmd)?;
+    let stdin = child.take_stdin().ok_or(Error::Model)?;
+    let stdout = child.take_stdout().ok_or(Error::Model)?;
+    let mut writer = DeadlineWriter::new(stdin);
 
     let (tx, rx) = mpsc::sync_channel::<Option<Value>>(64);
     thread::spawn(move || {
@@ -486,38 +379,41 @@ pub(super) fn run_acp_stdio(
         let _ = tx.send(None);
     });
 
-    let deadline = Instant::now() + timeout;
-    let mut send = |value: &Value| -> Result<()> {
-        let line = serde_json::to_string(value).map_err(|_| Error::Model)?;
-        writeln!(stdin, "{line}").map_err(|_| Error::Model)?;
-        stdin.flush().map_err(|_| Error::Model)
-    };
-
     // 1. Handshake with zero client capabilities (no fs, no terminal, no elicitation).
-    send(&json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": 1,
-            "clientCapabilities": {},
-            "clientInfo": { "name": "sheprd-bots", "version": "1" }
-        }
-    }))?;
-    let _init = wait_for_response(&rx, &mut send, 1, deadline, None)?;
+    send_json(
+        &writer,
+        &mut child,
+        deadline,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": 1,
+                "clientCapabilities": {},
+                "clientInfo": { "name": "sheprd-bots", "version": "1" }
+            }
+        }),
+    )?;
+    let _init = wait_for_response(&rx, &writer, &mut child, 1, deadline, None)?;
 
     // 2. Open an isolated session in the empty temp dir with no MCP servers.
     let cwd_str = cwd.to_str().ok_or(Error::Model)?;
-    send(&json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "session/new",
-        "params": {
-            "cwd": cwd_str,
-            "mcpServers": []
-        }
-    }))?;
-    let opened = wait_for_response(&rx, &mut send, 2, deadline, None)?;
+    send_json(
+        &writer,
+        &mut child,
+        deadline,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "session/new",
+            "params": {
+                "cwd": cwd_str,
+                "mcpServers": []
+            }
+        }),
+    )?;
+    let opened = wait_for_response(&rx, &writer, &mut child, 2, deadline, None)?;
     let session_id = opened
         .get("sessionId")
         .and_then(Value::as_str)
@@ -525,7 +421,7 @@ pub(super) fn run_acp_stdio(
         .ok_or(Error::Model)?
         .to_owned();
 
-    // 3. Apply optional model override if requested and advertised.
+    // 3. Apply model override strictly: never silently fall back to another model.
     if !model.is_empty() {
         let model_config_id = opened
             .get("configOptions")
@@ -540,48 +436,74 @@ pub(super) fn run_acp_stdio(
                 })
             });
         if let Some(config_id) = model_config_id {
-            send(&json!({
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "session/set_config_option",
-                "params": {
-                    "sessionId": session_id,
-                    "configId": config_id,
-                    "value": model
-                }
-            }))?;
-            let _ = wait_for_response(&rx, &mut send, 3, deadline, None);
+            send_json(
+                &writer,
+                &mut child,
+                deadline,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "session/set_config_option",
+                    "params": {
+                        "sessionId": session_id,
+                        "configId": config_id,
+                        "value": model
+                    }
+                }),
+            )?;
+            wait_for_response(&rx, &writer, &mut child, 3, deadline, None)?;
         } else if opened.get("models").is_some() {
-            send(&json!({
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "session/set_model",
-                "params": {
-                    "sessionId": session_id,
-                    "modelId": model
-                }
-            }))?;
-            let _ = wait_for_response(&rx, &mut send, 3, deadline, None);
+            send_json(
+                &writer,
+                &mut child,
+                deadline,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "session/set_model",
+                    "params": {
+                        "sessionId": session_id,
+                        "modelId": model
+                    }
+                }),
+            )?;
+            wait_for_response(&rx, &writer, &mut child, 3, deadline, None)?;
+        } else {
+            return Err(Error::Model);
         }
     }
 
     // 4. Send the single text prompt and collect agent_message_chunk text updates.
-    send(&json!({
-        "jsonrpc": "2.0",
-        "id": 4,
-        "method": "session/prompt",
-        "params": {
-            "sessionId": session_id,
-            "prompt": [{ "type": "text", "text": prompt }]
-        }
-    }))?;
+    send_json(
+        &writer,
+        &mut child,
+        deadline,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": session_id,
+                "prompt": [{ "type": "text", "text": prompt }]
+            }
+        }),
+    )?;
     let mut reply = String::new();
-    let _done = wait_for_response(&rx, &mut send, 4, deadline, Some(&mut reply))?;
+    let _done = wait_for_response(&rx, &writer, &mut child, 4, deadline, Some(&mut reply))?;
 
-    // Explicitly close stdin and tear down the child process group.
-    drop(stdin);
+    writer.close();
     child.kill_now();
     Ok(reply.trim().to_owned())
+}
+
+fn send_json(
+    writer: &DeadlineWriter,
+    child: &mut ChildGuard,
+    deadline: Instant,
+    value: &Value,
+) -> Result<()> {
+    let bytes = serde_json::to_vec(value).map_err(|_| Error::Model)?;
+    writer.write_line(bytes, deadline, child)
 }
 
 fn read_bounded_line(
@@ -619,7 +541,8 @@ fn read_bounded_line(
 
 fn wait_for_response(
     rx: &mpsc::Receiver<Option<Value>>,
-    send: &mut impl FnMut(&Value) -> Result<()>,
+    writer: &DeadlineWriter,
+    child: &mut ChildGuard,
     target_id: i64,
     deadline: Instant,
     mut reply: Option<&mut String>,
@@ -627,11 +550,13 @@ fn wait_for_response(
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
+            child.kill_now();
             return Err(Error::Model);
         }
         let msg = match rx.recv_timeout(remaining) {
             Ok(Some(value)) => value,
             Ok(None) | Err(RecvTimeoutError::Disconnected) | Err(RecvTimeoutError::Timeout) => {
+                child.kill_now();
                 return Err(Error::Model);
             }
         };
@@ -644,17 +569,27 @@ fn wait_for_response(
         {
             if method == "session/request_permission" {
                 let outcome = reject_permission_outcome(obj.get("params"));
-                send(&json!({
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": { "outcome": outcome }
-                }))?;
+                send_json(
+                    writer,
+                    child,
+                    deadline,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": { "outcome": outcome }
+                    }),
+                )?;
             } else {
-                send(&json!({
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": { "code": -32601, "message": "Not permitted in bot chat" }
-                }))?;
+                send_json(
+                    writer,
+                    child,
+                    deadline,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": { "code": -32601, "message": "Not permitted in bot chat" }
+                    }),
+                )?;
             }
             continue;
         }

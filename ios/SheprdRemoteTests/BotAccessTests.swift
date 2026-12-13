@@ -23,6 +23,8 @@ final class BotAccessTests: XCTestCase {
         XCTAssertEqual(page.providers.first?.backend, .anthropic)
         XCTAssertEqual(page.agents.first?.id, "claude")
         XCTAssertEqual(BotCommandTokens.parse(#"my-acp --mode "text only""#), ["my-acp", "--mode", "text only"])
+        let original = ["my-acp", "don't", #"say "hi""#, #"a\b"#, "two words", "--flag"]
+        XCTAssertEqual(BotCommandTokens.parse(BotCommandTokens.format(original)), original)
     }
 
     func testRecipientSignsOnlyTheInnerRequest() throws {

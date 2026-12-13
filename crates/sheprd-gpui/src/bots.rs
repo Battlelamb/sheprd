@@ -81,8 +81,22 @@ fn parse_command_tokens(raw: &str) -> Vec<String> {
     let mut chars = raw.chars().peekable();
     while let Some(c) = chars.next() {
         match quote {
+            Some('"') if c == '\\' => match chars.peek().copied() {
+                Some(next @ ('"' | '\\')) => {
+                    chars.next();
+                    current.push(next);
+                }
+                _ => current.push('\\'),
+            },
             Some(q) if c == q => quote = None,
             Some(_) => current.push(c),
+            None if c == '\\' => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                } else {
+                    current.push('\\');
+                }
+            }
             None if c == '\'' || c == '"' => quote = Some(c),
             None if c.is_whitespace() => {
                 if !current.is_empty() {
@@ -102,8 +116,20 @@ fn format_command_tokens(tokens: &[String]) -> String {
     tokens
         .iter()
         .map(|t| {
-            if t.chars().any(char::is_whitespace) {
-                format!("\"{t}\"")
+            let needs_quotes = t.is_empty()
+                || t.chars()
+                    .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'));
+            if needs_quotes {
+                let mut out = String::with_capacity(t.len() + 2);
+                out.push('"');
+                for c in t.chars() {
+                    if matches!(c, '"' | '\\') {
+                        out.push('\\');
+                    }
+                    out.push(c);
+                }
+                out.push('"');
+                out
             } else {
                 t.clone()
             }
@@ -516,9 +542,15 @@ mod tests {
             parse_command_tokens("my-acp --mode \"text only\" --flag"),
             vec!["my-acp", "--mode", "text only", "--flag"]
         );
-        assert_eq!(
-            format_command_tokens(&["my-acp".into(), "text only".into()]),
-            "my-acp \"text only\""
-        );
+        let original = vec![
+            "my-acp".to_owned(),
+            "don't".to_owned(),
+            "say \"hi\"".to_owned(),
+            r"a\b".to_owned(),
+            "two words".to_owned(),
+            "--flag".to_owned(),
+        ];
+        let formatted = format_command_tokens(&original);
+        assert_eq!(parse_command_tokens(&formatted), original);
     }
 }

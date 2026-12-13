@@ -107,9 +107,36 @@ enum BotCommandTokens {
         var tokens: [String] = []
         var current = ""
         var quote: Character?
-        for c in raw {
+        var it = raw.makeIterator()
+        var pending: Character?
+        func nextChar() -> Character? {
+            if let p = pending { pending = nil; return p }
+            return it.next()
+        }
+        while let c = nextChar() {
             if let q = quote {
-                if c == q { quote = nil } else { current.append(c) }
+                if q == "\"" && c == "\\" {
+                    if let next = nextChar() {
+                        if next == "\"" || next == "\\" {
+                            current.append(next)
+                        } else {
+                            current.append("\\")
+                            pending = next
+                        }
+                    } else {
+                        current.append("\\")
+                    }
+                } else if c == q {
+                    quote = nil
+                } else {
+                    current.append(c)
+                }
+            } else if c == "\\" {
+                if let next = nextChar() {
+                    current.append(next)
+                } else {
+                    current.append("\\")
+                }
             } else if c == "\"" || c == "'" {
                 quote = c
             } else if c.isWhitespace {
@@ -123,7 +150,14 @@ enum BotCommandTokens {
     }
 
     static func format(_ tokens: [String]) -> String {
-        tokens.map { $0.contains(where: \.isWhitespace) ? "\"\($0)\"" : $0 }.joined(separator: " ")
+        tokens.map { token in
+            let needsQuotes = token.isEmpty || token.contains(where: { $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == "\\" })
+            guard needsQuotes else { return token }
+            let escaped = token
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
+        }.joined(separator: " ")
     }
 }
 

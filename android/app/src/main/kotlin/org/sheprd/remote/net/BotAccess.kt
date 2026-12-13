@@ -48,10 +48,28 @@ internal fun parseCommandTokens(raw: String): List<String> {
     val tokens = mutableListOf<String>()
     val current = StringBuilder()
     var quote: Char? = null
-    for (c in raw) {
+    var i = 0
+    while (i < raw.length) {
+        val c = raw[i]
         when {
+            quote == '"' && c == '\\' -> {
+                if (i + 1 < raw.length && (raw[i + 1] == '"' || raw[i + 1] == '\\')) {
+                    current.append(raw[i + 1])
+                    i += 2
+                    continue
+                }
+                current.append('\\')
+            }
             quote != null && c == quote -> quote = null
             quote != null -> current.append(c)
+            c == '\\' -> {
+                if (i + 1 < raw.length) {
+                    current.append(raw[i + 1])
+                    i += 2
+                    continue
+                }
+                current.append('\\')
+            }
             c == '"' || c == '\'' -> quote = c
             c.isWhitespace() -> if (current.isNotEmpty()) {
                 tokens += current.toString()
@@ -59,13 +77,18 @@ internal fun parseCommandTokens(raw: String): List<String> {
             }
             else -> current.append(c)
         }
+        i += 1
     }
     if (current.isNotEmpty()) tokens += current.toString()
     return tokens
 }
 
 internal fun formatCommandTokens(tokens: List<String>): String =
-    tokens.joinToString(" ") { if (it.any(Char::isWhitespace)) "\"$it\"" else it }
+    tokens.joinToString(" ") { token ->
+        val needsQuotes = token.isEmpty() || token.any { it.isWhitespace() || it == '"' || it == '\'' || it == '\\' }
+        if (!needsQuotes) token
+        else "\"" + token.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    }
 
 @Serializable internal data class BotChallenge(val nonce: String)
 @Serializable internal data class BotPage(

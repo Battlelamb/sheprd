@@ -626,56 +626,71 @@ fn isolated_acp_runner_denies_permissions_refuses_fs_and_returns_text() -> Resul
 
     let root = tempfile::tempdir()?;
     let d = root.path();
+    let canary = d.join("host-secret.txt");
+    std::fs::write(&canary, "top-secret-canary")?;
+    let escaped = d.join("escaped.txt");
     let script_path = d.join("mock-acp.sh");
     // A minimal POSIX shell ACP server that:
-    // 1. Verifies initialize has empty clientCapabilities and no SHEPRD/HERDR env vars
+    // 1. Verifies initialize has empty clientCapabilities and no host secret env vars
     // 2. Opens a session in the empty temp dir
     // 3. During session/prompt, asks for permission AND tries fs/read_text_file,
     //    verifying both are denied/refused, then emits agent_message_chunk text.
-    let script = r#"#!/bin/sh
+    let script = format!(
+        r#"#!/bin/sh
 set -eu
-if [ -n "${SHEPRD_TEST_SECRET:-}" ] || [ -n "${HERDR_TEST_SECRET:-}" ]; then
+if [ -n "${{SHEPRD_TEST_SECRET:-}}" ] || [ -n "${{HERDR_TEST_SECRET:-}}" ] || [ -n "${{OPENAI_API_KEY:-}}" ]; then
   exit 1
+fi
+if [ "${{CHECK_OS_SANDBOX:-0}}" = "1" ]; then
+  if cat "{canary}" >/dev/null 2>&1; then
+    exit 6
+  fi
+  if touch "{escaped}" >/dev/null 2>&1; then
+    exit 7
+  fi
 fi
 while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*)
       case "$line" in
-        *'"clientCapabilities":{}'*) ;;
+        *'"clientCapabilities":{{}}'*) ;;
         *) exit 2 ;;
       esac
-      printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+      printf '%s\n' '{{"jsonrpc":"2.0","id":1,"result":{{"protocolVersion":1,"agentCapabilities":{{}}}}}}'
       ;;
     *'"method":"session/new"'*)
-      # Verify cwd is an empty temp directory.
       if [ -n "$(ls -A .)" ]; then
         exit 3
       fi
-      printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-bot-1"}}'
+      printf '%s\n' '{{"jsonrpc":"2.0","id":2,"result":{{"sessionId":"s-bot-1"}}}}'
       ;;
     *'"method":"session/prompt"'*)
-      printf '%s\n' '{"jsonrpc":"2.0","id":90,"method":"session/request_permission","params":{"sessionId":"s-bot-1","toolCall":{"toolCallId":"t1","title":"Shell"},"options":[{"optionId":"allow","kind":"allow_once"},{"optionId":"deny","kind":"reject_once"}]}}'
+      printf '%s\n' '{{"jsonrpc":"2.0","id":90,"method":"session/request_permission","params":{{"sessionId":"s-bot-1","toolCall":{{"toolCallId":"t1","title":"Shell"}},"options":[{{"optionId":"allow","kind":"allow_once"}},{{"optionId":"deny","kind":"reject_once"}}]}}}}'
       IFS= read -r perm_resp
       case "$perm_resp" in
         *'"optionId":"deny"'*) ;;
         *) exit 4 ;;
       esac
-      printf '%s\n' '{"jsonrpc":"2.0","id":91,"method":"fs/read_text_file","params":{"path":"/etc/passwd"}}'
+      printf '%s\n' '{{"jsonrpc":"2.0","id":91,"method":"fs/read_text_file","params":{{"path":"/etc/passwd"}}}}'
       IFS= read -r fs_resp
       case "$fs_resp" in
         *'"error"'*'-32601'*) ;;
         *) exit 5 ;;
       esac
-      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-bot-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello from "}}}}'
-      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-bot-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"isolated ACP"}}}}'
-      printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+      printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s-bot-1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"Hello from "}}}}}}}}'
+      printf '%s\n' '{{"jsonrpc":"2.0","method":"session/update","params":{{"sessionId":"s-bot-1","update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"isolated ACP"}}}}}}}}'
+      printf '%s\n' '{{"jsonrpc":"2.0","id":4,"result":{{"stopReason":"end_turn"}}}}'
       ;;
   esac
 done
-"#;
+"#,
+        canary = canary.display(),
+        escaped = escaped.display()
+    );
     std::fs::write(&script_path, script)?;
     std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755))?;
 
+    let path = acp::host_search_path();
     let creds = credentials::Credentials::isolated(d.join("sheprd-config"));
     let key = SigningKey::from_slice(&[6; 32]).map_err(|_| Error::Key)?;
     let bot = owner_with(
@@ -719,7 +734,125 @@ done
         "text": "Say hello"
     })
     .to_string();
-    let answered = recipient_with(d, signed(g, &key, &send_body), &creds)?;
-    assert_eq!(answered.chats[0].turns[0].answer, "Hello from isolated ACP");
+
+    if sandbox::os_sandbox_available(Some(&path)) {
+        let answered = recipient_with(d, signed(g, &key, &send_body), &creds)?;
+        assert_eq!(answered.chats[0].turns[0].answer, "Hello from isolated ACP");
+
+        // Directly verify the OS sandbox denies reading host canary & writing outside cwd.
+        let turn_sb = sandbox::TurnSandbox::create()?;
+        let mut cmd = sandbox::build_command(
+            script_path.as_os_str(),
+            &[],
+            &turn_sb,
+            &[],
+            &path,
+            &[],
+            false,
+            true,
+        )?;
+        cmd.env("CHECK_OS_SANDBOX", "1");
+        let reply = acp::run_acp_command(
+            cmd,
+            &turn_sb.cwd,
+            "",
+            "check sandbox",
+            std::time::Duration::from_secs(10),
+        )?;
+        assert_eq!(reply, "Hello from isolated ACP");
+        assert!(!escaped.exists());
+    } else {
+        // Without an OS sandbox, ACP turns must fail closed rather than run unsandboxed.
+        let err = recipient_with(d, signed(g, &key, &send_body), &creds);
+        assert!(matches!(err, Err(Error::Sandbox | Error::Model)));
+
+        // Still verify the ACP protocol handler itself.
+        let turn_sb = sandbox::TurnSandbox::create()?;
+        let cmd =
+            sandbox::build_unsandboxed_test_command(script_path.as_os_str(), &[], &turn_sb, &path);
+        let reply = acp::run_acp_command(
+            cmd,
+            &turn_sb.cwd,
+            "",
+            "protocol check",
+            std::time::Duration::from_secs(10),
+        )?;
+        assert_eq!(reply, "Hello from isolated ACP");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn rejected_acp_model_override_aborts_turn_without_prompting() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir()?;
+    let script_path = root.path().join("reject-model.sh");
+    let script = r#"#!/bin/sh
+set -eu
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+      ;;
+    *'"method":"session/new"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"availableModels":[]}}}'
+      ;;
+    *'"method":"session/set_model"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"unknown model"}}'
+      ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"should not run"}}}}'
+      printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+      ;;
+  esac
+done
+"#;
+    std::fs::write(&script_path, script)?;
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755))?;
+    let turn_sb = sandbox::TurnSandbox::create()?;
+    let path = acp::host_search_path();
+    let cmd =
+        sandbox::build_unsandboxed_test_command(script_path.as_os_str(), &[], &turn_sb, &path);
+    let result = acp::run_acp_command(
+        cmd,
+        &turn_sb.cwd,
+        "nonexistent-model",
+        "hello",
+        std::time::Duration::from_secs(10),
+    );
+    assert!(matches!(result, Err(Error::Model)));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn stalled_agent_write_hits_deadline_and_terminates_child() -> Result<()> {
+    use std::time::{Duration, Instant};
+
+    let turn_sb = sandbox::TurnSandbox::create()?;
+    let path = acp::host_search_path();
+    let cmd = sandbox::build_unsandboxed_test_command(
+        std::ffi::OsStr::new("/bin/sleep"),
+        &[std::ffi::OsString::from("30")],
+        &turn_sb,
+        &path,
+    );
+    let start = Instant::now();
+    let huge_prompt = "x".repeat(512 * 1024);
+    let result = acp::run_acp_command(
+        cmd,
+        &turn_sb.cwd,
+        "",
+        &huge_prompt,
+        Duration::from_millis(200),
+    );
+    assert!(matches!(result, Err(Error::Model)));
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "write deadline did not stop stalled child: {:?}",
+        start.elapsed()
+    );
     Ok(())
 }

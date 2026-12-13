@@ -37,15 +37,21 @@ apply. Sending, deleting, inviting and revoking stay in the interactive UI.
   - **ACP agents**: any installed built-in Sheprd agent (`antigravity`,
     `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`)
     or a custom ACP stdio command (`acp_command`, executed directly as argv
-    without a shell). Each turn runs in a fresh empty temporary directory with
-    no MCP servers, zero advertised ACP client capabilities (`fs` and `terminal`
-    disabled), every `session/request_permission` request denied, all other
-    agent-to-client RPC methods refused, Sheprd/Herdr environment variables
-    stripped, and process-group teardown on completion or timeout. For `claude`
-    and `codex` CLIs, Sheprd uses their non-interactive locked-down modes
-    (`--tools "" --strict-mcp-config --permission-mode dontAsk --no-session-persistence`
-    for Claude; `exec --sandbox read-only --ephemeral --ignore-user-config --ignore-rules`
-    for Codex) when installed, and falls back to their ACP adapters otherwise.
+    without a shell). Each turn runs inside an OS-level filesystem sandbox
+    (`sandbox-exec` on macOS, `bwrap` on Linux) that blocks reading the host
+    home directory and blocks writes outside a fresh empty `0700` temporary
+    directory, with a cleared allowlisted environment (no host API keys,
+    tokens, or Sheprd/Herdr variables), no MCP servers, zero advertised ACP
+    client capabilities (`fs` and `terminal` disabled), every
+    `session/request_permission` request denied, all other agent-to-client RPC
+    methods refused, deadline-bounded stdin writes, and full process-tree
+    teardown (Unix process groups and Windows Job Objects). For `claude`,
+    Sheprd passes `--restricted --tools "" --strict-mcp-config --disable-slash-commands --permission-mode dontAsk --no-session-persistence`
+    (disabling all built-in tools); for `codex`, Sheprd disables shell/app/browser
+    tools (`--disable shell_tool --disable unified_exec --disable apps --disable browser_use --disable computer_use -c approval_policy="never" --sandbox read-only --ephemeral --ignore-user-config --ignore-rules`)
+    in addition to the OS sandbox. Hosts without an OS sandbox (Windows, or
+    Linux without `bwrap`) fail closed for ACP agents that cannot disable
+    built-in tools; use Claude CLI or a direct model provider there.
     Check your chosen provider's or agent's data and billing policies before
     enabling sharing. The profile and last six completed exchanges go into each
     turn. Model output is plain text.

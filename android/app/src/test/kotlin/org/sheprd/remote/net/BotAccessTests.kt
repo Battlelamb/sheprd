@@ -29,5 +29,7 @@ class BotAccessTests {
         assertEquals("anthropic", page.providers.single().backend)
         assertEquals("claude", page.agents.single().id)
         assertEquals(listOf("my-acp", "--mode", "text only"), parseCommandTokens("""my-acp --mode "text only""""))
+        val original = listOf("my-acp", "don't", """say "hi"""", """a\b""", "two words", "--flag")
+        assertEquals(original, parseCommandTokens(formatCommandTokens(original)))
     }
 }

@@ -183,11 +183,18 @@ struct BotsView: View {
                         ForEach(agents) { a in
                             Text(a.installed ? a.name : "\(a.name) (not installed)").tag(a.id)
                         }
-                    }.disabled(runtimeLocked)
+                    }
+                    .disabled(runtimeLocked)
+                    .onChange(of: profile.agent) { _, next in
+                        if profile.backend == .acp && !next.isEmpty { acpCommandText = "" }
+                    }
                 } else {
                     TextField("ACP agent ID (e.g. claude, codex, gemini)", text: $profile.agent)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .disabled(runtimeLocked)
+                        .onChange(of: profile.agent) { _, next in
+                            if profile.backend == .acp && !next.isEmpty { acpCommandText = "" }
+                        }
                 }
                 TextField("Custom ACP command (optional, e.g. my-acp --acp)", text: $acpCommandText)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)

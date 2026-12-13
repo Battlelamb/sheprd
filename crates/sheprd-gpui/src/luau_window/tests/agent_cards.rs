@@ -62,6 +62,14 @@ fn agent(pane: &str, title: &str, status: &str, focused: bool) -> Data {
 /// The agent cards the three-pane window draws under the sidebar layout
 /// called `layout`, in list order.
 fn rendered(layout: &str) -> Vec<Stack> {
+    let view = view_in("three_pane", "settled_agents", layout);
+    let mut found = Vec::new();
+    cards(&view, &mut found);
+    found.into_iter().cloned().collect()
+}
+
+/// What the mod in `slot` draws in the window layout `window`.
+fn view_in(window: &str, slot: &str, layout: &str) -> Node {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
     workspace.set_host(
@@ -121,16 +129,39 @@ fn rendered(layout: &str) -> Vec<Stack> {
     workspace.send(
         "shell",
         "shell",
-        Data::map([("set_window_layout", "three_pane".into())]),
+        Data::map([("set_window_layout", window.into())]),
     );
     workspace.flush();
-    let view = workspace
-        .slot("settled_agents")
+    workspace
+        .slot(slot)
         .and_then(|slot| slot.view())
-        .unwrap_or_else(|| panic!("missing settled_agents view"));
-    let mut found = Vec::new();
-    cards(view, &mut found);
-    found.into_iter().cloned().collect()
+        .cloned()
+        .unwrap_or_else(|| panic!("missing {slot} view in {window}"))
+}
+
+/// Every stack of `node` that casts a shadow.
+fn shadowed<'a>(node: &'a Node, found: &mut Vec<&'a Stack>) {
+    match node {
+        Node::Stack(stack) => {
+            if stack.look.style.shadow.is_some() {
+                found.push(stack);
+            }
+            for child in &stack.children {
+                shadowed(child, found);
+            }
+        }
+        Node::Split(split) => {
+            for child in split.panes.iter().flat_map(|pane| &pane.children) {
+                shadowed(child, found);
+            }
+        }
+        Node::List(list) => {
+            for row in &list.rows {
+                shadowed(row, found);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The one card that lifts, after checking every card's common frame.
@@ -224,4 +255,54 @@ fn normal_rounded_joins_a_sections_cards_into_one_block() {
         vec![Some((12., 4.)), Some((4., 4.)), Some((4., 12.))],
         "the section's ends are round and its joins tight"
     );
+}
+
+#[test]
+fn board_and_grid_layouts_draw_android_cards_without_outlines() {
+    for (window, slot) in [
+        ("war_room", "war_room"),
+        ("agent_arena", "agent_arena"),
+        ("swarm_radar", "swarm_radar"),
+        ("pipeline", "pipeline"),
+        ("host_matrix", "host_matrix"),
+        ("project_dock", "project_dock"),
+        ("host_dock", "host_dock"),
+        ("issue_ledger", "issue_ledger"),
+    ] {
+        let view = view_in(window, slot, "normal");
+        let mut found = Vec::new();
+        cards(&view, &mut found);
+        assert!(!found.is_empty(), "{window}: draws agent cards");
+        for card in &found {
+            let style = &card.look.style;
+            assert!(style.border.is_none(), "{window}: no card is outlined");
+            assert_eq!(
+                card.frame.gap, None,
+                "{window}: the card's gap is its style's"
+            );
+        }
+        let lifted = found
+            .iter()
+            .filter(|card| card.look.style.shadow.is_some())
+            .count();
+        assert_eq!(lifted, 1, "{window}: the selected card lifts");
+    }
+}
+
+#[test]
+fn row_layouts_lift_the_selected_row_instead_of_outlining_it() {
+    for (window, slot) in [
+        ("chrono_river", "chrono_river"),
+        ("spaces_peek", "spaces_peek"),
+    ] {
+        let view = view_in(window, slot, "normal");
+        let mut found = Vec::new();
+        shadowed(&view, &mut found);
+        assert_eq!(found.len(), 1, "{window}: only the selected row lifts");
+        let style = &found[0].look.style;
+        assert!(
+            style.background.is_some(),
+            "{window}: it takes the editor background"
+        );
+    }
 }

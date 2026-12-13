@@ -147,9 +147,54 @@ impl AgentProcess {
             if let Ok(Some(_)) = rustix::io::retry_on_intr(|| waitid(WaitId::Pid(pid), flags)) {
                 return self.finish();
             }
-            // A concurrent stop may already have collected the status.
-            // Some hosts also restrict waitid but still allow waitpid.
         }
+        self.wait_fallback()
+    }
+
+    /// A restricted host may reject blocking waitid. Child::try_wait would
+    /// reap the leader and release its group ID before we could stop tools.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn wait_fallback(&self) -> std::io::Result<ExitStatus> {
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::{
+                event::{PollFd, PollFlags, poll},
+                process::{Pid, PidfdFlags, pidfd_open},
+            };
+            // Open under the ownership lock, then let stop race the poll.
+            let fd = match &*self.lock() {
+                Leader::Reaped(status) => return Ok(*status),
+                Leader::Owned(child) => pidfd_open(Pid::from_child(child), PidfdFlags::empty()),
+            };
+            if let Ok(fd) = fd {
+                let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+                if rustix::io::retry_on_intr(|| poll(&mut fds, None)).is_ok()
+                    && fds[0].revents().contains(PollFlags::IN)
+                {
+                    return self.finish();
+                }
+            }
+        }
+        self.poll_exit()
+    }
+
+    /// If nonblocking observation also fails, leave ownership intact for
+    /// stop instead of reaping early.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn poll_exit(&self) -> std::io::Result<ExitStatus> {
+        loop {
+            match &*self.lock() {
+                Leader::Reaped(status) => return Ok(*status),
+                Leader::Owned(child) if exited(child)? => break,
+                Leader::Owned(_) => {}
+            }
+            thread::sleep(POLL);
+        }
+        self.finish()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    fn wait_fallback(&self) -> std::io::Result<ExitStatus> {
         loop {
             {
                 let mut leader = self.lock();

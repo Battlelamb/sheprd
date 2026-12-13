@@ -15,6 +15,8 @@ struct PaneKey: Codable, Hashable, Sendable {
 @Observable
 final class ChatStore {
     let key: PaneKey
+    /// One line of the unsent composer, never included in a review prompt.
+    var draftPreview = ""
     private(set) var transcript: Transcript?
     private(set) var cursor: Cursor?
     private(set) var connected = false

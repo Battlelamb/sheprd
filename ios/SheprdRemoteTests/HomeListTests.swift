@@ -331,37 +331,36 @@ final class HomeListTests: XCTestCase {
     }
 
     func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {
-        guard let base = rows().compactMap({ row -> TerminalItem? in
-            if case let .agent(item) = row { return item }
-            return nil
-        }).first else {
-            return XCTFail("the demo lists a terminal agent")
-        }
+        // The demo can contain only plain shells. Supply the detected agent this test needs.
+        let json = """
+        {"id":"w1","label":"app","cwd":"/tmp/app","chats":[],"terminals":[
+            {"tab":"t1","label":"tests","zoomed":false,"panes":[{"pane":"p1","focused":true}],
+             "agent":{"name":"claude","status":"working","pane":"p1","title":"Run suite","preview":"14 passed"}}
+        ]}
+        """
+        let workspace = try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+        let named = try XCTUnwrap(workspace.terminals.first)
 
         // Custom tab name stays visible alongside screen preview when grouped under workspace.
-        var named = base.terminal
-        named.label = "tests"
-        named.agent?.title = "Run suite"
-        named.agent?.preview = "14 passed"
-        let namedItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: named)
+        let namedItem = TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: named)
         XCTAssertEqual(RowText.terminalPreview(of: namedItem, showsWorkspace: false), "tests · 14 passed")
         XCTAssertEqual(RowText.terminalPreview(of: namedItem, showsWorkspace: true), "14 passed")
 
         // Numbered or duplicate tab labels are omitted rather than repeated.
         var numbered = named
         numbered.label = "2"
-        let numberedItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: numbered)
+        let numberedItem = TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: numbered)
         XCTAssertEqual(RowText.terminalPreview(of: numberedItem, showsWorkspace: false), "14 passed")
 
         var duplicate = named
         duplicate.label = "Run suite"
-        let duplicateItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: duplicate)
+        let duplicateItem = TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: duplicate)
         XCTAssertEqual(RowText.terminalPreview(of: duplicateItem, showsWorkspace: false), "14 passed")
 
         // Without a screen preview, the custom tab label stands on its own.
         var noPreview = named
         noPreview.agent?.preview = nil
-        let noPreviewItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: noPreview)
+        let noPreviewItem = TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: noPreview)
         XCTAssertEqual(RowText.terminalPreview(of: noPreviewItem, showsWorkspace: false), "tests")
     }
 

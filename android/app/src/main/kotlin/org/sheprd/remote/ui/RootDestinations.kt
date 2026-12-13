@@ -70,7 +70,7 @@ internal fun agentFront(
         is DetailRoute.Diff -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
         DetailRoute.Projects, is DetailRoute.PullRequest, is DetailRoute.Issue -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
         // No `control::phone::Screen` names the Library.
-        is DetailRoute.Library -> null
+        is DetailRoute.Library, is DetailRoute.Files, is DetailRoute.Automations -> null
     }
 }
 
@@ -80,6 +80,7 @@ internal class TabRootActions(
     val onOpenChat: (PaneKey, String) -> Unit,
     val onOpenTerm: (PaneKey, String) -> Unit,
     val onOpenWorkspace: (WorkspaceKey) -> Unit,
+    val onOpenAutomations: (String) -> Unit,
     val onOpenComputer: (String) -> Unit,
     val onOpenPullRequest: (GitHubPullSummary) -> Unit,
     val onOpenProjects: () -> Unit,
@@ -140,6 +141,7 @@ internal fun TabRootContent(
             onDismissFailedDeploy = actions.onDismissFailedDeploy,
             onOpenWorkspace = actions.onOpenWorkspace,
             onOpenComputer = actions.onOpenComputer,
+            onOpenAutomations = actions.onOpenAutomations,
             onNewProject = actions.onNewProject,
             onNewWorkspace = actions.onNewWorkspace,
         )
@@ -194,6 +196,8 @@ internal fun DetailContent(
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
             onOpenPullRequest = { onPush(DetailRoute.PullRequest(it)) },
             onOpenIssue = { onPush(DetailRoute.Issue(it)) },
+            onWatch = { pr -> onPush(DetailRoute.Automations(route.key.device, watchPane = route.key.pane,
+                watch = org.sheprd.model.AutomationWatch(pr.repo, pr.number, checks = true, reviews = true, conflicts = true, merged = true))) },
             onOpenRoute = { onPush(DetailRoute.of(it)) },
         )
 
@@ -214,15 +218,25 @@ internal fun DetailContent(
             onBack = onBack,
             onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onOpenFiles = { onPush(it) },
+            onOpenAutomations = { onPush(DetailRoute.Automations(it.device, it.workspace)) },
             onOpenChanges = { onPush(DetailRoute.Changes(it)) },
             onOpenIssue = { onPush(DetailRoute.Issue(it)) },
+            onOpenPull = { onPush(DetailRoute.PullRequest(it)) },
             onOpenComputer = { onPush(DetailRoute.Computer(it)) },
+        )
+
+        is DetailRoute.Files -> org.sheprd.remote.ui.workspaces.FilesScreen(fleet, route, onBack) { onPush(it) }
+
+        is DetailRoute.Automations -> org.sheprd.remote.ui.automations.AutomationScreen(
+            fleet, route, onBack, onPush,
         )
 
         is DetailRoute.Changes -> ChangesScreen(
             fleet = fleet,
             key = route.key,
             onBack = onBack,
+            onOpenPull = { onPush(DetailRoute.PullRequest(it)) },
             onOpenFile = { path, scope -> onPush(DetailRoute.Diff(route.key, path, scope)) },
         )
 
@@ -231,6 +245,7 @@ internal fun DetailContent(
             key = route.key,
             path = route.path,
             scope = route.scope,
+            onOpenFiles = { onPush(it) },
             onBack = onBack,
         )
 
@@ -247,6 +262,8 @@ internal fun DetailContent(
             PullRequestDetailView(
                 fleet = fleet,
                 pr = route.pr,
+                onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
+                onOpenTerm = { onPush(DetailRoute.Term(it, "Terminal")) },
                 onBack = onBack,
                 onOpenBrowser = { openWebLink(context, route.pr.url, settings.linkOpening) },
             )

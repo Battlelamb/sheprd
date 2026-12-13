@@ -7,6 +7,25 @@ import org.sheprd.model.PaneKey
 
 class ChatDraftsTests {
     @Test
+    fun contextSurvivesTextEditsAndIsPurgedOnlyForTheForgottenHost() {
+        val first = PaneKey("studio", "p1")
+        val other = PaneKey("mac", "p1")
+        val item = org.sheprd.model.DraftContext("studio", "ws", "session",
+            org.sheprd.model.DraftContext.Kind.TERMINAL, "Tests", "studio", text = "failed")
+        ChatDrafts.update(first) { it.copy(context = listOf(item)) }
+        ChatDrafts.update(other) { it.copy(context = listOf(item.copy(device = "mac"))) }
+        var text by ChatDrafts.text(first)
+        text = "explain"
+        assertEquals(listOf(item), ChatDrafts[first].context)
+        ChatDrafts.forgetContext("studio")
+        assertEquals("explain", text)
+        assertTrue(ChatDrafts[first].context.isEmpty())
+        assertEquals(1, ChatDrafts[other].context.size)
+        ChatDrafts.clear(first)
+        ChatDrafts.clear(other)
+    }
+
+    @Test
     fun `a pane's draft outlives the screen that typed it`() {
         val key = PaneKey("mac", "draft-kept")
         var typed by ChatDrafts.text(key)

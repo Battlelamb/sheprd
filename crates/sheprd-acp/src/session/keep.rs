@@ -27,8 +27,8 @@ const MARKED: usize = 64;
 /// already kept of it.
 #[derive(Debug)]
 pub(crate) struct Start {
-    dir: PathBuf,
-    id: ThreadId,
+    pub(super) dir: PathBuf,
+    pub(super) id: ThreadId,
     /// The newest entry id the thread's file knows, kept or trimmed.
     last: Option<EntryId>,
     saved: Vec<Entry>,
@@ -73,7 +73,7 @@ pub(super) struct Keep {
     /// kept.
     created_ms: Option<u64>,
     cwd: PathBuf,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     marked: BTreeSet<EntryId>,
     /// Saved entries still available to match during initial recovery.
     recovery: Vec<Entry>,
@@ -624,6 +624,22 @@ impl<R: FnMut(Update)> Session<R> {
             conn,
             sheprd_chat_protocol::ServerMessage::Outline { id, turns, gap },
         );
+    }
+
+    /// Drop only the acknowledged move after flushing the completed turn.
+    pub(super) fn finish_arrival(&mut self, job: uuid::Uuid) {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        if let (Some(keep), Some(thread)) = (&self.keep, &self.transcript.thread)
+            && let Err(error) = continuation::read(&keep.dir, thread.id).and_then(|fence| {
+                if matches!(fence, Some(Fence::Arrived { job: pending, .. }) if pending == job) {
+                    continuation::store(&keep.dir, thread.id, None)?;
+                }
+                Ok(())
+            })
+        {
+            self.keep_failed(&error);
+            self.say_keep_failure();
+        }
     }
 
     /// The first prompt, `shown`, reached the agent: the thread is kept from

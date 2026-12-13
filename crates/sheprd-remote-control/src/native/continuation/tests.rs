@@ -15,6 +15,7 @@ fn done(end: TurnEnd) -> Entry {
             duration_ms: 9,
             ended_ms: Some(123),
             end,
+            patch: Some("private patch".into()),
             tokens: None,
         }),
     )

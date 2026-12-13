@@ -60,6 +60,7 @@ fn transcript_with_answer(text: &str) -> Transcript {
 
 fn turn(end: TurnEnd) -> Change {
     push(EntryKind::Turn(TurnSummary {
+        patch: None,
         ended_ms: None,
         duration_ms: 12_000,
         end,
@@ -72,6 +73,7 @@ fn a_permission_is_an_urgent_question() {
     let before = Transcript::new("Claude");
     let mut asked = permission(1, "Run rm -rf target");
     asked.question = Some(Question {
+        file_token: None,
         header: Some("Cleanup".to_owned()),
         multiple: false,
         options: vec![QuestionOption {
@@ -347,4 +349,18 @@ fn a_suggested_shortcut_becomes_its_text_or_goes() {
     }
     .with_shortcuts(&shortcuts);
     assert_eq!(alert.next, ["Commit and open a PR", "Run it"]);
+}
+
+#[test]
+fn inbox_defer_skips_routine_finish_but_not_questions() {
+    let mut before = transcript_with_answer("done");
+    before.inbox = Some(sheprd_chat_protocol::inbox::State {
+        until_ms: Some(500),
+        ..Default::default()
+    });
+    assert!(decide(&CHAT, &before, &turn(TurnEnd::Done), Privacy::Generic).is_none());
+    let question = Change::PermissionAsked {
+        permission: permission(4, "Allow?"),
+    };
+    assert!(decide(&CHAT, &before, &question, Privacy::Generic).is_some());
 }

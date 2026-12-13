@@ -29,6 +29,7 @@ struct SessionSheet: View {
     @FocusState private var naming: Bool
     /// Share This Session is open.
     @State private var sharing = false
+    @Environment(\.dismiss) private var dismiss
 
     private var favoriteTarget: FavoriteTarget? {
         guard let item = model.fleet.chatItems.first(where: { $0.key == key }) else { return nil }
@@ -46,17 +47,28 @@ struct SessionSheet: View {
                         if let history, !transcript.readOnly {
                             Button("Agent history and related chats", systemImage: "clock.arrow.circlepath", action: history)
                         }
-                        shareCard()
-                        if let harnesses = transcript.harnesses, harnesses.available.count > 1 {
-                            // A prompt this phone sent starts a turn before its echo arrives.
-                            agentTiles(harnesses, in: transcript, idle: !transcript.answering && store.outgoing.isEmpty)
+                        if key.pane.hasPrefix("core:") {
+                            NavigationLink {
+                                ContinueChat(key: key, store: store, closeSession: { dismiss() })
+                            } label: {
+                                Label(transcript.readOnly ? "View move" : "Continue on another computer", systemImage: "arrow.left.arrow.right")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .card()
                         }
-                        let settings = SessionSettings(transcript)
-                        if let mode = settings.mode { choiceCard(mode) }
-                        if let thinking = settings.thinking { choiceCard(thinking) }
-                        if !settings.others.isEmpty { optionsCard(settings.others) }
-                        autoAcceptCard(transcript)
-                        closeButton(transcript)
+                        if !transcript.readOnly {
+                            shareCard()
+                            if let harnesses = transcript.harnesses, harnesses.available.count > 1 {
+                                // A prompt this phone sent starts a turn before its echo arrives.
+                                agentTiles(harnesses, in: transcript, idle: !transcript.answering && store.outgoing.isEmpty)
+                            }
+                            let settings = SessionSettings(transcript)
+                            if let mode = settings.mode { choiceCard(mode) }
+                            if let thinking = settings.thinking { choiceCard(thinking) }
+                            if !settings.others.isEmpty { optionsCard(settings.others) }
+                            autoAcceptCard(transcript)
+                            closeButton(transcript)
+                        }
                         if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
                     }
                     .padding(16)

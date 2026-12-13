@@ -393,6 +393,7 @@ fn activity_prioritizes_permission_then_running_tool_then_background_then_plan_t
         id: PermissionId(1),
         options: Vec::new(),
         question: Some(Question {
+            file_token: None,
             header: Some("Confirm".into()),
             multiple: false,
             options: Vec::new(),
@@ -430,6 +431,7 @@ fn idle_and_non_acp_fallbacks_are_concise_and_never_duplicate_title_or_status() 
         Entry {
             id: EntryId(3),
             kind: EntryKind::Turn(TurnSummary {
+                patch: None,
                 duration_ms: 1_200,
                 end: TurnEnd::Done,
                 ended_ms: Some(2_200),

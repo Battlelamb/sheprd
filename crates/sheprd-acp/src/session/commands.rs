@@ -74,6 +74,13 @@ impl<R: FnMut(Update)> Session<R> {
                 sheprd_chat_protocol::ServerMessage::Ack { id, rejected },
             );
         }
+        if let Command::SyncHandoff { thread, locked } = command {
+            let result = self.sync_handoff(thread, locked);
+            return self.ack(conn, id, result.err());
+        }
+        if self.transcript.read_only {
+            return self.ack(conn, id, Some(Rejection::NotReady));
+        }
         match self.guest_command(conn, id, &command) {
             Some(Some(rejected)) => return self.ack(conn, id, Some(rejected)),
             // The person decides; the outcome is acknowledged then.
@@ -81,6 +88,71 @@ impl<R: FnMut(Update)> Session<R> {
             None => {}
         }
         let rejected = match command {
+            Command::BoundPrompt {
+                endpoint,
+                key,
+                idle_only,
+                text,
+            } => {
+                // No other command can run between this check and prompt().
+                // Also refuse mode changes awaiting an agent response.
+                let binding =
+                    sheprd_chat_protocol::automation::chat_key(&endpoint, &self.transcript);
+                if binding.as_deref() != Some(key.as_str())
+                    || self.pending_switch.is_some()
+                    || self.pending.values().any(|p| {
+                        matches!(
+                            p,
+                            Pending::SetMode(_) | Pending::SetOption | Pending::SetModel(_)
+                        )
+                    })
+                    || self.transcript.auth.is_some()
+                    || !self.ready
+                    || self.carrying()
+                    || !matches!(self.transcript.status, Status::Idle | Status::Working)
+                {
+                    Err(Rejection::NotReady)
+                } else if idle_only
+                    && (self.turn.is_some()
+                        || self.transcript.status != Status::Idle
+                        || self.transcript.is_blocked()
+                        || !self.transcript.queued.is_empty())
+                {
+                    Err(Rejection::WatchBusy)
+                } else {
+                    self.prompt(id, text, vec![], None)
+                }
+            }
+            Command::DeliverPrompt {
+                target,
+                draft_editor,
+                text,
+                attachments,
+                origin,
+            } => {
+                if !target.matches(&self.transcript, self.cursor())
+                    || text.trim_start().starts_with('/')
+                {
+                    Err(Rejection::NotReady)
+                } else {
+                    // Never clear a newer draft (including identical words
+                    // typed by another client) on delayed delivery.
+                    let clear = draft_editor.filter(|editor| {
+                        self.transcript
+                            .draft
+                            .as_ref()
+                            .is_some_and(|draft| draft.editor == *editor && draft.text == text)
+                    });
+                    let result = self.prompt(id, text, attachments, Some(origin));
+                    if result.is_ok()
+                        && let Some(editor) = clear
+                    {
+                        let _ = self.set_draft(String::new(), editor);
+                    }
+                    result
+                }
+            }
+            Command::Inbox { edit } => self.edit_inbox(edit),
             Command::Prompt {
                 text,
                 attachments,
@@ -94,6 +166,19 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_question(permission, answers),
             Command::SetMode { id } => self.set_mode(id),
             Command::SetOption { id, value } => self.set_option(id, &value),
+            Command::EditQueued {
+                id,
+                edit_token,
+                text,
+                keep,
+                attachments,
+            } => self.edit_queued(id, edit_token, text, &keep, attachments),
+            Command::AnswerWithFile {
+                permission,
+                file_token,
+                text,
+                attachment,
+            } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id } => self.unqueue(id),
             Command::SendNow { id } => self.send_now(id),
             Command::SetAutoAccept { on } => {
@@ -118,6 +203,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
             Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
+            Command::SyncHandoff { .. } => Err(Rejection::Unsupported),
             // Answered above.
             Command::LoadHistory { .. }
             | Command::LoadMedia { .. }
@@ -128,6 +214,46 @@ impl<R: FnMut(Update)> Session<R> {
         self.ack(conn, id, rejected);
     }
 
+    fn sync_handoff(
+        &mut self,
+        id: sheprd_chat_protocol::thread::ThreadId,
+        locked: bool,
+    ) -> Result<(), Rejection> {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        if self.transcript.thread.as_ref().map(|t| t.id) != Some(id) {
+            return Err(Rejection::NotReady);
+        }
+        let keep = self.keep.as_ref().ok_or(Rejection::NotReady)?;
+        let fence = continuation::read(&keep.dir, id).map_err(|_| Rejection::NotReady)?;
+        if locked
+            != matches!(
+                fence,
+                Some(Fence::Preparing { .. } | Fence::Moved { .. } | Fence::Receiving { .. })
+            )
+        {
+            return Err(Rejection::NotReady);
+        }
+        if let Some(Fence::Preparing { last, .. }) = fence {
+            if !continuation::idle(&self.transcript)
+                || self.transcript.last_entry_id() != Some(last)
+                || !self.ready
+                || self.carrying()
+                || self.turn.is_some()
+            {
+                return Err(Rejection::NotReady);
+            }
+            self.keep_entries();
+            if self.keep.is_none() {
+                return Err(Rejection::NotReady);
+            }
+        }
+        if self.transcript.read_only != locked {
+            self.transcript.read_only = locked;
+            self.replace_snapshot();
+        }
+        Ok(())
+    }
+
     pub(super) fn prompt(
         &mut self,
         id: CommandId,
@@ -135,6 +261,9 @@ impl<R: FnMut(Update)> Session<R> {
         attachments: Vec<Attachment>,
         origin: Option<Origin>,
     ) -> Result<(), Rejection> {
+        if self.transcript.read_only {
+            return Err(Rejection::NotReady);
+        }
         if text.trim().is_empty() && attachments.is_empty() {
             return Err(Rejection::EmptyPrompt);
         }
@@ -166,6 +295,10 @@ impl<R: FnMut(Update)> Session<R> {
             }
             let mut queued = self.transcript.queued.clone();
             queued.push(Queued {
+                edit_token: origin
+                    .as_ref()
+                    .is_none_or(|o| o.guest.is_none())
+                    .then(CommandId::random),
                 guest: origin.as_ref().and_then(|origin| origin.guest.clone()),
                 attachments,
                 id,
@@ -344,11 +477,15 @@ impl<R: FnMut(Update)> Session<R> {
         self.show_prompt(&shown, files, sent, images, guest.clone());
         let request = wire::PromptRequest::new(session.clone(), blocks);
         if self.request("session/prompt", &request, Pending::Prompt) {
-            // Only a prompt the agent received names the chat and starts
-            // the conversation a later agent is handed.
+            // Queueing starts the local record. Only the agent's response
+            // can retire the durable copy of an incoming handoff.
+            let handed_over = handoff.is_some();
             self.thread.prompted(&shown, guest.as_ref(), handoff);
             self.record_turn_settings(&session);
             self.keep_started(&shown);
+            if handed_over {
+                self.keep_entries();
+            }
             (self.report)(Update::Prompt(shown));
             self.turn = Some(self.next_request);
             self.watchdog.start(std::time::Instant::now());
@@ -668,6 +805,85 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(option) = option {
             self.resolve(permission, Some(&option));
         }
+    }
+
+    fn answer_with_file(
+        &mut self,
+        permission: PermissionId,
+        token: CommandId,
+        text: &str,
+        attachment: &Attachment,
+    ) -> Result<(), Rejection> {
+        let question = self
+            .transcript
+            .permissions
+            .iter()
+            .find(|p| p.id == permission)
+            .and_then(|p| p.question.as_ref())
+            .filter(|q| q.file_token == Some(token))
+            .ok_or(Rejection::UnknownPermission)?;
+        if question.options.iter().any(|o| o.label == text.trim()) {
+            return Err(Rejection::InvalidAnswer);
+        }
+        if !crate::files::readable(attachment) {
+            return Err(Rejection::UnknownFile);
+        }
+        let answer = format!("{}\nAttached file: {}", text.trim(), attachment.path);
+        self.answer_question(permission, vec![answer.trim().to_owned()])
+    }
+
+    // Validate and publish in one session event. Never dequeue or start a
+    // new turn, even if the original ran while the editor was open.
+    fn edit_queued(
+        &mut self,
+        id: CommandId,
+        token: CommandId,
+        text: String,
+        keep: &[usize],
+        added: Vec<Attachment>,
+    ) -> Result<(), Rejection> {
+        let mut queued = self.transcript.queued.clone();
+        let total: usize = queued.iter().map(|q| q.text.len()).sum();
+        let row = queued
+            .iter_mut()
+            .find(|q| q.id == id && q.edit_token == Some(token) && !q.steered && q.guest.is_none())
+            .ok_or(Rejection::UnknownQueued)?;
+        if text.trim_start().starts_with('/') {
+            return Err(Rejection::Unsupported);
+        }
+        if text.trim().is_empty() && keep.is_empty() && added.is_empty() {
+            return Err(Rejection::EmptyPrompt);
+        }
+        if text.len() > MAX_PROMPT_SIZE {
+            return Err(Rejection::PromptTooLong);
+        }
+        if total - row.text.len() + text.len() > MAX_QUEUED_TEXT {
+            return Err(Rejection::QueueFull);
+        }
+        if keep.len() + added.len() > MAX_ATTACHMENTS {
+            return Err(Rejection::TooManyAttachments);
+        }
+        if !keep.windows(2).all(|w| w[0] < w[1]) {
+            return Err(Rejection::UnknownFile);
+        }
+        let mut files = keep
+            .iter()
+            .map(|&index| {
+                row.attachments
+                    .get(index)
+                    .cloned()
+                    .ok_or(Rejection::UnknownFile)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        files.extend(added);
+        if !files.iter().all(crate::files::readable) {
+            return Err(Rejection::UnknownFile);
+        }
+        row.attachments = files;
+        row.text = text;
+        row.edit_token = Some(CommandId::random());
+        self.queue_changed(queued);
+        Ok(())
     }
 
     fn unqueue(&mut self, id: CommandId) -> Result<(), Rejection> {

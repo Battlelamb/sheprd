@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -26,8 +27,9 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOff
@@ -73,6 +75,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.sheprd.github.GitHubPullSummary
+import org.sheprd.github.hostedPull
+import org.sheprd.remote.ui.github.PrivateLogSheet
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChatItem
@@ -96,6 +101,10 @@ import org.sheprd.remote.ui.design.ChatAgentRow
 import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.TerminalAgentRow
+import org.sheprd.model.isTestFile
+import org.sheprd.remote.ui.chat.ReviewFilter
+import org.sheprd.remote.ui.chat.ReviewSession
+import org.sheprd.remote.ui.chat.ReviewTurnPicker
 import org.sheprd.remote.ui.design.UncommittedMark
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -117,8 +126,11 @@ fun WorkspaceDetailScreen(
     onBack: () -> Unit,
     onOpenChat: (PaneKey, String) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
+    onOpenPull: (GitHubPullSummary) -> Unit,
+    onOpenAutomations: (WorkspaceKey) -> Unit,
     onOpenChanges: (WorkspaceKey) -> Unit,
     onOpenIssue: (org.sheprd.github.GitHubIssueSummary) -> Unit,
+    onOpenFiles: (org.sheprd.remote.ui.DetailRoute.Files) -> Unit,
     onOpenComputer: (String) -> Unit,
 ) {
     var history by org.sheprd.remote.ui.chat.rememberContinuation(key)
@@ -161,6 +173,11 @@ fun WorkspaceDetailScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     val online = machine?.status == MachineLinkState.ONLINE
+    var watching by remember(key) { mutableStateOf<String?>(null) }
+    val liveTabs = workspace?.browsers.orEmpty().filter { it.live && it.kind == "web" }
+    watching?.let { tab ->
+        LiveBrowserDialog(fleet, key, liveTabs.find { it.tab == tab }, online) { watching = null }
+    }
     // On every connection, as agents can be installed or removed while it is away.
     LaunchedEffect(launcher, online) { if (online) launcher.follow() else launcher.disconnected() }
     suspend fun loadChangedCount() {
@@ -242,7 +259,7 @@ fun WorkspaceDetailScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 workspace.branch?.let { TagPill(it) }
                                 if (workspace.uncommitted == true) UncommittedMark()
-                                workspace.pullRequest?.let { pr ->
+                                workspace.pullRequest?.takeIf { workspace.hostedPull() == null }?.let { pr ->
                                     Box(modifier = Modifier.clickable { openWebLink(context, pr.url, settings.linkOpening) }) {
                                         PullRequestPill(pr)
                                     }
@@ -259,6 +276,19 @@ fun WorkspaceDetailScreen(
                                 leadingContent = { Icon(Icons.Default.History, contentDescription = null) },
                                 modifier = Modifier.clickable { history = org.sheprd.remote.ui.chat.ContinuationDestination(key) },
                             )
+                            workspace.hostedPull()?.let { pull ->
+                                ListItem(
+                                    headlineContent = { Text("Pull request #${pull.number}") },
+                                    supportingContent = { Text(pull.title.ifBlank { pull.tone.label }, maxLines = 2) },
+                                    trailingContent = { workspace.pullRequest?.let { PullRequestPill(it) } },
+                                    modifier = Modifier.clickable { onOpenPull(pull) },
+                                )
+                            }
+                            ListItem(
+                                headlineContent = { Text("Automations") },
+                                leadingContent = { Icon(Icons.Default.Bolt, contentDescription = null) },
+                                modifier = Modifier.clickable { onOpenAutomations(key) },
+                            )
                             if (workspace.branch != null) {
                                 ListItem(
                                     headlineContent = { Text("Review Changes") },
@@ -266,6 +296,7 @@ fun WorkspaceDetailScreen(
                                     leadingContent = { Icon(Icons.Default.Difference, contentDescription = null) },
                                     modifier = Modifier.clickable { onOpenChanges(key) },
                                 )
+                                FilesEntry(fleet, key, workspace.branch, online, onOpenFiles)
                             }
                         }
                     }
@@ -273,7 +304,7 @@ fun WorkspaceDetailScreen(
 
                 // Tabs section
                 item(key = "ws-tabs-hdr", contentType = "header") {
-                    val count = workspace.chats.size + workspace.terminals.size
+                    val count = workspace.chats.size + workspace.terminals.size + liveTabs.size
                     Text(
                         if (count == 1) "1 tab" else "$count tabs",
                         style = MaterialTheme.typography.labelLarge,
@@ -353,6 +384,14 @@ fun WorkspaceDetailScreen(
                             }
                         }
                     }
+                }
+
+                items(liveTabs, key = { "browser:${it.tab}" }) { tab ->
+                    ListItem(
+                        headlineContent = { Text(tab.title, maxLines = 1) },
+                        supportingContent = { Text("Watch live on ${machine.computer.name}") },
+                        modifier = Modifier.clickable { watching = tab.tab },
+                    )
                 }
 
                 // Start new tab launcher
@@ -494,19 +533,24 @@ fun WorkspaceDetailScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChangesScreen(
+internal fun ChangesScreen(
     fleet: FleetController,
     key: WorkspaceKey,
     onBack: () -> Unit,
+    onOpenPull: (GitHubPullSummary) -> Unit,
     onOpenFile: (path: String, scope: ChangeScope) -> Unit,
+    review: ReviewSession? = null,
 ) {
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    var selectedJob by remember(key) { mutableStateOf<Long?>(null) }
+    selectedJob?.let { job ->
+        PrivateLogSheet(fleet, job, key = key, onClose = { selectedJob = null })
+    }
 
-    var changeScope by rememberSaveable { mutableStateOf(ChangeScope.UNCOMMITTED) }
-    var changes by remember { mutableStateOf<ChangeList?>(null) }
+    var changeScope by rememberSaveable { mutableStateOf(review?.scope ?: ChangeScope.UNCOMMITTED) }
+    var changes by remember(key, changeScope, review?.scope, review?.selected) { mutableStateOf<ChangeList?>(null) }
     var checks by remember { mutableStateOf<PullRequestChecks?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -514,13 +558,33 @@ fun ChangesScreen(
     val workspace = state.machines.firstOrNull { it.computer.device == key.device }
         ?.home?.workspaces?.firstOrNull { it.id == key.workspace }
 
-    LaunchedEffect(key, changeScope) {
+    val turnMode = review != null && review.scope == null
+    val turn = if (turnMode) review?.current else null
+    val computer = state.machines.firstOrNull { it.computer.device == key.device }
+    val gitScope = rememberCoroutineScope()
+    val git = remember(key, fleet) {
+        WorkspaceGit(key, fleet, gitScope, context.getSharedPreferences("git-pending", 0))
+    }
+    LaunchedEffect(key, computer?.status, changeScope, turnMode) {
+        if (review == null && changeScope == ChangeScope.UNCOMMITTED) git.refresh()
+    }
+    GitSheets(git)
+    val hasGit = review == null && changeScope == ChangeScope.UNCOMMITTED &&
+        (git.status != null || git.pending != null || git.busy || git.notice.isNotEmpty())
+
+    LaunchedEffect(key) { checks = fleet.loadChecks(key.device, key.workspace) }
+    LaunchedEffect(key, changeScope, turnMode, turn?.id, review?.loading) {
+        if (turnMode) {
+            changes = turn?.changes
+            loading = review?.loading == true
+            error = null
+            return@LaunchedEffect
+        }
         loading = true
         error = null
         fleet.loadChanges(key.device, key.workspace, changeScope)
             .onSuccess { changes = it }
             .onFailure { error = it.message }
-        checks = fleet.loadChecks(key.device, key.workspace)
         loading = false
     }
 
@@ -532,18 +596,28 @@ fun ChangesScreen(
         )
 
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            ChangeScope.entries.forEachIndexed { idx, sc ->
+            val options = if (review == null) ChangeScope.entries else listOf(null) + ChangeScope.entries
+            options.forEachIndexed { idx, sc ->
                 SegmentedButton(
-                    selected = sc == changeScope,
-                    onClick = { changeScope = sc },
-                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = ChangeScope.entries.size),
-                ) { Text(sc.label) }
+                    selected = sc == (if (turnMode) null else changeScope),
+                    onClick = {
+                        review?.scope = sc
+                        if (sc != null) changeScope = sc
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                    icon = {
+                        if (review == null) SegmentedButtonDefaults.Icon(active = sc == changeScope)
+                    },
+                ) {
+                    Text(sc?.label ?: review?.turnTitle.orEmpty(),
+                        style = if (review == null) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium)
+                }
             }
         }
 
-        if (loading) {
+        if (loading && !hasGit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        } else if (error != null) {
+        } else if (error != null && !hasGit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyStateView(
                     title = "Couldn't load changes",
@@ -559,54 +633,72 @@ fun ChangesScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                checks?.checks?.takeIf { it.isNotEmpty() }?.let { list ->
-                    item { Text("Pull Request Checks", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                    items(list) { check ->
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                val icon = when {
-                                    check.failed -> Icons.Default.Error
-                                    check.passed -> Icons.Default.CheckCircle
-                                    else -> Icons.Default.Schedule
-                                }
-                                val tint = when {
-                                    check.failed -> SheprdColors.PrAttention
-                                    check.passed -> SheprdColors.PrReady
-                                    else -> SheprdColors.PrWaiting
-                                }
-                                Icon(icon, contentDescription = null, tint = tint)
-                                Column(Modifier.weight(1f)) {
-                                    Text(check.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(check.state.wire, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (check.failed && check.job != null && workspace?.chats?.isNotEmpty() == true) {
-                                    IconButton(onClick = {
-                                        val pane = workspace.chats.first().pane
-                                        scope.launch { fleet.sendFailingCheckLog(key.device, key.workspace, check.job!!, pane) }
-                                    }) {
-                                        Icon(Icons.Default.Send, contentDescription = "Send failing log to agent")
+                workspace?.hostedPull()?.let { pr ->
+                    item { TextButton(onClick = { onOpenPull(pr) }) { Text("Open pull request #${pr.number}") } }
+                }
+                fun addChecks() {
+                    checks?.checks?.takeIf { it.isNotEmpty() }?.let { list ->
+                        item { Text("Pull Request Checks", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
+                        items(list) { check ->
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    val icon = when {
+                                        check.failed -> Icons.Default.Error
+                                        check.passed -> Icons.Default.CheckCircle
+                                        else -> Icons.Default.Schedule
                                     }
-                                }
-                                check.url?.let { url ->
-                                    IconButton(onClick = { openWebLink(context, url, settings.linkOpening) }) {
-                                        Icon(Icons.Default.OpenInNew, contentDescription = "Open check")
+                                    val tint = when {
+                                        check.failed -> SheprdColors.PrAttention
+                                        check.passed -> SheprdColors.PrReady
+                                        else -> SheprdColors.PrWaiting
+                                    }
+                                    Icon(icon, contentDescription = null, tint = tint)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(check.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(check.state.wire, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (check.failed && check.job != null) {
+                                        IconButton(onClick = { selectedJob = check.job }) {
+                                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Preview failed check log")
+                                        }
+                                    }
+                                    check.url?.let { url ->
+                                        IconButton(onClick = { openWebLink(context, url, settings.linkOpening) }) {
+                                            Icon(Icons.Default.OpenInNew, contentDescription = "Open check")
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                if (!turnMode) addChecks()
+                if (turnMode) {
+                    item { ReviewTurnPicker(review) }
+                }
 
-                val files = changes?.files.orEmpty()
-                if (files.isEmpty()) {
+                if (hasGit) {
+                    gitChanges(git, workspace?.worktree?.label ?: workspace?.label ?: key.workspace, computer?.computer?.name.orEmpty(), onOpenPull)
+                    if (git.status != null) return@LazyColumn
+                }
+                val allFiles = changes?.files.orEmpty()
+                val tests = if (review != null) allFiles.filter { it.isTestFile } else emptyList()
+                val files = if (review?.hideTests == true) allFiles.filterNot { it.isTestFile } else allFiles
+                if (review != null && tests.isNotEmpty()) {
+                    item {
+                        ReviewFilter(review.hideTests, tests.size, tests.sumOf { review.count(it.path) },
+                            files, changes?.total ?: allFiles.size) { review.hideTests = it }
+                    }
+                }
+                if (allFiles.isEmpty()) {
                     item(key = "changes-empty") {
                         EmptyStateView(
-                            title = if (changeScope == ChangeScope.UNCOMMITTED) "Working tree is clean" else "No branch changes",
-                            subtitle = if (changeScope == ChangeScope.UNCOMMITTED) {
+                            title = if (turnMode) turn?.attribution ?: "Turn diff unavailable" else if (changeScope == ChangeScope.UNCOMMITTED) "Working tree is clean" else "No branch changes",
+                            subtitle = if (turnMode) "Choose another response, Uncommitted or Branch." else if (changeScope == ChangeScope.UNCOMMITTED) {
                                 "No modified or untracked files in this workspace right now."
                             } else {
                                 "This branch has no diff against its base branch yet."
@@ -618,33 +710,48 @@ fun ChangesScreen(
                     }
                 } else {
                     item {
-                        val total = changes?.total ?: files.size
-                        Text(if (total == 1) "1 changed file" else "$total changed files", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        val total = changes?.total ?: allFiles.size
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(if (total == 1) "1 changed file" else "$total changed files", Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            if (review != null && total == allFiles.size && allFiles.all { it.added != null && it.removed != null }) {
+                                Text("+${allFiles.sumOf { it.added ?: 0 }}", color = SheprdColors.PrReady, style = MaterialTheme.typography.labelLarge)
+                                Text("−${allFiles.sumOf { it.removed ?: 0 }}", color = SheprdColors.PrAttention, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
 
                     items(files, key = { it.path }) { file ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenFile(file.path, changeScope) },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                    ) {
-                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(file.path.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(file.path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val added = file.added ?: 0
-                                val removed = file.removed ?: 0
-                                if (added > 0) Text("+$added", color = SheprdColors.PrReady, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
-                                if (removed > 0) Text("-$removed", color = SheprdColors.PrAttention, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
-                                if (file.shown != org.sheprd.model.DiffShown.TEXT) {
-                                    Text(file.shown.wire, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                        Card(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                onOpenFile(file.path, changeScope)
+                            },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(file.path.substringAfterLast('/'), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(file.path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val notes = review?.count(file.path) ?: 0
+                                    if (notes > 0) {
+                                        Icon(Icons.Rounded.ChatBubbleOutline, "Comments", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                        Text("$notes", color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    val added = file.added ?: 0
+                                    val removed = file.removed ?: 0
+                                    if (added > 0) Text("+$added", color = SheprdColors.PrReady, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
+                                    if (removed > 0) Text("-$removed", color = SheprdColors.PrAttention, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
+                                    if (file.shown != org.sheprd.model.DiffShown.TEXT) {
+                                        Text(file.shown.wire, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                }
+                if (turnMode) addChecks()
             }
         }
     }
@@ -696,6 +803,7 @@ fun ComputerDetailScreen(
             }
             item { ComputerAddressesCard(fleet, machine) }
             item { BotsEntry(fleet, device, onOpenChat) }
+            item { org.sheprd.remote.ui.chat.ComputerOutbox(fleet, pc) }
             item {
                 ComputerAgentsCard(
                     fleet = fleet,
@@ -764,7 +872,7 @@ fun ComputerDetailScreen(
             }
             item {
                 Button(
-                    onClick = { fleet.forgetComputer(pc); onBack() },
+                    onClick = { org.sheprd.remote.ui.chat.ChatDrafts.forgetContext(pc.device); fleet.forgetComputer(pc); onBack() },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Forget ${pc.name}") }

@@ -336,30 +336,43 @@ impl SheprdWindow {
                             }
                         }))
                 }
-                Completion::Resume => {
+                Completion::Resume | Completion::Suggestions => {
                     if any_shortcut && !headed {
                         headed = true;
                         rows.push(
                             heading(fl!("chat-shortcuts-commands-heading")).into_any_element(),
                         );
                     }
-                    row.debug_selector(|| "chat-resume-completion".into())
+                    let suggestions = matches!(completion, Completion::Suggestions);
+                    let (name, description) = if suggestions {
+                        (
+                            super::super::next_steps::COMMAND,
+                            fl!("chat-suggestions-command"),
+                        )
+                    } else {
+                        (super::super::resume::COMMAND, fl!("chat-resume-command"))
+                    };
+                    row.debug_selector(move || format!("chat-{name}-completion"))
                         .child(
                             div()
                                 .flex_none()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("/{}", super::super::resume::COMMAND)),
+                                .child(format!("/{name}")),
                         )
                         .child(
                             div()
                                 .min_w_0()
                                 .truncate()
                                 .text_color(rgb(theme.subtext()))
-                                .child(fl!("chat-resume-command")),
+                                .child(description),
                         )
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
-                            this.open_chat_resume(&pane_id, window, cx);
+                            if suggestions {
+                                this.open_chat_suggestions(&pane_id, window, cx);
+                            } else {
+                                this.open_chat_resume(&pane_id, window, cx);
+                            }
                         }))
                 }
                 Completion::Command(command) => {

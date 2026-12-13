@@ -56,12 +56,14 @@ pub(super) struct Bridge {
     next_id: i64,
     next_request: i64,
     opening: Option<Opening>,
+    patch: Option<String>,
     pending: HashMap<i64, Pending>,
     /// A thread opened before `model/list` answered, finished once it has.
     opened: Option<(wire::RequestId, Value)>,
     /// The running `session/prompt`, answered when its turn completes.
     prompt: Option<wire::RequestId>,
     ready: bool,
+    reset_ms: Option<u64>,
     settings: Settings,
     /// Items whose text came in pieces, so their whole text is not shown
     /// again.
@@ -108,9 +110,8 @@ impl Translator for Bridge {
                 };
                 self.asks
                     .remove(&id)
-                    .map(|ask| Out::Harness(ask.answer(&result)))
-                    .into_iter()
-                    .collect()
+                    .map(|ask| ask.answer(self.session(), &result))
+                    .unwrap_or_default()
             }
             Inbound::Notification { .. } | Inbound::Closed(_) => Vec::new(),
         }
@@ -231,8 +232,10 @@ impl Bridge {
             return vec![out::reply(id, Err(wire::Error::invalid_params()))];
         };
         self.prompt = Some(id);
+        self.reset_ms = None;
         self.interrupting = false;
         self.tokens = None;
+        self.patch = None;
         let input: Vec<Value> = request.prompt.iter().filter_map(input).collect();
         let mut turn = self.settings.turn();
         turn.insert("threadId".to_owned(), json!(thread));
@@ -429,6 +432,7 @@ impl Bridge {
         };
         if self.turn.as_deref() != Some(turn) {
             self.commands.clear();
+            self.patch = None;
             self.turn = Some(turn.to_owned());
         }
         if std::mem::take(&mut self.interrupting) {
@@ -455,6 +459,19 @@ impl Bridge {
     }
 
     fn notification(&mut self, method: &str, params: &Value) -> Vec<Out> {
+        if method == "account/updated" {
+            // A new login cannot inherit consent for the previous account.
+            self.reset_ms = None;
+            return vec![limit_update(None)];
+        }
+        if method == "account/rateLimits/updated" {
+            self.reset_ms = quota_reset(&params["rateLimits"]);
+            return if self.prompt.is_none() {
+                vec![limit_update(self.reset_ms)]
+            } else {
+                Vec::new()
+            };
+        }
         let thread = params.get("threadId").and_then(Value::as_str);
         if let Some(thread) = thread.filter(|thread| Some(*thread) != self.thread.as_deref()) {
             return self.child(method, params, thread);
@@ -480,6 +497,19 @@ impl Bridge {
             "item/completed" => self.item_completed(params),
             "turn/started" => self.turn_started(params.pointer("/turn/id")),
             "turn/completed" if self.ends_turn(params) => self.turn_completed(params.get("turn")),
+            "turn/diff/updated" => {
+                // Each update replaces the entire patch. An oversized replacement
+                // must invalidate the previous one instead of showing a stale diff.
+                if self.prompt.is_some()
+                    && self.turn.is_some()
+                    && text("turnId") == self.turn.as_deref()
+                {
+                    self.patch = text("diff")
+                        .filter(|patch| patch.len() <= crate::project::MAX_ENTRY_TEXT)
+                        .map(str::to_owned);
+                }
+                Vec::new()
+            }
             "turn/plan/updated" => vec![out::update(
                 &session,
                 wire::SessionUpdate::Plan(items::plan(params)),
@@ -687,6 +717,9 @@ impl Bridge {
                 {
                     response["sheprdCodexTurn"] = json!(turn_id);
                 }
+                if let Some(patch) = self.patch.take() {
+                    response["sheprdTurnPatch"] = Value::String(patch);
+                }
                 if let Some(tokens) = self.tokens.take() {
                     response["usage"] = tokens;
                 }
@@ -694,9 +727,47 @@ impl Bridge {
             }),
             Err(error) => Err(error),
         };
+        let result = result.map_err(|mut failure| {
+            if error.is_some_and(|e| e["codexErrorInfo"] == "usageLimitExceeded") {
+                failure.data =
+                    Some(json!({"sheprd_codex_limit":true,"reset_ms":self.reset_ms.take()}));
+            }
+            failure
+        });
         outs.push(out::reply(id, result));
         outs
     }
+}
+
+fn limit_update(reset_ms: Option<u64>) -> Out {
+    Out::Session(Inbound::Notification {
+        method: "sheprd/codexLimit".into(),
+        params: json!({"reset_ms":reset_ms}),
+    })
+}
+
+// Only an exhausted window from this turn's app-server account can supply
+// the deadline. All exhausted windows must have reset before we can try.
+fn quota_reset(limits: &Value) -> Option<u64> {
+    if limits
+        .get("limitId")
+        .and_then(Value::as_str)
+        .is_some_and(|id| id != "codex")
+    {
+        return None;
+    }
+    let mut latest = None;
+    for key in ["primary", "secondary"] {
+        let window = &limits[key];
+        if window.is_null() {
+            continue;
+        }
+        if window["usedPercent"].as_f64()? >= 100.0 {
+            let ms = window["resetsAt"].as_u64()?.checked_mul(1000)?;
+            latest = Some(latest.unwrap_or(0u64).max(ms));
+        }
+    }
+    latest
 }
 
 /// What the model's server answers a request without a valid login.

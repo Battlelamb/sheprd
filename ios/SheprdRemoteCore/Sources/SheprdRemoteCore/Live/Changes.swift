@@ -136,7 +136,7 @@ public struct FileDiff: Codable, Hashable, Sendable {
     public var note: String? {
         if let note = shown.note { return note }
         if truncated { return "This change is too large to show in full. The rest is on the computer." }
-        return lines.isEmpty ? "Nothing to show: only the file's name or mode changed." : nil
+        return lines.isEmpty ? "No text changes to show. The file may be empty, renamed, or have different permissions." : nil
     }
 }
 

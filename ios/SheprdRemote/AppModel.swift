@@ -181,6 +181,7 @@ final class AppModel {
     var noticeTitle: String?
     /// What each chat's composer held when the person left it, kept
     /// until they come back, for as long as the app runs.
+    var draftContext: [PaneKey: [DraftContext]] = [:]
     @ObservationIgnored var drafts: [PaneKey: ComposerDraft] = [:]
     /// The agent message whose suggested next message (`NextStep`) each
     /// chat's composer no longer offers: dismissed, edited, or sent. Kept
@@ -646,6 +647,8 @@ final class AppModel {
     func forget(_ computer: Computer) {
         privateRelays.forget(computer)
         creations.removeAll { $0.device == computer.device && $0.issue != nil }
+        draftContext = draftContext.filter { $0.key.device != computer.device }
+        Task { await FileDraftStore.shared.forget(computer.device) }
         computers.removeAll { $0.device == computer.device }
         save()
         if ownRecentWorkspace?.device == computer.device { ownRecentWorkspace = nil }

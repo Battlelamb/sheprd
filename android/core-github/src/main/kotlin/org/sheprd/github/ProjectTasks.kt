@@ -39,7 +39,6 @@ data class IssueProject(
             status == old.status && option in options && status != option
 }
 
-private fun JsonObject.obj(key: String) = this[key] as? JsonObject ?: JsonObject(emptyMap())
 private fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun JsonObject.clean(key: String) = GitHubTextSanitizer.cleanLine(text(key))
 private fun JsonObject.array(key: String) = (this[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()

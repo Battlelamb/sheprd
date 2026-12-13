@@ -9,9 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.ChangeScope
+import org.sheprd.model.GitPullHandoff
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.ui.settings.SettingsPage
+import org.sheprd.remote.ui.workspaces.destination
 
 class RootNavigationTests {
     private val chat = DetailRoute.Chat(PaneKey("mac", "p1"), "Weather widget")
@@ -46,6 +48,21 @@ class RootNavigationTests {
         assertTrue(rejected.rows.value.isEmpty())
         assertFalse(rejected.pending.value)
         assertTrue(pages.forAccount("different").pending.value)
+    }
+
+    @Test
+    fun publishedForkSurvivesRestoringNavigation() {
+        val receipt = GitPullHandoff("github", "github.com", "nest/finch", "bird/finch", 42,
+            "https://github.com/nest/finch/pull/42", "main", "day", "c".repeat(40), "b".repeat(40), "local", "bird")
+        val nav = RootNavigation()
+        nav.push(DetailRoute.Changes(workspace))
+        nav.push(DetailRoute.PullRequest(receipt.destination()))
+        val restored = nav.roundTrip()
+        val shown = (restored.front as DetailRoute.PullRequest).pr
+        assertEquals("nest/finch", shown.fullRepo)
+        assertEquals(receipt, shown.publication)
+        assertTrue(restored.back())
+        assertEquals(DetailRoute.Changes(workspace), restored.front)
     }
 
     @Test

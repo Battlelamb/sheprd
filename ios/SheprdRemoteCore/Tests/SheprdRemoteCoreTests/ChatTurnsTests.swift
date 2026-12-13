@@ -19,6 +19,27 @@ struct ChatTurnsTests {
         return try JSONDecoder().decode(TurnSummary.self, from: Data(json.utf8))
     }
 
+    @Test func completionNamesTheOutcomeAndScopesStepsToTheFooter() throws {
+        let done = try makeTurnSummary(durationMs: 453_000)
+        #expect(ChatTurns.completionLine(done) == "Finished in 7m 33s")
+        let failed = try makeTurnSummary(durationMs: 12_000, end: "failed")
+        #expect(ChatTurns.completionLine(failed) == "Failed after 12s")
+        let cancelled = try makeTurnSummary(durationMs: 4_140_000, end: "cancelled")
+        #expect(ChatTurns.completionLine(cancelled) == "Cancelled after 1h 9m")
+        let entries: [Entry] = [
+            Entry(id: 1, kind: .tool(try makeTool(id: "earlier", kind: .read))),
+            Entry(id: 2, kind: .turn(failed)),
+            Entry(id: 3, kind: .tool(try makeTool(id: "manifest", kind: .read))),
+            Entry(id: 4, kind: .user(text: "Also check the lockfile", files: 0)),
+            Entry(id: 5, kind: .tool(try makeTool(id: "lockfile", kind: .read))),
+            Entry(id: 6, kind: .turn(done)),
+            Entry(id: 7, kind: .tool(try makeTool(id: "later", kind: .read))),
+        ]
+        #expect(ChatTurns.steps(endingAt: 6, in: entries).map(\.callId) == ["manifest", "lockfile"])
+        #expect(ChatTurns.steps(endingAt: 4, in: entries).isEmpty)
+        #expect(ChatTurns.steps(endingAt: 99, in: entries).isEmpty)
+    }
+
     @Test func splitsEntriesAtEachUserPrompt() {
         let entries: [Entry] = [
             Entry(id: 1, kind: .agent(text: "Welcome")),

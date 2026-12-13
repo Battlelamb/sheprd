@@ -650,7 +650,7 @@ impl SheprdWindow {
             {
                 self.open_chat_resume(pane_id, window, cx);
             }
-            "enter" if !modifiers.modified() => self.submit_chat_prompt(pane_id, &input, cx),
+            "enter" if !modifiers.modified() => self.submit_chat_draft(pane_id, window, cx),
             "escape"
                 if !modifiers.modified() && pane.session.transcript().status == Status::Working =>
             {
@@ -754,12 +754,21 @@ impl SheprdWindow {
                 Some(super::shortcuts::Chosen::Command(name)) => {
                     self.complete_chat_command(pane_id, &name, window, cx);
                 }
+                Some(super::shortcuts::Chosen::Suggestions) => {
+                    self.open_chat_suggestions(pane_id, window, cx);
+                }
                 Some(super::shortcuts::Chosen::Resume) => {
                     self.open_chat_resume(pane_id, window, cx);
                 }
                 None => return,
             },
             // The long-form editor's Enter starts a new line.
+            "enter"
+                if chosen == Some(super::shortcuts::Chosen::Suggestions)
+                    && !pane.long_form.open =>
+            {
+                self.open_chat_suggestions(pane_id, window, cx);
+            }
             "enter" if chosen == Some(super::shortcuts::Chosen::Resume) && !pane.long_form.open => {
                 self.open_chat_resume(pane_id, window, cx);
             }

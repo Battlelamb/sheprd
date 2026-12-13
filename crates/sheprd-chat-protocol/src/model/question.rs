@@ -16,6 +16,9 @@ pub const MAX_ANSWER_TEXT: usize = 4 * 1024;
 /// sees the request's plain options.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Question {
+    /// Issued for this live custom answer only, never for an approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_token: Option<crate::CommandId>,
     /// A short label for the question, such as "Tab detail".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,

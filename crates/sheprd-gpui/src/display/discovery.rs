@@ -234,6 +234,15 @@ pub(crate) fn run_bounded_command(
     max_output: u64,
     wall_timeout: Duration,
 ) -> Result<Vec<u8>, sheprd_client::Error> {
+    run_with_input(cmd, io::empty(), max_output, wall_timeout)
+}
+
+pub(super) fn run_with_input(
+    cmd: std::process::Command,
+    input: impl io::Read + Send,
+    max_output: u64,
+    wall_timeout: Duration,
+) -> Result<Vec<u8>, sheprd_client::Error> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let done = Arc::new((Mutex::new(false), Condvar::new()));
     let timer_cancel = cancelled.clone();
@@ -263,7 +272,7 @@ pub(crate) fn run_bounded_command(
         output: max_output,
         idle: wall_timeout,
     };
-    let result = run_script_command(cmd, io::empty(), &mut stdout, limits, &cancelled);
+    let result = run_script_command(cmd, input, &mut stdout, limits, &cancelled);
 
     {
         let (lock, cvar) = &*done;

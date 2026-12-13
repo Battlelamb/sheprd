@@ -5,8 +5,9 @@
 
 use super::Error;
 use crate::control::{
+    browser_live,
     changes::{Answer, Ask, AskId, Failure, Wanted},
-    layout, voice,
+    device_live, layout, voice,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -29,6 +30,8 @@ pub(crate) struct Mailbox {
 
 #[derive(Default)]
 struct Inner {
+    browser: VecDeque<browser_live::Ask>,
+    simulator: VecDeque<device_live::Ask>,
     /// Layout changes queued for Sheprd.
     layout: VecDeque<layout::Ask>,
     voice: VecDeque<voice::Ask>,
@@ -41,6 +44,8 @@ struct Inner {
 
 /// Where an answer goes: the phone waiting for it.
 enum Waiter {
+    Browser(oneshot::Sender<browser_live::Answer>),
+    Simulator(oneshot::Sender<device_live::Answer>),
     Voice(oneshot::Sender<Option<voice::Answer>>),
     Changes(oneshot::Sender<Answer>),
     Layout(oneshot::Sender<layout::Answer>),
@@ -76,6 +81,8 @@ impl<T> Drop for Pending<'_, T> {
     fn drop(&mut self) {
         let mut inner = self.mailbox.inner();
         inner.waiting.remove(&self.id);
+        inner.browser.retain(|ask| ask.id != self.id);
+        inner.simulator.retain(|ask| ask.id != self.id);
         inner.queued.retain(|ask| ask.id != self.id);
         inner.layout.retain(|ask| ask.id != self.id);
         inner.voice.retain(|ask| ask.id != self.id);
@@ -152,6 +159,91 @@ impl Mailbox {
             id,
             mailbox: self,
         })
+    }
+
+    pub(crate) fn ask_browser(
+        &self,
+        mut ask: browser_live::Ask,
+    ) -> Result<Pending<'_, browser_live::Answer>, Error> {
+        let mut inner = self.inner();
+        let id = inner.admit(Instant::now())?;
+        if inner.browser.len() >= 4 || inner.browser.iter().any(|old| old.device == ask.device) {
+            return Err(Error::Busy);
+        }
+        ask.id = id;
+        let (sender, answer) = oneshot::channel();
+        inner.waiting.insert(id, Waiter::Browser(sender));
+        inner.browser.push_back(ask);
+        self.arrived.notify_all();
+        Ok(Pending {
+            answer,
+            id,
+            mailbox: self,
+        })
+    }
+
+    pub(crate) fn take_browser(&self, wait: Duration) -> Option<Box<browser_live::Ask>> {
+        let (mut inner, _) = self
+            .arrived
+            .wait_timeout_while(self.inner(), wait, |inner| inner.browser.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        inner.browser.pop_front().map(Box::new)
+    }
+
+    pub(crate) fn answer_browser(&self, id: AskId, answer: browser_live::Answer) {
+        let mut inner = self.inner();
+        if matches!(inner.waiting.get(&id), Some(Waiter::Browser(_)))
+            && let Some(Waiter::Browser(waiter)) = inner.waiting.remove(&id)
+        {
+            let _ = waiter.send(if answer.valid() {
+                answer
+            } else {
+                browser_live::Answer::Unavailable
+            });
+        }
+    }
+
+    pub(crate) fn ask_simulator(
+        &self,
+        mut ask: device_live::Ask,
+    ) -> Result<Pending<'_, device_live::Answer>, Error> {
+        let mut inner = self.inner();
+        let id = inner.admit(Instant::now())?;
+        if inner.simulator.len() >= 4 || inner.simulator.iter().any(|old| old.device == ask.device)
+        {
+            return Err(Error::Busy);
+        }
+        ask.id = id;
+        let (sender, answer) = oneshot::channel();
+        inner.waiting.insert(id, Waiter::Simulator(sender));
+        inner.simulator.push_back(ask);
+        self.arrived.notify_all();
+        Ok(Pending {
+            answer,
+            id,
+            mailbox: self,
+        })
+    }
+
+    pub(crate) fn take_simulator(&self, wait: Duration) -> Option<Box<device_live::Ask>> {
+        let (mut inner, _) = self
+            .arrived
+            .wait_timeout_while(self.inner(), wait, |inner| inner.simulator.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        inner.simulator.pop_front().map(Box::new)
+    }
+
+    pub(crate) fn answer_simulator(&self, id: AskId, answer: device_live::Answer) {
+        let mut inner = self.inner();
+        if matches!(inner.waiting.get(&id), Some(Waiter::Simulator(_)))
+            && let Some(Waiter::Simulator(waiter)) = inner.waiting.remove(&id)
+        {
+            let _ = waiter.send(if answer.valid() {
+                answer
+            } else {
+                device_live::Answer::Unavailable
+            });
+        }
     }
 
     /// The GUI owns its keyring entry. The daemon holds an account only

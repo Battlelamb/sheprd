@@ -87,6 +87,7 @@ fn kept_threads_are_imported_once_at_the_end_of_their_turns() {
     let agent = |text: &str| EntryKind::Agent { text: text.into() };
     let turn = |ended_ms| {
         EntryKind::Turn(TurnSummary {
+            patch: None,
             duration_ms: 1,
             ended_ms,
             end: TurnEnd::Done,

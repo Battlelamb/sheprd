@@ -94,3 +94,50 @@ async fn files_reach_only_terminal_panes() {
     assert_eq!(stored.len(), 1);
     assert!(stored[0].ends_with("-spec_v2.pdf"), "{stored:?}");
 }
+
+#[test]
+fn mobile_edit_question_upload_is_scoped_and_expires() {
+    use crate::web::uploads::AnswerScope;
+    use sheprd_chat_protocol::{CommandId, PermissionId};
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = Uploads::new(dir.path());
+    let scope = AnswerScope {
+        device: DeviceId("test".into()),
+        pane: "t1".into(),
+        permission: PermissionId(5),
+        token: CommandId::random(),
+    };
+    let id = uploads
+        .store_answer(
+            scope.clone(),
+            "example".into(),
+            "../survey.csv",
+            b"x,y",
+            100,
+        )
+        .unwrap();
+    let path = uploads.scoped_path(&id, 101, Some(&scope)).unwrap();
+    assert_eq!(path, dir.path().join("uploads/example-survey.csv"));
+    assert!(uploads.path(&id, 101).is_err());
+    for other in [
+        AnswerScope {
+            device: DeviceId("other".into()),
+            ..scope.clone()
+        },
+        AnswerScope {
+            pane: "t2".into(),
+            ..scope.clone()
+        },
+        AnswerScope {
+            permission: PermissionId(6),
+            ..scope.clone()
+        },
+        AnswerScope {
+            token: CommandId::random(),
+            ..scope.clone()
+        },
+    ] {
+        assert!(uploads.scoped_path(&id, 101, Some(&other)).is_err());
+    }
+    assert!(uploads.scoped_path(&id, 86_400_100, Some(&scope)).is_err());
+}

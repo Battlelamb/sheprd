@@ -21,3 +21,8 @@ sourceSets.main {
 sourceSets.test {
     resources.srcDir("../../ios/SheprdRemoteCore/Tests/SheprdGitHubTests/Fixtures")
 }
+
+// Exercise the same hosted PR response on both native clients.
+tasks.processTestResources {
+    from("../../ios/SheprdRemoteCore/Tests/SheprdGitHubTests/Fixtures/github/hosted_review.json")
+}

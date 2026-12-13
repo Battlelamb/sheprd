@@ -8,12 +8,16 @@ import SheprdRemoteCore
 /// than a snapshot. Files use complete data protection: readable only
 /// while the phone is unlocked.
 struct Cache: Sendable {
-    let folder: URL
+    private let storage: CacheStorage
+    var folder: URL { storage.folder }
+
+    init(folder: URL) {
+        storage = CacheStorage(folder: folder)
+        storage.scheduleTrim()
+    }
 
     /// Entries kept per cached chat, newest last.
     static let entriesKept = 200
-    /// Chats kept per computer; the least recently opened go first.
-    static let chatsKept = 24
 
     struct CachedChat: Codable, Sendable {
         var cursor: Cursor?
@@ -126,9 +130,6 @@ struct Cache: Sendable {
 
     // MARK: Library
 
-    /// Previews kept per computer; the first kept go first.
-    private static let previewsKept = 300
-
     /// The first page of `kind`, or of everything, as `device` last listed
     /// it, so the Library opens at once and without a connection.
     func library(_ device: String, kind: LibraryKind?) -> LibraryListing? {
@@ -147,10 +148,9 @@ struct Cache: Sendable {
     func save(libraryPreview jpeg: Data, id: String, device: String) {
         let folder = previewFolder(device)
         let file = folder.appending(path: "\(Self.name(id)).jpg")
-        Self.writes.async {
+        storage.write {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? jpeg.write(to: file, options: [.atomic, .completeFileProtection])
-            Self.evict(in: folder, keeping: Self.previewsKept)
         }
     }
 
@@ -182,10 +182,9 @@ struct Cache: Sendable {
             kept.truncated = true
         }
         let file = chatFile(device, pane)
-        let chats = computerFolder(device).appending(path: "chats", directoryHint: .isDirectory)
+        let snapshot = CachedChat(cursor: cursor, transcript: kept, effects: effects)
+        storage.write { Self.store(snapshot, to: file) }
         Task.detached(priority: .utility) {
-            Self.store(CachedChat(cursor: cursor, transcript: kept, effects: effects), to: file)
-            Self.evict(in: chats, keeping: Self.chatsKept)
             // All of it, so search finds more than the cache keeps.
             try? await MessageIndex.shared.save(transcript, device: device, pane: pane)
         }
@@ -199,11 +198,10 @@ struct Cache: Sendable {
     }
 
     /// Bytes on disk, the search index included, for Settings.
-    func size() -> Int {
-        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
-        return (files?.allObjects as? [URL] ?? []).reduce(MessageIndex.shared.size()) {
-            $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        }
+    func size() -> CacheStorage.Size {
+        var size = storage.size()
+        size.other += MessageIndex.shared.size()
+        return size
     }
 
     /// After every save queued before it, so a draft just left or just
@@ -255,16 +253,5 @@ struct Cache: Sendable {
         guard let data = try? JSONEncoder().encode(value) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: url, options: [.atomic, .completeFileProtection])
-    }
-
-    private static func evict(in folder: URL, keeping limit: Int) {
-        let keys: [URLResourceKey] = [.contentModificationDateKey]
-        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys),
-              files.count > limit
-        else { return }
-        let dated = files.map { ($0, (try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast) }
-        for (file, _) in dated.sorted(by: { $0.1 < $1.1 }).prefix(files.count - limit) {
-            try? FileManager.default.removeItem(at: file)
-        }
     }
 }

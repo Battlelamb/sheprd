@@ -108,6 +108,7 @@ class FleetController(
     val repository: AppRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val outbox = PhoneOutbox(context, scope)
     val nearby = NearbyDiscovery(context)
     val github = GitHubClient()
     internal val issueLinks = LinkedHashMap<WorkspaceKey, NewWorkspaceRequest.IssueTask>()
@@ -165,7 +166,9 @@ class FleetController(
         onHostPaired = { addComputer(it) },
     )
 
+    internal val reviewArchive = ReviewArchive(context)
     val githubAuth: GitHubCoordinator = GitHubCoordinator(
+        onReviewSignOut = { epoch -> scope.launch { runCatching { reviewArchive.clear(epoch) } } },
         scope = scope,
         repository = repository,
         settings = settings,
@@ -384,6 +387,7 @@ class FleetController(
         }
         activeLinks.remove(computer.device)?.stop()
         cachedSessions.remove(computer.device)
+        outbox.forget(computer.device)
         attempts.forget(computer.device)
         driver.forget(computer.device)
         creations.forget(computer.device)
@@ -393,6 +397,7 @@ class FleetController(
         hostLinks.forget(computer)
         shortcutSync.offline(computer.device)
         library.forget(computer.device)
+        scope.launch { runCatching { FileDraftStore(context, computer.device).forget() } }
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         if (repository.recentWorkspace?.device == computer.device) repository.recentWorkspace = null
@@ -531,11 +536,11 @@ class FleetController(
         activeLinks[key.device]?.send(LiveRequest.TermScroll(key.pane, lines))
     }
 
-    suspend fun sendChatCommand(key: PaneKey, command: ChatCommand): String? {
+    suspend fun sendChatCommand(key: PaneKey, command: ChatCommand, contextEpoch: String? = null): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send commands."
         val error = runCatching {
             val (client, bearer) = sessionFor(key.device)
-            client.sendCommand(withShortcutHints(command), key.pane, bearer)
+            client.sendCommand(withShortcutHints(command), key.pane, bearer, contextEpoch)
         }.getOrElse { it.message ?: "Command failed" }
         if (error == null) {
             when (command) {
@@ -570,12 +575,13 @@ class FleetController(
         }
     }.await()
 
-    suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
+    suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>, contextEpoch: String? = null, validate: suspend () -> Unit = {}): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
         return runCatching {
             val (client, bearer) = sessionFor(key.device)
             val ids = images.map { client.uploadChatImage(it, key.pane, bearer) }
-            client.sendCommand(withShortcutHints(ChatCommand.Prompt(text, ids)), key.pane, bearer)
+            validate()
+            client.sendCommand(withShortcutHints(ChatCommand.Prompt(text, ids)), key.pane, bearer, contextEpoch)
         }.getOrElse { it.message ?: "Could not send prompt" }
     }
 
@@ -674,7 +680,19 @@ class FleetController(
         }
     }
 
-    private suspend fun runFavoriteLoop(key: PaneKey) {
+    /** Bulk actions wait for confirmation and never overtake a pending star change. */
+    internal suspend fun updateInboxFavorite(key: PaneKey, favorite: Boolean) {
+        var started = false
+        _state.update { st ->
+            val began = st.pendingFavorites.begin(key, favorite)
+            started = began.shouldStart
+            if (started) st.copy(pendingFavorites = began.state) else st
+        }
+        check(started) { "Another favorite change is pending." }
+        scope.async { runFavoriteLoop(key) }.await()?.let { throw it }
+    }
+
+    private suspend fun runFavoriteLoop(key: PaneKey): Throwable? {
         while (true) {
             var next: org.sheprd.model.PendingFavorites.Request? = null
             _state.update { st ->
@@ -682,7 +700,7 @@ class FleetController(
                 next = taken.request
                 st.copy(pendingFavorites = taken.state)
             }
-            val request = next ?: return
+            val request = next ?: return null
             val result = runCatching {
                 val (client, bearer) = sessionFor(key.device)
                 client.setFavorite(request.favorite, key.pane, bearer)
@@ -707,11 +725,28 @@ class FleetController(
                     )
                 }
             }
-            if (!keepGoing) return
+            if (!keepGoing) return result.exceptionOrNull()
         }
     }
 
     private val readRequests = OrderedRequests(scope)
+
+    internal suspend fun updateInboxRead(expected: InboxSelection, read: Boolean) {
+        val key = expected.key
+        var result: Result<Unit>? = null
+        readRequests.launch(key.device) {
+            result = runCatching {
+                val (client, bearer) = sessionFor(key.device)
+                // Both the ordered wait and opening a session can outlive the selected reply.
+                val latest = state.value
+                check(latest.machines.any { it.computer.device == key.device && it.status == MachineLinkState.ONLINE }) { "Offline" }
+                expected.requireReadTarget(latest.chatItems.firstOrNull { it.key == key }, read)
+                client.setRead(read, listOf(key.pane), bearer)
+                Unit
+            }
+        }.join()
+        checkNotNull(result) { "Read change unconfirmed" }.getOrThrow()
+    }
 
     /** Marks [panes] read or unread, after any earlier such request to [device] has finished. */
     fun setRead(device: String, panes: List<String>, read: Boolean) {
@@ -720,6 +755,9 @@ class FleetController(
             runCatching {
                 val (client, bearer) = sessionFor(device)
                 client.setRead(read, panes, bearer)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _state.update { it.copy(notice = error.message ?: "Could not update read marks") }
             }
         }
     }
@@ -1046,6 +1084,18 @@ class FleetController(
         }.getOrNull()
     }
 
+    suspend fun browserAction(device: String, tab: String, request: org.sheprd.model.BrowserRequest): org.sheprd.model.BrowserReply {
+        check(!DemoData.owns(device))
+        val (client, bearer) = sessionFor(device)
+        return client.browserAction(tab, request, bearer)
+    }
+
+    suspend fun deviceAction(device: String, target: String, request: org.sheprd.model.DeviceRequest): org.sheprd.model.BrowserReply {
+        check(!DemoData.owns(device))
+        val (client, bearer) = sessionFor(device)
+        return client.deviceAction(target, request, bearer)
+    }
+
     suspend fun loadMachineFrame(device: String, name: String, hostId: String?, width: Int, quality: Int, since: String?): Result<MachineFrameResult> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
@@ -1059,17 +1109,6 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.getDisplayFrame(id, width, quality, since, bearer)
-        }
-    }
-
-    suspend fun sendFailingCheckLog(device: String, workspaceId: String, job: Long, targetPane: String): Result<Unit> {
-        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
-        return runCatching {
-            val (client, bearer) = sessionFor(device)
-            val excerpt = client.checkLog(job, workspaceId, bearer)
-            val prompt = "The CI check `${excerpt.name ?: "job #$job"}` failed. Here is the log excerpt:\n\n```\n${excerpt.excerpt}\n```\n\nPlease investigate and fix it."
-            client.sendCommand(withShortcutHints(ChatCommand.Prompt(prompt)), targetPane, bearer)
-            Unit
         }
     }
 
@@ -1137,6 +1176,9 @@ class FleetController(
                 }
         }
     }
+
+    internal suspend fun contextPulls(repo: org.sheprd.model.Home.GitHubRepository) =
+        withGitHubRetry(repo.host) { github.contextPulls(it, repo.host, repo.owner, repo.name) }
 
     suspend fun loadPullRequestDetail(host: String, owner: String, repo: String, number: Long): Result<PullRequestDetail> {
         val token = resolveGitHubToken(host)
@@ -1302,6 +1344,10 @@ class FleetController(
     }
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
+        if (status == MachineLinkState.REVOKED) outbox.forget(device)
+        if (status != MachineLinkState.ONLINE) {
+            chats.forEach { (key, flow) -> if (key.device == device) flow.update { it.copy(connected = false) } }
+        }
         val before = _state.value.machines.firstOrNull { it.computer.device == device }
         if (before != null && before.status != status && status == MachineLinkState.OFFLINE) {
             shortcutSync.offline(device)

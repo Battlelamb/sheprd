@@ -390,6 +390,10 @@ impl SheprdWindow {
                 .min_w_0()
                 .min_h_0()
                 .when_some(focus, |section, focus| section.track_focus(&focus))
+                .when(
+                    self.activity_section() == Some(ActivityPanel::Library),
+                    |section| section.on_key_down(cx.listener(Self::library_viewer_key)),
+                )
                 .when(overview, |section| {
                     section.on_key_down(cx.listener(Self::overview_key_down))
                 })

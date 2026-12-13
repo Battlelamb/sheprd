@@ -248,6 +248,7 @@ pub async fn run(options: Options) -> Result<()> {
         auth: Mutex::new(auth),
         authority,
         changes: Default::default(),
+        chat_moves: Default::default(),
         continuations: Default::default(),
         creations: Default::default(),
         computer: options.name.clone().unwrap_or_else(options::computer_name),
@@ -260,6 +261,7 @@ pub async fn run(options: Options) -> Result<()> {
         fingerprint,
         fleet,
         github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo),
+        github_publish: options.github_publish && !options.demo,
         hub,
         lending: crate::native::github::Lending::new(
             if options.demo {
@@ -302,6 +304,7 @@ pub async fn run(options: Options) -> Result<()> {
         tags: web::Tags::load(crate::app::tags::file(&options.state_dir)),
         typed: web::Typed::default(),
         updates: Mutex::default(),
+        deliveries: web::delivery::Receipts::new(&options.state_dir),
         uploads: web::Uploads::new(&options.state_dir),
         usage: Default::default(),
         vault: crate::vault::Vault::new(

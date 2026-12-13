@@ -113,7 +113,7 @@ pub(super) fn entry_text_bytes(entry: &Entry) -> usize {
                     })
                     .sum::<usize>()
         }
-        EntryKind::Turn(_) => 32,
+        EntryKind::Turn(summary) => 32 + summary.patch.as_ref().map_or(0, String::len),
         EntryKind::User { text, note, .. } => text.len() + note.as_ref().map_or(0, String::len),
         kind => kind.text().map_or(0, str::len),
     }

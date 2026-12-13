@@ -74,7 +74,7 @@ internal sealed class ChatListItem {
         override val contentType: String = "picture"
     }
 
-    data class TurnFooter(val turnId: Long, val text: String, val point: ResponsePoint? = null) : ChatListItem() {
+    data class TurnFooter(val turnId: Long, val summary: EntryKind.TurnEntry, val steps: List<Tool>, val point: ResponsePoint? = null) : ChatListItem() {
         override val key: String = "f:$turnId"
         override val contentType: String = "footer"
     }
@@ -85,6 +85,8 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
     val turns = ChatTurns.split(entries)
     if (turns.isEmpty()) return emptyList()
     return buildList(turns.size * 4) {
+        // Steering prompts split display sections but only a response footer closes a turn.
+        val steps = mutableListOf<Tool>()
         for (turn in turns) {
             turn.prompt?.let { p ->
                 val userText = (p.kind as? EntryKind.User)?.text.orEmpty()
@@ -102,8 +104,14 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
             if (tools.isNotEmpty()) {
                 add(ChatListItem.Tools(turn.id, tools))
             }
+            var toolIndex = 0
             for ((entryIdx, entry) in turn.entries.withIndex()) {
                 when (val kind = entry.kind) {
+                    is EntryKind.ToolEntry -> steps.add(tools[toolIndex++])
+                    is EntryKind.TurnEntry -> {
+                        add(ChatListItem.TurnFooter(entry.id, kind, steps.toList(), points[entry.id]))
+                        steps.clear()
+                    }
                     is EntryKind.Agent -> {
                         val parsed = cachedAgentMessage(kind.text)
                         for ((partIdx, part) in parsed.parts.withIndex()) {
@@ -138,22 +146,17 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
                     else -> {}
                 }
             }
-            turn.summary?.let { sum ->
-                val duration = formatTurnDuration(sum.durationMs)
-                val tok = sum.tokens?.let { " · ${formatCompactCount(it.total)} tokens" }.orEmpty()
-                val last = turn.entries.lastOrNull { it.kind is EntryKind.TurnEntry }
-                add(ChatListItem.TurnFooter(turn.id, "$duration$tok · ${sum.end.wire}", last?.let { points[it.id] }))
-            }
         }
     }
 }
 
 internal fun formatTurnDuration(durationMs: Long): String {
-    val totalSecs = durationMs / 1000.0
-    if (totalSecs < 60.0) return "%.1fs".format(totalSecs)
-    val mins = (totalSecs / 60).toLong()
-    val remSecs = (totalSecs % 60).toLong()
-    return "${mins}m ${remSecs}s"
+    val seconds = durationMs.coerceAtLeast(0) / 1000
+    return when {
+        seconds >= 3600 -> "${seconds / 3600}h ${seconds / 60 % 60}m"
+        seconds >= 60 -> "${seconds / 60}m ${seconds % 60}s"
+        else -> "${seconds}s"
+    }
 }
 
 internal fun formatCompactCount(value: Long): String = when {

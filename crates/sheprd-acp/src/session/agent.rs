@@ -38,6 +38,11 @@ impl<R: FnMut(Update)> Session<R> {
                 if self.thread.replaying() || (!self.ready && self.idle.waking.is_some()) => {}
             Inbound::Notification { method, params } => match method.as_str() {
                 "session/update" => self.session_update(params),
+                "sheprd/codexLimit"
+                    if self.config.harness == Some(Agent::Codex) && self.turn.is_none() =>
+                {
+                    self.quota(params["reset_ms"].as_u64(), false);
+                }
                 steer::STEERED => self.steer_notified(true, params),
                 steer::UNSTEERED => self.steer_notified(false, params),
                 crate::harness::reset::METHOD => self.conversation_reset(params),
@@ -584,11 +589,21 @@ impl<R: FnMut(Update)> Session<R> {
             }
         };
         let call_id = request.tool_call.tool_call_id.0.to_string();
-        let question = request
+        let mut question = request
             .meta
             .as_ref()
             .and_then(|meta| meta.get(crate::harness::out::QUESTION))
             .and_then(|question| serde_json::from_value::<Question>(question.clone()).ok());
+        if let Some(q) = &mut question {
+            // A bridge can opt into file answers, but cannot choose or reuse a token.
+            q.file_token = request
+                .meta
+                .as_ref()
+                .is_some_and(|m| {
+                    m.get(crate::harness::out::QUESTION_FILES) == Some(&Value::Bool(true))
+                })
+                .then(sheprd_chat_protocol::CommandId::random);
+        }
         let fields = request.tool_call.fields;
         let title = fields.title.clone();
         let tool = self.projector.tool(&self.transcript, &call_id, |tool| {
@@ -710,6 +725,20 @@ impl<R: FnMut(Update)> Session<R> {
                 .ok()
         });
         let tokens = result.as_ref().ok().and_then(project::tokens);
+        let patch = result
+            .as_ref()
+            .ok()
+            .and_then(|value| value.get("sheprdTurnPatch")?.as_str())
+            .filter(|patch| patch.len() <= project::MAX_ENTRY_TEXT)
+            .map(str::to_owned);
+        let quota = result
+            .as_ref()
+            .err()
+            .and_then(|e| e.data.as_ref())
+            .filter(|data| {
+                self.config.harness == Some(Agent::Codex) && data["sheprd_codex_limit"] == true
+            })
+            .map(|data| data["reset_ms"].as_u64());
         let (end, tokens, error, needs_auth) =
             match result.map(serde_json::from_value::<wire::PromptResponse>) {
                 Ok(Ok(response)) => {
@@ -744,7 +773,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.emit_all(ended);
         // A turn the agent rejected may not have read the handoff it
         // carried, so the next prompt carries it again.
-        self.thread.turn_ended(error.is_some());
+        let arrived = self.thread.turn_ended(end);
         if let Some(error) = error {
             if needs_auth {
                 self.offer_agent_auth(error.clone());
@@ -758,6 +787,7 @@ impl<R: FnMut(Update)> Session<R> {
             .map_or_else(now_ms, |turn| turn.started_ms);
         let ended = now_ms();
         let summary = self.projector.turn(TurnSummary {
+            patch,
             duration_ms: ended.saturating_sub(started),
             ended_ms: Some(ended),
             end,
@@ -795,7 +825,13 @@ impl<R: FnMut(Update)> Session<R> {
             self.status(Status::Idle);
         }
         self.keep_entries();
+        if let Some(job) = arrived {
+            self.finish_arrival(job);
+        }
         self.turn_ended_steering();
+        if let Some(reset) = quota {
+            self.quota(reset, true);
+        }
         if self.run_pending_switch(end == TurnEnd::Cancelled) {
             return;
         }

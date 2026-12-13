@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.workspaces
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,8 +52,10 @@ fun FileDiffScreen(
     path: String,
     scope: ChangeScope,
     onBack: () -> Unit,
+    onOpenFiles: (org.sheprd.remote.ui.DetailRoute.Files) -> Unit,
 ) {
     var fileDiff by remember(key, path, scope) { mutableStateOf<FileDiff?>(null) }
+    var selected by remember(key, path, scope) { mutableStateOf<DiffLine?>(null) }
     var diffLoading by remember(key, path, scope) { mutableStateOf(true) }
 
     LaunchedEffect(key, path, scope) {
@@ -75,6 +78,8 @@ fun FileDiffScreen(
             val diff = fileDiff
             val lines = diff?.lines.orEmpty()
             val note = diff?.note
+            val target = selected ?: lines.firstOrNull { it.new != null }
+            if (target != null) DiffFilesEntry(fleet, key, path, target, onOpenFiles)
             LazyColumn(
                 modifier = Modifier.fillMaxSize().background(SheprdColors.TerminalBackground).horizontalScroll(rememberScrollState()),
                 contentPadding = PaddingValues(12.dp),
@@ -117,7 +122,7 @@ fun FileDiffScreen(
                         color = fg,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
-                        modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 4.dp, vertical = 1.dp),
+                        modifier = Modifier.fillMaxWidth().background(bg).clickable(enabled = line.new != null, onClickLabel = "Select source line") { selected = line }.padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
             }

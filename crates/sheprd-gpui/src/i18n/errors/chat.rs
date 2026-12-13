@@ -209,6 +209,7 @@ impl Localize for sheprd_chat_protocol::Rejection {
         match self {
             Self::EmptyPrompt => fl!("error-chat-rejection-empty-prompt"),
             Self::PromptTooLong => fl!("error-chat-rejection-prompt-too-long"),
+            Self::WatchBusy => fl!("error-chat-rejection-watch-busy"),
             Self::NotReady => fl!("error-chat-rejection-not-ready"),
             Self::NotWorking => fl!("error-chat-rejection-not-working"),
             Self::UnknownPermission => fl!("error-chat-rejection-unknown-permission"),

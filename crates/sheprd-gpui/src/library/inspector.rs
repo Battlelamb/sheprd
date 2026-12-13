@@ -75,7 +75,7 @@ impl SheprdWindow {
                         })),
                 )
             })
-            .child(preview)
+            .child(self.library_preview(preview, item, "inspector", cx))
             .child(
                 div()
                     .flex()

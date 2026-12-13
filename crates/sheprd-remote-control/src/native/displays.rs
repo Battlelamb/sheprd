@@ -88,6 +88,7 @@ impl Home {
         if sessions.boot_id != boot {
             return;
         }
+        self.simulators.clone_from(&sessions.simulators);
         self.displays = sessions.displays.iter().map(Display::of).collect();
     }
 }
@@ -473,4 +474,57 @@ fn attach_frame_headers(headers: &mut HeaderMap, hash: &str, width: u32, height:
 
 fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
+}
+
+pub(crate) async fn device_live(
+    State(state): State<Shared>,
+    Device(device): Device,
+    Path(target): Path<String>,
+    Json(command): Json<crate::control::device_live::Command>,
+) -> Result<Json<crate::control::device_live::Answer>, StatusCode> {
+    use crate::control::device_live::{Action, Ask};
+    if !command.valid() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let boot = state.hub.layout().boot.clone();
+    {
+        let displays = state.displays.borrow();
+        if state.demo || displays.boot_id != boot {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let session = displays
+            .simulators
+            .iter()
+            .find(|s| s.id == target && s.pane == command.pane)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        if !session.managed
+            && (command.action.input() || matches!(command.action, Action::Claim {}))
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
+    let name = state
+        .auth()
+        .devices()
+        .get(&device)
+        .ok_or(StatusCode::FORBIDDEN)?
+        .name
+        .clone();
+    let mut pending = state
+        .changes
+        .ask_simulator(Ask {
+            id: AskId(0),
+            boot,
+            target,
+            device,
+            name,
+            command,
+        })
+        .map_err(|e| e.status())?;
+    tokio::time::timeout(Duration::from_secs(6), pending.answer())
+        .await
+        .ok()
+        .flatten()
+        .map(Json)
+        .ok_or(StatusCode::GATEWAY_TIMEOUT)
 }

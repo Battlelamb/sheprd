@@ -7,6 +7,8 @@ use mlua::{Lua, MultiValue, Table, Value};
 use serde::Serialize;
 use std::{fmt, time::Duration};
 
+mod chat_task;
+use crate::ChatTask;
 pub(crate) mod rail;
 mod types;
 
@@ -63,6 +65,7 @@ macro_rules! kinds {
 kinds! {
     // keep-sorted start
     Agent => "agent", "agent { harness = \"claude\", mode = \"chat\", prompt = \"...\", worktree = \"name\", base = \"main\" }", "Start an agent or native chat in a new worktree and send its prompt(s)";
+    ChatTask => "chat_task", "chat_task { cwd, branch, workspace, harness, prompt, chat?, watch? }", "Run in one open checkout, optionally bound to one native chat and one GitHub PR";
     IssueAgents => "issue_agents", "issue_agents { harness = \"claude\", mode = \"chat\", sort = \"importance\", limit = 3, prompts = { \"...\" } }", "Pull open issues, sort them, and start agent chats in new worktrees";
     Notify => "notify", "notify(\"text\")", "Post a notification on the host, and in Sheprd when it is open";
     PrAgents => "pr_agents", "pr_agents { when = \"ci_failed\", prompt = \"...\", limit = 4 }", "Check open PRs that have an opened agent and prompt matching agents";
@@ -109,6 +112,9 @@ pub enum Step {
         /// no edits, no network (Claude and Codex chats only).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         read_only: bool,
+    },
+    ChatTask {
+        task: Box<ChatTask>,
     },
     IssueAgents {
         harness: String,
@@ -191,6 +197,7 @@ impl Step {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Agent { .. } => Kind::Agent,
+            Self::ChatTask { .. } => Kind::ChatTask,
             Self::IssueAgents { .. } => Kind::IssueAgents,
             Self::Notify { .. } => Kind::Notify,
             Self::PrAgents { .. } => Kind::PrAgents,
@@ -240,6 +247,7 @@ impl Call {
         let second = args.next().unwrap_or(Value::Nil);
         match kind {
             Kind::Agent
+            | Kind::ChatTask
             | Kind::IssueAgents
             | Kind::PrAgents
             | Kind::PromptAgent
@@ -247,6 +255,7 @@ impl Call {
             | Kind::Worktree => {
                 let Value::Table(table) = first else {
                     let expected = match kind {
+                        Kind::ChatTask => "a table, as in chat_task { ... }",
                         Kind::IssueAgents => "a table, as in issue_agents { ... }",
                         Kind::PrAgents => "a table, as in pr_agents { ... }",
                         Kind::PromptAgent => "a table, as in prompt_agent { ... }",
@@ -263,6 +272,7 @@ impl Call {
                 };
                 let (check, timeout) = options(site, &table)?;
                 let step = match kind {
+                    Kind::ChatTask => chat_task::read(site, &table)?,
                     Kind::Agent => read_agent(site, &table)?,
                     Kind::IssueAgents => read_issue_agents(site, &table)?,
                     Kind::PrAgents => read_pr_agents(site, &table)?,
@@ -683,6 +693,7 @@ fn options(site: Site, table: &Table) -> mlua::Result<(bool, Option<Duration>)> 
 impl fmt::Display for Call {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.step {
+            Step::ChatTask { task } => write!(f, "{task}")?,
             Step::Agent {
                 harness,
                 mode,
@@ -878,6 +889,7 @@ impl Call {
                 }
                 texts
             }
+            Step::ChatTask { task } => vec![("prompt", task.prompt.as_str())],
             Step::PrAgents { prompt, .. } | Step::PromptAgent { prompt, .. } => {
                 vec![("prompt", prompt.as_str())]
             }

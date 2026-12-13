@@ -303,6 +303,11 @@ impl Call {
         let fill = |text: &String| values.fill(text);
         let fill_opt = |text: &Option<String>| text.as_ref().map(fill);
         let step = match &self.step {
+            Step::ChatTask { task } => {
+                let mut task = task.clone();
+                task.prompt = fill(&task.prompt);
+                Step::ChatTask { task }
+            }
             Step::Agent {
                 harness,
                 mode,

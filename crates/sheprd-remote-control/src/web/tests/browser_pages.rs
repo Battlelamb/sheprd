@@ -8,6 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn tabs(pages: Vec<(u64, TabPage)>) -> BrowserTabs {
     BrowserTabs {
+        live: false,
         boot_id: "b".into(),
         tabs: pages
             .into_iter()
@@ -244,4 +245,62 @@ async fn tabs_of_another_boot_are_not_served() {
     let (_, token) = signed_in(&state, 8);
     let (status, _, _) = send(&state, signed("/api/v2/browser/7/page/index.html", &token)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn live_tab_fences_workspace_and_paired_identity() {
+    use crate::control::browser_live::Answer;
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let (device, token) = signed_in(&state, 8);
+    let mut snapshot = tabs(vec![(
+        7,
+        TabPage::Web {
+            url: "http://localhost:4173/".into(),
+        },
+    )]);
+    let post = |workspace: &str, token: &str| {
+        HttpRequest::post("/api/v2/browser/7/live")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "session":"2a9c9059-1054-42da-8542-d77396337d65",
+                    "workspace":workspace,"frame":0,"action":{"kind":"watch"}
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    state.browser_tabs.send_replace(Arc::new(snapshot.clone()));
+    assert_eq!(
+        send(&state, post("w1", &token)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    snapshot.live = true;
+    state.browser_tabs.send_replace(Arc::new(snapshot));
+    assert_eq!(
+        send(&state, post("w2", &token)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(!send(&state, post("w1", "bad")).await.0.is_success());
+    state.changes.seen();
+    let host = state.clone();
+    let worker = tokio::task::spawn_blocking(move || {
+        let ask = host
+            .changes
+            .take_browser(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(ask.device, device);
+        assert_eq!(ask.tab, 7);
+        assert_eq!(ask.boot, "b");
+        host.changes.answer_browser(ask.id, Answer::Waiting);
+    });
+    let (status, _, body) = send(&state, post("w1", &token)).await;
+    worker.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<Answer>(&body).unwrap(),
+        Answer::Waiting
+    );
 }

@@ -552,7 +552,7 @@ private const val MAX_DECODED_FRAME_PIXELS = 4096L * 2560L
  * Checks JPEG header dimensions before allocating bitmap pixels so an oversized
  * decompression-bomb frame cannot OOM the Android app.
  */
-private fun safeDecodeMachineBitmap(jpeg: ByteArray): ImageBitmap? {
+internal fun safeDecodeMachineBitmap(jpeg: ByteArray): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
     val w = bounds.outWidth

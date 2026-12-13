@@ -30,6 +30,10 @@ impl SheprdWindow {
             store(cx).and_then(|store| store.opened_before(&scope, workspace, origin, location));
         let id = match before {
             Some(id) => {
+                #[cfg(target_os = "macos")]
+                if crate::browser::live::controlled(id, cx) {
+                    return None;
+                }
                 self.browser.pages.reload(id);
                 id
             }

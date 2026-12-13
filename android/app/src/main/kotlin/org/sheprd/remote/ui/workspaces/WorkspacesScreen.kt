@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Computer
@@ -197,6 +198,7 @@ internal fun WorkspacesScreen(
     onDismissFailedDeploy: () -> Unit = {},
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
+    onOpenAutomations: (String) -> Unit,
     onNewProject: (String) -> Unit,
     onNewWorkspace: (String?, String?) -> Unit,
 ) {
@@ -494,6 +496,7 @@ internal fun WorkspacesScreen(
                                     setFolded(setOf(dev), fold = !row.collapsed)
                                 },
                                 onOpenComputer = { onOpenComputer(dev) },
+                                onOpenAutomations = { onOpenAutomations(dev) },
                                 onNewProject = { onNewProject(dev) },
                                 onTogglePresence = {
                                     fleet.updateComputer(dev) { it.copy(presence = !it.presence) }
@@ -727,7 +730,7 @@ internal fun WorkspacesScreen(
             title = { Text("Forget ${pc.name}?") },
             text = { Text("Removes this computer and its device key from this Android phone. Running daemons and terminals stay untouched.") },
             confirmButton = {
-                TextButton(onClick = { fleet.forgetComputer(pc); forgetting = null }) {
+                TextButton(onClick = { org.sheprd.remote.ui.chat.ChatDrafts.forgetContext(pc.device); fleet.forgetComputer(pc); forgetting = null }) {
                     Text("Forget", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -745,6 +748,7 @@ private fun MachineHeaderItem(
     cardBg: androidx.compose.ui.graphics.Color,
     onToggleCollapse: () -> Unit,
     onOpenComputer: () -> Unit,
+    onOpenAutomations: () -> Unit,
     onNewProject: () -> Unit,
     onTogglePresence: () -> Unit,
     onForget: () -> Unit,
@@ -797,6 +801,11 @@ private fun MachineHeaderItem(
                         text = { Text("New Project…") },
                         leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null) },
                         onClick = { menuOpen = false; onNewProject() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Automations") },
+                        leadingIcon = { Icon(Icons.Default.Bolt, contentDescription = null) },
+                        onClick = { menuOpen = false; onOpenAutomations() },
                     )
                     DropdownMenuItem(
                         text = { Text(if (machine.computer.presence) "Desk Presence: On" else "Hold Alerts at Desk") },

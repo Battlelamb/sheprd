@@ -7,11 +7,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.model.ContinueReply
 import org.sheprd.model.ContinueRequest
+import org.sheprd.model.Entry
+import org.sheprd.model.EntryKind
+import org.sheprd.model.ResponsePoint
 import org.sheprd.model.SheprdJson
+import org.sheprd.model.TurnEnd
 import org.sheprd.model.WorkspaceKey
 
 class ContinuationDestinationTests {
     private val workspace = WorkspaceKey("host", "workspace")
+
+    @Test
+    fun `one footer retains the review patch and fork boundary for the same turn`() {
+        val summary = EntryKind.TurnEntry(100, TurnEnd.DONE, endedMs = 200, patch = "diff")
+        val entries = listOf(Entry(1, EntryKind.User("change it")), Entry(5, summary))
+        val rows = flattenChatTurns(entries, promptsOnly = false)
+        val footer = rows.filterIsInstance<ChatListItem.TurnFooter>().single()
+        assertEquals(5L, footer.turnId)
+        assertEquals("diff", footer.summary.patch)
+        assertEquals(ResponsePoint(5, 200), footer.point)
+    }
 
     @Test
     fun `chat forks and both history entry points recover the original ticket after recreation`() {

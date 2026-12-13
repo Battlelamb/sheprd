@@ -1,0 +1,25 @@
+{
+  "repos": ["/projects/Lumen", "/projects/Tide"],
+  "running": true, "paused": false, "today": 3400000, "limit": 10000000, "agents": 3,
+  "targets": [
+    {"id":"one", "workspace":"w1", "repo":"/projects/Lumen", "label":"Lumen · guide-refresh", "cwd":"/trees/guide-refresh"},
+    {"id":"two", "workspace":"w2", "repo":"/projects/Tide", "label":"Tide · main", "cwd":"/projects/Tide"}
+  ],
+  "scripts": [
+    {
+      "id":"preview", "name":"Prepare preview", "hash":"28ea4166", "state":"active", "repo":"/projects/Lumen",
+      "triggers":[
+        {"index":0, "name":"Preview once", "schedule":"manual", "zone":"", "for_each":"space"},
+        {"index":1, "schedule":"weekdays at 06:00", "zone":"America/Los_Angeles", "next":1830175200, "for_each":"space"}
+      ],
+      "caps":{"agents_per_run":2,"tokens_per_day":500000,"wall_time_seconds":1800},
+      "last":{"id":42,"state":"stopped","started":1830172440,"finished":1830172481,"detail":"Build stopped · Exit 1","reason":"manual"}
+    },
+    {"id":"ci", "name":"Watch CI", "hash":"d73d11", "state":"awaiting-approval", "repo":"/projects/Lumen",
+      "reason":"Changed since approval", "triggers":[{"index":0,"schedule":"on PR ci_failed","zone":"","for_each":"pr"}]},
+    {"id":"commit", "name":"Review commits", "hash":"17cd69", "state":"paused", "repo":"/projects/Lumen",
+      "reason":"Three consecutive failures", "triggers":[{"index":0,"schedule":"after a commit","zone":"","for_each":"space"}]},
+    {"id":"links", "name":"Check links", "hash":"dda943", "state":"active", "repo":"/projects/Tide",
+      "triggers":[{"index":0,"schedule":"manual only","zone":""}]}
+  ]
+}

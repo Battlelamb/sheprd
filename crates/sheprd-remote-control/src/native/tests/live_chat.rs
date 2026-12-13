@@ -232,3 +232,84 @@ async fn only_a_phone_that_reads_drafts_is_sent_them() {
     assert_eq!(changes[0].cursor.seq, current.seq + 1);
     assert!(matches!(changes[0].change, Change::Clients { .. }));
 }
+
+#[tokio::test]
+async fn draft_source_returns_only_the_epoch_and_rejects_a_reused_pane() {
+    use crate::web::tests::{post, send, signed_in};
+    use axum::http::header;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cursor = Cursor::new_epoch();
+    let (session, _burst) = linked(dir.path(), cursor).await;
+    let (_, token) = signed_in(&session.state, 5);
+    let authorized = |path: &str, body| {
+        let mut req = post(path, body);
+        req.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        req
+    };
+    let request = authorized(
+        "/api/v2/workspaces/w1/context",
+        json!({"kind":"chat", "pane":"p1"}),
+    );
+    let (status, _, body) = send(&session.state, request).await;
+    assert!(status.is_success(), "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        json!({"epoch":cursor.epoch.to_string()})
+    );
+
+    let request = authorized(
+        "/api/chat/p1/command?context_epoch=stale",
+        json!({"command":"prompt", "text":"synthetic"}),
+    );
+    let (status, _, _) =
+        tokio::time::timeout(Duration::from_secs(2), send(&session.state, request))
+            .await
+            .expect("a stale prompt must not reach the writer");
+    assert!(!status.is_success());
+}
+
+#[tokio::test]
+async fn inbox_updates_home_without_sending_unknown_changes_to_phone_transcripts() {
+    use sheprd_chat_protocol::inbox::{Action, Edit, State as Inbox};
+    let dir = tempfile::tempdir().unwrap();
+    let cursor = Cursor::new_epoch();
+    let (mut session, burst) = linked(dir.path(), cursor).await;
+    session.send(chat(Some(cursor))).await;
+    assert!(matches!(
+        session.next().await,
+        ServerMessage::ChatResumed { .. }
+    ));
+    let state = Inbox {
+        revision: 1,
+        settled: true,
+        ..Default::default()
+    };
+    burst.send(vec![Change::Inbox { state }]).unwrap();
+    let ServerMessage::ChatChanges { changes, .. } = session.next().await else {
+        panic!("expected changes")
+    };
+    assert_eq!(changes[0].cursor.seq, cursor.seq + 1);
+    assert!(matches!(changes[0].change, Change::Clients { .. }));
+    let home = home(&session.state, &session.device);
+    let row = &home.workspaces[0].chats[0];
+    assert_eq!(row.summary.as_ref().unwrap().inbox, Some(state));
+    let stale = Edit {
+        action: Action::Wake,
+        session: state.session,
+        revision: 0,
+        until_ms: None,
+    };
+    let result = edit_inbox(
+        State(session.state.clone()),
+        Device(session.device.clone()),
+        Path(row.pane.clone()),
+        Json(stale),
+    )
+    .await;
+    assert!(matches!(result, Err(ApiError::Invalid(_))));
+}

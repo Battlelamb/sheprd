@@ -131,6 +131,9 @@ impl SheprdWindow {
                 // Checkouts removed while another app was in front.
                 this.recheck_removed_closed_projects(cx);
             } else {
+                if this.menu.application.is_some() {
+                    this.dismiss_menu(window, cx);
+                }
                 this.shift_taps.cancel();
                 this.recent_panes.finish();
                 this.disarm_prefix();
@@ -197,6 +200,7 @@ impl SheprdWindow {
             cell_width: 9.,
             chat_button_expiry: Default::default(),
             chat_drafts,
+            chat_rail_folded: Vec::new(),
             chat_rail_hidden: Vec::new(),
             chat_rail_order: Vec::new(),
             chat_rail_width: crate::panel_resize::CHAT_RAIL,

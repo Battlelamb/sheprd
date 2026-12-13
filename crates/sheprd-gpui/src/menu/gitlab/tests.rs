@@ -287,6 +287,8 @@ fn each_instance_with_a_token_gets_a_card(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_header_switches_between_github_and_gitlab(cx: &mut TestAppContext) {
     let (view, cx) = page(cx);
+    cx.simulate_resize(size(px(320.), px(600.)));
+    draw(cx);
     click(cx, "accounts-tab-github");
     view.read_with(cx, |view, _| assert!(view.menu.page == Some(Page::GitHub)));
     assert!(cx.debug_bounds("github-body").is_some());

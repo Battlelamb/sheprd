@@ -288,7 +288,10 @@ pub(super) fn window(call: Call<WindowOp>, cx: &mut App) -> Response {
 
 /// Answers `incoming`, for Settings once its window is open.
 pub(super) fn serve_ui(call: Call<UiOp>, incoming: super::socket::Incoming, cx: &mut App) {
-    if !matches!(call.op, UiOp::Settings { .. } | UiOp::Guide { .. }) {
+    if !matches!(
+        call.op,
+        UiOp::Settings { .. } | UiOp::Guide { .. } | UiOp::Mcp { .. }
+    ) {
         return incoming.respond(ui(call, cx));
     }
     let source = window_for(&call.caller, cx).and_then(|handle| {
@@ -310,7 +313,7 @@ pub(super) fn serve_ui(call: Call<UiOp>, incoming: super::socket::Incoming, cx: 
 /// Answers what needs no other window opened first.
 fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
     in_window(&call.caller, cx, |view, window, cx| match call.op {
-        UiOp::Settings { .. } | UiOp::Guide { .. } => {
+        UiOp::Settings { .. } | UiOp::Guide { .. } | UiOp::Mcp { .. } => {
             Response::error(ErrorCode::InvalidRequest, "Invalid UI operation")
         }
         UiOp::Traces {} => traces_reply(view),

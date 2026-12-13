@@ -26,7 +26,7 @@ mod github_listings;
 mod github_sign_in_hint;
 mod gitlab_issues;
 mod hosted_form;
-mod local_listings;
+pub(in crate::menu) mod local_listings;
 mod name_field;
 mod name_label_language;
 mod open_remove_shortcuts;
@@ -101,7 +101,12 @@ fn settle_lookup(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
     panic!("the listing worker did not answer");
 }
 
-fn open_dialog(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, connected: bool, tab: Tab) {
+pub(in crate::menu) fn open_dialog(
+    view: &Entity<SheprdWindow>,
+    cx: &mut VisualTestContext,
+    connected: bool,
+    tab: Tab,
+) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let ssh = matches!(

@@ -3,12 +3,13 @@
 //! query made while rendering.
 
 // i18n: migrated
-use super::{
+use crate::menu::{
     Page, WorkspaceAction,
     worktree_source::{Row, Tab, faded_hint},
 };
 use crate::{
     SheprdWindow,
+    fonts::StyledFont as _,
     i18n::fl,
     repo_items::{Kind, Origin},
 };
@@ -134,16 +135,41 @@ impl SheprdWindow {
                     }),
             );
         }
+        div().flex_none().child(self.worktree_search()).child(strip)
+    }
+
+    fn worktree_search(&self) -> Div {
         div()
+            .debug_selector(|| "worktree-search".into())
             .flex_none()
-            .child(
-                div()
-                    .debug_selector(|| "worktree-search".into())
-                    .px(px(16.))
-                    .pt(px(10.))
-                    .child(source.search.clone()),
+            .px(px(16.))
+            .pt(px(10.))
+            .children(
+                self.menu
+                    .worktree
+                    .as_ref()
+                    .map(|source| source.search.clone()),
             )
-            .child(strip)
+    }
+
+    /// Keep the native input, keyboard handling and virtual list together.
+    /// Moonframe owns the surrounding dialog and the form for a picked row.
+    pub(crate) fn render_hosted_worktree_listing(&self, cx: &mut Context<Self>) -> AnyElement {
+        let font = &self.config.ui;
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .text_font(font)
+            .text_size(px(font.size))
+            .line_height(px(font.line_height()))
+            .text_color(rgb(self.theme.foreground))
+            .track_focus(&self.menu.focus)
+            .on_key_down(cx.listener(Self::menu_key_down))
+            .child(self.worktree_search())
+            .child(self.render_worktree_items(cx))
+            .into_any_element()
     }
 
     /// The open listing: how much of it the search kept, the rows themselves,
@@ -284,7 +310,7 @@ impl SheprdWindow {
                     .border_color(rgb(theme.active))
                     .text_color(rgb(theme.muted))
                     .when(message.is_some(), |status| {
-                        status.text_color(super::danger(theme))
+                        status.text_color(crate::menu::danger(theme))
                     })
                     .child(
                         div()

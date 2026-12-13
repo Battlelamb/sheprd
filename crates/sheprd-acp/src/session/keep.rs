@@ -198,7 +198,7 @@ impl Keep {
     }
 
     /// Whether the record is on disk, or will be from now on.
-    fn kept(&self) -> bool {
+    pub(super) fn kept(&self) -> bool {
         self.created_ms.is_some()
     }
 

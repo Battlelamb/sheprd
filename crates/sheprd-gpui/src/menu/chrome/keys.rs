@@ -86,7 +86,7 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn menu_key_down(
+    pub(in crate::menu) fn menu_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,

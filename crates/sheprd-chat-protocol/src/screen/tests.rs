@@ -32,7 +32,7 @@ fn encodes_and_decodes_shcf_and_shfm_headers() {
     assert_eq!(&packet[0..4], b"SHCF");
     assert_eq!(
         decode_config(&packet).expect("valid config"),
-        StreamSpec::new(1920, 20, 30)
+        StreamSpec::new(2560, 20, 60)
     );
 
     let mut bad_cfg = packet;
@@ -200,4 +200,25 @@ fn round_trips_stream_handshake() {
     write_handshake(&mut buf, &hs).expect("write handshake");
     let decoded = read_handshake(&mut Cursor::new(buf)).expect("read handshake");
     assert_eq!(decoded, hs);
+}
+
+#[test]
+fn recording_delivers_portrait_frames_at_sixty_with_the_same_byte_budget() {
+    let spec = StreamSpec::new(2560, 85, 60);
+    assert_eq!(spec.scaled_dimensions(1080, 2400), (1080, 2400));
+    assert_eq!(
+        decode_config(&encode_config(spec)).expect("record config"),
+        spec
+    );
+    let mut limiter = StreamRateLimiter::new(Duration::ZERO, spec.max_fps);
+    for i in 0..60 {
+        assert_eq!(
+            limiter.check(Duration::from_micros(i * 16_667), 100_000, spec.max_fps),
+            RateVerdict::Accept
+        );
+    }
+    assert_eq!(
+        limiter.check(Duration::from_millis(999), MAX_STREAM_BYTES_PER_SEC, 60),
+        RateVerdict::Flood
+    );
 }

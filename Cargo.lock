@@ -12650,9 +12650,28 @@ dependencies = [
 name = "sheprd-mcp"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "percent-encoding",
+ "process-wrap",
+ "rustix",
+ "secrecy",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "sheprd-client",
+ "sheprd-credentials",
+ "sheprd-relay",
+ "sheprd-updater",
+ "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "ureq",
+ "url",
+ "uuid",
+ "windows 0.62.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -12940,6 +12959,7 @@ dependencies = [
  "sheprd-credentials",
  "sheprd-github",
  "sheprd-library",
+ "sheprd-mcp",
  "sheprd-relay",
  "sheprd-relay-agent",
  "sheprd-session",
@@ -12973,16 +12993,14 @@ dependencies = [
 name = "sheprd-review"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "chrono",
- "getrandom 0.4.3",
  "percent-encoding",
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "sheprd-client",
  "sheprd-credentials",
+ "sheprd-mcp",
  "sheprd-updater",
  "tempfile",
  "thiserror 2.0.21",

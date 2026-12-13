@@ -42,6 +42,8 @@ fn apply_settled(
 
 /// What Settings shows once it is open.
 struct Shown {
+    #[cfg(feature = "mcp")]
+    review: Option<(String, crate::control::protocol::app::McpAction)>,
     guide: Entity<agent_guidance::State>,
     page: Option<Section>,
     text: Option<String>,
@@ -55,7 +57,14 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
         return Err(Response::error(ErrorCode::NoWindow, "The window closed"));
     };
     let guide = owner.read(cx).agent_guidance.clone();
+    #[cfg(feature = "mcp")]
+    let mut review = None;
     let (page, text, target) = match op {
+        #[cfg(feature = "mcp")]
+        UiOp::Mcp { name, action } if sheprd_mcp::gateway::valid_name(&name) => {
+            review = Some((name, action));
+            (Some(Section::Mcp), None, None)
+        }
         UiOp::Guide {
             text: None,
             highlight: None,
@@ -124,6 +133,8 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
         }
     };
     Ok(Shown {
+        #[cfg(feature = "mcp")]
+        review,
         guide,
         page,
         text,
@@ -133,6 +144,8 @@ fn plan(source: &WeakEntity<SheprdWindow>, op: UiOp, cx: &mut App) -> Result<Sho
 
 fn show(source: &WeakEntity<SheprdWindow>, shown: Shown, cx: &mut App) -> Response {
     let Shown {
+        #[cfg(feature = "mcp")]
+        review,
         guide,
         page,
         text,
@@ -164,6 +177,12 @@ fn show(source: &WeakEntity<SheprdWindow>, shown: Shown, cx: &mut App) -> Respon
                 Response::done(format!("Highlighted {}", entry.id))
             } else if let Some(page) = page {
                 view.select_section(page, window, cx);
+                #[cfg(feature = "mcp")]
+                if let Some((name, action)) = review {
+                    view.review_gateway(name, action, cx);
+                    // i18n: data
+                    return Response::done("Review this request in Settings > MCP");
+                }
                 // i18n: data
                 Response::done(format!("Opened Settings > {}", page.name()))
             } else {

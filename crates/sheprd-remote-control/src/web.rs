@@ -25,6 +25,7 @@ pub(crate) mod labels;
 pub(crate) mod library;
 mod load_history;
 mod log;
+mod mcp;
 mod nearby;
 mod origins;
 mod pace;
@@ -453,6 +454,19 @@ pub(crate) fn router(state: Shared) -> Router {
             put(signing::enroll)
                 .delete(signing::forget)
                 .layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
+        )
+        .route(
+            "/api/v2/mcp/manage",
+            get(mcp::manage::overview)
+                .post(mcp::manage::change)
+                .layer(DefaultBodyLimit::max(32768)),
+        )
+        .route("/api/v2/mcp/imports", get(mcp::manage::imports))
+        .route(
+            "/api/v2/mcp",
+            get(mcp::list)
+                .post(mcp::change)
+                .layer(DefaultBodyLimit::max(1024)),
         )
         .route("/api/v2/signing/requests", get(signing::requests))
         .route(

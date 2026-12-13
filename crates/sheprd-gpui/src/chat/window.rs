@@ -347,10 +347,12 @@ impl SheprdWindow {
         let now_ms = super::now_ms();
         changed |= self.chats.age_clock.refresh_due(now_ms);
         let second = now_ms / 1000;
-        if self.chats.panes().any(|pane| {
-            let transcript = pane.session.transcript();
-            transcript.turn.is_some() || transcript.running().total() > 0
-        }) && self.chats.ticked != second
+        if self.chats.ticked != second
+            && self.chats.panes().any(|pane| {
+                let transcript = pane.session.transcript();
+                shown_target(&pane.target)
+                    && (transcript.turn.is_some() || transcript.running().total() > 0)
+            })
         {
             self.chats.ticked = second;
             changed = true;

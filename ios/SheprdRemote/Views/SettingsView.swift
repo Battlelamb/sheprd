@@ -49,6 +49,11 @@ struct SettingsView: View {
                              value: "\(model.savedRelays.relays.count)", page: .relays)
                 GitHubSettingsRow()
                 ProvidersSettingsRow()
+                NavigationLink {
+                    MCPSettings().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    Label { Text("MCP") } icon: { SettingsIcon(symbol: "link", color: .teal) }
+                }
             }
             Section {
                 SettingsLink("Notifications", symbol: "bell.badge.fill", color: .red, page: .notifications)

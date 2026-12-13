@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     config::{corners, mix},
-    i18n::fl,
+    i18n::{Localize, fl},
     pr_actions::{self, Comment, CommentKind, Review},
     pull_request::State,
     release_notes,
@@ -231,7 +231,7 @@ impl OrchestratorView {
         let chrome = Chrome {
             notice,
             outcome: self.pr.outcome().map(|outcome| outcome.message.clone()),
-            failure: self.pr.error().map(str::to_owned),
+            failure: self.pr.error().map(Localize::localize),
             composer: (open && self.pr.target().is_some())
                 .then(|| self.comment.read(cx).focus.clone()),
         };

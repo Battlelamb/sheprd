@@ -233,33 +233,41 @@ fn the_shipped_chat_rail_works() {
             .any(|node| matches!(node, Node::Divider))
     );
 
-    // Pull requests leads the rail and auto-folds while busy; the first click
-    // must unfold it immediately and expose localized aria_label and expanded
-    // state for screen readers.
+    let Some(Node::Column(changed)) = root.children.last() else {
+        panic!("expected changed files last");
+    };
+    assert_eq!(
+        changed.children.len(),
+        2,
+        "changed files stay open while busy"
+    );
+
+    // Pull requests stays open while busy. A click folds it and updates
+    // the expanded state for screen readers.
     let Node::Column(pr_col) = &root.children[0] else {
         panic!("expected pull requests section first");
     };
-    assert_eq!(pr_col.children.len(), 1, "folded while busy");
+    assert_eq!(pr_col.children.len(), 2, "open while busy");
     let Node::Row(pr_header) = &pr_col.children[0] else {
         panic!("expected pull requests header row");
     };
-    assert_eq!(pr_header.expanded, Some(false));
+    assert_eq!(pr_header.expanded, Some(true));
     assert_eq!(pr_header.aria_label.as_deref(), Some("プルリクエスト"));
     let Some(sheprd_mods::Action::Message(toggle_msg)) = pr_header.action.clone() else {
         panic!("expected toggle message");
     };
     module.update(&toggle_msg, now).unwrap();
-    let Some(Node::Column(unfolded_root)) = module.view(&full, now).unwrap() else {
-        panic!("expected unfolded root");
+    let Some(Node::Column(folded_root)) = module.view(&full, now).unwrap() else {
+        panic!("expected root after click");
     };
-    let Node::Column(pr_col_open) = &unfolded_root.children[0] else {
+    let Node::Column(folded) = &folded_root.children[0] else {
         panic!("expected pull requests section first");
     };
-    assert_eq!(pr_col_open.children.len(), 2, "unfolded on first click");
-    let Node::Row(pr_header_open) = &pr_col_open.children[0] else {
-        panic!("expected open header");
+    assert_eq!(folded.children.len(), 1, "folded on first click");
+    let Node::Row(header) = &folded.children[0] else {
+        panic!("expected folded header");
     };
-    assert_eq!(pr_header_open.expanded, Some(true));
+    assert_eq!(header.expanded, Some(false));
 }
 
 #[test]

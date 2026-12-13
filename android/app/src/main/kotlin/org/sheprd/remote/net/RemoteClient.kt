@@ -577,6 +577,22 @@ class RemoteClient(
     suspend fun cancelComputerAgentAuth(agentId: String, bearer: String): org.sheprd.model.ManagedAgentsStatus =
         send("POST", "/api/v2/agents/${seg(agentId)}/auth/cancel", bodyJson = "{}", bearer = bearer, timeoutSec = 15)
 
+    suspend fun mcpOverview(bearer: String): McpOverview = send("GET", "/api/v2/mcp/manage", bearer = bearer)
+
+    suspend fun mcpImports(bearer: String): List<McpImport> = send("GET", "/api/v2/mcp/imports", bearer = bearer)
+
+    suspend fun manageMcp(bearer: String, request: JsonElement): McpReceipt =
+        send("POST", "/api/v2/mcp/manage", bodyJson = request.toString(), bearer = bearer, timeoutSec = 40)
+
+    suspend fun mcpServers(bearer: String): List<McpServer> = send("GET", "/api/v2/mcp", bearer = bearer)
+
+    suspend fun changeMcp(bearer: String, server: McpServer, enabled: Boolean?): List<McpServer> =
+        send("POST", "/api/v2/mcp", bodyJson = buildJsonObject {
+            put("id", server.id)
+            put("version", server.version)
+            if (enabled == null) put("forget", true) else put("enabled", enabled)
+        }.toString(), bearer = bearer)
+
     suspend fun providerUsage(bearer: String): ProviderUsage = send("GET", "/api/v2/usage", bearer = bearer, timeoutSec = 30)
     suspend fun refreshProviderUsage(bearer: String): ProviderUsage = send("POST", "/api/v2/usage/refresh", bodyJson = "{}", bearer = bearer, timeoutSec = 30)
 

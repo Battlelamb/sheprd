@@ -55,7 +55,7 @@ pub(in crate::menu) struct Probe {
     found: Option<Installed>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 impl Probe {
     pub(in crate::menu) fn fixture(target: ConnectTarget, core: bool) -> Self {
         Self {

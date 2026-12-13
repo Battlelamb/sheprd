@@ -451,3 +451,11 @@ chat-sign-in-paste = Paste the { $label } in the message box and press Enter.
 chat-button-expired = { $label }, expired
 # The tooltip of an action button whose link has expired.
 chat-button-expired-hint = This link has expired
+
+chat-record-start = Record
+chat-record-stop = Stop { $time }
+chat-record-saving = Saving…
+chat-record-saved = Recording saved
+chat-record-failed = Recording failed
+chat-record-reveal = Show file
+chat-record-retry = Retry recording

@@ -1277,7 +1277,7 @@ title when Sheprd knows it; a click opens it there, else its page on GitHub.
 
 While the branch's pull request is open, its branch, merge state, and CI
 follow it: how many checks passed, then each failed and running check with the
-step it stopped on. The first failure opens on its steps, with its log and
+step it stopped on. Click a failed job to see its steps, log, and
 **Fix in chat**, which adds a prompt about it to the composer. When Sheprd's
 lookups drop a pull request it keeps showing the last answer, for up to 30
 minutes, until a new one arrives.

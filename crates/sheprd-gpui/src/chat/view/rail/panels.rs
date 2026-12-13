@@ -107,10 +107,11 @@ impl SheprdWindow {
         let theme = &self.theme;
         let small = self.chat_small_text();
         let active = theme.active;
-        let open = chat.rail_state.is_panel_open(state_id);
+        let starts_open = !self.chat_rail_folded.contains(&drag_key);
+        let open = chat.rail_state.is_panel_open(state_id, starts_open);
         let pane_id = chat.target.pane_id.clone();
         let title = safe_text(&panel.title, 160);
-        let drag = RailSectionDrag::new(&pane_id, drag_key, title.clone(), theme);
+        let drag = RailSectionDrag::new(&pane_id, drag_key.clone(), title.clone(), theme);
 
         let toggle_pane = pane_id.clone();
         let toggle_id = state_id.to_owned();
@@ -161,7 +162,8 @@ impl SheprdWindow {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 if let Some(chat) = this.chats.pane_mut(&toggle_pane) {
-                    chat.rail_state.toggle_panel(&toggle_id);
+                    let open = chat.rail_state.toggle_panel(&toggle_id);
+                    this.remember_rail_fold(&drag_key, open);
                 }
                 cx.notify();
             }));

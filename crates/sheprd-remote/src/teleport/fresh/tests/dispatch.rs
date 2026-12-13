@@ -90,7 +90,14 @@ fn herdr_1_names_a_worktree_left_unnamed() {
         &AtomicBool::new(false),
     )
     .unwrap();
-    assert_eq!(created, ("/x/lane".to_owned(), "w7".to_owned()));
+    assert_eq!(created.path, "/x/lane");
+    assert_eq!(
+        created.opened,
+        work::Opened::Herdr1 {
+            workspace_id: "w7".into(),
+            pane_id: "w7-1".into(),
+        }
+    );
     // No `--branch`: the daemon picks the name, as it always did.
     assert_eq!(
         home.calls(),

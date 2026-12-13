@@ -585,6 +585,7 @@ impl SheprdWindow {
                 self.list_repo_items();
             }
         }
+        self.refresh_worktree_landing_host(cx);
         cx.notify();
     }
 

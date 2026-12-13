@@ -21,6 +21,10 @@ impl SheprdWindow {
             .map(|picker| picker.destination())
     }
 
+    pub(crate) fn worktree_host_index(&self) -> Option<usize> {
+        self.worktree_destination_index(self.worktree_destination().as_ref())
+    }
+
     fn worktree_destination_index(&self, destination: Option<&Destination>) -> Option<usize> {
         match destination {
             Some(Destination::Host(host)) => self

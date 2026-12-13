@@ -78,7 +78,7 @@ impl Drop for Probe {
 
 impl SheprdWindow {
     fn worktree_probe_target(&self) -> Option<&ConnectTarget> {
-        let index = self.worktree_destination_index(self.worktree_destination().as_ref())?;
+        let index = self.worktree_host_index()?;
         Some(&self.endpoints.get(index)?.connection.target)
     }
 

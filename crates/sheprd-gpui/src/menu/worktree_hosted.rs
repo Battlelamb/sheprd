@@ -213,14 +213,13 @@ impl SheprdWindow {
     }
 
     /// The landing tiles: the shell and each agent in a terminal, then each
-    /// chat. Agents start through this host's command line, so only a
-    /// checkout made here lands in one.
+    /// chat offered by the destination.
     fn hosted_new_worktree_landing(&self, destination: Destination<'_>) -> Value {
         let Some(picker) = self
             .menu
             .landing
             .as_ref()
-            .filter(|_| destination == Destination::Here)
+            .filter(|_| !matches!(destination, Destination::Sandbox(_)))
             .filter(|_| self.worktree_backend() != Backend::T3)
         else {
             return Value::Null;

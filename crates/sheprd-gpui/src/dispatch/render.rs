@@ -102,6 +102,9 @@ impl SheprdWindow {
                 .is_some_and(|fan_out| fan_out.assign(lane, endpoint_id)),
         };
         if changed {
+            if matches!(slot, Slot::Dialog) {
+                self.refresh_worktree_landing_host(cx);
+            }
             self.menu.error = None;
         }
         cx.notify();

@@ -129,9 +129,7 @@ impl SheprdWindow {
             ),
             WorkspaceAction::NewWorktree => (
                 fl!("workspace-dialog-new-worktree-title"),
-                if destination == crate::dispatch::Destination::Here
-                    && self.worktree_prompt(cx).is_some()
-                {
+                if self.worktree_prompt(cx).is_some() {
                     fl!("worktree-prompt-create").into()
                 } else {
                     create_label(destination)

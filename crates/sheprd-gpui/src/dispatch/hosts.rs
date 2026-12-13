@@ -413,6 +413,7 @@ impl SheprdWindow {
             if let Some(picker) = &mut self.menu.dispatch
                 && picker.update(candidates, now)
             {
+                self.refresh_worktree_landing_host(cx);
                 cx.notify();
             }
         }
@@ -462,6 +463,7 @@ impl SheprdWindow {
             result => result,
         };
         let backend = job.worktree_backend;
+        let launch = job.launch.take();
         let (host, repo) = (job.host.clone(), job.repo.clone());
         self.dispatch_job = None;
         match result {
@@ -477,7 +479,14 @@ impl SheprdWindow {
                     self.dismiss_menu(window, cx);
                 }
                 if !self.select_kept_destination(&endpoint_id, &host_identity, cx)
-                    || !self.open_dispatched_kept(label, path.clone().into(), backend, window, cx)
+                    || !self.open_dispatched_kept(
+                        label,
+                        path.clone().into(),
+                        backend,
+                        launch,
+                        window,
+                        cx,
+                    )
                 {
                     self.show_flash(
                         Flash::warning(fl!(
@@ -513,13 +522,14 @@ impl SheprdWindow {
                 // Like a local creation, a new worktree runs its setup script,
                 // once the window has followed it there.
                 if let Some(checkout) = created.checkout {
-                    let setup = Setup::new(
+                    let mut setup = Setup::new(
                         created.endpoint_id.clone(),
                         created.workspace_id.clone(),
                         repo,
                         checkout,
                         now,
                     );
+                    setup.agent = launch.zip(created.pane_id);
                     self.queue_dispatch_setup(setup, cx);
                 }
                 self.teleport_follow = Some(teleport::Follow::new(
@@ -604,6 +614,7 @@ impl SheprdWindow {
         label: Option<String>,
         path: std::path::PathBuf,
         backend: Option<crate::menu::worktree_backend::Backend>,
+        launch: Option<crate::worktree_landing::Launch>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -612,7 +623,29 @@ impl SheprdWindow {
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
         });
         if let Some(backend) = backend {
-            return self.land_worktree_backend(backend, None, Some(label), path, None, window, cx);
+            let chosen = launch.as_ref().map(|launch| launch.landing);
+            if let Some((chosen, prompt)) = chosen.zip(launch.and_then(|launch| launch.prompt)) {
+                let endpoint = &self.endpoints[self.selected_endpoint];
+                let kept = crate::worktree_landing::Kept {
+                    backend: Some(backend),
+                    label: Some(label),
+                    checkout: path,
+                    background: None,
+                    endpoint: endpoint.id.clone(),
+                    target: endpoint.connection.target.clone(),
+                };
+                self.land_kept_prompted(chosen, prompt, kept, window, cx);
+                return true;
+            }
+            return self.land_worktree_backend(
+                backend,
+                chosen,
+                Some(label),
+                path,
+                None,
+                window,
+                cx,
+            );
         }
         match self.kept_workspace_at(&path) {
             Some(id) => {

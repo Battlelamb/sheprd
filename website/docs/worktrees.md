@@ -68,11 +68,11 @@ Herdr 2 (herdr-core) and tmux keep no worktrees, so in a workspace Sheprd keeps 
 
 ## Where a new worktree opens
 
-The New worktree dialog's **Opens in** row chooses what the new checkout's first pane shows: **Terminal**, a plain shell, or one of the agents installed on the host, such as `claude` or `codex`. Sheprd starts the agent in that shell once the checkout exists, even if you closed the dialog while it was being created.
+In **New worktree**, choose a shell or a terminal agent under **Terminal**, or pick an agent under **Chat** to open an ACP chat. With **Herdr**, you can enter a **First prompt**. **Create and send** starts the selected agent in the new checkout and sends that prompt, even if you close the dialog while the checkout is being created.
 
-The agents are looked up on the host when the dialog opens. Your choice is offered first next time, in every window and after a restart; if the host lacks it, the dialog falls back to Terminal. If the agent fails to start, the window says so and the shell stays open in the new checkout.
+Changing **Where** refreshes the agents for that host and keeps your selection if it’s available there. If the host lacks the agent, the dialog falls back to Terminal and keeps the prompt in the form so you can pick another agent. Sheprd remembers your last choice across windows and restarts.
 
-> **Note.** The **Opens in** row is not shown on a Windows client, for WSL distributions, or when the dialog creates the checkout on another host.
+The agent picker is unavailable on Windows clients, for WSL distributions, and for new machines that have yet to be provisioned.
 
 ## Worktree scripts
 

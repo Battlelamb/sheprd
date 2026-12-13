@@ -140,6 +140,7 @@ impl Then {
 }
 
 pub(crate) struct Job {
+    pub(crate) launch: Option<crate::worktree_landing::Launch>,
     pub(crate) worktree_backend: Option<crate::menu::worktree_backend::Backend>,
     arrival: Option<Dispatched>,
     arrival_deadline: Option<std::time::Instant>,
@@ -184,6 +185,7 @@ impl Job {
             tracing::warn!(%error, "could not start the dispatch worker");
         }
         Self {
+            launch: None,
             worktree_backend: None,
             arrival: None,
             arrival_deadline: None,
@@ -343,6 +345,7 @@ impl Job {
         let (sender, events) = mpsc::channel();
         let _ = sender.send(Event::Done(result));
         Self {
+            launch: None,
             worktree_backend: None,
             arrival: None,
             arrival_deadline: None,

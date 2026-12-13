@@ -223,6 +223,42 @@ independent pull request when it applies alone, a stacked one when it needs
 another feature first. Each cut pull request then needs only a check that it
 applies and compiles; the pod branch was tested as a whole.
 
+**Who commits what.** Agents in a pod share one branch, one working tree
+and one Git index, so one agent's `git add -A` would sweep up another's
+half-done work. Sheprd keeps a **pod ledger**: for each agent, the paths and
+hunks it holds, has changed but not committed, and has committed. It is
+built from lock claims, the edits the agent hooks see, the work journal,
+and a `Sheprd-Agent:` trailer beside `Sheprd-Feature:` on every commit.
+
+- **Commit only your own.** `sheprd pod commit` stages only the hunks the
+  ledger gives the calling agent (`git apply --cached` of those hunks), so
+  another agent's uncommitted work stays out. The pod's `pre-commit` hook
+  covers agents that run `git commit` themselves: a commit holding another
+  agent's hunk is refused, naming the owner. Commits are serialised by the
+  Git-write coordination `sheprd lock` already has.
+- **Know before editing.** Before an agent edits a file, its hook returns
+  what other agents committed there since it last looked, what they hold,
+  and which functions they changed, so it builds on their work instead of
+  redoing it.
+- **Overlap at three levels, not just paths.** The same path is a lock
+  conflict. The same function or type (from hunk headers, or tree-sitter
+  where a language has a grammar) asks the two agents to agree who takes
+  it, the earlier holder by default. A dependency, such as a signature
+  another agent's uncommitted code calls, tells that agent now rather than
+  at the next build (the API-change warning in briefing 7).
+- **Hand-offs.** An agent that needs a held file asks through Sheprd; the
+  holder finishes its hunk, commits and releases, and `lock --wait` wakes
+  the waiting agent.
+- **Unowned changes.** A hunk nobody claimed (a formatter, the person, an
+  agent without hooks) goes to the agent whose tool call wrote it,
+  according to the journal; when the journal cannot tell, the pod panel
+  asks the person.
+- **Rewrites keep authorship.** When the queue reorders or cuts commits,
+  `Sheprd-Agent:` travels with them, so the ledger stays right.
+
+The pod panel shows each agent's commits, uncommitted hunks and holds on
+one timeline, with overlaps marked.
+
 A build error in a pod names a file; the lock says who holds it, and the
 error goes to that agent. Keep pods to five to eight agents, and split the
 hot files first (see "Splitting the hot files").
@@ -556,7 +592,7 @@ carry their own credit.
 | Confidence score | A merge-confidence score in the rail | The logistic model and the 0.88 / 0.70 thresholds |
 | Finding the culprit | Each agent learns what to fix | Conflicts, then crate ownership, then splitting the group; the fixer agent; reverting on `dev`; flake retries; `git patch-id` dedupe |
 | Splitting the hot files | Approved the split | Which files, and one file per entry |
-| Pods, Suggesting pods | Several agents per worktree with `sheprd lock`; automatic suggestions with one tab per agent; detection across hosts; a journal like Traces; merging without losing session history | Feature trailers and one PR per feature; the signals; the work events; moving each agent's session; pinned pod check slots (after a Greptile finding) |
+| Pods, Suggesting pods | Several agents per worktree with `sheprd lock`; knowing which agent commits what so they don't overlap; automatic suggestions with one tab per agent; detection across hosts; a journal like Traces; merging without losing session history | Feature trailers and one PR per feature; the pod ledger, own-hunk commits, and overlap by path, symbol and dependency; the signals; the work events; moving each agent's session; pinned pod check slots (after a Greptile finding) |
 | Ideas from other version control systems | Learning from Mercurial, GitButler, Sapling, Meta and jj while keeping Git | Change IDs, the operation log with undo, follow, phases, hunk routing; jj as an opt-in spike only |
 | Why, North star | The north star; every source; checkable numbers | The data snapshot, `analyze.py`, the savings model |
 | Hardware | Using the four Mac minis; splitting crates or prebuilt libraries | Using the minis' existing Tart runners as they are; build-shrinking steps |

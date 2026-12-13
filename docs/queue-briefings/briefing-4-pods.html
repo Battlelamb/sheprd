@@ -165,6 +165,30 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;p
  </table>
  <p class="note">Pods and separate worktrees can coexist. Unrelated or risky work (a big refactor, a release fix) keeps its own worktree. Agents you start together on one theme ("10 agents on mobile") share a pod, which makes them one group and one review set.</p>
 </div>
+<div class="card" id="ledger"><h2>Who commits what in a pod</h2>
+ <p style="margin-top:0">Agents in a pod share one branch, one working tree and <b>one Git index</b>: one agent's <code>git add -A</code> would sweep up another's half-done work. Sheprd keeps a <b>pod ledger</b> per agent: what it holds, what it changed but hasn't committed, and what it committed. It comes from lock claims, the edits the agent hooks see, the work journal, and a <code>Sheprd-Agent:</code> trailer beside <code>Sheprd-Feature:</code> on every commit.</p>
+ <div class="two"><div>
+  <table><tr><th>Rule</th><th>How</th></tr>
+   <tr><td>Commit only your own</td><td><code>sheprd pod commit</code> stages only the calling agent's hunks (<code>git apply --cached</code>); a <code>pre-commit</code> hook refuses a commit holding another agent's hunk and names its owner. Commits go one at a time through <code>sheprd lock</code>'s Git-write coordination</td></tr>
+   <tr><td>Know before editing</td><td>Before an edit, the hook tells the agent what others committed in that file since it last looked, what they hold, and which functions they changed</td></tr>
+   <tr><td>Same path</td><td><span class="pill bad">lock conflict</span> wait, or ask the holder</td></tr>
+   <tr><td>Same function or type</td><td><span class="pill mid">agree first</span> from hunk headers (tree-sitter where available); the earlier holder keeps it by default</td></tr>
+   <tr><td>Dependency</td><td><span class="pill mid">tell now</span> a changed signature another agent's uncommitted code calls is flagged to that agent at once, not at the next build (briefing 7's API-change warning)</td></tr>
+   <tr><td>Hand-off</td><td>The holder finishes its hunk, commits and releases; <code>lock --wait</code> wakes the agent waiting for it</td></tr>
+   <tr><td>Unowned hunk</td><td>Formatter, person, or an agent without hooks: the journal says whose tool call wrote it; if it can't, the pod panel asks you</td></tr>
+   <tr><td>Rewrites</td><td><code>Sheprd-Agent:</code> travels with cut and reordered commits, so the ledger stays right</td></tr>
+  </table>
+ </div><div>
+  <div style="border:1px solid var(--line);border-radius:10px;padding:12px;font-size:12.5px">
+   <b>pod/mobile-mcp · ledger</b>
+   <div style="margin-top:8px"><i class="dot" style="background:var(--c1)"></i><b>MCP list</b> · 3 commits · holds <code>ui/settings/McpList*</code><br><span style="color:var(--ink2)">uncommitted: <code>McpListPage.kt</code> +42 −6</span></div>
+   <div style="margin-top:8px"><i class="dot" style="background:var(--c2)"></i><b>MCP detail</b> · 2 commits · holds <code>RemoteClient.kt</code><br><span style="color:var(--ink2)">uncommitted: <code>RemoteClient.kt</code> <code>fetchServers()</code> signature changed</span></div>
+   <div style="margin-top:8px"><i class="dot" style="background:var(--c3)"></i><b>iOS parity</b> · 1 commit · holds <code>ios/…/McpView.swift</code></div>
+   <div style="margin-top:10px;padding:8px;border-left:3px solid var(--c4);background:rgba(242,166,0,.12);border-radius:0 6px 6px 0"><b>Overlap:</b> MCP list's uncommitted code calls <code>fetchServers()</code>, whose signature MCP detail just changed. Both agents were told; MCP list adapts after MCP detail commits.</div>
+  </div>
+  <p class="note">Mockup: the pod panel's ledger, one row per agent, with overlaps called out before anyone commits.</p>
+ </div></div>
+</div>
 
 <div class="card" id="risk"><h2>Choosing slow CI by how often each check finds failures</h2>
  <p style="margin-top:0">For each check, count how often it was the <b>only</b> one to catch a failure, and in which areas. The counts below are failed runs from Dec 11–12, a starting point: two days can&#39;t show unique catches, so the queue records them from now on. A check moves to the stage that fits how often it catches something unique:</p>
@@ -282,5 +306,5 @@ function calc(){let p=0.72;const why=[];
  document.getElementById('cval').textContent=pc+'%';document.getElementById('cverdict').textContent=pc>=88?'Auto-land':pc>=70?'Ask you (inbox)':'Back to the agent';
  document.getElementById('cwhy').textContent='starts at 72 before any local evidence (illustrative) · '+why.join(' · ');}
 calc();
-</script><footer data-credits="clear-harbor" style="max-width:960px;margin:20px auto 28px;padding:10px 14px;border-top:2px solid #257de0;font:12.5px/1.5 system-ui,sans-serif;color:inherit;opacity:.85"><b>Who had these ideas.</b> <b>Fabien asked for:</b> mixing in <code>sheprd lock</code> so several agents share one worktree. <b>Proposed by</b> Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>: the pod design: a <code>Sheprd-Feature:</code> trailer per commit, one PR per feature cut from the pod branch, the pod as its own group. Ideas added later by other agents carry their own footers.</footer>
+</script><footer data-credits="clear-harbor" style="max-width:960px;margin:20px auto 28px;padding:10px 14px;border-top:2px solid #257de0;font:12.5px/1.5 system-ui,sans-serif;color:inherit;opacity:.85"><b>Who had these ideas.</b> <b>Fabien asked for:</b> mixing in <code>sheprd lock</code> so several agents share one worktree; agents knowing which agent commits what in the pod branch, smartly, so they don't overlap. <b>Proposed by</b> Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>: the pod design: a <code>Sheprd-Feature:</code> trailer per commit, one PR per feature cut from the pod branch, the pod as its own group; the pod ledger with own-hunk commits and overlap checks by path, symbol and dependency. Ideas added later by other agents carry their own footers.</footer>
 </body></html>

@@ -50,9 +50,29 @@ footer p{margin-top:12px;font-size:14px}
   .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
   .roadmap td[data-field]::before{content:attr(data-field) " · ";font-weight:600}
 }
+.verdict{background:#103731;color:#fff;border-radius:16px;padding:clamp(18px,3vw,30px);margin:0 0 22px}
+.verdict .label{font:650 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:#a9ecd5}
+.verdict h1{font-size:clamp(26px,4vw,40px);line-height:1.09;letter-spacing:-.04em;margin:10px 0 16px;max-width:32ch;text-wrap:balance}
+.verdict p{font-size:15px;line-height:1.5;color:#e1f1eb;margin:0;max-width:78ch}
+.verdict b,.verdict a{color:#a9ecd5}
+.verdict .measure{max-width:none;margin-top:16px;padding-top:14px;border-top:1px solid #487168;font-size:14px}
+.verdict .choices{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.verdict .choices b,.verdict .choices a{display:block;margin-bottom:4px;font-size:16px}
+@media(max-width:700px){.verdict .choices{grid-template-columns:1fr;gap:12px}.verdict .choices p{font-size:14px}}
+.verdict{margin-top:22px}
 </style>
 <main>
 <header><span>Sheprd &nbsp; / &nbsp; Briefing 7 &nbsp; / &nbsp; Queue experiments</span><span data-credits="codex">Proposed by Codex · OpenAI</span><span>11–12 Dec 2026 &nbsp; • &nbsp; Offline</span></header>
+<section class="verdict" id="recommendation" data-credits="codex">
+<div class="label">Recommendation &nbsp; / &nbsp; Codex · OpenAI</div>
+<h1>Limit concurrent builds. Test changes together before review.</h1>
+<div class="choices">
+<p><b>First · Keep typing responsive</b>Give ten worktrees one CPU and memory budget. Start one heavy check at a time and leave room for a focused test.</p>
+<p><b>In parallel · Catch conflicts</b>Combine commits offered by six agents in a disposable checkout. Report conflicts to their chats while they can still fix them.</p>
+<p><b>Next · Try the combined app</b>Let agents share a verified build. Compare the app with and without the feature. Keep existing PR reviews and CI in place.</p>
+</div>
+<p class="measure"><b>Expand only if</b> the computer stays responsive and agents catch cross-feature failures before review. Aim for <b>20% less time</b> from prompt to usable build. Track features delivered per week and regressions before automating merges.</p>
+</section>
 <div class="vision" data-credits="codex">
 <div>North star &nbsp; / &nbsp; Codex · OpenAI</div>
 <p>The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.</p>
@@ -60,7 +80,7 @@ footer p{margin-top:12px;font-size:14px}
 </div>
 
 <p style="margin-top:18px"><b>Work faster and merge faster in a world of many agents, using less compute.</b></p>
-<h1>What if merging took zero seconds?</h1>
+<h2>Why start before the merge?</h2>
 <p class="lead">The median time from opening a PR to the first CI run on its last observed revision was <b>66 minutes</b>. Even an instant merge at that point would miss the one-hour median target. Could agents catch problems while they’re still writing?</p>
 <section>
 <div class="k">Delivery plan &nbsp; / &nbsp; Codex · OpenAI</div>
@@ -70,7 +90,7 @@ footer p{margin-top:12px;font-size:14px}
 <h3>What I would build first</h3>
 <table><thead><tr><th>Order and priority</th><th>First usable version</th><th>How to judge it</th></tr></thead>
 <tbody>
-<tr><td>1 · Continuous future branch</td><td data-field="First usable version">Assemble compatible checkpoints from six active agents in one disposable checkout. Record the event history from day one.</td><td data-field="How to judge it">Do agents learn of a cross-feature break before either PR is submitted?</td></tr>
+<tr><td>1 · Host budget and continuous future branch</td><td data-field="First usable version">Run two independent trials. Schedule whole checks across ten TypeScript worktrees. Combine commits from six Rust agents in a disposable checkout.</td><td data-field="How to judge it">Can a focused test start within two seconds when capacity and locks allow? Do agents learn of a cross-feature break before either PR is submitted?</td></tr>
 <tr><td>2 · Virtual pods</td><td data-field="First usable version">Share that build across private worktrees and chats. Add one remote host after local isolation works.</td><td data-field="How to judge it">Count builds displaced and time blocked per agent. Check that each feature can still land alone.</td></tr>
 <tr><td>3 · Replay and compute accounting</td><td data-field="First usable version">Replay the recorded day with other scheduling rules. Include local CPU, remote runners, retries and discarded previews.</td><td data-field="How to judge it">Can the replay predict a held-out day closely enough to choose between policies?</td></tr>
 <tr><td>4 · Shared compilation and tests</td><td data-field="First usable version">Combine equivalent requests. Start with Rust and a CPU-heavy TypeScript suite to test the design across languages.</td><td data-field="How to judge it">Reduce CPU per verified change without lengthening the slowest feedback or freezing the editor.</td></tr>
@@ -79,7 +99,7 @@ footer p{margin-top:12px;font-size:14px}
 <tr><td>7 · Executable memory</td><td data-field="First usable version">Connect a confirmed review finding to a failing example, its fix and a test that runs early on related changes.</td><td data-field="How to judge it">Measure how often it catches a recurrence ahead of the existing suite and what the extra runs cost.</td></tr>
 <tr><td>8 · Adaptive scheduling and recovery</td><td data-field="First usable version">Use measured costs to pick batch sizes and race an isolated retry against the author’s repair.</td><td data-field="How to judge it">Increase tested features delivered per CPU-hour while bounding age, failure rate and release delay.</td></tr>
 </tbody></table>
-<small>Start with the first two because they make integration possible while agents work. Measure the effects before adding automation. Stage 6 covers both the compatibility radar and duplicate-work conversion.</small>
+<small>The host budget can ship on its own. Add virtual pods once the combined check works. Stage 4 adds adaptive limits and reuses equivalent test results. Stage 6 covers both the compatibility radar and duplicate-work conversion.</small>
 <h3>How much could each idea help?</h3>
 <p>Each row answers a different question. The two simulations use briefing 8’s scheduler. The other examples show the arithmetic for a specific event. They cannot be summed or applied to every PR.</p>
 <table><thead><tr><th>Recommendation</th><th>Worked case</th><th>Potential improvement</th></tr></thead>

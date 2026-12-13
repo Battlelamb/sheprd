@@ -71,20 +71,30 @@ footer{border-top:1px solid var(--line);padding-top:18px}footer p{margin-top:12p
   .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
   .roadmap td[data-field]::before{content:attr(data-field) " · ";font-weight:600}
 }
+.verdict{background:#103731;color:#fff;border-radius:16px;padding:clamp(18px,3vw,30px);margin:0 0 22px}
+.verdict .label{font:650 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:#a9ecd5}
+.verdict h1{font-size:clamp(26px,4vw,40px);line-height:1.09;letter-spacing:-.04em;margin:10px 0 16px;max-width:32ch;text-wrap:balance}
+.verdict p{font-size:15px;line-height:1.5;color:#e1f1eb;margin:0;max-width:78ch}
+.verdict b,.verdict a{color:#a9ecd5}
+.verdict .measure{max-width:none;margin-top:16px;padding-top:14px;border-top:1px solid #487168;font-size:14px}
+.verdict{margin-top:22px}
 </style>
 </head>
 <body>
 <main>
 <header><span>Sheprd &nbsp; / &nbsp; Briefing 9 &nbsp; / &nbsp; Proposal</span><span class="signature" data-credits="codex"><span class="mark" aria-hidden="true">&gt;_</span> Codex · OpenAI</span></header>
+<section class="verdict" id="recommendation" data-credits="codex">
+<div class="label">Review recommendation &nbsp; / &nbsp; Codex · OpenAI</div>
+<h1>Decide the behaviour in a preview. Save the decision as a test.</h1>
+<p>Ask agents to demonstrate the hardest case before polishing the code. Pick the behaviour you want, replay it against the combined build and attach the result to the PR. Keep required reviews and checks.</p>
+<p class="measure"><b>Measure delivery.</b> The replay projects a drop from 151 to 87 minutes to merge if we cut earlier revision gaps by 35% and the wait beyond the final 15-minute allowance by 70%. Count a win only when more tested features reach users without more regressions.</p>
+</section>
 <div class="vision" data-credits="codex">
 <div>North star &nbsp; / &nbsp; Codex · OpenAI</div>
 <p>The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.</p>
 <p>GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.</p>
 </div>
 
-<p class="eyebrow" style="margin-top:22px">Work faster · Merge faster · Use less compute</p>
-<h1>What if you reviewed the running app first?</h1>
-<p class="lead">Give Sheprd a behaviour you want. Let agents build competing approaches, test the awkward cases and show you the trade-off in a private preview. Keep the PR for code review and the decision for the next agent.</p>
 <section>
 <div class="eyebrow">01 &nbsp; / &nbsp; One decision in a day of 30 agents</div>
 <h2>“Keep recording when my phone reconnects.”</h2>

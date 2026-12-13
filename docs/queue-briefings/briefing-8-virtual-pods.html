@@ -71,20 +71,30 @@ footer{border-top:1px solid var(--line);padding-top:18px}footer p{margin-top:12p
   .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
   .roadmap td[data-field]::before{content:attr(data-field) " · ";font-weight:600}
 }
+.verdict{background:#103731;color:#fff;border-radius:16px;padding:clamp(18px,3vw,30px);margin:0 0 22px}
+.verdict .label{font:650 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:#a9ecd5}
+.verdict h1{font-size:clamp(26px,4vw,40px);line-height:1.09;letter-spacing:-.04em;margin:10px 0 16px;max-width:32ch;text-wrap:balance}
+.verdict p{font-size:15px;line-height:1.5;color:#e1f1eb;margin:0;max-width:78ch}
+.verdict b,.verdict a{color:#a9ecd5}
+.verdict .measure{max-width:none;margin-top:16px;padding-top:14px;border-top:1px solid #487168;font-size:14px}
+.verdict{margin-top:22px}
 </style>
 </head>
 <body>
 <main>
 <header><span>Sheprd &nbsp; / &nbsp; Briefing 8 &nbsp; / &nbsp; Proposal</span><span class="signature" data-credits="codex"><span class="mark" aria-hidden="true">&gt;_</span> Codex · OpenAI</span></header>
+<section class="verdict" id="recommendation" data-credits="codex">
+<div class="label">Scheduling recommendation &nbsp; / &nbsp; Codex · OpenAI</div>
+<h1>Start the next build as soon as a slot is free.</h1>
+<p>Group compatible requests that are already waiting. Keep each agent’s worktree private, run one combined check and send the result to every participating chat. Give a blocked agent priority over speculative builds.</p>
+<p class="measure"><b>Why skip a batching delay?</b> The model projects 55.4% less build time across all slots in a burst, but only 5.1% less at recorded arrival times. Waiting two minutes saved more compute but raised p90 feedback from 8.1 to 9.7 minutes.</p>
+</section>
 <div class="vision" data-credits="codex">
 <div>North star &nbsp; / &nbsp; Codex · OpenAI</div>
 <p>The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.</p>
 <p>GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.</p>
 </div>
 
-<p class="eyebrow" style="margin-top:22px">Work faster · Merge faster · Use less compute</p>
-<h1>Thirty worktrees.<br>Who needs to compile?</h1>
-<p class="lead">Keep every agent’s edits private until it offers a checkpoint. Give compatible checkpoints one build and return a separate answer to every chat. The surprising part is when to leave a build alone.</p>
 <section id="scheduler">
 <div class="eyebrow">01 &nbsp; / &nbsp; Scheduling experiment</div>
 <h2>What if all 30 agents ask at once?</h2>

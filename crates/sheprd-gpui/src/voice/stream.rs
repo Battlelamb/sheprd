@@ -117,7 +117,7 @@ impl<R> Seek for Forward<R> {
     }
 }
 
-pub(super) fn decode<R: Read + Send + Sync + 'static>(
+pub(crate) fn decode<R: Read + Send + Sync + 'static>(
     mut reader: R,
     mut enqueue: impl FnMut(SamplesBuffer) -> bool,
 ) -> Result<(), Error> {
@@ -206,7 +206,7 @@ pub(super) fn play(
 }
 
 /// The default output and a player on it; the output plays only while kept.
-pub(super) fn output() -> Result<(rodio::MixerDeviceSink, Player), Error> {
+pub(crate) fn output() -> Result<(rodio::MixerDeviceSink, Player), Error> {
     let output = rodio::DeviceSinkBuilder::open_default_sink()?;
     let player = Player::connect_new(output.mixer());
     Ok((output, player))

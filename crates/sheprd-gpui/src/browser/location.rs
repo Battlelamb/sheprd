@@ -372,6 +372,7 @@ impl Location {
             return Some(Self::Local {
                 file: LocalFile {
                     root: file.root.clone(),
+                    attachment: file.attachment.clone().filter(|_| entry == file.entry),
                     entry,
                 },
             });
@@ -386,6 +387,10 @@ impl Location {
 #[serde(try_from = "SavedLocalFile")]
 pub(crate) struct LocalFile {
     root: PathBuf,
+    /// Only a click in this app can associate an isolated copy with its
+    /// original. A restored tab must never supply an external-open target.
+    #[serde(skip)]
+    attachment: Option<PathBuf>,
     /// Relative to `root`, `/`-separated.
     entry: String,
 }
@@ -402,6 +407,7 @@ impl TryFrom<SavedLocalFile> for LocalFile {
     fn try_from(saved: SavedLocalFile) -> crate::Result<Self> {
         let file = Self {
             root: saved.root,
+            attachment: None,
             entry: saved.entry,
         };
         let home = crate::config::home().ok();
@@ -443,10 +449,25 @@ impl LocalFile {
         };
         let file = Self {
             root: root.to_owned(),
+            attachment: None,
             entry: name.to_owned(),
         };
         file.check(home)?;
         Ok(file)
+    }
+
+    pub(crate) fn from_attachment(
+        copy: &Path,
+        original: PathBuf,
+        home: Option<&Path>,
+    ) -> crate::Result<Self> {
+        let mut file = Self::new(copy, home)?;
+        file.attachment = Some(original);
+        Ok(file)
+    }
+
+    pub(crate) fn attachment(&self) -> Option<&Path> {
+        self.attachment.as_deref()
     }
 
     fn check(&self, home: Option<&Path>) -> crate::Result<()> {

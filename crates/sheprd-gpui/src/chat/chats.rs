@@ -616,6 +616,8 @@ enum SelectedRoute {
 #[derive(Default)]
 pub(crate) struct Chats {
     pub(super) home: super::home::Cache,
+    pub(crate) audio: Option<crate::chat::audio::Playback>,
+    pub(crate) opening_file: Option<crate::window::FileLink>,
     /// Visual workers running, including those of panes since hidden or gone.
     pub(crate) active_visual_jobs: usize,
     /// The agents installed on each host new chats may start on.

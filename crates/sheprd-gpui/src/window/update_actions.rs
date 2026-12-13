@@ -1,6 +1,6 @@
 //! The app menu's update actions, wherever the focus is: checking for an
 //! update of this app, updating Sheprd everywhere, setting up every host,
-//! and the update dialog's previews.
+//! and the update window's previews.
 
 use crate::{
     CheckForUpdates, SetUpAllHosts, SheprdWindow, ShowUpdatePreview, UpdateAllSheprd,
@@ -25,11 +25,11 @@ pub(super) fn register<E: InteractiveElement>(element: E, cx: &mut Context<Shepr
         }))
         .on_action(
             cx.listener(|this, _: &ShowUpdateDownloadPreview, window, cx| {
-                this.open_update_progress_preview(
-                    crate::updater::State::Downloading {
+                this.show_updates(
+                    Some(crate::updater::State::Downloading {
                         received: 50_000_000,
                         total: 100_000_000,
-                    },
+                    }),
                     window,
                     cx,
                 );
@@ -37,10 +37,10 @@ pub(super) fn register<E: InteractiveElement>(element: E, cx: &mut Context<Shepr
         )
         .on_action(
             cx.listener(|this, _: &ShowUpdateHomebrewPreview, window, cx| {
-                this.open_update_progress_preview(
-                    crate::updater::State::Upgrading {
+                this.show_updates(
+                    Some(crate::updater::State::Upgrading {
                         detail: crate::updater::Progress::Refreshing,
-                    },
+                    }),
                     window,
                     cx,
                 );

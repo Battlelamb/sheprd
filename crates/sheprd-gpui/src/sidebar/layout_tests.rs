@@ -201,7 +201,7 @@ struct TextColors(std::collections::BTreeMap<String, gpui::Hsla>);
 #[cfg(test)]
 impl Global for TextColors {}
 
-/// Visible bounds of the icon button at the end of the account tabs.
+/// The native driver has no VisualTestContext to look up the icon button.
 #[derive(Default)]
 pub(crate) struct AccountClose(pub Option<Bounds<Pixels>>);
 impl Global for AccountClose {}
@@ -659,8 +659,7 @@ pub(crate) fn draw_update_state(
 ) -> (Bounds<Pixels>, Option<Bounds<Pixels>>) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.open_app_update(false, window, cx);
-            view.update_preview = Some(state.clone());
+            view.update_window.present(Some(state.clone()));
             cx.notify();
         });
         full_draw(window, cx).clear(cx);

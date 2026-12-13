@@ -367,25 +367,25 @@ impl SheprdWindow {
     /// What the dialog asks of `checkout`, and where it lands. Read now: the
     /// dialog may close before Git is done.
     fn dialog_checkout_request(&self, checkout: String, ask: Ask, cx: &App) -> CheckoutRequest {
+        // An explicit Open can start a fresh tab. A checkout found while
+        // recovering a failed Create must never receive the drafted prompt.
+        let launch = matches!(ask, Ask::Create { .. })
+            || (self
+                .menu
+                .worktree
+                .as_ref()
+                .is_some_and(|source| source.review.is_some())
+                && self.worktree_backend() != crate::menu::worktree_backend::Backend::HERDR);
+        let picker = self.menu.landing.as_ref().filter(|_| launch);
         let landing = Landing {
-            backend: matches!(ask, Ask::Create { .. }).then(|| self.worktree_backend()),
+            backend: launch.then(|| self.worktree_backend()),
             label: match &ask {
                 Ask::Create { label, .. } => label.clone().or_else(|| self.worktree_name(cx)),
+                Ask::Open { .. } if launch => self.worktree_name(cx),
                 Ask::Open { .. } => None,
             },
-            // An opened checkout keeps whatever it runs, so it lands in a shell.
-            chosen: self
-                .menu
-                .landing
-                .as_ref()
-                .filter(|_| matches!(ask, Ask::Create { .. }))
-                .map(|picker| picker.chosen),
-            prompt: self
-                .menu
-                .landing
-                .as_ref()
-                .filter(|_| matches!(ask, Ask::Create { .. }))
-                .and_then(|picker| picker.prompt.clone()),
+            chosen: picker.map(|picker| picker.chosen),
+            prompt: picker.and_then(|picker| picker.prompt.clone()),
             group: self
                 .menu
                 .target
@@ -608,9 +608,7 @@ impl SheprdWindow {
             self.keep_workspace_in(scope, None, Some(Path::new(&path)), cx);
             return;
         }
-        let chosen = matches!(ask, Ask::Create { .. })
-            .then_some(landing.chosen)
-            .flatten();
+        let chosen = landing.chosen.filter(|_| landing.notice.is_none());
         let asked = chosen
             .filter(|chosen| *chosen != crate::worktree_landing::Landing::Terminal)
             .zip(landing.prompt);
@@ -951,3 +949,6 @@ impl From<work::Checkout> for Entry {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -121,11 +121,7 @@ impl SheprdWindow {
                 self.dismiss_menu(window, cx);
             }
             VersionMismatch::ClientOutdated { .. } => {
-                let unsolicited = self.menu.opened_without_user_gesture;
                 self.open_app_update(false, window, cx);
-                if unsolicited && self.menu.page == Some(Page::AppUpdate) {
-                    self.menu.opened_without_user_gesture = true;
-                }
             }
         }
     }

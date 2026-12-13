@@ -65,19 +65,22 @@ impl SheprdWindow {
         } else {
             theme.muted
         };
-        let tabs = div();
-        // Native smoke windows have no VisualTestContext to query by selector.
+        let header = div();
         #[cfg(any(test, feature = "integration-test"))]
-        let tabs = tabs.on_children_prepainted(|children, window, cx| {
+        let header = header.on_children_prepainted(|children, window, cx| {
+            use crate::sidebar::layout_tests::AccountClose;
             let mask = window.content_mask().bounds;
-            let close = children
-                .last()
-                .copied()
-                .filter(|b| b.intersect(&mask) == *b);
-            cx.default_global::<crate::sidebar::layout_tests::AccountClose>()
-                .0 = close;
+            cx.default_global::<AccountClose>().0 = match children.as_slice() {
+                [.., tab, close]
+                    if tab.right() <= close.left() && close.intersect(&mask) == *close =>
+                {
+                    Some(*close)
+                }
+                _ => None,
+            };
         });
-        tabs.flex()
+        header
+            .flex()
             .items_center()
             .flex_none()
             .gap(px(4.))

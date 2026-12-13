@@ -377,7 +377,7 @@ impl Job {
         }
         input.update(cx, |input, cx| input.clear(cx));
         pane.attachments.clear();
-        pane.place = Default::default();
+        pane.place = pane.place.as_ref().map(|_| Default::default());
         let used = std::mem::take(&mut pane.pending_shortcut_uses);
         if !used.is_empty() {
             crate::text_shortcuts::Store::record_uses(cx, &used);
@@ -494,7 +494,11 @@ impl SheprdWindow {
         if self.home_launch_status(pane).is_some() {
             return true;
         }
-        if !pane.shows_home() || (!pane.place.worktree && pane.place.host.is_none()) {
+        if !pane
+            .place
+            .as_ref()
+            .is_some_and(|place| place.worktree || place.host.is_some())
+        {
             return false;
         }
         let result = self.begin_home_launch(key, text, cx);
@@ -532,7 +536,8 @@ impl SheprdWindow {
         };
         let id = self.home_workspace(pane).ok_or_else(unavailable)?;
         let project = self.home_project(pane).ok_or_else(unavailable)?;
-        let mut job = if let Some((host, target)) = pane.place.host.clone() {
+        let place = pane.place.as_ref().ok_or_else(unavailable)?;
+        let mut job = if let Some((host, target)) = place.host.clone() {
             if !self
                 .dispatch_candidates(&project.label, cx)
                 .iter()
@@ -552,7 +557,7 @@ impl SheprdWindow {
                 )
                 .ok_or_else(unavailable)?;
             let destination = self.destination_of(&host, true).ok_or_else(unavailable)?;
-            let dispatch = if pane.place.worktree {
+            let dispatch = if place.worktree {
                 dispatch::Job::from_checkout(
                     origin,
                     destination,

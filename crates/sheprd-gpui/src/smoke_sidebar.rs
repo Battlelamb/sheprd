@@ -805,7 +805,6 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
                     });
                     cx.default_global::<sidebar::layout_tests::PaintedProbes>().0.clear();
                     cx.default_global::<sidebar::layout_tests::AccountClose>().0 = None;
-                    window.refresh();
                     window.draw(cx).clear(cx);
                     if state == 1 {
                         let probe = cx.global::<sidebar::layout_tests::PaintedProbes>().0.get("ABCD-1234").context("GitHub device code not painted")?;
@@ -813,8 +812,8 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
                     }
                     let probes = &cx.global::<sidebar::layout_tests::PaintedProbes>().0;
                     if probes.contains_key("Cancel (Esc)") || probes.contains_key("Close (Esc)") { bail!("redundant GitHub footer close"); }
-                    let close = cx.global::<sidebar::layout_tests::AccountClose>().0.context("missing or clipped GitHub header close")?;
-                    if close.size != size(px(32.), px(32.)) || close.right() > window.viewport_size().width || close.bottom() > window.viewport_size().height { bail!("GitHub header close clipped: {close:?}"); }
+                    let close = cx.global::<sidebar::layout_tests::AccountClose>().0.context("missing, overlapped or clipped GitHub header close")?;
+                    if close.size != size(px(32.), px(32.)) || close.bottom() > window.viewport_size().height || close.right() > window.viewport_size().width { bail!("GitHub header close out of bounds: {close:?}"); }
                     if state == 3 {
                         let signout = probes.get("Sign out (D)").context("missing signout action")?;
                         if signout.bounds.bottom() - close.top() > px(230.) { bail!("connected GitHub panel is oversized"); }

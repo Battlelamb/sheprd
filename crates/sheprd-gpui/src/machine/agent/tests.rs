@@ -244,17 +244,28 @@ fn capture(
     mut screenshot: Option<Vec<u8>>,
 ) -> Task<Result<Frame>> {
     cx.update(|cx| {
-        frame_with(name, 40, 55, since, cx, move |_, request, _| {
-            Task::ready(Ok(match request {
-                Request::Frame { .. } => frame.take().expect("unexpected frame request").to_vec(),
-                Request::Screenshot => screenshot.take().expect("unexpected screenshot request"),
-                _ => panic!("unexpected request"),
-            }))
-        })
+        frame_with(
+            name,
+            Some(GuestOs::Linux),
+            40,
+            55,
+            since,
+            cx,
+            move |_, request, _| {
+                Task::ready(Ok(match request {
+                    Request::Frame { .. } => {
+                        frame.take().expect("unexpected frame request").to_vec()
+                    }
+                    Request::Screenshot => {
+                        screenshot.take().expect("unexpected screenshot request")
+                    }
+                    _ => panic!("unexpected request"),
+                }))
+            },
+        )
     })
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 async fn grim_without_jpeg_uses_png_and_rechecks_later(cx: &mut gpui::TestAppContext) {
     let name = Name::try_from("no-jpeg".to_owned()).unwrap();
@@ -319,7 +330,6 @@ async fn unavailable_desktop_does_not_enable_fallback(cx: &mut gpui::TestAppCont
     assert!(!use_screenshot(&name, Instant::now()));
 }
 
-#[cfg(target_os = "linux")]
 #[gpui::test]
 async fn invalid_screenshot_does_not_lock_the_viewer_into_png(cx: &mut gpui::TestAppContext) {
     let name = Name::try_from("bad-png".to_owned()).unwrap();
@@ -336,4 +346,32 @@ async fn invalid_screenshot_does_not_lock_the_viewer_into_png(cx: &mut gpui::Tes
         .unwrap();
     assert_eq!(next.hash, "same");
     assert!(next.jpeg.is_none());
+}
+
+#[gpui::test]
+async fn macos_guest_frame_failure_is_preserved(cx: &mut gpui::TestAppContext) {
+    let name = Name::try_from("mac-guest".to_owned()).unwrap();
+    let result = cx
+        .update(|cx| {
+            frame_with(
+                &name,
+                Some(GuestOs::Macos),
+                40,
+                55,
+                None,
+                cx,
+                |_, request, _| {
+                    assert!(matches!(request, Request::Frame { .. }));
+                    Task::ready(Ok(br#"{"ok":false,"error":"failed"}"#.to_vec()))
+                },
+            )
+        })
+        .await;
+    assert!(matches!(
+        result,
+        Err(Error::Refused {
+            refusal: Refusal::Failed,
+            ..
+        })
+    ));
 }

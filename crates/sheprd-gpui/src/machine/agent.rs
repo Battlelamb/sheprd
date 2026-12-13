@@ -13,7 +13,7 @@ pub(in crate::machine) mod wire;
 pub use error::Error;
 pub(crate) use wire::{Exec, Hello, Refusal, Request};
 
-use super::{Name, remote::frame::Frame, vm};
+use super::{Name, metadata::GuestOs, remote::frame::Frame, vm};
 use base64::Engine as _;
 use gpui::{App, AsyncApp, Task};
 use sheprd_control_protocol::protocol::tabs::{MACHINE_TYPE_GAP_MS, MACHINE_TYPE_SECONDS};
@@ -126,13 +126,20 @@ pub(crate) fn frame(
     since: Option<String>,
     cx: &mut App,
 ) -> Task<Result<Frame>> {
-    frame_with(name, width, quality, since, cx, |name, request, cx| {
-        call(name, request, Duration::ZERO, cx)
-    })
+    frame_with(
+        name,
+        vm::guest_os(name),
+        width,
+        quality,
+        since,
+        cx,
+        |name, request, cx| call(name, request, Duration::ZERO, cx),
+    )
 }
 
 fn frame_with(
     name: &Name,
+    guest: Option<GuestOs>,
     width: u32,
     quality: u8,
     since: Option<String>,
@@ -167,7 +174,7 @@ fn frame_with(
             Err(Error::Refused {
                 refusal: Refusal::Failed,
                 ..
-            }) if cfg!(target_os = "linux") => Some(Instant::now() + Duration::from_secs(60)),
+            }) if guest == Some(GuestOs::Linux) => Some(Instant::now() + Duration::from_secs(60)),
             other => return other,
         };
         let fallback = cx.update(|cx| {

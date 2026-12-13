@@ -77,18 +77,12 @@ pub(in crate::settings_window) struct RemoteSettings {
 /// Opens Settings at Remote control, as the status bar's phone does.
 pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, cx: &mut App) {
     crate::settings_window::open(source, cx);
-    // Queued after `open`'s own deferred work, so the window exists by now.
-    cx.defer(|cx| {
-        let Some(handle) = cx
-            .default_global::<crate::settings_window::SettingsWindowHandle>()
-            .window
-        else {
-            return;
-        };
-        let _ = handle.update(cx, |view, window, cx| {
+    crate::settings_window::open::once_open(
+        |view, window, cx| {
             view.select_section(Section::RemoteControl, window, cx);
-        });
-    });
+        },
+        cx,
+    );
 }
 
 /// Opens Settings at Remote control offering `relay` and its listen token
@@ -100,16 +94,10 @@ pub(crate) fn offer_linked_relay(
     cx: &mut App,
 ) {
     open(source, cx);
-    // Queued after `open`'s own, so the page shows by now.
-    cx.defer(move |cx| {
-        let Some(handle) = cx
-            .default_global::<crate::settings_window::SettingsWindowHandle>()
-            .window
-        else {
-            return;
-        };
-        let _ = handle.update(cx, |view, _, cx| view.offer_linked_relay(relay, token, cx));
-    });
+    crate::settings_window::open::once_open(
+        move |view, _, cx| view.offer_linked_relay(relay, token, cx),
+        cx,
+    );
 }
 
 /// "All interfaces", then each address the daemon serves on, then the

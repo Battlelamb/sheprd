@@ -72,7 +72,7 @@ fn the_github_page_shows_only_messages_under_en_xa() {
             ("GitHub > token", Auth::default(), true),
             ("GitHub > app approval", waiting, false),
         ] {
-            recorder.take();
+            recorder.baseline();
             show(&view, cx, auth, token);
             let data = view.read_with(cx, |view, _| reported(view));
             assert_translated(surface, &recorder.take(), &data);

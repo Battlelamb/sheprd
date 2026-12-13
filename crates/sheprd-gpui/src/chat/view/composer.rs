@@ -295,6 +295,7 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .gap(px(4.))
+            .child(self.render_chat_long_form_button(chat, cx))
             .when(transcript.status.accepts_prompts(), |row| {
                 row.child(self.render_chat_voice_button(chat, cx))
             })
@@ -349,16 +350,23 @@ impl SheprdWindow {
                         .child(fl!("chat-status-commands"))
                 }),
         };
-        let card = layout_for(self.config.chat.layout).composer(parts, &self.chat_look());
+        let long_form = chat.long_form.open;
+        let card = if long_form {
+            self.render_chat_long_form(chat, parts, cx)
+        } else {
+            layout_for(self.config.chat.layout).composer(parts, &self.chat_look())
+        };
         div()
             .relative()
             .flex_none()
+            // The long-form editor takes the height the transcript gives up.
+            .when(long_form, |composer| composer.flex_1().min_h_0())
             .flex()
             .flex_col()
             .gap(px(6.))
             .px(px(12.))
             .pt(px(8.))
-            .pb(px(16.))
+            .pb(px(if chat.shows_home() { 4. } else { 16. }))
             .children(problem.map(|problem| {
                 div()
                     .debug_selector(|| "chat-problem".into())
@@ -367,16 +375,20 @@ impl SheprdWindow {
                     .child(problem)
             }))
             .children(self.render_chat_agent_advice(chat, small, cx))
+            .children(self.render_chat_model_advice(chat, small, cx))
             .children(self.render_chat_automation_strip(chat, cx))
             .children(self.render_chat_next_steps(chat, cx))
             .child(card)
+            .children(self.render_chat_credit(chat, cx))
             .children(
                 chat.menu
                     .clone()
                     .filter(|menu| {
                         !matches!(
                             menu,
-                            super::super::chats::Menu::Shortcuts
+                            super::super::chats::Menu::HomeHosts
+                                | super::super::chats::Menu::HomeModes
+                                | super::super::chats::Menu::Shortcuts
                                 | super::super::chats::Menu::Automations
                                 | super::super::chats::Menu::Resume
                         )

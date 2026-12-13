@@ -1,6 +1,16 @@
 use super::*;
 use crate::pull_request::{MergeMethod, ci_fixture, fixture, green_fixture};
 
+impl RailMerge {
+    pub(crate) fn seed_cli_profile(&mut self, profile: crate::github::Profile) {
+        self.cli_profile = Some(profile);
+    }
+
+    pub(crate) fn seed_denied_merge(&mut self, pr: &PullRequest) {
+        self.actions.set_denied_merge(Target::try_from(pr).unwrap());
+    }
+}
+
 #[test]
 fn only_an_open_clean_pull_request_with_passing_checks_is_ready() {
     let mut failing = ci_fixture().unwrap();
@@ -112,7 +122,7 @@ fn a_send_button_shows_its_prompt_until_sent_or_cancelled() {
 #[test]
 fn a_second_merge_while_one_runs_changes_nothing() {
     let token = || {
-        crate::github::ServerToken::github(std::sync::Arc::new(secrecy::SecretString::from(
+        ServerToken::github(std::sync::Arc::new(secrecy::SecretString::from(
             "token".to_owned(),
         )))
     };

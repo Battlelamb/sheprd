@@ -14,7 +14,7 @@ fn adding_and_removing_a_distribution_shows_only_messages_under_en_xa() {
         let (view, cx) = cx.add_window_view(fixture_window);
         cx.simulate_resize(size(px(1000.), px(800.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         let distros = vec!["Ubuntu".to_owned(), "Debian".to_owned()];
         let data: Vec<String> = distros
             .iter()
@@ -71,7 +71,7 @@ fn adding_and_removing_a_distribution_shows_only_messages_under_en_xa() {
         view.update(cx, |view, cx| view.close_add_device(cx));
         let cx = main;
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         view.update_in(cx, |view, window, cx| {
             let id = format!("{}Ubuntu", crate::endpoint::WSL_PREFIX);
             view.open_remove_wsl(&id, Point::default(), window, cx);

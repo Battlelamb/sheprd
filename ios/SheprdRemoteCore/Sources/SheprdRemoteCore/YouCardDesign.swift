@@ -1,15 +1,15 @@
 import Foundation
 
-/// The looks of the You share card, as `GET /api/v2/usage/you/card`
-/// takes them in `design`. An older computer ignores the parameter and
-/// draws Classic.
-public enum YouCardDesign: String, CaseIterable, Codable, Identifiable, Sendable {
+/// The You picker. Square and Replay are rendered exclusively on the phone.
+public enum YouCardDesign: String, ShareCardDesign {
     case classic
     case receipt
     case story
     case grid
+    case square
+    case replay
 
-    public var id: String { rawValue }
+    public var isVideo: Bool { self == .replay }
 
     /// The design a person sees first, before picking one.
     public static let preferred: YouCardDesign = .classic
@@ -20,6 +20,8 @@ public enum YouCardDesign: String, CaseIterable, Codable, Identifiable, Sendable
         case .receipt: "Receipt"
         case .story: "Story"
         case .grid: "Grid"
+        case .square: "Square"
+        case .replay: "Replay"
         }
     }
 
@@ -30,6 +32,8 @@ public enum YouCardDesign: String, CaseIterable, Codable, Identifiable, Sendable
         case .receipt: "A till receipt of your span"
         case .story: "Portrait, for stories"
         case .grid: "A square per day"
+        case .square: "Me vs. my agents"
+        case .replay: "6s video · Me vs. my agents"
         }
     }
 
@@ -39,20 +43,11 @@ public enum YouCardDesign: String, CaseIterable, Codable, Identifiable, Sendable
         case .classic, .grid: (1200, 675)
         case .receipt: (1080, 1350)
         case .story: (1080, 1920)
+        case .square: (1080, 1080)
+        case .replay: (720, 1280)
         }
-    }
-
-    /// Width over height, for a placeholder while the card is read.
-    public var aspectRatio: Double {
-        let size = pixelSize
-        return Double(size.width) / Double(size.height)
     }
 
     /// The bundled sample card's resource name, for demo computers.
     public var demoResource: String { "you-card-demo-\(rawValue)" }
-
-    /// The design stored under `raw`, else the preferred one.
-    public static func stored(_ raw: String?) -> YouCardDesign {
-        raw.flatMap(YouCardDesign.init(rawValue:)) ?? preferred
-    }
 }

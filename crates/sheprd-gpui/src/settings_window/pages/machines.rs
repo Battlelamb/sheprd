@@ -27,38 +27,27 @@ pub(crate) enum Deletion {
 /// Opens Settings on this page, asking to delete `delete` if one is named.
 pub(crate) fn open(source: WeakEntity<SheprdWindow>, delete: Option<Deletion>, cx: &mut App) {
     crate::settings_window::open(source, cx);
-    // Queued after `open`'s own deferred work, so the window exists by now.
-    cx.defer(move |cx| {
-        let Some(handle) = cx
-            .default_global::<crate::settings_window::SettingsWindowHandle>()
-            .window
-        else {
-            return;
-        };
-        let _ = handle.update(cx, |view, window, cx| {
+    crate::settings_window::open::once_open(
+        move |view, window, cx| {
             view.select_section(Section::Machines, window, cx);
             view.machines.confirming = delete;
             window.activate_window();
-        });
-    });
+        },
+        cx,
+    );
 }
 
 /// Opens Settings on this page, offering to make a machine from Apple's
 /// macOS, as `name` if one is given.
 pub(crate) fn offer_new(source: WeakEntity<SheprdWindow>, name: Option<Name>, cx: &mut App) {
     open(source, None, cx);
-    cx.defer(move |cx| {
-        let Some(handle) = cx
-            .default_global::<crate::settings_window::SettingsWindowHandle>()
-            .window
-        else {
-            return;
-        };
-        let _ = handle.update(cx, |view, _, cx| {
+    crate::settings_window::open::once_open(
+        move |view, _, cx| {
             view.machines.create_name = name;
             cx.notify();
-        });
-    });
+        },
+        cx,
+    );
 }
 
 #[derive(Default)]
@@ -429,7 +418,10 @@ impl SettingsWindow {
             Self::save_machine_image,
         );
         let capabilities = listing.capabilities();
-        let has_guide = listing.guest.os == machine::metadata::GuestOs::Macos;
+        let has_guide = matches!(
+            listing.guest.os,
+            machine::metadata::GuestOs::Macos | machine::metadata::GuestOs::Linux
+        );
         let row = div().flex().flex_row().gap(px(6.));
         match (status, listing.saved) {
             (Status::Running, _) => row

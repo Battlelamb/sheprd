@@ -1,13 +1,15 @@
 //! Host-local agent and worktree labels. Control requests serialize edits on
 //! their worker threads. Home subscribers only borrow the published snapshot.
+use super::{ApiError, Device, Shared};
 use crate::{
-    app,
+    app, auth,
     control::{
         ErrorCode, Response,
         labels::{Edit, Target},
     },
     hub::{self, Hub, Layout, Workspace},
 };
+use axum::{Json, extract::State};
 use sheprd_client::device_tags::{MAX_TAG_CHARS, MAX_TAGS, same};
 use std::{
     fs, io,
@@ -61,9 +63,9 @@ impl Labels {
     }
 
     pub(crate) fn answer(&self, hub: &Hub, target: Target, worktree: bool, edit: Edit) -> Response {
-        let Some(file) = &self.file else {
+        if self.file.is_none() {
             return refused("Could not read the saved agent labels");
-        };
+        }
         let layout = hub.layout();
         let Some(key) = resolve(hub, &layout, target, worktree) else {
             return refused("No matching agent or worktree on this computer");
@@ -77,40 +79,142 @@ impl Labels {
         }
         if tags != saved {
             let mut next = (*current).clone();
-            if tags.is_empty() {
-                next.remove(&key);
-            } else {
-                if next.len() >= MAX_TARGETS && !next.contains_key(&key) {
-                    // Drop expired agent identities only. A closed worktree can reopen.
-                    let active = layout
-                        .workspaces
-                        .iter()
-                        .flat_map(|w| {
-                            w.chats.iter().map(|c| chat_key(c.endpoint.as_str())).chain(
-                                w.terminals
-                                    .iter()
-                                    .flat_map(|t| t.agents.iter().chain(t.agent.iter()))
-                                    .map(terminal_key),
-                            )
-                        })
-                        .collect::<std::collections::HashSet<_>>();
-                    next.retain(|k, _| k.starts_with("worktree:") || active.contains(k));
-                    if next.len() >= MAX_TARGETS {
-                        return refused("Too many labeled targets on this computer");
-                    }
-                }
-                next.insert(key, tags.clone());
-            }
-            if let Err(error) = app::edited::save(file, &next) {
-                return Response::Error {
-                    code: ErrorCode::Unsaved,
-                    message: error.to_string(),
+            set(&mut next, key, tags.clone());
+            if let Err(error) = self.persist(&layout, next) {
+                return match error {
+                    Error::Unsaved(_) => Response::Error {
+                        code: ErrorCode::Unsaved,
+                        message: error.to_string(),
+                    },
+                    _ => refused(&error.to_string()),
                 };
             }
-            self.current.send_replace(Arc::new(next));
         }
         Response::Labels { tags }
     }
+
+    // Both the CLI and phone hold editing across read, validation and publication.
+    fn persist(&self, layout: &Layout, mut next: Snapshot) -> Result<(), Error> {
+        let file = self.file.as_ref().ok_or(Error::Unreadable)?;
+        if next.len() > MAX_TARGETS {
+            // Drop expired agent identities only. A closed worktree can reopen.
+            let active = layout
+                .workspaces
+                .iter()
+                .flat_map(|w| {
+                    w.chats.iter().map(|c| chat_key(c.endpoint.as_str())).chain(
+                        w.terminals
+                            .iter()
+                            .flat_map(|t| t.agents.iter().chain(t.agent.iter()))
+                            .map(terminal_key),
+                    )
+                })
+                .collect::<std::collections::HashSet<_>>();
+            next.retain(|k, _| k.starts_with("worktree:") || active.contains(k));
+            if next.len() > MAX_TARGETS {
+                return Err(Error::Capacity);
+            }
+        }
+        app::edited::save(file, &next).map_err(Error::Unsaved)?;
+        self.current.send_replace(Arc::new(next));
+        Ok(())
+    }
+
+    fn apply(&self, hub: &Hub, request: Save) -> Result<(), Error> {
+        let _guard = self.editing.lock().unwrap_or_else(PoisonError::into_inner);
+        let layout = hub.layout();
+        let workspace = layout
+            .workspace(&request.workspace)
+            .filter(|w| w.cwd == request.cwd)
+            .ok_or(Error::Conflict)?;
+        let key = if let Some(chat) = workspace.chats.iter().find(|c| c.pane == request.pane) {
+            chat_key(chat.endpoint.as_str())
+        } else {
+            workspace
+                .terminals
+                .iter()
+                .flat_map(|t| t.agents.iter().chain(t.agent.iter()))
+                .find(|a| a.pane == request.pane)
+                .map(terminal_key)
+                .ok_or(Error::Conflict)?
+        };
+        // Pane IDs can be reused. Even a worktree-only save must still refer
+        // to the agent the phone saw when it opened the editor.
+        if request.target.as_deref() != Some(target_id(&key).as_str()) {
+            return Err(Error::Conflict);
+        }
+        let current = self.current();
+        let mut next = (*current).clone();
+        if let Some(agent) = request.agent {
+            agent.apply(&mut next, key)?;
+        }
+        if let Some(worktree) = request.worktree {
+            worktree.apply(&mut next, worktree_key(workspace).ok_or(Error::Conflict)?)?;
+        }
+        if next != *current {
+            self.persist(&layout, next)?;
+        }
+        Ok(())
+    }
+}
+
+fn set(next: &mut Snapshot, key: String, tags: Vec<String>) {
+    if tags.is_empty() {
+        next.remove(&key);
+    } else {
+        next.insert(key, tags);
+    }
+}
+
+/// The editor sends only changed sections. Resolve both under the same lock,
+/// so a concurrent CLI or phone edit cannot be silently overwritten.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Save {
+    pane: String,
+    target: Option<String>,
+    workspace: String,
+    cwd: String,
+    agent: Option<Replacement>,
+    worktree: Option<Replacement>,
+}
+
+#[derive(serde::Deserialize)]
+struct Replacement {
+    before: Vec<String>,
+    after: Vec<String>,
+}
+
+impl Replacement {
+    fn apply(self, next: &mut Snapshot, key: String) -> Result<(), Error> {
+        if self.after.len() > MAX_TAGS {
+            return Err(Error::Full);
+        }
+        let mut tags = Vec::new();
+        for name in self.after {
+            change(&mut tags, Edit::Add(name))?;
+        }
+        let saved = next.get(&key).map_or(&[][..], Vec::as_slice);
+        if saved != self.before && saved != tags {
+            return Err(Error::Conflict);
+        }
+        set(next, key, tags);
+        Ok(())
+    }
+}
+
+pub(super) async fn post(
+    State(state): State<Shared>,
+    _device: Device,
+    Json(request): Json<Save>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if request.agent.is_none() && request.worktree.is_none() {
+        return Err(ApiError::Invalid("No label changes"));
+    }
+    tokio::task::spawn_blocking(move || state.labels.apply(&state.hub, request))
+        .await
+        .map_err(|_| ApiError::Invalid("The request was interrupted"))??;
+    Ok(Json(serde_json::json!({})))
 }
 
 fn refused(message: &str) -> Response {
@@ -118,6 +222,12 @@ fn refused(message: &str) -> Response {
         code: ErrorCode::Other,
         message: message.to_owned(),
     }
+}
+
+/// Give the phone an opaque identity without publishing the local endpoint
+/// or boot ID. Only the host resolves the actual label storage key.
+pub(crate) fn target_id(key: &str) -> String {
+    auth::encode(&auth::sha256(&[b"label-target:", key.as_bytes()]))
 }
 
 pub(crate) fn chat_key(endpoint: &str) -> String {
@@ -189,7 +299,15 @@ fn local_pane(pane: &str) -> &str {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum Error {
+pub(crate) enum Error {
+    #[error("The agent, worktree or labels changed. Reopen Manage labels to refresh.")]
+    Conflict,
+    #[error("Too many labeled targets on this computer")]
+    Capacity,
+    #[error("Could not read the saved agent labels")]
+    Unreadable,
+    #[error(transparent)]
+    Unsaved(app::Error),
     #[error("A label must contain 1 to {MAX_TAG_CHARS} printable characters")]
     Invalid,
     #[error("This target already has {MAX_TAGS} labels")]

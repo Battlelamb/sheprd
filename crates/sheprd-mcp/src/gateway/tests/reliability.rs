@@ -265,7 +265,7 @@ fn delayed_discovery_returns_ready_tools_then_notifies_and_preserves_order() {
 }
 
 #[cfg(unix)]
-fn server(name: &str) -> Record {
+pub(super) fn server(name: &str) -> Record {
     Record::new(Server {
         name: name.into(),
         enabled: true,
@@ -424,4 +424,153 @@ fn changing_fleets_keeps_own_credentials_and_discards_borrowed_grants() {
     assert!(cfg.signed_in(current.find("own").unwrap()).unwrap());
     assert_eq!(cfg.vault().unwrap().1.len(), 1);
     assert!(cfg.grant("new", &own.key().unwrap(), None).is_err());
+}
+
+#[test]
+fn rejected_rename_preserves_approval_until_a_replacement_is_accepted() {
+    let mut s = settings();
+    let r = shared("approved");
+    s.merge(vec![r.clone()]).unwrap();
+    s.put(Some(&r), r.clone()).unwrap();
+    s.put(None, remote()).unwrap();
+    let mut next = r.clone();
+    next.version += 1;
+    next.server.name = "issues".into();
+    for _ in 0..2 {
+        s.merge(vec![next.clone()]).unwrap();
+        assert_eq!(s.find("approved").unwrap(), &r);
+        assert!(s.trusted(&r));
+    }
+    next.server.name = "accepted".into();
+    s.merge(vec![next.clone()]).unwrap();
+    assert_eq!(s.find("accepted").unwrap(), &next);
+    assert!(!s.trusted(&next));
+}
+
+#[test]
+fn tool_names_have_their_own_limits_with_and_without_an_allowlist() {
+    let mut s = remote().server;
+    for allowed in ["search.issues", &"x".repeat(128)] {
+        assert!(s.permits(allowed));
+        s.tools.insert(allowed.to_string());
+        s.validate().unwrap();
+        assert!(s.permits(allowed));
+        assert!(!s.permits("other"));
+        s.tools.clear();
+    }
+    for invalid in ["", "two words", "new\nline", &"x".repeat(129)] {
+        assert!(!s.permits(invalid));
+        s.tools.insert(invalid.to_string());
+        assert!(s.validate().is_err());
+        s.tools.clear();
+    }
+    s.agents.insert("search.issues".into());
+    assert!(s.validate().is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn changing_process_sharing_reclaims_idle_slots_in_both_cleanup_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("config"));
+    let r = server("fixture");
+    cfg.edit(|s| s.put(None, r.clone())).unwrap();
+    let host = Host::new(cfg.clone());
+    let mut first = host.handler("codex".into(), root.path().into());
+    let mut second = host.handler("claude".into(), root.path().into());
+    assert_eq!(first.tools().len(), 1);
+    assert_eq!(second.tools().len(), 1);
+    assert_eq!(host.session_count().unwrap(), 1);
+    cfg.edit(|s| {
+        s.policies.entry(r.id).or_default().separate = true;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(first.tools().len(), 1);
+    assert_eq!(second.tools().len(), 1);
+    assert_eq!(host.session_count().unwrap(), 2);
+    cfg.edit(|s| {
+        s.policies.remove(&r.id);
+        Ok(())
+    })
+    .unwrap();
+    host.prune();
+    assert_eq!(host.session_count().unwrap(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn idle_changes_refresh_shared_tools_only_for_subscribed_agents() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("settings"));
+    let mut record = server("updates");
+    record.server.agents = ["codex".into(), "claude".into()].into();
+    record.server.tools = ["new".into()].into();
+    record.server.args[1] = r#"
+        read -r init
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
+        read -r notification
+        read -r list
+        echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}'
+        while [ ! -f release ]; do sleep 0.02; done
+        echo '{"jsonrpc":"2.0","id":99,"result":false}'
+        echo '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}'
+        read -r refresh
+        echo '{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"new","inputSchema":{}},{"name":"hidden","inputSchema":{}}]}}'
+        read -r call
+        echo '{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"called"}]}}'
+        read -r done
+    "#.into();
+    cfg.edit(|s| s.put(None, record)).unwrap();
+    let host = Host::new(cfg);
+    let mut a = host.handler("codex".into(), root.path().into());
+    let mut b = host.handler("claude".into(), root.path().into());
+    let mut denied = host.handler("other".into(), root.path().into());
+    assert!(a.tools().is_empty());
+    assert!(b.tools().is_empty());
+    assert!(denied.tools().is_empty());
+    let previous = a.tools_revision();
+    let private = denied.tools_revision();
+    std::fs::write(root.path().join("release"), "").unwrap();
+    let start = Instant::now();
+    while a.tools_revision() == previous {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        thread::sleep(Duration::from_millis(10));
+    }
+    let changed = a.tools_revision();
+    let tools = a.tools();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].name, "updates__new");
+    assert_eq!(a.tools_revision(), changed);
+    assert_ne!(b.tools_revision(), previous);
+    assert_eq!(denied.tools_revision(), private);
+    let call = Call {
+        name: "updates__new".into(),
+        arguments: Default::default(),
+        client: None,
+    };
+    assert_eq!(b.call_value(call).unwrap()["content"][0]["text"], "called");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unfinished_eighth_page_fails_instead_of_publishing_partial_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = Config::at(root.path().join("settings"));
+    let mut record = server("pages");
+    record.server.args[1] = r#"
+        read -r init
+        echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}'
+        read -r notification
+        for id in 2 3 4 5 6 7 8 9; do
+            read -r list
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"item%s","inputSchema":{}}],"nextCursor":"page%s"}}\n' "$id" "$id" "$id"
+        done
+        read -r done
+    "#.into();
+    cfg.edit(|s| s.put(None, record.clone())).unwrap();
+    let host = Host::new(cfg);
+    let result = host.with(&record, root.path().into(), |up| Ok(up.tools.len()));
+    assert!(matches!(result, Err(Error::Limit)), "{result:?}");
+    assert!(host.recent().unwrap().inventory.is_empty());
 }

@@ -99,5 +99,14 @@ menus-qa-notification = Send notification in 3 seconds
 # The single heading a narrow window shows in place of every menu's.
 menus-menu = Menu
 menus-menu-bar = Menu bar
-# Returns from a submenu to the menu $menu.
-menus-back-to = Back to { $menu }
+
+menus-workspace = Workspace
+menus-tab = Tab
+menus-pane = Pane
+menus-agent = Agent
+menus-tools = Tools
+menus-focus-workspace = Focus Workspace
+menus-focus-tab = Focus Tab
+menus-focus-agent = Focus Agent
+menus-resize-pane = Resize Pane
+menus-swap-pane = Swap Pane

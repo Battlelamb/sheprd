@@ -37,7 +37,7 @@ fn the_pull_request_section_shows_only_messages_under_en_xa() {
             cx.notify();
         });
         draw(cx);
-        recorder.take();
+        recorder.baseline();
 
         let pr = crate::pull_request::fixture().unwrap();
         let data = cut([

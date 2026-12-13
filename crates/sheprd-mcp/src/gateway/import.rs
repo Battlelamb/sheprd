@@ -4,11 +4,14 @@ use serde_json::Value;
 use std::{fs::File, io::Read};
 
 pub fn candidates() -> Result<Vec<Server>> {
+    Ok(sourced_candidates()?.into_iter().map(|(_, s)| s).collect())
+}
+pub fn sourced_candidates() -> Result<Vec<(&'static str, Server)>> {
     let home = sheprd_client::local_path::home_dir().ok_or(Error::Invalid)?;
     let mut found = Vec::new();
-    for (path, key) in [
-        (".claude.json", "mcpServers"),
-        (".codex/config.toml", "mcp_servers"),
+    for (source, path, key) in [
+        ("Claude", ".claude.json", "mcpServers"),
+        ("Codex", ".codex/config.toml", "mcp_servers"),
     ] {
         let Ok(file) = File::open(home.join(path)) else {
             continue;
@@ -50,7 +53,7 @@ pub fn candidates() -> Result<Vec<Server>> {
                 ..Server::default()
             };
             if server.validate().is_ok() {
-                found.push(server);
+                found.push((source, server));
             }
         }
     }

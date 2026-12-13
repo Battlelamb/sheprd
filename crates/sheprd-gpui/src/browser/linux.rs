@@ -47,7 +47,7 @@ pub(crate) fn embedded() -> bool {
     EMBEDDED.load(Ordering::Relaxed)
 }
 
-/// Matches `gpui-pre-linux`'s display backend selection: Wayland wins whenever
+/// Matches `gpui_platform_linux`'s display backend selection: Wayland wins whenever
 /// `WAYLAND_DISPLAY` is non-empty; X11 is chosen when `WAYLAND_DISPLAY` is
 /// absent/empty and `DISPLAY` is non-empty (and `ZED_HEADLESS` is unset).
 fn expects_x11(wayland: Option<&OsStr>, display: Option<&OsStr>, headless: bool) -> bool {

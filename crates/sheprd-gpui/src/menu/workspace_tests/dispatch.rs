@@ -40,6 +40,36 @@ fn dispatched(view: &SheprdWindow) -> Option<String> {
 
 #[gpui::test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+fn the_herdr_choice_tracks_the_destination(cx: &mut gpui::TestAppContext) {
+    use crate::menu::worktree_backend::{Backend, installed::Probe};
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            two_hosts(view);
+            view.config.features.acp_chats = true;
+            view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+            let form = view.menu.worktree.as_mut().unwrap();
+            form.backend = Some(Backend::HERDR);
+            form.backend_probe = Some(Probe::fixture(sheprd_client::ConnectTarget::Local, false));
+            assert!(view.dialog_backends().eq([Backend::HERDR]));
+            assert_eq!(view.worktree_backend(), Backend::HERDR);
+            view.live.missing_installation = true;
+            assert!(!view.worktree_backend_available());
+            view.menu.dispatch.as_mut().unwrap().choose("ssh:box");
+            // The previous host's result must not apply during the next check.
+            assert!(!view.worktree_backend_available());
+            let target = view.endpoints.last().unwrap().connection.target.clone();
+            view.menu.worktree.as_mut().unwrap().backend_probe = Some(Probe::fixture(target, true));
+            assert!(view.dialog_backends().eq([Backend::CORE]));
+            assert_eq!(view.worktree_backend(), Backend::CORE);
+            assert!(view.worktree_backend_hint().is_none());
+        });
+    });
+}
+
+#[gpui::test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn the_new_worktree_dialog_offers_other_hosts_and_keeps_this_one(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {

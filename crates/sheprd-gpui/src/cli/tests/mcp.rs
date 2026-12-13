@@ -50,4 +50,8 @@ fn gateway_changes_open_a_review_and_never_take_secrets() {
     );
     assert!(mcp(&["servers", "sign-in", "sample", "--token", "no"]).is_err());
     assert!(mcp(&["servers", "enable", "bad/name"]).is_err());
+    assert_eq!(
+        mcp(&["servers", "status", "sample"]).unwrap(),
+        ControlCommand::Mcp(McpCommand::Servers(Some("sample".into())))
+    );
 }

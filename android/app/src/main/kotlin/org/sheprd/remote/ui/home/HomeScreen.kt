@@ -79,6 +79,7 @@ import org.sheprd.model.AgentSort
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ComputerTags
 import org.sheprd.model.HomeRow
+import org.sheprd.model.matchesAgentLabel
 import org.sheprd.model.LibraryEntry
 import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
@@ -130,6 +131,8 @@ private data class RepoFilterChoice(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
+    agentLabel: String?,
+    onLabelChange: (String?) -> Unit,
     fleet: FleetController,
     activity: FragmentActivity?,
     scrollToTopTrigger: Int = 0,
@@ -144,6 +147,7 @@ fun HomeScreen(
     onSearch: (String) -> Unit,
     place: () -> String,
 ) {
+    val manageLabels = rememberLabelEditor(fleet)
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val nearbyComputers by fleet.nearby.computers.collectAsState()
@@ -164,6 +168,22 @@ fun HomeScreen(
         focusManager.clearFocus()
         query = ""
         searching = false
+    }
+    val labelBar = rememberLazyListState()
+    val filterLabel: (String) -> Unit = { name ->
+        onLabelChange(name.takeUnless { it.lowercase() == agentLabel?.lowercase() })
+    }
+    // A workspace can open Home with a label while a saved search is still active.
+    var shownLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(agentLabel) {
+        if (agentLabel != shownLabel) {
+            shownLabel = agentLabel
+            if (agentLabel != null) {
+                if (searching) closeSearch()
+                listState.requestScrollToItem(0)
+                labelBar.requestScrollToItem(0)
+            }
+        }
     }
     BackHandler(enabled = searching) { closeSearch() }
     LaunchedEffect(searching, query) { onSearch(if (searching) query.trim() else "") }
@@ -247,18 +267,18 @@ fun HomeScreen(
         }
     }
 
-    val filteredChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
+    val filteredChats = remember(state.chatItems, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query, agentLabel) {
         state.chatItems.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
                 (!settings.unreadOnly || item.unread) &&
-                item.matchesSearch(query)
+                item.workspace.matchesAgentLabel(agentLabel, item.chat.labels) && item.matchesSearch(query)
         }
     }
-    val filteredAgents = remember(state.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query) {
+    val filteredAgents = remember(state.agentTerminals, selectedTag, selectedDevice, selectedScope, repoWorkspaceIds, settings.unreadOnly, query, agentLabel) {
         state.agentTerminals.filter { item ->
             matchesFilters(item.computer.device, item.computer.tags, item.workspace.id) &&
                 (!settings.unreadOnly || item.unread) &&
-                item.matchesSearch(query)
+                item.workspace.matchesAgentLabel(agentLabel, item.agent?.labels) && item.matchesSearch(query)
         }
     }
 
@@ -270,7 +290,7 @@ fun HomeScreen(
         state.chatItems.count { it.unread } + state.agentTerminals.count { it.unread }
     }
 
-    val hasActiveFilter = selectedTag != null || selectedDevice != null || selectedScope != null || settings.unreadOnly
+    val hasActiveFilter = agentLabel != null || selectedTag != null || selectedDevice != null || selectedScope != null || settings.unreadOnly
     val allCollapsed = sections.size > 1 && sections.all { "${settings.agentSort.name}/${it.id}" in collapsedSections }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -354,6 +374,7 @@ fun HomeScreen(
                                 leadingIcon = { Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 onClick = {
                                     showFilterMenu = false
+                                    onLabelChange(null)
                                     selectedTag = null
                                     selectedDevice = null
                                     selectedScope = null
@@ -524,9 +545,20 @@ fun HomeScreen(
                 if (showFilterChips) {
                     item(key = "home-filters", contentType = "filter_bar") {
                         LazyRow(
+                            state = labelBar,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         ) {
+                            if (agentLabel != null) {
+                                item(key = "chip-agent-label") {
+                                    FilterChip(
+                                        selected = true,
+                                        onClick = { onLabelChange(null) },
+                                        label = { Text(agentLabel, maxLines = 1) },
+                                        trailingIcon = { Icon(Icons.Default.Close, "Clear label filter", Modifier.size(14.dp)) },
+                                    )
+                                }
+                            }
                             if (state.demoMode) {
                                 item(key = "chip-demo") {
                                     FilterChip(
@@ -629,6 +661,7 @@ fun HomeScreen(
                                 askAgent,
                                 onShowAll = {
                                     query = ""
+                                    onLabelChange(null)
                                     selectedTag = null
                                     selectedDevice = null
                                     selectedScope = null
@@ -660,6 +693,7 @@ fun HomeScreen(
                                 onToggle = {
                                     collapsedSections = if (isFolded) collapsedSections - sectionKey else collapsedSections + sectionKey
                                 },
+                                modifier = Modifier.animateItem(),
                             )
                         }
 
@@ -695,68 +729,78 @@ fun HomeScreen(
                                     !nextRegular -> GroupRowPosition.LAST
                                     else -> GroupRowPosition.MIDDLE
                                 }
-                                when (row) {
-                                    is HomeRow.Chat -> {
-                                        val question = row.item.question
-                                        if (question != null) {
-                                            Box(modifier = Modifier.padding(vertical = 5.dp)) {
-                                                AnswerCard(
+                                // Rows slide to their new place when the list reorders, and fade
+                                // in and out as they come and go, as iOS's table animates its moves.
+                                Box(Modifier.animateItem()) {
+                                    when (row) {
+                                        is HomeRow.Chat -> {
+                                            val question = row.item.question
+                                            if (question != null) {
+                                                Box(modifier = Modifier.padding(vertical = 5.dp)) {
+                                                    AnswerCard(
+                                                        item = row.item,
+                                                        question = question,
+                                                        onFilterLabel = filterLabel,
+                                                        onManageLabels = { manageLabels(row) },
+                                                        activity = activity,
+                                                        onOpenChat = { onOpenChat(row.item.key, row.item.chat.title) },
+                                                        onAnswer = { opt ->
+                                                            fleet.sendChatCommand(row.item.key, ChatCommand.Answer(question.id, opt.id))
+                                                        },
+                                                        onAnswerQuestion = { answers ->
+                                                            fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
+                                                        },
+                                                        showsComputer = showsComputer,
+                                                    )
+                                                }
+                                            } else {
+                                                ChatListCard(
                                                     item = row.item,
-                                                    question = question,
-                                                    activity = activity,
-                                                    onOpenChat = { onOpenChat(row.item.key, row.item.chat.title) },
-                                                    onAnswer = { opt ->
-                                                        fleet.sendChatCommand(row.item.key, ChatCommand.Answer(question.id, opt.id))
-                                                    },
-                                                    onAnswerQuestion = { answers ->
-                                                        fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
-                                                    },
                                                     showsComputer = showsComputer,
+                                                    showsWorkspace = showsWorkspace,
+                                                    position = position,
+                                                    titleLines = RowLines.clamp(settings.titleLines),
+                                                    detailLines = RowLines.clamp(settings.detailLines),
+                                                    onClick = { onOpenChat(row.item.key, row.item.chat.title) },
+                                                    onFilterLabel = filterLabel,
+                                                    onManageLabels = { manageLabels(row) },
+                                                    onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
+                                                    onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
+                                                    onSummarize = { fleet.summarizeChat(row.item.key) },
+                                                    onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
+                                                    onRestart = { fleet.restartAgent(row.item.key) },
+                                                    onAskClose = { closing = it },
                                                 )
                                             }
-                                        } else {
-                                            ChatListCard(
+                                        }
+
+                                        is HomeRow.AgentTerminal -> {
+                                            val favPane = row.item.agent?.pane
+                                            AgentTerminalCard(
                                                 item = row.item,
                                                 showsComputer = showsComputer,
                                                 showsWorkspace = showsWorkspace,
                                                 position = position,
                                                 titleLines = RowLines.clamp(settings.titleLines),
                                                 detailLines = RowLines.clamp(settings.detailLines),
-                                                onClick = { onOpenChat(row.item.key, row.item.chat.title) },
-                                                onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
-                                                onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
-                                                onSummarize = { fleet.summarizeChat(row.item.key) },
+                                                onClick = {
+                                                    val pane = row.item.paneId ?: return@AgentTerminalCard
+                                                    val key = PaneKey(row.item.computer.device, pane)
+                                                    if (row.item.opensAsChat) onOpenChat(key, row.item.title)
+                                                    else onOpenTerm(key, row.item.title)
+                                                },
+                                                onFilterLabel = filterLabel,
+                                                onManageLabels = favPane?.let { { manageLabels(row) } },
+                                                onToggleFavorite = favPane?.let { pane ->
+                                                    { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
+                                                },
                                                 onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
-                                                onRestart = { fleet.restartAgent(row.item.key) },
+                                                onToggleRead = favPane?.let { pane ->
+                                                    { fleet.setRead(row.item.computer.device, listOf(pane), row.item.unread) }
+                                                },
                                                 onAskClose = { closing = it },
                                             )
                                         }
-                                    }
-
-                                    is HomeRow.AgentTerminal -> {
-                                        val favPane = row.item.agent?.pane
-                                        AgentTerminalCard(
-                                            item = row.item,
-                                            showsComputer = showsComputer,
-                                            showsWorkspace = showsWorkspace,
-                                            position = position,
-                                            titleLines = RowLines.clamp(settings.titleLines),
-                                            detailLines = RowLines.clamp(settings.detailLines),
-                                            onClick = {
-                                                val pane = row.item.paneId ?: return@AgentTerminalCard
-                                                val key = PaneKey(row.item.computer.device, pane)
-                                                if (row.item.opensAsChat) onOpenChat(key, row.item.title)
-                                                else onOpenTerm(key, row.item.title)
-                                            },
-                                            onToggleFavorite = favPane?.let { pane ->
-                                                { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
-                                            },
-                                            onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
-                                            onToggleRead = favPane?.let { pane ->
-                                                { fleet.setRead(row.item.computer.device, listOf(pane), row.item.unread) }
-                                            },
-                                            onAskClose = { closing = it },
-                                        )
                                     }
                                 }
                             }

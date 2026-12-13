@@ -42,6 +42,7 @@ import org.sheprd.model.FileDiff
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
 import org.sheprd.model.InstallLink
+import org.sheprd.model.LabelEdit
 import org.sheprd.model.LibraryCursor
 import org.sheprd.model.LibraryListing
 import org.sheprd.model.LibraryPurged
@@ -74,6 +75,9 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 class RemoteStatusException(val statusCode: Int, message: String) : Exception(message)
+
+/** The computer drew the [drawn] design (its wire name) when asked for another: its Sheprd predates the designs. */
+class CardDesignNotDrawnException(val drawn: String) : Exception("The computer drew the $drawn card")
 class UnauthorizedDeviceException : Exception("This device was unpaired or revoked on the computer")
 
 /**
@@ -140,6 +144,21 @@ class RemoteClient(
 
     suspend fun getChat(pane: String, bearer: String): ChatSnapshot =
         send("GET", "/api/v2/chat/${seg(pane)}", bearer = bearer)
+
+    /**
+     * [pane]'s plan credit for [draft] (`POST /api/v2/chat/{pane}/credit`), or null while
+     * nothing is known. The draft goes in the body, never the URL; older computers answer 404.
+     */
+    suspend fun chatCredit(bearer: String, pane: String, draft: String): org.sheprd.model.ChatCredit? = send(
+        "POST",
+        "/api/v2/chat/${seg(pane)}/credit",
+        bodyJson = SheprdJson.encodeToString(
+            org.sheprd.model.ChatCreditRequest.serializer(),
+            org.sheprd.model.ChatCreditRequest(org.sheprd.model.ChatCredit.draftForRequest(draft)),
+        ),
+        bearer = bearer,
+        timeoutSec = 20,
+    )
 
     suspend fun getMachineFrame(
         name: String,
@@ -480,6 +499,10 @@ class RemoteClient(
         return send<Answer>("POST", "/api/v2/chat/${seg(pane)}/title", bodyJson = "{}", bearer = bearer, timeoutSec = 100).title
     }
 
+    suspend fun saveLabels(edit: LabelEdit, bearer: String) {
+        sendUnit("POST", "/api/v2/labels", SheprdJson.encodeToString(LabelEdit.serializer(), edit), bearer)
+    }
+
     suspend fun setFavorite(favorite: Boolean, pane: String, bearer: String) {
         val body = buildJsonObject { put("pane", pane); put("favorite", favorite) }.toString()
         sendUnit("POST", "/api/v2/favorites", body, bearer)
@@ -554,6 +577,13 @@ class RemoteClient(
     suspend fun cancelComputerAgentAuth(agentId: String, bearer: String): org.sheprd.model.ManagedAgentsStatus =
         send("POST", "/api/v2/agents/${seg(agentId)}/auth/cancel", bodyJson = "{}", bearer = bearer, timeoutSec = 15)
 
+    suspend fun mcpOverview(bearer: String): McpOverview = send("GET", "/api/v2/mcp/manage", bearer = bearer)
+
+    suspend fun mcpImports(bearer: String): List<McpImport> = send("GET", "/api/v2/mcp/imports", bearer = bearer)
+
+    suspend fun manageMcp(bearer: String, request: JsonElement): McpReceipt =
+        send("POST", "/api/v2/mcp/manage", bodyJson = request.toString(), bearer = bearer, timeoutSec = 40)
+
     suspend fun mcpServers(bearer: String): List<McpServer> = send("GET", "/api/v2/mcp", bearer = bearer)
 
     suspend fun changeMcp(bearer: String, server: McpServer, enabled: Boolean?): List<McpServer> =
@@ -566,30 +596,61 @@ class RemoteClient(
     suspend fun providerUsage(bearer: String): ProviderUsage = send("GET", "/api/v2/usage", bearer = bearer, timeoutSec = 30)
     suspend fun refreshProviderUsage(bearer: String): ProviderUsage = send("POST", "/api/v2/usage/refresh", bodyJson = "{}", bearer = bearer, timeoutSec = 30)
 
+    suspend fun loadHistory(bearer: String, range: String): org.sheprd.model.LoadHistory =
+        send("GET", "/api/v2/load/history?range=${q(range)}", bearer = bearer, timeoutSec = 15)
+
     /** Token and cost activity over [range] (`GET /api/v2/usage/activity`), optionally for one fleet [host]. */
     suspend fun usageActivity(bearer: String, range: String, tzMinutes: Int, host: String? = null): org.sheprd.model.UsageSummary {
         val hostQuery = host?.takeIf { it.isNotBlank() }?.let { "&host=${q(it)}" }.orEmpty()
         return send("GET", "/api/v2/usage/activity?range=${q(range)}&tz=$tzMinutes$hostQuery", bearer = bearer, timeoutSec = 30)
     }
 
-    /** Your prompting habits over [range] (`GET /api/v2/usage/you`); older computers answer 404. */
-    suspend fun usageYou(bearer: String, range: String, tzMinutes: Int): org.sheprd.model.YouSummary =
-        send("GET", "/api/v2/usage/you?range=${q(range)}&tz=$tzMinutes", bearer = bearer, timeoutSec = 30)
+    /**
+     * Your prompting habits over [range] (`GET /api/v2/usage/you`), optionally on one fleet [host];
+     * older computers ignore [host] and echo none, and the oldest answer 404.
+     */
+    suspend fun usageYou(bearer: String, range: String, tzMinutes: Int, host: String? = null): org.sheprd.model.YouSummary {
+        val hostQuery = host?.takeIf { it.isNotBlank() }?.let { "&host=${q(it)}" }.orEmpty()
+        return send("GET", "/api/v2/usage/you?range=${q(range)}&tz=$tzMinutes$hostQuery", bearer = bearer, timeoutSec = 30)
+    }
+
+    /**
+     * Draws the posted You card [body] (`POST /api/v2/usage/you/card`, a [org.sheprd.model.UsageCardJson.you]
+     * body) in [design] as PNG bytes; computers from before the post answer 404 or 405.
+     */
+    suspend fun postUsageYouCard(bearer: String, design: String, body: String): ByteArray =
+        cardImage(Request.Builder().url("$origin/api/v2/usage/you/card").post(body.toRequestBody("application/json".toMediaType())), bearer, design)
+
+    /**
+     * Draws the posted cost card [body] (`POST /api/v2/usage/activity/card`, a [org.sheprd.model.UsageCardJson.cost]
+     * body) in [design] as PNG bytes; computers from before the cost card answer 404 or 405.
+     */
+    suspend fun postUsageCostCard(bearer: String, design: String, body: String): ByteArray =
+        cardImage(Request.Builder().url("$origin/api/v2/usage/activity/card").post(body.toRequestBody("application/json".toMediaType())), bearer, design)
 
     /**
      * The shareable You card for [range] in [design] as PNG bytes (`GET /api/v2/usage/you/card`);
-     * older computers ignore [design] and draw the classic card, and the oldest answer 404.
+     * older computers ignore [design], draw the classic card, and name no design, which throws
+     * [CardDesignNotDrawnException] rather than pass the wrong card off; the oldest answer 404.
      */
-    suspend fun usageYouCard(bearer: String, range: String, tzMinutes: Int, design: String): ByteArray = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("$origin/api/v2/usage/you/card?range=${q(range)}&tz=$tzMinutes&design=${q(design)}")
-            .get()
-            .header("Authorization", "Bearer $bearer")
-            .build()
+    suspend fun usageYouCard(bearer: String, range: String, tzMinutes: Int, design: String): ByteArray {
+        return cardImage(Request.Builder().url("$origin/api/v2/usage/you/card?range=${q(range)}&tz=$tzMinutes&design=${q(design)}").get(), bearer, design)
+    }
+
+    /**
+     * A card's PNG bytes; throws [CardDesignNotDrawnException] when the computer names another
+     * design than [design], or none, which computers from before the designs do.
+     */
+    private suspend fun cardImage(builder: Request.Builder, bearer: String, design: String): ByteArray = withContext(Dispatchers.IO) {
+        val req = builder.header("Authorization", "Bearer $bearer").build()
         val callClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
         callClient.newCall(req).execute().use { resp ->
             when (resp.code) {
-                200 -> resp.body?.bytes()?.takeIf { it.isNotEmpty() } ?: throw RemoteStatusException(502, "Empty card image")
+                200 -> {
+                    val drawn = resp.header(org.sheprd.model.YouCardDesign.DRAWN_HEADER) ?: org.sheprd.model.YouCardDesign.CLASSIC.wire
+                    if (drawn != design) throw CardDesignNotDrawnException(drawn)
+                    resp.body?.bytes()?.takeIf { it.isNotEmpty() } ?: throw RemoteStatusException(502, "Empty card image")
+                }
                 401, 403 -> throw UnauthorizedDeviceException()
                 else -> throw RemoteStatusException(resp.code, extractRefusal(resp.code, resp.body?.string().orEmpty()))
             }
@@ -774,15 +835,3 @@ class RemoteClient(
         const val MAX_THUMB = 1024L * 1024
     }
 }
-
-@Serializable
-data class McpServer(
-    val id: String,
-    val name: String,
-    val version: String,
-    val approved: Boolean,
-    val enabled: Boolean,
-    val shared: Boolean,
-    val authentication: Boolean,
-    val signed: Boolean,
-)

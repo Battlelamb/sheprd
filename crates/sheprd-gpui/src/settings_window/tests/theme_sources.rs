@@ -6,6 +6,9 @@ fn shared_theme_edit_support_does_not_restrict_native_or_follow_choices(cx: &mut
     cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
         cx.global::<SettingsWindowHandle>()
             .window
             .unwrap()
@@ -50,9 +53,12 @@ fn external_theme_loads_coalesce_and_only_latest_validated_result_paints(cx: &mu
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let loads = Arc::new(Mutex::new(Vec::new()));
     let writes = Arc::new(Mutex::new(Vec::new()));
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, _, cx| {
@@ -123,9 +129,12 @@ fn external_theme_loads_coalesce_and_only_latest_validated_result_paints(cx: &mu
 fn failed_definition_keeps_close_pending_draft_for_explicit_retry(cx: &mut TestAppContext) {
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let loads = Arc::new(AtomicUsize::new(0));
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, window, cx| {
@@ -179,6 +188,9 @@ fn shared_selection_preserves_native_override_and_follow_uses_prepared_colors(
     cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
         cx.global::<SettingsWindowHandle>()
             .window
             .unwrap()
@@ -224,9 +236,12 @@ fn explicit_theme_applies_contrast_once_and_shared_callbacks_cannot_restore_old_
     let expected = Theme::builtin("Nord")
         .unwrap()
         .with_contrast(crate::contrast::Contrast::High);
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = source.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, _, cx| {

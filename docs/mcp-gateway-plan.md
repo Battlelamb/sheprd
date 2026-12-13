@@ -199,5 +199,8 @@ rotation, offline expiry, moving a sign-in and removal during a session.
 
 - Each server can limit the agents and tool names it allows. Check both
   when listing tools and when forwarding a call.
-- Paired iOS and Android devices can list, enable, disable and sign out
-  approved servers. Keep executable approval and OAuth on the computer.
+- [Mobile management](mobile-mcp.md) keeps the basic paired API and adds
+  feature-gated discovery, configuration, access, health and desktop review.
+  The private gateway enforces local folder and process rules. Only existing
+  server records participate in fleet sync. Keep executable approval, secret
+  entry and OAuth on the computer.

@@ -118,9 +118,6 @@ impl Settings {
                 if !old.shared || !newer(&next, old) {
                     continue;
                 }
-                if next.deleted || old.server != next.server || old.home != next.home {
-                    self.approved.remove(&old.key()?);
-                }
             } else if self.servers.len() >= 256 {
                 continue;
             }
@@ -137,6 +134,11 @@ impl Settings {
                 continue;
             }
             if let Some(i) = index {
+                // Only an accepted replacement can invalidate local trust.
+                let old = &self.servers[i];
+                if next.deleted || old.server != next.server || old.home != next.home {
+                    self.approved.remove(&old.key()?);
+                }
                 self.servers[i] = next;
             } else {
                 self.servers.push(next);

@@ -444,6 +444,7 @@ fn log_window_is_singleton(cx: &mut TestAppContext) {
         open(cx);
         open(cx);
     });
+    cx.run_until_parked();
     cx.update(|cx| {
         assert_eq!(cx.windows().len(), 1);
         let handle = cx.default_global::<LogWindowHandle>().0;
@@ -451,6 +452,7 @@ fn log_window_is_singleton(cx: &mut TestAppContext) {
             assert!(handle.update(cx, |_, _, cx| open(cx)).is_ok());
         }
     });
+    cx.run_until_parked();
     cx.update(|cx| assert_eq!(cx.windows().len(), 1));
 }
 #[test]

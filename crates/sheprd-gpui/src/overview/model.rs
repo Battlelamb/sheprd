@@ -7,7 +7,6 @@ use super::marks::{Hold, Marks};
 use crate::{
     endpoint::Endpoint,
     notification_mutes::{Daemon, Mutes},
-    orchestrator::ViewId,
     state::LiveState,
 };
 use serde::{Deserialize, Serialize};
@@ -20,7 +19,7 @@ use std::{
 /// Untrusted titles are cut here: a row has one line for them.
 const TITLE_LIMIT: usize = 200;
 /// How long an agent stays idle before it folds into the "+N idle" row.
-const LONG_IDLE: Duration = Duration::from_secs(60 * 60);
+const LONG_IDLE: Duration = Duration::from_secs(30 * 60);
 
 /// What a row stands for, as the user's marks remember it. Pane and
 /// workspace ids do not survive a daemon restart, so an agent is the host,
@@ -110,8 +109,6 @@ pub(crate) enum Open {
         tab: String,
         workspace: String,
     },
-    /// The orchestrator view that lists the run.
-    Run(ViewId),
     /// A Herdr 2 agent's pane in the window's herdr-core tab.
     Core {
         tab: crate::browser::TabId,
@@ -130,8 +127,12 @@ pub(crate) struct Pr {
 pub(crate) struct Row {
     pub key: Key,
     pub state: State,
-    /// What the agent says it does, or the run's item.
+    /// What the agent works on: its workspace's or pane's name, else its
+    /// terminal's title.
     pub title: String,
+    /// What the agent's terminal says beyond the title, usually the latest
+    /// prompt, for the row's second line.
+    pub said: Option<String>,
     /// The agent's name and status words, or why the run stopped.
     pub detail: String,
     /// The agent's identity, for its icon; None for a run.
@@ -171,7 +172,7 @@ impl Row {
     pub(crate) fn pane(&self) -> Option<(&str, &str)> {
         match &self.open {
             Open::Pane { endpoint, pane, .. } => Some((endpoint, pane)),
-            Open::Run(_) | Open::Core { .. } => None,
+            Open::Core { .. } => None,
         }
     }
 }
@@ -264,16 +265,55 @@ fn keyed(endpoint: &str, checkout: String, name: &str) -> Key {
     }
 }
 
-/// What an agent says it does: its pane's title, else its name.
-fn title(agent: &ClientShellAgent, name: &str) -> String {
-    let title = agent
-        .terminal_title_stripped
-        .as_deref()
-        .or(agent.terminal_title.as_deref())
-        .map(|title| crate::notifications::safe_text(title, TITLE_LIMIT))
-        .map(|title| title.trim().to_owned())
-        .filter(|title| !title.is_empty() && title != name);
-    title.unwrap_or_else(|| name.to_owned())
+/// Bounded, trimmed text, none when blank or only the agent's `name`.
+fn caption(text: Option<&str>, name: &str) -> Option<String> {
+    text.map(|text| crate::notifications::safe_text(text, TITLE_LIMIT))
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty() && text != name)
+}
+
+/// What a row is called and what its agent last said, as the sidebar and
+/// the phone name a chat: the workspace's own name when someone gave it one
+/// that says more than the repository it is in, else the pane's name (a
+/// rename, else the integration's title), else the terminal's title, else
+/// the agent's name. The terminal's title, usually the latest prompt, is
+/// the row's second line when it is not already the headline.
+pub(super) fn headline(
+    snapshot: &ClientShellSnapshot,
+    agent: &ClientShellAgent,
+    name: &str,
+) -> (String, Option<String>) {
+    let workspace = snapshot
+        .workspaces
+        .iter()
+        .find(|workspace| workspace.workspace_id == agent.workspace_id);
+    let named = workspace
+        .filter(|workspace| workspace.custom_label)
+        .and_then(|workspace| {
+            let label = caption(Some(&workspace.label), name)?;
+            let plain = |other: Option<&str>| other.is_some_and(|other| other == label);
+            let repeats = plain(workspace.worktree.as_ref().map(|tree| tree.label.as_str()))
+                || plain(workspace.branch.as_deref())
+                || super::place::Place::of(snapshot, agent)
+                    .worktree()
+                    .is_some_and(|tree| tree == label);
+            (!repeats).then_some(label)
+        });
+    let pane = crate::sidebar::pane_name(agent, snapshot, name)
+        .and_then(|pane| caption(Some(&pane), name));
+    let screen = caption(
+        agent
+            .terminal_title_stripped
+            .as_deref()
+            .or(agent.terminal_title.as_deref()),
+        name,
+    );
+    let title = named
+        .or_else(|| pane.clone())
+        .or_else(|| screen.clone())
+        .unwrap_or_else(|| name.to_owned());
+    let said = screen.or(pane).filter(|said| *said != title);
+    (title, said)
 }
 
 /// The rows of one reachable device's agents, in the daemon's order. A
@@ -320,10 +360,12 @@ pub(crate) fn agent_rows(
                 .find(|shown| shown.workspace_id == agent.workspace_id)
                 .and_then(|shown| Some((shown.worktree.as_ref()?, shown.branch.as_deref()?)))
                 .and_then(|(tree, branch)| pr(&tree.key, branch));
+            let (title, said) = headline(snapshot, agent, name);
             Row {
                 key: keyed(&endpoint.id, checkout, name),
                 state: State::of(shown),
-                title: title(agent, name),
+                title,
+                said,
                 detail,
                 identity: agent.agent.clone(),
                 workspace,

@@ -58,6 +58,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import org.sheprd.model.CreditNeed
+import org.sheprd.model.CreditSuggestion
+import org.sheprd.model.DemoChatCredit
 import org.sheprd.model.DemoLibrary
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentSort
@@ -65,8 +68,12 @@ import org.sheprd.model.ChatRowState
 import org.sheprd.model.Home
 import org.sheprd.model.LibraryKind
 import org.sheprd.model.HomeRow
+import org.sheprd.remote.ui.chat.ChatCreditLine
+import org.sheprd.remote.ui.chat.ChatCreditSuggestion
+import org.sheprd.remote.ui.chat.CreditFactorPill
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.chat.NextStepSuggestions
+import org.sheprd.model.NextSuggestion
 import org.sheprd.remote.ui.chat.PromptPanel
 import org.sheprd.remote.ui.chat.PromptTitle
 import org.sheprd.remote.ui.design.AccountButton
@@ -110,6 +117,7 @@ import org.sheprd.remote.ui.design.StatusBadge
 import org.sheprd.remote.ui.design.StatusGlyph
 import org.sheprd.remote.ui.design.StatusLine
 import org.sheprd.remote.ui.design.StatusRail
+import org.sheprd.remote.ui.design.EditableLabelPill
 import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.Toast
 import org.sheprd.remote.ui.design.ToastLead
@@ -179,6 +187,7 @@ internal fun StatusPage() {
         }
     }
     CatalogSection("Pills") {
+        EditableLabelPill("Review", rename = {}, remove = {})
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             TagPill("ios")
             TagPill("urgent")
@@ -367,12 +376,21 @@ internal fun ControlsPage() {
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
         NextStepSuggestions(
-            listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"),
+            listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too").map(NextSuggestion::plain),
             onSend = {},
             onEdit = {},
             onDismiss = {},
         )
         ComposerBarSamples()
+    }
+    CatalogSection("Plan credit") {
+        val credit = DemoChatCredit.sample
+        credit.suggestion?.let { ChatCreditSuggestion(it, onUse = {}) }
+        ChatCreditSuggestion(CreditSuggestion(CreditNeed.DEEP, "model", "opus", "Opus", "~2.1×"), onUse = {})
+        ChatCreditLine(credit)
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+            listOf("~0.03×", "0.4×", "~1.7×", "1×").forEach { CreditFactorPill(it) }
+        }
     }
 }
 
@@ -462,8 +480,14 @@ internal fun SurfacesPage() {
     CatalogSection("Sheet") {
         SheetMock("New workspace") { CreateSheetBody() }
     }
-    CatalogSection("Card design picker · swipe the designs, Grid unavailable") {
+    CatalogSection("Card design picker · tap a thumbnail, Grid unavailable") {
         CardDesignPickerSample()
+    }
+    CatalogSection("Cost card picker · Classic, Receipt, Story and Grid") {
+        CostCardPickerSample()
+    }
+    CatalogSection("Computer picker · All computers, counting note") {
+        AllComputersSample()
     }
 }
 

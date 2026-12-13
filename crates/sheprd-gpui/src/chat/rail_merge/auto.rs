@@ -315,7 +315,7 @@ impl SheprdWindow {
                     kept.merge_tried = Some(head.clone());
                     kept.note(fl!("chat-rail-auto-merge-merging"));
                 }
-                self.start_rail_merge(&url, &head, cx);
+                self.start_rail_merge(&url, &head, false, cx);
                 true
             }
         }

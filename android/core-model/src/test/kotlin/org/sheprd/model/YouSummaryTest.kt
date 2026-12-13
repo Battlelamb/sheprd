@@ -81,9 +81,13 @@ class YouSummaryTest {
 
     @Test
     fun namesCardDesigns() {
-        assertEquals(listOf("classic", "receipt", "story", "grid"), YouCardDesign.entries.map { it.wire })
+        assertEquals(listOf("classic", "receipt", "story", "grid", "square", "replay"), YouCardDesign.entries.map { it.wire })
         assertEquals(YouCardDesign.CLASSIC, YouCardDesign.DEFAULT)
         assertEquals(YouCardDesign.STORY, YouCardDesign.of("story"))
+        // Computers from before the designs name none and draw Classic.
+        assertEquals(YouCardDesign.CLASSIC, YouCardDesign.drawn(null))
+        assertEquals(YouCardDesign.RECEIPT, YouCardDesign.drawn("receipt"))
+        assertEquals(YouCardDesign.CLASSIC, YouCardDesign.drawn("poster"))
         assertNull(YouCardDesign.of("poster"))
         assertNull(YouCardDesign.of(null))
         assertTrue(YouCardDesign.STORY.aspectRatio < 1f)

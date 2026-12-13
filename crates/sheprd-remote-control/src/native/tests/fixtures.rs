@@ -82,7 +82,8 @@ fn transcript() -> Transcript {
 }
 
 pub(super) fn home() -> Home {
-    let mut layout = layout(EndpointId::random());
+    // The label targets in Home are derived from these endpoint IDs.
+    let mut layout = layout(EndpointId::from(uuid::Uuid::from_u128(1)));
     layout.name_session("default");
     // A named session the daemon follows beside the default one.
     layout.workspaces.push(Workspace {
@@ -114,7 +115,7 @@ pub(super) fn home() -> Home {
     layout.workspaces[0].chats.push(ChatRow {
         pane: "p3".into(),
         tab: "t3".into(),
-        endpoint: EndpointId::random(),
+        endpoint: EndpointId::from(uuid::Uuid::from_u128(3)),
         agent: None,
         title: "Starting".into(),
         named: true,
@@ -180,6 +181,7 @@ pub(super) fn home() -> Home {
             load5_tenths: Some(42),
             memory: 67,
             memory_bytes: Some(34_359_738_368),
+            disk: None,
         }),
         summaries: [("p1".to_owned(), summary)].into(),
         pull_requests: &pull_requests,
@@ -196,6 +198,8 @@ pub(super) fn home() -> Home {
         start: "new_branch".into(),
         opens: "chat".into(),
         agent: "codex".into(),
+        backend: None,
+        terminal: None,
         least_busy: false,
         updated_ms: 1_770_000_000_000,
     });
@@ -404,4 +408,47 @@ fn every_fixture_reads_back_as_what_wrote_it() {
         let text = std::fs::read_to_string(dir().join(format!("{name}.json"))).unwrap();
         let _: ClientMessage = serde_json::from_str(&text).unwrap();
     }
+}
+
+#[test]
+fn chat_credit_matches_the_mobile_fixture() {
+    use sheprd_traces::credit::chat::{Basis, ChatCredit, Need, Spent, Suggestion};
+    let credit = ChatCredit {
+        family: "claude-opus-5-5".into(),
+        prompt: Some("1.1%".into()),
+        chat: Some(Spent {
+            amount: "11%".into(),
+            dollars: "$4.12".into(),
+        }),
+        hour: "4.5%".into(),
+        basis: Basis::Partly,
+        spans: 18,
+        factors: [
+            (
+                "model".to_owned(),
+                [("sonnet", "~0.4×"), ("haiku", "~0.03×")]
+                    .map(|(id, label)| (id.to_owned(), label.to_owned()))
+                    .into(),
+            ),
+            (
+                "effort".to_owned(),
+                [("low", "~0.6×"), ("max", "~1.7×")]
+                    .map(|(id, label)| (id.to_owned(), label.to_owned()))
+                    .into(),
+            ),
+        ]
+        .into(),
+        suggestion: Some(Suggestion {
+            need: Need::Light,
+            option: "model".into(),
+            choice: "sonnet".into(),
+            name: "Sonnet".into(),
+            factor: "~0.4×".into(),
+        }),
+    };
+    check("chat_credit", &credit);
+    let read: ChatCredit =
+        serde_json::from_str(&std::fs::read_to_string(dir().join("chat_credit.json")).unwrap())
+            .unwrap();
+    assert_eq!(read, credit);
 }

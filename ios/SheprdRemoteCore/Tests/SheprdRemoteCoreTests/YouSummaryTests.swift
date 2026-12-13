@@ -114,7 +114,7 @@ struct YouSummaryTests {
     }
 
     @Test func namesCardDesigns() {
-        #expect(YouCardDesign.allCases.map(\.rawValue) == ["classic", "receipt", "story", "grid"])
+        #expect(YouCardDesign.allCases.map(\.rawValue) == ["classic", "receipt", "story", "grid", "square", "replay"])
         #expect(YouCardDesign.stored(nil) == .classic)
         #expect(YouCardDesign.stored("receipt") == .receipt)
         #expect(YouCardDesign.stored("poster") == .classic)
@@ -122,6 +122,14 @@ struct YouSummaryTests {
         #expect(YouCardDesign.receipt.aspectRatio < 1)
         #expect(YouCardDesign.grid.aspectRatio == YouCardDesign.classic.aspectRatio)
         #expect(YouCardDesign.grid.demoResource == "you-card-demo-grid")
+    }
+
+    @Test func aCardWithoutItsDesignHeaderWasDrawnClassic() {
+        // Computers from before the designs name none and draw Classic.
+        #expect(YouCardDesign.drawn(nil) == .classic)
+        #expect(YouCardDesign.drawn("receipt") == .receipt)
+        #expect(YouCardDesign.drawn("story") == .story)
+        #expect(YouCardDesign.drawn("poster") == .classic)
     }
 
     @Test func namesCommandsAndDevices() {

@@ -72,6 +72,8 @@ fn traces_commands_and_their_options() {
         Ok(Parsed::Traces(Command::Usage {
             range: sheprd_traces::usage::summary::Range::Week,
             host: Some("box".into()),
+            card: None,
+            design: sheprd_traces::usage::card::Design::Classic,
             json: true,
         }))
     );
@@ -80,8 +82,53 @@ fn traces_commands_and_their_options() {
         Ok(Parsed::Traces(Command::Usage {
             range: sheprd_traces::usage::summary::Range::Month,
             host: None,
+            card: None,
+            design: sheprd_traces::usage::card::Design::Classic,
             json: false,
         }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "credit", "--days", "7", "--json"])),
+        Ok(Parsed::Traces(Command::Credit {
+            days: 7,
+            factors: false,
+            json: true,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "credit", "--factors"])),
+        Ok(Parsed::Traces(Command::Credit {
+            days: 30,
+            factors: true,
+            json: false,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "credit", "--range", "7d"])),
+        Err(Error::UnknownOption("--range".into()))
+    );
+    for design in sheprd_traces::usage::card::Design::ALL {
+        assert_eq!(
+            parse(args(&[
+                "traces",
+                "usage",
+                "--card",
+                "/tmp/cost.png",
+                "--design",
+                design.as_str()
+            ])),
+            Ok(Parsed::Traces(Command::Usage {
+                range: sheprd_traces::usage::summary::Range::Month,
+                host: None,
+                card: Some("/tmp/cost.png".into()),
+                design,
+                json: false,
+            }))
+        );
+    }
+    assert_eq!(
+        parse(args(&["traces", "usage", "--design", "poster"])),
+        Err(Error::MissingValue("--design"))
     );
     assert_eq!(
         parse(args(&["traces", "usage", "--range", "1y"])),

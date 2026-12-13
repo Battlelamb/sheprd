@@ -1,9 +1,9 @@
-//! App Updates with every release on the left and what the chosen one changed
-//! on the right, newest first. A window too small for two columns, or a list
+//! App Updates with Recent and the latest stable release on the left and the
+//! selected changes on the right. A window too small for two columns, or a list
 //! that cannot be read, keeps the single column of `update_panel.rs`.
 // i18n: migrated
 
-use super::{THUMB_WIDTH, scroll_bar};
+use super::scroll_bar;
 use crate::{
     SheprdWindow, ago,
     changelog::Changelog,
@@ -39,7 +39,7 @@ pub(crate) struct Reader {
 }
 
 /// The newest release that brought something new to this app since the dialog
-/// was last opened, or just the newest: many betas change nothing here.
+/// was last opened, or just the newest if neither section did.
 fn first_shown(store: &Changelog) -> Option<&ReleaseChanges> {
     let releases = store.releases();
     releases
@@ -365,6 +365,7 @@ impl SheprdWindow {
 
     fn render_versions(&self, store: &Changelog, cx: &Context<Self>) -> Div {
         let theme = &self.theme;
+        let width = self.config.scrollbar_width.rest();
         let font = &self.config.ui;
         let shown = self
             .shown_release(store)
@@ -384,6 +385,11 @@ impl SheprdWindow {
             let boundary = index > 0 && !new && store.is_new(&store.releases()[index - 1].version);
             let hover = theme.active;
             let version = release.version.clone();
+            let label = if release.beta {
+                fl!("changelog-recent")
+            } else {
+                version.clone()
+            };
             div()
                 .flex_none()
                 .when(boundary, |row| {
@@ -397,7 +403,7 @@ impl SheprdWindow {
                         .id(("changelog-version", index))
                         .debug_selector(move || format!("changelog-version-{index}"))
                         .role(Role::Tab)
-                        .aria_label(release.version.clone())
+                        .aria_label(label.clone())
                         .aria_selected(on)
                         .px(px(10.))
                         .py(px(6.))
@@ -419,13 +425,7 @@ impl SheprdWindow {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .child(release.version.clone()),
-                                )
+                                .child(div().flex_1().min_w_0().truncate().child(label))
                                 .when(new && count > 0, |row| {
                                     row.child(
                                         div()
@@ -474,10 +474,11 @@ impl SheprdWindow {
                             .min_h_0()
                             .gap(px(2.))
                             .p(px(8.))
+                            .pr(px(width + crate::scrollbar::INSET))
                             .overflow_y_scroll()
                             .children(rows),
                     )
-                    .child(scroll_bar(&self.update_reader.versions, theme)),
+                    .child(scroll_bar(&self.update_reader.versions, theme, width)),
             )
             .child(
                 div()
@@ -497,6 +498,7 @@ impl SheprdWindow {
 
     fn render_changes(&self, release: &ReleaseChanges) -> Div {
         let theme = &self.theme;
+        let width = self.config.scrollbar_width.rest();
         let font = &self.config.ui;
         let when = published(release);
         let rows = release.changes.iter().enumerate().map(|(index, change)| {
@@ -567,7 +569,7 @@ impl SheprdWindow {
                             .min_h_0()
                             .gap(px(8.))
                             .pl(px(16.))
-                            .pr(px(16. + THUMB_WIDTH))
+                            .pr(px(16. + width))
                             .pb(px(12.))
                             .overflow_y_scroll()
                             .when(release.changes.is_empty(), |list| {
@@ -588,7 +590,7 @@ impl SheprdWindow {
                                 )
                             }),
                     )
-                    .child(scroll_bar(&self.update_reader.changes, theme)),
+                    .child(scroll_bar(&self.update_reader.changes, theme, width)),
             )
             .child(div().flex().flex_none().px(px(16.)).py(px(10.)).child(link(
                 "app-update-notes-page",

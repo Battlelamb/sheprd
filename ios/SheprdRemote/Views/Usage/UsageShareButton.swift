@@ -3,15 +3,15 @@ import SheprdRemoteCore
 import SwiftUI
 import UIKit
 
-/// The Usage screen's Share on X button, on every tab: opens the design
-/// picker at once for the picked computer and the You range, which reads
-/// the summary and the cards it still lacks. Disabled with no computer
-/// picked or while it is offline.
-struct YouShareButton: View {
-    let computer: Computer?
-    let range: YouSummary.Range
+/// The Usage screen's Share on X button: opens the design picker at once
+/// with what the tab shows, which reads the summary and the cards it still
+/// lacks. Disabled while nothing can draw the card.
+struct UsageShareButton<Sheet: View>: View {
+    let enabled: Bool
+    /// What the card shows, for VoiceOver.
+    let hint: String
+    @ViewBuilder let sheet: () -> Sheet
 
-    @Environment(AppModel.self) private var model
     @State private var picking = false
 
     var body: some View {
@@ -20,35 +20,34 @@ struct YouShareButton: View {
         } label: {
             Image(systemName: "square.and.arrow.up")
         }
-        .disabled(!online)
+        .disabled(!enabled)
         .accessibilityLabel("Share on X")
-        .accessibilityHint("Shares a card of your use of Sheprd")
-        .task(id: online) { followLaunchArgument() }
-        .sheet(isPresented: $picking) {
-            if let computer {
-                YouShareSheet(device: computer.device, range: range)
-            }
-        }
+        .accessibilityHint(hint)
+        .task(id: enabled) { await followLaunchArgument() }
+        .sheet(isPresented: $picking) { sheet() }
     }
 
-    /// `-usageShare YES` opens the picker once a computer is picked, for
-    /// screenshots.
-    private func followLaunchArgument() {
+    /// `-usageShare YES` opens the picker once it can, for screenshots,
+    /// after the screen's own presentation settles: presenting while it
+    /// still animates in would dismiss it.
+    private func followLaunchArgument() async {
         #if DEBUG
-        guard !Self.launchShareFollowed, online, UserDefaults.standard.bool(forKey: "usageShare") else { return }
-        Self.launchShareFollowed = true
+        guard !UsageShareLaunch.followed, enabled, UserDefaults.standard.bool(forKey: "usageShare") else { return }
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled, !UsageShareLaunch.followed else { return }
+        UsageShareLaunch.followed = true
         picking = true
         #endif
     }
-
-    #if DEBUG
-    @MainActor private static var launchShareFollowed = false
-    #endif
-
-    private var online: Bool {
-        computer.map { ProviderUsageCache.isOnline($0, in: model) } ?? false
-    }
 }
+
+#if DEBUG
+/// Whether `-usageShare YES` has opened the picker yet.
+@MainActor
+private enum UsageShareLaunch {
+    static var followed = false
+}
+#endif
 
 /// The button's view, for the share sheet to present from and, on iPad, to
 /// point its popover at.
@@ -58,11 +57,15 @@ final class ShareAnchor {
 
     /// Presents the share sheet over whatever shows; `completed` runs once
     /// the person shared, not when they cancel.
-    func present(items: [Any], completed: (@MainActor () -> Void)? = nil) {
-        guard let view, var top = view.window?.rootViewController else { return }
+    func present(items: [Any], temporaryFile: URL? = nil, completed: (@MainActor () -> Void)? = nil) {
+        guard let view, var top = view.window?.rootViewController else {
+            if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
+            return
+        }
         while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.completionWithItemsHandler = { _, done, _, _ in
+            if let temporaryFile { try? FileManager.default.removeItem(at: temporaryFile) }
             if done { MainActor.assumeIsolated { completed?() } }
         }
         if let popover = sheet.popoverPresentationController {

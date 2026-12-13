@@ -11,7 +11,7 @@ fn the_group_menu_shows_only_messages_under_en_xa() {
         open_pages(&view, cx, 2);
         let group = groups(&view, cx)[0];
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.open_group_menu(group, Point::default(), window, cx)

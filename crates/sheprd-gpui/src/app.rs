@@ -12,6 +12,7 @@ use crate::{
 };
 #[cfg(feature = "integration-test")]
 use crate::{performance, smoke};
+#[cfg(feature = "integration-test")]
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use sheprd_client::ConnectTarget;
@@ -88,33 +89,23 @@ impl StartupAppearance {
 
 /// Opens one main window onto `target`. Every window is an independent client
 /// of that daemon: its own connection, surface lease, and workspace focus.
+/// Dropping the task before it ends cancels the window.
+#[cfg(feature = "integration-test")]
 pub(crate) fn open_window(
     target: ConnectTarget,
     updater: updater::Updater,
     cx: &mut App,
-    #[cfg(feature = "integration-test")] fixture: bool,
-) -> Result<WindowHandle<SheprdWindow>> {
-    open_window_placed(
-        target,
-        updater,
-        None,
-        cx,
-        #[cfg(feature = "integration-test")]
-        fixture,
-    )
+    fixture: bool,
+) -> Task<Result<WindowHandle<SheprdWindow>>> {
+    let options = window_options(None, cx);
+    cx.open_window(options, build_window(target, updater, fixture))
 }
 
 /// Where a window opens and the display its bounds refer to.
 pub(crate) type Placement = (Bounds<Pixels>, Option<DisplayId>);
 
-/// Opens a main window at `placement`, or where the next one goes.
-fn open_window_placed(
-    target: ConnectTarget,
-    updater: updater::Updater,
-    placement: Option<Placement>,
-    cx: &mut App,
-    #[cfg(feature = "integration-test")] fixture: bool,
-) -> Result<WindowHandle<SheprdWindow>> {
+/// A main window's options at `placement`, or where the next one goes.
+fn window_options(placement: Option<Placement>, cx: &mut App) -> WindowOptions {
     let (bounds, display_id) = placement.unwrap_or_else(|| {
         // Cascade rather than stack windows exactly, so a new one is visible at once.
         let existing = cx
@@ -127,32 +118,38 @@ fn open_window_placed(
         bounds.origin += point(step, step);
         crate::window_state::WindowState::placement(bounds, cx)
     });
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            display_id,
-            window_min_size: Some(size(px(640.), px(400.))),
-            titlebar: Some(titlebar::options(WINDOW_TITLE)),
-            app_owns_titlebar_drag: cfg!(target_os = "macos"),
-            app_id: Some(crate::constants::LINUX_APP_ID.into()),
-            ..Default::default()
-        },
-        |window, cx| {
-            crate::taskbar::mark(window, cx);
-            cx.new(|cx| {
-                let mut view = SheprdWindow::new(
-                    target,
-                    window,
-                    cx,
-                    #[cfg(feature = "integration-test")]
-                    fixture,
-                );
-                view.updater = updater;
-                crate::window_state::WindowState::observe(window, cx);
-                view
-            })
-        },
-    )
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
+        window_min_size: Some(size(px(640.), px(400.))),
+        titlebar: Some(titlebar::options(WINDOW_TITLE)),
+        app_owns_titlebar_drag: cfg!(target_os = "macos"),
+        app_id: Some(crate::constants::LINUX_APP_ID.into()),
+        ..Default::default()
+    }
+}
+
+/// Builds a main window's view onto `target`.
+fn build_window(
+    target: ConnectTarget,
+    updater: updater::Updater,
+    #[cfg(feature = "integration-test")] fixture: bool,
+) -> impl FnOnce(&mut Window, &mut App) -> Entity<SheprdWindow> + 'static {
+    move |window, cx| {
+        crate::taskbar::mark(window, cx);
+        cx.new(|cx| {
+            let mut view = SheprdWindow::new(
+                target,
+                window,
+                cx,
+                #[cfg(feature = "integration-test")]
+                fixture,
+            );
+            view.updater = updater;
+            crate::window_state::WindowState::observe(window, cx);
+            view
+        })
+    }
 }
 
 /// What every run of the app sets up once its stores and first-frame
@@ -305,29 +302,48 @@ pub(crate) fn open_additional_window_then(
     cx: &mut App,
 ) {
     cx.defer(move |cx| {
-        let opened = open_window_placed(
+        // After any window still opening, which the next one's place counts.
+        crate::opening::settled(
+            move |cx| open_additional_window_now(target, placement, then, failed, cx),
+            cx,
+        );
+    });
+}
+
+fn open_additional_window_now(
+    target: ConnectTarget,
+    placement: Option<Placement>,
+    then: impl FnOnce(&mut SheprdWindow, &mut Window, &mut Context<SheprdWindow>) + 'static,
+    failed: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
+    let options = window_options(placement, cx);
+    crate::opening::window(
+        options,
+        build_window(
             target,
             updater::Updater::secondary(),
-            placement,
-            cx,
             #[cfg(feature = "integration-test")]
             false,
-        );
-        let sound = shared_sound(cx);
-        match opened {
-            Ok(handle) => {
-                let _ = handle.update(cx, |view, window, cx| {
-                    view.use_sound(sound);
-                    then(view, window, cx);
-                    window.activate_window();
-                });
+        ),
+        move |opened, cx| {
+            let sound = shared_sound(cx);
+            match opened {
+                Ok(handle) => {
+                    let _ = handle.update(cx, |view, window, cx| {
+                        view.use_sound(sound);
+                        then(view, window, cx);
+                        window.activate_window();
+                    });
+                }
+                Err(_) => {
+                    tracing::error!("Unable to open an additional Sheprd window");
+                    failed(cx);
+                }
             }
-            Err(_) => {
-                tracing::error!("Unable to open an additional Sheprd window");
-                failed(cx);
-            }
-        }
-    });
+        },
+        cx,
+    );
 }
 
 /// The private entry points the app starts itself as (the clipboard reader,
@@ -429,6 +445,14 @@ pub(crate) fn run() -> std::process::ExitCode {
         match crate::control::send_link(&link) {
             Ok(_) => return std::process::ExitCode::SUCCESS,
             Err(crate::Error::Control(crate::control::Error::Unavailable { .. })) => {
+                // A shared session's secret must not stay in this
+                // process's arguments for as long as the app runs.
+                #[cfg(any(windows, target_os = "linux"))]
+                if crate::link::handoff::wanted(&link)
+                    && let Some(exit) = crate::link::handoff::through_new_app(&link)
+                {
+                    return exit;
+                }
                 pending_link = Some(link);
                 mode = LaunchMode::Normal;
             }
@@ -598,53 +622,60 @@ pub(crate) fn run() -> std::process::ExitCode {
             } else {
                 updater::Updater::default()
             };
-            let opened = open_window(
+            let options = window_options(None, cx);
+            let build = build_window(
                 target.clone(),
                 updater,
-                cx,
                 #[cfg(feature = "integration-test")]
                 {
                     sidebar_test || performance_test
                 },
             );
-            match opened {
-                Ok(_window) => {
-                    if mode == LaunchMode::Normal {
-                        let sound = shared_sound(cx);
-                        let _ = _window.update(cx, |view, _, cx| {
-                            view.use_sound(sound);
-                            view.note_secondary(cx);
-                        });
-                        for _ in 1..window_count {
-                            open_additional_window(target.clone(), cx);
+            crate::opening::window(
+                options,
+                build,
+                move |opened, cx| {
+                    match opened {
+                        Ok(_window) => {
+                            if mode == LaunchMode::Normal {
+                                let sound = shared_sound(cx);
+                                let _ = _window.update(cx, |view, _, cx| {
+                                    view.use_sound(sound);
+                                    view.note_secondary(cx);
+                                });
+                                for _ in 1..window_count {
+                                    open_additional_window(target.clone(), cx);
+                                }
+                            }
+                            #[cfg(feature = "integration-test")]
+                            if performance_test {
+                                performance::start(_window, cx);
+                            }
+                            #[cfg(feature = "integration-test")]
+                            if integration_test {
+                                smoke::start(_window, cx);
+                            }
+                            #[cfg(feature = "integration-test")]
+                            if sidebar_test {
+                                smoke::start_sidebar(_window, cx);
+                            }
+                        }
+                        Err(error) => {
+                            tracing::error!("Unable to open main window");
+                            // i18n: data
+                            eprintln!("Unable to open Sheprd window: {error}");
+                            failed.set(true);
+                            #[cfg(feature = "integration-test")]
+                            if performance_test {
+                                std::process::exit(1);
+                            }
+                            cx.quit();
                         }
                     }
-                    #[cfg(feature = "integration-test")]
-                    if performance_test {
-                        performance::start(_window, cx);
-                    }
-                    #[cfg(feature = "integration-test")]
-                    if integration_test {
-                        smoke::start(_window, cx);
-                    }
-                    #[cfg(feature = "integration-test")]
-                    if sidebar_test {
-                        smoke::start_sidebar(_window, cx);
-                    }
-                }
-                Err(error) => {
-                    tracing::error!("Unable to open main window");
-                    // i18n: data
-                    eprintln!("Unable to open Sheprd window: {error}");
-                    failed.set(true);
-                    #[cfg(feature = "integration-test")]
-                    if performance_test {
-                        std::process::exit(1);
-                    }
-                    cx.quit();
-                }
-            }
-            cx.activate(true);
+                    cx.activate(true);
+                },
+                cx,
+            );
         });
     if startup_failed.get() {
         std::process::ExitCode::FAILURE

@@ -3,7 +3,7 @@
 //! fold state for agent panels and nested groups, and local interactive values
 //! for agent-panel checkboxes, toggles, and choices.
 
-use std::collections::HashSet;
+use std::{cell::RefCell, collections::HashSet};
 
 use sheprd_chat_protocol::{RailComponent, RailPanel, WorktreeRailPanel};
 
@@ -74,8 +74,10 @@ pub(crate) struct RailPanelState {
     pub(crate) pinned_open: bool,
     /// Whether the inline `Sections` visibility & order panel is open.
     pub(crate) customize_open: bool,
-    /// Agent panel ids the user folded (`id -> folded`).
-    panel_folded: BoundedMap<String, bool>,
+    /// GitHub job IDs the person expanded, independent of check order.
+    open_jobs: BoundedMap<u64, ()>,
+    /// A panel remembers its initial state even if another chat changes the default.
+    panel_open: RefCell<BoundedMap<String, bool>>,
     /// Nested group folds keyed by `(panel_id, group_key)`.
     group_open: BoundedMap<(String, String), bool>,
     /// User-toggled interactive checkbox values keyed by `(panel_id, item_id)`.
@@ -95,7 +97,7 @@ impl RailPanelState {
         worktree_panels: &[WorktreeRailPanel],
     ) {
         if panels.is_empty() && worktree_panels.is_empty() {
-            self.panel_folded = BoundedMap::default();
+            self.panel_open.get_mut().entries.clear();
             self.group_open = BoundedMap::default();
             self.checks = BoundedMap::default();
             self.toggles = BoundedMap::default();
@@ -108,6 +110,7 @@ impl RailPanelState {
         let mut live_checks: HashSet<(String, String)> = HashSet::new();
         let mut live_toggles: HashSet<(String, String)> = HashSet::new();
         let mut live_choices: HashSet<(String, String)> = HashSet::new();
+        let groups = &mut self.group_open;
         let mut collect = |pid: String, panel: &RailPanel| {
             for comp in &panel.body {
                 match comp {
@@ -117,10 +120,18 @@ impl RailPanelState {
                         }
                     }
                     RailComponent::Group {
-                        id, title, items, ..
+                        id,
+                        title,
+                        items,
+                        open,
+                        ..
                     } => {
                         let gkey = id.as_deref().unwrap_or(title.as_str()).to_owned();
-                        live_groups.insert((pid.clone(), gkey));
+                        let key = (pid.clone(), gkey);
+                        if groups.get(&key).is_none() && groups.entries.len() < MAX_STATE_ENTRIES {
+                            groups.insert(key.clone(), *open);
+                        }
+                        live_groups.insert(key);
                         for item in items {
                             live_checks.insert((pid.clone(), item.id.clone()));
                         }
@@ -142,29 +153,41 @@ impl RailPanelState {
         for entry in worktree_panels {
             collect(worktree_state_key(&entry.panel.id), &entry.panel);
         }
-        self.panel_folded.retain(|pid| live_panels.contains(pid));
+        self.panel_open
+            .get_mut()
+            .retain(|pid| live_panels.contains(pid));
         self.group_open.retain(|key| live_groups.contains(key));
         self.checks.retain(|key| live_checks.contains(key));
         self.toggles.retain(|key| live_toggles.contains(key));
         self.choices.retain(|key| live_choices.contains(key));
     }
 
-    pub(crate) fn is_panel_open(&self, panel_id: &str) -> bool {
-        !self
-            .panel_folded
-            .get(&panel_id.to_owned())
-            .copied()
-            .unwrap_or(false)
+    pub(crate) fn job_open(&self, job: u64) -> bool {
+        self.open_jobs.get(&job).is_some()
     }
 
-    pub(crate) fn toggle_panel(&mut self, panel_id: &str) {
-        let next_folded = self.is_panel_open(panel_id);
-        let key = panel_id.to_owned();
-        if next_folded {
-            self.panel_folded.insert(key, true);
+    pub(crate) fn toggle_job(&mut self, job: u64) {
+        if self.job_open(job) {
+            self.open_jobs.remove(&job);
         } else {
-            self.panel_folded.remove(&key);
+            self.open_jobs.insert(job, ());
         }
+    }
+
+    pub(crate) fn is_panel_open(&self, panel_id: &str, starts_open: bool) -> bool {
+        let key = panel_id.to_owned();
+        let mut panels = self.panel_open.borrow_mut();
+        if let Some(open) = panels.get(&key) {
+            return *open;
+        }
+        panels.insert(key, starts_open);
+        starts_open
+    }
+
+    pub(crate) fn toggle_panel(&mut self, panel_id: &str) -> bool {
+        let open = !self.is_panel_open(panel_id, true);
+        self.panel_open.get_mut().insert(panel_id.to_owned(), open);
+        open
     }
 
     pub(crate) fn is_group_open(
@@ -182,11 +205,8 @@ impl RailPanelState {
     pub(crate) fn toggle_group(&mut self, panel_id: &str, group_key: &str, default_open: bool) {
         let next = !self.is_group_open(panel_id, group_key, default_open);
         let key = (panel_id.to_owned(), group_key.to_owned());
-        if next == default_open {
-            self.group_open.remove(&key);
-        } else {
-            self.group_open.insert(key, next);
-        }
+        // A later panel update can change the supplied default.
+        self.group_open.insert(key, next);
     }
 
     pub(crate) fn is_checked(&self, panel_id: &str, item_id: &str, default: bool) -> bool {

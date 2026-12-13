@@ -51,7 +51,7 @@ extension HomeListController {
         guard let content = content(at: indexPath) else { return nil }
         let model = model
         let close = actions.close
-        return UIContextMenuConfiguration(identifier: content.id as NSString, previewProvider: nil) { _ in
+        return UIContextMenuConfiguration(identifier: content.id as NSString, previewProvider: nil) { [weak self] _ in
             var items: [UIMenuElement] = []
             if let read = content.read {
                 items.append(read.unread
@@ -61,6 +61,9 @@ extension HomeListController {
                     : UIAction(title: String(localized: "Mark as Unread"), image: UIImage(systemName: "envelope.badge")) { _ in
                         model.setRead(false, [read.key])
                     })
+                items.append(UIAction(title: String(localized: "Manage labels"), image: UIImage(systemName: "tag")) { [weak self] _ in
+                    self?.manageLabels(read.key, model: model)
+                })
             }
             if let favorite = content.favorite {
                 items.append(UIAction(

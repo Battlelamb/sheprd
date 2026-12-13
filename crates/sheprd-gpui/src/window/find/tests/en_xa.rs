@@ -9,7 +9,7 @@ fn the_find_bar_and_copy_mode_draw_only_messages() {
     under_en_xa("find en-XA leak", |cx, recorder| {
         let (view, mut peer, cx) = open(cx, &["pane.copy_search", "pane.scroll"]);
         view.update(cx, |view, _| view.live.supports_copy_motion = true);
-        recorder.take();
+        recorder.baseline();
 
         find(&view, cx);
         assert_translated("Empty find bar", &uncut(recorder.take()), &[]);

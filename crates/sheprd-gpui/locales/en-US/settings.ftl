@@ -489,3 +489,16 @@ settings-mcp-sync-pending = Waiting for the fleet daemon. Refresh after it conne
 settings-mcp-search = Search recommended and imported servers
 settings-mcp-connected = Connected · { $count } tools
 settings-mcp-hosts = Recently connected on { $hosts }
+
+settings-mcp-phone-review = Paired phone request. Check the target, arguments and permissions before applying. Commands run as you. Empty agent and tool lists allow all.
+settings-mcp-phone-add = Add and enable these servers on this computer. Review every command and its arguments.
+settings-mcp-phone-sync = Resume sending and receiving shared server definitions. Each computer controls its own approvals.
+settings-mcp-phone-pause = Pause fleet sync on this computer. Other computers keep their copies.
+settings-mcp-phone-approve = Trust this target on this computer. Once enabled, it can run without another prompt.
+settings-mcp-phone-share = Share the definition and non-secret arguments with fleet computers. They can request temporary OAuth access.
+settings-mcp-phone-login = Open a browser here. Signing in to a shared server moves its sign-in home to this computer.
+settings-mcp-phone-access = Apply the proposed access rules. Agent and tool filters sync for shared servers. Folder and process choices stay here.
+settings-mcp-local-folders = Limited to selected folders
+settings-mcp-separate-sessions = Separate sessions per agent
+settings-mcp-decline = Decline request
+settings-mcp-accept = Apply reviewed request

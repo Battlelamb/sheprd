@@ -182,7 +182,12 @@ pub(crate) struct SheprdWindow {
     pub(crate) catalog: endpoint::Catalog,
     pub(crate) cell_width: f32,
     /// The chats holding an unsent draft, on any listed host.
+    /// The soonest a drawn action button's link expires, in Unix seconds:
+    /// the tick redraws then, so the button shows it no longer opens.
+    pub(crate) chat_button_expiry: std::cell::Cell<Option<u64>>,
     pub(crate) chat_drafts: std::sync::Arc<crate::chat::drafts::Marks>,
+    /// Which sections start folded the next time they appear in a new chat.
+    pub(crate) chat_rail_folded: Vec<String>,
     /// Section keys the user hid from the chat right sidebar.
     pub(crate) chat_rail_hidden: Vec<String>,
     /// Section keys of the chat right sidebar, in user-dragged order.
@@ -302,6 +307,12 @@ pub(crate) struct SheprdWindow {
     /// paint so removing `region "menu_bar"` on a layout reload restores the
     /// body fallback.
     pub(crate) hosted_menu_bar_seen: std::rc::Rc<std::cell::Cell<bool>>,
+    /// A host that mounts `Region::Panel` draws the mod and changes panel
+    /// where its layout puts it rather than inside the main body region.
+    pub(crate) hosted_panel: bool,
+    /// Set whenever `Region::Panel` renders in the current frame; cleared in
+    /// paint, as `hosted_menu_bar_seen` is.
+    pub(crate) hosted_panel_seen: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the status bar's Devices popover is open.
     pub(crate) hosts_popover: bool,
     /// The sidebar row the pointer is resting on, waiting to open its menu.
@@ -681,6 +692,9 @@ impl SheprdWindow {
         if self.chat_rail_order.is_empty() {
             self.chat_rail_order = chrome.chat_rail_order;
         }
+        if self.chat_rail_folded.is_empty() {
+            self.chat_rail_folded = chrome.chat_rail_folded;
+        }
         if self.chat_rail_hidden.is_empty() {
             self.chat_rail_hidden = chrome.chat_rail_hidden;
         }
@@ -735,6 +749,12 @@ impl SheprdWindow {
             cx.notify();
         }
         if self.project_activity.take_changed() {
+            cx.notify();
+        }
+        if let Some(expiry) = self.chat_button_expiry.get()
+            && crate::palette::unix_now() >= expiry
+        {
+            self.chat_button_expiry.set(None);
             cx.notify();
         }
         if let Some(chrome) = self.sidebar_preferences.as_mut().and_then(|p| p.loaded()) {
@@ -806,6 +826,7 @@ impl SheprdWindow {
         self.poll_remote_browser(window, cx);
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
+        self.apply_pending_drafts(std::time::Instant::now(), window, cx);
         self.poll_auto_rename_spaces(cx);
         // The welcome tour comes before the other one-time offers, which
         // wait while it shows.

@@ -292,6 +292,9 @@ impl<R: FnMut(Update)> Session<R> {
     /// Hands the conversation to `agent`; `restart` when it is the one
     /// that held it, started again after it exited.
     fn switch(&mut self, agent: Agent, available: Vec<Agent>, restart: bool) {
+        if !restart || self.idle.waking.is_none() {
+            self.idle.switched();
+        }
         self.pending_switch = None;
         self.pending_model = None;
         let leaving = self
@@ -306,7 +309,7 @@ impl<R: FnMut(Update)> Session<R> {
         // started again as it was: with the session it was asked to
         // continue, if any, and as strictly.
         let replay = self.loading.take();
-        if !restart || self.thread.started() {
+        if !restart || (self.thread.started() && self.idle.waking.is_none()) {
             self.keep_switched(agent);
             let resume = self
                 .thread

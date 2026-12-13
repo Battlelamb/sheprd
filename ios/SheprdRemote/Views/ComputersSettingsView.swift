@@ -4,7 +4,7 @@ import UIKit
 
 /// Settings > Computers: fleet health summary strip above the paired
 /// computers, each showing live connection route or offline/problem status,
-/// CPU/MEM load, active agents, version, desk presence, and tags.
+/// CPU/MEM load, disk space, active agents, version, desk presence, and tags.
 struct ComputersSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
@@ -352,6 +352,19 @@ private struct ComputerHealthRow: View {
                     activityBadge(waiting: waiting, working: working)
                 }
             }
+        }
+
+        if let disk = load?.disk, let percent = disk.usedPercent {
+            let color: Color = percent >= 80 ? LoadBars.color(percent) : .secondary
+            let space = disk.available == 0 ? "Disk full" : "\(disk.freeSpace) free"
+            HStack(spacing: 10) {
+                LoadGauge(label: "DISK", percent: percent, barColor: color)
+                Text(space)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(color)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Disk \(percent) percent used, \(space)")
         }
 
         if let history {

@@ -205,13 +205,14 @@ struct MachineStatus: View {
 struct LoadGauge: View {
     var label: String
     var percent: Int
+    var barColor: Color? = nil
 
     var body: some View {
         HStack(spacing: 5) {
             Text(label).font(.caption2.weight(.semibold))
             Capsule().fill(.quaternary).frame(width: 34, height: 5)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(percent >= 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    Capsule().fill(barColor ?? (percent >= 80 ? .orange : .secondary))
                         .frame(width: 34 * CGFloat(min(max(percent, 0), 100)) / 100, height: 5)
                 }
             Text("\(percent)%").font(.caption2.monospacedDigit())

@@ -1,5 +1,5 @@
-//! One initialized upstream session. The stdio worker owns both pipes so that
-//! the caller can terminate a stuck child even while a write is blocked.
+//! One initialized upstream session. Separate pipe workers see notifications
+//! while idle and let the caller terminate a stuck child during a blocked write.
 use super::{
     Auth, Config, Error, Record, Result,
     process::{Group, Supervisor},
@@ -16,11 +16,21 @@ use std::{
     io::{BufReader, Write},
     path::Path,
     process::Stdio,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(15);
+fn observe(message: &Value, changes: &AtomicU64) {
+    if message.get("id").is_none() && message["method"] == "notifications/tools/list_changed" {
+        changes.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 struct Process {
     child: Supervisor,
     send: mpsc::SyncSender<Value>,
@@ -33,6 +43,7 @@ impl Process {
         r: &Record,
         cwd: &Path,
         credential: Option<&SavedCredential>,
+        changes: Arc<AtomicU64>,
     ) -> Result<Self> {
         r.server.check_command()?;
         let server = &r.server;
@@ -92,6 +103,41 @@ impl Process {
         let (mut stdin, stdout) = group.take_pipes()?;
         let mut stdout = BufReader::new(stdout);
         let child = group.supervise(lease)?;
+        // Only one request is outstanding. Ignore unrelated responses without
+        // letting them block the reader or satisfy a future request.
+        let pending = Arc::new(AtomicU64::new(0));
+        let expected = Arc::clone(&pending);
+        let (replies, responses) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("mcp-upstream-reader".into())
+            .spawn(move || {
+                let mut bytes = Vec::new();
+                loop {
+                    let result = (|| -> Result<Value> {
+                        for _ in 0..64 {
+                            if line::read(&mut stdout, &mut bytes, MAX_MESSAGE)? != line::Line::Read
+                            {
+                                return Err(Error::Remote);
+                            }
+                            let message: Value = serde_json::from_slice(&bytes)?;
+                            if message.get("method").is_none()
+                                && let Some(id) = message["id"].as_u64().filter(|id| *id != 0)
+                                && expected
+                                    .compare_exchange(id, 0, Ordering::Relaxed, Ordering::Relaxed)
+                                    .is_ok()
+                            {
+                                return Ok(message);
+                            }
+                            observe(&message, &changes);
+                        }
+                        Err(Error::Limit)
+                    })();
+                    let failed = result.is_err();
+                    if replies.send(result).is_err() || failed {
+                        break;
+                    }
+                }
+            })?;
         let (send, input) = mpsc::sync_channel::<Value>(1);
         let (output, recv) = mpsc::sync_channel(1);
         let process = Self {
@@ -105,24 +151,14 @@ impl Process {
             .spawn(move || {
                 for request in input {
                     let result = (|| -> Result<Value> {
+                        pending.store(request["id"].as_u64().unwrap_or(0), Ordering::Relaxed);
                         serde_json::to_writer(&mut stdin, &request)?;
                         stdin.write_all(b"\n")?;
                         stdin.flush()?;
                         if request.get("id").is_none() {
                             return Ok(Value::Null);
                         }
-                        let mut bytes = Vec::new();
-                        for _ in 0..64 {
-                            if line::read(&mut stdout, &mut bytes, MAX_MESSAGE)? != line::Line::Read
-                            {
-                                return Err(Error::Remote);
-                            }
-                            let reply: Value = serde_json::from_slice(&bytes)?;
-                            if reply.get("method").is_none() && reply["id"] == request["id"] {
-                                return Ok(reply);
-                            }
-                        }
-                        Err(Error::Limit)
+                        responses.recv().map_err(|_| Error::Remote)?
                     })();
                     let failed = result.is_err();
                     if output.send(result).is_err() || failed {
@@ -163,6 +199,8 @@ pub(super) struct Upstream {
     transport: Transport,
     version: String,
     id: u64,
+    changes: Arc<AtomicU64>,
+    listed: u64,
     pub tools: Vec<crate::Tool>,
     pub credential: Option<SavedCredential>,
 }
@@ -172,6 +210,7 @@ impl Upstream {
     }
     pub fn connect(config: &Config, r: &Record, cwd: &Path) -> Result<Self> {
         let credential = config.credential(r, None)?;
+        let changes = Arc::default();
         let transport = if r.server.url.is_some() {
             Transport::Http {
                 agent: if r.server.auth == Auth::Oauth {
@@ -182,12 +221,20 @@ impl Upstream {
                 session: None,
             }
         } else {
-            Transport::Stdio(Process::start(config, r, cwd, credential.as_ref())?)
+            Transport::Stdio(Process::start(
+                config,
+                r,
+                cwd,
+                credential.as_ref(),
+                Arc::clone(&changes),
+            )?)
         };
         let mut this = Self {
             transport,
             version: String::new(),
             id: 0,
+            changes,
+            listed: 0,
             tools: Vec::new(),
             credential,
         };
@@ -209,10 +256,26 @@ impl Upstream {
             r,
             &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         )?;
+        this.refresh(config, r)?;
+        Ok(this)
+    }
+
+    pub(super) fn watch(&self) -> (Arc<AtomicU64>, u64) {
+        (self.changes.clone(), self.listed)
+    }
+
+    pub(super) fn stale(&self) -> bool {
+        self.changes.load(Ordering::Relaxed) != self.listed
+    }
+
+    pub(super) fn refresh(&mut self, config: &Config, r: &Record) -> Result<()> {
+        // A notification racing any page must also invalidate this listing.
+        let version = self.changes.load(Ordering::Relaxed);
+        let mut tools = Vec::new();
         let mut params = json!({});
         let mut bytes = 0;
         for _ in 0..8 {
-            let result = this.request(config, r, "tools/list", params)?;
+            let result = self.request(config, r, "tools/list", params)?;
             for item in result["tools"].as_array().ok_or(Error::Remote)? {
                 let Some(name) = item["name"].as_str().filter(|n| r.server.permits(n)) else {
                     continue;
@@ -221,10 +284,10 @@ impl Upstream {
                     continue;
                 }
                 bytes += serde_json::to_vec(item)?.len();
-                if this.tools.len() >= 256 || bytes > MAX_MESSAGE {
+                if tools.len() >= 256 || bytes > MAX_MESSAGE {
                     return Err(Error::Limit);
                 }
-                this.tools.push(crate::Tool {
+                tools.push(crate::Tool {
                     name: format!("{}__{name}", r.server.name),
                     description: format!(
                         "[{}] {}",
@@ -237,11 +300,13 @@ impl Upstream {
                 });
             }
             let Some(cursor) = result["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
-                break;
+                self.tools = tools;
+                self.listed = version;
+                return Ok(());
             };
             params = json!({"cursor":cursor});
         }
-        Ok(this)
+        Err(Error::Limit)
     }
     pub fn request(
         &mut self,
@@ -296,7 +361,10 @@ impl Upstream {
                 if payload.get("id").is_none() && response.status().is_success() {
                     return Ok(Value::Null);
                 }
-                let reply = http::response(response, session, &payload["id"])?;
+                let reply =
+                    http::response_with_events(response, session, &payload["id"], |message| {
+                        observe(message, &self.changes);
+                    })?;
                 redact(&reply, self.credential.iter().map(SavedCredential::bearer))?;
                 Ok(reply)
             }

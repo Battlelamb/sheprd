@@ -41,20 +41,48 @@ enum Context {
     #[cfg(any(windows, test))]
     FramedChat(String, PathBuf),
     Probe(String, String),
+    Reconnect(String, String),
     Connections,
+    Review(super::review::Decision),
 }
 /// A snapshot of initialized local sessions and recent successful peer
 /// connections. No arguments, access grants or tool results cross this API.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Connections {
+    #[serde(default)]
+    pub management: bool,
+    #[serde(default)]
+    pub inventory: Vec<Inventory>,
     pub local: std::collections::BTreeMap<String, usize>,
     pub peers: std::collections::BTreeMap<String, Vec<String>>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Inventory {
+    pub revision: String,
+    pub folder: Option<String>,
+    pub agent: String,
+    pub tools: Vec<String>,
+    pub partial: bool,
+}
 pub fn connections(config: &Config) -> Result<Connections> {
+    request(config, Context::Connections)
+}
+pub(super) fn review(
+    config: &Config,
+    decision: super::review::Decision,
+) -> Result<Option<super::review::Review>> {
+    request(config, Context::Review(decision))
+}
+fn request<T: serde::de::DeserializeOwned>(config: &Config, context: Context) -> Result<T> {
+    let timeout = if matches!(context, Context::Reconnect(..)) {
+        35
+    } else {
+        2
+    };
     let connection = Connection::connect(&address(config)?, Duration::from_secs(1))?;
     let (mut reader, mut writer, _closer) = connection.split()?;
-    reader.set_timeout(Some(Duration::from_secs(2)))?;
-    serde_json::to_writer(&mut writer, &Context::Connections)?;
+    reader.set_timeout(Some(Duration::from_secs(timeout)))?;
+    serde_json::to_writer(&mut writer, &context)?;
     writer.write_all(b"\n")?;
     writer.flush()?;
     let mut bytes = Vec::new();
@@ -63,6 +91,9 @@ pub fn connections(config: &Config) -> Result<Connections> {
         return Err(Error::Remote);
     }
     Ok(serde_json::from_slice(&bytes)?)
+}
+pub fn reconnect(config: &Config, name: String, revision: String) -> Result<usize> {
+    request::<Option<usize>>(config, Context::Reconnect(name, revision))?.ok_or(Error::Remote)
 }
 /// Test the saved endpoint in the running gateway, with its own credentials.
 pub fn probe(config: &Config, r: &super::Record) -> Result<usize> {
@@ -153,8 +184,22 @@ fn session(host: Host, c: Connection) -> Result<()> {
         Context::Chat(agent, cwd) => (agent, cwd, false),
         #[cfg(any(windows, test))]
         Context::FramedChat(agent, cwd) => (agent, cwd, true),
+        Context::Review(decision) => {
+            let response = super::review::decide(decision)?;
+            serde_json::to_writer(&mut writer, &response)?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
+            return Ok(());
+        }
         Context::Connections => {
             serde_json::to_writer(&mut writer, &host.recent()?)?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
+            return Ok(());
+        }
+        Context::Reconnect(name, revision) => {
+            let count = host.reconnect(&name, &revision).ok();
+            serde_json::to_writer(&mut writer, &count)?;
             writer.write_all(b"\n")?;
             writer.flush()?;
             return Ok(());

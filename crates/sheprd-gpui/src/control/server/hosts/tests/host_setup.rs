@@ -37,7 +37,13 @@ fn host_setup_opens_a_window_for_each_enabled_host_once(cx: &mut TestAppContext)
     assert_eq!(hosts, &["Studio".to_owned()]);
     // The window opens beside the main one, which keeps no dialog open.
     view.read_with(cx, |view, _| assert_eq!(view.menu.page, None));
-    let setup = cx.update(|_, cx| crate::host_setup::opened(cx)).unwrap();
+    // Only until the window opens: the host is not read yet.
+    let setup = loop {
+        if let Some(setup) = cx.update(|_, cx| crate::host_setup::opened(cx)) {
+            break setup;
+        }
+        assert!(cx.executor().tick(), "the setup window never opened");
+    };
     cx.update(|_, cx| {
         let setup = setup.read(cx).unwrap();
         let run = setup.run.as_ref().unwrap();

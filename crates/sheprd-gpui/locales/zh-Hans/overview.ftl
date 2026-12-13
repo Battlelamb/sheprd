@@ -18,6 +18,10 @@ overview-inspector-drift = ↑{ $ahead } ↓{ $behind }
 overview-wakes = { $time }恢复提醒
 overview-woke = 已恢复提醒
 overview-run-failed = 运行失败：{ $title }
+overview-run-dismiss = 忽略
+overview-runs-more = 另有 { $count } 个失败的运行
+overview-hosts-offline = 离线 +{ $count }
+overview-hosts-offline-hide = 隐藏离线主机
 
 overview-reopen = 重新打开
 overview-forget = 移除记录

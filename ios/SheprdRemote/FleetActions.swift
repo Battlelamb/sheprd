@@ -28,7 +28,7 @@ extension Fleet {
     /// the latest request fails.
     func setFavorite(_ favorite: Bool, for key: PaneKey) async throws {
         if demo {
-            setDemoFavorite(favorite, for: key)
+            updateDemo { DemoFleet.setFavorite(favorite, for: key, in: &$0) }
             return
         }
         let (token, shouldStart) = pendingFavorites.begin(key, favorite: favorite)
@@ -126,10 +126,10 @@ extension Fleet {
     }
 
     /// The relay a new share of `key`'s chat would use, and its shares.
-    func shareOverview(_ key: PaneKey) async throws -> SessionShare.Overview {
+    func shareOverview(_ key: PaneKey, relay: String?) async throws -> SessionShare.Overview {
         let pane = key.pane
         return try await call(key.device) { client, token in
-            try await client.shareOverview(pane: pane, bearer: token)
+            try await client.shareOverview(pane: pane, relay: relay, bearer: token)
         }
     }
 
@@ -212,6 +212,28 @@ extension Fleet {
         let workspace = key.workspace
         try await call(key.device) { client, token in
             try await client.removeWorktree(workspace, discard: discard, bearer: token)
+        }
+    }
+}
+
+extension Fleet {
+    func saveLabels(_ labels: AgentLabelDraft) async throws {
+        guard let edit = labels.edit else { return }
+        if demo {
+            updateDemo { machines in
+                if let i = machines.firstIndex(where: { $0.id == labels.key.device }), var home = machines[i].home {
+                    labels.apply(to: &home)
+                    machines[i].home = home
+                }
+            }
+            return
+        }
+        do {
+            try await call(labels.key.device) { client, bearer in
+                try await client.saveLabels(edit, bearer: bearer)
+            }
+        } catch RemoteError.status(404, _) {
+            throw RemoteError.status(404, String(localized: "Update Sheprd on this computer to edit labels."))
         }
     }
 }

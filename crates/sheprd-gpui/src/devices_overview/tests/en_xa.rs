@@ -12,7 +12,7 @@ fn the_devices_overview_shows_only_messages_and_its_devices() {
         cx.simulate_resize(size(px(2400.), px(1600.)));
         // The window around the tab is other modules' text.
         draw(cx);
-        recorder.take();
+        recorder.baseline();
 
         open(&view, cx);
         cx.update(|_, cx| {

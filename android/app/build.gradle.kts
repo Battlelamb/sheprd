@@ -213,6 +213,9 @@ dependencies {
     "playImplementation"(libs.play.review.ktx)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.junit)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testDirectDebugImplementation(platform(libs.androidx.compose.bom))
@@ -225,6 +228,9 @@ val stageRobolectricSdk = tasks.register<Sync>("stageRobolectricSdk") {
     from(robolectricSdk)
     into(layout.buildDirectory.dir("robolectric-sdk"))
 }
+
+// The card fonts themselves are embedded in the native library.
+android.sourceSets["main"].assets.srcDir(rootDir.resolve("../assets/card-fonts/notices"))
 
 // The Design Catalog, in debug builds only, runs the components both apps and
 // the desktop are tested on.

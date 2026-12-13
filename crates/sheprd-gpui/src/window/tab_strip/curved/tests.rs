@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::{Connected, Side, Span, body_path, card_bounds, eased, fillets, margins};
+use crate::path_extent::path_extent;
 use gpui::{Bounds, Pixels, point, px, size};
 
 const SHAPE: Connected = Connected {
@@ -73,12 +74,12 @@ fn the_body_flares_its_shoulders_past_the_tab_toward_the_content() {
         left: 100.,
         width: 160.,
     };
-    let above = body_path(strip, span, &SHAPE, Side::Above).unwrap();
-    assert_eq!(above.bounds.left(), px(90.));
-    assert_eq!(above.bounds.right(), px(270.));
-    assert_eq!(above.bounds.top(), px(5.));
-    assert_eq!(above.bounds.bottom(), px(38.));
-    let below = body_path(strip, span, &SHAPE, Side::Below).unwrap();
-    assert_eq!(below.bounds.top(), px(0.));
-    assert_eq!(below.bounds.bottom(), px(33.));
+    let above = path_extent(&body_path(strip, span, &SHAPE, Side::Above).unwrap());
+    assert_eq!(above.left(), px(90.));
+    assert_eq!(above.right(), px(270.));
+    assert_eq!(above.top(), px(5.));
+    assert_eq!(above.bottom(), px(38.));
+    let below = path_extent(&body_path(strip, span, &SHAPE, Side::Below).unwrap());
+    assert_eq!(below.top(), px(0.));
+    assert_eq!(below.bottom(), px(33.));
 }

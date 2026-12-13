@@ -45,6 +45,10 @@ pub fn read_bounded(mut response: ureq::http::Response<ureq::Body>) -> Result<Ze
 /// A stream may stay open after the response. Bound the whole stream,
 /// including heartbeats and unrelated events, and stop at our reply.
 pub fn parse_sse_json(reader: impl Read, id: &Value) -> Result<Value> {
+    parse_events(reader, id, |_| {})
+}
+
+fn parse_events(reader: impl Read, id: &Value, mut event: impl FnMut(&Value)) -> Result<Value> {
     let mut input = BufReader::new(reader.take(RESPONSE_LIMIT + 1));
     let mut total = 0;
     let mut line = Zeroizing::new(String::new());
@@ -59,11 +63,13 @@ pub fn parse_sse_json(reader: impl Read, id: &Value) -> Result<Value> {
         let field = line.trim_end_matches(['\r', '\n']);
         if field.is_empty() {
             if !data.is_empty() {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&data)
-                    && parsed.get("id") == Some(id)
-                    && (parsed.get("result").is_some() || parsed.get("error").is_some())
-                {
-                    return Ok(parsed);
+                if let Ok(parsed) = serde_json::from_str::<Value>(&data) {
+                    if parsed.get("id") == Some(id)
+                        && (parsed.get("result").is_some() || parsed.get("error").is_some())
+                    {
+                        return Ok(parsed);
+                    }
+                    event(&parsed);
                 }
                 data.clear();
             }
@@ -105,9 +111,18 @@ pub fn post(
     Ok(req.send(body.as_slice())?)
 }
 pub fn response(
+    response: ureq::http::Response<ureq::Body>,
+    session_id: &mut Option<String>,
+    id: &Value,
+) -> Result<Value> {
+    response_with_events(response, session_id, id, |_| {})
+}
+
+pub(crate) fn response_with_events(
     mut response: ureq::http::Response<ureq::Body>,
     session_id: &mut Option<String>,
     id: &Value,
+    event: impl FnMut(&Value),
 ) -> Result<Value> {
     let status = response.status().as_u16();
     if let Some(session) = response
@@ -132,7 +147,7 @@ pub fn response(
         });
     }
     if content_type.contains("text/event-stream") {
-        return parse_sse_json(response.body_mut().as_reader(), id);
+        return parse_events(response.body_mut().as_reader(), id, event);
     }
     Ok(serde_json::from_slice(&read_bounded(response)?)?)
 }
@@ -171,6 +186,21 @@ mod tests {
             true
         );
         assert_eq!(session.as_deref(), Some("session"));
+    }
+
+    #[test]
+    fn events_before_the_reply_reach_the_session() {
+        let events = concat!(
+            "data: {\"method\":\"notifications/tools/list_changed\"}\n\n",
+            "data: {\"id\":1,\"result\":true}\n\n",
+        );
+        let mut seen = Vec::new();
+        let reply = parse_events(events.as_bytes(), &json!(1), |event| {
+            seen.push(event.clone())
+        })
+        .unwrap();
+        assert_eq!(seen, [json!({"method":"notifications/tools/list_changed"})]);
+        assert_eq!(reply["result"], true);
     }
 
     #[test]

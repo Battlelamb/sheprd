@@ -33,7 +33,9 @@ struct SpecimenHome: View {
                 if !rows.isEmpty {
                     Section {
                         if !folded.contains(status) {
-                            ForEach(rows) { ChatRowLabel(item: $0) }
+                            ForEach(rows) { item in
+                                WorkspaceRowLabel(unread: item.unread) { ChatRowLabel(item: item) }
+                            }
                         }
                     } header: {
                         SectionHeader(title: title, mark: .status(status), count: rows.count, folded: folded.contains(status)) {
@@ -149,6 +151,7 @@ struct SpecimenChat: View {
                 }
                 .padding(2)
                 .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+                CreditLine(credit: DemoData.chatCredit(draft: ""))
             }
             .padding(.horizontal, Tokens.Space.l).padding(.bottom, Tokens.Space.m)
         }

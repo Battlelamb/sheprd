@@ -32,4 +32,6 @@ chat-rail-copied-text = 복사함: { $text }
 chat-rail-merge-clean = ✓ 충돌 없음
 chat-rail-merge-conflicts = ✕ 충돌
 chat-rail-merge-blocked = 막힘
+chat-rail-merge-cli = GitHub CLI로 병합
+chat-rail-merge-cli-confirm = 로컬 gh로 #{ $number } 병합 확인
 chat-rail-merge-behind = 뒤처짐

@@ -9,6 +9,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use secrecy::SecretString;
+use sheprd_mcp::gateway::review::{Action as ReviewAction, Change as ReviewChange, Review, Stage};
 use sheprd_mcp::gateway::{Auth, Config, Error, Record, Server, Settings};
 use std::sync::{
     Arc,
@@ -17,6 +18,7 @@ use std::sync::{
 
 #[derive(Default)]
 pub(super) struct Page {
+    phone: Option<Review>,
     settings: Settings,
     signed: Vec<String>,
     connections: sheprd_mcp::gateway::Connections,
@@ -40,6 +42,8 @@ impl Drop for Page {
     }
 }
 enum Task {
+    Accept(Review),
+    Decline(Review),
     Load,
     Import,
     Sync,
@@ -51,6 +55,7 @@ enum Task {
     Copy(McpClient),
 }
 struct Loaded {
+    phone: Option<Review>,
     settings: Settings,
     signed: Vec<String>,
     connections: sheprd_mcp::gateway::Connections,
@@ -66,6 +71,8 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
     let mut copy = None;
     match task {
         Task::Load => {}
+        Task::Accept(_) => return Err(Error::Invalid),
+        Task::Decline(item) => item.decline(&c)?,
         Task::Probe(r) => {
             count = Some((r.server.name.clone(), sheprd_mcp::gateway::probe(&c, &r)?))
         }
@@ -102,6 +109,7 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         Default::default()
     };
     Ok(Loaded {
+        phone: sheprd_mcp::gateway::review::pending(&c).ok().flatten(),
         connections,
         store_error,
         settings,
@@ -159,19 +167,42 @@ impl SettingsWindow {
             _ => fl!("settings-mcp-saving"),
         });
         let cancel = Arc::new(AtomicBool::new(false));
-        if matches!(task, Task::Login(_)) {
+        if matches!(task, Task::Login(_) | Task::Accept(_)) {
             self.gateway.cancel = Some(cancel.clone());
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let mut browser_review = None;
             let result = async {
+                let task = if let Task::Accept(item) = task {
+                    let proposal = item.clone();
+                    let outcome = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let c = Config::local()?;
+                            proposal.accept(&c)
+                        })
+                        .await?;
+                    if let Some(record) = outcome {
+                        browser_review = Some(item);
+                        Task::Login(record)
+                    } else {
+                        Task::Load
+                    }
+                } else {
+                    task
+                };
                 if let Task::Login(r) = task {
+                    let phone = browser_review.clone();
                     let record = r.clone();
                     let (config, pending) = cx
                         .background_executor()
                         .spawn(async move {
                             let config = Config::local()?;
                             let pending = config.start_sign_in(&record)?;
+                            if let Some(item) = phone {
+                                item.report(&config, Stage::Browser);
+                            }
                             Ok::<_, Error>((config, pending))
                         })
                         .await?;
@@ -197,6 +228,20 @@ impl SettingsWindow {
                 }
             }
             .await;
+            if let Some(item) = browser_review {
+                let stage = if result.is_ok() {
+                    Stage::Completed
+                } else {
+                    Stage::Failed
+                };
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Ok(c) = Config::local() {
+                            item.report(&c, stage)
+                        }
+                    })
+                    .await;
+            }
             let _ = this.update(cx, |view, cx| {
                 let state = &mut view.gateway;
                 state.busy = false;
@@ -204,6 +249,7 @@ impl SettingsWindow {
                 state.status = None;
                 match result {
                     Ok(data) => {
+                        state.phone = data.phone;
                         state.settings = data.settings;
                         state.error = data.store_error;
                         if state.settings.sync && state.settings.member.is_empty() {
@@ -374,6 +420,45 @@ impl SettingsWindow {
                 cx.listener(move |_, _, _, _| cancel.store(true, Ordering::Relaxed)),
             ));
         }
+        if let Some(item) = &state.phone {
+            let yes = item.clone();
+            let no = item.clone();
+            let summary = match &item.change {
+                ReviewChange::Add { .. } => fl!("settings-mcp-phone-add"),
+                ReviewChange::Sync { enabled: true, .. } => fl!("settings-mcp-phone-sync"),
+                ReviewChange::Sync { enabled: false, .. } => fl!("settings-mcp-phone-pause"),
+                ReviewChange::Update { action, .. } => match action {
+                    ReviewAction::Approve => fl!("settings-mcp-phone-approve"),
+                    ReviewAction::Share => fl!("settings-mcp-phone-share"),
+                    ReviewAction::Login => fl!("settings-mcp-phone-login"),
+                    ReviewAction::Access { .. } => fl!("settings-mcp-phone-access"),
+                },
+            };
+            installed = installed
+                .child(fl!("settings-mcp-phone-review"))
+                .child(summary);
+            for line in item.description().lines() {
+                // Break long untrusted arguments so the complete command is visible.
+                for chunk in line.as_bytes().chunks(64) {
+                    installed =
+                        installed.child(div().child(String::from_utf8_lossy(chunk).into_owned()));
+                }
+            }
+            installed = installed.child(action_row(vec![
+                self.gateway_button(
+                    "mcp-phone-no",
+                    fl!("settings-mcp-decline"),
+                    cx,
+                    move |v, c| v.gateway_task(Task::Decline(no.clone()), c),
+                ),
+                self.gateway_button(
+                    "mcp-phone-yes",
+                    fl!("settings-mcp-accept"),
+                    cx,
+                    move |v, c| v.gateway_task(Task::Accept(yes.clone()), c),
+                ),
+            ]));
+        }
         if let Some((name, action)) = &state.review {
             let name = name.clone();
             let action = action.clone();
@@ -462,6 +547,16 @@ impl SettingsWindow {
                 fl!("settings-mcp-needed")
             };
             let mut details = format!("{} · {status}", server.name);
+            if let Some(policy) = state.settings.policies.get(&r.id) {
+                if !policy.future || !policy.folders.is_empty() {
+                    details.push_str(" · ");
+                    details.push_str(&fl!("settings-mcp-local-folders"));
+                }
+                if policy.separate {
+                    details.push_str(" · ");
+                    details.push_str(&fl!("settings-mcp-separate-sessions"));
+                }
+            }
             if let Some(count) = state.connections.local.get(&server.name) {
                 details.push_str(" · ");
                 details.push_str(&fl!("settings-mcp-connected", count = count.to_string()));
@@ -612,12 +707,7 @@ impl SettingsWindow {
                 search.clone(),
             ));
         }
-        for (name, url) in [
-            // i18n: data
-            ("Linear", "https://mcp.linear.app/mcp"),
-            // i18n: data
-            ("Notion", "https://mcp.notion.com/mcp"),
-        ] {
+        for &(name, url) in sheprd_mcp::gateway::RECOMMENDED {
             if !name.to_ascii_lowercase().contains(&query) && !url.contains(&query) {
                 continue;
             }

@@ -81,7 +81,7 @@ fn every_update_state_shows_only_translated_text_under_en_xa() {
             let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
             cx.simulate_resize(size(px(1200.), px(1600.)));
             draw(cx);
-            recorder.take();
+            recorder.baseline();
             let name = format!("App Updates, {state:?}");
             cx.update(|window, cx| {
                 view.update(cx, |view, cx| {

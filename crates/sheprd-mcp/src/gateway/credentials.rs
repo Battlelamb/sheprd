@@ -202,8 +202,16 @@ impl Config {
         Ok(())
     }
     pub fn forget(&self, r: &Record) -> Result<()> {
+        self.forget_at(r, None)
+    }
+    pub fn forget_at(&self, r: &Record, revision: Option<&str>) -> Result<()> {
         let _lock = self.lock("mcp.lock")?;
         let settings = self.read()?;
+        if let Some(expected) = revision
+            && (!settings.trusted(r) || settings.revision(r)? != expected)
+        {
+            return Err(Error::Changed);
+        }
         if settings.find(&r.server.name)? != r {
             return Err(Error::Changed);
         }

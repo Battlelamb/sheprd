@@ -10,6 +10,27 @@ turned on, and it keeps running when the app quits. It never stops or
 upgrades a Herdr daemon, and starts only herdr-core, only on a machine
 without Herdr 1 (below).
 
+## Recording a live screen
+
+Open a live VM, Android device or host display in a chat and tap **Record**.
+On iOS, use the circle button. Tap **Stop** to save a silent video on the
+device you are watching from. No screen or camera permission is needed on
+that device. Only the streamed picture enters the clip.
+
+- On iOS, the share menu in a live viewer lists the app’s recordings by date.
+  Pick a recording and use **Save to Files** to export it.
+- On Android, look in **Downloads → Sheprd**.
+- On the web, the browser downloads an MP4 or, where needed, a WebM.
+  Recording requires canvas capture and MediaRecorder. Keep the page open
+  until the download starts. The browser stops at ten minutes or about 96 MiB.
+
+Phone apps save Motion JPEG MP4, with a limit of one hour or 36,000 frames.
+They keep the preview quality and size at the start of the recording. The
+phone and web viewers receive snapshots, so their recordings follow that
+slower cadence, including Eco and On action modes. Pausing, closing the
+viewer, switching targets, backgrounding or a stream error ends the clip.
+For higher frame rates use the [desktop viewer](../sheprd-gpui/README.md#recording-a-live-screen).
+
 ## Herdr 1 sessions
 
 With the optional `tmux` feature, the service also discovers managed local
@@ -73,7 +94,7 @@ tried again from a view at most once a minute, and new work reports why it
 failed. A core with nothing in it, and nothing else answering, lists an
 empty **Herdr 2** workspace in the home folder, so a phone can start a chat
 or offer that folder for a new workspace. Where Herdr 1 is installed, moving to Herdr 2 stays
-the user's choice, and nothing is started.
+the user's choice. Choosing Herdr 2 in New Workspace can start it.
 
 Herdr 1 workspaces and chats keep their existing behavior.
 
@@ -164,12 +185,26 @@ The daemon keeps at most 16 shared core attachments and releases each after
 its size. When all 16 are held, the one idle longest gives way to a new pane if
 it has been idle for 5 seconds.
 
-While a core answers, new work from a phone starts there, even from a Herdr 1
-pane or workspace: new tabs, chats, and workspaces. Herdr 1 terminals stay listed
+Native New Workspace clients use `GET /api/v2/new` to list available
+`backends` (desktop worktree names) and `terminals` (installed terminal
+agents). Both creation routes accept an optional `backend`. An explicit
+choice overrides the host preference and repository owner. Herdr 2 can
+start the local core for this request. Only Herdr 1 accepts a session.
+With `opens: "shell"`, optional `terminal` names an installed agent.
+T3 Code requires a paired host and launches its own chat. The phone keeps
+the choice in the existing recent-workspace record after creation.
+
+`GET /api/v2/new/sources` includes `bases` with HEAD and up to 300 local
+branch tips. A new branch can use the displayed full commit ID as `base`.
+Checking out an existing branch keeps its current tip.
+
+Without an explicit choice, a repository already open in Herdr 1 keeps
+its worktrees there. Other new work follows the host preference and the
+available daemons. Herdr 1 terminals stay listed
 and keep working, and a failure is shown rather than retried on Herdr 1. New
 work carries workspace labels so it appears in the selected workspace or a new
 workspace for its folder. For a new chat on a branch, the daemon creates the Git
-worktree itself (`hub::core::create::Source::open_worktree_chat`), then starts the
+worktree itself (`hub::core::create::Source::open_worktree`), then starts the
 chat there. A failed start removes the checkout only when it is certain that
 nothing started; an ambiguous failure retains it. Without a core, new work goes
 to Herdr 1.

@@ -9,17 +9,16 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MarkChatRead
 import androidx.compose.material.icons.rounded.MarkChatUnread
@@ -47,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -114,27 +114,56 @@ fun AgentRowFooter(
     showsComputer: Boolean,
     showsWorkspace: Boolean,
     showsPullRequest: Boolean,
+    chat: Home.ChatRow? = null,
+    onManageLabels: (() -> Unit)? = null,
+    onFilterLabel: ((String) -> Unit)? = null,
 ) {
     val placeParts = RowText.placeParts(computerName, workspace, showsWorkspace, showsComputer)
     val pr = if (showsPullRequest) workspace.pullRequest else null
     val unopened = if (showsPullRequest && pr == null) workspace.unopenedCommits?.takeIf { it > 0 } else null
     val hasBadge = pr != null || unopened != null
 
-    if (placeParts.isNotEmpty() || hasBadge) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (placeParts.isNotEmpty()) {
-                PlaceText(parts = placeParts, modifier = Modifier.weight(1f))
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            if (pr != null) {
-                PullRequestPill(pr)
-            } else if (unopened != null) {
-                UnopenedPrPill(unopened)
+    if (placeParts.isNotEmpty() || hasBadge || chat != null) {
+        val labelSize = MaterialTheme.typography.labelSmall.fontSize
+        Layout(
+            modifier = Modifier.fillMaxWidth().padding(top = Tokens.Space.xxs),
+            content = {
+                Box { PlaceText(parts = placeParts.take(1)) }
+                Box {
+                    if (placeParts.size == 2) {
+                        Text(
+                            text = " · ${placeParts.last().text}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Box {
+                    if (pr != null) PullRequestPill(pr)
+                    else if (unopened != null) UnopenedPrPill(unopened)
+                }
+                Box { if (chat != null) StatusLine(chat) }
+            },
+        ) { children, constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val gap = Tokens.Space.s.roundToPx()
+            val width = constraints.maxWidth
+            val status = children[3].measure(loose)
+            val badge = children[2].measure(loose)
+            val badgeSpace = badge.width + if (hasBadge && placeParts.isNotEmpty()) gap else 0
+            val host = children[1].measure(loose.copy(maxWidth = (width - badgeSpace).coerceAtLeast(0)))
+            val minimumName = if (placeParts.isEmpty()) 0 else (labelSize * 3).roundToPx()
+            val room = footerRoom(width, status.width, badgeSpace, host.width, minimumName, gap)
+            val name = children[0].measure(loose.copy(maxWidth = room.name))
+            val top = maxOf(name.height, host.height, badge.height, if (room.stacked) 0 else status.height)
+            val height = if (room.stacked) top + Tokens.Space.xxs.roundToPx() + status.height else top
+            layout(width, height) {
+                name.placeRelative(0, (top - name.height) / 2)
+                host.placeRelative(name.width, (top - host.height) / 2)
+                badge.placeRelative(room.end - badge.width, (top - badge.height) / 2)
+                status.placeRelative(width - status.width, if (room.stacked) height - status.height else (top - status.height) / 2)
             }
         }
     }
@@ -145,9 +174,19 @@ fun AgentRowFooter(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            tags.forEach { TagPill(it) }
+            AgentTags(tags, onFilterLabel, onManageLabels)
         }
     }
+}
+
+internal data class FooterRoom(val end: Int, val name: Int, val stacked: Boolean)
+
+/** Protect the host and badge. Only the workspace gives up width to the clock. */
+internal fun footerRoom(width: Int, status: Int, badge: Int, host: Int, minimumName: Int, gap: Int): FooterRoom {
+    val metadata = badge + host + minimumName
+    val stacked = status > 0 && metadata > 0 && metadata + gap + status > width
+    val end = if (stacked || status == 0) width else (width - status - gap).coerceAtLeast(0)
+    return FooterRoom(end, (end - badge - host).coerceAtLeast(0), stacked)
 }
 
 /** Full-width preview line with an optional leading inline icon so wrapped lines use the full row width. */
@@ -211,6 +250,7 @@ private fun IconPrefixedPreview(
 internal fun AgentRowCard(
     status: Home.AgentStatus,
     asking: Boolean,
+    unread: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     shape: Shape = MaterialTheme.shapes.medium,
@@ -276,21 +316,36 @@ internal fun AgentRowCard(
                     .fillMaxWidth()
                     .padding(
                         start = if (differentiateWithoutColor) 21.dp else 15.dp,
-                        end = 12.dp,
+                        end = Tokens.Space.m + Tokens.Icon.sm + Tokens.Space.s,
                         top = 10.dp,
                         bottom = 10.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 content = content,
             )
+            // The same trailing space for both states keeps the text edges aligned.
+            Box(
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = Tokens.Space.m).size(Tokens.Icon.sm),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (unread) {
+                    InlineUnreadDot()
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    )
+                }
+            }
         }
     }
 }
 
 /**
  * Compact chat row without a leading LLM logo: slim leading status rail,
- * title + inline unread dot + timestamp, a [StatusLine], full-width preview,
- * and a quiet metadata footer that collapses when grouped by workspace. A
+ * trailing unread dot or chevron, title + timestamp, full-width preview, and a footer
+ * ending in [StatusLine]. Grouping by workspace hides the place labels. A
  * chat that waits for a sign-in, or whose agent can be restarted, has the
  * button for it: signing in is done in the chat, and [onRestart] restarts.
  */
@@ -304,6 +359,8 @@ fun ChatAgentRow(
     showsPullRequest: Boolean = true,
     onClick: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
+    onManageLabels: (() -> Unit)? = null,
+    onFilterLabel: ((String) -> Unit)? = null,
     onSummarize: (() -> Unit)? = null,
     onToggleRead: (() -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
@@ -316,7 +373,7 @@ fun ChatAgentRow(
     cardModifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val hasMenu = onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
+    val hasMenu = onManageLabels != null || onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
     // Only the line's words follow the clock, and it reads that itself.
     val status = remember(item.chat) { ChatRowStatus.of(item.chat, System.currentTimeMillis()) }
     val detail = RowText.chatDetail(item)
@@ -329,6 +386,7 @@ fun ChatAgentRow(
 
     Box(modifier = modifier.fillMaxWidth()) {
         AgentRowCard(
+            unread = item.unread,
             status = status.rail ?: Home.AgentStatus.IDLE,
             asking = false,
             dashedRail = status.dashedRail,
@@ -352,31 +410,22 @@ fun ChatAgentRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Row(
-                    // As tall as the time, so an unread dot alone stays level with the title.
-                    modifier = Modifier.padding(top = 2.dp).heightIn(min = Tokens.Icon.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (item.unread) InlineUnreadDot()
-                    if (!status.tellsTime && status.state != ChatRowState.WORKING) {
-                        val time = relativeTimeLabel(item.lastActivityMs)
-                        if (time.isNotEmpty()) {
-                            Text(
-                                text = time,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = if (item.unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
+                if (!status.tellsTime && status.state != ChatRowState.WORKING) {
+                    val time = relativeTimeLabel(item.lastActivityMs)
+                    if (time.isNotEmpty()) {
+                        Text(
+                            text = time,
+                            modifier = Modifier.padding(top = Tokens.Space.xxs),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Normal,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (item.unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
-
-            StatusLine(item.chat)
 
             IconPrefixedPreview(
                 icon = detailIcon,
@@ -389,10 +438,13 @@ fun ChatAgentRow(
             AgentRowFooter(
                 computerName = item.computer.name,
                 workspace = item.workspace,
+                onManageLabels = onManageLabels,
+                onFilterLabel = onFilterLabel,
                 tags = item.workspace.rowLabels(item.chat.labels),
                 showsComputer = showsComputer,
                 showsWorkspace = showsWorkspace,
                 showsPullRequest = showsPullRequest,
+                chat = item.chat,
             )
 
             val below = Modifier.padding(top = Tokens.Space.s)
@@ -404,6 +456,9 @@ fun ChatAgentRow(
 
         if (hasMenu) {
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (onManageLabels != null) {
+                    ManageLabelsItem { menuOpen = false; onManageLabels() }
+                }
                 if (onToggleFavorite != null) {
                     DropdownMenuItem(
                         text = { Text(if (item.favorite) "Remove from Favorites" else "Add to Favorites") },
@@ -462,7 +517,7 @@ fun ChatAgentRow(
 
 /**
  * Compact terminal-agent row without a leading LLM logo: slim leading status
- * rail, inline unread dot + timestamp, terminal-prefixed full-width preview,
+ * rail, trailing unread dot or chevron, timestamp, terminal-prefixed full-width preview,
  * and a quiet metadata footer that collapses when grouped by workspace.
  */
 @Composable
@@ -475,6 +530,8 @@ fun TerminalAgentRow(
     showsPullRequest: Boolean = true,
     onClick: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
+    onManageLabels: (() -> Unit)? = null,
+    onFilterLabel: ((String) -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
     shape: Shape = MaterialTheme.shapes.medium,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -483,12 +540,13 @@ fun TerminalAgentRow(
     cardModifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val hasMenu = onToggleFavorite != null || (showsWorkspace && onOpenWorkspace != null)
+    val hasMenu = onManageLabels != null || onToggleFavorite != null || (showsWorkspace && onOpenWorkspace != null)
     val preview = RowText.terminalPreview(item, showsWorkspace = showsWorkspace)
     val previewColor = if (item.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
 
     Box(modifier = modifier.fillMaxWidth()) {
         AgentRowCard(
+            unread = item.unread,
             status = item.agent?.status ?: Home.AgentStatus.UNKNOWN,
             asking = item.needsYou,
             onClick = onClick,
@@ -511,25 +569,19 @@ fun TerminalAgentRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Row(
-                    modifier = Modifier.padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (item.unread) InlineUnreadDot()
-                    if (!item.needsYou && !item.working) {
-                        val time = relativeTimeLabel(item.changedMs)
-                        if (time.isNotEmpty()) {
-                            Text(
-                                text = time,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Normal,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = if (item.unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                            )
-                        }
+                if (!item.needsYou && !item.working) {
+                    val time = relativeTimeLabel(item.changedMs)
+                    if (time.isNotEmpty()) {
+                        Text(
+                            text = time,
+                            modifier = Modifier.padding(top = Tokens.Space.xxs),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Normal,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (item.unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -545,6 +597,8 @@ fun TerminalAgentRow(
             AgentRowFooter(
                 computerName = item.computer.name,
                 workspace = item.workspace,
+                onManageLabels = onManageLabels,
+                onFilterLabel = onFilterLabel,
                 tags = item.workspace.rowLabels(item.agent?.labels),
                 showsComputer = showsComputer,
                 showsWorkspace = showsWorkspace,
@@ -554,6 +608,9 @@ fun TerminalAgentRow(
 
         if (hasMenu) {
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (onManageLabels != null) {
+                    ManageLabelsItem { menuOpen = false; onManageLabels() }
+                }
                 if (onToggleFavorite != null) {
                     DropdownMenuItem(
                         text = { Text(if (item.favorite) "Remove from Favorites" else "Add to Favorites") },
@@ -583,4 +640,26 @@ fun TerminalAgentRow(
             }
         }
     }
+}
+
+@Composable
+internal fun AgentTags(names: List<String>, filter: ((String) -> Unit)?, manage: (() -> Unit)?) {
+    names.forEach { name ->
+        val modifier = if (filter == null) Modifier else Modifier.combinedClickable(
+            onClickLabel = "Filter by $name",
+            onClick = { filter(name) },
+            onLongClickLabel = "Manage labels",
+            onLongClick = manage,
+        )
+        TagPill(name, modifier)
+    }
+}
+
+@Composable
+internal fun ManageLabelsItem(onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text("Manage labels") },
+        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null) },
+        onClick = onClick,
+    )
 }

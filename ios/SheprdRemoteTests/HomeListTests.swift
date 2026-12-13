@@ -10,6 +10,27 @@ import XCTest
 final class HomeListTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testLabelTapsFollowReusedButtonsAndToggleOnlyThatFilter() throws {
+        let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 1, detailLines: 1)
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        let store = AgentScopeStore()
+        let labels = HomeLabelButtons()
+        labels.filter = { store.toggleLabel($0) }
+        labels.show(["Release", "Widgets"], in: view, style: style)
+        labels.place([CGRect(x: 0, y: 0, width: 80, height: 24), CGRect(x: 90, y: 0, width: 80, height: 24)])
+        let point = CGPoint(x: 120, y: 12)
+        let button = try XCTUnwrap(view.hitTest(point, with: nil) as? UIButton)
+        button.sendActions(for: .touchUpInside)
+        XCTAssertEqual(store.label, "Widgets")
+        labels.show(["Widgets", "Release"], in: view, style: style)
+        button.sendActions(for: .touchUpInside)
+        XCTAssertEqual(store.label, "Release")
+        store.toggleLabel("RELEASE")
+        XCTAssertNil(store.label)
+        labels.show(["Widgets"], in: view, style: style)
+        XCTAssertTrue(view.hitTest(point, with: nil) === view)
+    }
+
     private func rows(now: Date? = nil) -> [HomeRow] {
         let now = now ?? self.now
         return DemoData.computers.flatMap { computer -> [HomeRow] in
@@ -35,7 +56,7 @@ final class HomeListTests: XCTestCase {
 
     private func state(_ builder: HomeListBuilder, _ rows: [HomeRow], folded: Set<String> = [], at now: Date? = nil) -> HomeListState {
         builder.state(
-            sections(rows), sort: .recent, folded: { folded.contains($0) }, unpaired: [], now: now ?? self.now,
+            sections(rows), sort: .recent, folded: { folded.contains($0) }, showsComputer: true, unpaired: [], now: now ?? self.now,
             pullRequest: { _ in nil }
         )
     }
@@ -74,6 +95,29 @@ final class HomeListTests: XCTestCase {
         let first = state(builder, rows)
         let later = state(builder, rows, at: now.addingTimeInterval(61))
         XCTAssertTrue(first.contents.contains { later.contents[$0.key] !== $0.value }, "times such as 5m age")
+    }
+
+    func testRecentCountsDistinctListedHostsEvenWhenFolded() throws {
+        let sample = try XCTUnwrap(rows().compactMap { row -> ChatItem? in
+            if case let .chat(item) = row { item } else { nil }
+        }.first)
+        func chat(_ host: String, _ pane: String, favorite: Bool = false) -> HomeRow {
+            var computer = sample.computer
+            computer.device = host
+            var chat = sample.chat
+            chat.pane = pane
+            chat.favorite = favorite
+            return .chat(ChatItem(computer: computer, workspace: sample.workspace, chat: chat))
+        }
+
+        let builder = HomeListBuilder()
+        let single = [chat("a", "1"), chat("a", "2"), chat("b", "3", favorite: true)]
+        XCTAssertEqual(state(builder, single).sections.map(\.countLabel), ["1", "2"])
+        let multi = single + [chat("c", "4"), chat("d", "5")]
+        let recent = try XCTUnwrap(state(builder, multi).sections.last)
+        XCTAssertEqual(recent.countLabel, "4 on 3 hosts")
+        let folded = state(builder, multi, folded: [recent.key])
+        XCTAssertEqual(folded.sections.last?.countLabel, recent.countLabel)
     }
 
     func testAFoldedSectionKeepsItsCountButNoRows() {
@@ -120,7 +164,57 @@ final class HomeListTests: XCTestCase {
         chat.unread = nil
         change(&chat)
         let row = HomeRow.chat(ChatItem(computer: item.computer, workspace: item.workspace, chat: chat, lastAnswer: lastAnswer))
-        return HomeRowContent.make(row, grouped: false, pullRequest: nil, now: now)
+        return HomeRowContent.make(row, grouped: false, showsComputer: true, pullRequest: nil, now: now)
+    }
+
+    func testFooterProtectsHostWhenSecondComputerAppears() throws {
+        let sample = try XCTUnwrap(rows().compactMap { row -> ChatItem? in
+            if case let .chat(item) = row, item.question == nil { item } else { nil }
+        }.first)
+        var computer = sample.computer
+        computer.name = "framework"
+        var workspace = sample.workspace
+        workspace.label = String(repeating: "long workspace ", count: 12)
+        workspace.unopenedCommits = nil
+        var chat = sample.chat
+        chat.summary = nil
+        chat.status = .idle
+        chat.unread = false
+        let row = HomeRow.chat(ChatItem(computer: computer, workspace: workspace, chat: chat, lastAnswer: .now))
+        let builder = HomeListBuilder()
+        func build(_ showsComputer: Bool) throws -> HomeRowContent {
+            let state = builder.state(
+                sections([row]), sort: .recent, folded: { _ in false }, showsComputer: showsComputer,
+                unpaired: [], now: now, pullRequest: { _ in nil }
+            )
+            return try XCTUnwrap(state.contents[row.id])
+        }
+        let single = try build(false)
+        let multi = try build(true)
+        XCTAssertNil(single.face.host)
+        XCTAssertEqual(multi.face.host, " · framework")
+        XCTAssertTrue(multi.face.accessibility.contains(computer.name))
+        XCTAssertNil(try build(false).face.host)
+        let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 1, detailLines: 1)
+        let layout = multi.layout(style, width: 360, leading: 20, trailing: 20)
+        XCTAssertEqual(layout.status.maxX, layout.detail.maxX, accuracy: 0.5)
+        XCTAssertEqual(layout.status.midY, layout.place.midY, accuracy: 1)
+        XCTAssertGreaterThan(layout.place.minY, layout.detail.maxY)
+        XCTAssertGreaterThan(layout.place.width, 0)
+        XCTAssertLessThanOrEqual(layout.place.maxX, layout.host.minX)
+        XCTAssertEqual(layout.host.width, TextMeasure.width(" · framework", font: style.caption))
+        XCTAssertLessThan(layout.host.maxX, layout.glyph.minX)
+        XCTAssertGreaterThan(single.layout(style, width: 360, leading: 20, trailing: 20).place.width, layout.place.width)
+
+        let narrow = multi.layout(style, width: 210, leading: 20, trailing: 20)
+        XCTAssertGreaterThan(narrow.status.minY, narrow.host.maxY)
+        XCTAssertEqual(narrow.host.width, layout.host.width)
+        XCTAssertLessThanOrEqual(narrow.status.maxY, narrow.height)
+        let grouped = HomeRowContent.make(row, grouped: true, showsComputer: true, pullRequest: nil, now: now)
+        let statusOnly = grouped.layout(style, width: 360, leading: 20, trailing: 20)
+        XCTAssertEqual(statusOnly.host, .zero)
+        XCTAssertEqual(statusOnly.place, .zero)
+        XCTAssertEqual(statusOnly.status.maxX, layout.status.maxX)
     }
 
     func testAStoppedAgentsRowHasItsLineRailAndButton() throws {
@@ -136,9 +230,8 @@ final class HomeListTests: XCTestCase {
         XCTAssertEqual(failed.face.rail, .blocked)
         XCTAssertEqual(failed.face.trailing, .time("11m", unread: false))
         let shown = layout(failed)
-        XCTAssertGreaterThanOrEqual(shown.status.minY, shown.title.maxY)
-        XCTAssertGreaterThanOrEqual(shown.detail.minY, shown.status.maxY)
-        XCTAssertGreaterThanOrEqual(shown.button.minY, shown.place.maxY)
+        XCTAssertGreaterThanOrEqual(shown.status.minY, shown.detail.maxY)
+        XCTAssertGreaterThanOrEqual(shown.button.minY, max(shown.status.maxY, shown.place.maxY))
         XCTAssertLessThanOrEqual(shown.button.maxY, shown.height)
 
         let older = try content { $0.summary?.status = .failed(message: "", restarts: false) }
@@ -177,18 +270,34 @@ final class HomeListTests: XCTestCase {
                 XCTAssertLessThanOrEqual(frame.maxY, short.height, content.id)
             }
             XCTAssertGreaterThan(short.title.minX, short.rail.maxX)
-            XCTAssertLessThanOrEqual(short.title.maxX, short.chevron.minX)
+            XCTAssertLessThanOrEqual(short.title.maxX, short.accessory.minX)
             if !content.face.place.isEmpty {
                 XCTAssertGreaterThanOrEqual(short.place.minY, short.detail.maxY, content.id)
                 XCTAssertLessThanOrEqual(short.place.maxY, short.height, content.id)
             }
-            if content.face.unread {
-                XCTAssertGreaterThan(short.dot.width, 0, content.id)
-                XCTAssertGreaterThanOrEqual(short.dot.minX, short.title.maxX, content.id)
-                if short.time.width > 0 {
-                    XCTAssertLessThan(short.dot.maxX, short.time.minX, content.id)
-                }
+            XCTAssertEqual(short.accessory.midY, short.height / 2, accuracy: 0.5, content.id)
+            XCTAssertGreaterThan(short.accessory.minX, short.detail.maxX, content.id)
+            if short.time.width > 0 {
+                XCTAssertEqual(short.time.maxX, short.detail.maxX, accuracy: 0.5, content.id)
             }
+        }
+    }
+
+    func testUnreadDotReplacesChevronWithoutTakingTitleSpace() throws {
+        let read = try content { $0.unread = false }
+        let unread = try content { $0.unread = true }
+        XCTAssertTrue(unread.face.accessibility.contains(String(localized: "Unread")))
+        let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 2, detailLines: 3)
+        let chevron = try XCTUnwrap(style.chevron)
+        for width: CGFloat in [274, 361] {
+            let before = read.layout(style, width: width, leading: 20, trailing: 20)
+            let after = unread.layout(style, width: width, leading: 20, trailing: 20)
+            XCTAssertEqual(before.accessory.size, chevron.size)
+            XCTAssertEqual(after.accessory.size, CGSize(width: Tokens.Size.unreadDot, height: Tokens.Size.unreadDot))
+            XCTAssertEqual(after.accessory.midX, before.accessory.midX, accuracy: 0.5)
+            XCTAssertEqual(after.accessory.midY, after.height / 2, accuracy: 0.5)
+            XCTAssertEqual(after.title.width, before.title.width)
+            XCTAssertEqual(after.title.maxX, after.detail.maxX)
         }
     }
 

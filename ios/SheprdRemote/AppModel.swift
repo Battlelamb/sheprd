@@ -123,9 +123,9 @@ final class AppModel {
     /// What the New Workspace form was last created with on this phone,
     /// for computers too old to keep it (`recentWorkspace`). Kept across
     /// launches.
-    @ObservationIgnored var ownRecentWorkspace = UserDefaults.standard.data(forKey: "recentWorkspace")
-        .flatMap({ try? JSONDecoder().decode(RecentWorkspace.Made.self, from: $0) }) {
-        didSet { UserDefaults.standard.set(ownRecentWorkspace.flatMap { try? JSONEncoder().encode($0) }, forKey: "recentWorkspace") }
+    var ownRecentWorkspace: RecentWorkspace.Made? {
+        get { ShareOptionsCache.recentWorkspace }
+        set { ShareOptionsCache.recentWorkspace = newValue }
     }
     /// Agents picked while a chat's agent answered, which each chat switches
     /// to once that turn ends.
@@ -615,6 +615,11 @@ final class AppModel {
         keep(relays)
     }
 
+    /// The same label in Settings and the session share picker.
+    func savedRelayLabel(for relay: RelayEndpoint) -> RelayLabel? {
+        computers(naming: relay).lazy.compactMap { $0.relay?.label(for: relay) }.first
+    }
+
     /// The paired computers that said they listen on `relay`.
     func computers(naming relay: RelayEndpoint) -> [Computer] {
         computers.filter { $0.relay?.relays.contains(relay) == true }
@@ -631,6 +636,7 @@ final class AppModel {
     }
 
     func forget(_ computer: Computer) {
+        privateRelays.forget(computer)
         computers.removeAll { $0.device == computer.device }
         save()
         if ownRecentWorkspace?.device == computer.device { ownRecentWorkspace = nil }

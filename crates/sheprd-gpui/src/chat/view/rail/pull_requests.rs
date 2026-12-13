@@ -115,7 +115,6 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_pull_requests(
         &self,
         chat: &ChatPane,
-        busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let own = self.chat_own_pull_request(chat);
@@ -249,7 +248,6 @@ impl SheprdWindow {
         Some(self.render_chat_rail_section(
             chat,
             RailSection::PullRequests,
-            busy,
             Heading {
                 badge_color: rgb(theme.muted),
                 below_header: None,

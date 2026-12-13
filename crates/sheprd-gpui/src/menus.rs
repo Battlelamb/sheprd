@@ -3,6 +3,7 @@
 //! Every item dispatches the same action the palette and the keymap use.
 // i18n: migrated
 
+mod catalog;
 pub(crate) mod in_window;
 
 use crate::i18n::fl;
@@ -63,9 +64,26 @@ pub(crate) fn install(cx: &mut App) {
     cx.set_dock_menu(dock_menu());
     if let Some(host) = cx.try_global::<HostMenus>().map(|host| host.0.clone()) {
         host(cx);
+        // The host may have inserted menus (e.g. Developer) before Window.
+        // Keep the painted headings in the same order as the installed actions.
+        if let Some(installed) = hosted_menus(cx) {
+            cx.set_global(Headings(
+                installed
+                    .into_iter()
+                    .map(|menu| (menu.name, menu.disabled))
+                    .collect(),
+            ));
+        }
         return;
     }
     cx.set_menus(menus);
+}
+
+fn hosted_menus(cx: &App) -> Option<Vec<gpui::OwnedMenu>> {
+    if IN_WINDOW && cx.has_global::<HostMenus>() {
+        return cx.get_menus().filter(|menus| !menus.is_empty());
+    }
+    None
 }
 
 /// View > Layout: Herdr's densities, their rounded versions, the layouts
@@ -235,7 +253,7 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                 MenuItem::os_action(fl!("menus-select-all"), SelectAll, OsAction::SelectAll),
             ],
         },
-        Menu {
+        catalog::view(Menu {
             name: fl!("menus-view").into(),
             disabled: false,
             items: vec![
@@ -282,8 +300,8 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                     },
                 ),
             ],
-        },
-        Menu {
+        }),
+        catalog::terminal(Menu {
             name: fl!("menus-terminal").into(),
             disabled: false,
             items: vec![
@@ -300,12 +318,14 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                     },
                 ),
                 MenuItem::separator(),
+                #[cfg(not(any(target_os = "linux", windows)))]
                 MenuItem::action(
                     fl!("menus-next-tab"),
                     RunCommand {
                         command: Command::NextTab,
                     },
                 ),
+                #[cfg(not(any(target_os = "linux", windows)))]
                 MenuItem::action(
                     fl!("menus-previous-tab"),
                     RunCommand {
@@ -405,14 +425,13 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                     },
                 ),
                 MenuItem::separator(),
-                MenuItem::action(
-                    fl!("menus-reconnect"),
-                    RunCommand {
-                        command: Command::Reconnect,
-                    },
-                ),
             ],
-        },
+        }),
+    ];
+    if IN_WINDOW {
+        menus.extend(catalog::desktop());
+    }
+    menus.extend([
         Menu {
             name: fl!("menus-window").into(),
             disabled: false,
@@ -463,7 +482,7 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                 .chain(crate::demo::ui::menu_items())
                 .collect(),
         },
-    ];
+    ]);
     // Below About and its separator: the demo's own items in the demo,
     // else the way into it, then a separator of their own.
     if let Some(app) = menus.first_mut() {

@@ -1,5 +1,5 @@
 //! Control-socket handler for `Request::Display` (`list`, `open`, `close`,
-//! `screenshot`) for remote host displays and ADB-connected Android devices.
+//! `record`, `screenshot`) for remote host displays and ADB-connected Android devices.
 
 use super::{Watches, in_window, socket};
 use crate::{
@@ -7,7 +7,9 @@ use crate::{
     chat::Route,
     control::protocol::{
         Call, ErrorCode, Response,
-        display::{DISPLAY_WAIT_SECONDS, DisplayItem, DisplayOp, Reply},
+        display::{
+            DISPLAY_WAIT_SECONDS, DisplayItem, DisplayOp, RecordAction, RecordViewer, Reply,
+        },
     },
     display::{discovery, live},
 };
@@ -143,6 +145,10 @@ pub(super) fn serve(
                     reply: Reply::Closed { pane: pane_id },
                 }
             });
+            incoming.respond(resp);
+        }
+        DisplayOp::Record { viewer, action } => {
+            let resp = record(&caller, viewer, action, cx);
             incoming.respond(resp);
         }
         DisplayOp::Screenshot {
@@ -289,3 +295,57 @@ fn route_and_incoming(
 ) -> (Route, String, socket::Incoming) {
     (pair.0, label, pair.1)
 }
+
+fn record(
+    caller: &crate::control::protocol::Caller,
+    viewer: RecordViewer,
+    action: RecordAction,
+    cx: &mut App,
+) -> Response {
+    in_window(caller, cx, |view, window, cx| {
+        let (viewer, recorder) = match viewer {
+            RecordViewer::Chat { pane, machine } => {
+                let Some(pane) = pane
+                    .or_else(|| caller.pane_id.clone())
+                    .or_else(|| view.focused_chat_pane_id(window, cx))
+                else {
+                    return Response::error(ErrorCode::NotFound, "No chat pane is focused");
+                };
+                if action == RecordAction::Start && !view.on_screen_chat_panes(cx).contains(&pane) {
+                    return Response::error(
+                        ErrorCode::NotFound,
+                        "The requested chat is not visible",
+                    );
+                }
+                let recorder = if machine {
+                    view.machine_recorder(&pane, cx)
+                } else {
+                    view.display_recorder(&pane, cx)
+                };
+                (
+                    RecordViewer::Chat {
+                        pane: Some(pane),
+                        machine,
+                    },
+                    recorder,
+                )
+            }
+            RecordViewer::Tab { id } => (viewer, view.tab_recorder(id.into(), action, cx)),
+        };
+        let Some(recorder) = recorder else {
+            return Response::error(
+                ErrorCode::NotFound,
+                "No matching stream viewer in this window",
+            );
+        };
+        match recorder.request(action, cx) {
+            Ok(status) => Response::Display {
+                reply: Reply::Recording { viewer, status },
+            },
+            Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests;

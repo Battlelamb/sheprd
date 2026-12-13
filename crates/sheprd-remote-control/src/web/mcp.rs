@@ -1,5 +1,6 @@
 //! Paired phones manage servers on a specific computer. Never send command
 //! arguments, environment variables, credentials or authorization links.
+pub(super) mod manage;
 use super::{ApiError, Device, Shared};
 use axum::{Json, extract::State};
 use serde::{Deserialize, Serialize};
@@ -40,7 +41,12 @@ fn run(config: &Config, change: Option<Change>) -> Result<Vec<Status>> {
             (Some(enabled), false) => {
                 let mut next = record.clone();
                 next.server.enabled = enabled;
-                config.edit(|s| s.put(Some(record), next))?;
+                config.edit(|s| {
+                    if !s.trusted(record) {
+                        return Err(Error::Invalid);
+                    }
+                    s.put(Some(record), next)
+                })?;
             }
             (None, true) => config.forget(record)?,
             _ => return Err(Error::Invalid),

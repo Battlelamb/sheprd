@@ -106,7 +106,12 @@ struct SettingsView: View {
             DeveloperSettingsSection()
             FeedbackSection()
             Section {
-                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                NavigationLink {
+                    ChangelogView().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    LabeledContent("Version", value: MobileRelease.versionName)
+                }
+                .accessibilityHint("Show changelog")
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -270,102 +275,5 @@ private struct FontSettingsView: View {
         }
         .navigationTitle("Font & Text Size")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct MCPServerRow: Decodable, Identifiable, Sendable {
-    let id, name, version: String
-    let approved, enabled, shared, authentication, signed: Bool
-}
-
-private struct MCPChange: Encodable, Sendable {
-    let id, version: String
-    let enabled: Bool?
-    let forget: Bool
-}
-
-private struct MCPSettings: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        List {
-            if model.fleet.machines.isEmpty { Text("No paired computers") }
-            ForEach(model.fleet.machines) { machine in
-                MCPComputer(device: machine.id, name: model.displayName(machine.computer))
-            }
-            Section {
-                Text("Add servers, approve commands and sign in on the computer in Settings → MCP.")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .navigationTitle("MCP")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct MCPComputer: View {
-    @Environment(AppModel.self) private var model
-    let device: String
-    let name: String
-    @State private var servers: [MCPServerRow] = []
-    @State private var problem: String?
-    @State private var pending = false
-    @State private var confirm: MCPServerRow?
-
-    var body: some View {
-        Section(name) {
-            ForEach(servers) { server in
-                Toggle(isOn: Binding(get: { server.enabled }, set: { change(server, enabled: $0) })) {
-                    VStack(alignment: .leading) {
-                        Text(server.name)
-                        if !server.approved {
-                            Text("Approve on the computer").font(.footnote).foregroundStyle(.secondary)
-                        } else if server.authentication {
-                            Text(server.signed ? "Signed in" : "Sign-in required").font(.footnote).foregroundStyle(.secondary)
-                        }
-                        if server.shared { Text("Shared with fleet").font(.footnote).foregroundStyle(.secondary) }
-                    }
-                }
-                .disabled(pending || !server.approved)
-                .swipeActions {
-                    if server.signed && server.approved {
-                        Button("Sign out", role: .destructive) { confirm = server }
-                    }
-                }
-            }
-            if let problem { ProblemRow(title: "MCP", detail: problem) }
-            if pending {
-                ProgressView("Updating servers…")
-            } else {
-                if servers.isEmpty && problem == nil { Text("No servers") }
-                Button("Refresh") { pending = true; Task { await load(nil) } }
-            }
-        }
-        .task(id: device) { pending = true; await load(nil) }
-        .confirmationDialog("Sign out on this computer?", isPresented: Binding(
-            get: { confirm != nil }, set: { if !$0 { confirm = nil } }
-        ), presenting: confirm) { server in
-            Button("Sign out of \(server.name)", role: .destructive) { change(server, enabled: nil) }
-        }
-    }
-
-    private func change(_ server: MCPServerRow, enabled: Bool?) {
-        guard !pending else { return }
-        pending = true
-        let request = MCPChange(id: server.id, version: server.version, enabled: enabled, forget: enabled == nil)
-        Task { await load(request) }
-    }
-
-    private func load(_ request: MCPChange?) async {
-        defer { pending = false }
-        problem = nil
-        do {
-            servers = try await model.fleet.call(device) { client, token in
-                if let request {
-                    return try await client.send("POST", "/api/v2/mcp", body: request, bearer: token)
-                }
-                return try await client.send("GET", "/api/v2/mcp", bearer: token)
-            }
-        } catch { problem = error.localizedDescription }
     }
 }

@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -72,6 +73,7 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.AgentScreen
 import org.sheprd.model.Created
 import org.sheprd.model.PaneKey
+import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
 import org.sheprd.remote.data.CreationOutcome
@@ -184,6 +186,7 @@ fun RootScreen(
 
     // Saved, so a rotation or an appearance change keeps the open screens.
     val nav = rememberRootNavigation()
+    var agentLabel by rememberSaveable { mutableStateOf<String?>(null) }
     // Each tab root and pushed screen keeps its own saved state (search, filters, scroll).
     val screenStates = rememberSaveableStateHolder()
     var tabRetapTick by remember { mutableIntStateOf(0) }
@@ -238,7 +241,11 @@ fun RootScreen(
         nav.newWorkspaceTarget != null || nav.newProjectDevice != null
     fun openCreation(item: PendingCreation, created: Created) {
         fleet.creations.dismiss(item.id)
-        val pane = created.pane ?: return
+        val pane = created.pane
+        if (pane == null) {
+            created.workspace?.let { nav.push(DetailRoute.Workspace(WorkspaceKey(item.device, it))) }
+            return
+        }
         val key = PaneKey(item.device, pane)
         nav.push(if (item.request.opens == "shell") DetailRoute.Term(key, item.name) else DetailRoute.Chat(key, item.name))
     }
@@ -246,7 +253,10 @@ fun RootScreen(
         creations.forEach { item ->
             val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
             if (item.offered) return@forEach
-            if (item.origin == nav.place && !sheetShown()) {
+            if (item.request.terminal != null && item.request.prompt.isNotBlank() && !ready.created.prompted) {
+                scope.launch { snackbar.showSnackbar("Terminal opened. Check the agent before sending your prompt again.") }
+            }
+            if (item.shouldOpen(nav.place, sheetShown())) {
                 openCreation(item, ready.created)
             } else {
                 fleet.creations.offer(item.id, ready.created)
@@ -388,6 +398,7 @@ fun RootScreen(
         // The split layout replaces its detail pane; the phone pushes over the tab.
         val open: (DetailRoute) -> Unit = if (isWide) nav::replace else nav::push
         val actions = TabRootActions(
+            onLabelChange = { agentLabel = it },
             onOpenChat = { k, t -> open(DetailRoute.Chat(k, t)) },
             onOpenTerm = { k, t -> open(DetailRoute.Term(k, t)) },
             onOpenWorkspace = { k -> open(DetailRoute.Workspace(k)) },
@@ -419,6 +430,7 @@ fun RootScreen(
         @Composable
         fun TabRoot(tab: RootTab) {
             TabRootContent(
+                agentLabel = agentLabel,
                 tab = tab,
                 scrollToTopTrigger = tabRetapTick,
                 settingsPage = nav.settingsPage,
@@ -433,6 +445,10 @@ fun RootScreen(
         @Composable
         fun Detail(entry: DetailEntry, showBack: Boolean) {
             DetailContent(
+                onFilterLabel = { label ->
+                    agentLabel = label
+                    nav.showTab(RootTab.HOME)
+                },
                 route = entry.route,
                 fleet = fleet,
                 activity = activity,
@@ -622,7 +638,6 @@ fun RootScreen(
             initialFolder = folder,
             origin = nav.place,
             onDismiss = { nav.newWorkspaceTarget = null },
-            onCreated = { pane -> if (pane != null) nav.push(DetailRoute.Chat(pane, "New Chat")) },
         )
     }
 

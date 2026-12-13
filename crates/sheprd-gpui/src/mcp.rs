@@ -56,6 +56,7 @@ pub(crate) fn command(command: McpCommand) -> crate::Result<Output> {
             if let Some(name) = name.as_ref() {
                 settings.find(name).map_err(Error::from)?;
             }
+            let cache = sheprd_mcp::gateway::connections(&config).ok();
             let mut lines = Vec::new();
             let mut rows = Vec::new();
             for record in settings
@@ -73,7 +74,18 @@ pub(crate) fn command(command: McpCommand) -> crate::Result<Output> {
                     "enabled"
                 };
                 lines.push(format!("{}  {status}", server.name));
-                rows.push(serde_json::json!({"name":server.name,"enabled":server.enabled,"status":status,"auth":server.auth,"shared":record.shared,"home":record.home,"agents":server.agents,"tools":server.tools}));
+                let revision = settings.revision(record).map_err(Error::from)?;
+                let inventory: Vec<_> = cache
+                    .iter()
+                    .flat_map(|v| &v.inventory)
+                    .filter(|item| item.revision == revision)
+                    .collect();
+                rows.push(serde_json::json!({
+                    "name":server.name, "enabled":server.enabled, "status":status,
+                    "auth":server.auth, "shared":record.shared, "home":record.home,
+                    "agents":server.agents, "tools":server.tools, "policy":settings.policy(record),
+                    "gateway_online":cache.is_some(), "inventory":inventory,
+                }));
             }
             Output::data(lines.join("\n"), &rows)
         }

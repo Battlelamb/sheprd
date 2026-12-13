@@ -139,7 +139,7 @@ struct ChatScreen: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .sheet(isPresented: $showingSession) {
             if let store {
-                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName) {
+                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit) {
                     showingSession = false
                     dismiss()
                 }
@@ -161,7 +161,13 @@ struct ChatScreen: View {
                     .environment(model)
             }
         }
-        .onChange(of: activeMachine.map { "\($0.name)|\($0.hostId ?? "")" }, initial: true) {
+        .onChange(of: showingMachine) {
+            if !showingMachine { machineStream.recording.stop() }
+        }
+        .onChange(of: activeMachine?.isRunning) {
+            if activeMachine?.isRunning != true { machineStream.recording.stop() }
+        }
+        .onChange(of: activeMachine?.id, initial: true) {
             machineStream.syncTarget(device: key.device, machine: activeMachine)
         }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
@@ -179,6 +185,7 @@ struct ChatScreen: View {
             }
         }
         .onChange(of: scenePhase) {
+            if scenePhase != .active { machineStream.recording.stop() }
             if scenePhase == .active {
                 nearby.update(key, computer: observer.computer, setting: openNearby, model: model)
             } else {
@@ -245,6 +252,7 @@ struct ChatScreen: View {
             #endif
         }
         .onDisappear {
+            if !expandedMachine { machineStream.recording.stop() }
             observer.detach()
             if let store { model.fleet.closeChat(store) }
             nearby.stop()
@@ -526,6 +534,7 @@ struct ChatDocument: View {
                     store: store,
                     transcript: composerTranscript,
                     destination: terminal == nil ? .chat : .terminal,
+                    credit: observer.credit,
                     problem: $problem
                 )
                 .frame(maxWidth: Self.readableWidth + 40)
@@ -586,7 +595,7 @@ struct ChatDocument: View {
                         return error.localizedDescription
                     }
                 }
-                return await fleet.send(.prompt(text: text, attachments: []), to: key)
+                return await fleet.send(.prompt(text: text, shortcuts: model.shortcuts.hints), to: key)
             }
         )
     }

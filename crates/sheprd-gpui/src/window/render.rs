@@ -147,6 +147,7 @@ impl Render for SheprdWindow {
             font_size: self.config.terminal.size,
             cell_width,
             cell_height,
+            scrollbar_width: crate::scrollbar::width(cx),
             theme: self.terminal_theme().clone(),
             ground,
         };
@@ -706,7 +707,6 @@ impl Render for SheprdWindow {
             cx.notify();
         }
         let mut root = div()
-            .capture_key_down(cx.listener(Self::application_menu_shortcut))
             .capture_key_down(cx.listener(Self::capture_nested_tab_escape))
             .capture_key_down(cx.listener(Self::chrome_focus_key))
             .on_modifiers_changed(cx.listener(Self::double_shift_modifiers))

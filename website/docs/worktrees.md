@@ -50,9 +50,9 @@ For moving a worktree to another machine, see [Teleport](teleport.md).
 
 ## Creating a worktree
 
-Choose **New worktree** from a workspace's menu, or press Cmd-N (Ctrl+Shift+N on Linux and Windows) to open the New worktree dialog for the focused workspace. From a linked worktree, the new worktree starts from that worktree's branch.
+Choose **New worktree** from a workspace's menu, or press Cmd-N (Ctrl+Shift+N on Linux and Windows) to create a worktree for the focused workspace. In Moonframe, **New worktree** opens in its own resizable window. You can keep using the main window while you draft the first prompt. From a linked worktree, the new worktree starts from that worktree's branch.
 
-- The dialog opens on the **Branch** field with a proposed name selected, so typing replaces it. Characters Git does not allow in a branch name become a dash as you type.
+- The **Branch** field starts with a proposed name. Characters Git does not allow in a branch name become a dash as you type.
 - **Backend** shows what will open the checkout. Choose **Herdr**, **T3 Code**, or **tmux** when available on the destination host. Sheprd remembers your last choice and defaults to Herdr. Herdr uses Herdr 2 when available and falls back to Herdr 1. The tmux option requires a build with the `tmux` feature. T3 Code opens a thread in the checkout through a paired server on that host. Pair once with `sheprd-t3 pair --token-file ~/.sheprd-t3-token`.
 - **Name** is optional. Left empty, the daemon picks the workspace name. A name you type also shapes the proposed branch: "Fix login" proposes `worktree/fix-login`, until you edit the branch yourself.
 - A branch that already exists is checked out as it is. One still checked out in another worktree is refused with Git's message.
@@ -68,11 +68,13 @@ Herdr 2 (herdr-core) and tmux keep no worktrees, so in a workspace Sheprd keeps 
 
 ## Where a new worktree opens
 
-The New worktree dialog's **Opens in** row chooses what the new checkout's first pane shows: **Terminal**, a plain shell, or one of the agents installed on the host, such as `claude` or `codex`. Sheprd starts the agent in that shell once the checkout exists, even if you closed the dialog while it was being created.
+In **New worktree**, choose a shell or a terminal agent under **Terminal**, or pick an agent under **Chat** to open an ACP chat. With **Herdr**, you can enter a **First prompt**. **Create and send** starts the selected agent in the new checkout and sends that prompt, even if you close the dialog while the checkout is being created.
 
-The agents are looked up on the host when the dialog opens. Your choice is offered first next time, in every window and after a restart; if the host lacks it, the dialog falls back to Terminal. If the agent fails to start, the window says so and the shell stays open in the new checkout.
+**Where** shows **Local** first and selects it by default when this computer is available. Otherwise the current host stays selected. Choosing another host keeps it visible, even if you picked it from **More hosts**.
 
-> **Note.** The **Opens in** row is not shown on a Windows client, for WSL distributions, or when the dialog creates the checkout on another host.
+Changing **Where** refreshes the agents for that host and keeps your selection if it’s available there. If the host lacks the agent, the dialog falls back to Terminal and keeps the prompt in the form so you can pick another agent. Sheprd remembers your last choice across windows and restarts.
+
+The agent picker is unavailable on Windows clients, for WSL distributions, and for new machines that have yet to be provisioned.
 
 ## Worktree scripts
 

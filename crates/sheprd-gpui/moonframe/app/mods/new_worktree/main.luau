@@ -335,7 +335,11 @@ return mod {
 			open = true, place = "center", backdrop = true,
 			width = WIDTH, height = HEIGHT,
 			dismiss = send("cancel"), to = SHEPRD,
-			keys = { escape = send("cancel") },
+			keys = {
+				escape = send("cancel"),
+				["cmd-enter"] = send("submit"),
+				["ctrl-enter"] = send("submit"),
+			},
 			content = ui.column {
 				class = "nw-dialog", gap = "none", grow = true,
 				ui.row {

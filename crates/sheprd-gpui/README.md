@@ -2674,6 +2674,10 @@ For T3 Code, pair once on the destination host with
 in the new checkout and opens it as a chat. The dialog choice applies to this
 creation and leaves the terminal preference in Settings intact.
 
+With an agent selected and a first prompt entered, press **Cmd+Enter** or
+**Ctrl+Enter** anywhere in the new branch form to **Create and send**.
+In the prompt, **Enter** also submits and **Shift+Enter** adds a line.
+
 The New worktree dialog's **Opens in** row of icons chooses what the checkout's
 first pane shows: **Terminal**, the shell Herdr opens there, or one of the
 agents installed on the host, such as `claude` or `codex`, which the window

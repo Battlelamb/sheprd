@@ -182,6 +182,7 @@ fn the_skill_teaches_background_previews_the_kit_and_page_results() {
         "sheprd browser example",
         "sheprd space create",
         "sheprd chat new --new-space NAME --json",
+        "sheprd worktree create BRANCH --base BASE --agent AGENT --yes --json",
     ] {
         assert!(SKILL.contains(taught), "{taught}");
     }

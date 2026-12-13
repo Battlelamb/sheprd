@@ -3,7 +3,7 @@
 //! `app.sheprd_new_worktree`, and the edits it sends back.
 use crate::embed::NewWorktreeEdit;
 use crate::luau_window::{Action, Data, action};
-use moonframe::moonframe_core::{Node, Roots, Workspace};
+use moonframe::moonframe_core::{Node, Pressed, Roots, Workspace};
 
 fn data(value: &serde_json::Value) -> Data {
     match value {
@@ -93,6 +93,31 @@ fn the_mod_draws_the_form_from_sheprds_state() -> anyhow::Result<()> {
         .unwrap_or_else(|| panic!("missing the new_worktree mod"));
     assert!(slot.error().is_none(), "{:?}", slot.error());
     let view = slot.view().unwrap_or_else(|| panic!("missing its view"));
+    let Node::Overlay(dialog) = view else {
+        panic!("expected the worktree dialog");
+    };
+    assert_eq!(dialog.to.as_deref(), Some("provider:sheprd"));
+    for (cmd, ctrl, shift) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let key = Pressed {
+            key: "enter",
+            text: None,
+            cmd,
+            ctrl,
+            shift,
+            alt: false,
+        };
+        let message = dialog
+            .keys
+            .message(dialog.dismiss.as_ref(), &key, cmd, true);
+        assert_eq!(
+            message.and_then(action),
+            (!shift).then_some(Action::NewWorktree(NewWorktreeEdit::Submit))
+        );
+    }
     let debug = format!("{view:?}");
     // A key Moonframe does not know leaves a problem in its element's place.
     assert!(!debug.contains("Problem("), "{debug}");

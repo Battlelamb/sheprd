@@ -200,6 +200,14 @@ fn failing_ci_drafts_a_prompt_and_passing_ci_hides_the_card(cx: &mut TestAppCont
         cx.notify();
     });
     overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail").is_none());
+    let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail").is_some());
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail").is_none());
     let card = cx.debug_bounds("chat-home-ci").unwrap();
     cx.simulate_click(card.center(), Modifiers::default());
     overlay::poll(&view, &program, cx);
@@ -229,6 +237,11 @@ fn host_sheet_dismisses_and_a_stale_destination_never_sends_here(cx: &mut TestAp
     let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), Vec::new()), cx);
+    assert!(cx.debug_bounds("chat-home-host").is_none());
+    view.update(cx, |view, _| {
+        view.chats.pane_mut("w1:p1").unwrap().place = Some(Default::default())
+    });
+    overlay::poll(&view, &program, cx);
     let button = cx.debug_bounds("chat-home-host").unwrap();
     cx.simulate_click(button.center(), Modifiers::default());
     overlay::poll(&view, &program, cx);
@@ -239,11 +252,76 @@ fn host_sheet_dismisses_and_a_stale_destination_never_sends_here(cx: &mut TestAp
     view.update(cx, |view, cx| {
         let key = "w1:p1";
         let pane = view.chats.pane_mut(key).unwrap();
-        pane.place.host = Some(("missing".into(), ConnectTarget::Local));
+        pane.place.as_mut().unwrap().host = Some(("missing".into(), ConnectTarget::Local));
         let input = pane.composer.clone().unwrap();
         input.update(cx, |input, cx| input.set_text_at("keep me", 7, cx));
         view.submit_chat_prompt(key, &input, cx);
         assert_eq!(input.read(cx).text(), "keep me");
         assert!(view.chats.pane(key).unwrap().error.is_some());
     });
+}
+
+#[gpui::test]
+fn startup_keeps_the_composer_in_place_until_enter(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = overlay::attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(Transcript::new("Claude")),
+        },
+        cx,
+    );
+    assert!(cx.debug_bounds("chat-home").is_some());
+    let start = cx.debug_bounds("chat-composer").unwrap();
+    cx.simulate_input("first task");
+    send(
+        &mut stream,
+        &change(
+            Change::Status {
+                status: Status::Idle,
+            },
+            cursor(1, 1),
+        ),
+    );
+    wait_until(|| {
+        overlay::poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane("w1:p1")
+                .unwrap()
+                .session
+                .transcript()
+                .status
+                == Status::Idle
+        })
+    });
+    assert_eq!(start.top(), cx.debug_bounds("chat-composer").unwrap().top());
+    cx.simulate_keystrokes("enter");
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-home").is_none());
+    assert!(cx.debug_bounds("chat-empty").is_none());
+    // Hold the first frame without depending on the speed of a draw.
+    view.update(cx, |view, cx| {
+        let chat = view.chats.pane_mut("w1:p1").unwrap();
+        assert!(chat.home_sent.is_some());
+        chat.home_sent = Some(crate::motion::now() + Duration::from_secs(60));
+        cx.set_reduce_motion(false);
+    });
+    overlay::poll(&view, &program, cx);
+    assert_eq!(start.top(), cx.debug_bounds("chat-composer").unwrap().top());
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    overlay::poll(&view, &program, cx);
+    let bottom = cx.debug_bounds("chat-composer").unwrap().top();
+    assert!(bottom > start.top());
+    view.update(cx, |view, cx| {
+        cx.set_reduce_motion(false);
+        view.chats.pane_mut("w1:p1").unwrap().home_sent =
+            Some(crate::motion::now() - crate::motion::ENTER);
+    });
+    overlay::poll(&view, &program, cx);
+    assert_eq!(bottom, cx.debug_bounds("chat-composer").unwrap().top());
+    assert!(cx.update(|window, cx| view.read(cx).chat_focused(window, cx)));
 }

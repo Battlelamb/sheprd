@@ -514,10 +514,8 @@ impl SheprdWindow {
         }
     }
 
-    /// Keys the new worktree dialog owns beyond typing: Tab between the
-    /// form's fields, Ctrl-Tab through the strip, and the listings' rows.
-    /// Reports whether the key was consumed, so the branch form keeps its
-    /// existing handling untouched.
+    /// Handles form submission shortcuts, Tab between fields, Ctrl-Tab
+    /// through the strip, and navigation in the listings.
     pub(super) fn worktree_source_key(
         &mut self,
         event: &KeyDownEvent,
@@ -535,7 +533,7 @@ impl SheprdWindow {
         {
             return false;
         }
-        // A composition in either text field owns Tab until it commits.
+        // A composition owns Tab and Enter until it commits.
         if self.menu.worktree.as_ref().is_some_and(|source| {
             source.search.read(cx).is_composing()
                 || source.name.read(cx).is_composing()
@@ -545,6 +543,21 @@ impl SheprdWindow {
         }
         let modifiers = event.keystroke.modifiers;
         let mut key = event.keystroke.key.as_str();
+        // Create and send works from the whole form. An open base picker
+        // or a listing keeps its own Enter handling.
+        if key == "enter"
+            && (modifiers == Modifiers::command() || modifiers == Modifiers::control())
+            && self
+                .menu
+                .worktree
+                .as_ref()
+                .is_some_and(|source| source.tab == Tab::New && !source.base.listing())
+        {
+            if !event.is_held {
+                self.submit_workspace_dialog(window, cx);
+            }
+            return true;
+        }
         if key == "tab" {
             if modifiers.alt || modifiers.platform {
                 return false;

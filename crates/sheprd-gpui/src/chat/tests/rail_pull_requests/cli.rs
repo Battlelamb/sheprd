@@ -138,7 +138,11 @@ fn confirm(cx: &mut TestAppContext, login: &str) -> (String, Vec<(bool, Value)>)
 }
 
 fn answer(mut stream: TcpStream, cli: &str) -> (bool, Value) {
+    // On macOS the accepted socket inherits the listener's nonblocking mode.
+    // Wait for the request even when accept wins the race with the first write.
+    stream.set_nonblocking(false).unwrap();
     stream.set_read_timeout(Some(WAIT)).unwrap();
+    stream.set_write_timeout(Some(WAIT)).unwrap();
     let mut reader = BufReader::new(&stream);
     let mut length = 0;
     let mut used_cli = false;

@@ -94,14 +94,6 @@ impl SheprdWindow {
         let shift_only =
             modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
         let plain = !modifiers.modified();
-        // ⌘ on macOS, Ctrl elsewhere, alone.
-        let secondary = !modifiers.shift
-            && !modifiers.alt
-            && if cfg!(target_os = "macos") {
-                modifiers.platform && !modifiers.control
-            } else {
-                modifiers.control && !modifiers.platform
-            };
         match event.keystroke.key.as_str() {
             "enter" if shift_only => {
                 prompt.update(cx, |input, cx| {
@@ -115,7 +107,7 @@ impl SheprdWindow {
                 cx.stop_propagation();
                 window.prevent_default();
                 // A key held across the dialog's opening cannot create.
-                if (plain || secondary) && !event.is_held {
+                if plain && !event.is_held {
                     self.submit_workspace_dialog(window, cx);
                 }
                 true

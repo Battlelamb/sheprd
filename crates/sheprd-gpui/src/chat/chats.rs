@@ -136,7 +136,9 @@ pub(crate) struct ChatPane {
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
     pub(crate) rail_state: super::rail_state::RailPanelState,
-    pub(super) place: super::home::Place,
+    /// Only a global launcher can choose a destination. Pane chats are already there.
+    pub(super) place: Option<super::home::Place>,
+    pub(super) home_sent: Option<Instant>,
     /// The `/resume` picker's project folders, found when it opens.
     pub(crate) resume: super::resume::Picker,
     /// A read-only overlay owns the keyboard without installing an input handler.
@@ -304,7 +306,8 @@ impl ChatPane {
             #[cfg(feature = "integration-test")]
             preview: false,
             rail: true,
-            place: Default::default(),
+            place: None,
+            home_sent: None,
             resume: Default::default(),
             rail_folds: Default::default(),
             rail_state: Default::default(),

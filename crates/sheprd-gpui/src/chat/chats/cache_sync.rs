@@ -45,7 +45,10 @@ impl ChatPane {
         cached: CachedTranscript,
         shown: bool,
     ) -> bool {
-        if self.session.synced() {
+        // An empty local snapshot can predate a first turn on another
+        // device. Wait for the live transcript instead of flashing home.
+        if self.session.synced() || (self.target.is_local() && cached.transcript.entries.is_empty())
+        {
             return false;
         }
         self.session

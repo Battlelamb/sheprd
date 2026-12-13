@@ -2,21 +2,27 @@
 //! as its id so an edited device cannot receive a draft meant for another.
 
 use super::{ChatPane, Menu, icon};
+use crate::chat::home::Place;
 use crate::{SheprdWindow, config::corners, dispatch, i18n::fl, notifications::safe_text};
 use gpui::{prelude::*, *};
 
 impl SheprdWindow {
     pub(crate) fn home_hosts_open(&self) -> bool {
-        self.chats
-            .panes()
-            .any(|chat| chat.menu == Some(Menu::HomeHosts) && chat.shows_home())
+        self.chats.panes().any(|chat| {
+            chat.place.is_some() && chat.menu == Some(Menu::HomeHosts) && chat.shows_home()
+        })
     }
 
-    pub(super) fn home_location(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Div {
+    pub(super) fn home_location(
+        &self,
+        chat: &ChatPane,
+        place: &Place,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = &self.theme;
         let ready = self.home_workspace(chat).is_some()
             && Self::home_agent(chat.session.transcript()).is_some();
-        let host = match &chat.place.host {
+        let host = match &place.host {
             Some((id, target)) => self
                 .endpoints
                 .iter()
@@ -68,7 +74,7 @@ impl SheprdWindow {
         .into_iter()
         .map(|(worktree, id, label)| {
             let key = chat.target.pane_id.clone();
-            let selected = chat.place.worktree == worktree;
+            let selected = place.worktree == worktree;
             let enabled = !worktree || ready;
             div()
                 .id(id)
@@ -86,8 +92,10 @@ impl SheprdWindow {
                         .hover(|row| row.bg(rgb(theme.active)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(pane) = this.chats.pane_mut(&key) {
-                                pane.place.worktree = worktree;
+                            if let Some(pane) = this.chats.pane_mut(&key)
+                                && let Some(place) = &mut pane.place
+                            {
+                                place.worktree = worktree;
                                 pane.menu = None;
                                 pane.error = None;
                                 cx.notify();
@@ -114,7 +122,7 @@ impl SheprdWindow {
             )
     }
 
-    pub(super) fn home_hosts(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Div {
+    pub(super) fn home_hosts(&self, chat: &ChatPane, place: &Place, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let repo = self
             .home_project(chat)
@@ -132,8 +140,7 @@ impl SheprdWindow {
                     .iter()
                     .find(|ep| ep.id == candidate.endpoint_id)
                     .map(|ep| ep.connection.target.clone());
-                let selected = chat
-                    .place
+                let selected = place
                     .host
                     .as_ref()
                     .map_or(candidate.current, |(id, route)| {
@@ -187,8 +194,10 @@ impl SheprdWindow {
                     .when(!enabled, |row| row.opacity(0.55).cursor_default())
                     .when(enabled, |row| {
                         row.on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(pane) = this.chats.pane_mut(&key) {
-                                pane.place.host = host.clone();
+                            if let Some(pane) = this.chats.pane_mut(&key)
+                                && let Some(place) = &mut pane.place
+                            {
+                                place.host = host.clone();
                                 pane.error = None;
                             }
                             this.toggle_chat_menu(&key, Menu::HomeHosts, window, cx);

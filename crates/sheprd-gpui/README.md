@@ -163,12 +163,13 @@ are not restored. Geometry is stored in `window-state.json` under
 (`%LOCALAPPDATA%\herdr\gpui` on Windows when `HOME` is unset). Native
 test modes skip this state. Up to 64 main windows are restored.
 
-The Rust GitHub updater verifies signed archive manifests and presents a shared
-GPUI panel through **app updates** in the sidebar menu or **Herdr > Check for
-Updates...**. Background offers change the status version label without taking
-focus. **Download** and **Install Update** are separate approvals; closing the
-panel does not cancel work. Explicit **Cancel** requests cancellation.
-The panel shows archive download progress and an animated bar for work without a
+The Rust GitHub updater verifies signed archive manifests. Open the separate,
+resizable **App Updates** window from the status bar version, the sidebar menu,
+or **Check for Updates...**. You can keep using the workspace while it is open.
+Background offers change the status version label without taking focus.
+With automatic updates off, **Download** and **Install Update** are separate
+approvals. Closing the window leaves work running. **Cancel** requests cancellation.
+The window shows archive download progress and an animated bar for work without a
 known percentage. Homebrew-managed installs use `brew upgrade --cask` on their cask;
 if the installed version is behind the offer, `brew update` refreshes metadata
 before one retry. Linux distribution installs download the signed package matching
@@ -2674,6 +2675,10 @@ For T3 Code, pair once on the destination host with
 in the new checkout and opens it as a chat. The dialog choice applies to this
 creation and leaves the terminal preference in Settings intact.
 
+With an agent selected and a first prompt entered, press **Cmd+Enter** or
+**Ctrl+Enter** anywhere in the new branch form to **Create and send**.
+In the prompt, **Enter** also submits and **Shift+Enter** adds a line.
+
 The New worktree dialog's **Opens in** row of icons chooses what the checkout's
 first pane shows: **Terminal**, the shell Herdr opens there, or one of the
 agents installed on the host, such as `claude` or `codex`, which the window
@@ -4016,18 +4021,15 @@ button for the agent last started, the others sliding out beside it; `off`
 hides them. Settings > General picks one while ACP chats are on, and
 `sheprd config set chat.launcher beside` sets it from a script.
 
-**Chat home.** An empty local chat opens with **What should we work on?**
-The row under the composer shows the current computer, branch when known,
-and the agent’s mode. Click the mode to see permissions, or press Shift+Tab
-in an idle local composer to cycle modes. **Here** sends to this chat.
-Choose **New worktree** to branch from the displayed base, or click the
-computer to choose another online host. **Here** on another host uses the
-repository’s main checkout there. The new chat uses herdr-core and carries
-the current agent and settings. For a new worktree, Sheprd waits up to
-five minutes for setup on the destination, including the trust decision.
-The agent starts when setup succeeds, you skip it, or there is no script.
-The draft stays until the new chat accepts it. A launch failure can leave
-a checkout or chat open on the destination.
+**Chat home.** A new local chat opens with **What should we work on?**
+You can type while the agent starts. The composer stays centered until
+you send your first prompt, then moves to the bottom of the conversation.
+The right sidebar starts closed on this screen. Use its header button
+to open it. Prompts go to the current chat on its current computer and
+checkout. The row under the composer shows the branch when known and
+the agent’s mode. Click the mode to see permissions, or press Shift+Tab
+in an idle local composer to cycle modes.
+
 The command `sheprd worktree create --agent codex --prompt "Run the tests" --yes`
 starts a worktree chat in the background.
 

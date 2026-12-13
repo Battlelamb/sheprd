@@ -31,11 +31,10 @@ impl ChatPane {
         self.target.is_local()
             && self.session.synced()
             && self.input() == ChatInput::Composer
-            && transcript.status == Status::Idle
-            && transcript.entries.is_empty()
-            && transcript.queued.is_empty()
-            && transcript.turn.is_none()
-            && !transcript.truncated
+            && matches!(transcript.status, Status::Starting | Status::Idle)
+            && transcript.auth.is_none()
+            && transcript.permissions.is_empty()
+            && self.session.before_first_prompt()
     }
 }
 

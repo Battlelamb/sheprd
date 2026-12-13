@@ -29,6 +29,9 @@ fn every_layout_marks_each_setting(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let mut transcript = Transcript::new("Claude");
+    // Home puts permissions under the composer. Exercise the in-chat row.
+    transcript.entries.push(agent(1, "Ready."));
+    transcript.status = Status::Idle;
     transcript.options = vec![
         select(
             "model",

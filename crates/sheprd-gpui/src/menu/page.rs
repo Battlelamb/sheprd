@@ -27,7 +27,6 @@ pub(crate) enum Page {
     Application,
     /// The one-time offer to move `Herdr.app` to `Sheprd.app`.
     AppRename,
-    AppUpdate,
     /// Approving an automation script, or enabling automations on a host.
     Automation,
     /// The account menu's Azure DevOps tokens, beside GitHub's and GitLab's.

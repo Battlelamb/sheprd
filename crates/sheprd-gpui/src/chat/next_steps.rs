@@ -170,6 +170,8 @@ pub(crate) struct Suggestion {
 pub(crate) fn history(transcript: &Transcript, shortcuts: &TextShortcuts) -> Vec<Suggestion> {
     const LIMIT: usize = 100;
     let mut rows = Vec::new();
+    // A reply can span several agent entries. They all share the same
+    // following prompt until the reverse scan reaches another user entry.
     let mut next_prompt = None;
     for entry in transcript.entries.iter().rev() {
         match &entry.kind {
@@ -189,7 +191,6 @@ pub(crate) fn history(transcript: &Transcript, shortcuts: &TextShortcuts) -> Vec
                         return rows;
                     }
                 }
-                next_prompt = None;
             }
             _ => {}
         }

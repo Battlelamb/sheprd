@@ -9,6 +9,38 @@ fn reply(id: u64, text: &str) -> Entry {
     }
 }
 
+fn prompt(id: u64, text: &str) -> Entry {
+    Entry {
+        id: EntryId(id),
+        kind: EntryKind::User {
+            text: text.into(),
+            files: 0,
+            note: None,
+            guest: None,
+        },
+    }
+}
+
+#[test]
+fn split_replies_match_only_the_next_user_prompt() {
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![
+        reply(1, "::next Deploy"),
+        prompt(2, "Review the changes"),
+        reply(3, "::next Run tests"),
+        reply(4, "One more thing."),
+        prompt(5, "Run tests"),
+        prompt(6, "Deploy"),
+    ];
+    let rows = history(&transcript, &TextShortcuts::default());
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.chip.label.as_str(), row.sent))
+            .collect::<Vec<_>>(),
+        [("Run tests", true), ("Deploy", false)]
+    );
+}
+
 #[test]
 fn history_keeps_the_other_choices_and_marks_the_exact_followup() {
     let mut transcript = Transcript::new("Claude");
@@ -17,15 +49,7 @@ fn history_keeps_the_other_choices_and_marks_the_exact_followup() {
             1,
             "~~~\n::next Example\n~~~\n::next Commit\n::next Run it\n::next Again",
         ),
-        Entry {
-            id: EntryId(2),
-            kind: EntryKind::User {
-                text: "Commit".into(),
-                files: 0,
-                note: None,
-                guest: None,
-            },
-        },
+        prompt(2, "Commit"),
         reply(3, "::next Again\n::next Push"),
         reply(4, "Nothing else."),
     ];

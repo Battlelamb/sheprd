@@ -14,3 +14,4 @@ chat-shortcuts-palette-all = 查看全部
 chat-shortcuts-palette-skills = 技能
 chat-shortcuts-palette-model = 更改模型
 chat-shortcuts-palette-wait = 本轮结束后可用
+chat-shortcuts-palette-standalone = 请先发送或清空草稿和附件

@@ -48,8 +48,15 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
             || (!inline && detail.localizedCaseInsensitiveContains(query))
     }
 
-    public func applying(to draft: String) -> String {
-        if Self.slashQuery(draft) != nil { return insertion }
+    /// Codex accepts these two commands only as the whole prompt.
+    public func applying(to draft: String, agent: String, hasAttachments: Bool = false) -> String? {
+        let query = Self.slashQuery(draft)
+        if tab == .commands, agent.lowercased() == "codex", title == "/review" || title == "/compact" {
+            guard !hasAttachments else { return nil }
+            if draft.allSatisfy({ $0.isWhitespace }) { return insertion }
+            guard let query, matches(query, inline: true) else { return nil }
+        }
+        if query != nil { return insertion }
         if opensSession { return draft }
         if tab == .shortcuts {
             return draft + (draft.last?.isWhitespace == false ? " " : "") + insertion

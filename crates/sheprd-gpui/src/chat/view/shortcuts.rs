@@ -207,12 +207,9 @@ impl SheprdWindow {
                 fl!("chat-shortcuts-palette-model"),
             ),
         };
-        let waiting = row.waiting(chat);
-        let detail = if waiting {
-            fl!("chat-shortcuts-palette-wait")
-        } else {
-            detail
-        };
+        let reason = row.unavailable(chat, cx);
+        let disabled = reason.is_some();
+        let detail = reason.unwrap_or(detail);
         let mark = match row {
             Completion::Shortcut(s) => shortcut_mark(
                 if browser {
@@ -249,8 +246,8 @@ impl SheprdWindow {
             .h(self.chat_small_text() + px(15.))
             .px(px(8.))
             .rounded(px(corners::SMALL))
-            .when(waiting, |row| row.opacity(0.65))
-            .when(!waiting, |row| {
+            .when(disabled, |row| row.opacity(0.65))
+            .when(!disabled, |row| {
                 row.cursor_pointer().hover(|row| row.bg(rgb(theme.active)))
             })
             .when(selected, |row| row.bg(rgb(theme.active)))
@@ -300,7 +297,7 @@ impl SheprdWindow {
                 div()
                     .flex_none()
                     .text_color(rgb(theme.subtext()))
-                    .child(if waiting {
+                    .child(if disabled {
                         ""
                     } else if matches!(row, Completion::Shortcut(_) | Completion::Command(_)) {
                         "↖"

@@ -819,6 +819,7 @@ fun ChatScreen(
             val browse = composerActions(
                 fleet, settings, transcript, draft, picker.takeIf { contextScope != null && !sending },
                 full = pickedImages.size >= MAX_CHAT_PICTURES || pasting || sending,
+                hasAttachments = pickedImages.isNotEmpty() || contexts.isNotEmpty() || pasting,
                 onPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 onCapture = { uri ->
                     pickedImages = withPictures(pickedImages, listOf(uri))

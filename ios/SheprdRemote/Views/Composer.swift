@@ -368,8 +368,13 @@ struct Composer: View {
 
     private func pick(_ row: ComposerChoice) {
         guard choices.contains(row) else { return }
+        guard let text = row.applying(to: draft, agent: transcript.agent,
+                                      hasAttachments: !pictures.isEmpty || !contexts.isEmpty) else {
+            problem = "Send or clear your draft and attachments before using \(row.title)."
+            return
+        }
         if let shortcut = row.shortcut { model.shortcuts.recordUse(shortcut.id) }
-        draft = row.applying(to: draft)
+        draft = text
         if row.opensSession {
             focused = false
             openSession?()

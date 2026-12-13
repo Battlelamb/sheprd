@@ -32,6 +32,7 @@ internal fun composerActions(
     draft: String,
     picker: DraftPicker?,
     full: Boolean,
+    hasAttachments: Boolean,
     onPhotos: () -> Unit,
     onCapture: (Uri) -> Unit,
     onPaste: () -> Unit,
@@ -63,6 +64,11 @@ internal fun composerActions(
         ComposerChoice.choices(transcript?.commands.orEmpty(), settings.shortcuts.usable(), session, model)
     }
     fun pick(row: ComposerChoice) {
+        val text = row.applyingTo(draft, transcript?.agent.orEmpty(), hasAttachments)
+        if (text == null) {
+            fleet.notify("Send or clear your draft and attachments before using ${row.title}.")
+            return
+        }
         row.shortcut?.let { shortcut ->
             scope.launch {
                 fleet.repository.updateSettings { s ->
@@ -70,7 +76,6 @@ internal fun composerActions(
                 }
             }
         }
-        val text = row.applyingTo(draft)
         if (picker != null) picker.field = TextFieldValue(text, TextRange(text.length))
         onText(text, !row.opensSession)
         if (row.opensSession) onSession()

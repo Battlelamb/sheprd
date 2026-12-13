@@ -12,10 +12,18 @@ data class ComposerChoice(
 
     val opensSession get() = insertion.isEmpty()
 
-    fun applyingTo(draft: String): String = when {
-        slashQuery(draft) != null -> insertion
-        shortcut != null -> shortcut.appendedTo(draft)
-        else -> insertion + draft
+    /** Codex accepts these two commands only as the whole prompt. */
+    fun applyingTo(draft: String, agent: String, hasAttachments: Boolean = false): String? {
+        val query = slashQuery(draft)
+        if (tab == Tab.Commands && agent.equals("codex", ignoreCase = true) && (title == "/review" || title == "/compact")) {
+            if (hasAttachments || !(draft.isBlank() || (query != null && matches(query, inline = true)))) return null
+            return insertion
+        }
+        return when {
+            query != null -> insertion
+            shortcut != null -> shortcut.appendedTo(draft)
+            else -> insertion + draft
+        }
     }
 
     fun matches(query: String, inline: Boolean) =

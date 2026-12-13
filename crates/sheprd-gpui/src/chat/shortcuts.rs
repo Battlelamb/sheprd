@@ -7,6 +7,7 @@ use crate::{
         next_steps, resume,
         view::sign_in,
     },
+    i18n::fl,
     text_shortcuts::{self, Store},
 };
 use gpui::{prelude::*, *};
@@ -47,10 +48,29 @@ impl Completion<'_> {
         }
     }
 
-    pub(super) fn waiting(self, chat: &ChatPane) -> bool {
-        matches!(self, Self::Command(_))
-            && self.category() == Category::Commands
-            && chat.session.transcript().status == Status::Working
+    pub(super) fn unavailable(self, chat: &ChatPane, cx: &App) -> Option<String> {
+        let Self::Command(command) = self else {
+            return None;
+        };
+        if self.category() == Category::Skills {
+            return None;
+        }
+        let transcript = chat.session.transcript();
+        if transcript.status == Status::Working {
+            return Some(fl!("chat-shortcuts-palette-wait"));
+        }
+        if transcript.agent.eq_ignore_ascii_case("codex")
+            && matches!(command.name.as_str(), "review" | "compact")
+        {
+            let draft = chat.composer.as_ref()?.read(cx).text();
+            if !chat.attachments.is_empty()
+                || chat.uploading > 0
+                || (!chat.replaces_query(draft) && !draft.trim().is_empty())
+            {
+                return Some(fl!("chat-shortcuts-palette-standalone"));
+            }
+        }
+        None
     }
 
     pub(super) fn choice(self) -> Choice {
@@ -197,6 +217,10 @@ impl ChatPane {
     pub(super) fn reset_palette_selection(&mut self) {
         self.completion = 0;
         self.palette.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    fn replaces_query(&self, draft: &str) -> bool {
+        self.menu.is_none() || self.palette.slash_draft.as_deref() == Some(draft)
     }
 
     pub(super) fn palette_rows<'a>(
@@ -363,12 +387,12 @@ impl SheprdWindow {
         let Some(input) = pane.composer.clone() else {
             return;
         };
-        if row.waiting(pane) {
+        if row.unavailable(pane, cx).is_some() {
             return;
         }
         let browser = pane.menu == Some(Menu::Shortcuts);
         let draft = input.read(cx).text();
-        let replace = !browser || pane.palette.slash_draft.as_deref() == Some(draft);
+        let replace = pane.replaces_query(draft);
         let base = if replace { "" } else { draft };
         let (next, used) = match row {
             Completion::Suggestions => return self.open_chat_suggestions(pane_id, window, cx),

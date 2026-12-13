@@ -678,6 +678,46 @@ fn slash_navigation_dismisses_then_replaces_only_the_query(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn standalone_codex_commands_keep_drafts_and_attachments(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut snapshot = with_skills();
+    if let ServerMessage::Snapshot { transcript, .. } = &mut snapshot {
+        transcript.agent = "Codex".into();
+    }
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    cx.simulate_input("Explain this");
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+    click(cx, "chat-completion-0");
+    cx.simulate_keystrokes("enter escape");
+    poll(&view, &program, cx);
+    assert_eq!(draft(&view, cx), "Explain this");
+
+    let field = view.read_with(cx, |v, _| {
+        v.chats.pane("w1:p1").unwrap().composer.clone().unwrap()
+    });
+    field.update(cx, |field, cx| field.clear(cx));
+    cx.simulate_input("/co");
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(draft(&view, cx), "/compact ");
+    field.update(cx, |field, cx| field.clear(cx));
+    view.update(cx, |v, _| {
+        v.chats
+            .pane_mut("w1:p1")
+            .unwrap()
+            .attachments
+            .push("notes.md".into());
+    });
+    cx.simulate_input("/rev");
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(draft(&view, cx), "/rev");
+    assert!(cx.debug_bounds("chat-attachment-0").is_some());
+}
+
+#[gpui::test]
 fn busy_commands_wait_and_escape_keeps_the_turn_and_draft(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();

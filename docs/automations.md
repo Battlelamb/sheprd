@@ -315,7 +315,8 @@ It costs no tokens while it waits. Reading GitHub every 30 seconds, it:
 - asks Greptile for a review when none of the commit comes by itself within 10
   minutes (3 once CI is done), through `sheprd pr greptile` and your sign-in;
 - resolves the bot conversations the agent pushed a fix for or replied to;
-- merges once two reads in a row find everything passed, and only the commit it
+- merges once two reads in a row, with nothing pending between them, find
+  everything passed, and only the commit it
   read (`--match-head-commit`).
 
 The agent gets a turn only when there is something to fix. Except for
@@ -325,8 +326,9 @@ says what went wrong, and the open findings. When the agent pushes nothing, the
 failed jobs run again or Greptile is asked again, once.
 
 It stops and leaves the pull request to you when a person's conversation is
-open or a reviewer requested changes, when a commit arrives that it did not ask
-the agent for, when it is a draft, when no check runs, when the agent pushed no
+open, a person replied on a bot's finding, or a reviewer requested changes; when
+the pull request gets a commit other than the one the agent's own checkout made
+in a turn it asked for; when it is a draft, when no check runs, when the agent pushed no
 fix, or after `rounds` prompts. Its line (`log_tail`) says which. A panel in the
 right sidebar of the pull request's chats shows what it waits for and how it
 ended. Running it again is safe: it starts from where the pull request stands.

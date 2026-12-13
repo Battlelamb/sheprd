@@ -66,7 +66,16 @@ pub fn execute(context: &StepContext<'_>, log: &Path, land: Land, until: Until<'
     }
     let approved = current.borrow().clone();
     let (owner, name) = github::repo_slug(repo)?;
+    // Best effort: without it, no push can be told to be the agent's.
+    let checkout = agents::discover_open_agents(context.drive, until)
+        .ok()
+        .and_then(|open| {
+            open.into_iter()
+                .find(|found| found.pane == approved.agent)?
+                .cwd
+        });
     let run = Run {
+        checkout: checkout.as_deref(),
         context,
         log,
         land,
@@ -77,7 +86,7 @@ pub fn execute(context: &StepContext<'_>, log: &Path, land: Land, until: Until<'
         agent: approved.agent.clone(),
         approved: approved.head_sha,
     };
-    let mut panel = Panel::new(context, &run.agent, approved.number, until);
+    let mut panel = Panel::new(context, checkout.as_deref(), approved.number);
     let ended = run.go(&mut panel);
     let (ok, line) = match ended {
         Ok(Ending::Merged(line)) => (true, line),
@@ -107,6 +116,8 @@ struct Run<'a> {
     agent: String,
     /// The commit the person approved.
     approved: String,
+    /// Where the agent works.
+    checkout: Option<&'a Path>,
 }
 
 impl Run<'_> {
@@ -211,7 +222,7 @@ impl Run<'_> {
                     } else {
                         say(format!("the agent is fixing: {}", work.summary()));
                         self.ask(pr, &standing, &work, &jobs, memory.rounds())?;
-                        memory.answered(&work, seconds());
+                        memory.answered(&work, seconds(), self.local_head());
                     }
                 }
                 (Next::Merge, Some(pr)) => {
@@ -244,6 +255,19 @@ impl Run<'_> {
             land::State::Merged | land::State::Closed => None,
         };
         Ok(Some((pr, standing)))
+    }
+
+    /// The commit the agent's checkout is on, which a push it made in its
+    /// turn is.
+    fn local_head(&self) -> Option<String> {
+        let output = sheprd_client::new_command("git")
+            .arg("-C")
+            .arg(self.checkout?)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()?;
+        let head = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (output.status.success() && head.len() == 40).then_some(head)
     }
 
     fn rerun(&self, runs: &[u64]) -> Result<(), Error> {

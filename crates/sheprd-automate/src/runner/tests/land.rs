@@ -8,16 +8,17 @@ use sheprd_automation::report::RunInput;
 use std::{fs, path::PathBuf};
 
 const BEFORE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const AFTER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 const GH: &str = r#"#!/bin/sh
 echo "gh $*" | tr '\n' ' ' >> '{dir}/calls.txt'; echo >> '{dir}/calls.txt'
 sha=$(cat '{dir}/head'); state=$(cat '{dir}/state')
-case "$sha" in a*) ci=FAILURE; score=3 ;; *) ci=SUCCESS; score=5 ;; esac
+if [ "$sha" = '{before}' ]; then ci=FAILURE; score=3; else ci=SUCCESS; score=5; fi
 reviewed=$(cat '{dir}/reviewed')
 author='{"__typename":"Bot","login":"greptile-apps"}'
 summary="{\"id\":\"g\",\"updatedAt\":\"$reviewed\",\"author\":$author,\"body\":\"Confidence Score: $score/5\\nLast reviewed commit: [x](https://github.com/org/app/commit/$reviewed)\"}"
 case "$*" in
+  *"comments(last: 100, before"*)
+    printf '%s\n' '{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"comments":{"pageInfo":{"hasPreviousPage":false},"nodes":[]}}}}}' ;;
   *resolveReviewThread*) touch '{dir}/resolved'; printf '%s\n' '{"data":{}}' ;;
   *reviewThreads*)
     if [ -e '{dir}/resolved' ]; then threads=; else
@@ -41,7 +42,7 @@ case "$*" in
   *"status server"*) echo '{"status":"running","running":true}' ;;
   *"workspace list"*) echo '{"id":"1","result":{"workspaces":[]}}' ;;
   *"pane list"*) echo '{"id":"1","result":{"panes":[{"pane_id":"p12","cwd":"{worktree}","branch":"feat/pr12","agent":"claude","agent_status":"idle"}]}}' ;;
-  *"agent prompt"*) echo "$*" >> '{dir}/prompts.txt'; [ -e '{dir}/no-push' ] || echo {after} > '{dir}/head'
+  *"agent prompt"*) echo "$*" >> '{dir}/prompts.txt'; [ -e '{dir}/no-push' ] || { git -C '{worktree}' -c user.name=t -c user.email=t@e.x -c commit.gpgsign=false commit -q --allow-empty -m fix; git -C '{worktree}' rev-parse HEAD > '{dir}/head'; }
     echo '{"id":"1","result":{"type":"agent_prompted"}}' ;;
   *) echo '{"id":"1","error":{"code":"unknown","message":"not faked"}}' >&2; exit 1 ;;
 esac
@@ -82,7 +83,7 @@ impl Host {
                 &text
                     .replace("{dir}", dir.to_str().unwrap())
                     .replace("{worktree}", path)
-                    .replace("{after}", AFTER),
+                    .replace("{before}", BEFORE),
             );
             program
         };
@@ -183,7 +184,12 @@ fn an_approved_pr_is_fixed_in_one_turn_and_merged() {
     assert_eq!(ended.state, RunState::Completed, "{:?}", ended.detail);
     let (state, line) = host.step(run);
     assert_eq!(state, StepState::Succeeded, "{line}");
-    assert_eq!(line, "#12: merged at bbbbbbbbb, after 1 agent turn");
+    // The agent's own commit, made in its turn.
+    let after = host.read("head").trim().to_owned();
+    assert_eq!(
+        line,
+        format!("#12: merged at {}, after 1 agent turn", &after[..9])
+    );
 
     // One turn, with the log and the finding already in it.
     let prompts = host.read("prompts.txt");
@@ -202,7 +208,7 @@ fn an_approved_pr_is_fixed_in_one_turn_and_merged() {
     );
     assert!(calls.contains("thread=T1"), "{calls}");
     let merge =
-        format!("gh pr merge 12 --repo org/app --merge --match-head-commit {AFTER} --admin");
+        format!("gh pr merge 12 --repo org/app --merge --match-head-commit {after} --admin");
     assert_eq!(calls.matches(&merge).count(), 1, "{calls}");
     assert!(!calls.contains("run rerun"), "{calls}");
     assert_eq!(host.badge(), "merged");
@@ -240,4 +246,26 @@ fn an_agent_that_pushes_nothing_gives_it_back_to_the_person() {
     assert_eq!(calls.matches("run rerun 5 --failed").count(), 1, "{calls}");
     assert!(!calls.contains("pr merge"), "{calls}");
     assert_eq!(host.badge(), "needs you");
+}
+
+#[test]
+fn a_push_by_anyone_but_the_agent_is_never_merged() {
+    let host = Host::new();
+    // The agent's turn makes no commit; someone pushes meanwhile.
+    let herdr = host.settings.herdr.clone().unwrap();
+    let text = fs::read_to_string(&herdr).unwrap().replace(
+        "[ -e",
+        &format!(
+            "echo {} > '{}/head'; [ -e",
+            "c".repeat(40),
+            host.dir.display()
+        ),
+    );
+    fs::write(host.dir.join("no-push"), "").unwrap();
+    write_executable(&herdr, &text);
+    let (run, _) = host.run(Some(RunInput::pr_pane("p12")));
+    let (state, line) = host.step(run);
+    assert_eq!(state, StepState::Failed);
+    assert!(line.contains("which the agent did not make"), "{line}");
+    assert!(!host.read("calls.txt").contains("pr merge"));
 }

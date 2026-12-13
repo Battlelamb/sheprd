@@ -65,6 +65,7 @@ fn conversation(id: &str, by_bot: bool) -> Conversation {
         comment: 11,
         comments: 1,
         body: "a bug".to_owned(),
+        people: Vec::new(),
     }
 }
 
@@ -182,7 +183,7 @@ fn the_agent_s_push_is_approved_but_no_later_one() {
     let mut memory = memory();
     let (failing, red) = red("a");
     let asked = work(memory.next(Some(&failing), &red, 1));
-    memory.answered(&asked, 100);
+    memory.answered(&asked, 100, Some("b".to_owned()));
     // GitHub has not shown the push yet.
     assert!(waits(&memory.next(Some(&failing), &red, 101)));
     assert!(waits(&memory.next(Some(&pr("b")), &standing("b"), 130)));
@@ -198,7 +199,7 @@ fn a_failure_the_agent_leaves_alone_runs_again_once() {
     let mut memory = memory();
     let (failing, red) = red("a");
     let asked = work(memory.next(Some(&failing), &red, 1));
-    memory.answered(&asked, 100);
+    memory.answered(&asked, 100, None);
     assert_eq!(memory.next(Some(&failing), &red, 200), Next::Rerun(vec![1]));
     memory.reran(200);
     // GitHub still shows the old failure for a moment.
@@ -293,7 +294,7 @@ fn conversations_resolve_once_dealt_with() {
     };
     // Greptile gave 5/5 and still left findings: they count.
     let asked = work(memory.next(Some(&pr("a")), &open, 1));
-    memory.answered(&asked, 100);
+    memory.answered(&asked, 100, None);
     // It called T1 wrong and pushed nothing for T2.
     let mut replied = open.clone();
     replied.conversations[0].comments = 2;
@@ -304,12 +305,15 @@ fn conversations_resolve_once_dealt_with() {
     replied.conversations.remove(0);
     stopped(memory.next(Some(&pr("a")), &replied, 210));
     // Had it pushed, both would be dealt with; a new one would not.
+    let mut memory = self::memory();
+    let asked = work(memory.next(Some(&pr("a")), &open, 1));
+    memory.answered(&asked, 100, Some("b".to_owned()));
     let pushed = Standing {
         conversations: vec![conversation("T2", true), conversation("T3", true)],
         ..standing("b")
     };
     assert_eq!(
-        memory.next(Some(&pr("b")), &pushed, 220),
+        memory.next(Some(&pr("b")), &pushed, 400),
         Next::Resolve(vec!["T2".to_owned()])
     );
 }
@@ -322,7 +326,7 @@ fn a_low_score_the_agent_disputes_gets_one_more_review() {
         ..pr("a")
     };
     let asked = work(memory.next(Some(&low), &standing("a"), 1));
-    memory.answered(&asked, 100);
+    memory.answered(&asked, 100, None);
     assert_eq!(
         memory.next(Some(&low), &standing("a"), 200),
         Next::RequestReview
@@ -379,7 +383,7 @@ fn it_gives_up_after_its_rounds_and_without_an_agent() {
         let (failing, red) = red(head);
         let at = round as u64 * 1_000;
         let asked = work(memory.next(Some(&failing), &red, at));
-        memory.answered(&asked, at + 10);
+        memory.answered(&asked, at + 10, Some(["b", "c"][round].to_owned()));
     }
     let (failing, red) = red("c");
     let reason = stopped(memory.next(Some(&failing), &red, 3_000));
@@ -413,4 +417,45 @@ fn a_queued_merge_waits_and_one_put_out_stops() {
         ..standing("a")
     };
     assert_eq!(memory.next(None, &merged, DAY), Next::Merged);
+}
+
+#[test]
+fn only_the_agent_s_own_commit_is_approved_after_its_turn() {
+    // It pushed nothing; someone else did while the run waited.
+    let mut memory = memory();
+    let (failing, red) = red("a");
+    let asked = work(memory.next(Some(&failing), &red, 1));
+    memory.answered(&asked, 100, None);
+    let reason = stopped(memory.next(Some(&pr("x")), &standing("x"), 500));
+    assert!(reason.contains("which the agent did not make"), "{reason}");
+    // It pushed b; x came instead.
+    let mut memory = self::memory();
+    let asked = work(memory.next(Some(&failing), &red, 1));
+    memory.answered(&asked, 100, Some("b".to_owned()));
+    stopped(memory.next(Some(&pr("x")), &standing("x"), 120));
+}
+
+#[test]
+fn anything_but_green_between_the_two_looks_starts_the_wait_over() {
+    let mut memory = memory();
+    assert!(waits(&memory.next(Some(&pr("a")), &standing("a"), 0)));
+    let reviewing = PullRequest {
+        greptile_pending: true,
+        ..pr("a")
+    };
+    assert!(waits(&memory.next(Some(&reviewing), &standing("a"), 30)));
+    // Green again: a first look, not the second.
+    assert!(waits(&memory.next(Some(&pr("a")), &standing("a"), 60)));
+    assert_eq!(memory.next(Some(&pr("a")), &standing("a"), 90), Next::Merge);
+}
+
+#[test]
+fn a_person_s_reply_on_a_bot_finding_stops_it() {
+    let mut found = conversation("T1", true);
+    found.people = vec!["eve".to_owned()];
+    let open = Standing {
+        conversations: vec![found],
+        ..standing("a")
+    };
+    assert!(stopped(memory().next(Some(&pr("a")), &open, 1)).contains("eve replied"));
 }

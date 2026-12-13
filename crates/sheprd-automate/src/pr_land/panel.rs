@@ -3,7 +3,6 @@
 
 use super::decide::{Mark, Row};
 use crate::{
-    agents,
     rail_progress::{AUTO_PROGRESS_PREFIX, clean_label},
     steps::StepContext,
 };
@@ -11,7 +10,6 @@ use sheprd_chat_protocol::{
     RailBadge, RailCheckItem, RailComponent, RailPanel, RailSource, RailTone, WorktreeRailPanel,
     worktree_rail::{remove_in, resolve_worktree_root, upsert_in},
 };
-use sheprd_core_client::agent::Until;
 use std::path::{Path, PathBuf};
 
 /// The panel that says how the last one ended, replaced by the next.
@@ -26,13 +24,11 @@ pub struct Panel<'a> {
 }
 
 impl<'a> Panel<'a> {
-    pub fn new(context: &'a StepContext<'a>, agent: &str, number: u64, until: Until<'_>) -> Self {
+    /// In the chats of `checkout`, the agent's, or else of the run's worktree.
+    pub fn new(context: &'a StepContext<'a>, checkout: Option<&Path>, number: u64) -> Self {
         // Best effort, as every panel: a run goes on without one.
-        let cwd = agents::discover_open_agents(context.drive, until)
-            .ok()
-            .and_then(|open| open.into_iter().find(|found| found.pane == agent)?.cwd);
         let place = context.paths.worktree_rail.as_deref().and_then(|base| {
-            let dir = cwd.as_deref().or(context.worktree_cwd)?;
+            let dir = checkout.or(context.worktree_cwd)?;
             Some((base, resolve_worktree_root(dir)))
         });
         let panel = Self {

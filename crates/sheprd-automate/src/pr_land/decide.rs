@@ -116,6 +116,9 @@ struct Commit {
     seen_at: u64,
     /// When the agent finished a turn on it.
     answered_at: Option<u64>,
+    /// The commit the agent's checkout was on after that turn, when it
+    /// moved: the only push that turn may bring.
+    pushed: Option<String>,
     rerun_at: Option<u64>,
     requested: Option<Request>,
     /// Greptile was asked again after the agent answered without a push.
@@ -176,10 +179,12 @@ impl Memory {
         self.commit.rerun_at.is_none()
     }
 
-    /// The agent finished the turn it was asked for `work`.
-    pub fn answered(&mut self, work: &Work, now: u64) {
+    /// The agent finished the turn it was asked for `work`, its checkout
+    /// then on `local`, when that could be read.
+    pub fn answered(&mut self, work: &Work, now: u64, local: Option<String>) {
         self.rounds += 1;
         self.commit.answered_at = Some(now);
+        self.commit.pushed = local.filter(|local| *local != self.head);
         self.handed.extend(
             work.conversations
                 .iter()
@@ -208,6 +213,8 @@ impl Memory {
     }
 
     pub fn next(&mut self, pr: Option<&PullRequest>, standing: &Standing, now: u64) -> Next {
+        // Everything must pass on two reads in a row, with nothing between.
+        let green_at = self.commit.green_at.take();
         match standing.state {
             State::Merged => return Next::Merged,
             State::Closed => return Next::Stop("it was closed".to_owned()),
@@ -217,10 +224,12 @@ impl Memory {
             return Next::Wait("GitHub is updating the pull request".to_owned());
         };
         if pr.head_sha != self.head {
-            // Only a turn this run asked for may move what was approved.
-            if self.commit.answered_at.is_none() {
+            // Only the commit the agent's own checkout made in a turn this
+            // run asked for may move what was approved, not anyone's push.
+            if self.commit.pushed.as_deref() != Some(pr.head_sha.as_str()) {
                 return Next::Stop(format!(
-                    "it got the commit {} after you approved {}; run this again to approve it",
+                    "it got the commit {}, which the agent did not make, after you approved {}; \
+                     run this again to approve it",
                     short(&pr.head_sha),
                     short(&self.head)
                 ));
@@ -253,6 +262,16 @@ impl Memory {
                 theirs.author, theirs.path
             ));
         }
+        if let Some((found, person)) = standing
+            .conversations
+            .iter()
+            .find_map(|found| found.people.first().map(|person| (found, person)))
+        {
+            return Next::Stop(format!(
+                "{person} replied on the conversation on {}; a person's review is yours to settle",
+                found.path
+            ));
+        }
         let dealt_with = standing
             .conversations
             .iter()
@@ -268,13 +287,21 @@ impl Memory {
         if !dealt_with.is_empty() {
             return Next::Resolve(dealt_with);
         }
-        self.on_this_commit(pr, standing, now)
+        self.on_this_commit(pr, standing, now, green_at)
     }
 
-    fn on_this_commit(&mut self, pr: &PullRequest, standing: &Standing, now: u64) -> Next {
+    fn on_this_commit(
+        &mut self,
+        pr: &PullRequest,
+        standing: &Standing,
+        now: u64,
+        green_at: Option<u64>,
+    ) -> Next {
         let age = now.saturating_sub(self.commit.seen_at);
         let answered = self.commit.answered_at;
-        if answered.is_some_and(|at| now.saturating_sub(at) < SETTLES) {
+        if self.commit.pushed.is_some()
+            && answered.is_some_and(|at| now.saturating_sub(at) < SETTLES)
+        {
             return Next::Wait("waiting for the agent's push".to_owned());
         }
         if let Some(stuck) = latest(&standing.workflows).find(|run| {
@@ -368,14 +395,13 @@ impl Memory {
         if work.is_empty() {
             // GitHub lists checks and reviews as they come in, so one read
             // can look finished a moment before something else starts.
-            let first = *self.commit.green_at.get_or_insert(now);
+            let first = *self.commit.green_at.insert(green_at.unwrap_or(now));
             return if now.saturating_sub(first) < CONFIRMS {
                 Next::Wait("everything passed; looking once more before merging".to_owned())
             } else {
                 Next::Merge
             };
         }
-        self.commit.green_at = None;
         if answered.is_some() {
             return self.after_no_push(&work);
         }

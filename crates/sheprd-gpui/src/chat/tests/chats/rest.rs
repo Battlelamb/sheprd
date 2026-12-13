@@ -101,3 +101,36 @@ fn a_chat_off_screen_catches_up_its_view_once_it_shows() {
     assert_eq!(pane.list.item_count(), 2);
     assert_eq!(text(&harness.chats), ["ab", "c"]);
 }
+
+#[test]
+fn hidden_streaming_text_needs_no_redraw_until_shown_but_status_does() {
+    let mut harness = Harness::new();
+    let mut stream = harness.attach(cursor(1, 0), vec![agent(1, "a")]);
+    let now = harness.now;
+    send(&mut stream, &change(append(1, "b"), cursor(1, 1)));
+    wait_until(|| {
+        assert!(!harness.chats.poll(now, |_| false));
+        text(&harness.chats) == ["ab"]
+    });
+    assert!(harness.chats.poll(now, |_| true));
+    send(
+        &mut stream,
+        &change(
+            Change::Status {
+                status: Status::Working,
+            },
+            cursor(1, 2),
+        ),
+    );
+    wait_until(|| harness.chats.poll(now, |_| false));
+    assert_eq!(
+        harness
+            .chats
+            .pane("p1")
+            .unwrap()
+            .session
+            .transcript()
+            .status,
+        Status::Working
+    );
+}

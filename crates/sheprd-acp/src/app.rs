@@ -56,7 +56,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                 *agent,
                 options.load.as_deref(),
                 adapter(options),
-                cwd,
+                Some(cwd),
                 servers,
                 options.pi_program,
             );
@@ -104,7 +104,7 @@ fn builtin(
     agent: crate::agents::Agent,
     load: Option<&str>,
     adapter: bool,
-    cwd: &std::path::Path,
+    history_dir: Option<&std::path::Path>,
     servers: &[crate::mcp::Server],
     pi_program: Option<PiProgram>,
 ) -> Agent {
@@ -125,7 +125,7 @@ fn builtin(
                             .any(|server| server.name == crate::thread_mcp::NAME),
                     };
                 }
-                history = native_history(agent, load, cwd);
+                history = history_dir.and_then(|cwd| native_history(agent, load, cwd));
                 if matches!(agent, crate::agents::Agent::Claude) {
                     let set = std::env::var_os(crate::claude::TODO_TOOLS);
                     env = crate::claude::env(set.as_deref());
@@ -714,6 +714,7 @@ pub(crate) fn run_owned(
             for (level, text) in notices {
                 session.notice(level, text);
             }
+            session.enable_idle();
             session.start();
             if let Some(brief) = brief {
                 session.brief(brief);
@@ -739,6 +740,14 @@ pub(crate) fn run_owned(
                     recv(timer) -> _ => {
                         let now = std::time::Instant::now();
                         session.tick(now);
+                        if session.idle_at(now, |agent, id| {
+                            crate::history::saved(agent, id, &cwd)
+                                && current.as_ref().is_some_and(process::AgentProcess::can_hibernate)
+                                && receiver.is_empty()
+                        }) && let Some(old) = current.take() {
+                            stopping.retain(|handle: &thread::JoinHandle<()>| !handle.is_finished());
+                            stopping.extend(stop_later(old));
+                        }
                         match session.take_launch() {
                             Some(flow) => (false, flow),
                             None => match session.take_expiry(now) {
@@ -776,7 +785,7 @@ pub(crate) fn run_owned(
                             agent,
                             load.as_deref(),
                             adapter,
-                            &cwd,
+                            None, // The live chat already has its transcript.
                             &servers,
                             options.pi_program,
                         );

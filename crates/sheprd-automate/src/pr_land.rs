@@ -61,9 +61,9 @@ pub fn execute(context: &StepContext<'_>, log: &Path, land: Land, until: Until<'
     let current = context.pr.ok_or(Error::NoPullRequest)?;
     // Started for no pull request in particular, a run goes through every
     // open one: approving is picking one.
-    if !context.picked {
+    let Some(picked) = context.picked else {
         return Err(Error::NoPickedPullRequest);
-    }
+    };
     let approved = current.borrow().clone();
     let (owner, name) = github::repo_slug(repo)?;
     // Best effort: without it, no push can be told to be the agent's.
@@ -84,7 +84,7 @@ pub fn execute(context: &StepContext<'_>, log: &Path, land: Land, until: Until<'
         slug: format!("{owner}/{name}"),
         number: approved.number,
         agent: approved.agent.clone(),
-        approved: approved.head_sha,
+        approved: picked.to_owned(),
     };
     let mut panel = Panel::new(context, checkout.as_deref(), approved.number);
     let ended = run.go(&mut panel);

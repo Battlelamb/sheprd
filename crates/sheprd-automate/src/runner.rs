@@ -250,6 +250,9 @@ pub fn execute(
                 (false, false, false, false, false, false, true)
             }
         };
+        // What the person picked: steps such as `pr_check` refresh the
+        // pass's values as GitHub changes, which no push may approve.
+        let picked_head = pr.borrow().head_sha.clone();
         let context = StepContext {
             paths,
             store: &store,
@@ -266,7 +269,7 @@ pub fn execute(
             reserved: &reserved,
             reserve_agent: &reserve_agent,
             pr: (trigger.for_each == Some(InputKind::Pr) && !trigger.batch).then_some(&pr),
-            picked: job.input.is_some() && !job.on_pr,
+            picked: (job.input.is_some() && !job.on_pr && for_pr).then_some(picked_head.as_str()),
             now,
         };
         let agents_before = agents.get();

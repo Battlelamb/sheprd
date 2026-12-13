@@ -108,13 +108,17 @@ impl Host {
     /// Runs the built-in sample, past the merge queue.
     fn run(&self, input: Option<RunInput>) -> (i64, Ended) {
         let sample = sheprd_automation::samples::find("approve-and-merge").unwrap();
-        let script = self.repo.join(".herdr/automations/land.luau");
         let text = sample
             .source
             .replace("bypass_queue = false", "bypass_queue = true")
             // This Herdr shows no notifications.
             .replace("notify(", "local _ = (");
         assert_ne!(text, sample.source);
+        self.run_source(&text, input)
+    }
+
+    fn run_source(&self, text: &str, input: Option<RunInput>) -> (i64, Ended) {
+        let script = self.repo.join(".herdr/automations/land.luau");
         fs::write(&script, text).unwrap();
         let source = Source::read(&script).unwrap();
         let path = script.to_string_lossy().into_owned();
@@ -267,5 +271,40 @@ fn a_push_by_anyone_but_the_agent_is_never_merged() {
     let (state, line) = host.step(run);
     assert_eq!(state, StepState::Failed);
     assert!(line.contains("which the agent did not make"), "{line}");
+    assert!(!host.read("calls.txt").contains("pr merge"));
+}
+
+#[test]
+fn a_push_while_an_earlier_step_waits_is_not_approved() {
+    let host = Host::new();
+    let sample = sheprd_automation::samples::find("approve-and-merge").unwrap();
+    // A check before it refreshes the pass's values; someone pushes then,
+    // after the run picked the pull request (the first read).
+    let gh = host.settings.gh.clone().unwrap();
+    let text = fs::read_to_string(&gh).unwrap().replace(
+        "  *graphql*)",
+        &format!(
+            "  *graphql*)\n    echo >> '{dir}/reads'; [ \"$(wc -l < '{dir}/reads')\" -eq 2 ] && {{ echo {c} > '{dir}/head'; sha={c}; ci=SUCCESS; }}",
+            dir = host.dir.display(),
+            c = "c".repeat(40),
+        ),
+    );
+    write_executable(&gh, &text);
+    let source = sample
+        .source
+        .replace(
+            "local landed = pr_land",
+            "pr_check(\"no_conflicts\")\n  local landed = pr_land",
+        )
+        .replace("notify(", "local _ = (");
+    let (run, _) = host.run_source(&source, Some(RunInput::pr_pane("p12")));
+    let steps = host.fixture.store().steps(run).unwrap();
+    let land = steps.last().unwrap();
+    assert_eq!(land.state, StepState::Failed, "{}", land.log_tail);
+    assert!(
+        land.log_tail.contains("which the agent did not make"),
+        "{}",
+        land.log_tail
+    );
     assert!(!host.read("calls.txt").contains("pr merge"));
 }

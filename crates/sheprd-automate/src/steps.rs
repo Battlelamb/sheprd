@@ -129,8 +129,9 @@ pub struct StepContext<'a> {
     /// The pull request of a `for_each = "pr"` pass, which `pr_check`
     /// reads and refreshes for the tokens of the steps after it.
     pub pr: Option<&'a RefCell<PrValues>>,
-    /// Whether a person started the run for the items it goes through.
-    pub picked: bool,
+    /// The head commit of the pull request a person started the run for,
+    /// as it was when the pass began; `None` when nobody picked one.
+    pub picked: Option<&'a str>,
     pub now: fn() -> i64,
 }
 

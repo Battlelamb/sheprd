@@ -91,11 +91,6 @@ impl SheprdWindow {
         self.browser.pages.close(id);
     }
 
-    /// Where page `id` drew in the last frame, cropped to what showed.
-    pub(crate) fn chat_page_drawn(&self, id: TabId) -> Option<Bounds<Pixels>> {
-        self.browser.pages.drawn().borrow().get(&id).copied()
-    }
-
     /// Asks for another frame once this one drew the pages in `ids` other
     /// than the window presented them, as a scroll that brings one into
     /// view or takes it out does: pages are presented from where the last

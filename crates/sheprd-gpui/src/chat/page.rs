@@ -285,32 +285,30 @@ impl SheprdWindow {
 
     /// The chat pages to show this frame: those of chats on screen that the
     /// last frame drew, and on Windows/Linux drew whole.
-    pub(crate) fn shown_chat_pages(&self) -> Vec<TabId> {
+    pub(crate) fn shown_chat_pages(&self, cx: &gpui::App) -> Vec<TabId> {
+        let drawn = self.browser.drawn_pages();
+        let drawn = drawn.borrow();
+        // Most frames have no inline pages. Avoid walking the groups then.
+        if !drawn.keys().any(|id| id.is_panel()) {
+            self.chats.presented.borrow_mut().clear();
+            return Vec::new();
+        }
+        // Last frame's bounds can outlive a tab switch or a return to raw
+        // mode. Use the same visible panes as other chat visuals on both backends.
         let shown: Vec<TabId> = self
-            .chat_pages_on_screen()
-            .filter(|(id, height)| {
-                self.chat_page_drawn(*id)
-                    .is_some_and(|drawn| crate::browser::chat_page_visible(drawn, *height))
+            .visible_chat_panes(cx)
+            .into_iter()
+            .filter_map(|pane| self.chats.pane(&pane))
+            .flat_map(|chat| &chat.pages)
+            .filter(|page| {
+                drawn
+                    .get(&page.id)
+                    .is_some_and(|bounds| crate::browser::chat_page_visible(*bounds, page.height))
             })
-            .map(|(id, _)| id)
+            .map(|page| page.id)
             .collect();
         self.chats.presented.replace(shown.clone());
         shown
-    }
-
-    /// The pages of the chats the frame on screen draws, with how tall
-    /// each draws.
-    pub(crate) fn chat_pages_on_screen(&self) -> impl Iterator<Item = (TabId, f32)> + '_ {
-        self.live
-            .surface
-            .as_ref()
-            .filter(|surface| surface.popup.is_none())
-            .into_iter()
-            .flat_map(|surface| surface.panes.iter())
-            .filter(|pane| !self.chats.raw(&pane.pane_id))
-            .filter_map(|pane| self.chats.pane(&pane.pane_id))
-            .filter(|chat| chat.available())
-            .flat_map(|chat| chat.pages.iter().map(|page| (page.id, page.height)))
     }
 }
 

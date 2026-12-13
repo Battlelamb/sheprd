@@ -96,7 +96,7 @@ impl SheprdWindow {
             return Vec::new();
         }
         let mut live = self.live_pages(cx);
-        live.extend(self.shown_chat_pages());
+        live.extend(self.shown_chat_pages(cx));
         #[cfg(target_os = "macos")]
         live.retain(|id| !self.machine_is_dark(*id, cx));
         live

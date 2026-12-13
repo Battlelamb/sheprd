@@ -53,6 +53,7 @@ impl SheprdWindow {
                 mod_panel_width: self.mod_panel_width.chosen(),
                 chat_rail_width: self.chat_rail_width.chosen(),
                 chat_rail_order: self.chat_rail_order.clone(),
+                chat_rail_folded: self.chat_rail_folded.clone(),
                 chat_rail_hidden: self.chat_rail_hidden.clone(),
                 details_position: self.details_position,
                 review_files_width: self.review_files_width.chosen(),

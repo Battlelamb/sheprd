@@ -220,7 +220,7 @@ fun WorkspaceMark(workspace: Home.Workspace, modifier: Modifier = Modifier) {
     }
 }
 
-/** The unread dot paired with a row's trailing timestamp. */
+/** The unread dot shown in place of an agent row’s disclosure chevron. */
 @Composable
 fun InlineUnreadDot(modifier: Modifier = Modifier) {
     Box(

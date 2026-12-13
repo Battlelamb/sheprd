@@ -13,28 +13,36 @@ pub(in crate::machine) mod wire;
 pub use error::Error;
 pub(crate) use wire::{Exec, Hello, Refusal, Request};
 
-use super::{Name, remote::frame::Frame, vm};
+use super::{Name, metadata::GuestOs, remote::frame::Frame, vm};
 use base64::Engine as _;
 use gpui::{App, AsyncApp, Task};
 use sheprd_control_protocol::protocol::tabs::{MACHINE_TYPE_GAP_MS, MACHINE_TYPE_SECONDS};
 use std::{
     cell::RefCell,
-    collections::HashSet,
+    collections::HashMap,
     io::{Read, Write},
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 thread_local! {
-    /// Machines whose guest agent rejected `frame` as unknown, so we skip the
-    /// extra round-trip and use `screenshot` + host-side scaling until restart.
-    static FRAME_UNSUPPORTED: RefCell<HashSet<Name>> = RefCell::default();
+    /// Use PNG until the next probe, or until restart for agents without `frame`.
+    static SCREENSHOT_FALLBACK: RefCell<HashMap<Name, Option<Instant>>> = RefCell::default();
+}
+
+fn use_screenshot(name: &Name, now: Instant) -> bool {
+    SCREENSHOT_FALLBACK.with(|cache| {
+        cache
+            .borrow()
+            .get(name)
+            .is_some_and(|retry| retry.is_none_or(|at| now < at))
+    })
 }
 
 /// Forgets cached `frame`-op fallback for `name`, e.g. when the VM restarts.
 pub(crate) fn reset_frame_capability(name: &Name) {
-    FRAME_UNSUPPORTED.with(|set| {
-        set.borrow_mut().remove(name);
+    SCREENSHOT_FALLBACK.with(|cache| {
+        cache.borrow_mut().remove(name);
     });
 }
 
@@ -110,8 +118,7 @@ pub(crate) fn screenshot(name: &Name, path: PathBuf, cx: &mut App) -> Task<Resul
 
 /// Captures a scaled JPEG frame of machine `name`'s screen, or hash-only when
 /// unchanged since `since`. Uses the fast guest-side `frame` op when supported
-/// and falls back transparently to `screenshot` + host-side scaling for older
-/// guest agents.
+/// and falls back to host-side scaling when the guest cannot encode JPEG.
 pub(crate) fn frame(
     name: &Name,
     width: u32,
@@ -119,55 +126,78 @@ pub(crate) fn frame(
     since: Option<String>,
     cx: &mut App,
 ) -> Task<Result<Frame>> {
-    let use_legacy = FRAME_UNSUPPORTED.with(|set| set.borrow().contains(name));
-    if use_legacy {
-        return frame_via_screenshot(name, width, quality, since, cx);
-    }
-    let name_owned = name.clone();
-    let since_clone = since.clone();
-    let call_task = call(
+    frame_with(
         name,
-        Request::Frame {
-            width,
-            quality,
-            since,
-        },
-        Duration::ZERO,
+        vm::guest_os(name),
+        width,
+        quality,
+        since,
         cx,
-    );
+        |name, request, cx| call(name, request, Duration::ZERO, cx),
+    )
+}
+
+fn frame_with(
+    name: &Name,
+    guest: Option<GuestOs>,
+    width: u32,
+    quality: u8,
+    since: Option<String>,
+    cx: &mut App,
+    mut send: impl FnMut(&Name, Request, &mut App) -> Task<Result<Vec<u8>>> + 'static,
+) -> Task<Result<Frame>> {
+    if use_screenshot(name, Instant::now()) {
+        let shot = send(name, Request::Screenshot, cx);
+        return frame_via_screenshot(shot, width, quality, since, cx);
+    }
+    let request = Request::Frame {
+        width,
+        quality,
+        since: since.clone(),
+    };
+    let call_task = send(name, request, cx);
+    let name = name.clone();
     let background = cx.background_executor().clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
         let raw = call_task.await?;
         let parsed = background
             .spawn(async move { parse_frame_reply(&raw) })
             .await;
-        match parsed {
-            Ok(frame) => Ok(frame),
+        let retry = match parsed {
             Err(Error::Refused {
                 refusal: Refusal::Invalid,
                 ..
-            }) => {
-                FRAME_UNSUPPORTED.with(|set| {
-                    set.borrow_mut().insert(name_owned.clone());
-                });
-                let fallback = cx.update(|cx| {
-                    frame_via_screenshot(&name_owned, width, quality, since_clone, cx)
-                });
-                fallback.await
-            }
-            Err(error) => Err(error),
+            }) => None,
+            // Ubuntu's grim can capture PNG but lack JPEG support. Existing
+            // Linux agents report only Failed, also used for transient errors.
+            // Confirm PNG works before caching and periodically retry JPEG.
+            Err(Error::Refused {
+                refusal: Refusal::Failed,
+                ..
+            }) if guest == Some(GuestOs::Linux) => Some(Instant::now() + Duration::from_secs(60)),
+            other => return other,
+        };
+        let fallback = cx.update(|cx| {
+            let shot = send(&name, Request::Screenshot, cx);
+            frame_via_screenshot(shot, width, quality, since, cx)
+        });
+        let result = fallback.await;
+        if retry.is_none() || result.is_ok() {
+            SCREENSHOT_FALLBACK.with(|cache| {
+                cache.borrow_mut().insert(name, retry);
+            });
         }
+        result
     })
 }
 
 fn frame_via_screenshot(
-    name: &Name,
+    call_task: Task<Result<Vec<u8>>>,
     width: u32,
     quality: u8,
     since: Option<String>,
     cx: &mut App,
 ) -> Task<Result<Frame>> {
-    let call_task = call(name, Request::Screenshot, Duration::ZERO, cx);
     cx.background_executor().spawn(async move {
         let picture: wire::Picture = wire::parse(&call_task.await?)?;
         let png = base64::engine::general_purpose::STANDARD

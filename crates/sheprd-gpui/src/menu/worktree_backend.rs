@@ -1,5 +1,9 @@
 //! Per-creation backend in the New worktree form.
-use super::worktree_source::{Pending, pick_request};
+use crate::menu::{
+    WorkspaceAction,
+    workspace::Ask,
+    worktree_source::{Pending, pick_request},
+};
 use crate::{SheprdWindow, config::TerminalBackend, dispatch::Destination, i18n::fl};
 use gpui::{prelude::*, *};
 use sheprd_session::Keeper;
@@ -9,7 +13,7 @@ pub(super) mod installed;
 pub(crate) use sheprd_backend::WorktreeBackend as Backend;
 
 impl SheprdWindow {
-    fn worktree_destination(&self) -> Option<Destination<'_>> {
+    pub(super) fn worktree_destination(&self) -> Option<Destination<'_>> {
         self.menu
             .dispatch
             .as_ref()
@@ -445,7 +449,13 @@ impl SheprdWindow {
     /// Queue the daemon request for a picked row, under the same fences a
     /// typed branch submission uses.
     pub(in crate::menu) fn submit_pick(&mut self, pending: &Pending, cx: &mut Context<Self>) {
-        if !pending.opens() && !self.worktree_backend_available() {
+        let reviewed = self
+            .menu
+            .worktree
+            .as_ref()
+            .is_some_and(|source| source.review.is_some());
+        let choose_backend = !pending.opens() || reviewed;
+        if choose_backend && !self.worktree_backend_available() {
             if let Some(source) = &mut self.menu.worktree {
                 source.pending = None;
             }
@@ -455,7 +465,7 @@ impl SheprdWindow {
         }
         let from_kept = self.kept_checkout().is_some();
         if (pending.opens() && from_kept)
-            || (!pending.opens() && self.worktree_backend() != Backend::HERDR)
+            || (choose_backend && self.worktree_backend() != Backend::HERDR)
         {
             let ask = self
                 .menu
@@ -463,7 +473,7 @@ impl SheprdWindow {
                 .as_ref()
                 .ok_or(crate::Error::StaleWorkspace)
                 .and_then(|target| target.base_ref())
-                .and_then(|base| super::workspace::Ask::of(pending, base));
+                .and_then(|base| self.worktree_pick_ask(pending, base));
             match ask {
                 Ok(ask) => self.submit_kept_checkout(ask, cx),
                 Err(error) => {
@@ -493,16 +503,25 @@ impl SheprdWindow {
                 .snapshot
                 .as_ref()
                 .ok_or(crate::Error::NoSnapshot)?;
-            let (method, params) = if from_kept {
-                let ask = super::workspace::Ask::of(pending, target.base_ref()?)?;
-                let super::workspace::Ask::Create { branch, label, .. } = ask else {
+            let (method, params) = if from_kept || (reviewed && !pending.opens()) {
+                let ask = self.worktree_pick_ask(pending, target.base_ref()?)?;
+                let Ask::Create {
+                    branch,
+                    label,
+                    base,
+                } = ask
+                else {
                     return Err(crate::Error::WorktreeSelection);
                 };
-                let (method, mut params) = self.herdr_create_from_kept(&branch)?;
-                if let Pending::Item(item) = pending
-                    && item.head.is_some()
+                let (method, mut params) = if from_kept {
+                    self.herdr_create_from_kept(&branch)?
+                } else {
+                    target.request(snapshot, WorkspaceAction::NewWorktree, &branch)?
+                };
+                if matches!(pending, Pending::Item(item) if item.head.is_some())
+                    || self.form_base().is_some()
                 {
-                    params["base"] = item.base_ref().into();
+                    params["base"] = base.into();
                 }
                 if let Some(label) = label {
                     params["label"] = label.into();

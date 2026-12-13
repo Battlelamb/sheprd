@@ -180,6 +180,32 @@ Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
 
+## Idle chat memory
+
+On Linux, a native Claude or Codex agent can sleep after 30 idle minutes
+following a successful turn. The pane, worktree, transcript, and attach
+socket stay open. Reading history leaves the agent asleep. Sending a prompt
+or changing its model or mode starts the agent again with the same session
+ID. Sheprd waits for the old process to exit and restores the settings
+before sending. A failed resume or a missing setting leaves the prompt held
+for you to review.
+
+The chat checks that the agent's own log identifies the session. A draft,
+queue, permission request, running activity, or unknown child process keeps
+the agent awake. The check allows Sheprd's thread and rail servers and
+standard Codex helpers. If Linux cannot enumerate the children, the agent
+stays awake. A helper's in-memory state, such as a REPL variable, does not
+survive sleep. Custom commands, ACP adapters, headless sessions, and
+temporary search chats do not hibernate.
+
+Set `SHEPRD_CHAT_HIBERNATE_MINUTES` in the environment of `sheprd-acp`
+or in Settings → General under the chat environment for new chats.
+Use whole minutes, or `0` to disable automatic sleep.
+
+On all hosts, an idle chat releases the replay log and cached image copies
+after five minutes. Reconnecting clients can request a snapshot or delta.
+The live transcript and image locations remain available.
+
 ## Resuming an earlier session
 
 Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…**
@@ -685,10 +711,11 @@ An app from before these buttons (chat protocol revision 15) leaves them out.
 Scripts and other programs add the same sections with `sheprd chat rail add`;
 see [Panels in a chat's right sidebar](cli.md#panels-in-a-chats-right-sidebar).
 
-Every rail section folds to one line. While anything runs, **Plan**,
-**Changed**, and **Pull requests** fold on their own to leave room, showing
-the current step and the change totals; once nothing runs they open again. Clicking a section's header
-overrides that for as long as the chat is open.
+Click a section's header to fold or expand it. Commands starting or finishing
+and GitHub updates leave sections where you put them. The first time a section
+appears in another chat, it starts the way you last set it, even after a restart.
+Sections already shown in other chats keep their own state. Individual CI jobs
+start collapsed and expand only when clicked.
 
 Drag the rail's left edge to resize it, up to half the chat's width; a
 double-click on the edge goes back to the default. Every chat in the window
@@ -1363,7 +1390,12 @@ only tab in the background and returns the workspace and pane IDs. An
 explicit `sheprd space create` starts a shell. Following that with
 `sheprd chat new --pane PANE` adds a second tab.
 
-Run from a chat, with no agent named, the app starts the caller's own agent, and when
+For an agent on a new branch, the block gives the agent's CLI name in
+`sheprd worktree create BRANCH --base BASE --agent AGENT --yes --json`.
+This creates the Herdr 2 worktree without a default shell and starts the
+chat after setup. An optional `--prompt TEXT` supplies up to 16 KiB.
+
+When run from a chat with no agent named, `chat new` starts the caller's own agent, and when
 the agent is the caller's own it copies the chat's settings
 (`sheprd_chat_protocol::Settings`: the model, its settings, the thinking level,
 the mode, and auto-accepting) into the new tab's environment as

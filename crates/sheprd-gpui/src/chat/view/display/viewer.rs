@@ -130,6 +130,8 @@ impl SheprdWindow {
             .detach();
         }
 
+        let recorder = watch(&pane_id, cx)?.recorder.clone();
+        let mut source = None;
         let mut idle = false;
         if mode != StreamMode::Paused && active.online {
             self.ensure_display_lease_timer(&pane_id, cx);
@@ -137,7 +139,7 @@ impl SheprdWindow {
                 &viewer_id(&pane_id),
                 &route,
                 &active.id,
-                stream_spec(mode, tall),
+                recorder.spec(stream_spec(mode, tall)),
                 STREAM_LEASE_TTL,
                 cx,
             );
@@ -147,6 +149,9 @@ impl SheprdWindow {
             match snap.status {
                 StreamStatus::Streaming | StreamStatus::Connecting => {
                     if let Some(streamed) = snap.frame {
+                        if snap.status == StreamStatus::Streaming {
+                            source = Some(streamed.feed.clone());
+                        }
                         frame = Some(streamed.texture.clone());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
@@ -182,6 +187,7 @@ impl SheprdWindow {
             });
         }
 
+        recorder.bind(source.as_ref());
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let chip = Chip::of(mode, active.online, &active.state, idle);
@@ -314,6 +320,7 @@ impl SheprdWindow {
                         w.mode = w.resume_mode;
                     } else {
                         w.resume_mode = w.mode;
+                        w.recorder.bind(None);
                         w.mode = StreamMode::Paused;
                         w.lease_task_running = false;
                         paused_now = true;
@@ -411,6 +418,7 @@ impl SheprdWindow {
         let divider = || div().flex_none().w(px(1.)).h(px(16.)).bg(rgb(theme.active));
         let dock = self
             .live_screen_dock()
+            .child(recorder.controls(viewer_id(&pane_id), self, cx))
             .child(speed_switch)
             .when(!details.is_empty(), |dock| {
                 dock.child(div().min_w_0().truncate().child(details))

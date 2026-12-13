@@ -1,8 +1,9 @@
 //! A pull request's CI in the rail's Pull requests section: how many checks
 //! passed, then each failed and running check with the step it stopped on.
 //! A check with a GitHub Actions job opens to list its steps, the step that
-//! decided it marked, with its log and a fix prompt for the chat. The first
-//! failed check starts open. Steps come from [`crate::chat::ci_steps`].
+//! decided it marked, with its log and a fix prompt for the chat. Only a click
+//! opens a job, even when a refresh changes the order of failures.
+//! Steps come from [`crate::chat::ci_steps`].
 
 use crate::{
     SheprdWindow,
@@ -138,15 +139,9 @@ impl SheprdWindow {
             ))
         };
         let checks = shown_checks(pr);
-        let first_failed = checks
-            .iter()
-            .find(|check| check.outcome == Outcome::Failed)
-            .and_then(|check| check.job);
         let hidden = open_checks.saturating_sub(checks.len());
         let rows = checks.iter().enumerate().map(|(index, check)| {
-            let open = check.job.is_some_and(|job| {
-                (Some(job) == first_failed) != chat.rail_ci_toggled.contains(&job)
-            });
+            let open = check.job.is_some_and(|job| chat.rail_state.job_open(job));
             self.render_chat_rail_check(chat, pr, check, row * SHOWN_CHECKS + index, open, cx)
         });
         Some(
@@ -233,10 +228,8 @@ impl SheprdWindow {
             Some(job) => {
                 let pane = chat.target.pane_id.clone();
                 let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                    if let Some(chat) = this.chats.pane_mut(&pane)
-                        && !chat.rail_ci_toggled.remove(&job)
-                    {
-                        chat.rail_ci_toggled.insert(job);
+                    if let Some(chat) = this.chats.pane_mut(&pane) {
+                        chat.rail_state.toggle_job(job);
                     }
                     cx.notify();
                 };

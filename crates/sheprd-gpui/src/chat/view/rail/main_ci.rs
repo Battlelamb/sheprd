@@ -28,7 +28,6 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_main_ci(
         &self,
         chat: &ChatPane,
-        busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let checks = self.chat_main_ci(chat)?;
@@ -134,7 +133,6 @@ impl SheprdWindow {
         Some(self.render_chat_rail_section(
             chat,
             RailSection::MainCi,
-            busy,
             Heading {
                 badge_color,
                 below_header: None,

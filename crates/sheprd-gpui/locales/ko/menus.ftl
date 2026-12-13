@@ -95,4 +95,14 @@ menus-qa-notification = 3초 뒤 알림 보내기
 
 menus-menu = 메뉴
 menus-menu-bar = 메뉴 막대
-menus-back-to = { $menu } 메뉴로 돌아가기
+
+menus-workspace = 워크스페이스
+menus-tab = 탭
+menus-pane = 패널
+menus-agent = 에이전트
+menus-tools = 도구
+menus-focus-workspace = 워크스페이스로 이동
+menus-focus-tab = 탭으로 이동
+menus-focus-agent = 에이전트로 이동
+menus-resize-pane = 패널 크기 조절
+menus-swap-pane = 패널 교환

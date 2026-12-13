@@ -47,7 +47,7 @@ fn drawn_thumb(
 ) -> Option<Bounds<Pixels>> {
     cx.update(|_, cx| {
         let view = view.read(cx);
-        let handle = &view.app_update_notes_scroll;
+        let handle = &view.update_window.scroll;
         scroll_thumb(
             handle.bounds(),
             handle.offset().y,
@@ -59,13 +59,7 @@ fn drawn_thumb(
 
 #[gpui::test]
 fn long_notes_show_a_scrollbar_that_follows_them(cx: &mut gpui::TestAppContext) {
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        crate::bind_keys(cx);
-        let view = cx.new(|cx| fixture_window(window, cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        SidebarFixture(view)
-    });
-    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    let (view, cx) = crate::update_panel::update_fixture(cx);
     cx.simulate_resize(size(px(800.), px(600.)));
     let offered = |notes: String| crate::updater::State::Available {
         version: "20261008.1".into(),
@@ -74,10 +68,6 @@ fn long_notes_show_a_scrollbar_that_follows_them(cx: &mut gpui::TestAppContext) 
 
     draw_update_state(cx, &view, &offered("- One change".into()));
     assert_eq!(drawn_thumb(cx, &view), None, "short notes show no bar");
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.dismiss_menu(window, cx));
-        full_draw(window, cx).clear(cx);
-    });
 
     view.update(cx, |view, _| {
         view.config.scrollbar_width = toml::Value::Integer(12).try_into().unwrap();
@@ -116,10 +106,6 @@ fn long_notes_show_a_scrollbar_that_follows_them(cx: &mut gpui::TestAppContext) 
     );
 
     // Reopening starts at the top again, not where the last reader left off.
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.dismiss_menu(window, cx));
-        full_draw(window, cx).clear(cx);
-    });
     draw_update_state(cx, &view, &offered(long));
     let Some(again) = drawn_thumb(cx, &view) else {
         panic!("long notes show a bar");

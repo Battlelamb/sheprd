@@ -348,6 +348,7 @@ impl SheprdWindow {
         chat.prepared.visuals.begin_frame();
         let long_form = chat.long_form.open && chat.input() == ChatInput::Composer;
         let home = chat.shows_home();
+        let docking = chat.home_progress(cx);
         let listed = !(chat.session.synced() && chat.session.transcript().entries.is_empty());
         let entries = if home {
             self.chat_home_heading().into_any_element()
@@ -505,6 +506,7 @@ impl SheprdWindow {
                                     .when_some(chat.text_focus.as_ref(), |view, focus| {
                                         view.track_focus(focus)
                                     })
+                                    .when_some(docking, |view, progress| view.opacity(progress))
                                     .child(entries)
                                     .children(self.chat_turns_probe(chat, cx))
                                     .children(self.render_chat_pinned(chat, cx))
@@ -548,84 +550,22 @@ impl SheprdWindow {
                                     .map(|content| self.chat_column(content)),
                             )
                             .when(chat.input() != ChatInput::Terminal, |view| {
-                                let composer = self.render_chat_composer(chat, cx);
+                                let composer = self.render_chat_composer(chat, docking, cx);
                                 view.pb(self.backend_label_height())
                                     .child(self.chat_column_filling(composer, long_form))
                                     .when(home, |view| view.child(self.chat_home_footer(chat, cx)))
+                                    .when_some(docking, |view, progress| {
+                                        view.child(home::spacer(progress))
+                                    })
                             })
                             .children(self.chat_scrollbar(chat, listed, cx)),
                     )
-                    .children(self.render_chat_rail(chat, bounds, cx)),
+                    .children(self.render_chat_rail(chat, bounds, docking, cx)),
             )
             .children(self.render_chat_screen(chat, cx))
             .children(self.render_chat_viewer(chat, bounds, cx))
             .children(self.render_chat_voice(chat, cx))
             .into_any_element()
-    }
-
-    /// What to do while a connected chat has no transcript entries yet.
-    fn render_chat_empty(&self, chat: &ChatPane) -> Div {
-        let theme = &self.theme;
-        let transcript = chat.session.transcript();
-        let (title, detail) = match &transcript.status {
-            Status::Starting => (
-                fl!("chat-empty-starting-title"),
-                fl!("chat-empty-starting-hint"),
-            ),
-            Status::Working => (
-                fl!("chat-empty-working-title"),
-                fl!("chat-empty-working-hint"),
-            ),
-            Status::Failed { .. } | Status::Exited { .. } => {
-                (fl!("chat-empty-ended-title"), fl!("chat-empty-ended-hint"))
-            }
-            _ => {
-                let detail = match chat.input() {
-                    ChatInput::Composer => fl!("chat-empty-prompt-hint"),
-                    ChatInput::Terminal => fl!("chat-empty-terminal-hint"),
-                    ChatInput::ReadOnly => fl!("chat-empty-read-only-hint"),
-                };
-                (fl!("chat-empty-title"), detail)
-            }
-        };
-
-        div()
-            .debug_selector(|| "chat-empty".into())
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .px(px(24.))
-            .child(
-                div()
-                    .max_w(px(360.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        svg()
-                            .path(agent_icon(chat.session.agent()))
-                            .size(px(40.))
-                            .text_color(rgb(theme.foreground)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(self.chat_text_size() + 4.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.foreground))
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(self.chat_small_text())
-                            .text_color(rgb(theme.subtext()))
-                            .text_center()
-                            .child(detail),
-                    ),
-            )
     }
 
     /// The layout's sign that the agent is working on a turn, with what it

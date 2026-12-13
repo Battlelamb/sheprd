@@ -25,6 +25,7 @@ pub(crate) mod labels;
 pub(crate) mod library;
 mod load_history;
 mod log;
+mod mcp;
 mod nearby;
 mod origins;
 mod pace;
@@ -416,6 +417,10 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/v2/hosts/{host}/pair", post(hosts::pair))
         .route("/api/v2/favorites", post(favorites::post))
+        .route(
+            "/api/v2/labels",
+            post(labels::post).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
         .route("/api/v2/read", post(read::post))
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
@@ -449,6 +454,19 @@ pub(crate) fn router(state: Shared) -> Router {
             put(signing::enroll)
                 .delete(signing::forget)
                 .layer(DefaultBodyLimit::max(crate::control::signing::MAX_BODY)),
+        )
+        .route(
+            "/api/v2/mcp/manage",
+            get(mcp::manage::overview)
+                .post(mcp::manage::change)
+                .layer(DefaultBodyLimit::max(32768)),
+        )
+        .route("/api/v2/mcp/imports", get(mcp::manage::imports))
+        .route(
+            "/api/v2/mcp",
+            get(mcp::list)
+                .post(mcp::change)
+                .layer(DefaultBodyLimit::max(1024)),
         )
         .route("/api/v2/signing/requests", get(signing::requests))
         .route(
@@ -753,6 +771,8 @@ pub(crate) enum ApiError {
     #[error("{0}")]
     Invalid(&'static str),
     #[error(transparent)]
+    Labels(#[from] labels::Error),
+    #[error(transparent)]
     Library(#[from] library::Error),
     #[error("notifications are not available")]
     NoPush,
@@ -802,6 +822,11 @@ impl IntoResponse for ApiError {
             Self::GitHub(error) => error.status(),
             Self::GitWrite(error) => error.status(),
             Self::Refused(refusal) => refused_status(refusal.kind),
+            Self::Labels(labels::Error::Conflict) => StatusCode::CONFLICT,
+            Self::Labels(labels::Error::Unsaved(_) | labels::Error::Unreadable) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+            Self::Labels(_) => StatusCode::BAD_REQUEST,
             Self::Library(error) => error.status(),
             Self::Project(error) => error.status(),
             Self::Share(error) => error.status(),

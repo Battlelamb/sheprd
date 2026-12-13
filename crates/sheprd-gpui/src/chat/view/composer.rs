@@ -67,7 +67,12 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn render_chat_composer(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_chat_composer(
+        &self,
+        chat: &ChatPane,
+        docking: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let transcript = chat.session.transcript();
@@ -350,6 +355,11 @@ impl SheprdWindow {
                         .child(fl!("chat-status-commands"))
                 }),
         };
+        let position = if chat.shows_home() {
+            0.
+        } else {
+            docking.unwrap_or(1.)
+        };
         let long_form = chat.long_form.open;
         let card = if long_form {
             self.render_chat_long_form(chat, parts, cx)
@@ -366,7 +376,7 @@ impl SheprdWindow {
             .gap(px(6.))
             .px(px(12.))
             .pt(px(8.))
-            .pb(px(if chat.shows_home() { 4. } else { 16. }))
+            .pb(px(4. + 12. * position))
             .children(problem.map(|problem| {
                 div()
                     .debug_selector(|| "chat-problem".into())

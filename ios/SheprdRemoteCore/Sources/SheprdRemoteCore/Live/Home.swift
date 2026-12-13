@@ -430,6 +430,7 @@ public struct Home: Codable, Hashable, Sendable {
 
     public struct ChatRow: Codable, Hashable, Sendable, Identifiable {
         public var labels: [String]? = nil
+        public var labelTarget: String? = nil
         public var pane: String
         public var tab: String
         public var title: String
@@ -449,6 +450,11 @@ public struct Home: Codable, Hashable, Sendable {
         public var summary: Summary?
 
         public var id: String { pane }
+
+        enum CodingKeys: String, CodingKey {
+            case labels, pane, tab, title, agent, status, favorite, unread, backend, summary
+            case labelTarget = "label_target"
+        }
 
         /// The backend as the desktop names it, such as `Herdr 2`; a
         /// backend this app does not know shows as sent.
@@ -610,6 +616,7 @@ public struct Home: Codable, Hashable, Sendable {
 
         public struct DetectedAgent: Codable, Hashable, Sendable {
             public var labels: [String]? = nil
+            public var labelTarget: String? = nil
             public var name: String?
             public var status: AgentStatus
             /// The pane it runs in; older computers leave it out.
@@ -635,6 +642,7 @@ public struct Home: Codable, Hashable, Sendable {
 
             enum CodingKeys: String, CodingKey {
                 case name, status, pane, title, labels, preview, transcript, favorite, unread
+                case labelTarget = "label_target"
                 case changedMs = "changed_ms"
             }
 

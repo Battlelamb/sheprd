@@ -5,6 +5,10 @@ use std::io;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
+    #[error(
+        "The GitHub App lacks permission to merge this pull request. Check its repository access or merge on GitHub."
+    )]
+    AppMergeDenied,
     #[error("A pull request action is already running.")]
     Busy,
     #[error("Enter a comment of at most 4096 characters.")]

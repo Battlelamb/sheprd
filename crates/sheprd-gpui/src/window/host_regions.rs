@@ -430,6 +430,7 @@ impl SheprdWindow {
         }
         root.extend(self.render_tab_ghost(cx));
         root.extend(self.render_core_note(cx).map(IntoElement::into_any_element));
+        root.extend(self.unanchored_suggestions(cx));
         root.extend(self.render_toasts(window, cx));
         root.extend(self.render_agent_interactions(window, cx));
         root.extend(self.render_file_transfer(window, cx));

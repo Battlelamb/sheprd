@@ -65,7 +65,21 @@ impl SheprdWindow {
         } else {
             theme.muted
         };
-        div()
+        let header = div();
+        #[cfg(any(test, feature = "integration-test"))]
+        let header = header.on_children_prepainted(|children, window, cx| {
+            use crate::sidebar::layout_tests::AccountClose;
+            let mask = window.content_mask().bounds;
+            cx.default_global::<AccountClose>().0 = match children.as_slice() {
+                [.., tab, close]
+                    if tab.right() <= close.left() && close.intersect(&mask) == *close =>
+                {
+                    Some(*close)
+                }
+                _ => None,
+            };
+        });
+        header
             .flex()
             .items_center()
             .flex_none()

@@ -178,3 +178,26 @@ fn rate_limiter_defers_excess_fps_handles_eco_switch_and_closes_on_flood() {
     }
     assert!(hb_flooded);
 }
+
+#[test]
+fn only_a_linux_stream_still_waiting_for_its_first_frame_falls_back_on_timeout() {
+    assert!(poll_after_timeout(Some(GuestOs::Linux), 0, 0));
+    // A reconnect can inherit the last stream's frame.
+    assert!(poll_after_timeout(Some(GuestOs::Linux), 7, 7));
+    assert!(!poll_after_timeout(Some(GuestOs::Linux), 7, 8));
+    assert!(!poll_after_timeout(Some(GuestOs::Macos), 0, 0));
+    assert!(!poll_after_timeout(None, 0, 0));
+}
+
+#[test]
+fn slow_linux_streams_can_recover_without_a_vm_restart() {
+    let mut hub = StreamHub::default();
+    let now = Instant::now();
+    hub.remember_fallback("ubuntu", Some(GuestOs::Linux), now);
+    hub.remember_fallback("mac", Some(GuestOs::Macos), now);
+    assert!(hub.use_polling("ubuntu", now));
+    assert!(!hub.use_polling("other", now));
+    let later = now + Duration::from_secs(61);
+    assert!(!hub.use_polling("ubuntu", later));
+    assert!(hub.use_polling("mac", later));
+}

@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
@@ -573,15 +572,11 @@ fun ChatScreen(
                             Icon(Icons.Default.Layers, contentDescription = "Agent activity panel")
                         }
                     }
-                    transcript?.usage?.let { usage ->
-                        ContextRing(percent = usage.percent, onClick = { showSessionSheet = true })
-                    } ?: run {
-                        if (terminal == null) {
-                            IconButton(onClick = { showSessionSheet = true }) {
-                                Icon(Icons.Default.Tune, contentDescription = "Session settings")
-                            }
-                        }
-                    }
+                    ContextRing(
+                        percent = transcript?.usage?.percent,
+                        enabled = transcript != null,
+                        onClick = { showSessionSheet = true },
+                    )
                 },
             )
 

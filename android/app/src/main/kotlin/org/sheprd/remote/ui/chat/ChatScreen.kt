@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -818,26 +816,22 @@ fun ChatScreen(
                 }
             }
 
-            // Slash command suggestions bar
-            val slashMatches = remember(draft, transcript?.commands) {
-                if (draft.startsWith("/")) {
-                    val needle = draft.removePrefix("/").lowercase()
-                    transcript?.commands.orEmpty().filter { needle.isEmpty() || needle in it.name.lowercase() }.take(6)
-                } else emptyList()
-            }
-            if (slashMatches.isNotEmpty()) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(slashMatches, key = { it.name }) { cmd ->
-                        AssistChip(
-                            onClick = { draft = "/${cmd.name} " },
-                            label = { Text("/${cmd.name}") },
-                        )
-                    }
-                }
-            }
+            val browse = composerActions(
+                fleet, settings, transcript, draft, picker.takeIf { contextScope != null && !sending },
+                full = pickedImages.size >= MAX_CHAT_PICTURES || pasting || sending,
+                onPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onCapture = { uri ->
+                    pickedImages = withPictures(pickedImages, listOf(uri))
+                    if (uri !in pickedImages) ClipboardPictures.discard(context, listOf(uri))
+                },
+                onPaste = ::pastePhotos,
+                onSession = { showSessionSheet = true },
+                onText = { text, focus ->
+                    dictation.cancel()
+                    draft = text
+                    if (focus) composerFocus.requestFocus()
+                },
+            )
 
             if (sendError != null) {
                 Text(sendError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -939,26 +933,7 @@ fun ChatScreen(
                         pasting = pasting,
                         action = composerAction(answering = transcript?.answering == true, empty = composerEmpty, dictation = dictation.phase),
                         canSend = !sending && !pasting && !composerEmpty,
-                        onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        onPaste = ::pastePhotos,
-                        shortcuts = remember(settings.shortcuts) { settings.shortcuts.usable() },
-                        onUseShortcut = { shortcut ->
-                            dictation.cancel()
-                            scope.launch {
-                                fleet.repository.updateSettings { s ->
-                                    s.copy(shortcuts = s.shortcuts.recordingUse(shortcut.id, System.currentTimeMillis()))
-                                }
-                            }
-                            // Sent at once into an empty, idle composer; otherwise added, so typed words and
-                            // photos go with it. The draft was never touched, so nothing is cleared after the
-                            // send: words typed while it is in flight stay.
-                            if (draft.isEmpty() && pickedImages.isEmpty() && contexts.isEmpty() && !sending && !pasting) {
-                                submit(shortcut.expansion, emptyList()) {}
-                            } else {
-                                draft = shortcut.appendedTo(draft)
-                                composerFocus.requestFocus()
-                            }
-                        },
+                        onAttach = browse,
                         onRemoveImage = { uri ->
                             pickedImages = pickedImages - uri
                             // A send under way may still be reading it; it discards it itself.

@@ -443,7 +443,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// Whether `text` runs one of the slash commands the agent offers.
-    fn runs_command(&self, text: &str) -> bool {
+    pub(super) fn runs_command(&self, text: &str) -> bool {
         let Some(rest) = text.trim_start().strip_prefix('/') else {
             return false;
         };

@@ -63,6 +63,47 @@ fn a_pull_request_the_agent_worked_on_gets_a_section_and_opens_on_click(cx: &mut
     assert_eq!(cx.opened_url().as_deref(), Some(URL));
 }
 
+#[gpui::test]
+fn a_saved_fold_applies_to_a_new_pr_and_clicks_update_the_default(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |window, _| {
+        window.apply_stored_chrome(crate::preferences::Chrome {
+            chat_rail_folded: vec!["pull_requests".into()],
+            ..Default::default()
+        });
+    });
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(vec![agent(1, "Opening it.")]), cx);
+    let mut pull = PullRequest::parse(URL).unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    send(
+        &mut stream,
+        &ServerMessage::Change {
+            change: Change::PullRequest { pull_request: pull },
+            cursor: cursor(1, 1),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds(section()).is_some()
+    });
+    assert!(cx.debug_bounds("chat-pull-requests").is_none());
+    for folded in [false, true] {
+        let header = cx.debug_bounds(section()).unwrap();
+        cx.simulate_click(header.center(), Modifiers::default());
+        poll(&view, &program, cx);
+        view.read_with(cx, |window, _| {
+            assert_eq!(
+                window
+                    .chat_rail_folded
+                    .iter()
+                    .any(|key| key == "pull_requests"),
+                folded
+            );
+        });
+    }
+}
+
 /// The Pull requests section's item for the pull request at `URL`.
 fn listed_pull_request() -> crate::orchestrator::Item {
     use crate::orchestrator::{Item, ItemKey, Provider, PullRequest, SourceKey};

@@ -233,6 +233,15 @@ fn the_shipped_chat_rail_works() {
             .any(|node| matches!(node, Node::Divider))
     );
 
+    let Some(Node::Column(changed)) = root.children.last() else {
+        panic!("expected changed files last");
+    };
+    assert_eq!(
+        changed.children.len(),
+        2,
+        "changed files stay open while busy"
+    );
+
     // Pull requests stays open while busy. A click folds it and updates
     // the expanded state for screen readers.
     let Node::Column(pr_col) = &root.children[0] else {

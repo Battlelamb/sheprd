@@ -679,10 +679,11 @@ An app from before these buttons (chat protocol revision 15) leaves them out.
 Scripts and other programs add the same sections with `sheprd chat rail add`;
 see [Panels in a chat's right sidebar](cli.md#panels-in-a-chats-right-sidebar).
 
-Click a section's header to fold or expand it. The rail remembers your choice
-for as long as the chat is open. **Pull requests** stays open by default, even
-while commands run. **Changed** folds to a line showing the change totals
-while work runs and opens again when it finishes.
+Click a section's header to fold or expand it. Commands starting or finishing
+and GitHub updates leave sections where you put them. The first time a section
+appears in another chat, it starts the way you last set it, even after a restart.
+Sections already shown in other chats keep their own state. Individual CI jobs
+start collapsed and expand only when clicked.
 
 Drag the rail's left edge to resize it, up to half the chat's width; a
 double-click on the edge goes back to the default. Every chat in the window

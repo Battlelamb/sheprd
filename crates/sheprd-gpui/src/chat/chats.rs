@@ -135,9 +135,6 @@ pub(crate) struct ChatPane {
     pub(crate) rail: bool,
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
-    /// Jobs in the Pull requests section the user opened or closed, against
-    /// the default of opening the first failed one.
-    pub(crate) rail_ci_toggled: HashSet<u64>,
     pub(crate) rail_state: super::rail_state::RailPanelState,
     pub(super) place: super::home::Place,
     /// The `/resume` picker's project folders, found when it opens.
@@ -310,7 +307,6 @@ impl ChatPane {
             place: Default::default(),
             resume: Default::default(),
             rail_folds: Default::default(),
-            rail_ci_toggled: HashSet::new(),
             rail_state: Default::default(),
             read_only_focus: None,
             retry_at: None,
@@ -559,8 +555,6 @@ impl ChatPane {
             let transcript = self.session.transcript();
             self.rail_state
                 .retain_panels(&transcript.rail_panels, &transcript.worktree_rail_panels);
-            self.rail_folds
-                .follow(transcript.running().total() > 0, crate::motion::now());
         }
         changed |= self.apply_received_media();
         self.flush_media_requests();

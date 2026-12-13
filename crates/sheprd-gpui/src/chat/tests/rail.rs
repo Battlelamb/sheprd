@@ -317,6 +317,8 @@ fn both_luau_and_classic_rails_order_pr_plan_work_changed(cx: &mut TestAppContex
             cx,
         );
 
+        assert!(cx.debug_bounds("chat-pull-requests").is_some());
+        assert!(cx.debug_bounds("chat-changed").is_some());
         let pr = cx.debug_bounds("chat-rail-section-5").unwrap();
         let plan = cx.debug_bounds("chat-rail-section-3").unwrap();
         let shells = cx.debug_bounds("chat-rail-section-1").unwrap();

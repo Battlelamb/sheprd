@@ -60,7 +60,6 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_reviews(
         &self,
         chat: &ChatPane,
-        busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let (reviews, targets, key) = self.chat_reviews(chat)?;
@@ -234,7 +233,6 @@ impl SheprdWindow {
         Some(self.render_chat_rail_section(
             chat,
             RailSection::Reviews,
-            busy,
             Heading {
                 badge_color,
                 below_header: None,

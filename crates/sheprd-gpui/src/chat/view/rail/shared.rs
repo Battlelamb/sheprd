@@ -27,7 +27,6 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_shared(
         &self,
         chat: &ChatPane,
-        busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let loaded = self.chat_library(chat)?;
@@ -183,7 +182,6 @@ impl SheprdWindow {
         Some(self.render_chat_rail_section(
             chat,
             RailSection::Shared,
-            busy,
             Heading {
                 badge_color: rgb(theme.muted),
                 below_header: None,

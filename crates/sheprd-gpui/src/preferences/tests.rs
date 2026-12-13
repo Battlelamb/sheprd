@@ -57,6 +57,7 @@ fn roundtrip_and_reset_drain_after_drop() {
             mod_panel_width: None,
             chat_rail_width: None,
             chat_rail_order: Vec::new(),
+            chat_rail_folded: Vec::new(),
             chat_rail_hidden: Vec::new(),
             details_position: Default::default(),
             review_files_width: None,
@@ -80,6 +81,7 @@ fn roundtrip_and_reset_drain_after_drop() {
             mod_panel_width: None,
             chat_rail_width: None,
             chat_rail_order: Vec::new(),
+            chat_rail_folded: Vec::new(),
             chat_rail_hidden: Vec::new(),
             details_position: Default::default(),
             review_files_width: None,
@@ -110,6 +112,7 @@ fn only_a_toggled_sort_is_stored_and_older_files_migrate() {
         mod_panel_width: None,
         chat_rail_width: None,
         chat_rail_order: Vec::new(),
+        chat_rail_folded: Vec::new(),
         chat_rail_hidden: Vec::new(),
         details_position: Default::default(),
         review_files_width: None,
@@ -190,6 +193,7 @@ fn drop_does_not_wait_for_blocked_worker_and_queued_saves_still_drain() {
             mod_panel_width: None,
             chat_rail_width: None,
             chat_rail_order: Vec::new(),
+            chat_rail_folded: Vec::new(),
             chat_rail_hidden: Vec::new(),
             details_position: Default::default(),
             review_files_width: None,
@@ -205,6 +209,7 @@ fn drop_does_not_wait_for_blocked_worker_and_queued_saves_still_drain() {
             mod_panel_width: None,
             chat_rail_width: None,
             chat_rail_order: Vec::new(),
+            chat_rail_folded: Vec::new(),
             chat_rail_hidden: Vec::new(),
             details_position: Default::default(),
             review_files_width: None,
@@ -269,6 +274,7 @@ fn malformed_and_invalid_widths_fall_back_to_default() {
                     mod_panel_width: None,
                     chat_rail_width: None,
                     chat_rail_order: Vec::new(),
+                    chat_rail_folded: Vec::new(),
                     chat_rail_hidden: Vec::new(),
                     details_position: Default::default(),
                     review_files_width: None,
@@ -288,6 +294,7 @@ fn malformed_and_invalid_widths_fall_back_to_default() {
         mod_panel_width: None,
         chat_rail_width: None,
         chat_rail_order: Vec::new(),
+        chat_rail_folded: Vec::new(),
         chat_rail_hidden: Vec::new(),
         details_position: Default::default(),
         review_files_width: None,
@@ -312,6 +319,7 @@ fn invalid_sidebar_splits_preserve_other_preferences() {
         mod_panel_width: None,
         chat_rail_width: None,
         chat_rail_order: Vec::new(),
+        chat_rail_folded: Vec::new(),
         chat_rail_hidden: Vec::new(),
         details_position: Default::default(),
         review_files_width: None,
@@ -364,6 +372,7 @@ fn sidebar_split_roundtrips_including_boundaries_and_reset() {
             mod_panel_width: None,
             chat_rail_width: None,
             chat_rail_order: Vec::new(),
+            chat_rail_folded: Vec::new(),
             chat_rail_hidden: Vec::new(),
             details_position: Default::default(),
             review_files_width: None,
@@ -395,6 +404,7 @@ fn endpoint_paths_use_stable_fnv1a() {
 
 mod activity_last_opened;
 mod activity_panel;
+mod chat_rail_folds;
 mod chat_rail_width;
 mod device_order;
 mod notes_width;

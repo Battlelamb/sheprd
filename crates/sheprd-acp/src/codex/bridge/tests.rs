@@ -9,6 +9,7 @@ mod attachments;
 mod background;
 mod command_output;
 mod launch_policy;
+mod mcp_approval;
 mod steering;
 mod turn_patch;
 

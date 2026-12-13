@@ -53,6 +53,12 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   Dynamic Island.
 - **Launch:** it draws the last state from its cache at once, then catches up
   over one live socket per computer.
+- **Settings → Privacy & Storage** shows chat snapshots, Library previews, and
+  other local data including the search index. Across all paired computers, the
+  app keeps up to 32 MiB of chat snapshots and 12 MiB of previews. Automatic
+  cleanup leaves drafts alone. **Clear Cache and Drafts** also removes unsent
+  drafts. In the Library picture viewer, only the current picture and its
+  neighbors need full-size temporary copies.
 
 | Path | What |
 | --- | --- |

@@ -64,16 +64,22 @@ private struct LibraryPictures: View {
 
     private var entry: LibraryEntry? { entries.first { $0.id == selection } }
 
+    private var nearbyIDs: Set<String> {
+        guard let index = entries.firstIndex(where: { $0.id == selection }) else { return [] }
+        return Set(entries[max(index - 1, 0)...min(index + 1, entries.count - 1)].map(\.id))
+    }
+
     var body: some View {
+        let near = nearbyIDs
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(entries) { entry in
                     page(entry)
                         .containerRelativeFrame([.horizontal, .vertical])
                         .id(entry.id)
-                        // Again once `forgetFarPictures` let it go and it
-                        // comes back into view.
-                        .task(id: decoded[entry.id] == nil) { await load(entry) }
+                        .task(id: near.contains(entry.id)) {
+                            if near.contains(entry.id) { await load(entry) }
+                        }
                 }
             }
             .scrollTargetLayout()
@@ -86,7 +92,11 @@ private struct LibraryPictures: View {
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
         .background(.black)
-        .onChange(of: selection) { forgetFarPictures() }
+        .onChange(of: selection) {
+            decoded = decoded.filter { near.contains($0.key) }
+            undrawable.formIntersection(near)
+            downloads.keepPictures(near)
+        }
         .overlay(alignment: .top) {
             if !chromeHidden { chrome.transition(.opacity) }
         }
@@ -152,24 +162,21 @@ private struct LibraryPictures: View {
         guard decoded[entry.id] == nil else { return }
         await downloads.load(entry, fleet: model.fleet)
         guard let file = downloads.file(entry.id) else { return }
-        let url = file.url
+        // A download can finish after a fast swipe has already moved on.
+        guard nearbyIDs.contains(entry.id) else {
+            downloads.keepPictures(nearbyIDs)
+            return
+        }
         let read = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return nil }
+            guard let data = try? Data(contentsOf: file.url), let image = UIImage(data: data) else { return nil }
             return image.preparingForDisplay() ?? image
         }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, nearbyIDs.contains(entry.id) else { return }
         guard let picture = read else {
             undrawable.insert(entry.id)
             return
         }
         decoded[entry.id] = picture
-    }
-
-    /// Keeps the pictures beside the one shown, so swiping on is instant.
-    private func forgetFarPictures() {
-        guard let index = entries.firstIndex(where: { $0.id == selection }) else { return }
-        let near = Set(entries[max(index - 1, 0)...min(index + 1, entries.count - 1)].map(\.id))
-        decoded = decoded.filter { near.contains($0.key) }
     }
 }
 
@@ -433,6 +440,7 @@ private struct LibraryDetails: View {
         let video = entry.item.isVideo
         Task {
             do {
+                defer { withExtendedLifetime(file) {} }
                 try await LibrarySaver.saveToPhotos(file.url, video: video)
                 saving = .saved
             } catch {

@@ -123,6 +123,7 @@ pub(super) fn home() -> Home {
     });
     let summary = Summary {
         epoch: None,
+        thread_id: None,
         inbox: None,
         connected: true,
         standing: sheprd_chat_protocol::Standing::Asking,

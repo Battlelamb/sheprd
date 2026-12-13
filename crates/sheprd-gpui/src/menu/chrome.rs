@@ -48,6 +48,14 @@ impl SheprdWindow {
     }
 
     pub(crate) fn dismiss_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The standalone form is on loan. Closing it must leave the main
+        // menu, its keyboard focus and any theme preview alone.
+        if self.menu.page.is_none() && self.menu.worktree.is_some() && self.luau_new_worktree_open()
+        {
+            self.menu.worktree = None;
+            cx.notify();
+            return;
+        }
         if !self.cancel_theme_preview(cx) {
             return;
         }

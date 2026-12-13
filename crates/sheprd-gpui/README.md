@@ -2657,7 +2657,9 @@ process details or agent sessions, which is why Teleport uses the CLI.
 
 ## Where A New Worktree Opens
 
-In the Moonframe dialog, pick a result under **Existing**, **Branch**, **PR**
+In Moonframe, **New worktree** opens in a separate window. Press Cmd-N
+(Ctrl-Shift-N on Linux and Windows) again to bring your draft forward.
+Pick a result under **Existing**, **Branch**, **PR**
 or **Issues** to fill in the New worktree form. Edit the name, type an optional
 first prompt and choose a terminal or chat agent. **Back** returns to the
 filtered results. The selected checkout, branch or PR determines the Git
@@ -2698,10 +2700,10 @@ in the window and leaves the shell running in the new checkout.
 
 When more than one host is connected, the New worktree dialog (its branch form)
 and the New workspace dialog for a Git checkout offer a host for the new
-checkout. The three hosts with the most room are tiles, best first; every other
-host, offline ones last, opens from the Other field below them. The host the
-window shows stays chosen until you pick another, so pressing Enter still
-creates where it always did.
+checkout. **New worktree** pins **Local** first and selects it when available.
+Otherwise it starts on the current host, as **New workspace** always does.
+The remaining rows show the highest-ranked hosts. Choosing a worktree
+destination from the overflow list keeps it visible alongside Local.
 
 Hosts rank by spare cores: cores less the 5 minute load average (or the CPU
 share where there is none), from the same samples as the CPU and memory

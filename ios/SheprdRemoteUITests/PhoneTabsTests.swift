@@ -6,6 +6,28 @@ import XCTest
 /// and the Search tab finds chats and GitHub items.
 final class PhoneTabsTests: XCTestCase {
     @MainActor
+    func testSearchAppearsOnlyWhileExploringDemoOnUnpairedPhone() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let explore = app.buttons["Explore the Demo"]
+        let search = app.tabBars.buttons["Search"].firstMatch
+        XCTAssertTrue(explore.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(search.exists)
+
+        explore.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        app.buttons["End"].tap()
+        XCTAssertTrue(explore.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(search.exists)
+    }
+
+    @MainActor
     func testWorkspaceBackendIsSelectableInOneTap() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Opens New Workspace from the iPhone tab bar.")
         continueAfterFailure = false

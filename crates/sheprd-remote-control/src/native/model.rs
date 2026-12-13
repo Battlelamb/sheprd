@@ -216,6 +216,8 @@ pub(crate) struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) epoch: Option<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) thread_id: Option<sheprd_chat_protocol::thread::ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) inbox: Option<sheprd_chat_protocol::inbox::State>,
     pub(crate) connected: bool,
     pub(crate) status: Status,
@@ -496,6 +498,7 @@ impl From<Summary> for ChatSummary {
         Self {
             connected: summary.connected,
             epoch: summary.epoch,
+            thread_id: summary.thread_id,
             inbox: summary.inbox,
             standing: Some(summary.standing),
             status: summary.status,

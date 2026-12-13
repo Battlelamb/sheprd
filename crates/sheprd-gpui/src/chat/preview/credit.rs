@@ -70,6 +70,7 @@ pub(super) fn apply(transcript: &mut Transcript) {
         ),
     ];
     transcript.session = Some(SessionInfo {
+        restored_entries: Default::default(),
         can_steer: false,
         continued: None,
         cwd: Some("/Users/me/code/app".into()), // i18n: data

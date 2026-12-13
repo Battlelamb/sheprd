@@ -18,6 +18,18 @@ final class WorkspaceCreationTests: XCTestCase {
         try JSONDecoder().decode(Created.self, from: Data(json.utf8))
     }
 
+    func testOnlyUnacknowledgedIssueLaunchesWaitForRegistration() {
+        var accepted = CreationRegistration(acknowledged: true)
+        XCTAssertFalse(accepted.retryMissing())
+        var delayed = CreationRegistration(acknowledged: false)
+        XCTAssertTrue(delayed.retryMissing())
+        delayed.found()
+        XCTAssertFalse(delayed.retryMissing())
+        var lost = CreationRegistration(acknowledged: false)
+        for _ in 0..<120 { XCTAssertTrue(lost.retryMissing()) }
+        XCTAssertFalse(lost.retryMissing())
+    }
+
     func testIssueLaunchKeepsCheckingAfterTheUsualTimeout() throws {
         var item = creation()
         XCTAssertEqual(AppModel.creationPoll(for: item, misses: 119), .milliseconds(500))

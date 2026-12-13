@@ -16,6 +16,8 @@ use crate::{
     session::{Config, Flow, HarnessId, Input, Session, Update},
 };
 
+mod resume_lock;
+
 /// Inputs waiting for the session thread.
 const INPUTS: usize = 1024;
 
@@ -335,10 +337,16 @@ fn start(
 /// its grace period never holds up the session. The program joins the
 /// thread before it exits, so an agent that ignores the first request is
 /// still killed rather than outliving the chat.
-fn stop_later(process: process::AgentProcess) -> Option<thread::JoinHandle<()>> {
+fn stop_later(
+    process: process::AgentProcess,
+    retiring: Option<sheprd_chat_protocol::thread::Lock>,
+) -> Option<thread::JoinHandle<()>> {
     let stopping = thread::Builder::new().name("acp-stop".to_owned()).spawn({
         let process = process.clone();
-        move || process.stop()
+        move || {
+            process.stop();
+            drop(retiring);
+        }
     });
     match stopping {
         Ok(handle) => Some(handle),
@@ -458,17 +466,12 @@ pub(crate) fn run_owned(
         None
     };
     // Serialize concurrent strict resumes across desktop and phone launches.
-    let _resume_lock = if options.require_load
-        && let Some(id) = options.load.as_ref().and_then(|s| s.parse().ok())
-        && let Some(dir) = sheprd_chat_protocol::thread::threads_dir()
-    {
-        Some(
-            sheprd_chat_protocol::thread::Lock::acquire(&dir.join("resuming"), &id)
-                .context("session is already being resumed or cannot be locked")?,
-        )
-    } else {
-        None
-    };
+    let resume_lock = resume_lock::ResumeLock::new();
+    if options.require_load {
+        resume_lock
+            .acquire(options.load.as_deref())
+            .map_err(crate::Error::ResumeLock)?;
+    }
     // A built-in agent's chat is a thread, `--thread`'s or a new one,
     // which a restore continues.
     let thread_id = match &options.agent {
@@ -676,6 +679,7 @@ pub(crate) fn run_owned(
     let session_thread = thread::Builder::new()
         .name("acp-session".to_owned())
         .spawn(move || {
+            let opened_lock = &resume_lock;
             let mut had_working_turn = false;
             let mut session = Session::new(config, first.outbox, move |update| match update {
                 Update::Harness(agent) => {
@@ -695,6 +699,8 @@ pub(crate) fn run_owned(
                     }
                 }
                 Update::Opened(id) => {
+                    // A reset or failed replay may have opened a different session.
+                    drop(opened_lock.release_unless(Some(&id)));
                     if let Some(keeper) = &session_keeper {
                         keeper.opened(&id);
                     }
@@ -785,7 +791,7 @@ pub(crate) fn run_owned(
                                 && receiver.is_empty()
                         }) && let Some(old) = current.take() {
                             stopping.retain(|handle: &thread::JoinHandle<()>| !handle.is_finished());
-                            stopping.extend(stop_later(old));
+                            stopping.extend(stop_later(old, None));
                         }
                         match session.take_launch() {
                             Some(flow) => (false, flow),
@@ -802,7 +808,7 @@ pub(crate) fn run_owned(
                         if let Some(recorder) = session.finish_library() {
                             recorder.finish(crate::library::FINISH);
                         }
-                        return (expected, current, stopping);
+                        return (expected, current, stopping, resume_lock);
                     }
                     Flow::Launch {
                         agent,
@@ -813,10 +819,14 @@ pub(crate) fn run_owned(
                             .as_ref()
                             .map_or(Ok(()), |keeper| keeper.hold_for_switch());
                         // The session left the old agent either way.
+                        let retiring = resume_lock.release_unless(load.as_deref());
                         if let Some(old) = current.take() {
-                            stopping.extend(stop_later(old));
+                            stopping.extend(stop_later(old, retiring));
                         }
-                        if let Err(error) = held {
+                        if let Err(error) = held.and_then(|()| {
+                            resume_lock.acquire(load.as_deref()).map_err(crate::Error::ResumeLock)
+                        }) {
+                            drop(resume_lock.release_unless(None));
                             session.launch_failed(&error);
                             continue;
                         }
@@ -842,12 +852,15 @@ pub(crate) fn run_owned(
                                 current = Some(started.process);
                                 session.launched(started.outbox, pid, next.given);
                             }
-                            Err(error) => session.launch_failed(&error),
+                            Err(error) => {
+                                drop(resume_lock.release_unless(None));
+                                session.launch_failed(&error);
+                            }
                         }
                     }
                 }
             }
-            (false, current, stopping)
+            (false, current, stopping, resume_lock)
         })?;
 
     // Headless, the session ends when the agent does; otherwise when the view quits.
@@ -858,7 +871,7 @@ pub(crate) fn run_owned(
         let _ = inputs.send(Input::Shutdown);
         result
     };
-    let (ended, current, stopping) = session_thread.join().unwrap_or_default();
+    let (ended, current, stopping, _resume_lock) = session_thread.join().unwrap_or_default();
     let expected = ended && result.is_ok();
     // Only an intentional close or successful agent exit forgets continuity.
     // A failed view, failed agent, or panicked session keeps its record.

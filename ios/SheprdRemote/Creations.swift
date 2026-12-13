@@ -61,6 +61,24 @@ struct PendingCreation: Identifiable, Equatable {
     var searches: Bool { request.find.map { $0.ask != true } ?? false }
 }
 
+/// A lost POST response can precede registration while the host checks
+/// the folder. Only an unseen request gets a minute of half-second retries.
+struct CreationRegistration {
+    private var retries: Int
+
+    init(acknowledged: Bool) {
+        retries = acknowledged ? 0 : 120
+    }
+
+    mutating func retryMissing() -> Bool {
+        guard retries > 0 else { return false }
+        retries -= 1
+        return true
+    }
+
+    mutating func found() { retries = 0 }
+}
+
 extension AppModel {
     /// A disconnected issue launch can still finish. Keep checking its
     /// original status URL at a lower rate, even with its toast hidden.
@@ -109,10 +127,12 @@ extension AppModel {
         question: Bool = false, pictures: [Data] = [], openAutomatically: Bool = true, issue: IssueRoute? = nil
     ) async throws -> Bool {
         let accepted: CreationAccepted
+        let acknowledged: Bool
         do {
             accepted = try await fleet.call(device) { client, token in
                 try await client.startCreation(request, bearer: token)
             }
+            acknowledged = true
         } catch RemoteError.status(404, _) where request.task == nil {
             return false
         } catch RemoteError.status(let code, let message) where code < 500 {
@@ -121,6 +141,7 @@ extension AppModel {
             guard let task = request.task else { throw error }
             // A lost POST answer is never an invitation to POST again.
             accepted = CreationAccepted(id: task.creationID, step: .working)
+            acknowledged = false
         }
         if request.opens != .shell, !request.agent.isEmpty {
             recentAgent = request.agent
@@ -133,7 +154,7 @@ extension AppModel {
         )
         creations.append(item)
         Task {
-            await follow(item.id)
+            await follow(item.id, acknowledged: acknowledged)
             if question, case .failed = creations.first(where: { $0.id == item.id })?.outcome {
                 quick.restore(request.prompt)
             }
@@ -192,7 +213,8 @@ extension AppModel {
         creations.removeAll { $0.id == id }
     }
 
-    private func follow(_ id: PendingCreation.ID) async {
+    private func follow(_ id: PendingCreation.ID, acknowledged: Bool) async {
+        var registration = CreationRegistration(acknowledged: acknowledged)
         var misses = 0
         while let item = creations.first(where: { $0.id == id }), item.outcome == nil {
             guard let delay = Self.creationPoll(for: item, misses: misses) else {
@@ -210,8 +232,14 @@ extension AppModel {
                 status = try await fleet.call(item.device) { client, token in
                     try await client.creation(item.remote, bearer: token)
                 }
+                registration.found()
                 misses = 0
             } catch RemoteError.status(404, _) {
+                if registration.retryMissing() {
+                    misses = 0
+                    update(id) { $0.waiting = true }
+                    continue
+                }
                 update(id) {
                     $0.outcome = .failed("The computer lost track of this workspace, perhaps by restarting. Look for it in Workspaces.")
                 }

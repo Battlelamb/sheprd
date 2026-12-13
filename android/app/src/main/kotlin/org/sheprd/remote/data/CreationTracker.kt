@@ -102,8 +102,9 @@ class CreationTracker(
         issue: NewWorkspaceRequest.IssueTask? = request.task,
         onMade: () -> Unit = {},
     ): Boolean {
+        var acknowledged = false
         val accepted = try {
-            begin(device, request)
+            begin(device, request).also { acknowledged = true }
         } catch (e: RemoteStatusException) {
             if (e.statusCode == 404 && request.task == null) return false
             val task = request.task ?: throw e
@@ -131,7 +132,7 @@ class CreationTracker(
         }
         whenMade[item.id] = onMade
         _items.update { it + item }
-        scope.launch { follow(item.id) }
+        scope.launch { follow(item.id, acknowledged) }
         return true
     }
 
@@ -215,7 +216,10 @@ class CreationTracker(
         }
     }
 
-    private suspend fun follow(id: Long) {
+    private suspend fun follow(id: Long, acknowledged: Boolean) {
+        // After a lost POST answer the host may still be checking the folder.
+        // Give registration one minute of half-second polls, only until seen.
+        var registrationPolls = if (acknowledged) 0 else 120
         var misses = 0
         while (true) {
             val item = _items.value.firstOrNull { it.id == id } ?: return
@@ -226,10 +230,19 @@ class CreationTracker(
             // Dismissed or forgotten while it waited.
             if (_items.value.none { it.id == id }) return
             val status = try {
-                poll(item.device, item.remote).also { misses = 0 }
+                poll(item.device, item.remote).also {
+                    registrationPolls = 0
+                    misses = 0
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RemoteStatusException) {
+                if (e.statusCode == 404 && registrationPolls > 0) {
+                    registrationPolls--
+                    misses = 0
+                    update(id) { it.copy(waiting = true) }
+                    continue
+                }
                 if (e.statusCode == 404) {
                     fail(
                         id,

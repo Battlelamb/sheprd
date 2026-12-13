@@ -28,11 +28,37 @@ fn failures_answer_with_their_own_status() {
 
 #[test]
 fn naming_failures_identify_the_selected_agent_and_keep_the_status() {
-    let error = Error::Naming {
-        agent: "Codex",
-        source: one_shot::Error::TimedOut,
-    };
-    assert!(error.to_string().contains("Codex"));
-    assert!(!error.to_string().contains("Claude"));
-    assert_eq!(error.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
+    use axum::http::StatusCode;
+    use one_shot::Error as Failure;
+
+    for (source, reason, status) in [
+        (Failure::Cancelled, "was stopped", StatusCode::BAD_GATEWAY),
+        (Failure::Empty, "returned no name", StatusCode::BAD_GATEWAY),
+        (
+            Failure::Failed,
+            "exited with an error",
+            StatusCode::BAD_GATEWAY,
+        ),
+        (Failure::NoAgent, "is unavailable", StatusCode::CONFLICT),
+        (
+            Failure::Start(std::io::Error::other("private path")),
+            "could not start",
+            StatusCode::BAD_GATEWAY,
+        ),
+        (
+            Failure::TimedOut,
+            "took too long",
+            StatusCode::GATEWAY_TIMEOUT,
+        ),
+    ] {
+        let error = Error::Naming {
+            agent: "Codex",
+            source,
+        };
+        let message = error.to_string();
+        assert!(message.starts_with(&format!("Codex {reason}")), "{message}");
+        assert!(!message.contains("Claude"));
+        assert!(!message.contains("private path"));
+        assert_eq!(error.status(), status);
+    }
 }

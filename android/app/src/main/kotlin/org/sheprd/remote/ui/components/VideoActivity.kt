@@ -3,6 +3,7 @@ package org.sheprd.remote.ui.components
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -20,6 +21,7 @@ import org.sheprd.remote.SheprdApp
 /** Android's native player and transport controls, shared by downloads and direct web links. */
 class VideoActivity : Activity() {
     private lateinit var player: VideoView
+    private var prepared: MediaPlayer? = null
     private var hold: Closeable? = null
     private var position = 0
     private var playing = true
@@ -38,7 +40,18 @@ class VideoActivity : Activity() {
         }
         position = savedInstanceState?.getInt("position") ?: 0
         playing = savedInstanceState?.getBoolean("playing") ?: true
-        player = VideoView(this)
+        player = object : VideoView(this) {
+            override fun seekTo(msec: Int) {
+                // VideoView seeks to the preceding keyframe, often the start
+                // of a short recording. Keep its deferred seek until prepared.
+                val media = prepared
+                if (media != null && duration > 0) {
+                    media.seekTo(msec.toLong(), MediaPlayer.SEEK_CLOSEST)
+                } else {
+                    super.seekTo(msec)
+                }
+            }
+        }
         val spinner = ProgressBar(this)
         val frame = FrameLayout(this)
         frame.addView(player, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
@@ -47,8 +60,13 @@ class VideoActivity : Activity() {
         val controls = MediaController(this)
         player.setMediaController(controls)
         player.setOnPreparedListener {
+            prepared = it
             spinner.visibility = View.GONE
-            controls.show()
+            if (position > 0) player.seekTo(position)
+        }
+        player.setOnInfoListener { _, info, _ ->
+            if (info == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) controls.show()
+            false
         }
         player.setOnCompletionListener { controls.show(0) }
         player.setOnErrorListener { _, _, _ ->
@@ -67,7 +85,7 @@ class VideoActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!::player.isInitialized) return
-        if (position > 0) player.seekTo(position)
+        if (position > 0 && player.duration > 0) player.seekTo(position)
         if (playing) player.start()
     }
 

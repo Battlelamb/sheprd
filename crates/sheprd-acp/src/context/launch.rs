@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use sheprd_chat_protocol::{OptionCategory, Transcript};
+use sheprd_chat_protocol::{Agent, OptionCategory, Transcript};
 
 /// The settings of the chat the agent is told about, by the names the
 /// chat shows.
@@ -40,6 +40,11 @@ impl Running {
 /// What the agent is and how it starts another like itself with `sheprd`.
 pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
     let sheprd = super::quoted(sheprd);
+    // Worktree creation requires a CLI name, even for the caller's agent.
+    let agent_name = Agent::ALL
+        .iter()
+        .find(|candidate| candidate.display_name() == agent || candidate.name() == agent)
+        .map_or("AGENT", |candidate| candidate.name());
     let mut setup = String::new();
     for (what, value) in [
         ("model", &running.model),
@@ -55,7 +60,7 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          terminal interface{setup}.\n\
          Keep the person's workspace, tab, and keyboard focus while you work. Only switch focus \
          or open a visible split or panel when they ask you to show it.\n\
-         To work on another branch without disturbing this checkout, never run `git worktree \
+         To work on another branch yourself, never run `git worktree \
          add` or switch this checkout's branch: run `{sheprd} worktree create BRANCH --base BASE \
          --yes --json`, with BASE the branch to start from (usually the default branch; \
          `origin/main`, a tag, or a commit work too), which makes a worktree Sheprd shows in \
@@ -63,7 +68,11 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          repository whatever the current directory; for another repository add `--cwd DIR` \
          with a folder of it.\n\
          When the person asks you to start another agent, start a chat like this one unless \
-         they ask for another kind. For a new space in this checkout, run `{sheprd} chat new \
+         they ask for another kind. For an agent in a new worktree, run `{sheprd} worktree \
+         create BRANCH --base BASE --agent {agent_name} --yes --json` directly, adding \
+         `--prompt TEXT` (up to 16 KiB) for its task. This starts the chat without a shell \
+         tab. Creating the worktree first and then adding a chat leaves two tabs.\n\
+         For a new space in this checkout, run `{sheprd} chat new \
          --new-space NAME --json` directly. It creates the space in the background with only \
          the chat tab and returns workspace and pane. Do not create a space or terminal first. \
          For another tab here, run `{sheprd} chat new`. To add a tab in an existing space, run \
@@ -71,7 +80,7 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          that starts {agent} with this \
          chat's model, thinking, and permission mode. Name another agent \
          (`{sheprd} chat new codex --pane PANE`) only when asked to, and do not run an \
-         agent's terminal command there instead. For delegated work, pass --prompt or \
+         agent's terminal command there instead. For delegated work with `chat new`, pass --prompt or \
          --prompt-file with a short, distinct task name on the first line. This groups those \
          agents on your turn's iOS Live Activity. Give native sub-agents distinct task names \
          too, so the person can tell which one finished.\n\

@@ -499,21 +499,28 @@ resolve ordinary contention.
 
 ## Starting another agent
 
-When the user asks you to start another agent, such as in a new workspace,
-tab, or worktree, start the same kind you are, with the same settings,
-unless they ask for another:
+When the user asks you to start another agent, use the same agent unless
+they ask for another. Choose the command by where the chat should run.
 
+- **New worktree for a chat**. Run
+  `sheprd worktree create BRANCH --base BASE --agent AGENT --yes --json`
+  with your agent's CLI name, such as `codex`. Add `--prompt TEXT` (up to
+  16 KiB) for its task. This uses the agent's configured settings and
+  starts the chat in the background on Herdr 2
+  without a default shell. Creating the worktree first and adding a chat
+  afterwards leaves two tabs.
 - **New space for a chat**. In this checkout run
   `sheprd chat new [AGENT] --new-space NAME --json` directly. It starts the
   chat as the only tab in a background space and returns `workspace` and
   `pane`. Creating a space or a terminal first leaves an extra shell.
+  Omit the agent to inherit your chat settings.
   A Herdr 2 or tmux caller keeps its backend. Other callers use configured
   tmux or Herdr 2.
 - **Existing space**. Use `sheprd chat new` for another tab here, or
   `sheprd chat new --pane ID` to add one in that pane’s workspace.
   From a Sheprd chat, omit the agent to inherit your agent, model, thinking,
   and permission mode.
-- **Handing it a task**. Add `--prompt-file PATH` to the same command
+- **Handing a task to `chat new`**. Add `--prompt-file PATH` to the same command
   (or `--prompt TEXT`, or `--prompt-file -` for standard input, at most 96 KB).
   Use a short, distinct task name on the first line. Launch all the chats
   for one batch from the coordinating turn. Its iOS Live Activity shows
@@ -629,6 +636,7 @@ what Sheprd shows or keeps.
 | List named project groups on the local Moonframe desktop | `sheprd worktree groups --json` |
 | Create a new Sheprd space in the background (picks Herdr 1, Herdr 2, or tmux — whichever you used last or most) | `sheprd space create [DIR] [--label NAME] [--backend herdr\|herdr-core\|tmux] [--focus] --json` |
 | Make a new worktree Sheprd shows in its sidebar, without disturbing your checkout (picks your last- or most-used backend) | `sheprd worktree create BRANCH --base main --yes --json`, then work in the `path` it prints (never `git worktree add`) |
+| Start an agent in a new worktree without a shell tab | `sheprd worktree create BRANCH --base main --agent AGENT --prompt TEXT --yes --json` |
 | Review creating, opening, or deleting an app-kept worktree | `sheprd worktree create [BRANCH]`, `sheprd worktree open`, `sheprd worktree delete` (confirm in Sheprd) |
 | Close another space Sheprd keeps (Herdr 2, tmux, worktree), ending its terminals; never your own, a busy one only with `--force` | `sheprd space list --json` for IDs (every kept space, Git or not), then `sheprd space close ID... --dry-run`, then `sheprd space close ID...` (Herdr 1: `herdr workspace close`) |
 | Clear dotted Spaces rows left for closed or removed worktrees (only the reopen entry goes; no folder is touched, nothing to confirm) | `sheprd space closed list --json`, then `sheprd space closed forget --gone --dry-run`, `sheprd space closed forget --gone`, `sheprd space closed forget --repo PATH --merged`, or `sheprd space closed forget ID...` |

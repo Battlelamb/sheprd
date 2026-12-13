@@ -1349,7 +1349,12 @@ only tab in the background and returns the workspace and pane IDs. An
 explicit `sheprd space create` starts a shell. Following that with
 `sheprd chat new --pane PANE` adds a second tab.
 
-Run from a chat, with no agent named, the app starts the caller's own agent, and when
+For an agent on a new branch, the block gives the agent's CLI name in
+`sheprd worktree create BRANCH --base BASE --agent AGENT --yes --json`.
+This creates the Herdr 2 worktree without a default shell and starts the
+chat after setup. An optional `--prompt TEXT` supplies up to 16 KiB.
+
+When run from a chat with no agent named, `chat new` starts the caller's own agent, and when
 the agent is the caller's own it copies the chat's settings
 (`sheprd_chat_protocol::Settings`: the model, its settings, the thinking level,
 the mode, and auto-accepting) into the new tab's environment as

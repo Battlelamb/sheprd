@@ -3,7 +3,7 @@
 //! to the page that edits them. It grows in and fades out through `crate::motion`,
 //! reversing from where it is when toggled midway.
 
-use super::super::{
+use crate::chat::{
     chats::{ChatPane, Menu},
     shortcuts::{Picked, found},
 };
@@ -15,6 +15,8 @@ use crate::{
     text_shortcuts::Store,
 };
 use gpui::{prelude::*, *};
+
+pub(super) const TEXT_SHORTCUT_ICON: &str = "icons/note.svg";
 
 /// How far the popover rises into place as it opens.
 const RISE: f32 = 6.;
@@ -82,7 +84,7 @@ impl SheprdWindow {
         let hint = SharedString::from(fl!("chat-shortcuts-button"));
         let (foreground, surface) = (theme.foreground, theme.surface);
         let ink = if open { foreground } else { theme.subtext() };
-        self.chat_composer_action("chat-shortcuts", "icons/note.svg", ink)
+        self.chat_composer_action("chat-shortcuts", TEXT_SHORTCUT_ICON, ink)
             .when(open, |button| button.bg(rgb(theme.active)))
             .tooltip(move |_, cx| {
                 cx.new(|_| crate::menu::SettingsHint {

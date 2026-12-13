@@ -46,6 +46,7 @@ import org.sheprd.model.AppFeedback
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.ReplyLink
 import org.sheprd.model.RowText
+import org.sheprd.model.VideoSource
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -63,6 +64,10 @@ fun openWebLink(context: Context, url: String, opening: LinkOpening) {
     if (!ReplyLink.isWeb(url)) return
     val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
     if (opening == LinkOpening.IN_APP) {
+        if (VideoSource.isStream(url)) {
+            VideoActivity.open(context, uri)
+            return
+        }
         runCatching {
             CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, uri)
             return

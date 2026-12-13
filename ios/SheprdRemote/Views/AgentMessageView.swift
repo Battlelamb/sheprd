@@ -15,6 +15,11 @@ struct AgentMessageView: View {
     @Environment(\.chatEffects) private var effects
     @Environment(\.interactionReplies) private var replies
 
+    @Environment(\.chatPane) private var pane
+    @Environment(AppModel.self) private var model
+    @State private var finding: ChatVideo?
+    @State private var opened: LibraryOpening?
+
     var body: some View {
         let message = parsed ?? AgentMessage.parse(text)
         let bubbles = bubbleOrders(message)
@@ -22,7 +27,23 @@ struct AgentMessageView: View {
             ForEach(Array(message.parts.enumerated()), id: \.offset) { index, part in
                 switch part {
                 case let .markdown(blocks):
-                    MarkdownView(blocks: blocks)
+                    ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                        if let video = ChatVideo(block), pane != nil {
+                            Button {
+                                finding = video
+                            } label: {
+                                if finding == video {
+                                    ProgressView("Finding video…")
+                                } else {
+                                    Label("Play \(video.name)", systemImage: "play.fill")
+                                }
+                            }
+                            .buttonStyle(ActionPillStyle(primary: true))
+                            .disabled(finding != nil)
+                        } else {
+                            BlockView(block: block)
+                        }
+                    }
                 case let .bubble(effect, blocks):
                     let key = ChatEffects.BubbleKey(entry: id, order: bubbles[index] ?? 0)
                     BubbleEffectView(
@@ -44,6 +65,22 @@ struct AgentMessageView: View {
                 ReplayLink(label: screen.label) {
                     effects.replayScreen(Entry(id: id, kind: .agent(text: text)))
                 }
+            }
+        }
+        .opensLibrary($opened)
+        .task(id: finding) {
+            guard let video = finding, let device = pane?.device else { return }
+            defer { finding = nil }
+            do {
+                let page = try await model.fleet.library(device, query: video.query)
+                try Task.checkCancellation()
+                guard let item = video.item(in: page, entry: id) else {
+                    model.message = "Couldn’t find this video in the computer’s Library."
+                    return
+                }
+                opened = LibraryOpening(entry: LibraryEntry(item: item, sources: [device], owner: device))
+            } catch {
+                if !Task.isCancelled { model.message = error.localizedDescription }
             }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChatEffectsModel.space)) } action: { frame in

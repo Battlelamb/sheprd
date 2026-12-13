@@ -72,6 +72,8 @@ data class LibraryItem(
     val repository: String? = null,
     /** How many times a link was sent. */
     val shared: Int = 1,
+    internal val path: String? = null,
+    internal val entry: Long? = null,
 ) {
     val cursor: LibraryCursor get() = LibraryCursor(at, id)
 
@@ -140,6 +142,8 @@ data class LibraryItem(
                 chat = json.text("chat").orEmpty(),
                 pane = json.text("pane"),
                 repository = json.text("repository"),
+                path = json.text("path"),
+                entry = json.primitive("entry")?.longOrNull,
                 shared = json.primitive("shared")?.intOrNull ?: 1,
             )
         }

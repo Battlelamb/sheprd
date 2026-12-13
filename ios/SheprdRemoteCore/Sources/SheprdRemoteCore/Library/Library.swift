@@ -73,6 +73,9 @@ public struct LibrarySentItem: Codable, Hashable, Identifiable, Sendable {
     public var url: String?
     /// The file's name.
     public var name: String?
+    /// The original file card and transcript entry, for matching a tap in chat.
+    var path: String?
+    var entry: EntryId?
     public var mime: String?
     public var size: Int64?
     /// Grows each time its own computer changes it: the higher of two copies
@@ -119,7 +122,7 @@ public struct LibrarySentItem: Codable, Hashable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, author, at, title, detail, url, name, mime, size, version, kept, host, agent, chat, pane, repository, shared
+        case id, kind, author, at, title, detail, url, name, path, entry, mime, size, version, kept, host, agent, chat, pane, repository, shared
         case hasThumb = "has_thumb"
     }
 
@@ -133,6 +136,8 @@ public struct LibrarySentItem: Codable, Hashable, Identifiable, Sendable {
         detail = try fields.decodeIfPresent(String.self, forKey: .detail)
         url = try fields.decodeIfPresent(String.self, forKey: .url)
         name = try fields.decodeIfPresent(String.self, forKey: .name)
+        path = try fields.decodeIfPresent(String.self, forKey: .path)
+        entry = try fields.decodeIfPresent(EntryId.self, forKey: .entry)
         mime = try fields.decodeIfPresent(String.self, forKey: .mime)
         size = try fields.decodeIfPresent(Int64.self, forKey: .size)
         version = try fields.decodeIfPresent(Int64.self, forKey: .version) ?? 0

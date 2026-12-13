@@ -38,6 +38,19 @@ terminal is not. The first time the library opens it also takes in the chat
 threads Sheprd already kept; a file they linked that has since been deleted is
 left out.
 
+On iPhone, iPad and Android, tap **Play** on a video in an agent’s reply.
+Use a Markdown link in its own paragraph, such as
+`[Walkthrough](</Users/me/Movies/short demo.mp4>)`. The app looks up the
+video in the chat computer’s Library and downloads it on tap. iPhone and
+iPad open the Library viewer with Save and Share. On Android, choose
+**Play** in the Library or tap the video in chat to watch it inside Sheprd.
+
+Shared video files also open in the player. When web links open in Sheprd,
+direct HTTPS movie and HLS links play there too. Ordinary web pages and
+links set to open externally keep their usual behavior. Playback depends
+on the device’s supported formats. To watch a file that was never sent in
+chat, open [workspace Files](mobile-worktree-files.md).
+
 ## Where it lives
 
 One private SQLite file per computer and user, `library/library.sqlite3` in

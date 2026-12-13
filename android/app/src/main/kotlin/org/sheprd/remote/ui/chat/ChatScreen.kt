@@ -714,7 +714,13 @@ fun ChatScreen(
 
                                     is ChatListItem.MarkdownRow -> ResponseActions(
                                         row.point, key, transcript, false, ::fork,
-                                    ) { MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering) }
+                                    ) {
+                                        if (row.video != null) {
+                                            PlayChatVideo(row.video, row.entry, fleet, key.device)
+                                        } else {
+                                            MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering)
+                                        }
+                                    }
 
                                     is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
 

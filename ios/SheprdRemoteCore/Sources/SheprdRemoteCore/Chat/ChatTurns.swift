@@ -297,10 +297,17 @@ extension ChatTurns {
                         for part in message.parts {
                             if case let .markdown(blocks) = part {
                                 for block in blocks {
-                                    rows.append(ChatTurnRow(
-                                        id: .markdownBlock(entry.id, blockIndex),
-                                        kind: .markdownBlock(block)
-                                    ))
+                                    // Only the Play button needs a hosted row. Keep adjacent
+                                    // text, code and interactive fences in their usual cells.
+                                    let kind: ChatTurnRow.Kind
+                                    if case let .paragraph(line) = block, ChatVideo(block) != nil {
+                                        kind = .agentMessage(
+                                            id: entry.id, text: line, message: AgentMessage(parts: [.markdown([block])])
+                                        )
+                                    } else {
+                                        kind = .markdownBlock(block)
+                                    }
+                                    rows.append(ChatTurnRow(id: .markdownBlock(entry.id, blockIndex), kind: kind))
                                     blockIndex += 1
                                 }
                             }

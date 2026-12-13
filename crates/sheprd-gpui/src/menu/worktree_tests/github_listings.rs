@@ -165,10 +165,10 @@ fn picking_a_row_creates_its_checkout(cx: &mut gpui::TestAppContext) {
     open_dialog(&view, cx, true, Tab::Items(Kind::PullRequest));
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.create_from_repo_item(1, cx);
+            view.pick_worktree_row(1, cx);
             assert!(view.menu.creation.is_none());
 
-            view.create_from_repo_item(0, cx);
+            view.pick_worktree_row(0, cx);
             let source = view.menu.worktree.as_ref().unwrap();
             // The dialog holds the row it is creating, so a second pick cannot
             // start a second checkout while the first is still running.

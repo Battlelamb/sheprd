@@ -159,14 +159,6 @@ local function backends(nw: any, theme: any)
 		table.insert(row, pill(backend.label, backend.on, backend.enabled, send("backend", { key = backend.key }), theme))
 	end
 	local hint = nw.backend_hint or nw.t3_note
-	if nw.listing then
-		return ui.row {
-			grow = true, align = "center", gap = "normal",
-			caption(nw.captions.backend),
-			ui.row(row),
-			if hint then ui.row { grow = true, tooltip = hint, ui.text { hint, size = "small", tone = "muted", truncate = true } } else false,
-		}
-	end
 	return ui.column {
 		gap = "small",
 		caption(nw.captions.backend),
@@ -213,17 +205,41 @@ local function tabs(nw: any, theme: any)
 		if tab.count then
 			label = label .. "  " .. tostring(tab.count)
 		end
-		table.insert(row, pill(label, tab.selected, tab.enabled and not tab.selected, send("tab", { key = tab.key }), theme, tab.hint))
+		table.insert(row, pill(label, tab.selected, tab.enabled and (not tab.selected or nw.review ~= nil), send("tab", { key = tab.key }), theme, tab.hint))
 	end
 	return ui.row(row)
 end
 
+local function source(nw: any, theme: any)
+	local review = nw.review
+	if not review then
+		return where(nw, theme)
+	end
+	return ui.column {
+		gap = "small",
+		caption(nw.captions.source),
+		ui.row {
+			class = "nw-host", align = "center", gap = "small", height = 28,
+			cursor = "pointer", tooltip = review.label,
+			msg = send("tab", { key = review.key }), to = SHEPRD,
+			style = { padding = { x = 8 }, radius = 6, border = "all", border_color = theme.active },
+			ui.icon { "chevron-left", size = "small", tone = "muted" },
+			ui.row { grow = true, ui.text { review.label, truncate = true } },
+			caption(nw.captions.back),
+		},
+	}
+end
+
 local function form(nw: any, theme: any, session: number, typed: boolean)
-	local left = ui.column {
+	local editable = not nw.review or nw.review.editable
+	local left = if nw.review and nw.review.shell_only then ui.column {
+		grow = true, caption(nw.review.shell_only),
+	} else ui.column {
 		grow = true, gap = "small",
 		caption(nw.captions.name),
 		ui.input {
-			id = "nw-name-" .. tostring(session),
+			id = (if nw.review then "nw-review-name-" else "nw-name-") .. tostring(session),
+			value = nw.name.value,
 			placeholder = nw.name.placeholder,
 			change = send("name"), to = SHEPRD,
 			submit = send("submit"),
@@ -245,18 +261,21 @@ local function form(nw: any, theme: any, session: number, typed: boolean)
 	}
 	local right = ui.column {
 		width = WHERE, shrink = false, gap = "normal",
-		where(nw, theme),
+		source(nw, theme),
 		ui.column {
 			gap = "small",
 			caption(nw.captions.branch),
-			ui.input {
+			if editable then ui.input {
 				id = "nw-branch-" .. tostring(session),
 				value = nw.branch.value, caret = "end", mono = true,
 				change = send("branch"), to = SHEPRD,
 				submit = send("submit"),
+			} else ui.row {
+				height = 28, align = "center", tooltip = nw.branch.value,
+				ui.text { nw.branch.value, truncate = true, style = { font = "mono" } },
 			},
 		},
-		base(nw, theme),
+		if editable then base(nw, theme) else false,
 		backends(nw, theme),
 	}
 	return ui.row {
@@ -298,12 +317,11 @@ return mod {
 		local theme = app.sheprd_theme or {}
 		local session = nw.session
 		local typed = state.session == session and (state.prompt or "") ~= ""
-		local sends = typed and nw.prompt.unasked == nil
+		local sends = typed and nw.prompt.unasked == nil and not (nw.review and nw.review.shell_only)
 		local footer = ui.row {
 			align = "center", gap = "small", shrink = false,
 			style = { padding = { x = 16, y = 12 }, border = "top", border_color = theme.active },
-			if nw.listing == "existing" then ui.row { grow = true }
-				elseif nw.listing then backends(nw, theme)
+			if nw.listing then ui.row { grow = true, ui.text { nw.captions.choose, size = "small", tone = "muted", truncate = true } }
 				else ui.row { grow = true, tooltip = nw.creates, ui.text { nw.folder, size = "small", tone = "muted", truncate = true } },
 			ui.button { nw.captions.cancel, variant = "ghost", msg = send("cancel"), to = SHEPRD },
 			if not nw.listing then ui.button {

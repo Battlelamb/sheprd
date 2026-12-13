@@ -153,7 +153,7 @@ impl SheprdWindow {
     }
 
     /// Keep the native input, keyboard handling and virtual list together.
-    /// Moonframe owns the surrounding dialog, including tabs and backend.
+    /// Moonframe owns the surrounding dialog and the form for a picked row.
     pub(crate) fn render_hosted_worktree_listing(&self, cx: &mut Context<Self>) -> AnyElement {
         let font = &self.config.ui;
         div()

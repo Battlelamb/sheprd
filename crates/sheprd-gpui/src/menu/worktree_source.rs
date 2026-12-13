@@ -1,12 +1,11 @@
 //! Where a new worktree comes from: a branch typed by hand, a checkout Herdr
 //! has not opened yet, a branch without a checkout, an open pull request, or
-//! an open issue. One search field above the tabs filters every listing at
-//! once; picking a row opens or creates the checkout, and a GitHub row leaves a
-//! note in it naming the pull request or issue it is for.
+//! an open issue. One search filters every listing. Moonframe shows a
+//! picked row in the form before submission. Classic submits it directly.
 
 // i18n: migrated
-use super::{Page, WorkspaceAction, worktree_open::Entry};
 use crate::i18n::fl;
+use crate::menu::{Page, WorkspaceAction, worktree_open::Entry, worktree_review::Review};
 use crate::{
     SheprdWindow,
     dialog_input::DialogInput,
@@ -178,9 +177,10 @@ pub(crate) struct WorktreeSource {
     pub(super) branches: Branches,
     /// The branch form's base: the commit a typed branch starts from.
     pub(crate) base: super::worktree_base::BasePicker,
-    /// The row a creation is running for, kept from the moment it is picked
-    /// until the daemon answers.
+    /// The submitted row, kept until the checkout request finishes.
     pub(super) pending: Option<Pending>,
+    /// The picked row and its draft, including while a request is pending.
+    pub(super) review: Option<Review>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -247,6 +247,7 @@ impl WorktreeSource {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn item(&self, row: usize) -> Option<&Item> {
         match self.row(row)? {
             Row::Item(item) => Some(item),
@@ -322,9 +323,8 @@ impl WorktreeSource {
 }
 
 impl SheprdWindow {
-    /// Whether the new worktree dialog is showing one of its listings rather
-    /// than the branch form. Geometry, key routing and input isolation all
-    /// branch on this.
+    /// Whether the worktree comes from a listing on the current host,
+    /// including while Moonframe shows its selection for review.
     pub(crate) fn worktree_listing(&self) -> bool {
         self.menu.page == Some(Page::Dialog(WorkspaceAction::NewWorktree))
             && self
@@ -359,7 +359,14 @@ impl SheprdWindow {
     /// The trimmed name typed for the new workspace, when there is one.
     pub(super) fn worktree_name(&self, cx: &gpui::App) -> Option<String> {
         let source = self.menu.worktree.as_ref()?;
-        let name = source.name.read(cx).text().trim();
+        let name = source
+            .review
+            .as_ref()
+            .map_or_else(
+                || source.name.read(cx).text(),
+                |review| review.name.as_str(),
+            )
+            .trim();
         (!name.is_empty()).then(|| name.to_owned())
     }
 
@@ -428,6 +435,7 @@ impl SheprdWindow {
             branches: Default::default(),
             base,
             pending: None,
+            review: None,
             _subscriptions: [subscription, naming],
         });
         // Both are cheap and local, so their counts are ready before a tab is
@@ -548,8 +556,13 @@ impl SheprdWindow {
         if source.busy() {
             return;
         }
-        source.tab = tab;
-        source.refresh();
+        if source.review.take().is_some() {
+            self.menu.error = None;
+        }
+        if source.tab != tab {
+            source.tab = tab;
+            source.refresh();
+        }
         let search = source.search.clone();
         let retry_branches = !source.branches.listed && !source.branches.loading;
         let list_checkouts = !source.checkouts.listed && source.checkouts.request.is_none();
@@ -774,60 +787,54 @@ impl SheprdWindow {
         Ok((repo_items::Target { host, input }, accounts))
     }
 
-    /// Open or create whatever the row at `row` of the open listing names.
+    /// The layout lets the user review a pick before opening or creating it.
     pub(super) fn pick_worktree_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        let hosted = self.luau_new_worktree_open();
         let Some(source) = &mut self.menu.worktree else {
             return;
         };
-        if source.busy() || self.menu.creation.is_some() {
+        if source.busy() || source.review.is_some() || self.menu.creation.is_some() {
             return;
         }
-        let pending = match source.row(row) {
-            None => return,
-            Some(Row::Item(_)) => return self.create_from_repo_item(row, cx),
-            Some(Row::Branch(branch)) => Pending::Branch(branch.clone()),
-            Some(Row::Checkout(entry)) => Pending::Checkout(entry.path.clone()),
+        let Some(picked) = source.row(row) else {
+            return;
         };
-        source.pending = Some(pending.clone());
-        self.menu.error = None;
-        self.submit_pick(&pending, cx);
+        if hosted {
+            source.review = Some(Review::new(picked));
+            source.selected = row;
+            self.menu.error = None;
+            cx.notify();
+            return;
+        }
+        let pending = match picked {
+            Row::Item(item) => Pending::Item(item.clone()),
+            Row::Branch(branch) => Pending::Branch(branch.clone()),
+            Row::Checkout(entry) => Pending::Checkout(entry.path.clone()),
+        };
+        self.begin_worktree_pick(pending, cx);
     }
 
-    /// Create a checkout for the row at `row` of the open tab. A pull request
-    /// branch is made reachable first; an issue's branch is new, so its
-    /// creation is queued straight away.
-    pub(super) fn create_from_repo_item(&mut self, row: usize, cx: &mut Context<Self>) {
-        let Some(source) = &self.menu.worktree else {
-            return;
-        };
-        if source.busy() || self.menu.creation.is_some() {
-            return;
-        }
-        let Some(item) = source.item(row).cloned() else {
-            return;
-        };
+    pub(super) fn begin_worktree_pick(&mut self, pending: Pending, cx: &mut Context<Self>) {
         self.menu.error = None;
-        match (item.head.clone(), self.repo_items_request()) {
-            // An existing pull request branch may only exist on the remote, so
-            // its base ref is refreshed before the daemon is asked for it.
-            (Some(_), Ok((input, token))) => {
-                if let Some(source) = &mut self.menu.worktree {
-                    source.lookup.fetch_branch(input, token, &item);
-                    source.pending = Some(Pending::Item(item));
+        if let Pending::Item(item) = &pending
+            && item.head.is_some()
+        {
+            // A PR branch may exist only on the remote. Refresh it on submit.
+            match self.repo_items_request() {
+                Ok((input, token)) => {
+                    if let Some(source) = &mut self.menu.worktree {
+                        source.lookup.fetch_branch(input, token, item);
+                        source.pending = Some(pending);
+                    }
                 }
-                cx.notify();
+                Err(error) => self.menu.error = Some(error.to_string()),
             }
-            (Some(_), Err(error)) => {
-                self.menu.error = Some(error.to_string());
-                cx.notify();
+            cx.notify();
+        } else {
+            if let Some(source) = &mut self.menu.worktree {
+                source.pending = Some(pending.clone());
             }
-            (None, _) => {
-                let pending = Pending::Item(item);
-                if let Some(source) = &mut self.menu.worktree {
-                    source.pending = Some(pending.clone());
-                }
-                self.submit_pick(&pending, cx);
-            }
+            self.submit_pick(&pending, cx);
         }
     }
 
@@ -868,6 +875,9 @@ impl SheprdWindow {
                     && matches!(source.pending, Some(Pending::Item(_)))
                 {
                     source.pending = None;
+                    if source.review.is_some() {
+                        self.menu.error.clone_from(&source.lookup.message);
+                    }
                 }
                 None
             }

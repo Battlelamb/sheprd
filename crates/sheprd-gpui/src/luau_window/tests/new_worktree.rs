@@ -36,6 +36,7 @@ fn state() -> serde_json::Value {
         "captions": {
             "name": "Name", "prompt": "First prompt", "where": "Where", "branch": "Branch",
             "base": "Base", "backend": "Backend", "cancel": "Cancel", "search": "Search",
+            "source": "Worktree source", "back": "Back", "choose": "Choose a result",
         },
         "name": { "placeholder": "Default name" },
         "branch": { "value": "worktree/brave-valley" },
@@ -157,8 +158,38 @@ fn all_tabs_keep_one_overlay_and_only_listings_mount_the_native_picker() {
         let footer = format!("{footer:?}");
         assert!(footer.contains("Cancel"));
         assert_eq!(footer.contains("Create"), !listing);
-        assert_eq!(footer.contains("Herdr"), listing && key != "existing");
+        assert_eq!(footer.contains("Choose a result"), listing);
         assert!(!format!("{sheet:?}").contains("Problem("));
+        if listing {
+            let mut review = dialog.clone();
+            review["listing"] = serde_json::Value::Null;
+            review["review"] =
+                serde_json::json!({"key": key, "label": "Login fix", "editable": key == "issues"});
+            review["name"]["value"] = "Login fix".into();
+            review["create"] = if key == "existing" { "Open" } else { "Create" }.into();
+            workspace.set_host("sheprd_new_worktree", data(&review));
+            workspace.flush();
+            let slot = workspace.slot("new_worktree").unwrap();
+            assert!(slot.error().is_none(), "{:?}", slot.error());
+            let Some(Node::Overlay(sheet)) = slot.view() else {
+                panic!("missing review on {key}")
+            };
+            assert_eq!((sheet.width, sheet.height), (Some(720.), Some(500.)));
+            let debug = format!("{sheet:?}");
+            for text in [
+                "First prompt",
+                "Login fix",
+                "Back",
+                "Terminal",
+                "Chat",
+                "Herdr",
+                review["create"].as_str().unwrap(),
+            ] {
+                assert!(debug.contains(text), "{key} missing {text}");
+            }
+            assert_eq!(debug.contains("nw-branch-"), key == "issues");
+            assert!(!debug.contains("worktree_listing") && !debug.contains("Problem("));
+        }
     }
 }
 

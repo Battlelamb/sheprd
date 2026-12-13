@@ -131,6 +131,130 @@ fn hosted_pr_search_uses_the_native_list_and_herdr_fallback(cx: &mut gpui::TestA
     draw(cx);
     assert!(cx.debug_bounds("worktree-row-0").is_some());
     assert!(cx.debug_bounds("worktree-row-1").is_none());
+    cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let state = view.hosted_new_worktree();
+            assert_eq!(state["review"]["key"], "PR");
+            assert_eq!(state["name"]["value"], "#51 Fork contribution");
+            assert_eq!(state["branch"]["value"], "pr/51");
+            assert!(state["listing"].is_null());
+            let source = view.menu.worktree.as_ref().unwrap();
+            assert!(!source.busy() && !source.lookup.loading);
+            view.hosted_new_worktree_edit(NewWorktreeEdit::Tab("PR".into()), window, cx);
+        });
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("worktree-row-0").is_some());
+    assert!(cx.debug_bounds("worktree-row-1").is_none());
     cx.simulate_keystrokes("ctrl-tab");
     assert_eq!(tab(&view, cx), Tab::Items(Kind::Issue));
+}
+
+#[gpui::test]
+fn picking_a_source_prefills_the_form_and_only_submit_starts_work(cx: &mut gpui::TestAppContext) {
+    use crate::{
+        menu::workspace::Ask,
+        repo_items::{Bases, Commit, Tip},
+    };
+    use NewWorktreeEdit as Edit;
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    open_dialog(&view, cx, true, Tab::New);
+    local_listings::install_local_listings(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.hosted = true;
+            view.luau_new_worktree = true;
+            let host = crate::teleport::host_for(&sheprd_client::ConnectTarget::Local).unwrap();
+            let mut picker = crate::worktree_landing::Picker::new(host, Landing::Terminal, true);
+            picker.offer(Ok(vec![AgentKind::Claude]));
+            view.menu.landing = Some(picker);
+            let hash = "1234567890123456789012345678901234567890";
+            view.menu.worktree.as_mut().unwrap().base.listed(Ok(Bases {
+                branches: vec![Tip {
+                    name: "dev".into(),
+                    commit: Commit::parse(hash).unwrap(),
+                }],
+                ..Default::default()
+            }));
+            view.hosted_new_worktree_edit(Edit::Branch("my/draft".into()), window, cx);
+            for (key, name, branch) in [
+                ("existing", "fix-login", "fix/login"),
+                ("branch", "feature/login", "feature/login"),
+                (
+                    "issues",
+                    "#1255 bug: agent end message is empty",
+                    "1255-bug-agent-end-message-is-empty",
+                ),
+                (
+                    "PR",
+                    "#48 Centre the worktree dialog",
+                    "worktree/rapid-forest",
+                ),
+            ] {
+                view.hosted_new_worktree_edit(Edit::Tab(key.into()), window, cx);
+                view.pick_worktree_row(0, cx);
+                view.pick_worktree_row(1, cx);
+                let state = view.hosted_new_worktree();
+                assert_eq!(state["review"]["key"], key);
+                assert_eq!(state["name"]["value"], name);
+                assert_eq!(state["branch"]["value"], branch);
+                assert_eq!(state["armed"], true);
+                assert!(state["hosts"].is_null() && state["listing"].is_null());
+                assert!(view.menu.creation.is_none());
+                assert!(!view.menu.worktree.as_ref().unwrap().busy());
+                view.hosted_new_worktree_edit(Edit::Name("  My task  ".into()), window, cx);
+                view.hosted_new_worktree_edit(Edit::Prompt("Review this".into()), window, cx);
+                view.hosted_new_worktree_edit(Edit::Landing("claude".into()), window, cx);
+                view.hosted_new_worktree_edit(Edit::Branch("fix/the bug".into()), window, cx);
+                view.hosted_new_worktree_edit(Edit::Base(1), window, cx);
+                assert_eq!(view.worktree_name(cx).as_deref(), Some("My task"));
+                assert_eq!(view.worktree_prompt(cx).as_deref(), Some("Review this"));
+                let source = view.menu.worktree.as_ref().unwrap();
+                let pick = &source.review.as_ref().unwrap().pick;
+                let ask = view.worktree_pick_ask(pick, "HEAD".into()).unwrap();
+                if key == "existing" {
+                    assert_eq!(state["create"], crate::i18n::fl!("workspace-dialog-open"));
+                    assert_eq!(
+                        ask,
+                        Ask::Open {
+                            path: "/worktrees/agent-launcher/fix-login".into()
+                        }
+                    );
+                } else {
+                    assert_eq!(
+                        ask,
+                        Ask::Create {
+                            label: Some("My task".into()),
+                            branch: if key == "issues" {
+                                "fix/the-bug"
+                            } else {
+                                branch
+                            }
+                            .into(),
+                            base: match key {
+                                "issues" => hash,
+                                "PR" => "refs/remotes/origin/worktree/rapid-forest",
+                                _ => "HEAD",
+                            }
+                            .into(),
+                        }
+                    );
+                }
+                if key != "PR" {
+                    view.hosted_new_worktree_edit(Edit::Tab("new".into()), window, cx);
+                    assert_eq!(view.draft_branch(), Some("my/draft"));
+                }
+            }
+            view.hosted_new_worktree_edit(Edit::Submit, window, cx);
+            view.hosted_new_worktree_edit(Edit::Tab("new".into()), window, cx);
+            let source = view.menu.worktree.as_ref().unwrap();
+            assert!(matches!(&source.pending, Some(Pending::Item(item)) if item.number == 48));
+            assert!(source.lookup.loading);
+            assert_eq!(
+                view.menu.landing.as_ref().unwrap().prompt.as_deref(),
+                Some("Review this")
+            );
+        });
+    });
 }

@@ -94,7 +94,7 @@ impl SheprdWindow {
         if !matches!(backend, Some(Backend::Terminal(_))) {
             return Ok(None);
         }
-        let launch = self.menu.landing.as_ref().map(Launch::new);
+        let launch = self.menu.worktree_agent().map(Launch::new);
         if launch.as_ref().is_some_and(|launch| &launch.host != host) {
             return Err(crate::Error::StaleWorkspace);
         }

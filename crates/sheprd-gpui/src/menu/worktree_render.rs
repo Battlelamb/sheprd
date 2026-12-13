@@ -177,7 +177,9 @@ impl SheprdWindow {
             .line_height(px(font.line_height()))
             .text_color(rgb(self.theme.foreground))
             .track_focus(&self.menu.focus)
-            .on_key_down(cx.listener(Self::menu_key_down))
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.with_worktree(|this| this.menu_key_down(event, window, cx));
+            }))
             .child(self.worktree_search())
             .child(self.render_worktree_items(cx))
             .into_any_element()
@@ -300,7 +302,9 @@ impl SheprdWindow {
                         "worktree-items",
                         rows,
                         cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range.map(|row| this.render_worktree_row(row, cx)).collect()
+                            this.with_worktree(|this| {
+                                range.map(|row| this.render_worktree_row(row, cx)).collect()
+                            })
                         }),
                     )
                     .track_scroll(&source.scroll)
@@ -406,14 +410,16 @@ impl SheprdWindow {
                 )
             })
             .on_hover(cx.listener(move |this, hovered, _, cx| {
-                if *hovered && let Some(source) = &mut this.menu.worktree {
-                    source.selected = row;
-                    cx.notify();
-                }
+                this.with_worktree(|this| {
+                    if *hovered && let Some(source) = &mut this.menu.worktree {
+                        source.selected = row;
+                        cx.notify();
+                    }
+                });
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.pick_worktree_row(row, cx);
+                this.with_worktree(|this| this.pick_worktree_row(row, cx));
             }))
             .into_any_element()
     }

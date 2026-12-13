@@ -106,6 +106,9 @@ impl SheprdWindow {
     pub(crate) fn update_workspace_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_pending_removal(window, cx);
         self.poll_creations(window, cx);
+        if self.menu.draft.is_some() {
+            self.with_worktree(|this| this.update_checkout_dialog(window, cx));
+        }
         if let Some(check) = &mut self.menu.close_check
             && check.poll()
         {
@@ -138,6 +141,10 @@ impl SheprdWindow {
             }
             return;
         }
+        self.update_checkout_dialog(window, cx);
+    }
+
+    fn update_checkout_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_checkout_list(cx);
         if self.menu.deletion.is_none() && self.menu.creation.is_none() {
             return;

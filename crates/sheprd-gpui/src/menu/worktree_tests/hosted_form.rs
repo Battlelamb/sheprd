@@ -22,16 +22,35 @@ fn standalone_worktree_keeps_main_input_free(cx: &mut gpui::TestAppContext) {
             let local = &form["hosts"]["rows"][0];
             assert_eq!(local["label"], crate::i18n::fl!("dispatch-local"));
             assert_eq!(local["picked"], true);
+            view.hosted_new_worktree_edit(NewWorktreeEdit::Branch("keep/me".into()), window, cx);
+            view.hosted_new_worktree_edit(
+                NewWorktreeEdit::Prompt("Keep this draft".into()),
+                window,
+                cx,
+            );
+            view.open_workspace_menu("w3", Default::default(), window, cx);
+            assert_eq!(view.menu.page, Some(Page::Workspace));
+            assert!(view.menu.worktree.is_none());
+            assert_eq!(view.hosted_new_worktree()["branch"]["value"], "keep/me");
+            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+            assert!(view.menu.page.is_none());
+            assert_eq!(
+                view.menu.worktree_source().unwrap().prompt.read(cx).text(),
+                "Keep this draft"
+            );
             view.open_new_worktree(window, cx);
             let raised = view.hosted_new_worktree();
             assert_eq!(raised["session"], form["session"]);
             assert_ne!(raised["raise"], form["raise"]);
             view.hosted_new_worktree_edit(NewWorktreeEdit::Tab("PR".into()), window, cx);
-            assert!(view.worktree_listing());
+            assert_eq!(view.hosted_new_worktree()["listing"], "PR");
             assert!(view.focus.is_focused(window));
+            view.open_keybinds(window, cx);
+            let focus = window.focused(cx);
             view.hosted_new_worktree_edit(NewWorktreeEdit::Cancel, window, cx);
             assert!(view.hosted_new_worktree().is_null());
-            assert!(view.focus.is_focused(window));
+            assert_eq!(view.menu.page, Some(Page::Keybinds));
+            assert!(window.focused(cx) == focus);
         });
     });
 }
@@ -159,7 +178,7 @@ fn hosted_pr_search_uses_the_native_list_and_herdr_fallback(cx: &mut gpui::TestA
     assert!(cx.debug_bounds("worktree-tabs").is_none());
     cx.simulate_keystrokes("down");
     assert_eq!(
-        cx.update(|_, cx| view.read(cx).menu.worktree.as_ref().unwrap().selected),
+        cx.update(|_, cx| view.read(cx).menu.worktree_source().unwrap().selected),
         1
     );
     cx.simulate_input("fork");
@@ -174,7 +193,7 @@ fn hosted_pr_search_uses_the_native_list_and_herdr_fallback(cx: &mut gpui::TestA
             assert_eq!(state["name"]["value"], "#51 Fork contribution");
             assert_eq!(state["branch"]["value"], "pr/51");
             assert!(state["listing"].is_null());
-            let source = view.menu.worktree.as_ref().unwrap();
+            let source = view.menu.worktree_source().unwrap();
             assert!(!source.busy() && !source.lookup.loading);
             view.hosted_new_worktree_edit(NewWorktreeEdit::Tab("PR".into()), window, cx);
         });

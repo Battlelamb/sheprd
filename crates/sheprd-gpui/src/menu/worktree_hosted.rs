@@ -24,19 +24,13 @@ impl SheprdWindow {
     /// The standalone window keeps its worktree source without taking the
     /// main window's menu page or intercepting terminal input.
     pub(crate) fn luau_new_worktree_open(&self) -> bool {
-        self.hosted
-            && self.luau_new_worktree
-            && matches!(
-                self.menu.page,
-                None | Some(Page::Dialog(WorkspaceAction::NewWorktree))
-            )
-            && self.menu.worktree.is_some()
+        self.hosted && self.luau_new_worktree && self.menu.worktree_source().is_some()
     }
 
     /// Worktree operations share the same submission and polling paths
     /// whether the form lives in a separate window or a classic menu.
     pub(crate) fn workspace_dialog_page(&self) -> Option<Page> {
-        if self.luau_new_worktree_open() {
+        if self.menu.worktree.is_some() && self.luau_new_worktree_open() {
             Some(Page::Dialog(WorkspaceAction::NewWorktree))
         } else {
             self.menu.page
@@ -48,7 +42,9 @@ impl SheprdWindow {
         if !self.luau_new_worktree_open() {
             return Value::Null;
         }
-        let (Some(target), Some(source)) = (&self.menu.target, &self.menu.worktree) else {
+        let (Some(target), Some(source)) =
+            (self.menu.worktree_target(), self.menu.worktree_source())
+        else {
             return Value::Null;
         };
         let destination = self.worktree_destination().unwrap_or(Destination::Here);
@@ -56,7 +52,7 @@ impl SheprdWindow {
         let form = source.tab == Tab::New || review.is_some();
         let opens = review.is_some_and(|review| review.pick.opens());
         let editable = source.editable_branch();
-        let creating = self.menu.creation.is_some() || self.dispatch_job.is_some();
+        let creating = self.menu.worktree_request().is_some() || self.dispatch_job.is_some();
         let busy = creating || source.busy();
         let tabs: Vec<Value> = Tab::ALL
             .into_iter()
@@ -165,13 +161,13 @@ impl SheprdWindow {
             "create_send": if opens { fl!("worktree-prompt-open") } else { fl!("worktree-prompt-create") },
             "armed": form && !busy && !self.worktree_base_pending() && self.worktree_backend_available(),
             "waiting": waiting,
-            "error": self.menu.error,
+            "error": self.menu.worktree_error(),
         })
     }
 
     /// The host picker's rows: the best hosts, then the rest while open.
     fn hosted_new_worktree_hosts(&self) -> Value {
-        let Some(picker) = &self.menu.dispatch else {
+        let Some(picker) = self.menu.worktree_hosts() else {
             // Even with a single host, say where the checkout will live.
             let Some(host) = self.endpoints.get(self.selected_endpoint) else {
                 return Value::Null;
@@ -247,8 +243,7 @@ impl SheprdWindow {
     fn hosted_new_worktree_landing(&self, destination: Destination<'_>) -> Value {
         let Some(picker) = self
             .menu
-            .landing
-            .as_ref()
+            .worktree_agent()
             .filter(|_| !matches!(destination, Destination::Sandbox(_)))
             .filter(|_| self.worktree_backend() != Backend::T3)
         else {
@@ -290,6 +285,15 @@ impl SheprdWindow {
         if !self.luau_new_worktree_open() {
             return;
         }
+        self.with_worktree(|this| this.edit_worktree(edit, window, cx));
+    }
+
+    fn edit_worktree(
+        &mut self,
+        edit: NewWorktreeEdit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(source) = &mut self.menu.worktree else {
             return;
         };
@@ -390,7 +394,13 @@ impl SheprdWindow {
                 }
             }
             NewWorktreeEdit::Submit if source.review.is_some() => self.submit_worktree_review(cx),
-            NewWorktreeEdit::Submit => self.submit_workspace_dialog(window, cx),
+            NewWorktreeEdit::Submit => {
+                let session = source.search.entity_id();
+                self.submit_workspace_dialog(window, cx);
+                if let Some(job) = &mut self.dispatch_job {
+                    job.session = Some(session);
+                }
+            }
             NewWorktreeEdit::Cancel => self.dismiss_menu(window, cx),
         }
         cx.notify();

@@ -510,13 +510,15 @@ impl SheprdWindow {
         cx.spawn(async move |this, cx| {
             let result = lookup.await;
             let _ = this.update(cx, |this, cx| {
-                // Only the dialog that asked: a newer one has its own lookup.
-                if let Some(picker) = &mut this.menu.landing
-                    && Arc::ptr_eq(&picker.cancelled, &cancelled)
-                {
-                    picker.offer_found(result);
-                    cx.notify();
-                }
+                this.with_worktree(|this| {
+                    // Only the dialog that asked: a newer one has its own lookup.
+                    if let Some(picker) = &mut this.menu.landing
+                        && Arc::ptr_eq(&picker.cancelled, &cancelled)
+                    {
+                        picker.offer_found(result);
+                        cx.notify();
+                    }
+                })
             });
         })
         .detach();
@@ -527,6 +529,10 @@ impl SheprdWindow {
     /// start, that host's agent allowlist, and which chat agents `herdr-acp
     /// agents` found on the host.
     pub(crate) fn refresh_landing_chats(&mut self) {
+        self.with_worktree(Self::refresh_worktree_chats);
+    }
+
+    fn refresh_worktree_chats(&mut self) {
         let Some(index) = self.worktree_host_index() else {
             return;
         };

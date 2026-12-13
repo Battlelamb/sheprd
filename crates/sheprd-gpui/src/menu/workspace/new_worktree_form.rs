@@ -131,8 +131,7 @@ impl SheprdWindow {
     pub(in crate::menu) fn new_worktree_creates(&self, destination: Destination<'_>) -> String {
         let base = self
             .menu
-            .worktree
-            .as_ref()
+            .worktree_source()
             .map(|source| source.base.label())
             .or_else(|| {
                 self.menu

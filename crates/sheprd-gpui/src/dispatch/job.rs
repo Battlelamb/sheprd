@@ -140,6 +140,8 @@ impl Then {
 }
 
 pub(crate) struct Job {
+    /// Only this standalone window may be closed by the response.
+    pub(crate) session: Option<gpui::EntityId>,
     pub(crate) launch: Option<crate::worktree_landing::Launch>,
     pub(crate) worktree_backend: Option<crate::menu::worktree_backend::Backend>,
     arrival: Option<Dispatched>,
@@ -185,6 +187,7 @@ impl Job {
             tracing::warn!(%error, "could not start the dispatch worker");
         }
         Self {
+            session: None,
             launch: None,
             worktree_backend: None,
             arrival: None,
@@ -345,6 +348,7 @@ impl Job {
         let (sender, events) = mpsc::channel();
         let _ = sender.send(Event::Done(result));
         Self {
+            session: None,
             launch: None,
             worktree_backend: None,
             arrival: None,

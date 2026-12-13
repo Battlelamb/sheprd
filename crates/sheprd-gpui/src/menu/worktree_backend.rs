@@ -15,9 +15,12 @@ pub(crate) use sheprd_backend::WorktreeBackend as Backend;
 impl SheprdWindow {
     pub(super) fn worktree_destination(&self) -> Option<Destination<'_>> {
         self.menu
-            .dispatch
-            .as_ref()
-            .filter(|_| !self.worktree_listing())
+            .worktree_hosts()
+            .filter(|_| {
+                self.menu
+                    .worktree_source()
+                    .is_none_or(|s| s.tab == crate::menu::worktree_source::Tab::New)
+            })
             .map(|picker| picker.destination())
     }
 
@@ -91,7 +94,7 @@ impl SheprdWindow {
     }
 
     pub(crate) fn worktree_backend(&self) -> Backend {
-        let Some(form) = &self.menu.worktree else {
+        let Some(form) = self.menu.worktree_source() else {
             return if self
                 .menu
                 .target

@@ -387,7 +387,7 @@ impl SheprdWindow {
             window,
             |this, search, _: &crate::search_input::Changed, window, cx| {
                 let text = search.read(cx).text().to_owned();
-                this.search_worktree_sources(&text, window, cx);
+                this.with_worktree(|this| this.search_worktree_sources(&text, window, cx));
             },
         );
         let name = cx.new(SearchInput::new);
@@ -398,7 +398,9 @@ impl SheprdWindow {
         let naming = cx.subscribe_in(
             &name,
             window,
-            |this, _, _: &crate::search_input::Changed, _, cx| this.follow_worktree_name(cx),
+            |this, _, _: &crate::search_input::Changed, _, cx| {
+                this.with_worktree(|this| this.follow_worktree_name(cx))
+            },
         );
         // The branch is what most people type; the name is optional, since an
         // empty one lets the daemon name the workspace. The proposal starts
@@ -456,7 +458,7 @@ impl SheprdWindow {
 
     /// The listed repository is a GitLab project.
     pub(super) fn worktree_on_gitlab(&self) -> bool {
-        self.menu.worktree.as_ref().is_some_and(|source| {
+        self.menu.worktree_source().is_some_and(|source| {
             matches!(
                 source.lookup.forge(),
                 Some(repo_items::Forge::GitLab { .. })
@@ -682,28 +684,30 @@ impl SheprdWindow {
         source.branches.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                if this.menu.endpoint_target != endpoint {
-                    return;
-                }
-                let Some(source) = this
-                    .menu
-                    .worktree
-                    .as_mut()
-                    .filter(|source| source.search.entity_id() == request)
-                else {
-                    return;
-                };
-                let branches = &mut source.branches;
-                branches.loading = false;
-                match result {
-                    Ok(entries) => {
-                        branches.entries = entries;
-                        branches.listed = true;
+                this.with_worktree(|this| {
+                    if this.menu.endpoint_target != endpoint {
+                        return;
                     }
-                    Err(error) => branches.message = Some(error.to_string()),
-                }
-                source.refresh();
-                cx.notify();
+                    let Some(source) = this
+                        .menu
+                        .worktree
+                        .as_mut()
+                        .filter(|source| source.search.entity_id() == request)
+                    else {
+                        return;
+                    };
+                    let branches = &mut source.branches;
+                    branches.loading = false;
+                    match result {
+                        Ok(entries) => {
+                            branches.entries = entries;
+                            branches.listed = true;
+                        }
+                        Err(error) => branches.message = Some(error.to_string()),
+                    }
+                    source.refresh();
+                    cx.notify();
+                })
             });
         }));
     }
@@ -840,6 +844,10 @@ impl SheprdWindow {
     /// Drain the listing worker: report what it found, and queue the creation a
     /// finished branch fetch was preparing for.
     pub(crate) fn poll_worktree_source(&mut self, cx: &mut Context<Self>) {
+        self.with_worktree(|this| this.poll_worktree_lookup(cx));
+    }
+
+    fn poll_worktree_lookup(&mut self, cx: &mut Context<Self>) {
         self.probe_worktree_backends(cx);
         let Some(source) = &mut self.menu.worktree else {
             return;

@@ -309,7 +309,10 @@ fn dispatched_worktree_chat_follows_the_destination_and_keeps_the_prompt(
             view.hosted_new_worktree_edit(NewWorktreeEdit::Host("ssh:box".into()), window, cx);
             let target = view.endpoints.last().unwrap().connection.target.clone();
             let host = crate::teleport::host_for(&target).unwrap();
-            view.menu.worktree.as_mut().unwrap().backend_probe = Some(Probe::fixture(target, true));
+            view.with_worktree(|view| {
+                view.menu.worktree.as_mut().unwrap().backend_probe =
+                    Some(Probe::fixture(target, true))
+            });
             view.refresh_landing_chats();
             let state = view.hosted_new_worktree();
             let tiles = state["landing"]["chat"]["tiles"].as_array().unwrap();
@@ -320,9 +323,20 @@ fn dispatched_worktree_chat_follows_the_destination_and_keeps_the_prompt(
             assert_eq!(view.selected_endpoint, 0);
             // Submit through the real form. Stop at branch validation so
             // this test never starts an SSH worker.
-            view.menu.input = Some(DialogInput::new("invalid branch".into()));
+            view.open_keybinds(window, cx);
+            assert_eq!(view.menu.page, Some(crate::menu::Page::Keybinds));
+            assert_eq!(view.hosted_new_worktree(), state);
+            assert_eq!(
+                view.worktree_prompt(cx).as_deref(),
+                Some("Fix login\nTest it")
+            );
+            view.with_worktree(|view| {
+                view.menu.input = Some(DialogInput::new("invalid branch".into()))
+            });
             view.hosted_new_worktree_edit(NewWorktreeEdit::Submit, window, cx);
-            assert!(view.menu.error.is_some());
+            assert!(view.menu.error.is_none());
+            assert!(view.menu.worktree_error().is_some());
+            assert_eq!(view.menu.page, Some(crate::menu::Page::Keybinds));
             assert!(view.dispatch_job.is_none());
             for backend in [Backend::HERDR, Backend::CORE] {
                 let launch = view.dispatch_launch(Some(backend), &host).unwrap().unwrap();

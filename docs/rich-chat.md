@@ -729,8 +729,10 @@ for what is picked up and `sheprd chat pr add` for the rest.
 
 **Review issues** shows findings from your connected review services for the
 worktree's pull request, even in a new chat. Click an open finding to draft a
-fix for it, or **Fix all** to append one request for all open findings to
-your draft, including security findings and rows hidden under **+N more**.
+fix for it. Click **Fix all** beside the open count to append a single
+request covering all open findings to your draft. This includes security
+findings and rows hidden under **+N more**. **Fix all** stays available
+when the section is folded.
 You can edit the request before sending it. **Review** requests a fresh review
 of that pull request. The rail also includes recent pull requests the agent
 worked on, up to four in total. If the worktree has no known pull request,

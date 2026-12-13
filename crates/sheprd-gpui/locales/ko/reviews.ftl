@@ -1,4 +1,5 @@
 reviews-rail-issues = 리뷰 이슈
+reviews-rail-compact = 리뷰
 reviews-rail-open-count = { $count }개 열림
 reviews-rail-confidence = 신뢰도 { $score }/5
 reviews-rail-confidence-from = { $service } { $score }/5

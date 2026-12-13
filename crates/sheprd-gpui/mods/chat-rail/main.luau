@@ -13,11 +13,7 @@ local function label_or(value, fallback)
 	return fallback
 end
 
-local function heading(text)
-	return ui.text({ text = text, weight = "bold", tone = "muted", size = "small" })
-end
-
-local function section_header(id, key, title, badge_text, badge_tone, subtitle, folded)
+local function section_header(id, key, title, badge_text, badge_tone, subtitle, folded, action)
 	local row = ui.row({
 		id = id,
 		gap = "small",
@@ -25,11 +21,14 @@ local function section_header(id, key, title, badge_text, badge_tone, subtitle, 
 		expanded = not folded,
 		aria_label = title,
 		msg = { toggle_section = key, folded = folded },
-		heading(title),
+		ui.text({ text = title, weight = "bold", tone = "muted", size = "small", truncate = action ~= nil }),
 		ui.spacer(),
 	})
 	if subtitle then
 		table.insert(row, ui.text({ text = subtitle, tone = "muted", size = "small", truncate = true }))
+	end
+	if action then
+		table.insert(row, action)
 	end
 	table.insert(row, ui.badge({ text = badge_text, tone = badge_tone }))
 	return row
@@ -532,23 +531,17 @@ local function review_issues_section(state, chat)
 			badge_text,
 			badge_tone,
 			nil,
-			folded
+			folded,
+			if total > 0 then ui.button({
+				id = "chat-rail-review-fix-all",
+				label = label_or(labels.review_fix_all, "Fix all"),
+				tone = "accent",
+				draft_all_reviews = true,
+			}) else nil
 		)
 	)
 	if not folded then
 		local body = ui.column({ id = "chat-review-issues", gap = "small" })
-		if total > 0 then
-			table.insert(
-				body,
-				ui.button({
-					id = "chat-rail-review-fix-all",
-					label = label_or(labels.review_fix_all, "Fix all"),
-					tone = "accent",
-					filled = true,
-					draft_all_reviews = true,
-				})
-			)
-		end
 		local shown = math.min(total, MAX_ROWS)
 		for i = 1, shown do
 			table.insert(body, review_issue_row(i, items[i]))

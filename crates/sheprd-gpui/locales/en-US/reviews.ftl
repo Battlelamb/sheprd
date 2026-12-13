@@ -2,6 +2,7 @@
 # server): the dense severity feed in the ACP chat right pane.
 
 reviews-rail-issues = Review issues
+reviews-rail-compact = Reviews
 reviews-rail-open-count = { $count } open
 reviews-rail-confidence = Confidence { $score }/5
 reviews-rail-confidence-from = { $service } { $score }/5

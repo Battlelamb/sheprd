@@ -339,10 +339,13 @@ fn start(
 /// still killed rather than outliving the chat.
 fn stop_later(
     process: process::AgentProcess,
-    retiring: Option<sheprd_chat_protocol::thread::Lock>,
+    retiring: Option<resume_lock::Retiring>,
 ) -> Option<thread::JoinHandle<()>> {
+    // If spawning fails, keep the lock through the synchronous fallback too.
+    let retiring = retiring.map(std::sync::Arc::new);
     let stopping = thread::Builder::new().name("acp-stop".to_owned()).spawn({
         let process = process.clone();
+        let retiring = retiring.clone();
         move || {
             process.stop();
             drop(retiring);
@@ -769,12 +772,21 @@ pub(crate) fn run_owned(
             }
             let mut current = Some(first.process);
             let mut stopping = Vec::new();
+            let mut retiring = resume_lock::Retirements::default();
+            let mut ready = crossbeam_channel::never::<()>();
+            let mut deferred = Flow::Continue;
             loop {
                 let timer = match session.next_tick() {
                     Some(deadline) => crossbeam_channel::at(deadline),
                     None => crossbeam_channel::never(),
                 };
+                let mut resuming = false;
                 let (expected, flow) = crossbeam_channel::select! {
+                    recv(ready) -> _ => {
+                        resuming = true;
+                        ready = crossbeam_channel::never();
+                        (false, std::mem::replace(&mut deferred, Flow::Continue))
+                    },
                     recv(receiver) -> input => match input {
                         Ok(input) => {
                             let expected = crate::restore::expected_end(&input);
@@ -802,6 +814,27 @@ pub(crate) fn run_owned(
                         }
                     }
                 };
+                if !resuming && let Flow::Launch { ref load, .. } = flow {
+                    // A newer switch supersedes a launch still waiting for its old writer.
+                    ready = crossbeam_channel::never();
+                    deferred = Flow::Continue;
+                    let held = switch_keeper.as_ref().map_or(Ok(()), |keeper| keeper.hold_for_switch());
+                    let leaving = resume_lock.release_unless(load.as_deref());
+                    if let Some(old) = current.take() {
+                        stopping.retain(|handle| !handle.is_finished());
+                        stopping.extend(stop_later(old, leaving.map(|lock| retiring.track(lock))));
+                    }
+                    if let Err(error) = held {
+                        drop(resume_lock.release_unless(None));
+                        session.launch_failed(&error);
+                        continue;
+                    }
+                    if let Some(done) = retiring.pending(load.as_deref()) {
+                        ready = done;
+                        deferred = flow;
+                        continue;
+                    }
+                }
                 match flow {
                     Flow::Continue => {}
                     Flow::Exit => {
@@ -815,19 +848,8 @@ pub(crate) fn run_owned(
                         harness,
                         load,
                     } => {
-                        let held = switch_keeper
-                            .as_ref()
-                            .map_or(Ok(()), |keeper| keeper.hold_for_switch());
-                        // The session left the old agent either way.
-                        let retiring = resume_lock.release_unless(load.as_deref());
-                        if let Some(old) = current.take() {
-                            stopping.extend(stop_later(old, retiring));
-                        }
-                        if let Err(error) = held.and_then(|()| {
-                            resume_lock.acquire(load.as_deref()).map_err(crate::Error::ResumeLock)
-                        }) {
-                            drop(resume_lock.release_unless(None));
-                            session.launch_failed(&error);
+                        if let Err(error) = resume_lock.acquire(load.as_deref()) {
+                            session.launch_failed(&crate::Error::ResumeLock(error));
                             continue;
                         }
                         let mut next = builtin(

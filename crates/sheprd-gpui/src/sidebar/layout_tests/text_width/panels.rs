@@ -87,6 +87,8 @@ pub(super) fn check_github_panel(view: &Entity<SheprdWindow>, cx: &mut gpui::Vis
             assert!(panel.size.width <= px(400.));
             assert!(cx.debug_bounds("github-close").is_none());
             let close = cx.debug_bounds("github-header-close").unwrap();
+            let measured = cx.update(|_, cx| cx.global::<AccountClose>().0);
+            assert_eq!(measured, Some(close));
             assert!(close.top() >= panel.top() && close.bottom() <= panel.bottom());
             if state == 3 {
                 assert!(panel.size.height <= px(230.));

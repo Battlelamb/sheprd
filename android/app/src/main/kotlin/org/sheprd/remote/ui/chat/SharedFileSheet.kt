@@ -98,6 +98,13 @@ fun SharedFileSheet(
     var relayLink by remember(file.id) { mutableStateOf<InstallLink?>(null) }
     var openingRelayLink by remember(file.id) { mutableStateOf(false) }
 
+    val cache = fleet.repository.cache
+    val dest = File(cache.shared, file.id)
+    DisposableEffect(cache, dest) {
+        val hold = cache.hold(dest, handoff = true)
+        onDispose { hold.close() }
+    }
+
     // Re-check unknown-app-sources permission when returning from Android Settings.
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -162,13 +169,13 @@ fun SharedFileSheet(
         statusNote = null
         scope.launch {
             runCatching {
-                val dest = File(File(context.cacheDir, "shared"), file.id)
                 val (client, bearer) = fleet.sessionFor(deviceId)
                 client.downloadSharedFile(file.id, dest, bearer) { got, total ->
                     downloadedBytes = got
                     totalBytes = total
                 }
             }.onSuccess { downloaded ->
+                cache.changed()
                 localFile = downloaded
                 if (installAfter && file.isAndroidApp && ApkInstaller.canInstallInApp) {
                     phase = FileSheetPhase.INSTALLING

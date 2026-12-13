@@ -64,9 +64,9 @@ internal class LibraryActions(
 
     fun save() = withFile { file -> "Saved to ${saveLocalFile(context, file, name)}" }
 
-    fun openFile() = withFile { file -> if (openLocalFile(context, file, name)) null else throw IOException("No app opens this file. Save it instead.") }
+    fun openFile() = withFile(handoff = true) { file -> if (openLocalFile(context, file, name)) null else throw IOException("No app opens this file. Save it instead.") }
 
-    fun copyPicture() = withFile { file ->
+    fun copyPicture() = withFile(handoff = true) { file ->
         copyLocalFile(context, file, item.label)
         "Picture copied"
     }
@@ -74,7 +74,7 @@ internal class LibraryActions(
     fun share() {
         val url = item.url
         if (item.kind == LibraryKind.LINK && url != null) shareText(context, url)
-        else withFile { file -> shareLocalFile(context, file, name); null }
+        else withFile(handoff = true) { file -> shareLocalFile(context, file, name); null }
     }
 
     fun openLink() {
@@ -118,16 +118,16 @@ internal class LibraryActions(
     }
 
     /** Gets the file, then runs [use], whose text is the note; one at a time. */
-    private fun withFile(use: suspend (File) -> String?) {
+    private fun withFile(handoff: Boolean = false, use: suspend (File) -> String?) {
         if (step != null) return
         step = LibraryWords.progress(0, 0)
         note = null
         scope.launch {
             try {
-                val result = fleet.library.files.file(entry) { read, total -> step = LibraryWords.progress(read, total) }
-                val problem = LibraryWords.problem(item, result)
-                note = if (result is LibraryFile.Ready) use(result.file)?.let { Note(it, failed = false) }
-                else problem?.let { Note(it, failed = true) }
+                fleet.library.files.withFile(entry, handoff, { read, total -> step = LibraryWords.progress(read, total) }) { result ->
+                    note = if (result is LibraryFile.Ready) use(result.file)?.let { Note(it, failed = false) }
+                    else LibraryWords.problem(item, result)?.let { Note(it, failed = true) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -53,6 +53,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,13 +68,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.sheprd.model.AgentHighlight
 import org.sheprd.model.RowLines
 import org.sheprd.model.ShortcutSort
 import org.sheprd.model.TextShortcut
 import org.sheprd.model.TextShortcuts
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.MobileCache
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.components.AgentHighlightScroll
@@ -722,7 +726,12 @@ internal fun PrivacySettingsPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var cacheBytes by remember { mutableStateOf(fleet.repository.cacheSizeBytes()) }
+    val cache = fleet.repository.cache
+    var size by remember(cache) { mutableStateOf<MobileCache.Size?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    LaunchedEffect(cache) { size = withContext(Dispatchers.IO) { cache.size() } }
+    val bytes = size
+    fun format(value: Long) = Formatter.formatShortFileSize(context, value)
     var authError by remember { mutableStateOf<String?>(null) }
     var clearedJustNow by remember { mutableStateOf(false) }
 
@@ -793,18 +802,22 @@ internal fun PrivacySettingsPage(
                             SettingsIconTile(icon = Icons.Rounded.Storage, tint = SettingsAccents.TerminalKeys)
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "Cached Chats & Lists",
+                                    text = "Local Cache",
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Medium,
                                 )
                                 Text(
-                                    text = if (clearedJustNow) "Cache cleared" else "Speeds up launch before computers reconnect.",
+                                    text = when {
+                                        bytes == null -> "Measuring cache…"
+                                        clearedJustNow && bytes.total == 0L -> "Cache cleared"
+                                        else -> "Downloads ${format(bytes.downloads)}\nPreviews ${format(bytes.previews)}\nLists ${format(bytes.lists)}"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (clearedJustNow) SheprdColors.StatusIdle else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (clearedJustNow && bytes?.total == 0L) SheprdColors.StatusIdle else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             SettingsStatusPill(
-                                text = Formatter.formatShortFileSize(context, cacheBytes),
+                                text = bytes?.let { format(it.total) } ?: "…",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 monospace = true,
                             )
@@ -818,11 +831,20 @@ internal fun PrivacySettingsPage(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         FilledTonalButton(
-                            enabled = cacheBytes > 0L,
+                            enabled = !clearing && bytes != null && bytes.total > 0L,
                             onClick = {
-                                fleet.clearCache()
-                                cacheBytes = fleet.repository.cacheSizeBytes()
-                                clearedJustNow = true
+                                clearing = true
+                                scope.launch {
+                                    try {
+                                        size = withContext(Dispatchers.IO) {
+                                            fleet.clearCache()
+                                            cache.size()
+                                        }
+                                        clearedJustNow = true
+                                    } finally {
+                                        clearing = false
+                                    }
+                                }
                             },
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -833,7 +855,11 @@ internal fun PrivacySettingsPage(
                         ) {
                             Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (cacheBytes > 0L) "Clear Cached Data" else "Cache is Empty")
+                            Text(when {
+                                clearing -> "Clearing cache…"
+                                bytes?.total == 0L -> "Cache is Empty"
+                                else -> "Clear Cached Data"
+                            })
                         }
                     }
                 }

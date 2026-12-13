@@ -121,7 +121,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.publish_inbox(state);
     }
 
-    fn quiet(&self) -> bool {
+    fn inbox_quiet(&self) -> bool {
         self.ready
             && !self.transcript.read_only
             && self.acp_session.is_some()
@@ -164,7 +164,7 @@ impl<R: FnMut(Update)> Session<R> {
             && !s.scheduled
             && !s.deferred();
         match edit.action {
-            Action::Settle if can_defer && self.quiet() && !s.limited => s.settled = true,
+            Action::Settle if can_defer && self.inbox_quiet() && !s.limited => s.settled = true,
             Action::Snooze if can_defer => {
                 s.until_ms = Some(
                     edit.until_ms
@@ -203,7 +203,7 @@ impl<R: FnMut(Update)> Session<R> {
                     && !s.attempted
                     && !s.scheduled
                     && !s.deferred()
-                    && self.quiet()
+                    && self.inbox_quiet()
                     && edit.until_ms == s.reset_ms =>
             {
                 let at = s.reset_ms.ok_or(Rejection::NotReady)?;
@@ -220,7 +220,7 @@ impl<R: FnMut(Update)> Session<R> {
                     && !s.scheduled
                     && !s.deferred()
                     && edit.until_ms == s.reset_ms
-                    && self.quiet()
+                    && self.inbox_quiet()
                     && s.reset_ms.is_some_and(|at| at <= now) =>
             {
                 return self.continue_once(s);
@@ -273,7 +273,7 @@ impl<R: FnMut(Update)> Session<R> {
             && let Some(at) = s.reset_ms
             && at <= wall
         {
-            if wall - at > inbox::GRACE_MS || !self.quiet() {
+            if wall - at > inbox::GRACE_MS || !self.inbox_quiet() {
                 s.scheduled = false;
                 s.expired = true;
                 self.publish_inbox(s);

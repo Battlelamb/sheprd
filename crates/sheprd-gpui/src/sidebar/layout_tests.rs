@@ -201,6 +201,11 @@ struct TextColors(std::collections::BTreeMap<String, gpui::Hsla>);
 #[cfg(test)]
 impl Global for TextColors {}
 
+/// Visible bounds of the icon button at the end of the account tabs.
+#[derive(Default)]
+pub(crate) struct AccountClose(pub Option<Bounds<Pixels>>);
+impl Global for AccountClose {}
+
 #[derive(Default)]
 pub(crate) struct PaintedProbes(
     pub std::collections::BTreeMap<String, PaintedText>,

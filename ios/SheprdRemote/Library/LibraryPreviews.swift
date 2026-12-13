@@ -51,7 +51,7 @@ final class LibraryPreviews {
     }
 }
 
-/// The files the open viewer downloaded, kept on disk until it closes.
+/// Files owned by the open viewer. Releasing a PreviewFile removes its temporary copy.
 @MainActor
 @Observable
 final class LibraryDownloads {
@@ -66,6 +66,14 @@ final class LibraryDownloads {
 
     func file(_ id: String) -> PreviewFile? {
         if case let .ready(file)? = steps[id] { file } else { nil }
+    }
+
+    /// A long swipe through the Library should not keep every full-size picture.
+    func keepPictures(_ near: Set<String>) {
+        steps = steps.filter { id, step in
+            if case .ready = step { return near.contains(id) }
+            return true
+        }
     }
 
     func isPurged(_ entry: LibraryEntry) -> Bool {

@@ -34,6 +34,15 @@ when promoting a build.
   - **Biometric App Lock** (`BiometricPrompt` + `FLAG_SECURE` recents privacy).
   - **Demo Mode:** Explore Studio & MacBook Air sample chats, effects, diffs, PRs, and terminals without pairing a computer.
 
+## Local storage
+
+**Settings → Privacy & Storage** shows downloads, previews, and lists. Downloads
+from chats and the Library share 64 MiB. Library previews get 12 MiB. The app
+trims old copies on launch and after use. An open file can exceed the budget
+while being used. Files handed to another app get two minutes to open.
+**Clear Cached Data** also removes chat downloads. It leaves pasted draft
+images, exported cards, pairings, and originals on your computers alone.
+
 ## Modules
 
 | Path | Responsibility |

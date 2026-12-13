@@ -6,7 +6,7 @@
 use crate::{
     SheprdWindow,
     i18n::{Localize, fl},
-    teleport::NewCheckout,
+    teleport::{NewCheckout, snapshot::CreatedPane},
     window::Flash,
     worktree_scripts::{Checkout, Launch, ScriptKind},
 };
@@ -27,7 +27,7 @@ pub(crate) struct Setup {
     pub(crate) checkout: NewCheckout,
     pub(crate) until: Instant,
     /// The creation reply names the pane. Focus may already have changed.
-    pub(crate) agent: Option<(crate::worktree_landing::Launch, String)>,
+    pub(crate) agent: Option<(crate::worktree_landing::Launch, CreatedPane)>,
 }
 
 impl Setup {
@@ -107,7 +107,7 @@ impl SheprdWindow {
                 cx.notify();
                 return;
             }
-            self.land_in_pane(agent, &pane, None, cx);
+            self.land_in_pane(agent, &pane.pane_id, pane.terminal_id.as_deref(), cx);
         }
         if busy {
             return;

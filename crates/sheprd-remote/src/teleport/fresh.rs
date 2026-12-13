@@ -5,11 +5,13 @@
 //! On a destination whose terminals herdr-core runs, Git makes it instead
 //! (see [`kept`]).
 
-use super::{
+use crate::teleport::{
+    WorktreeCreated,
     error::{Error, Result, Step},
     git,
     host::Host,
     job::{self, HostRepositories, Keeping, Place, Repository, Source},
+    snapshot::CreatedPane,
 };
 use crate::work;
 use std::{collections::HashMap, io::Seek, sync::atomic::AtomicBool};
@@ -165,7 +167,7 @@ pub struct Created {
     pub endpoint_id: String,
     pub workspace_id: String,
     /// The new worktree's root pane, where its agent starts.
-    pub pane_id: Option<String>,
+    pub root_pane: Option<CreatedPane>,
     /// A new worktree, for its setup script; a workspace has none.
     pub checkout: Option<NewCheckout>,
 }
@@ -189,9 +191,9 @@ fn create_worktree(
     naming: &Naming,
     report: &mut impl FnMut(Step),
     cancelled: &AtomicBool,
-) -> Result<work::Worktree> {
+) -> Result<WorktreeCreated> {
     report(Step::CreateWorktree);
-    Ok(work::create_in_herdr1(
+    Ok(work::create_in_herdr1_reply(
         &prepared.host,
         &prepared.repository.workspace_id,
         naming.branch.as_deref(),
@@ -216,25 +218,15 @@ pub fn dispatch_worktree(
     let created = create_worktree(&prepared, &commit, naming, &mut report, cancelled);
     prepared.finish(&AtomicBool::new(false));
     let created = created?;
-    let work::Opened::Herdr1 {
-        workspace_id,
-        pane_id,
-    } = created.opened
-    else {
-        return Err(work::Error::Output {
-            step: work::Step::CreateWorktree,
-        }
-        .into());
-    };
     let key = &prepared.repository.key;
     let root = git::main_checkout(&destination.place.host, key, cancelled).ok();
     Ok(Created {
         endpoint_id: destination.place.endpoint_id.clone(),
-        workspace_id,
-        pane_id: Some(pane_id),
+        workspace_id: created.workspace.workspace_id,
+        root_pane: Some(created.root_pane),
         checkout: Some(NewCheckout {
             repo_key: key.clone(),
-            path: created.path,
+            path: created.worktree.path,
             root,
         }),
     })
@@ -257,7 +249,7 @@ pub fn dispatch_workspace(
     Ok(Created {
         endpoint_id: destination.place.endpoint_id.clone(),
         workspace_id,
-        pane_id: None,
+        root_pane: None,
         checkout: None,
     })
 }

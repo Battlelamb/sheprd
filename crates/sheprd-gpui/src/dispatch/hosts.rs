@@ -529,7 +529,7 @@ impl SheprdWindow {
                         checkout,
                         now,
                     );
-                    setup.agent = launch.zip(created.pane_id);
+                    setup.agent = launch.zip(created.root_pane);
                     self.queue_dispatch_setup(setup, cx);
                 }
                 self.teleport_follow = Some(teleport::Follow::new(

@@ -369,7 +369,10 @@ fn dispatched_worktree_chat_waits_for_its_herdr_1_pane_and_rejects_a_changed_rou
             let created = Created {
                 endpoint_id: "ssh:box".into(),
                 workspace_id: "w3".into(),
-                pane_id: Some("w3-1".into()),
+                root_pane: Some(crate::teleport::snapshot::CreatedPane {
+                    pane_id: "w3-1".into(),
+                    terminal_id: Some("terminal-3".into()),
+                }),
                 checkout: Some(setup_for("ssh:box", "w3", std::time::Instant::now()).checkout),
             };
             let mut job = Job::finished("Box", "app", Ok(Dispatched::Herdr1(created)));
@@ -387,7 +390,8 @@ fn dispatched_worktree_chat_waits_for_its_herdr_1_pane_and_rejects_a_changed_rou
                 .unwrap();
             assert_eq!(launch.landing, picker.chosen);
             assert_eq!(launch.prompt, picker.prompt);
-            assert_eq!(pane, "w3-1");
+            assert_eq!(pane.pane_id, "w3-1");
+            assert_eq!(pane.terminal_id.as_deref(), Some("terminal-3"));
             // Even the same workspace id on a replacement device cannot
             // receive this prompt or start its setup.
             view.selected_endpoint = view.endpoints.len() - 1;

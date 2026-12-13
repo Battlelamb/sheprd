@@ -10,7 +10,9 @@ Each item keeps the agent's caption, the chat it was sent in, the agent, the
 computer, and the repository. Search looks in all of them. **All**, **Media**,
 **Mockups**, **Files**, and **Links** narrow the list, as do the computer,
 repository, and sender menus. **Show in Chat** goes back to the chat while it
-is still open. A chat's side rail lists its own latest items under **Shared
+is still open. On iPhone and iPad, it follows the thread even if its pane
+changed and reveals the original message when it is in the phone's chat
+history. A chat's side rail lists its own latest items under **Shared
 here**. A picture there opens over the chat, newest first: the left and right
 arrow keys show the chat's others, and Escape closes it.
 

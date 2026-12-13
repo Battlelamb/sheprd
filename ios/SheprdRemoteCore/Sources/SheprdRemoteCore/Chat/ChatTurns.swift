@@ -188,14 +188,13 @@ public struct TurnFilterState: Equatable, Sendable {
         return (Array(turns.dropFirst(hidden)), hidden)
     }
 
-    /// Ensures `shownTurns` includes `id` when jumping from a peeked earlier
-    /// turn back to the full conversation.
+    /// Reveal just enough earlier turns to include a prompt or its reply.
     public static func expandedShownTurns(
         current: Int,
         allTurns: [ArraySlice<Entry>],
         jumpingTo id: EntryId
     ) -> Int {
-        guard let index = allTurns.firstIndex(where: { $0.first?.id == id }) else {
+        guard let index = allTurns.lastIndex(where: { turn in turn.contains { $0.id == id } }) else {
             return current
         }
         return max(current, allTurns.count - index)

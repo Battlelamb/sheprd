@@ -40,9 +40,11 @@ final class LibraryFeedTests: XCTestCase {
     func testShowInChatOpensTheChatWhileItIsListed() throws {
         let model = demo()
         let items = DemoData.library(LibraryQuery()).items
-        let open = try XCTUnwrap(items.first { $0.pane == "c1" })
+        var open = try XCTUnwrap(items.first { $0.pane == "c1" })
+        open.entry = 1521
         let route = model.fleet.libraryRoute(LibraryEntry(item: open, sources: [DemoData.laptop.device]))
-        XCTAssertEqual(route, .chat(PaneKey(device: DemoData.studio.device, pane: "c1"), title: "Weather widget"))
+        XCTAssertEqual(route?.entry, 1521)
+        XCTAssertEqual(route?.route, .chat(PaneKey(device: DemoData.studio.device, pane: "c1"), title: "Weather widget"))
 
         let closed = try XCTUnwrap(items.first { $0.pane == nil })
         XCTAssertNil(model.fleet.libraryRoute(LibraryEntry(item: closed, sources: [DemoData.studio.device])))

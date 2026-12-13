@@ -84,6 +84,7 @@ mod tests {
             &chat.all
         ));
         assert_eq!(chat.thread_id(), Some(thread.id));
+        assert_eq!(chat.summary().thread_id, Some(thread.id));
         assert!(chat.view().transcript.thread.is_none());
         assert!(matches!(
             chat.view().transcript.entries[0].kind,
@@ -108,6 +109,7 @@ mod tests {
             },
             &chat.all
         ));
+        assert_eq!(chat.summary().thread_id, Some(updated.id));
         assert_eq!(chat.continuation_view().transcript.thread, Some(updated));
         let (phone, position) = chat.base();
         assert_eq!(position, Some(cursor));

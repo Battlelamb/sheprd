@@ -28,6 +28,13 @@ const MAX_HEADS: usize = 1024;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "call")]
 pub enum Call {
+    /// MP4 metadata for a locally recorded stream. No pixels or file paths.
+    RecordingIndex {
+        samples: Vec<(u32, u32)>,
+        end: u32,
+        width: u32,
+        height: u32,
+    },
     /// Checks the exact downloaded bytes with the same verifier as desktop.
     VerifyRelayDirectory {
         directory: String,
@@ -264,6 +271,19 @@ pub(crate) fn refusal(error: &Error) -> Vec<u8> {
 
 fn handle(call: Call) -> Result<Value> {
     let value = match call {
+        Call::RecordingIndex {
+            samples,
+            end,
+            width,
+            height,
+        } => {
+            if samples.len() > 36_000 {
+                return Err(Error::Bounds);
+            }
+            let parts = sheprd_remote_control::recording::parts(&samples, end, (width, height))
+                .ok_or(Error::Bounds)?;
+            json!({"header":sync::text(&parts.header),"index":sync::text(&parts.index)})
+        }
         Call::CostCard { design, summary } => {
             let design = usage::card::Design::parse(&design).ok_or(Error::Design)?;
             let bounded = summary.bounded().map_err(|_| Error::Bounds)?;

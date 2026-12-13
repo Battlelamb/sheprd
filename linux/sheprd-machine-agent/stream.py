@@ -86,9 +86,9 @@ def _poll_control(
             chunk += more
         magic, new_w, new_q, new_fps, _ = CONFIG_STRUCT.unpack(chunk)
         if magic == CONFIG_MAGIC:
-            width = _clamp(new_w, 160, 1920)
+            width = _clamp(new_w, 160, 2560)
             quality = _clamp(new_q, 20, 95)
-            max_fps = _clamp(new_fps, 1, 30)
+            max_fps = _clamp(new_fps, 1, 60)
             reconfigured = True
 
 
@@ -114,9 +114,9 @@ def run_stream(
         send_reply(Refusal("invalid", "stream width, quality, and max_fps must be integers").reply())
         return
 
-    width = _clamp(raw_width, 160, 1920)
+    width = _clamp(raw_width, 160, 2560)
     quality = _clamp(raw_quality, 20, 95)
-    max_fps = _clamp(raw_fps, 1, 30)
+    max_fps = _clamp(raw_fps, 1, 60)
 
     state = backend.probe()
     if not state.desktop_ready:

@@ -4111,6 +4111,31 @@ See `crates/sheprd-acp/README.md` for the program itself and
 [remote core chat acceptance](../../docs/remote-core-chats.md) for validation
 and remaining runtime checks.
 
+### Recording a live screen
+
+Click **Record** beside a live Android, remote desktop or VM screen in chat,
+or in the top left of a Linux KVM or borrowed VM tab. The red **Stop** button
+shows elapsed time. Click it once to finish. **Show file** reveals the MP4 in
+`~/Movies/Sheprd` on macOS or `~/Videos/Sheprd` elsewhere. A notification
+gives the path or explains why saving failed. The [display command](../../docs/cli.md#remote-host--android-displays-display)
+can start, stop and check the recording.
+
+Keep the viewer visible. Pausing, closing, switching devices, losing the
+stream or leaving the viewer off screen ends the recording. A reconnect
+needs a new click. Recordings also finish after an hour, before the MP4
+exceeds 4 GiB, or if the screen changes size after setup, for example when
+rotating a phone.
+
+The silent Motion JPEG MP4 contains the stream pixels without Sheprd controls.
+It can be large. Each changed frame is independently decodable. Timing follows
+frame arrivals on a 60 Hz timeline, holding the last frame through idle periods.
+Recording requests up to 60 fps and native size within stream limits (up to
+2560 pixels on the longest edge for Android and remote desktops). During
+setup a higher resolution frame can replace the initial preview. Older agents,
+polled VM screens, capture backends and slow links may deliver smaller or fewer
+frames. A busy writer drops frames to keep the viewer responsive.
+For remote clients, see [recording on phones and the web](../sheprd-remote-control/README.md#recording-a-live-screen).
+
 ## VS Code
 
 VS Code opens as a tab of a space's editor groups, like a browser tab, for

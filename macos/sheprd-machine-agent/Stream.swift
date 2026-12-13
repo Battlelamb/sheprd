@@ -33,9 +33,9 @@ func runStream(_ connection: Int32, request: [String: Any], sendReply: ([String:
         return
     }
 
-    let initialWidth = clampInt((request["width"] as? Int) ?? 960, min: 160, max: 1920)
+    let initialWidth = clampInt((request["width"] as? Int) ?? 960, min: 160, max: 2560)
     let initialQuality = clampInt((request["quality"] as? Int) ?? 65, min: 20, max: 95)
-    let initialFps = clampInt((request["max_fps"] as? Int) ?? 20, min: 1, max: 30)
+    let initialFps = clampInt((request["max_fps"] as? Int) ?? 20, min: 1, max: 60)
 
     let (fullWidth, fullHeight, _) = display()
     guard fullWidth > 0, fullHeight > 0 else {
@@ -272,9 +272,9 @@ private final class StreamRunner: NSObject, SCStreamOutput, SCStreamDelegate, @u
             }
             let magic = buf[0..<4].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
             guard magic == configMagic else { continue }
-            let newWidth = clampInt(Int(buf[4..<8].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }), min: 160, max: 1920)
+            let newWidth = clampInt(Int(buf[4..<8].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }), min: 160, max: 2560)
             let newQuality = clampInt(Int(buf[8]), min: 20, max: 95)
-            let newFps = clampInt(Int(buf[9]), min: 1, max: 30)
+            let newFps = clampInt(Int(buf[9]), min: 1, max: 60)
 
             stateLock.lock()
             let changedSizeOrFps = (newWidth != targetWidth || newFps != maxFps)

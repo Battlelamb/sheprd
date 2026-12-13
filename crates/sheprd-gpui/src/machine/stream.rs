@@ -37,6 +37,7 @@ use std::{
 /// Most recent decoded frame published by a guest push stream.
 #[derive(Clone)]
 pub(crate) struct StreamFrame {
+    pub(crate) feed: crate::display::recording::Feed,
     pub(crate) hash: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -76,6 +77,7 @@ struct ViewerLease {
 }
 
 struct SharedState {
+    feed: crate::display::recording::Feed,
     latest: Mutex<Option<Arc<StreamFrame>>>,
     status: Mutex<StreamStatus>,
     desired: Mutex<StreamSpec>,
@@ -97,6 +99,7 @@ impl SharedState {
             .try_into()
             .unwrap_or(u64::MAX);
         Self {
+            feed: Default::default(),
             latest: Mutex::new(None),
             status: Mutex::new(StreamStatus::Connecting),
             desired: Mutex::new(spec),
@@ -129,6 +132,7 @@ impl SharedState {
     }
 
     fn shutdown(&self) {
+        self.feed.end();
         self.stop.store(true, Ordering::Release);
         #[cfg(target_os = "macos")]
         if let Some(stream) = self
@@ -653,6 +657,7 @@ fn publish_stream_frame(
     };
     *seq = seq.wrapping_add(1);
     let frame = Arc::new(StreamFrame {
+        feed: shared.feed.clone(),
         hash: format!("{:016x}", header.hash),
         width: header.screen_w,
         height: header.screen_h,
@@ -663,6 +668,9 @@ fn publish_stream_frame(
         seq: *seq,
         received_at: Instant::now(),
     });
+    shared
+        .feed
+        .jpeg(frame.jpeg.clone(), (frame.width, frame.height));
     *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
     let _ = wake.try_send(());
     true
@@ -674,6 +682,9 @@ fn set_status(
     status: StreamStatus,
     wake: &std::sync::mpsc::SyncSender<()>,
 ) {
+    if !matches!(status, StreamStatus::Connecting | StreamStatus::Streaming) {
+        shared.feed.end();
+    }
     *shared.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     let _ = wake.try_send(());
 }

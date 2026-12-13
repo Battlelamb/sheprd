@@ -285,7 +285,7 @@ pub struct Actions {
     loading: bool,
     comments_error: Option<String>,
     running: Option<Action>,
-    error: Option<String>,
+    error: Option<crate::Error>,
     outcome: Option<Outcome>,
     /// Set when a mutation finished, so the owner can refresh the PR lookup.
     settled: bool,
@@ -324,8 +324,15 @@ impl Actions {
         self.running.as_ref()
     }
 
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+    pub fn error(&self) -> Option<&crate::Error> {
+        self.error.as_ref()
+    }
+
+    /// An App merge refusal for views' tests, without a live mutation.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_denied_merge(&mut self, target: Target) {
+        self.track(Some(target));
+        self.error = Some(Error::AppMergeDenied.into());
     }
 
     pub fn outcome(&self) -> Option<&Outcome> {
@@ -452,7 +459,7 @@ impl Actions {
                             self.settled = true;
                             match result {
                                 Ok(outcome) => self.outcome = Some(outcome),
-                                Err(error) => self.error = Some(error.to_string()),
+                                Err(error) => self.error = Some(error),
                             }
                         }
                     }
@@ -503,7 +510,7 @@ impl Actions {
         if self.running.take().is_some() {
             self.settled = true;
         }
-        self.error = Some(error.to_string());
+        self.error = Some(error);
     }
 }
 

@@ -56,6 +56,20 @@ pub(super) fn profile() -> Result<Profile> {
     verify(token()?)
 }
 
+/// Read this computer's GitHub CLI sign-in for one explicitly confirmed
+/// operation. Verify the account before giving it the repository name.
+/// Blocking, like [`token`]. The sign-in is never saved.
+pub fn token_for_login(login: &str) -> Result<crate::ServerToken> {
+    for_login(&profile()?, login)
+}
+
+fn for_login(profile: &Profile, login: &str) -> Result<crate::ServerToken> {
+    if login.is_empty() || !profile.login.eq_ignore_ascii_case(login) {
+        return Err(Error::AccountMismatch.into());
+    }
+    Ok(profile.server_token())
+}
+
 /// `token`'s account. GitHub refusing it means `gh` holds an expired or
 /// revoked token, which only `gh` can replace.
 pub(super) fn verify(token: SecretString) -> Result<Profile> {

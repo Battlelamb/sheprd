@@ -4869,6 +4869,13 @@ Ctrl+Shift+U is left unbound for
    one more sign-in to obtain a refresh token. Revoked or expired refresh tokens
    also require sign-in. See
   [setup, cancellation, scopes, and sign-out](../../README.md#native-github-sign-in).
+- If GitHub denies the GitHub App permission to merge the branch's pull
+  request, the chat rail offers **Merge with GitHub CLI** for that commit.
+  Confirming it uses this computer's `gh` sign-in for just that merge. Sheprd
+  checks that it belongs to the same GitHub account and checks the pull
+  request's head and readiness again. The CLI token stays in memory and the
+  saved sign-in is unchanged. **Merge when ready** never switches sign-ins
+  automatically. Stacks and merge queues keep their own merge flow.
 - When the GitHub CLI is signed in to github.com, the main account's GitHub
   panel offers **Use GitHub CLI authentication** beside the device sign-in. The
   panel asks `gh auth token --hostname github.com` on a background thread, at

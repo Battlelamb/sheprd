@@ -4,6 +4,19 @@ use crate::{device::repo_scope, token::Saved};
 use secrecy::ExposeSecret;
 
 #[test]
+fn a_one_time_cli_sign_in_must_match_the_requested_account() {
+    let profile = Profile::fixture("Mona", Arc::new("gho_fixture".into()), &[]);
+    let token = for_login(&profile, "mona").unwrap();
+    assert!(Arc::ptr_eq(&token.token, &profile.token));
+    for other in ["", "hubot"] {
+        assert!(matches!(
+            for_login(&profile, other),
+            Err(crate::Error::Cli(Error::AccountMismatch))
+        ));
+    }
+}
+
+#[test]
 fn the_token_is_the_one_line_shaped_like_one() {
     assert_eq!(
         parse(true, b"gho_fixture\n").unwrap().expose_secret(),

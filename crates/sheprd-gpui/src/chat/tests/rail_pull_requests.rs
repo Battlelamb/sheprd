@@ -262,7 +262,7 @@ fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestA
 
 #[gpui::test]
 fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
-    use crate::chat::rail_merge::{AUTO_MERGE, Armed, MERGE_NOW, MergeButton};
+    use crate::chat::rail_merge::{AUTO_MERGE, Armed, MERGE_CLI, MERGE_NOW, MergeButton};
     use std::time::Instant;
     const OWN: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1400";
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
@@ -315,7 +315,9 @@ fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
     // Green and clean, it offers the merge; the first click only arms it.
     let mut pr = crate::pull_request::green_fixture().unwrap();
     pr.url = OWN.into();
-    seed(pr, cx);
+    pr.number = 1400;
+    seed(pr.clone(), cx);
+    assert!(cx.debug_bounds(MERGE_CLI).is_none());
     let button = cx.debug_bounds(MERGE_NOW).expect("merge now");
     let state = |cx: &mut gpui::VisualTestContext| {
         view.read_with(cx, |window, _| {
@@ -338,6 +340,35 @@ fn the_branchs_ready_pull_request_offers_merge_now(cx: &mut TestAppContext) {
         cx.debug_bounds(MERGE_NOW).is_some(),
         "it waits for the second"
     );
+
+    // An App refusal offers local gh. The already armed Merge now cannot
+    // authorize it, and a push takes the offer away.
+    view.update(cx, |view, cx| {
+        view.rail_merge.seed_denied_merge(&pr);
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    let cli = cx.debug_bounds(MERGE_CLI).expect("one-time CLI option");
+    cx.simulate_click(cli.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert_eq!(state(cx), MergeButton::Ready);
+    assert_eq!(
+        view.read_with(cx, |window, _| {
+            window.rail_merge.button(
+                Armed {
+                    pane: "w1:p1",
+                    button: MERGE_CLI,
+                    url: OWN,
+                },
+                Some(&pr),
+                Instant::now(),
+            )
+        }),
+        MergeButton::Confirm
+    );
+    pr.head_ref_oid = "f".repeat(40);
+    seed(pr, cx);
+    assert!(cx.debug_bounds(MERGE_CLI).is_none());
 
     // Once in its merge queue, GitHub merges it: no controls.
     let mut queued = crate::pull_request::green_fixture().unwrap();

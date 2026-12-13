@@ -51,6 +51,7 @@ error-github-accounts-too-many = [github] accounts에는 계정을 최대 { $lim
 
 ## GitHub CLI(gh)입니다. `gh auth login`과 `gh auth status`는 명령입니다.
 
+error-github-cli-account-mismatch = GitHub CLI에 다른 계정으로 로그인되어 있습니다. `gh auth switch`로 Sheprd와 같은 계정을 선택하세요.
 error-github-cli-host-keychain = 이 기기의 GitHub CLI는 토큰을 macOS 키체인에 보관하며, SSH 세션은 이를 읽을 수 없습니다. 여기에서 로그인하거나, 그곳에서 `gh auth login --insecure-storage`를 실행하세요.
 error-github-cli-host-missing = 이 기기에서 GitHub CLI(gh)를 찾지 못했습니다. 그곳에 설치하고 `gh auth login`을 실행하거나, 여기에서 로그인하세요.
 error-github-cli-host-timeout = 이 기기의 GitHub CLI가 20초 안에 응답하지 않았습니다. 기기에 연결할 수 있는지와 그곳의 `gh auth status`를 확인한 뒤 다시 시도하세요.
@@ -94,6 +95,7 @@ error-github-pull-request-worktree-lookup = 워크트리를 찾을 로컬 저장
 
 ## 풀 리퀘스트에 댓글 달기, 병합, 리뷰 읽기입니다.
 
+error-github-pr-actions-app-merge-denied = GitHub 앱에 이 풀 리퀘스트를 병합할 권한이 없습니다. 저장소 접근 권한을 확인하거나 GitHub에서 병합하세요.
 error-github-pr-actions-busy = 풀 리퀘스트 작업이 이미 실행 중입니다.
 error-github-pr-actions-comment-body = 4096자 이하의 댓글을 입력하세요.
 error-github-pr-actions-merge-changed = 이 대화상자를 연 뒤 브랜치가 바뀌었습니다. 풀 리퀘스트를 다시 검토하세요.

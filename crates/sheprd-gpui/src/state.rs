@@ -86,8 +86,7 @@ pub struct LiveState {
     pub(crate) agent_recency: AgentRecency,
     /// `snapshot` as a [`sheprd_session::Session`], built when first read.
     session: crate::session_model::SnapshotSession,
-    /// What Git found for the folders of `snapshot`'s workspaces the daemon
-    /// reports no worktree for; asked only on this computer.
+    /// Missing or stale checkout metadata resolved on this endpoint's host.
     pub(crate) folder_checkouts: crate::session_model::FolderCheckouts,
     /// The pane focused before the current one, in any workspace or tab of
     /// this daemon boot, for Herdr's `last_pane`.

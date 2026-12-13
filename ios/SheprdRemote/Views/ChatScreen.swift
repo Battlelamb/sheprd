@@ -433,6 +433,7 @@ struct ChatScreen: View {
 }
 
 struct ChatDocument: View {
+    @Environment(ChatJumps.self) private var jumps: ChatJumps?
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let key: PaneKey
@@ -480,12 +481,11 @@ struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
-        .task(id: model.responseJump?.0 == key ? model.responseJump?.1 : nil) {
-            guard let (target, id) = model.responseJump, target == key else { return }
+        .task(id: jumps?.request(for: key)?.id) {
+            guard let jumps, let request = jumps.request(for: key) else { return }
             filter.clear()
-            let found = await chrome.reveal(id, in: store, shownTurns: $shownTurns)
-            guard !Task.isCancelled, model.responseJump?.0 == key, model.responseJump?.1 == id else { return }
-            model.responseJump = nil
+            let found = await chrome.reveal(request.target, in: store, shownTurns: $shownTurns)
+            guard !Task.isCancelled, jumps.finish(request) else { return }
             missingMessage = !found
         }
         .overlay {

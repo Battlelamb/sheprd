@@ -97,6 +97,7 @@ enum LibraryNavigation {
 private struct OpensLibrary: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(ChatJumps.self) private var jumps: ChatJumps?
     @Environment(\.windowRoutes) private var windowRoutes
     @Environment(\.routeOpener) private var opener
     @Environment(\.stackPush) private var stackPush
@@ -139,7 +140,7 @@ private struct OpensLibrary: ViewModifier {
 
     private func go(_ destination: LibraryDestination) {
         if case let .chat(key, _) = destination.route, let id = destination.entry, id != 0 {
-            model.responseJump = (key, id)
+            jumps?.request(.saved(id), in: key)
         }
         LibraryNavigation.open(destination.route, window: windowRoutes, opener: opener, stack: stackPush, model: model)
     }

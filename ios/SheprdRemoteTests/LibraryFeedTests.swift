@@ -37,6 +37,21 @@ final class LibraryFeedTests: XCTestCase {
         XCTAssertFalse(feed.shows(LibraryQuery(kind: .media)), "another kind's items never pass for it")
     }
 
+    func testOnlyTheRequestingWindowCanConsumeItsCurrentJump() throws {
+        let library = ChatJumps()
+        let other = ChatJumps()
+        let pane = PaneKey(device: "studio", pane: "c1")
+        library.request(.saved(31), in: pane)
+        let first = try XCTUnwrap(library.request(for: pane))
+        XCTAssertNil(other.request(for: pane))
+        XCTAssertFalse(other.finish(first))
+        library.request(.saved(31), in: pane)
+        XCTAssertFalse(library.finish(first))
+        let current = try XCTUnwrap(library.request(for: pane))
+        XCTAssertTrue(library.finish(current))
+        XCTAssertNil(library.request(for: pane))
+    }
+
     func testShowInChatOpensTheChatWhileItIsListed() throws {
         let model = demo()
         let items = DemoData.library(LibraryQuery()).items

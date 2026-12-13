@@ -63,6 +63,7 @@ struct SheprdRemoteApp: App {
 private struct RouteWindow: View {
     let route: Route?
     @State private var path: [Route] = []
+    @State private var jumps = ChatJumps()
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -80,6 +81,7 @@ private struct RouteWindow: View {
             }
             .withRoutes()
         }
+        .environment(jumps)
         .environment(\.windowRoutes, WindowRoutes { path.append($0) })
     }
 }

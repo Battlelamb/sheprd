@@ -26,6 +26,7 @@ struct RootView: View {
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
+    @State private var jumps = ChatJumps()
     @State private var account = AccountState()
 
     /// What the avatar follows: the links, and the GitHub accounts the
@@ -168,6 +169,7 @@ struct RootView: View {
         }
         // Outside the sheets, so what they present reads them too.
         .environment(window)
+        .environment(jumps)
         .environment(account)
     }
 

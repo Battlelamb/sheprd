@@ -28,18 +28,23 @@ final class ChatChromeState {
     }
 
     /// Navigation can precede the first snapshot on a cold subscription.
-    func reveal(_ id: EntryId, in store: ChatStore, shownTurns: Binding<Int>) async -> Bool {
+    func reveal(_ target: ChatJumps.Target, in store: ChatStore, shownTurns: Binding<Int>) async -> Bool {
         var previous: [Entry]?
+        var previousID: EntryId?
         defer { findingMessage = false }
         for attempt in 0..<50 {
             guard !Task.isCancelled else { return false }
-            if controller?.scrollToResponse(id) == true { return true }
             if attempt == 2 { findingMessage = true }
-            if let entries = store.transcript?.entries, previous != entries {
-                previous = entries
-                shownTurns.wrappedValue = TurnFilterState.expandedShownTurns(
-                    current: shownTurns.wrappedValue, allTurns: ChatTurns.split(entries), jumpingTo: id
-                )
+            if let transcript = store.transcript {
+                let id = target.resolve(in: transcript)
+                if controller?.scrollToResponse(id) == true { return true }
+                if previousID != id || previous != transcript.entries {
+                    previous = transcript.entries
+                    previousID = id
+                    shownTurns.wrappedValue = TurnFilterState.expandedShownTurns(
+                        current: shownTurns.wrappedValue, allTurns: ChatTurns.split(transcript.entries), jumpingTo: id
+                    )
+                }
             }
             try? await Task.sleep(for: .milliseconds(100))
         }

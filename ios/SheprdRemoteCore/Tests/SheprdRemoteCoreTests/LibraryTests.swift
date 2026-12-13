@@ -89,6 +89,18 @@ struct LibraryTests {
         #expect(photo.chatIndex(in: [live], ownerKnown: true) == 0)
     }
 
+    @Test func restoredPictureUsesTheReplayedEntryEvenWhenSessionArrivesLater() throws {
+        var transcript = Transcript(agent: "codex")
+        #expect(transcript.displayID(forSaved: 31) == 31)
+        let json = #"{"change":"session","session":{"id":"session","restored_entries":{"31":143}}}"#
+        let change = try JSONDecoder().decode(Change.self, from: Data(json.utf8))
+        try transcript.apply(change)
+        #expect(transcript.displayID(forSaved: 31) == 143)
+        #expect(transcript.displayID(forSaved: 200) == 200)
+        let cached = try JSONDecoder().decode(Transcript.self, from: JSONEncoder().encode(transcript))
+        #expect(cached.displayID(forSaved: 31) == 143)
+    }
+
     @Test func jumpingToAPictureRevealsOnlyTheTurnsBackToItsMessage() {
         var entries = (1...12).map { Entry(id: EntryId(UInt64($0 * 10)), kind: .user(text: "Prompt", files: 0)) }
         let picture = ChatImage(data: "", mimeType: "image/png")

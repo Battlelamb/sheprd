@@ -247,8 +247,14 @@ impl SheprdWindow {
                     Empty.into_any_element()
                 }
             }
-            Region::WorktreeListing if self.luau_new_worktree_open() && self.worktree_listing() => {
-                self.render_hosted_worktree_listing(cx)
+            Region::WorktreeListing if self.luau_new_worktree_open() => {
+                self.with_worktree(|this| {
+                    if this.worktree_listing() {
+                        this.render_hosted_worktree_listing(window, cx)
+                    } else {
+                        Empty.into_any_element()
+                    }
+                })
             }
             Region::Overlay => {
                 // See-through: it only holds what draws over the window.
@@ -434,10 +440,8 @@ impl SheprdWindow {
         root.extend(self.render_agent_interactions(window, cx));
         root.extend(self.render_file_transfer(window, cx));
         root.extend(self.render_menu_leaving(window, cx));
-        // A custom Luau picker handles the sheet it opened, and the layout's
-        // new worktree dialog handles all its tabs.
-        if self.menu.page.is_some() && !self.hosted_picker_open() && !self.luau_new_worktree_open()
-        {
+        // A custom Luau picker handles the sheet it opened.
+        if self.menu.page.is_some() && !self.hosted_picker_open() {
             root.extend([self.render_menu(window, cx).into_any_element()]);
         }
         root.extend(self.render_tour(window, cx));

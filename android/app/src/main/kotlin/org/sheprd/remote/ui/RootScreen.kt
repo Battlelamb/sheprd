@@ -504,6 +504,7 @@ fun RootScreen(
                 activity = activity,
                 showBack = showBack,
                 onGitHubSettings = actions.onOpenGitHubSettings,
+                onNewWorkspace = actions.onNewWorkspace,
                 place = { nav.place },
                 onBack = { nav.pop() },
                 onPush = nav::push,

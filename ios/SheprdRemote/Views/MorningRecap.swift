@@ -6,6 +6,7 @@ final class MorningReturn {
     private static let key = "morningReturn"
     var state: MorningRecap {
         didSet {
+            guard oldValue != state else { return }
             #if DEBUG
             if Self.sample { return }
             #endif
@@ -41,6 +42,13 @@ final class MorningReturn {
         return fleet.demo ? [] : state.changes(in: fleet.signals.recapItems)
     }
 
+    func collect(_ fleet: Fleet) {
+        guard !fleet.demo else { return }
+        var next = state
+        next.collect(fleet.signals.recapItems, at: .now)
+        if next != state { state = next }
+    }
+
     func leave(_ fleet: Fleet) {
         guard !fleet.demo else { return }
         let items = fleet.machines.flatMap { machine in
@@ -67,9 +75,9 @@ struct MorningButton: View {
         ZStack {
             if !items.isEmpty {
                 MorningBulb(seen: state.seen, count: items.count, animate: !state.animated) {
-                    morning.state.present(items)
+                    morning.state.present()
                 } open: {
-                    morning.state.present(items, opened: true)
+                    morning.state.present(opened: true)
                     presented = true
                 }
             }

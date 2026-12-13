@@ -4,6 +4,11 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.serialization.encodeToString
 import org.sheprd.model.MorningRecap
 import org.sheprd.model.SheprdJson
@@ -35,6 +40,13 @@ internal class MorningReturn(context: Context) {
     fun leave(fleet: FleetUiState) {
         if (!fleet.demoMode) update(state.leave(now(), fleet.recapItems(onlineOnly = false)))
     }
-    fun present(items: List<MorningRecap.Item>, opened: Boolean = false) = update(state.present(items, opened))
+    suspend fun collect(updates: Flow<FleetUiState>) {
+        updates.takeWhile { state.collecting(now()) }
+            .filterNot { it.demoMode }
+            .map { it.recapItems(onlineOnly = true) }
+            .distinctUntilChanged()
+            .collect { update(state.collect(it, now())) }
+    }
+    fun present(opened: Boolean = false) = update(state.present(opened))
     fun later() = update(state.later(now()))
 }

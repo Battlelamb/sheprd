@@ -3,7 +3,7 @@ import Foundation
 
 /// Compare the workspace badges on return with those on leaving. Home has
 /// status, not check results or a timeline. Persist only digests, never URLs.
-public struct MorningRecap: Codable, Sendable {
+public struct MorningRecap: Codable, Equatable, Sendable {
     public static let delay: TimeInterval = 4 * 3600
 
     public struct Item: Equatable, Sendable, Identifiable {
@@ -25,15 +25,15 @@ public struct MorningRecap: Codable, Sendable {
         }
     }
 
-    private struct Snapshot: Codable, Sendable {
+    private struct Snapshot: Codable, Equatable, Sendable {
         let date: Date
         let badges: Set<Data>
     }
 
     private var left: Snapshot?
     private var baseline: Snapshot?
-    // Give reconnecting hosts time to send Home. Once offered, retain only
-    // those badges so later work cannot start an unrelated recap.
+    // Reconnecting computers contribute until the deadline, whether or
+    // not Home is visible. After that only previously collected badges qualify.
     private var collectUntil: Date?
     private var offered: Set<Data>?
     public private(set) var snoozedUntil: Date?
@@ -64,8 +64,14 @@ public struct MorningRecap: Codable, Sendable {
         }
     }
 
-    public mutating func present(_ items: [Item], opened: Bool = false) {
-        offered = Set(items.map(\.digest))
+    public mutating func collect(_ items: [Item], at now: Date) {
+        guard now <= (collectUntil ?? .distantPast) else { return }
+        let eligible = eligibleChanges(in: items, at: now)
+        guard !eligible.isEmpty else { return }
+        offered = (offered ?? []).union(eligible.map(\.digest))
+    }
+
+    public mutating func present(opened: Bool = false) {
         animated = true
         if opened { seen = true }
     }
@@ -73,8 +79,14 @@ public struct MorningRecap: Codable, Sendable {
     public mutating func later(at now: Date) { snoozedUntil = now.addingTimeInterval(Self.delay) }
 
     public func changes(in items: [Item], at now: Date = .now) -> [Item] {
-        guard let baseline, snoozedUntil == nil else { return [] }
-        guard offered != nil || now <= (collectUntil ?? .distantPast) else { return [] }
+        guard snoozedUntil == nil else { return [] }
+        return eligibleChanges(in: items, at: now)
+    }
+
+    // A reminder hides the recap while the remaining computers reconnect.
+    private func eligibleChanges(in items: [Item], at now: Date) -> [Item] {
+        guard let baseline else { return [] }
+        let collecting = now <= (collectUntil ?? .distantPast)
         var known = Set<String>()
         let reviewed = Set(items.compactMap { item -> String? in
             guard let seen = item.desktopSeen, Double(seen) >= baseline.date.timeIntervalSince1970 else { return nil }
@@ -82,7 +94,8 @@ public struct MorningRecap: Codable, Sendable {
         })
         return items.filter {
             let digest = $0.digest
-            return !reviewed.contains($0.id) && (offered?.contains(digest) ?? !baseline.badges.contains(digest))
+            return !reviewed.contains($0.id) && !baseline.badges.contains(digest)
+                && (collecting || offered?.contains(digest) == true)
                 && known.insert($0.id).inserted
         }.sorted { $0.tone != .ready && $1.tone == .ready }
     }

@@ -39,20 +39,32 @@ data class MorningRecap(
         else -> copy(left = null)
     }
 
-    // Freeze the offered badges. Later changes belong to the next return.
-    fun present(items: List<Item>, opened: Boolean = false) = copy(
-        offered = items.mapTo(mutableSetOf()) { it.digest() },
+    fun collecting(now: Long) = baseline != null && now <= collectUntil
+
+    // Accumulate across reconnects, even when the bulb is off screen.
+    fun collect(items: List<Item>, now: Long): MorningRecap {
+        if (!collecting(now)) return this
+        val eligible = eligibleChanges(items, now)
+        if (eligible.isEmpty()) return this
+        return copy(offered = offered.orEmpty() + eligible.map { it.digest() })
+    }
+
+    fun present(opened: Boolean = false) = copy(
         seen = seen || opened,
         animated = true,
     )
     fun later(now: Long) = copy(snoozedUntil = now + DELAY)
 
-    fun changes(items: List<Item>, now: Long): List<Item> {
-        if (baseline == null || snoozedUntil != null || (offered == null && now > collectUntil)) return emptyList()
+    fun changes(items: List<Item>, now: Long): List<Item> =
+        if (snoozedUntil == null) eligibleChanges(items, now) else emptyList()
+
+    // A reminder hides the recap while the remaining computers reconnect.
+    private fun eligibleChanges(items: List<Item>, now: Long): List<Item> {
+        if (baseline == null) return emptyList()
         val reviewed = items.filter { (it.desktopSeen ?: 0) >= baseline.date }.mapTo(mutableSetOf()) { it.id }
         return items.filter {
             val digest = it.digest()
-            it.id !in reviewed && (offered?.contains(digest) ?: (digest !in baseline.badges))
+            it.id !in reviewed && digest !in baseline.badges && (now <= collectUntil || digest in offered.orEmpty())
         }
             .distinctBy { it.id }.sortedBy { it.tone == Home.PullRequest.Tone.READY }
     }

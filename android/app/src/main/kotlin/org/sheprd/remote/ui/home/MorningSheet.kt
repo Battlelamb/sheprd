@@ -84,8 +84,8 @@ internal fun rememberRecapRow(
         if (attention > 0) "$attention ${if (attention == 1) "needs" else "need"} attention" else null,
         if (ready > 0) "$ready ready to merge" else null,
     ).joinToString(" · ")
-    return RecapRow(since, summary, recap.seen, !recap.animated, { morning.present(items) }) {
-        morning.present(items, opened = true)
+    return RecapRow(since, summary, recap.seen, !recap.animated, { morning.present() }) {
+        morning.present(opened = true)
         shown = true
     }
 }

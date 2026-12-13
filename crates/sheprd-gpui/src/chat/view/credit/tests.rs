@@ -44,6 +44,7 @@ fn chat() -> Transcript {
     let mut transcript = Transcript::new("Claude");
     transcript.status = Status::Idle;
     transcript.session = Some(SessionInfo {
+        restored_entries: Default::default(),
         can_steer: false,
         continued: None,
         cwd: None,

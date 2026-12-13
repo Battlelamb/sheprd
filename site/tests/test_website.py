@@ -134,9 +134,8 @@ class WebsiteTests(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertIn(f"/{name}\n  Content-Type: text/plain; charset=utf-8", headers)
 
-    def test_page_carries_attribution_and_no_mockup_chrome(self):
+    def test_page_has_no_mockup_chrome(self):
         html = (WEBSITE / "index.html").read_text()
-        self.assertIn("It is not made, endorsed or supported by the", html)
         for leftover in ("concept-ribbon", "Back to gallery", "../", "(future)"):
             with self.subTest(leftover=leftover):
                 self.assertNotIn(leftover, html)
@@ -163,6 +162,16 @@ class WebsiteTests(unittest.TestCase):
         self.assertIn('id="stars" hidden', nav)
         self.assertIn('id="stars-n"', nav)
         self.assertIn("stargazers_count", (WEBSITE / "assets/site.js").read_text())
+
+    def test_homepage_describes_backend_choice_and_dates_source_figures(self):
+        html = (WEBSITE / "index.html").read_text()
+        features = (WEBSITE / "assets/features.js").read_text()
+        footer = re.search(r"<footer .*?</footer>", html, re.S).group(0)
+        self.assertNotIn("herdr", footer.lower())
+        self.assertIn('href="https://github.com/sheprd-labs/sheprd/blob/main/LICENSE">Apache 2.0</a>', footer)
+        self.assertRegex(footer, r'github\.com/sheprd-labs/sheprd/tree/[0-9a-f]{40}">\w+ \d+, \d{4}</a>')
+        self.assertIn('href="/docs/terminals/"', html)
+        self.assertIn("tmux", features)
 
     def test_masthead_links_to_discord_with_its_icon(self):
         for page in ("index.html", "testflight/index.html"):

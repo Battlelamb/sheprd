@@ -260,6 +260,7 @@ fn anchored_overlay_hugs_the_inset_frame_from_inside_a_nested_region(
     assert_eq!(cx.debug_bounds("visible-frame"), Some(expected));
     assert_eq!(cx.debug_bounds("edge-light-overlay"), Some(expected));
 }
+mod agent_cards;
 mod details;
 mod devices;
 mod fleet_table;

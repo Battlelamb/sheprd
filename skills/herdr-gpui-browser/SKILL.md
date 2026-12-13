@@ -131,11 +131,11 @@ Controls have no JavaScript, network or tool execution.
 To show a mockup, demo, or explainer in the chat itself, put a whole,
 self-contained page (inline CSS and JS) in a closed `html` fence in your reply:
 a page that loads by itself has no network, so CDN scripts, web fonts, and
-`fetch` calls fail until the person reloads it with a click. On macOS, Windows, and Linux under X11 it
-runs live in the message, sized to its content (at most 900 points tall,
-scrolling past that), and the person can hover, click, and type in it; under
-Wayland it opens in the browser on request. Its script can call `sheprd.send(summary, data)`: the page
-offers **Add result to message**, and the person's click puts it in their
+`fetch` calls fail until the person reloads it with a click. On macOS, Windows,
+and Linux under X11 or XWayland it runs live in the message, sized to its
+content (at most 900 points tall, scrolling past that), and the person can
+hover, click, and type in it. On native Wayland it opens in the browser on
+request. Its script can call `sheprd.send(summary, data)`. The page offers **Add result to message**, and the person's click puts it in their
 message box for them to send. Do not promise a page runs
 inline on Linux. Use `sheprd browser open` instead for a page that loads its own files.
 
@@ -394,12 +394,12 @@ CLI installed on the host.
 On Linux, behavior depends on the window's display server (`sheprd status`
 reports `browser_tabs: true` when embedded pages are active):
 
-- **X11 and XWayland** (e.g. an X11 session, or launching with `WAYLAND_DISPLAY=""`):
+- **X11 and XWayland** (on Wayland, the person can enable **Settings →
+  General → Browser tabs on Wayland** and restart Sheprd with XWayland available):
   web addresses and local files open in embedded WebKitGTK tabs beside
   terminals, with `--beside`, reload, `herdr-preview://`, `/.sheprd/` kit,
-  `sheprd.send`, zoom, history, text extraction, and annotations (matching
-  Windows; page screenshots remain macOS-only).
-- **Wayland**: background web tabs offer a button to open the system browser,
+  `sheprd.send`, zoom, history, text extraction, annotations, and page screenshots.
+- **Native Wayland**: background web tabs offer a button to open the system browser,
   and `--focus` opens a web address there immediately. Local files (HTML,
   Markdown, and `/.sheprd/` explainer kit pages) are served over a per-page
   loopback URL and open in the system browser; `sheprd.send` works from those

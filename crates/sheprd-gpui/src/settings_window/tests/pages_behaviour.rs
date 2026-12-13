@@ -166,6 +166,12 @@ fn behaviour_pages_route_every_row_to_its_preference(cx: &mut TestAppContext) {
             "general-ports-toggle",
             Preference::ShowListeningPorts(false),
         ),
+        #[cfg(target_os = "linux")]
+        (
+            Section::General,
+            "general-xwayland-toggle",
+            Preference::UseXwayland(true),
+        ),
         (
             Section::General,
             "general-checkpoints-toggle",

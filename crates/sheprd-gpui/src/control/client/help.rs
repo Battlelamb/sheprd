@@ -20,6 +20,8 @@ sheprd browser open URL|FILE [--workspace ID] [--focus|--no-focus] [--beside|--t
     are accepted. A file is served with the other files in its folder.
     Files and web addresses open in a background tab. --focus selects the
     page, and --beside places it in a split beside the caller's terminal.
+    On Wayland, enable embedded tabs with sheprd config set use_xwayland true
+    and restart Sheprd. Requires XWayland for all Sheprd windows.
     The page goes where the person is: in a Herdr 2 terminal that a Sheprd
     on another computer shows over SSH, when the person used that window
     more recently than any window here showing the terminal, it opens there
@@ -44,8 +46,9 @@ sheprd browser zoom TAB +|-|reset|PERCENT
     Zoom a page tab in or out a step, back to 100%, or to PERCENT (50-300),
     as the font size keys do while it is focused. The tab keeps its zoom.
 sheprd browser screenshot TAB PATH
-    Save a PNG of the page without selecting it (macOS). An unloaded page
-    in an inactive Mac window reports busy for screenshot and text.
+    Save a PNG without selecting the page (macOS and Linux X11/XWayland).
+    An unloaded page in an inactive Mac window reports busy for screenshot
+    and text.
 sheprd browser skill
     Print the agent skill that explains these commands.
 sheprd browser example
@@ -280,7 +283,7 @@ sheprd space closed forget ID... | --gone | --merged | --repo PATH | --all [--dr
             "sheprd search symbol|file QUERY... [--limit N]\n    Go to Symbol or Go to File over the current directory's checkout,\n    printing paths relative to its root. Runs here; Sheprd need not run."
         }
         "config" => {
-            "sheprd config [path]\n    The settings files.\nsheprd config list\nsheprd config search QUERY...\n    Show settings with descriptions and current values. Search matches\n    every word across the key and description, ignoring case. Unset means\n    neither file sets the key. Credential fields are masked. A search with\n    no matches exits 4 and prints [] under --json.\nsheprd config get KEY\n    The setting's value, as TOML: your override, else the default.\nsheprd config set KEY VALUE\nsheprd config unset KEY\n    Change a setting in config-gpui.local.toml. VALUE is read as TOML\n    (14, true, [\"a\"], { show = true }), else as text. A value or key\n    Sheprd would not load is refused and the file left as it was.\n    A running Sheprd applies the change at once. KEY can be a top-level\n    name such as scrollbar_width (2–12) or scrollbar_grab_width (8–48),\n    or a dotted key such as terminal.size. Unsetting a key that is\n    not set exits 4.\nsheprd config check\n    Report settings that do not load and unknown keys, and, when Sheprd\n    runs, fonts that are not installed; exits 1 when there are any.\nsheprd config reload\n    Reread Herdr's config and this app's.\nOnly reload needs Sheprd running."
+            "sheprd config [path]\n    The settings files.\nsheprd config list\nsheprd config search QUERY...\n    Show settings with descriptions and current values. Search matches\n    every word across the key and description, ignoring case. Unset means\n    neither file sets the key. Credential fields are masked. A search with\n    no matches exits 4 and prints [] under --json.\nsheprd config get KEY\n    The setting's value, as TOML: your override, else the default.\nsheprd config set KEY VALUE\nsheprd config unset KEY\n    Change a setting in config-gpui.local.toml. VALUE is read as TOML\n    (14, true, [\"a\"], { show = true }), else as text. A value or key\n    Sheprd would not load is refused and the file left as it was.\n    Most settings apply at once. On Linux, use_xwayland takes effect\n    after restarting Sheprd. KEY can be a top-level\n    name such as scrollbar_width (2–12) or scrollbar_grab_width (8–48),\n    or a dotted key such as terminal.size. Unsetting a key that is\n    not set exits 4.\nsheprd config check\n    Report settings that do not load and unknown keys, and, when Sheprd\n    runs, fonts that are not installed; exits 1 when there are any.\nsheprd config reload\n    Reread Herdr's config and this app's.\nOnly reload needs Sheprd running."
         }
         "theme" => {
             "sheprd theme [list]\n    The themes there are; * marks the selected one.\nsheprd theme set NAME...\n    Choose and save a theme, or light:NAME,dark:NAME to follow the\n    system appearance. Saved even when Sheprd is not running."

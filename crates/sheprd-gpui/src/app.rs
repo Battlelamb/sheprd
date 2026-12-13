@@ -587,9 +587,7 @@ pub(crate) fn run() -> std::process::ExitCode {
     };
     #[cfg(target_os = "macos")]
     crate::metal_latency::install();
-    #[cfg(target_os = "linux")]
-    crate::browser::linux::init();
-    crate::composition::application(appearance.dark.config.backdrop.translucent())
+    crate::composition::application(&appearance.dark.config)
         .with_assets(icons::Icons)
         .run(move |cx| {
             let window_count = stores.window_count();

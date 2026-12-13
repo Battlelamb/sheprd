@@ -251,7 +251,9 @@ impl SheprdWindow {
         let placeholder: SharedString = match (&failure, loaded) {
             (Some(message), _) => fl!("browser-page-failed", error = message.to_string()).into(),
             (None, false) => fl!("browser-page-empty").into(),
-            (None, true) if !crate::browser::embedded() => fl!("browser-page-unsupported").into(),
+            (None, true) if !crate::browser::embedded() => self
+                .xwayland_hint(cx)
+                .unwrap_or_else(|| fl!("browser-page-unsupported").into()),
             (None, true) => fl!("browser-page-loading").into(),
         };
         let toolbar = div()

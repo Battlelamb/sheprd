@@ -92,6 +92,17 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        SheprdApp.from(this).morning.resume()
+    }
+
+    override fun onStop() {
+        val app = SheprdApp.from(this)
+        if (!isChangingConfigurations) app.morning.leave(app.fleet.state.value)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         val app = SheprdApp.from(this)

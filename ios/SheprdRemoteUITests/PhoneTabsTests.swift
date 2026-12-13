@@ -6,6 +6,28 @@ import XCTest
 /// and the Search tab finds chats and GitHub items.
 final class PhoneTabsTests: XCTestCase {
     @MainActor
+    func testMorningRecapWaitsForATapAndPreparesADraft() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone Ask bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-demoMorning", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let bulb = app.buttons["morningRecap"].firstMatch
+        XCTAssertTrue(bulb.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["ask"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["Remind me in 4 hours"].exists)
+        attach(app, "Morning bulb")
+        bulb.tap()
+        let ask = app.buttons["Ask an agent what to tackle first"].firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 5))
+        attach(app, "Morning recap")
+        ask.tap()
+        let field = app.descendants(matching: .any)["askField"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue((field.value as? String)?.contains("sheprd-demo/forecast/pull/412") == true)
+    }
+
+    @MainActor
     func testWorkspaceBackendIsSelectableInOneTap() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Opens New Workspace from the iPhone tab bar.")
         continueAfterFailure = false

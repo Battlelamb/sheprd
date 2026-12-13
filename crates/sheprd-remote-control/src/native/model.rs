@@ -73,6 +73,8 @@ pub(crate) struct Home {
     /// Older servers leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) shortcuts_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recap_seen: Option<u64>,
     /// What the last workspace a phone made here was made with, which the
     /// New Workspace form opens with; absent until one is made, and from
     /// older servers.
@@ -715,6 +717,9 @@ impl Home {
             working: Some(layout.working),
             tags: Some(tags),
             shortcuts_ms: Some(shortcuts_ms),
+            recap_seen: pull_requests
+                .recap_seen
+                .filter(|_| pull_requests.boot_id == layout.boot),
             recent_workspace: None,
             machines: Vec::new(),
             displays: Vec::new(),

@@ -163,6 +163,7 @@ pub(super) fn home() -> Home {
             cwd: "/work-spaces-tab".into(),
             branch: "worktree/spaces-tab".into(),
         }],
+        recap_seen: None,
         absent: Vec::new(),
     };
     let mut home = Home::project(Sources {

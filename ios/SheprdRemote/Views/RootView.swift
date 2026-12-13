@@ -399,7 +399,7 @@ struct RootView: View {
         // off the tab's path (`navigationDestination(item:)`) counts too.
         .tabViewBottomAccessory(isEnabled: showsTabs && tab != .search && tabAtRoot && window.typing == 0 && !window.asking) {
             AskAccessory(
-                agent: model.recentAgent, enabled: model.hasComputers,
+                agent: model.recentAgent, enabled: model.hasComputers, showsRecap: tab == .home,
                 ask: { withAnimation(.snappy(duration: Tokens.Motion.quick)) { window.asking = true } },
                 create: { model.creating = .workspace(device: nil) }
             )

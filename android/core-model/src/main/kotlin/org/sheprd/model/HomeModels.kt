@@ -38,6 +38,7 @@ data class Home(
     /** Secrets that commands run in chats there ask for; older computers leave them out. */
     val secrets: List<Secret> = emptyList(),
     val simulators: List<Simulator> = emptyList(),
+    @SerialName("recap_seen") val recapSeen: Long? = null,
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
 

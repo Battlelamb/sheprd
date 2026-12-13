@@ -261,7 +261,10 @@ fn returning_only_marks_the_bulb_until_the_list_opens(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("suggestions-list").is_none());
     press(cx, "suggestions-chip");
     assert!(cx.debug_bounds("suggestions-list").is_some());
-    view.read_with(cx, |view, _| assert!(view.suggestions.returned.is_none()));
+    view.read_with(cx, |view, cx| {
+        assert!(view.suggestions.returned.is_none());
+        assert!(Store::of(cx).unwrap().recap_seen().is_some());
+    });
     press(cx, &format!("suggestion-list-later-{key}"));
     assert!(cx.debug_bounds("suggestions-chip").is_none());
     view.update(cx, |view, cx| {

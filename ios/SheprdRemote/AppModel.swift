@@ -335,6 +335,7 @@ final class AppModel {
     let tagFilter = TagFilterStore()
     let asking = AskAgent()
     let quick = QuickAsk()
+    let morning = MorningReturn()
     let agentScopeStore = AgentScopeStore()
     let shortcuts = ShortcutStore()
     /// Agents on paired computers driving the app, where each is allowed.

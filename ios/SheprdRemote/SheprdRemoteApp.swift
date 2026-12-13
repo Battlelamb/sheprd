@@ -28,6 +28,7 @@ struct SheprdRemoteApp: App {
                     switch phase {
                     case .active:
                         model.tokens.refreshSharedTokens()
+                        model.morning.state.resume(at: .now)
                         model.fleet.activate()
                         model.nearby.start()
                         model.announcements.refresh()
@@ -37,6 +38,7 @@ struct SheprdRemoteApp: App {
                         Task { await model.privateRelays.shareAll() }
                     case .background:
                         model.agents.relayRequest = nil
+                        model.morning.leave(model.fleet)
                         model.fleet.deactivate()
                         model.nearby.stop()
                     default: break

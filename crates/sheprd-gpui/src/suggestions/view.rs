@@ -97,6 +97,7 @@ impl SheprdWindow {
     }
 
     pub(crate) fn open_suggestions(&mut self, cx: &mut Context<Self>) {
+        Store::update(cx, |store| store.opened(SystemTime::now()));
         self.suggestions.returned = None;
         self.suggestions.popover = true;
         cx.notify();

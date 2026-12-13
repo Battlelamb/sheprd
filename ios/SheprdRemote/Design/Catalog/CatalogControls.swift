@@ -16,6 +16,12 @@ struct CatalogControls: View {
 
     var body: some View {
         CatalogPageScroll {
+            CatalogSection(title: "MorningBulb", note: "On return and after opening the recap.") {
+                HStack {
+                    MorningBulb(seen: false, count: 2, animate: true, markAnimated: {}, open: {})
+                    MorningBulb(seen: true, count: 2, animate: false, markAnimated: {}, open: {})
+                }
+            }
             CatalogSection(title: "Context tray", note: "Inspect an excerpt or preview the whole message.") {
                 ContextTray(items: [DraftContext(device: "sample", workspace: "demo", destinationEpoch: "example",
                                                 kind: .file, label: "tides.ts", origin: "Studio", first: 7, last: 10)]) { _ in }

@@ -43,6 +43,7 @@ final class FleetSignals {
         let runsAgent: Bool
     }
 
+    private(set) var recapItems: [MorningRecap.Item] = []
     private(set) var waiting = 0
     private(set) var connections: [MachineConnection] = []
     /// The GitHub accounts each computer offers (`github_hosts`), for the
@@ -78,10 +79,15 @@ final class FleetSignals {
         }
         if signatures != nextSignatures { signatures = nextSignatures }
 
+        var badges: [MorningRecap.Item] = []
         var repoSet = Set<String>()
         var nextWorkspaces: [FilterWorkspace] = []
         for machine in machines {
             for ws in machine.home?.workspaces ?? [] {
+                if !machine.stale, case .online = machine.status, let badge = ws.pullRequest,
+                   let item = MorningRecap.Item(badge, desktopSeen: machine.home?.recapSeen) {
+                    badges.append(item)
+                }
                 if let gh = ws.github, GitHubHost(gh.host)?.name == "github.com" {
                     repoSet.insert("\(gh.owner)/\(gh.repo)".lowercased())
                 }
@@ -97,6 +103,7 @@ final class FleetSignals {
         }
         let nextRepos = repoSet.sorted()
         if gitHubRepositories != nextRepos { gitHubRepositories = nextRepos }
+        if recapItems != badges { recapItems = badges }
         if filterWorkspaces != nextWorkspaces { filterWorkspaces = nextWorkspaces }
     }
 }

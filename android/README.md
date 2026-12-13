@@ -83,6 +83,30 @@ while being used. Files handed to another app get two minutes to open.
 **Clear Cached Data** also removes chat downloads. It leaves pasted draft
 images, exported cards, pairings, and originals on your computers alone.
 
+## Network diagnostics
+
+Android records cellular and Wi-Fi totals separately for each installed app.
+For a billing-cycle comparison, use Android's app data usage page or
+[ADB network statistics](https://developer.android.com/tools/dumpsys#netstats).
+Count the release and debug packages separately. Foreground service traffic
+can count as foreground even while the display is off.
+
+To identify large transfers, return to Sheprd and run the following over USB.
+Use the most recent row per date and network for each process. Rows are
+cumulative, in bytes.
+
+```sh
+adb -d logcat -d -s SheprdTraffic:I
+```
+
+Each build keeps seven local calendar days of paired-computer HTTP body
+sizes and incoming live messages by category. Compressed Home frames count
+at their compressed size. The log contains no URLs, identifiers or message
+content. Counters flush once a minute while active and on return to the app.
+The default network at counting time is an estimate, especially during a
+handoff. Other services, outgoing socket messages and transport overhead
+are outside these counters.
+
 ## Modules
 
 | Path | Responsibility |

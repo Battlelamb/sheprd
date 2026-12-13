@@ -23,7 +23,7 @@ pub const ALL: &[Sample] = &[
         category: "Pull requests",
         schedule: "every 30m, or from a chat",
         summary: "Check each PR for conflicts, CI and Greptile 5/5; prompt its agent only when one fails.",
-        description: "Goes through every open pull request that has an opened agent, or only the chat's own when started from a chat's automations button. Checks for merge conflicts, waits for CI to finish and for Greptile's review, and prompts that PR's agent with what failed. A green pull request costs no agent turn.",
+        description: "Goes through every open pull request that has an opened agent, or only the chat's own when started from Automations under + in a chat. Checks for merge conflicts, waits for CI to finish and for Greptile's review, and prompts that PR's agent with what failed. A green pull request costs no agent turn.",
         source: r#"sheprd.caps { agents_per_run = 4, tokens_per_day = 2_000_000, wall_time = "1h" }
 
 sheprd.every("30m", { name = "pr-gate", for_each = "pr" }, function(fire)

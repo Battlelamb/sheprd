@@ -13,22 +13,21 @@ use moonframe::Data;
 /// The mod's name, which a layout mounts with `ui.mount "new_worktree"`.
 const MOD: &str = "new_worktree";
 
-/// Whether the layout draws the dialog's form. The stock layout mounts its
-/// mod; a copy of `main.luau` the user keeps under `~/.config/sheprd` may
-/// predate it, and the window then draws its own form rather than none.
-/// Reads that file, so call it before the event loop.
+/// A saved layout may predate the dialog, or a saved dialog may predate
+/// the listing region. Keep the classic dialog usable in either case.
+/// Read the overrides before the event loop.
 pub(super) fn layout_draws() -> bool {
     let Ok(root) = sheprd_client::local_path::config_root() else {
         return true;
     };
-    let copy = root
-        .join(sheprd_client::local_path::CONFIG_DIR_NAME)
-        .join("main.luau");
-    match std::fs::read_to_string(copy) {
-        Ok(text) => mounts(&text),
-        // No copy: the stock layout, which mounts it.
-        Err(_) => true,
-    }
+    let app = root.join(sheprd_client::local_path::CONFIG_DIR_NAME);
+    let layout = std::fs::read_to_string(app.join("main.luau"));
+    let dialog = std::fs::read_to_string(app.join("mods").join(MOD).join("main.luau"));
+    layout.ok().as_deref().is_none_or(mounts) && dialog.ok().as_deref().is_none_or(mounts_listing)
+}
+
+fn mounts_listing(dialog: &str) -> bool {
+    without_comments(dialog).contains("worktree_listing")
 }
 
 /// Whether `layout`'s code mounts the dialog's mod: `ui.mount` with its
@@ -109,7 +108,7 @@ pub(super) fn action(message: &Data) -> Option<Action> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::luau_window::new_worktree::{mounts, mounts_listing};
 
     #[test]
     fn a_layout_copy_without_the_mod_keeps_the_windows_form() {
@@ -130,5 +129,9 @@ mod tests {
         // The stock layout mounts it.
         let stock = include_str!("../../moonframe/app/main.luau");
         assert!(mounts(stock));
+        assert!(!mounts_listing("return mod {} -- worktree_listing"));
+        assert!(mounts_listing(include_str!(
+            "../../moonframe/app/mods/new_worktree/main.luau"
+        )));
     }
 }

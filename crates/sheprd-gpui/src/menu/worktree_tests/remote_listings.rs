@@ -56,7 +56,7 @@ fn remote_picker_uses_the_hosts_account_and_repository(cx: &mut gpui::TestAppCon
                 assert!(source.lookup.message.is_none());
                 assert!(source.item(0).is_some());
             }
-            view.create_from_repo_item(1, cx);
+            view.pick_worktree_row(1, cx);
             let source = view.menu.worktree.as_ref().unwrap();
             assert!(source.lookup.loading);
             assert!(matches!(&source.pending, Some(Pending::Item(item)) if item.number == 51));

@@ -24,11 +24,7 @@ impl SheprdWindow {
             .as_ref()
             .map(|snapshot| snapshot.worktree_directory.as_str())
             .filter(|root| !root.is_empty());
-        let branch = self
-            .menu
-            .input
-            .as_ref()
-            .map_or("", |input| input.text.trim());
+        let branch = self.draft_branch().unwrap_or_default().trim();
         if self.worktree_backend() != sheprd_backend::WorktreeBackend::HERDR
             && !branch.is_empty()
             && let Some(tree) = self

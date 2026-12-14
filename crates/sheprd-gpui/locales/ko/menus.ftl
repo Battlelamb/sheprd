@@ -70,6 +70,7 @@ menus-cycle-through-windows = 창 순환
 menus-close-window = 창 닫기
 menus-logs = 로그
 menus-help = 도움말
+menus-take-the-tour = 투어 시작
 
 ## QA 메뉴: qa_menu 기능을 켰을 때 손으로 확인하는 미리 보기입니다.
 

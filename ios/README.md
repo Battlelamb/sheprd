@@ -39,6 +39,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   sidebar.
 - In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
 - **Share This Session:** Choose **Relay** under **Share type** for a live link or snapshot. Saved HTTPS relays appear in Settings order, followed by any others the chat computer offers. If the computer doesn’t know a saved relay, **Add Relay** lets just that computer listen there until you remove it in Settings. Each link uses one relay, which determines snapshot support and expiry choices. Older computers need an update to honor the selection.
+- In **New Workspace → Chat**, tap the summary below the agent grid to choose the model, thinking level and mode the computer offers. **Auto-accept** lets tools run without asking. New workspaces follow the existing chat defaults until you edit them here. Changes save immediately for this agent on this computer, including when you cancel the form. Other chat launches keep their own defaults.
 - **New Workspace** remembers **Create in background** on this device (off by default). Turn it on to stay on the current screen while the workspace starts. Tap **Open** on the completion notice to visit it. Older computers keep the form open until creation finishes.
 - **Usage → Machines** shows CPU and memory history as heatmaps, lines or bars. Hardware advice uses daily peaks even when you change the chart range.
 - **Usage → Share on X** draws every design on your phone from the selected usage summary. Tap a thumbnail to copy, save or share it. On You, **Square** exports a PNG and **Replay** exports a six-second portrait MP4. **Copy Cover** copies the final Replay image. Once loaded, the summary stays available in memory if your computers disconnect. Refreshing it requires a connection.
@@ -221,9 +222,8 @@ and nothing goes through your phone.
    - `-renameWorkspace YES` opens a workspace's rename alert. It lists the
      local Herdr daemon's real workspaces, so pressing Rename changes one.
      `-renamePending NAME` shows a rename to NAME on its way, sending nothing.
-     `-askAgentName YES` asks the workspace's most recent agent chat for a
-     short name and renames the workspace to it, as the alert's Ask button
-     does; that prompts the chat's agent once.
+     `-askAgentName YES` uses the latest active chat’s agent in a fresh
+     session to name the workspace, as the alert’s Ask button does.
    - `-summarizeFirst YES` asks for the row summary of a workspace's first
      chat with a reply, as its row's swipe does. It runs Claude Code once
      on the computer, which costs a model call.

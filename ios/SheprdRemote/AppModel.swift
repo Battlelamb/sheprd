@@ -82,7 +82,6 @@ enum Route: Codable, Hashable {
 final class AppModel {
     let agentsLayout = UserDefaults.standard.string(forKey: ScreenEngine.agentsKey) == ScreenEngine.luau.rawValue
         ? LuauAgents.Preparation(prefetch: true) : nil
-    var responseJump: (PaneKey, EntryId)?
     private(set) var computers: [Computer] = [] {
         didSet {
             tokens.computers = computers
@@ -337,6 +336,7 @@ final class AppModel {
     let tagFilter = TagFilterStore()
     let asking = AskAgent()
     let quick = QuickAsk()
+    let morning = MorningReturn()
     let agentScopeStore = AgentScopeStore()
     let shortcuts = ShortcutStore()
     /// Agents on paired computers driving the app, where each is allowed.

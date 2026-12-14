@@ -212,11 +212,11 @@ Moonframe's own widgets follow Sheprd's theme and UI font without reading these.
 
 ## Menus
 
-The menu bar is Sheprd's own, as its window has it (Sheprd, File, Edit, View,
-Terminal, Window), with Moonframe's Developer menu before
-Window: Developer Mode and, while it is on, Components, Reload Modules, Undo
-and Redo, Inspect Element, Developer Tools and Slow Animations. A menu item reaches Sheprd
-wherever the focus is, in the Luau layout or a terminal.
+Moonframe uses Sheprd’s menus (Sheprd, File, Edit, View, Terminal, Workspace,
+Tab, Pane, Agent, Tools, Window, Help) and adds **Developer** before **Window**.
+Turn on **Developer Mode** there to access Components, Reload Modules, Undo
+and Redo, Inspect Element, Developer Tools and Slow Animations. Menu actions
+reach Sheprd whether focus is in the Luau layout or a terminal.
 
 ## Asking Sheprd for something
 

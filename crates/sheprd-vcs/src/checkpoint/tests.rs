@@ -448,25 +448,7 @@ fn chat_turns_require_the_same_pane_checkout_and_unambiguous_prompt() {
     };
     for (other, linked) in [(false, true), (true, false)] {
         let mut checkpoints = Checkpoints::default();
-        observe(&mut checkpoints, "local", &Host::Local, &with([Idle, Idle]));
-        observe(
-            &mut checkpoints,
-            "local",
-            &Host::Local,
-            &with([Working, Idle]),
-        );
-        let start = checkpoints
-            .lanes
-            .get_mut(&Host::Local)
-            .unwrap()
-            .queue
-            .pop_front()
-            .unwrap();
-        let turns::Boundary::Start(before) = start.boundary else {
-            panic!("missing start")
-        };
-        before.set("10".to_owned()).unwrap();
-        checkpoints.bind_prompt("local", "p0", key);
+        start_linked_turn(&mut checkpoints);
         checkpoints.bind_prompt("local", "p1", TurnKey { chat: 456, ..key });
         checkpoints.bind_prompt("remote", "p0", TurnKey { chat: 789, ..key });
         if other {
@@ -562,4 +544,106 @@ fn chat_turns_that_overlap_in_one_checkout_are_not_attributed_to_either_agent() 
             turns::Boundary::Other => {}
         }
     }
+}
+
+fn start_linked_turn(checkpoints: &mut Checkpoints) {
+    use AgentStatus::*;
+    observe(checkpoints, "local", &Host::Local, &with([Idle, Idle]));
+    observe(checkpoints, "local", &Host::Local, &with([Working, Idle]));
+    bind_baseline(checkpoints);
+}
+
+fn bind_baseline(checkpoints: &mut Checkpoints) {
+    let start = checkpoints
+        .lanes
+        .get_mut(&Host::Local)
+        .unwrap()
+        .queue
+        .pop_front()
+        .unwrap();
+    let turns::Boundary::Start(before) = start.boundary else {
+        panic!("missing start")
+    };
+    before.set("10".into()).unwrap();
+    checkpoints.bind_prompt(
+        "local",
+        "p0",
+        TurnKey {
+            chat: 123,
+            entry: 41,
+        },
+    );
+}
+
+fn finish_linked_turn(checkpoints: &mut Checkpoints) {
+    use AgentStatus::*;
+    observe(checkpoints, "local", &Host::Local, &with([Done, Idle]));
+}
+
+fn queued_link(checkpoints: &Checkpoints) -> bool {
+    let job = checkpoints.lanes[&Host::Local].queue.back().unwrap();
+    assert!(matches!(job.request, Request::Capture { .. }));
+    matches!(job.boundary, turns::Boundary::End(_))
+}
+
+#[test]
+fn an_agent_already_working_at_connection_prevents_links_in_the_same_watch() {
+    use AgentStatus::*;
+    for status in [Working, Blocked] {
+        let mut checkpoints = Checkpoints::default();
+        for current in [Idle, Working, Done] {
+            let mut snapshot = with([current, status]);
+            Arc::make_mut(&mut snapshot).agents[1].workspace_id = "w4".into();
+            observe(&mut checkpoints, "local", &Host::Local, &snapshot);
+            if current == Idle {
+                assert!(checkpoints.queued().is_empty());
+            }
+            if current == Working {
+                bind_baseline(&mut checkpoints);
+            }
+        }
+        assert!(!queued_link(&checkpoints));
+    }
+}
+
+#[test]
+fn overlap_across_daemons_is_scoped_to_the_checkout_and_survives_disconnect() {
+    use AgentStatus::*;
+    for (host, branch, overlaps) in [
+        (Host::Local, "feature", true),
+        (Host::Local, "main", false),
+        (Host::Ssh("box".into()), "feature", false),
+    ] {
+        for other_first in [true, false] {
+            let mut checkpoints = Checkpoints::default();
+            let mut other = with([Working, Idle]);
+            Arc::make_mut(&mut other).workspaces[4].branch = Some(branch.into());
+            if other_first {
+                observe(&mut checkpoints, "local/herdr-2", &host, &other);
+            }
+            start_linked_turn(&mut checkpoints);
+            if !other_first {
+                observe(&mut checkpoints, "local/herdr-2", &host, &other);
+            }
+            checkpoints.retain_endpoints(|endpoint| endpoint == "local");
+            finish_linked_turn(&mut checkpoints);
+            assert_eq!(queued_link(&checkpoints), !overlaps);
+        }
+    }
+}
+
+#[test]
+fn a_new_watch_can_invalidate_a_finish_waiting_to_capture_files() {
+    use AgentStatus::*;
+    let mut checkpoints = Checkpoints::default();
+    start_linked_turn(&mut checkpoints);
+    finish_linked_turn(&mut checkpoints);
+    assert!(queued_link(&checkpoints));
+    observe(
+        &mut checkpoints,
+        "local/herdr-2",
+        &Host::Local,
+        &with([Working, Idle]),
+    );
+    assert!(!queued_link(&checkpoints));
 }

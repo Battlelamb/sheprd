@@ -25,7 +25,7 @@ pub(super) enum Boundary {
 }
 
 pub(super) struct Active {
-    checkout: Checkout,
+    pub(super) checkout: Checkout,
     pub before: Arc<OnceLock<String>>,
     prompt: Option<TurnKey>,
     ambiguous: bool,
@@ -41,13 +41,6 @@ impl Active {
         }
     }
 
-    pub fn overlap(&mut self, other: &mut Self) {
-        if self.checkout == other.checkout {
-            self.ambiguous = true;
-            other.ambiguous = true;
-        }
-    }
-
     pub fn finish(self, checkout: &Checkout) -> Option<TurnLink> {
         if self.ambiguous || self.checkout != *checkout {
             return None;
@@ -60,6 +53,30 @@ impl Active {
 }
 
 impl Checkpoints {
+    /// An agent in any session can write the same files. Mark both turns
+    /// permanently, even if one finishes or disconnects before the other.
+    pub(super) fn suppress_overlaps(&mut self) {
+        let mut occupied = std::collections::HashMap::<&Checkout, &mut bool>::new();
+        for watch in self.watches.values_mut() {
+            for active in watch.active.values_mut() {
+                if let Some(other) = occupied.get_mut(&active.checkout) {
+                    **other = true;
+                    active.ambiguous = true;
+                } else {
+                    occupied.insert(&active.checkout, &mut active.ambiguous);
+                }
+            }
+        }
+
+        // Another endpoint can report ongoing work after we queue a finish
+        // but before the worker samples the files. Keep the snapshot only.
+        for job in self.lanes.values_mut().flat_map(|lane| &mut lane.queue) {
+            if matches!(job.boundary, Boundary::End(_)) && occupied.contains_key(&job.checkout) {
+                job.boundary = Boundary::Other;
+            }
+        }
+    }
+
     /// The chat stream and the daemon may arrive in either order. Bind only
     /// while both agree the agent is working, never from a historical entry.
     pub fn bind_prompt(&mut self, endpoint: &str, pane: &str, prompt: TurnKey) {

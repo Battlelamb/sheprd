@@ -325,62 +325,61 @@ impl Checkpoints {
         watch.session = Arc::downgrade(session);
         let restarted = watch.boot_id != boot;
         boot.clone_into(&mut watch.boot_id);
-        let previous = std::mem::take(&mut watch.statuses);
         if restarted {
+            watch.statuses.clear();
             watch.active.clear();
         }
+        let previous = std::mem::take(&mut watch.statuses);
+        let mut ongoing = std::mem::take(&mut watch.active);
         let mut captures = Vec::new();
         for agent in &session.agents {
-            watch.statuses.insert(agent.pane.clone(), agent.status);
-            let Some(before) = previous.get(&agent.pane).filter(|_| !restarted) else {
-                continue;
-            };
             use AgentStatus::*;
-            let name = Some(agent.name.trim())
-                .filter(|name| !name.is_empty())
-                .unwrap_or("Agent");
-            let label = match (before, agent.status) {
-                // A turn resuming after a permission prompt is the same turn.
-                (Idle | Done, Working) => format!("Before {name}'s turn"),
-                (Working | Blocked, Idle | Done) => format!("{name} finished a turn"),
-                _ => continue,
-            };
-            let checkout = session.workspace(&agent.workspace).and_then(|workspace| {
+            watch.statuses.insert(agent.pane.clone(), agent.status);
+            let before = previous.get(&agent.pane);
+            let finished =
+                matches!(before, Some(Working | Blocked)) && matches!(agent.status, Idle | Done);
+            if !finished && !matches!(agent.status, Working | Blocked) {
+                continue;
+            }
+            let Some(checkout) = session.workspace(&agent.workspace).and_then(|workspace| {
                 Checkout::new(
                     host.clone(),
                     &workspace.worktree.as_ref()?.key,
                     workspace.branch.as_deref(),
                 )
-            });
-            if let Some(checkout) = checkout {
-                let boundary = if agent.status == Working {
-                    let mut active = turns::Active::new(checkout.clone());
-                    for other in watch.active.values_mut() {
-                        active.overlap(other);
-                    }
-                    let start = turns::Boundary::Start(active.before.clone());
-                    watch.active.insert(agent.pane.clone(), active);
-                    start
-                } else {
-                    watch
-                        .active
-                        .remove(&agent.pane)
-                        .and_then(|active| active.finish(&checkout))
-                        .map(turns::Boundary::End)
-                        .unwrap_or_default()
-                };
-                captures.push((checkout, label, boundary));
+            }) else {
+                continue;
+            };
+            let name = Some(agent.name.trim())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Agent");
+            let prior = ongoing.remove(&agent.pane);
+            if finished {
+                let boundary = prior
+                    .and_then(|active| active.finish(&checkout))
+                    .map(turns::Boundary::End)
+                    .unwrap_or_default();
+                captures.push((checkout, format!("{name} finished a turn"), boundary));
+                continue;
             }
+            // Even a turn first seen mid-flight occupies this checkout. Only
+            // an observed start gets a baseline, never a permission resume.
+            let active = prior
+                .filter(|active| active.checkout == checkout)
+                .unwrap_or_else(|| turns::Active::new(checkout.clone()));
+            if matches!(before, Some(Idle | Done)) && agent.status == Working {
+                captures.push((
+                    checkout,
+                    format!("Before {name}'s turn"),
+                    turns::Boundary::Start(active.before.clone()),
+                ));
+            }
+            watch.active.insert(agent.pane.clone(), active);
         }
-        watch.active.retain(|pane, _| {
-            matches!(
-                watch.statuses.get(pane),
-                Some(AgentStatus::Working | AgentStatus::Blocked)
-            )
-        });
         for (checkout, label, boundary) in captures {
             self.capture(checkout, label, boundary);
         }
+        self.suppress_overlaps();
     }
 
     /// Forget endpoints no longer watched, so a reconnect starts afresh.

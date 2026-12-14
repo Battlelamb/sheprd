@@ -1,0 +1,97 @@
+//! Animation behavior for expanding and folding the long-form Markdown editor:
+//! smooth enter/leave easing, mid-way reversal, height interpolation from the
+//! measured collapsed composer to the expanded share, and Reduce Motion.
+
+use crate::chat::long_form::{LongForm, TRANSCRIPT_SHARE, chrome_opacity, lerp_height};
+use crate::motion;
+use std::time::Instant;
+
+#[test]
+fn opening_and_closing_ease_and_reverse_from_midway() {
+    let start = Instant::now();
+    let mut editor = LongForm::default();
+    editor.body_height().set(800.);
+    editor.transcript_height().set(660.);
+    editor.collapsed_height().set(100.);
+
+    // Initially settled closed.
+    assert_eq!(editor.shown_raw(start), 0.);
+    assert!(!editor.moving_raw(start));
+    assert_eq!(editor.animated_height(0.), None);
+
+    // Opening projects the exact expanded height and starts at 0.
+    editor.set_open(true, start, false);
+    assert!(editor.open);
+    assert!(editor.moving_raw(start));
+    assert_eq!(editor.shown_raw(start), 0.);
+
+    let mid = start + motion::ENTER / 2;
+    let shown_mid = editor.shown_raw(mid);
+    assert!(shown_mid > 0.5 && shown_mid < 1., "mid open: {shown_mid}");
+    let projected_expanded = 100. + 660. - 800. * TRANSCRIPT_SHARE;
+    let height_mid = editor.animated_height(shown_mid).expect("height mid-open");
+    assert!(
+        (height_mid - lerp_height(100., projected_expanded, shown_mid)).abs() < 0.01,
+        "{height_mid} vs {}",
+        lerp_height(100., projected_expanded, shown_mid)
+    );
+
+    // Settled open.
+    let done = start + motion::ENTER;
+    assert_eq!(editor.shown_raw(done), 1.);
+    assert!(!editor.moving_raw(done));
+    assert_eq!(editor.animated_height(1.), None);
+
+    // Closing starts from 1 and settles at 0 after LEAVE.
+    editor.set_open(false, done, false);
+    assert!(!editor.open);
+    assert!(editor.moving_raw(done));
+    let close_mid = done + motion::LEAVE / 2;
+    let shown_close = editor.shown_raw(close_mid);
+    assert!(
+        shown_close > 0. && shown_close < 0.5,
+        "mid close: {shown_close}"
+    );
+    assert!(editor.animated_height(shown_close).is_some());
+
+    // Reversing mid-close resumes smoothly from where it is rather than jumping.
+    editor.set_open(true, close_mid, false);
+    let resumed = editor.shown_raw(close_mid);
+    assert!(
+        (resumed - shown_close).abs() < 0.02,
+        "reversed from {shown_close} -> {resumed}"
+    );
+    assert!(editor.moving_raw(close_mid));
+
+    let closed_end = done + motion::LEAVE * 2;
+    editor.set_open(false, closed_end, false);
+    assert_eq!(editor.shown_raw(closed_end + motion::LEAVE), 0.);
+    assert!(!editor.moving_raw(closed_end + motion::LEAVE));
+}
+
+#[test]
+fn instant_open_and_close_settle_immediately_for_reduced_motion() {
+    let start = Instant::now();
+    let mut editor = LongForm::default();
+    editor.set_open(true, start, true);
+    assert_eq!(editor.shown_raw(start), 1.);
+    assert!(!editor.moving_raw(start));
+
+    editor.set_open(false, start, true);
+    assert_eq!(editor.shown_raw(start), 0.);
+    assert!(!editor.moving_raw(start));
+}
+
+#[test]
+fn chrome_opacity_and_height_lerp_are_clamped_and_monotonic() {
+    assert_eq!(chrome_opacity(0.), 0.);
+    assert_eq!(chrome_opacity(0.15), 0.);
+    assert!(chrome_opacity(0.5) > 0. && chrome_opacity(0.5) < 1.);
+    assert_eq!(chrome_opacity(1.), 1.);
+
+    assert_eq!(lerp_height(100., 500., 0.), 100.);
+    assert_eq!(lerp_height(100., 500., 0.5), 300.);
+    assert_eq!(lerp_height(100., 500., 1.), 500.);
+    // Expanded never shrinks below collapsed.
+    assert_eq!(lerp_height(200., 100., 0.5), 200.);
+}

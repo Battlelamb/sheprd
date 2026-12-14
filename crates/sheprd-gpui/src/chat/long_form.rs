@@ -14,13 +14,30 @@ use gpui::{Context, EntityInputHandler, Window};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::Instant,
 };
+
+/// Share of the chat body height kept for the conversation while the
+/// long-form editor is open.
+pub(crate) const TRANSCRIPT_SHARE: f32 = 0.22;
+/// Fallback height for the collapsed composer before its first paint.
+const FALLBACK_COLLAPSED: f32 = 96.;
 
 /// What the long-form editor shows for one chat.
 #[derive(Default)]
 pub(crate) struct LongForm {
     /// The composer shows as the long-form editor.
     pub(crate) open: bool,
+    /// Open/close transition progress, timed through `crate::motion`.
+    motion: crate::motion::Toggle,
+    /// Passively measured height of the chat conversation column.
+    body_height: Rc<Cell<f32>>,
+    /// Passively measured height of the transcript while collapsed.
+    transcript_height: Rc<Cell<f32>>,
+    /// Passively measured height of the composer while collapsed.
+    collapsed_height: Rc<Cell<f32>>,
+    /// Passively measured or projected height of the composer while expanded.
+    expanded_height: Rc<Cell<f32>>,
     /// The editor shows the draft rendered rather than its Markdown.
     pub(crate) preview: bool,
     /// Words in the draft, as the poll last counted them.
@@ -40,6 +57,17 @@ pub(crate) struct LongForm {
     preview_lines: RefCell<Option<Drawn>>,
 }
 
+/// Linearly interpolates the composer height between collapsed and expanded.
+pub(crate) fn lerp_height(collapsed: f32, expanded: f32, shown: f32) -> f32 {
+    let shown = shown.clamp(0., 1.);
+    collapsed + (expanded.max(collapsed) - collapsed) * shown
+}
+
+/// Opacity for the long-form toolbar and word count as the card opens or folds.
+pub(crate) fn chrome_opacity(shown: f32) -> f32 {
+    ((shown - 0.15) / 0.85).clamp(0., 1.)
+}
+
 /// The draft and the cut note a preview was parsed for, and its lines.
 type Drawn = (String, String, Rc<[Line]>);
 
@@ -52,10 +80,94 @@ const PREVIEW: Limits = Limits {
 };
 
 impl LongForm {
+    /// Opens or folds the long-form editor, starting the transition at `now`
+    /// (or jumping straight there when `instant` is true).
+    pub(crate) fn set_open(&mut self, open: bool, now: Instant, instant: bool) {
+        if open && !self.open {
+            let body = self.body_height.get();
+            let transcript = self.transcript_height.get();
+            let collapsed = self.collapsed_height.get();
+            if body > 0. && transcript > 0. && collapsed > 0. {
+                let target = (collapsed + transcript - body * TRANSCRIPT_SHARE).max(collapsed);
+                self.expanded_height.set(target);
+            }
+        }
+        self.open = open;
+        if !open {
+            self.preview = false;
+            self.more = false;
+        }
+        self.motion.set(open, now, instant);
+    }
+
     pub(crate) fn close(&mut self) {
-        self.open = false;
-        self.preview = false;
-        self.more = false;
+        self.set_open(false, crate::motion::now(), false);
+    }
+
+    #[cfg(feature = "integration-test")]
+    pub(crate) fn open_instant(&mut self) {
+        self.set_open(true, crate::motion::now(), true);
+    }
+
+    /// How open the editor is at `now`, from 0 collapsed to 1 expanded.
+    /// Unit tests and Reduce Motion see it settled at once.
+    pub(crate) fn shown(&self, now: Instant, reduced: bool) -> f32 {
+        if reduced || cfg!(test) {
+            return f32::from(u8::from(self.open));
+        }
+        self.shown_raw(now)
+    }
+
+    /// Raw motion progress at `now`, used directly by motion unit tests.
+    pub(crate) fn shown_raw(&self, now: Instant) -> f32 {
+        self.motion.shown(now)
+    }
+
+    /// Whether the editor is still opening or folding at `now`.
+    pub(crate) fn moving(&self, now: Instant, reduced: bool) -> bool {
+        !reduced && !cfg!(test) && self.motion.moving(now)
+    }
+
+    /// Raw moving state at `now`, used directly by motion unit tests.
+    #[cfg(test)]
+    pub(crate) fn moving_raw(&self, now: Instant) -> bool {
+        self.motion.moving(now)
+    }
+
+    /// Height for the composer while the expand/collapse transition is in flight.
+    pub(crate) fn animated_height(&self, shown: f32) -> Option<f32> {
+        if shown <= 0. || shown >= 1. {
+            return None;
+        }
+        let collapsed = self.collapsed_height.get();
+        let collapsed = if collapsed > 0. {
+            collapsed
+        } else {
+            FALLBACK_COLLAPSED
+        };
+        let expanded = self.expanded_height.get();
+        let expanded = if expanded > collapsed {
+            expanded
+        } else {
+            (self.body_height.get() * (1. - TRANSCRIPT_SHARE)).max(collapsed)
+        };
+        Some(lerp_height(collapsed, expanded, shown))
+    }
+
+    pub(crate) fn body_height(&self) -> Rc<Cell<f32>> {
+        self.body_height.clone()
+    }
+
+    pub(crate) fn transcript_height(&self) -> Rc<Cell<f32>> {
+        self.transcript_height.clone()
+    }
+
+    pub(crate) fn collapsed_height(&self) -> Rc<Cell<f32>> {
+        self.collapsed_height.clone()
+    }
+
+    pub(crate) fn expanded_height(&self) -> Rc<Cell<f32>> {
+        self.expanded_height.clone()
     }
 
     /// Follows the draft's words and where it stands on disk, which
@@ -103,11 +215,10 @@ impl SheprdWindow {
             return;
         };
         let open = !pane.long_form.open;
+        let reduced = cx.reduce_motion();
+        pane.long_form.set_open(open, crate::motion::now(), reduced);
         if open {
-            pane.long_form.open = true;
             pane.long_form.preview = false;
-        } else {
-            pane.long_form.close();
         }
         let Some(input) = pane.composer.clone() else {
             return;

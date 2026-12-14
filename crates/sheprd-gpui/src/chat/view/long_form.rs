@@ -30,6 +30,16 @@ fn face(mark: Mark) -> (Option<&'static str>, Option<&'static str>, String) {
 const TOOL: f32 = 28.;
 const TOOL_GAP: f32 = 2.;
 
+/// Passively records the container's painted height without requesting a refresh.
+pub(super) fn measure_height(cell: std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| cell.set(f32::from(bounds.size.height)),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 fn selector(mark: Mark) -> &'static str {
     match mark {
         Mark::Heading => "chat-long-form-heading",
@@ -217,6 +227,7 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         parts: ComposerParts,
+        progress: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -422,7 +433,21 @@ impl SheprdWindow {
                 .debug_selector(|| "chat-long-form-field".into())
                 .flex_1()
                 .min_h_0()
+                .overflow_hidden()
                 .children(chat.composer.clone())
+        };
+        let animating = progress < 1.;
+        let chrome = crate::chat::long_form::chrome_opacity(progress);
+        let header = if animating {
+            div()
+                .flex_none()
+                .overflow_hidden()
+                .max_h(px(36. * progress))
+                .opacity(chrome)
+                .mt(px(-(1. - progress) * 6.))
+                .child(header)
+        } else {
+            header
         };
         let words = div()
             .debug_selector(|| "chat-long-form-words".into())
@@ -431,6 +456,16 @@ impl SheprdWindow {
             .text_size(small)
             .text_color(rgb(theme.muted))
             .child(fl!("chat-long-form-words", count = long_form.words));
+        let words = if animating {
+            div()
+                .flex_none()
+                .overflow_hidden()
+                .max_h(px(20. * progress))
+                .opacity(chrome)
+                .child(words)
+        } else {
+            words
+        };
         let controls = div()
             .flex()
             .items_center()
@@ -455,7 +490,8 @@ impl SheprdWindow {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .when(animating, |card| card.overflow_hidden())
+            .gap(px(if animating { 4. + 4. * progress } else { 8. }))
             .p(px(12.))
             .rounded(px(corners::PANEL))
             .border_1()

@@ -71,6 +71,7 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         docking: Option<f32>,
+        long_form_shown: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -325,6 +326,7 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .child(self.render_chat_shortcuts_button(chat, cx))
+            .child(self.render_chat_drafts_button(chat, cx))
             .children(self.render_chat_automations_button(chat, cx));
         let parts = ComposerParts {
             chips,
@@ -360,9 +362,9 @@ impl SheprdWindow {
         } else {
             docking.unwrap_or(1.)
         };
-        let long_form = chat.long_form.open;
+        let long_form = long_form_shown > 0.;
         let card = if long_form {
-            self.render_chat_long_form(chat, parts, cx)
+            self.render_chat_long_form(chat, parts, long_form_shown, cx)
         } else {
             layout_for(self.config.chat.layout).composer(parts, &self.chat_look())
         };
@@ -377,6 +379,16 @@ impl SheprdWindow {
             .px(px(12.))
             .pt(px(8.))
             .pb(px(4. + 12. * position))
+            .when(!long_form, |composer| {
+                composer.child(super::long_form::measure_height(
+                    chat.long_form.collapsed_height(),
+                ))
+            })
+            .when(long_form_shown >= 1., |composer| {
+                composer.child(super::long_form::measure_height(
+                    chat.long_form.expanded_height(),
+                ))
+            })
             .children(problem.map(|problem| {
                 div()
                     .debug_selector(|| "chat-problem".into())
@@ -399,6 +411,7 @@ impl SheprdWindow {
                             super::super::chats::Menu::HomeHosts
                                 | super::super::chats::Menu::HomeModes
                                 | super::super::chats::Menu::Shortcuts
+                                | super::super::chats::Menu::Drafts
                                 | super::super::chats::Menu::Automations
                                 | super::super::chats::Menu::Resume
                                 | super::super::chats::Menu::Suggestions(_)
@@ -407,6 +420,7 @@ impl SheprdWindow {
                     .map(|menu| self.render_chat_menu(chat, &menu, cx)),
             )
             .children(self.render_chat_shortcuts(chat, cx))
+            .children(self.render_chat_drafts(chat, cx))
             .children(self.render_chat_picker(chat, cx))
             .children(self.render_chat_automations(chat, cx))
     }

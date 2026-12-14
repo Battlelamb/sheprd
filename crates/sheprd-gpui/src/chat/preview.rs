@@ -768,7 +768,7 @@ fn install(
             let text = options.draft.clone().unwrap_or_default();
             input.update(cx, |input, cx| input.set_fill(true, cx));
             if let Some(pane) = view.chats.pane_mut(PANE) {
-                pane.long_form.open = true;
+                pane.long_form.open_instant();
                 pane.long_form.preview = mode == "preview";
                 pane.long_form.more = mode == "more";
                 // The fixture keeps no drafts on disk; show the saved state.

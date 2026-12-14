@@ -199,7 +199,7 @@ impl SheprdWindow {
                     matches!(&option.kind, OptionKind::Select { choices, .. }
                         if choices.len() > SEARCHABLE)
                 }),
-            Menu::Shortcuts | Menu::Resume | Menu::Suggestions(_) => true,
+            Menu::Shortcuts | Menu::Drafts | Menu::Resume | Menu::Suggestions(_) => true,
             Menu::Agent
             | Menu::HomeHosts
             | Menu::HomeModes
@@ -209,12 +209,15 @@ impl SheprdWindow {
         };
         let was_shortcuts = pane.menu == Some(Menu::Shortcuts);
         let shortcuts = opening && menu == Menu::Shortcuts;
+        let drafts = opening && menu == Menu::Drafts;
         let resume = menu == Menu::Resume;
         let suggestions = matches!(menu, Menu::Suggestions(_));
-        // The shortcuts' popover keeps its field while it fades out.
-        let keep_search = !opening && menu == Menu::Shortcuts;
+        // Animated popovers keep their search field while they fade out.
+        let keep_search = !opening && matches!(menu, Menu::Shortcuts | Menu::Drafts);
+        let now = crate::motion::now();
         pane.menu = opening.then_some(menu);
-        pane.shortcuts.set(shortcuts, crate::motion::now(), false);
+        pane.shortcuts.set(shortcuts, now, false);
+        pane.drafts_menu.set(drafts, now, false);
         let search = (opening && long).then(|| {
             let input = cx.new(|cx| {
                 let mut input = SearchInput::new(cx);
@@ -223,6 +226,8 @@ impl SheprdWindow {
                 input.set_appearance(font, theme, cx);
                 if shortcuts {
                     input.set_placeholder_with(|| fl!("chat-shortcuts-search"), cx);
+                } else if drafts {
+                    input.set_placeholder_with(|| fl!("chat-drafts-search"), cx);
                 } else if suggestions {
                     input.set_placeholder_with(|| fl!("chat-suggestions-search"), cx);
                 } else if resume {
@@ -681,6 +686,7 @@ impl SheprdWindow {
             Menu::HomeHosts
             | Menu::HomeModes
             | Menu::Shortcuts
+            | Menu::Drafts
             | Menu::Automations
             | Menu::Resume
             | Menu::Suggestions(_) => {

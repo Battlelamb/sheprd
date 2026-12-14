@@ -51,6 +51,10 @@ impl SheprdWindow {
                 let query = search.read(cx).text().to_owned();
                 self.pick_first_chat_shortcut(pane_id, &query, window, cx);
             }
+            "enter" if !secondary_only && menu == chats::Menu::Drafts => {
+                let query = search.read(cx).text().to_owned();
+                self.pick_first_chat_draft(pane_id, &query, window, cx);
+            }
             "enter" if !secondary_only && let chats::Menu::Suggestions(rows) = &menu => {
                 let query = search.read(cx).text().to_owned();
                 if let Some(row) = super::super::next_steps::matching(rows, &query).next() {

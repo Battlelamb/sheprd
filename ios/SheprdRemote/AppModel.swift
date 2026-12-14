@@ -80,6 +80,7 @@ enum Route: Codable, Hashable {
 @MainActor
 @Observable
 final class AppModel {
+    let installVerification = InstallVerification()
     private(set) var computers: [Computer] = [] {
         didSet {
             tokens.computers = computers

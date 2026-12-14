@@ -8,8 +8,10 @@ import org.sheprd.github.ConfirmedMerges
 import org.sheprd.github.IssueLists
 import org.sheprd.github.PullRequestLists
 import org.sheprd.model.ChatItem
+import org.sheprd.model.ChatSnapshot
 import org.sheprd.model.Computer
 import org.sheprd.model.Cursor
+import org.sheprd.model.CursorChange
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PendingFavorites
@@ -47,7 +49,34 @@ data class ChatViewState(
     val connected: Boolean = false,
     val problem: String? = null,
     internal val complete: Boolean = true,
-)
+    val stale: Boolean = transcript == null,
+    internal val generation: Long = 0,
+) {
+    val refreshing: Boolean get() = stale && problem == null
+
+    internal fun disconnected() = copy(connected = false, problem = null, stale = true, generation = generation + 1)
+
+    internal fun withPreview(snapshot: ChatSnapshot, complete: Boolean = false): ChatViewState =
+        if (transcript != null || !stale || snapshot.pane != key.pane) this
+        else copy(transcript = snapshot.transcript, cursor = snapshot.cursor, complete = complete)
+
+    internal fun withSnapshot(snapshot: ChatSnapshot, fallbackFor: Long? = null): ChatViewState {
+        if (snapshot.pane != key.pane) return this
+        if (fallbackFor != null && (!refreshing || generation != fallbackFor)) return this
+        return ChatViewState(key, snapshot.transcript, snapshot.cursor, snapshot.connected, generation = generation + 1)
+    }
+
+    internal fun resumed(at: Cursor, connected: Boolean): ChatViewState =
+        if (resumeCursor != at || !stale) this
+        else copy(connected = connected, stale = false, generation = generation + 1)
+
+    // Keep the last good preview while we request a fresh snapshot after a gap.
+    internal fun applyingCompleteBatch(batch: List<CursorChange>): ChatViewState {
+        if (stale) return this
+        val next = applying(batch)
+        return if (next.complete) next else disconnected().copy(complete = false)
+    }
+}
 
 @Immutable
 data class TermViewState(

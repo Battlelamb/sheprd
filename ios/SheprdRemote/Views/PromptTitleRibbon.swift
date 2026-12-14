@@ -16,7 +16,6 @@ struct PromptTitleRibbon: View {
 
     let title: String
     let subtitle: String
-    var refreshing = false
     let prompt: String
     let open: Bool
     /// Whether the chat is a favorite; nil when it cannot be one.
@@ -58,7 +57,6 @@ struct PromptTitleRibbon: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if refreshing { ChatLinkBanner.refreshIndicator }
                 Image(systemName: "chevron.down")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -72,15 +70,8 @@ struct PromptTitleRibbon: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-prompt-title")
         .accessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
-        .accessibilityValue(Self.headerValue(open: open, refreshing: refreshing))
+        .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed"))
         .accessibilityHint(open ? "Hides the prompt" : "Shows the whole prompt")
-    }
-
-    static func headerValue(open: Bool, refreshing: Bool) -> String {
-        if refreshing {
-            return open ? String(localized: "Expanded, updating chat") : String(localized: "Collapsed, updating chat")
-        }
-        return open ? String(localized: "Expanded") : String(localized: "Collapsed")
     }
 
     private var panel: some View {
@@ -161,7 +152,6 @@ struct PromptPanelScrim: View {
 struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
-    var refreshing = false
     let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let openSession: () -> Void
@@ -170,7 +160,6 @@ struct ChatTitleRibbon: View {
     var body: some View {
         HStack(spacing: 10) {
             session
-            if refreshing { ChatLinkBanner.refreshIndicator }
             if let favorite {
                 Button(action: toggleFavorite) {
                     FavoriteStarIcon(favorite: favorite.favorite)

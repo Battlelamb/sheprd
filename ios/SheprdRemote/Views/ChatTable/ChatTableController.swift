@@ -27,6 +27,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         var shownTurns: Int
         var filter: TurnFilterState
         var problem: String?
+        var refreshing = false
     }
 
     /// One flattened row rendered in the chat table.
@@ -124,8 +125,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         table.separatorStyle = .none
         table.backgroundColor = .clear
         table.keyboardDismissMode = .interactive
-        // Leaves room for the floating title ribbon at the top of a short thread.
-        table.contentInset = UIEdgeInsets(top: 64, left: 0, bottom: 24, right: 0)
+        table.contentInset = UIEdgeInsets(top: headerInset, left: 0, bottom: 24, right: 0)
         table.register(ChatDividerCell.self, forCellReuseIdentifier: ChatDividerCell.reuseID)
         table.register(ChatLabelCell.self, forCellReuseIdentifier: ChatLabelCell.reuseID)
         table.register(ChatTextBlockCell.self, forCellReuseIdentifier: ChatTextBlockCell.reuseID)
@@ -197,10 +197,26 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         claimBars(for: table)
     }
 
+    private var headerInset: CGFloat {
+        64 + (config.refreshing ? ChatLinkBanner.refreshHeight : 0)
+    }
+
     func configure(_ next: Config) {
         guard next != config else { return }
         let promptsChanged = next.filter.promptsOnly != config.filter.promptsOnly
+        let refreshChanged = next.refreshing != config.refreshing
         config = next
+        if refreshChanged, isViewLoaded {
+            // Only the start of the document needs room for the spinner. The viewport
+            // and the positions of rows further down stay fixed during a resume.
+            let offset = table.contentOffset.y
+            let atStart = offset <= -table.adjustedContentInset.top
+            table.contentInset.top = headerInset
+            if !userScrolling {
+                let start = -table.adjustedContentInset.top
+                table.contentOffset.y = atStart ? start : max(start, offset)
+            }
+        }
         if promptsChanged {
             cachedHeights.removeAll()
         }
@@ -777,7 +793,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             content()
                 .frame(maxWidth: ChatColumn.maxReadableWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
-                .environment(model)
                 .environment(\.chatEffects, effects)
                 .environment(\.interactionReplies, replies)
                 .environment(\.sendChatReply, replyAction)
@@ -785,6 +800,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 .environment(\.chatPictures, pictures)
                 .opensScreenLinks(on: device)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
+                .environment(model)
         }
         .margins(.horizontal, ChatColumn.minPadding)
         .margins(.top, 0)

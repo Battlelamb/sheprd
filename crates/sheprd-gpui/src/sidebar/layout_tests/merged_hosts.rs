@@ -6,7 +6,7 @@ fn merged_hosts_groups_multiple_hosts_under_one_project_and_toggles_cleanly(
 ) {
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
-        view.config.sidebar_style.merge_hosts = true;
+        view.config.sidebar_style.merge_hosts = crate::config::MergeHosts::Merged;
         // Local checkout of `sheprd`.
         let local_snap = Arc::make_mut(
             view.live
@@ -112,21 +112,60 @@ fn merged_hosts_groups_multiple_hosts_under_one_project_and_toggles_cleanly(
         cx.debug_bounds("host-ssh:studio").is_none(),
         "per-host header should be hidden while merge_hosts is enabled"
     );
-    assert!(
-        cx.debug_bounds("sidebar-merge-hosts").is_some(),
-        "expected quick Merged toggle button in the Spaces heading"
-    );
+    let toggle_bounds = cx
+        .debug_bounds("sidebar-merge-hosts")
+        .unwrap_or_else(|| panic!("expected quick Merged toggle button in the Spaces heading"));
 
-    // Turning merge_hosts off restores per-host headers immediately.
-    view.update(cx, |view, cx| {
-        view.config.sidebar_style.merge_hosts = false;
-        cx.notify();
-    });
+    // Clicking the toggle in Merged mode advances to Hide host: worktrees sit
+    // directly under the project header with no host sub-headers.
+    cx.simulate_click(toggle_bounds.center(), Modifiers::default());
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.config.sidebar_style.merge_hosts,
+            crate::config::MergeHosts::HideHost
+        );
+    });
+    assert!(
+        cx.debug_bounds("merged-project-name:sheprd").is_some(),
+        "expected unified project header while in Hide host mode"
+    );
+    assert!(
+        cx.debug_bounds("merged-subgroup-name:sheprd-local")
+            .is_none(),
+        "Hide host must omit host sub-headers"
+    );
+    assert!(
+        cx.debug_bounds("merged-subgroup-name:sheprd-ssh:studio")
+            .is_none(),
+        "Hide host must omit host sub-headers"
+    );
+    assert!(
+        cx.debug_bounds("merged-ws-local-w0").is_some(),
+        "expected Local worktree directly under project header in Hide host mode"
+    );
+    assert!(
+        cx.debug_bounds("merged-ws-ssh:studio-w-remote").is_some(),
+        "expected studio worktree directly under project header in Hide host mode"
+    );
+
+    // Clicking again advances from Hide host to By host, restoring per-host headers.
+    let toggle_bounds = cx
+        .debug_bounds("sidebar-merge-hosts")
+        .unwrap_or_else(|| panic!("expected quick toggle button in Hide host mode"));
+    cx.simulate_click(toggle_bounds.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.config.sidebar_style.merge_hosts,
+            crate::config::MergeHosts::ByHost
+        );
+    });
     assert!(
         cx.debug_bounds("host-ssh:studio").is_some(),
-        "expected per-host header after disabling merge_hosts"
+        "expected per-host header after cycling to By host"
     );
 }
 
@@ -137,7 +176,7 @@ fn merged_hosts_compact_mode_keeps_worktrees_single_line_and_groups_by_host(
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         view.config.features.moonframe_layouts = true;
-        view.config.sidebar_style.merge_hosts = true;
+        view.config.sidebar_style.merge_hosts = crate::config::MergeHosts::Merged;
         view.config.layout.mode = crate::config::LayoutMode::new(
             crate::config::Density::Compact,
             crate::config::Style::Flat,

@@ -257,7 +257,13 @@ impl SheprdWindow {
                 });
             }
         }
-        let resolved = resolve_merged_projects(&flat_entries);
+        let mut resolved = resolve_merged_projects(&flat_entries);
+        if self.merge_hosts_hides_host() {
+            for meta in &mut resolved {
+                meta.show_host = false;
+                meta.show_backend = false;
+            }
+        }
 
         let none = HashSet::new();
         let mut rows = Vec::with_capacity(resolved.len());

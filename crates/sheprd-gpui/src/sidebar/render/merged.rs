@@ -96,7 +96,8 @@ fn project_subgroups(
 }
 
 impl SheprdWindow {
-    /// Quick header toggle switching between merged-by-project and grouped-by-host.
+    /// Quick header toggle cycling between by-host, merged with host sub-groups,
+    /// and merged with host headings hidden.
     pub(in crate::sidebar) fn merge_hosts_button(
         &self,
         look: SidebarLook,
@@ -108,22 +109,27 @@ impl SheprdWindow {
         {
             return None;
         }
-        let merged = self.config.sidebar_style.merge_hosts;
+        let mode = self.config.sidebar_style.merge_hosts;
+        let merged = mode.is_merged();
         let font = &self.config.sidebar;
         let theme = &self.theme;
         let height = line_height(font) + 2. * look.density.header_padding();
         let pill_h = scaled(font, 18.).min(height - 4.);
-        let label = if merged {
-            fl!("sidebar-merge-hosts-merged")
-        } else {
-            fl!("sidebar-merge-hosts-by-host")
+        let (label, hint) = match mode {
+            crate::config::MergeHosts::ByHost => (
+                fl!("sidebar-merge-hosts-by-host"),
+                fl!("sidebar-merge-hosts-by-host-hint"),
+            ),
+            crate::config::MergeHosts::Merged => (
+                fl!("sidebar-merge-hosts-merged"),
+                fl!("sidebar-merge-hosts-merged-hint"),
+            ),
+            crate::config::MergeHosts::HideHost => (
+                fl!("sidebar-merge-hosts-hide-host"),
+                fl!("sidebar-merge-hosts-hide-host-hint"),
+            ),
         };
-        let hint: SharedString = if merged {
-            fl!("sidebar-merge-hosts-merged-hint")
-        } else {
-            fl!("sidebar-merge-hosts-by-host-hint")
-        }
-        .into();
+        let hint: SharedString = hint.into();
         let (foreground, surface) = (theme.foreground, theme.surface);
         let button = div()
             .id("sidebar-merge-hosts")
@@ -304,6 +310,7 @@ impl SheprdWindow {
             let show_header = first_meta.grouped && indices.len() > 1;
             let fold_key = format!("merged:{project_id}");
             let is_folded = show_header && self.collapsed_repos.contains(&fold_key);
+            let hide_host = self.config.sidebar_style.merge_hosts.hides_host();
             let multi_host = first_meta.host_count > 1;
             let multi_backend = first_meta.backend_count > 1;
 
@@ -327,7 +334,9 @@ impl SheprdWindow {
                 let pick_proj_id = project_id.clone();
                 let pick_proj_name = first_meta.project_name.clone();
                 let proj_selected = self.sidebar_link.is_project_picked(None, project_id);
-                let count_label = if multi_host {
+                let count_label = if hide_host {
+                    format!("{}", indices.len())
+                } else if multi_host {
                     format!("{} · {}h", indices.len(), first_meta.host_count)
                 } else if first_host.endpoint.id != crate::endpoint::LOCAL {
                     format!("{} · {}", first_host.endpoint.label, indices.len())
@@ -419,7 +428,7 @@ impl SheprdWindow {
                 }
             }
 
-            let subgroups = if show_header {
+            let subgroups = if show_header && !hide_host {
                 project_subgroups(indices, multi_host, multi_backend, |flat_idx| {
                     let host_pos = flat_refs[flat_idx].host_pos;
                     let endpoint = hosts[host_pos].endpoint;
@@ -606,10 +615,11 @@ impl SheprdWindow {
                     let linked = crate::worktree_identity::is_linked(workspace);
                     let label = workspace_label(workspace, show_header || item.child);
                     // Host identity is already conveyed by the sub-header (or the
-                    // single-remote project header), so only standalone remote rows
-                    // carry an inline host suffix on the same line.
-                    let standalone_host =
-                        (!show_header && meta.show_host).then_some(endpoint.label.as_str());
+                    // single-remote project header), and omitted in HideHost mode,
+                    // so only standalone remote rows in Merged mode carry an inline
+                    // host suffix on the same line.
+                    let standalone_host = (!show_header && !hide_host && meta.show_host)
+                        .then_some(endpoint.label.as_str());
                     let row_cx = RowContext {
                         indicators: args.indicators,
                         font,

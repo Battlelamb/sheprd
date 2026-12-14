@@ -35,9 +35,9 @@ fn configure_ws(
     }
 }
 
-fn seed_merged(view: &mut SheprdWindow) {
+fn seed_merged(view: &mut SheprdWindow, mode: crate::config::MergeHosts) {
     view.config.features.moonframe_layouts = true;
-    view.config.sidebar_style.merge_hosts = true;
+    view.config.sidebar_style.merge_hosts = mode;
     view.config.layout.mode = LayoutMode::new(Density::Compact, Style::Flat);
     view.config.show_agents = false;
 
@@ -212,39 +212,48 @@ fn seed_merged(view: &mut SheprdWindow) {
 }
 
 pub(super) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()> {
-    for (theme, label) in [("Catppuccin Latte", "light"), ("Catppuccin Mocha", "dark")] {
-        handle.update(cx, |view, window, cx| -> Result<()> {
-            view.config.theme = theme.into();
-            view.theme = view.config.theme(label == "light")?;
-            seed_merged(view);
-            window.resize(size(px(900.), px(620.)));
-            cx.notify();
-            Ok(())
-        })??;
-        cx.background_executor()
-            .timer(Duration::from_millis(500))
-            .await;
-        AnyWindowHandle::from(handle).update(cx, |_, window, cx| {
-            window.draw(cx).clear(cx);
-        })?;
-        #[cfg(feature = "mockup")]
-        if let Some(dir) = std::env::var_os("HERDR_TEST_MERGED_HOSTS_CAPTURE") {
-            let path = std::path::PathBuf::from(dir).join(format!("compact-merged-{label}.png"));
-            if !path.is_absolute() {
-                bail!("capture destination must be absolute");
-            }
-            let image = AnyWindowHandle::from(handle)
-                .update(cx, |_, window, _| window.render_to_image())??;
+    let modes = [
+        (crate::config::MergeHosts::Merged, "compact-merged"),
+        (
+            crate::config::MergeHosts::HideHost,
+            "compact-merged-hide-host",
+        ),
+    ];
+    for (mode, prefix) in modes {
+        for (theme, label) in [("Catppuccin Latte", "light"), ("Catppuccin Mocha", "dark")] {
+            handle.update(cx, |view, window, cx| -> Result<()> {
+                view.config.theme = theme.into();
+                view.theme = view.config.theme(label == "light")?;
+                seed_merged(view, mode);
+                window.resize(size(px(900.), px(620.)));
+                cx.notify();
+                Ok(())
+            })??;
             cx.background_executor()
-                .spawn(async move {
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    image
-                        .save(&path)
-                        .context("save native merged hosts capture")
-                })
-                .await?;
+                .timer(Duration::from_millis(500))
+                .await;
+            AnyWindowHandle::from(handle).update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })?;
+            #[cfg(feature = "mockup")]
+            if let Some(dir) = std::env::var_os("HERDR_TEST_MERGED_HOSTS_CAPTURE") {
+                let path = std::path::PathBuf::from(dir).join(format!("{prefix}-{label}.png"));
+                if !path.is_absolute() {
+                    bail!("capture destination must be absolute");
+                }
+                let image = AnyWindowHandle::from(handle)
+                    .update(cx, |_, window, _| window.render_to_image())??;
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Some(parent) = path.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        image
+                            .save(&path)
+                            .context("save native merged hosts capture")
+                    })
+                    .await?;
+            }
         }
     }
     Ok(())

@@ -156,8 +156,8 @@ pub struct Stamp {
     device_picker: Value,
     /// Every device's snapshot and folds; see `hosted_devices_stamp`.
     devices: u64,
-    /// Whether `[sidebar] merge_hosts` unifies projects across hosts.
-    merge_hosts: bool,
+    /// Active `[sidebar] merge_hosts` mode (`ByHost`, `Merged`, or `HideHost`).
+    merge_hosts: crate::config::MergeHosts,
     /// How many merged worktrees the sidebar's broom would remove.
     merged: usize,
     metrics: SidebarMetrics,
@@ -461,7 +461,11 @@ impl SheprdWindow {
             details_position: self.details_position,
             device_picker: self.hosted_device_picker(),
             devices: self.hosted_devices_stamp(),
-            merge_hosts: self.merge_hosts_active(),
+            merge_hosts: if self.config.features.moonframe_layouts {
+                self.config.sidebar_style.merge_hosts
+            } else {
+                crate::config::MergeHosts::ByHost
+            },
             merged: self.merged_worktrees().len(),
             panel: self.activity_panel(),
             project_activity: self.project_activity.revision(),

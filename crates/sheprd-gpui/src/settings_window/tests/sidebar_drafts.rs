@@ -36,7 +36,7 @@ fn intent(overrides: SidebarOverrides, select: SelectMode) -> SidebarIntent {
         style: SidebarStyle {
             // As the layout fixture has it, so only the keys a test sets differ.
             activity_bar: false,
-            merge_hosts: false,
+            merge_hosts: crate::config::MergeHosts::ByHost,
             overrides,
             select,
             ..Default::default()
@@ -339,7 +339,7 @@ fn disk_io(edits: Edits) -> controls::preferences::PreferenceIo {
     let mut start = Config::default();
     // As the layout fixture has it, so a draft's untouched bar is not a change.
     start.sidebar_style.activity_bar = false;
-    start.sidebar_style.merge_hosts = false;
+    start.sidebar_style.merge_hosts = crate::config::MergeHosts::ByHost;
     disk_io_from(edits, start)
 }
 

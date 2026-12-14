@@ -280,6 +280,21 @@ fn every_fleet_host_this_computer_may_reach_is_a_machine_to_offer() {
 }
 
 #[test]
+fn a_flagged_host_or_one_a_distrusted_member_added_hears_no_token() {
+    let target = Some("penso@r-0123456789abcdef.sheprd.invalid");
+    let mut flagged = fleet_host(&"b".repeat(64), target, false);
+    flagged.flagged = true;
+    let mut by_suspended = fleet_host(&"c".repeat(64), target, false);
+    by_suspended.added_by = "s".into();
+    let mut by_equivocating = fleet_host(&"d".repeat(64), target, false);
+    by_equivocating.added_by = "e".into();
+    let mut view = fleet_view(vec![flagged, by_suspended, by_equivocating]);
+    view.suspended = vec!["s".into()];
+    view.equivocating = vec!["e".into()];
+    assert!(fleet_hosts(Some(&view)).is_empty());
+}
+
+#[test]
 fn a_fleet_host_no_window_opened_is_offered_the_relays() {
     let now = Instant::now();
     let mut sharing = RelaySharing {

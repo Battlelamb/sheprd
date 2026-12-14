@@ -409,12 +409,18 @@ impl RelaySharing {
 
 /// The fleet hosts `view` lets this computer reach, by the id Devices
 /// gives the device the fleet saves for each (`fleet::saved`), so a host
-/// also open in a window is offered once.
+/// also open in a window is offered once. Listen tokens are secrets: a host
+/// held or flagged, or one a suspended or equivocating member added, hears
+/// nothing.
 pub(crate) fn fleet_hosts(view: Option<&View>) -> BTreeMap<String, ConnectTarget> {
-    view.map(|view| view.hosts.as_slice())
-        .unwrap_or_default()
+    let Some(view) = view else {
+        return BTreeMap::new();
+    };
+    let distrusted =
+        |member: &String| view.suspended.contains(member) || view.equivocating.contains(member);
+    view.hosts
         .iter()
-        .filter(|host| !host.held)
+        .filter(|host| !host.held && !host.flagged && !distrusted(&host.added_by))
         .filter_map(|host| {
             let id = crate::fleet::saved::device_id(&host.id)?;
             let target = host.target.clone()?;

@@ -5908,11 +5908,17 @@ the separate downloadable build-time Metal compiler. Integrated Linux ARM64
 compilation, Clippy, default/all-feature tests, and release CLI checks were
 verified in Ubuntu 24.04, not native desktop rendering or input. Linux uses
 [Ctrl+Shift application shortcuts](#keyboard-shortcuts); explicitly configured
-`cmd` bindings still mean Super. Linux and Windows show an **in-window menu bar** with
-Sheprd, File, Edit, View, Terminal, Workspace, Tab, Pane, Agent, Tools, Window,
-and Help. Turn on `features.qa_menu` to add QA. macOS keeps its system menu bar.
-The headings use the configured font and language. When they no longer fit
-beside the window controls, **Menu** opens the list of headings instead.
+`cmd` bindings still mean Super.
+
+macOS uses the system menu bar. Linux and Windows draw an **in-window menu bar**.
+All three include Sheprd, File, Edit, View, Terminal, Workspace, Tab, Pane,
+Agent, Tools, Window, and Help. Use **Tab** to switch tabs, **Pane** to move
+or resize panes, **View** to change themes, and **Terminal** to open a Herdr 2
+or tmux terminal in builds that include tmux. Turn on `features.qa_menu` to add QA.
+
+On Linux and Windows, the headings use the configured font and language.
+When they no longer fit beside the window controls, **Menu** opens the list
+of headings instead.
 Hiding the sidebar leaves the bar visible. Set `show_menu_bar = false` to
 start with it hidden, or use **Terminal → Toggle Menu Bar** for the session.
 Drag the empty bar to move the window. Its background also supports the

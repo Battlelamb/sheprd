@@ -15,7 +15,7 @@ use std::{
 };
 
 /// The session saved devices use.
-const SESSION: &str = "default";
+pub(crate) const SESSION: &str = "default";
 /// The ids of the devices the fleet saved.
 const FILE: &str = "fleet-saved.json";
 const MAX_FILE: u64 = 64 * 1024;

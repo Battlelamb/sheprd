@@ -1,4 +1,5 @@
 use super::*;
+use sheprd_remote_control::control::fleet::{HostKind, HostView};
 
 fn relays(names: &[&str]) -> Vec<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
@@ -212,5 +213,120 @@ fn a_host_a_pairing_job_offered_relays_hears_the_current_ones_again(cx: &mut gpu
         assert!(sharing.links["ssh:a"].resend);
         assert!(sharing.links["ssh:a"].due(&[], now));
         assert!(!sharing.links["ssh:b"].resend);
+    });
+}
+
+fn fleet_host(id: &str, target: Option<&str>, held: bool) -> HostView {
+    HostView {
+        id: id.into(),
+        name: "studio".into(),
+        kind: HostKind::Member,
+        user: "penso".into(),
+        added_by: "a".into(),
+        grants: Vec::new(),
+        relays: Vec::new(),
+        target: target.map(str::to_owned),
+        ssh_host_keys: Vec::new(),
+        rev: 1,
+        held,
+        flagged: false,
+    }
+}
+
+fn fleet_view(hosts: Vec<HostView>) -> View {
+    View {
+        fleet: "f".repeat(64),
+        me: "a".into(),
+        members: Vec::new(),
+        hosts,
+        removed: 0,
+        equivocating: Vec::new(),
+        suspended: Vec::new(),
+        pending: 0,
+        heads: Vec::new(),
+        locators: Vec::new(),
+        hosted: None,
+        tunneled: Vec::new(),
+        online: Vec::new(),
+    }
+}
+
+#[test]
+fn every_fleet_host_this_computer_may_reach_is_a_machine_to_offer() {
+    let reachable = "b".repeat(64);
+    let view = fleet_view(vec![
+        fleet_host(
+            &reachable,
+            Some("penso@r-0123456789abcdef.sheprd.invalid"),
+            false,
+        ),
+        // Not allowed here: the fleet gave no target.
+        fleet_host(&"c".repeat(64), None, false),
+        // Held: not to be dialed.
+        fleet_host(
+            &"d".repeat(64),
+            Some("penso@r-fedcba9876543210.sheprd.invalid"),
+            true,
+        ),
+    ]);
+    let hosts = fleet_hosts(Some(&view));
+    let id = format!("ssh:{}", "b".repeat(32));
+    assert_eq!(hosts.keys().collect::<Vec<_>>(), [&id]);
+    assert_eq!(
+        hosts[&id],
+        target("penso@r-0123456789abcdef.sheprd.invalid")
+    );
+    assert!(fleet_hosts(None).is_empty());
+}
+
+#[test]
+fn a_fleet_host_no_window_opened_is_offered_the_relays() {
+    let now = Instant::now();
+    let mut sharing = RelaySharing {
+        fleet: [("ssh:b".to_owned(), target("penso@r-b.sheprd.invalid"))].into(),
+        ..RelaySharing::default()
+    };
+    sharing
+        .windows
+        .insert(EntityId::from(1_u64), reached(&["ssh:a"], now));
+    sharing.forget_unreached(now);
+    let machines: Vec<String> = sharing.machines(now).into_keys().collect();
+    assert_eq!(machines, ["ssh:a", "ssh:b"]);
+    // Every window closed: the fleet host still hears them.
+    let later = now + WINDOW_SILENCE;
+    sharing.forget_unreached(later);
+    let machines: Vec<String> = sharing.machines(later).into_keys().collect();
+    assert_eq!(machines, ["ssh:b"]);
+}
+
+#[test]
+fn a_window_s_target_for_a_fleet_host_wins() {
+    let now = Instant::now();
+    let mut sharing = RelaySharing {
+        fleet: [("ssh:b".to_owned(), target("penso@r-b.sheprd.invalid"))].into(),
+        ..RelaySharing::default()
+    };
+    sharing
+        .windows
+        .insert(EntityId::from(1_u64), reached(&["ssh:b"], now));
+    assert_eq!(sharing.machines(now)["ssh:b"], target("ssh:b"));
+}
+
+#[gpui::test]
+fn a_host_that_joins_the_fleet_is_offered_at_once(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(RelaySharing::default());
+        let hosts: BTreeMap<String, ConnectTarget> =
+            [("ssh:b".to_owned(), target("penso@r-b.sheprd.invalid"))].into();
+        RelaySharing::fleet(cx, hosts.clone());
+        assert_eq!(cx.global::<RelaySharing>().fleet, hosts);
+        // Leaving the fleet forgets its hosts and their links.
+        cx.update_global::<RelaySharing, _>(|this, _| {
+            this.links.insert("ssh:b".into(), Link::default());
+        });
+        RelaySharing::fleet(cx, BTreeMap::new());
+        let sharing = cx.global::<RelaySharing>();
+        assert!(sharing.fleet.is_empty());
+        assert!(!sharing.links.contains_key("ssh:b"));
     });
 }

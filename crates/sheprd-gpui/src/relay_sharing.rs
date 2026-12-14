@@ -12,6 +12,11 @@
 //! A private relay's listen token goes with it, so the user's other
 //! machines may listen there too; a token changed in Settings is offered
 //! again at once.
+//!
+//! Every fleet host this computer may reach hears them too, whether or not
+//! a window opened it: a computer just added to the fleet, say through
+//! Nearby, listens on the user's private relays at once, so it stays
+//! reachable from anywhere once the user leaves with this one.
 
 mod error;
 mod sync;
@@ -21,6 +26,7 @@ pub use error::Error;
 use crate::device_tags::Daemon;
 use gpui::{App, BorrowAppContext, EntityId, Global};
 use sheprd_client::ConnectTarget;
+use sheprd_remote_control::control::fleet::View;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::atomic::AtomicBool,
@@ -123,6 +129,9 @@ pub(crate) struct RelaySharing {
     /// What each window reached when it last said, by window: each window
     /// reports its own machines, so one is never taken for all of them.
     windows: HashMap<EntityId, Reached>,
+    /// The fleet hosts this computer may reach, by the id Devices gives
+    /// them, as the fleet last said.
+    fleet: BTreeMap<String, ConnectTarget>,
     links: HashMap<String, Link>,
 }
 
@@ -230,14 +239,36 @@ impl RelaySharing {
         Self::tick(cx);
     }
 
-    /// Every machine some window reaches now. A window that stopped saying,
-    /// such as one that closed, counts no longer.
+    /// The fleet hosts this computer may reach, as [`fleet_hosts`] reads
+    /// them: each hears the relays, opened in a window or not.
+    pub(crate) fn fleet(cx: &mut App, hosts: BTreeMap<String, ConnectTarget>) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let changed = cx.update_global::<Self, _>(|this, _| {
+            if this.fleet == hosts {
+                return false;
+            }
+            this.fleet = hosts;
+            this.forget_unreached(Instant::now());
+            true
+        });
+        if changed {
+            Self::tick(cx);
+        }
+    }
+
+    /// Every machine some window reaches now, and every fleet host this
+    /// computer may reach. A window that stopped saying, such as one that
+    /// closed, counts no longer.
     fn machines(&self, now: Instant) -> BTreeMap<String, ConnectTarget> {
-        self.windows
+        let windows = self
+            .windows
             .values()
             .filter(|reached| now.duration_since(reached.at) < WINDOW_SILENCE)
-            .flat_map(|reached| reached.machines.clone())
-            .collect()
+            .flat_map(|reached| reached.machines.clone());
+        // A window's own target for a host wins over the fleet's.
+        self.fleet.clone().into_iter().chain(windows).collect()
     }
 
     /// Drops windows that went quiet, and resets the links of machines no
@@ -314,6 +345,28 @@ impl RelaySharing {
             Self::tick(cx);
         }
     }
+}
+
+/// The fleet hosts `view` lets this computer reach, by the id Devices
+/// gives the device the fleet saves for each (`fleet::saved`), so a host
+/// also open in a window is offered once.
+pub(crate) fn fleet_hosts(view: Option<&View>) -> BTreeMap<String, ConnectTarget> {
+    view.map(|view| view.hosts.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter(|host| !host.held)
+        .filter_map(|host| {
+            let id = crate::fleet::saved::device_id(&host.id)?;
+            let target = host.target.clone()?;
+            Some((
+                crate::endpoint::saved_endpoint_id(&id),
+                ConnectTarget::Ssh {
+                    target,
+                    session: crate::fleet::saved::SESSION.to_owned(),
+                },
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]

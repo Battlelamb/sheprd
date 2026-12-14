@@ -10,6 +10,7 @@
 local SHEPRD = "provider:sheprd"
 local meta_row = use "sheprd-meta-row"
 local agent_card = use "sheprd-agent-card"
+local host_filter = use "sheprd-host-filter"
 
 local ACTIVE_MENU_ITEMS = {
 	{ id = "settle", label = "Settle", icon = "check" },
@@ -277,6 +278,8 @@ return mod {
 		return {
 			active = if previous and previous.active ~= nil then previous.active else true,
 			project = previous and previous.project or "all",
+			host = previous and previous.host or "all",
+			host_menu = false,
 			query = "",
 			settled = previous and previous.settled or {},
 			settled_folded = previous and previous.settled_folded or false,
@@ -318,6 +321,13 @@ return mod {
 			state.sort = clamp_sort(msg.set_sort)
 		elseif msg.project then
 			state.project = msg.project
+		elseif msg.toggle_host_menu then
+			state.host_menu = not state.host_menu
+		elseif msg.close_host_menu then
+			state.host_menu = false
+		elseif msg.set_host then
+			state.host = msg.set_host
+			state.host_menu = false
 		elseif msg.query ~= nil then
 			state.query = msg.value or ""
 		elseif msg.clear_query then
@@ -390,6 +400,16 @@ return mod {
 		local pick_scope = if is_3p and pick_seq > (state.cleared_pick_seq or 0) then sidebar_pick else nil
 		local scope = if is_3p then (pick_scope or state.scope) else nil
 		local sort_mode = clamp_sort(state.sort)
+		-- The Settled Stream's host filter, offered once agents span hosts;
+		-- a host that went away shows every host again.
+		local hosts, host_index = {}, {}
+		for _, dev in sheprd.devices or {} do
+			if dev.id and not host_index[dev.id] then
+				host_index[dev.id] = { id = dev.id, label = dev.label or dev.id, count = 0 }
+				table.insert(hosts, host_index[dev.id])
+			end
+		end
+		local host_pick = if not is_3p and host_index[state.host] then state.host else "all"
 
 		-- Horizontal Project Filter Chips (standalone Settled Stream only)
 		local chips = {}
@@ -474,7 +494,9 @@ return mod {
 					matches_scope = ep == scope.endpoint and (agent.workspace or "") == scope.workspace
 				end
 			elseif not is_3p then
-				matches_scope = state.project == "all" or proj_id == state.project or proj == state.project
+				matches_scope = (state.project == "all" or proj_id == state.project or proj == state.project)
+					and (host_pick == "all" or ep == host_pick)
+				if host_index[ep] then host_index[ep].count += 1 end
 			end
 			local hay = string.lower(`{proj} {title} {preview_text or ""} {branch} {host} {agent.name or ""} {(ws and ws.pr) or ""} {(ws and ws.note) or ""}`)
 			local matches_q = q == "" or string.find(hay, q, 1, true) ~= nil
@@ -843,6 +865,13 @@ return mod {
 				align = "center",
 				gap = "small",
 				padding = "small",
+				if not is_3p and #hosts > 1 then host_filter {
+					hosts = hosts,
+					selected = host_pick,
+					open = state.host_menu,
+					total = #(sheprd.agents or {}),
+					theme = theme,
+				} else false,
 				ui.row {
 					grow = true,
 					ui.input {

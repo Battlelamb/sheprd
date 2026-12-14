@@ -131,7 +131,6 @@ private data class ChatScreenMeta(
     val computerName: String = "",
     /** The computer's name as the session sheet shows it, told apart from same-named ones. */
     val hostName: String? = null,
-    val linkDiagnostic: String? = null,
     val secrets: List<Home.Secret> = emptyList(),
     val devices: List<org.sheprd.model.Simulator> = emptyList(),
 )
@@ -170,7 +169,6 @@ fun ChatScreen(
                 pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
                 computerName = computer?.computer?.name.orEmpty(),
                 hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
-                linkDiagnostic = computer?.diagnostic,
                 devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
                 secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
             )
@@ -593,8 +591,6 @@ fun ChatScreen(
                 }
             }
 
-            ChatLinkBanner(meta.link, meta.computerName.ifBlank { "this computer" }, meta.linkDiagnostic)
-
             // Live VM session preview card (zero frames fetched while collapsed)
             if (showLiveMachine && !showDevices && activeMachine != null) {
                 LiveMachineCard(
@@ -823,6 +819,9 @@ fun ChatScreen(
                 )
             }
 
+            ChatLinkBanner(meta.link, meta.computerName.ifBlank { "this computer" }) {
+                fleet.retry(listOf(key.device))
+            }
             if (transcript?.readOnly == true && terminal == null && key.pane.startsWith("core:")) {
                 MoveNotice { showMove = true }
             } else

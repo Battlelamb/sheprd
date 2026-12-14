@@ -547,6 +547,11 @@ machines) reaches them through the same relays:
   relays as soon as the fleet lets this computer reach it, so it stays
   reachable through them once the user takes this one elsewhere. A host
   that leaves the fleet, or is held, is no longer offered.
+- Settings > Remote control > Relays has a "Share with your computers"
+  row: how many of those machines took the current list with its tokens,
+  or how many are being offered it now, and Share now, which reads the
+  fleet again and offers every machine the relays at once, even one that
+  already took them.
 - The machine's daemon keeps each source's list in
   `STATE_DIR/relay/shared.json` (0600; 16 sources, 16 relays each), the
   offer replacing what that source shared before, and listens on its own

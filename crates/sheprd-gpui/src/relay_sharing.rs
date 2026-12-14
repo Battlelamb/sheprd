@@ -118,6 +118,18 @@ impl Shared {
     }
 }
 
+/// How far sharing this computer's relays with its other machines got, for
+/// Settings to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Progress {
+    /// Fleet hosts this computer may reach, and machines a window reaches.
+    pub(crate) machines: usize,
+    /// Those that took the relays as this computer lists them now.
+    pub(crate) took: usize,
+    /// Those being offered them now.
+    pub(crate) running: usize,
+}
+
 /// This computer's relays and each connected machine's link.
 #[derive(Default)]
 pub(crate) struct RelaySharing {
@@ -194,6 +206,54 @@ impl RelaySharing {
             }
         });
         Self::tick(cx);
+    }
+
+    /// Where sharing stands now.
+    pub(crate) fn progress(cx: &App) -> Progress {
+        let Some(this) = cx.try_global::<Self>() else {
+            return Progress::default();
+        };
+        this.progress_at(Instant::now())
+    }
+
+    fn progress_at(&self, now: Instant) -> Progress {
+        let machines = self.machines(now);
+        let links = || machines.keys().filter_map(|id| self.links.get(id));
+        Progress {
+            machines: machines.len(),
+            took: links()
+                .filter(|link| !link.running && link.sent.is_some() && link.sent == self.relays)
+                .count(),
+            running: links().filter(|link| link.running).count(),
+        }
+    }
+
+    /// Settings' Share now: every machine, fleet hosts included, hears the
+    /// relays and their tokens again at once, and the fleet is read again
+    /// so a host that just joined is among them.
+    pub(crate) fn share_now(cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        cx.update_global::<Self, _>(|this, _| this.mark_all(Instant::now()));
+        if cx.has_global::<crate::fleet::Fleet>() {
+            crate::fleet::Fleet::refresh(cx);
+        }
+        Self::tick(cx);
+    }
+
+    /// Whether `id` is to hear the relays again at once.
+    #[cfg(test)]
+    pub(crate) fn resending(cx: &App, id: &str) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|this| this.links.get(id))
+            .is_some_and(|link| link.resend)
+    }
+
+    fn mark_all(&mut self, now: Instant) {
+        for id in self.machines(now).into_keys() {
+            self.links.entry(id).or_default().resend = true;
+        }
     }
 
     /// A pairing job offered `target` the relays as they were when it

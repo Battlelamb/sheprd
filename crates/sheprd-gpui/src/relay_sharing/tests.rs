@@ -330,3 +330,69 @@ fn a_host_that_joins_the_fleet_is_offered_at_once(cx: &mut gpui::TestAppContext)
         assert!(!sharing.links.contains_key("ssh:b"));
     });
 }
+
+#[test]
+fn progress_counts_who_took_the_current_list_and_who_is_being_offered() {
+    let now = Instant::now();
+    let list = relays(&["https://relay.example.org"]);
+    let mut sharing = RelaySharing {
+        relays: Some(list.clone()),
+        fleet: [
+            ("ssh:a".to_owned(), target("a")),
+            ("ssh:b".to_owned(), target("b")),
+            ("ssh:c".to_owned(), target("c")),
+        ]
+        .into(),
+        ..RelaySharing::default()
+    };
+    let link = |sent: Option<Vec<String>>, running| Link {
+        sent,
+        last: Some(now),
+        running,
+        ..Link::default()
+    };
+    sharing
+        .links
+        .insert("ssh:a".into(), link(Some(list), false));
+    sharing.links.insert(
+        "ssh:b".into(),
+        link(Some(relays(&["old.example.org"])), false),
+    );
+    sharing.links.insert("ssh:c".into(), link(None, true));
+    // A link for a machine no longer reached does not count.
+    sharing.links.insert("ssh:gone".into(), link(None, true));
+    assert_eq!(
+        sharing.progress_at(now),
+        Progress {
+            machines: 3,
+            took: 1,
+            running: 1,
+        }
+    );
+}
+
+#[test]
+fn share_now_offers_every_machine_again_even_one_that_took_them() {
+    let now = Instant::now();
+    let list = relays(&["https://relay.example.org"]);
+    let mut sharing = RelaySharing {
+        relays: Some(list.clone()),
+        fleet: [("ssh:a".to_owned(), target("a"))].into(),
+        ..RelaySharing::default()
+    };
+    sharing
+        .windows
+        .insert(EntityId::from(1_u64), reached(&["ssh:b"], now));
+    sharing.links.insert(
+        "ssh:a".into(),
+        Link {
+            sent: Some(list.clone()),
+            last: Some(now),
+            ..Link::default()
+        },
+    );
+    assert!(!sharing.links["ssh:a"].due(&list, now));
+    sharing.mark_all(now);
+    assert!(sharing.links["ssh:a"].due(&list, now));
+    assert!(sharing.links["ssh:b"].due(&list, now));
+}

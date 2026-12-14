@@ -64,6 +64,19 @@ settings-remote-relay-remove = Remove
 settings-remote-relay-remove-label = Remove { $relay }
 settings-remote-relay-reconnect = Reconnect
 settings-remote-relay-reconnect-label = Reconnect { $relay }
+settings-remote-relay-share = Share with your computers
+settings-remote-relay-share-button = Share now
+settings-remote-relay-share-none = Your fleet's computers, and machines you connect to, get these relays and their listen tokens, so they stay reachable through them. None to share with yet.
+# $running computers are being offered the relays now, out of $machines.
+settings-remote-relay-share-running = Sharing with { $running } of { $machines } { $machines ->
+    [one] computer
+   *[other] computers
+}…
+# $took computers listen on these relays, with their tokens, out of $machines.
+settings-remote-relay-share-took = { $took } of { $machines } { $machines ->
+    [one] computer listens
+   *[other] computers listen
+} on these relays, with their listen tokens. Your fleet's computers get them as soon as they join.
 settings-remote-relay-add = Add a relay
 settings-remote-relay-add-note = The address of a relay you run. Adding or removing one restarts the daemon.
 settings-remote-relay-add-button = Add

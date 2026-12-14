@@ -191,6 +191,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         if !demo && primary {
             crate::relay_sharing::RelaySharing::install(cx);
             crate::fleet::Fleet::install(cx);
+            crate::pods::install(cx);
         }
         // Nor do they read the user's agent sessions.
         crate::traces::service::Service::install(cx);

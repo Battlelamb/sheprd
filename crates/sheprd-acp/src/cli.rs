@@ -95,6 +95,10 @@ pub(crate) enum Parsed {
     Agents {
         json: bool,
     },
+    Pod {
+        request: crate::pod::Request,
+        json: bool,
+    },
     Session(crate::session_helpers::Command),
     /// What this host's chats sent, for the computers that read it.
     Library(crate::library::Command),
@@ -256,6 +260,12 @@ Usage:
   sheprd-acp observe codex|claude SESSION_ID PID START_TICKS [--pane ID]
                         Render the existing Linux agent over stdin/stdout.
                         Starts no agent; input stays in its original terminal.
+  sheprd-acp pod [status | groups | plan PATH [SYMBOL] | staged] [--json]
+                        Enable Virtual pods in Settings → Labs first.
+                        List automatic pods or recent activity across hosts,
+                        announce an edit or check staged paths for overlap.
+  sheprd-acp pod exchange
+                        Desktop discovery protocol on stdin/stdout.
   sheprd-acp traces index [--json]
                         Index this host's Claude Code, Codex, Pi and omp sessions,
                         reading only what changed; secrets are redacted.
@@ -458,6 +468,37 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("library") => {
             args.next();
             return library::parse(args);
+        }
+        Some("pod") => {
+            args.next();
+            let Some(args) = unless_help(args) else {
+                return Ok(Parsed::Help);
+            };
+            let mut words = Vec::new();
+            let mut json = false;
+            for word in args {
+                if word == "--json" {
+                    json = true;
+                } else {
+                    words.push(utf8(Some(word), "pod")?);
+                }
+            }
+            let request = match words.as_slice() {
+                [] => crate::pod::Request::Status,
+                [word] if word == "status" => crate::pod::Request::Status,
+                [word] if word == "groups" => crate::pod::Request::Groups,
+                [word] if word == "exchange" && !json => crate::pod::Request::Exchange,
+                [word] if word == "staged" => crate::pod::Request::Staged,
+                [plan] if plan == "plan" => return Err(Error::MissingValue("pod plan PATH")),
+                [plan, path, ..] if plan == "plan" && words.len() <= 3 => {
+                    crate::pod::Request::Plan {
+                        path: path.clone(),
+                        symbol: words.get(2).cloned(),
+                    }
+                }
+                _ => return Err(Error::UnknownOption(words.join(" ").into())),
+            };
+            return Ok(Parsed::Pod { request, json });
         }
         Some("traces") => {
             args.next();

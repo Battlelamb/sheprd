@@ -82,3 +82,13 @@ pub(crate) fn connect(
     };
     Link::start_for_pane(target.pane_id.clone(), dial, since, resend)
 }
+
+impl super::ChatPane {
+    pub(in crate::chat) fn sync_pods(&mut self, on: bool) {
+        if let Some((_, link)) = &self.link
+            && self.target.existing.is_none()
+        {
+            self.session.sync_pods(on, |message| link.send(message));
+        }
+    }
+}

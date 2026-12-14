@@ -43,6 +43,7 @@ mod opencode;
 mod origin;
 mod permissions;
 mod picks;
+mod pod;
 mod prompt_titles;
 mod pull_requests;
 mod questions;

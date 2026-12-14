@@ -176,6 +176,31 @@ impl SheprdWindow {
                 .flex()
                 .flex_col()
                 .gap(px(7.))
+                .when(
+                    state_id == sheprd_chat_protocol::rail::POD_PANEL && self.activity_bar_leads(),
+                    |body| {
+                        let hover = theme.active;
+                        body.child(
+                            div()
+                                .id("rail-open-pods")
+                                .debug_selector(|| "rail-open-pods".into())
+                                .role(Role::Button)
+                                .aria_label(fl!("traces-pods-open"))
+                                .text_size(small)
+                                .text_color(rgb(theme.primary()))
+                                .cursor_pointer()
+                                .rounded(px(corners::SMALL))
+                                .px_2()
+                                .py_1()
+                                .hover(move |s| s.bg(rgb(hover)))
+                                .child(fl!("traces-pods-open"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_pods(window, cx);
+                                })),
+                        )
+                    },
+                )
                 .children(panel.body.iter().enumerate().map(|(index, component)| {
                     self.render_rail_component(chat, state_id, index, component, cx)
                 }))

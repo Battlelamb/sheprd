@@ -137,6 +137,33 @@ impl SheprdWindow {
                                 .row()
                                 .min_w_0()
                                 .gap(px(look.density.gap()))
+                                .when(
+                                    self.config.features.virtual_pods && self.activity_bar_leads(),
+                                    |controls| {
+                                        controls.child(
+                                            self.chrome_stop(
+                                                crate::window::chrome_focus::Region::Sidebar,
+                                                div()
+                                                    .id("agents-pods")
+                                                    .debug_selector(|| "agents-pods".into())
+                                                    .role(Role::Button)
+                                                    .aria_label(fl!("traces-pods-open"))
+                                                    .text_color(rgb(theme.primary()))
+                                                    .cursor_pointer()
+                                                    .hover(|style| {
+                                                        style.text_color(rgb(theme.foreground))
+                                                    })
+                                                    .child(fl!("traces-pods-short"))
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            cx.stop_propagation();
+                                                            this.open_pods(window, cx);
+                                                        },
+                                                    )),
+                                            ),
+                                        )
+                                    },
+                                )
                                 .children(agents_group(self, cx))
                                 .child(agents_sort(self, cx)),
                         ),

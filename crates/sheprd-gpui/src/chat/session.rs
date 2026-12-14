@@ -83,6 +83,9 @@ pub(crate) struct Session {
     /// The prompts before the first entry held.
     outline: super::outline::Outline,
     pending: Vec<Pending>,
+    // Connection preferences must never enter the reconnect resend queue.
+    pods: bool,
+    pod_updates: Vec<CommandId>,
     /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
     received_media: VecDeque<(String, Option<Image>)>,
     /// The last command the program refused, shown until the next one.
@@ -108,6 +111,23 @@ impl Session {
     /// A new connection: it must greet before anything else counts.
     pub(crate) fn begin(&mut self) {
         self.welcomed = false;
+        self.pods = false;
+        self.pod_updates.clear();
+    }
+
+    pub(super) fn sync_pods(&mut self, on: bool, send: impl FnOnce(ClientMessage) -> Result<()>) {
+        if on == self.pods || !self.live() || self.transcript.read_only {
+            return;
+        }
+        let id = CommandId::random();
+        let command = Command::SetVirtualPods { on };
+        if send(ClientMessage::Command { command, id }).is_ok() {
+            self.pods = on;
+            if self.pod_updates.len() >= MAX_PENDING {
+                self.pod_updates.remove(0);
+            }
+            self.pod_updates.push(id);
+        }
     }
 
     /// Seeds the session with a cached transcript loaded from disk before the
@@ -649,6 +669,12 @@ impl Session {
             }
             ServerMessage::Outline { id, turns, gap } => Ok(self.outline.receive(id, turns, gap)),
             ServerMessage::Ack { id, rejected } => {
+                // A previous-version host can decline the optional feature
+                // without showing a rejection for the user's last prompt.
+                if let Some(index) = self.pod_updates.iter().position(|pending| *pending == id) {
+                    self.pod_updates.swap_remove(index);
+                    return Ok(false);
+                }
                 if self.outline.refused(id) {
                     return Ok(false);
                 }

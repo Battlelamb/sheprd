@@ -160,11 +160,12 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
+    /// Share the original command and folder between pod and PR observation.
     /// Records the pull requests a tool call `change` finished worked on,
     /// unless the transcript already has each with all it did and this
     /// turn already listed it ([`TurnPulls`]). A full list takes no more.
     /// One only read is listed when the chat does not have it at all.
-    pub(super) fn find_pull_requests(&mut self, change: &Change) {
+    pub(super) fn observe_tool(&mut self, change: &Change) {
         let (Change::Push { entry } | Change::Replace { entry }) = change else {
             return;
         };
@@ -182,6 +183,14 @@ impl<R: FnMut(Update)> Session<R> {
         let folder = kept
             .and_then(|kept| kept.folder.as_ref())
             .map_or_else(|| self.config.cwd.clone(), |own| self.config.cwd.join(own));
+        if self.turn.is_some()
+            && self.ready
+            && folder == self.config.cwd
+            && let Some(pod) = self.pod.as_mut()
+            && pod.recording
+        {
+            pod.observe(tool, kept.map(|kept| kept.command.as_str()));
+        }
         let repositories = &mut self.repositories;
         let found = crate::pull_requests::found(
             tool,

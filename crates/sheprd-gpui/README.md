@@ -1271,8 +1271,8 @@ non-checked-out local branches update atomically when strictly behind their
 upstream. Diverged branches and branches with local commits are never
 rewritten. Because commits pushed by anyone with write access to those remotes
 are applied without asking, this setting is off by default.
-To clean up once without turning that on, click the sparkles button beside the
-sidebar's Spaces heading, shown while the selected device has merged
+To clean up once without turning that on, click the sparkles button in the
+Workspaces header, shown while the selected device has merged
 worktrees, or run **Remove Merged Worktrees** (`remove_merged_worktrees`) from
 the palette or `sheprd run`. One dialog lists them; confirming runs the same
 checks over each, removes the focused one too, and reports how many stayed.
@@ -1320,9 +1320,12 @@ each agent's tab label as its row title under the workspace. A distinct pane nam
 is kept next to the tab name so agents in a split tab can be told apart.
 Custom agent row templates continue to control their own text.
 
-A search field at the top of the sidebar finds devices, worktrees, branches,
-pull requests, and notes; while it holds text, results grouped by kind replace
-the spaces list. Type a pull request's number (`2206`, `#2206`, or `PR 2206`)
+**Search spaces** spans the sidebar below the Workspaces header. On narrow
+sidebars or with the activity bar off, the header actions sit in a separate
+row above search. The field follows macOS, Windows, or Linux styling (Breeze
+on KDE Plasma, Adwaita elsewhere on Linux). It finds devices, worktrees,
+branches, pull requests, and notes. While it holds text, results grouped by
+kind replace the spaces list. Type a pull request's number (`2206`, `#2206`, or `PR 2206`)
 to find the space that holds it: the one on its branch, a closed one that was,
 or one whose chat worked on it. The command palette's rows and the Overview's
 search match the number too. Only pull requests Sheprd already shows are

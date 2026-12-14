@@ -753,6 +753,8 @@ done
             &[],
             false,
             true,
+            sandbox::NetworkPolicy::DenyAll,
+            false,
             true,
         )?;
         cmd.env("CHECK_OS_SANDBOX", "1");

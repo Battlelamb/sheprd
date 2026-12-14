@@ -1,4 +1,9 @@
-use super::{Backend, Error, acp, credentials::Credentials, proxy::AuthProxy, sandbox};
+use super::{
+    Backend, Error, acp,
+    credentials::Credentials,
+    proxy::{AuthProxy, is_allowed_inference_path},
+    sandbox::{self, NetworkPolicy},
+};
 use secrecy::SecretString;
 use sheprd_chat_protocol::Agent;
 use std::{
@@ -96,6 +101,35 @@ fn auth_proxy_injects_secret_without_leaking_to_child_env() {
         .call()
         .unwrap();
     assert_eq!(ws.status().as_u16(), 426);
+
+    // Non-inference provider endpoints (e.g. /v1/files, /v1/files/{id}/content,
+    // /v1/batches) must be refused with 403 Forbidden before adding credentials.
+    for (method, path) in [
+        ("GET", "/openai/v1/files"),
+        ("GET", "/openai/v1/files/file-123/content"),
+        ("POST", "/openai/v1/files"),
+        ("POST", "/openai/v1/batches"),
+        ("GET", "/openai/v1/models"),
+    ] {
+        let resp = if method == "POST" {
+            client
+                .post(&format!("http://{}{path}", proxy.addr()))
+                .header("Authorization", &format!("Bearer {}", proxy.token()))
+                .send("{}")
+                .unwrap()
+        } else {
+            client
+                .get(&format!("http://{}{path}", proxy.addr()))
+                .header("Authorization", &format!("Bearer {}", proxy.token()))
+                .call()
+                .unwrap()
+        };
+        assert_eq!(
+            resp.status().as_u16(),
+            403,
+            "expected 403 for {method} {path}"
+        );
+    }
 
     // Valid dummy token reaches upstream with real secret injected.
     let mut ok = client
@@ -308,10 +342,131 @@ done
         &[],
         false,
         true,
+        NetworkPolicy::DenyAll,
+        false,
         true,
     )
     .unwrap();
     let reply = acp::run_acp_command(cmd, &sb.cwd, "", "hello", Duration::from_secs(10)).unwrap();
     assert_eq!(reply, "Script arg works safely");
     assert!(!escape_target.exists());
+}
+
+#[test]
+fn proxy_inference_path_allowlist_blocks_provider_account_endpoints() {
+    assert!(is_allowed_inference_path(Backend::Openai, "/v1/responses"));
+    assert!(is_allowed_inference_path(
+        Backend::Openai,
+        "/v1/chat/completions"
+    ));
+    assert!(!is_allowed_inference_path(Backend::Openai, "/v1/files"));
+    assert!(!is_allowed_inference_path(
+        Backend::Openai,
+        "/v1/files/file-123/content"
+    ));
+    assert!(!is_allowed_inference_path(Backend::Openai, "/v1/batches"));
+    assert!(!is_allowed_inference_path(
+        Backend::Openai,
+        "/v1/vector_stores"
+    ));
+
+    assert!(is_allowed_inference_path(
+        Backend::Anthropic,
+        "/v1/messages"
+    ));
+    assert!(is_allowed_inference_path(
+        Backend::Anthropic,
+        "/v1/messages/count_tokens"
+    ));
+    assert!(!is_allowed_inference_path(Backend::Anthropic, "/v1/files"));
+    assert!(!is_allowed_inference_path(
+        Backend::Anthropic,
+        "/v1/messages/batches"
+    ));
+
+    assert!(is_allowed_inference_path(
+        Backend::Gemini,
+        "/v1beta/models/gemini-2.5-flash:generateContent"
+    ));
+    assert!(is_allowed_inference_path(
+        Backend::Gemini,
+        "/v1beta/models/gemini-2.5-pro:streamGenerateContent"
+    ));
+    assert!(is_allowed_inference_path(
+        Backend::Gemini,
+        "/v1/models/gemini-2.5-flash:countTokens"
+    ));
+    assert!(!is_allowed_inference_path(Backend::Gemini, "/v1beta/files"));
+    assert!(!is_allowed_inference_path(
+        Backend::Gemini,
+        "/v1beta/models/a/b:generateContent"
+    ));
+    assert!(!is_allowed_inference_path(
+        Backend::Gemini,
+        "/v1beta/models/gemini-2.5-flash:delete"
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn os_sandbox_restricts_network_to_proxy_port_only() {
+    let path = acp::host_search_path();
+    if !sandbox::os_sandbox_available(Some(&path)) {
+        return;
+    }
+
+    let allowed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let allowed_port = allowed.local_addr().unwrap().port();
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = allowed.accept() {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+            );
+            let _ = stream.flush();
+        }
+    });
+
+    let blocked = TcpListener::bind("127.0.0.1:0").unwrap();
+    let blocked_port = blocked.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let _ = blocked.accept();
+    });
+
+    let sb = sandbox::TurnSandbox::create().unwrap();
+    let script = format!(
+        concat!(
+            "set -e\n",
+            "out=$(/usr/bin/curl -fsS --max-time 2 http://127.0.0.1:{allowed_port}/)\n",
+            "[ \"$out\" = \"OK\" ]\n",
+            "if /usr/bin/curl -fsS --max-time 1 http://127.0.0.1:{blocked_port}/ >/dev/null 2>&1; then exit 91; fi\n",
+            "if /usr/bin/curl -fsS --max-time 1 http://169.254.169.254/latest/meta-data/ >/dev/null 2>&1; then exit 92; fi\n",
+            "if /usr/bin/curl -fsS --max-time 1 https://1.1.1.1/ >/dev/null 2>&1; then exit 93; fi\n",
+            "printf 'NET_OK\\n'\n",
+        ),
+        allowed_port = allowed_port,
+        blocked_port = blocked_port,
+    );
+    let args = vec![OsString::from("-c"), OsString::from(script)];
+    let mut cmd = sandbox::build_command(
+        OsString::from("/bin/sh").as_os_str(),
+        &args,
+        &sb,
+        &[],
+        &path,
+        &[],
+        false,
+        false,
+        NetworkPolicy::LoopbackPortOnly(allowed_port),
+        true,
+        true,
+    )
+    .unwrap();
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "sandboxed curl failed: {:?}",
+        out.status
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "NET_OK");
 }

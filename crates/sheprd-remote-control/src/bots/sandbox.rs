@@ -172,7 +172,7 @@ impl TurnSandbox {
 
 /// Whether this host can enforce an OS-level filesystem sandbox around an ACP
 /// or CLI agent turn that does not disable built-in tools.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn os_sandbox_available(path: Option<&OsStr>) -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -199,6 +199,21 @@ pub(super) fn os_sandbox_available(path: Option<&OsStr>) -> bool {
     }
 }
 
+/// Network isolation applied inside the OS sandbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NetworkPolicy {
+    /// Child may only connect to `127.0.0.1:<port>` (the host-side AuthProxy).
+    /// Blocks cloud metadata (`169.254.169.254`), other loopback services
+    /// (e.g. Ollama `127.0.0.1:11434`), LAN, internet, UDP/DNS, and Unix sockets.
+    LoopbackPortOnly(#[cfg_attr(not(target_os = "macos"), allow(dead_code))] u16),
+    /// Child has no network access at all (used in Unix sandbox tests).
+    #[cfg(all(test, unix))]
+    DenyAll,
+    /// Outbound network allowed (used for owner-only staged OAuth turns,
+    /// tool-disabled CLIs using OAuth, and owner-configured custom ACP commands).
+    Unrestricted,
+}
+
 /// Read-only paths derived from the configured executable, safe user toolchain
 /// directories, and (for custom ACP commands only) owner-configured script args.
 #[derive(Default)]
@@ -213,6 +228,9 @@ pub(super) struct ExtraRoPaths {
 ///   one-turn dummy tokens + loopback URLs, or paths inside `sandbox.home`).
 /// - `allow_script_args` should be `true` ONLY for owner-configured custom ACP
 ///   commands so script arguments like `/opt/company-bot/agent.py` can be read.
+/// - `strict_network` fails closed with [`Error::Sandbox`] if the host OS
+///   sandbox cannot enforce `network` (for example, guest turns on tool-capable
+///   ACP agents on Linux where `bwrap --unshare-net` cannot bridge host loopback).
 /// - When `tools_disabled` is `false`, an OS-level filesystem sandbox is
 ///   mandatory; if unavailable on the host, this fails closed with [`Error::Sandbox`].
 #[allow(clippy::too_many_arguments)]
@@ -225,6 +243,8 @@ pub(super) fn build_command(
     safe_env: &[(String, String)],
     tools_disabled: bool,
     allow_script_args: bool,
+    network: NetworkPolicy,
+    strict_network: bool,
     stdout_piped: bool,
 ) -> Result<Command> {
     let real_home = sheprd_client::local_path::home_dir();
@@ -249,6 +269,8 @@ pub(super) fn build_command(
         real_home.as_deref(),
         path,
         tools_disabled,
+        network,
+        strict_network,
     )?;
 
     apply_clean_env(&mut cmd, sandbox, path, safe_env);
@@ -263,7 +285,7 @@ pub(super) fn build_command(
     Ok(cmd)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn build_unsandboxed_test_command(
     program: &OsStr,
     args: &[OsString],
@@ -431,16 +453,18 @@ fn wrap_os_sandbox(
     real_home: Option<&Path>,
     _path: &OsStr,
     tools_disabled: bool,
+    network: NetworkPolicy,
+    strict_network: bool,
 ) -> Result<Command> {
     if !Path::new(SANDBOX_EXEC).is_file() {
-        if tools_disabled {
+        if tools_disabled && !strict_network {
             let mut cmd = sheprd_client::new_command(program);
             cmd.args(args);
             return Ok(cmd);
         }
         return Err(Error::Sandbox);
     }
-    let profile = macos_sbpl_profile(rw_dirs, extra_ro, real_home);
+    let profile = macos_sbpl_profile(rw_dirs, extra_ro, real_home, network);
     let mut cmd = sheprd_client::new_command(SANDBOX_EXEC);
     cmd.arg("-p").arg(profile).arg(program).args(args);
     Ok(cmd)
@@ -478,11 +502,13 @@ fn macos_sbpl_profile(
     rw_dirs: &[PathBuf],
     extra_ro: &ExtraRoPaths,
     real_home: Option<&Path>,
+    network: NetworkPolicy,
 ) -> String {
     // Default-deny all file reads and writes across the entire filesystem,
     // allowing only minimal system runtime/certificate paths, the fresh empty
     // per-turn temp directories, safe user toolchain directories, and the exact
-    // configured executable/script files.
+    // configured executable/script files. For proxied turns, also deny all
+    // network traffic except outbound connections to the exact AuthProxy port.
     let mut p = String::from(
         "(version 1)\n\
          (allow default)\n\
@@ -498,6 +524,7 @@ fn macos_sbpl_profile(
            (subpath \"/sbin\")\n\
            (subpath \"/dev\")\n\
            (subpath \"/Library/Apple\")\n\
+           (subpath \"/Library/Developer/CommandLineTools\")\n\
            (subpath \"/Library/Frameworks\")\n\
            (subpath \"/Library/Preferences/Logging\")\n\
            (subpath \"/private/var/db/dyld\")\n\
@@ -509,6 +536,19 @@ fn macos_sbpl_profile(
            (subpath \"/opt/homebrew\")\n\
            (subpath \"/usr/local\"))\n",
     );
+    match network {
+        NetworkPolicy::LoopbackPortOnly(port) => {
+            p.push_str(&format!(
+                "(deny network*)\n\
+                 (allow network-outbound (remote ip \"localhost:{port}\"))\n"
+            ));
+        }
+        #[cfg(test)]
+        NetworkPolicy::DenyAll => {
+            p.push_str("(deny network*)\n");
+        }
+        NetworkPolicy::Unrestricted => {}
+    }
     if let Some(home) = real_home {
         let canon = fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
         p.push_str(&format!(
@@ -555,9 +595,18 @@ fn wrap_os_sandbox(
     real_home: Option<&Path>,
     path: &OsStr,
     tools_disabled: bool,
+    network: NetworkPolicy,
+    strict_network: bool,
 ) -> Result<Command> {
+    if strict_network && matches!(network, NetworkPolicy::LoopbackPortOnly(_)) {
+        // `bwrap --unshare-net` isolates the child's network namespace from the
+        // host's loopback `AuthProxy`, so Linux cannot enforce loopback-port-only
+        // network isolation around a tool-capable guest agent without leaving
+        // host metadata/loopback services reachable. Fail closed.
+        return Err(Error::Sandbox);
+    }
     let Some(bwrap) = sheprd_client::agent_manage::find_program("bwrap", Some(path)) else {
-        if tools_disabled {
+        if tools_disabled && !strict_network {
             let mut cmd = sheprd_client::new_command(program);
             cmd.args(args);
             return Ok(cmd);
@@ -577,6 +626,13 @@ fn wrap_os_sandbox(
         "/usr",
         "/usr",
     ]);
+    #[cfg(test)]
+    let deny_all = matches!(network, NetworkPolicy::DenyAll);
+    #[cfg(not(test))]
+    let deny_all = false;
+    if deny_all {
+        cmd.arg("--unshare-net");
+    }
     for ro in [
         "/bin",
         "/sbin",
@@ -585,7 +641,6 @@ fn wrap_os_sandbox(
         "/opt",
         "/etc/ssl",
         "/etc/ca-certificates",
-        "/etc/resolv.conf",
         "/etc/hosts",
         "/etc/nsswitch.conf",
         "/etc/ld.so.cache",
@@ -594,6 +649,9 @@ fn wrap_os_sandbox(
         "/etc/localtime",
     ] {
         cmd.args(["--ro-bind-try", ro, ro]);
+    }
+    if !deny_all {
+        cmd.args(["--ro-bind-try", "/etc/resolv.conf", "/etc/resolv.conf"]);
     }
     cmd.args(["--tmpfs", "/tmp"]);
     if let Some(home) = real_home {
@@ -639,8 +697,10 @@ fn wrap_os_sandbox(
     _real_home: Option<&Path>,
     _path: &OsStr,
     tools_disabled: bool,
+    _network: NetworkPolicy,
+    strict_network: bool,
 ) -> Result<Command> {
-    if !tools_disabled {
+    if !tools_disabled || strict_network {
         return Err(Error::Sandbox);
     }
     let mut cmd = sheprd_client::new_command(program);

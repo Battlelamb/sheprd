@@ -32,12 +32,53 @@ const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(50);
 
 #[derive(Clone)]
 struct Route {
+    provider: Backend,
     upstream_base: String,
     expected_scheme: &'static str,
     expected_host: String,
     header_name: &'static str,
     header_prefix: &'static str,
     secret: SecretString,
+}
+
+impl Route {
+    /// Allows ONLY model inference endpoints for this provider so a compromised
+    /// or tool-capable agent holding the dummy proxy token can never read
+    /// uploaded provider files, batches, or account metadata.
+    fn allows(&self, method: &str, rest: &str) -> bool {
+        if method != "POST" {
+            return false;
+        }
+        let path = rest.split('?').next().unwrap_or(rest);
+        is_allowed_inference_path(self.provider, path)
+    }
+}
+
+pub(super) fn is_allowed_inference_path(provider: Backend, path: &str) -> bool {
+    match provider {
+        Backend::Openai => matches!(path, "/v1/responses" | "/v1/chat/completions"),
+        Backend::Anthropic => matches!(path, "/v1/messages" | "/v1/messages/count_tokens"),
+        Backend::Gemini => {
+            let Some(tail) = path
+                .strip_prefix("/v1beta/models/")
+                .or_else(|| path.strip_prefix("/v1/models/"))
+            else {
+                return false;
+            };
+            let Some((model, action)) = tail.split_once(':') else {
+                return false;
+            };
+            !model.is_empty()
+                && model
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                && matches!(
+                    action,
+                    "generateContent" | "streamGenerateContent" | "countTokens"
+                )
+        }
+        _ => false,
+    }
 }
 
 struct ActiveConn(Arc<AtomicUsize>);
@@ -93,6 +134,7 @@ impl AuthProxy {
             routes.insert(
                 prefix,
                 Route {
+                    provider,
                     upstream_base: upstream.to_owned(),
                     expected_scheme: "https",
                     expected_host: host.to_owned(),
@@ -124,6 +166,7 @@ impl AuthProxy {
         routes.insert(
             prefix,
             Route {
+                provider,
                 upstream_base,
                 expected_scheme: "http",
                 expected_host,
@@ -218,7 +261,6 @@ impl AuthProxy {
         out
     }
 
-    #[cfg(test)]
     pub(super) fn addr(&self) -> SocketAddr {
         self.addr
     }
@@ -335,6 +377,10 @@ fn handle_connection(mut stream: TcpStream, routes: &HashMap<&'static str, Route
         return;
     };
     let rest = strip_query_key(target.strip_prefix(prefix).unwrap_or(""));
+    if !route.allows(method, &rest) {
+        write_error(&mut stream, 403, "Forbidden");
+        return;
+    }
     let upstream_url = format!("{}{rest}", route.upstream_base);
     let Ok(parsed) = url::Url::parse(&upstream_url) else {
         write_error(&mut stream, 400, "Bad Request");
@@ -342,6 +388,7 @@ fn handle_connection(mut stream: TcpStream, routes: &HashMap<&'static str, Route
     };
     if parsed.scheme() != route.expected_scheme
         || parsed.host_str() != Some(route.expected_host.as_str())
+        || !route.allows(method, parsed.path())
     {
         write_error(&mut stream, 403, "Forbidden");
         return;
@@ -381,27 +428,15 @@ fn handle_connection(mut stream: TcpStream, routes: &HashMap<&'static str, Route
             || k.eq_ignore_ascii_case("x-goog-api-client")
     };
     let auth_value = format!("{}{}", route.header_prefix, route.secret.expose_secret());
-    let response = if method == "POST" {
-        let mut req = client
-            .post(parsed.as_str())
-            .header(route.header_name, &auth_value);
-        for (k, v) in &headers {
-            if forwarded_headers(k) {
-                req = req.header(k, v);
-            }
+    let mut req = client
+        .post(parsed.as_str())
+        .header(route.header_name, &auth_value);
+    for (k, v) in &headers {
+        if forwarded_headers(k) {
+            req = req.header(k, v);
         }
-        req.send(&body[..])
-    } else {
-        let mut req = client
-            .get(parsed.as_str())
-            .header(route.header_name, &auth_value);
-        for (k, v) in &headers {
-            if forwarded_headers(k) {
-                req = req.header(k, v);
-            }
-        }
-        req.call()
-    };
+    }
+    let response = req.send(&body[..]);
 
     let Ok(mut resp) = response else {
         write_error(&mut stream, 502, "Bad Gateway");

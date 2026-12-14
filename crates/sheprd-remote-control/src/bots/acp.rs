@@ -17,7 +17,7 @@ use super::{
     AgentInfo, Backend, Error, Result, Runtime, Turn,
     credentials::Credentials,
     proxy::AuthProxy,
-    sandbox::{self, ChildGuard, DeadlineWriter, TurnSandbox},
+    sandbox::{self, ChildGuard, DeadlineWriter, NetworkPolicy, TurnSandbox},
 };
 use serde_json::{Value, json};
 use sheprd_chat_protocol::Agent;
@@ -97,6 +97,8 @@ pub(super) fn answer(
             &[],
             false,
             true,
+            NetworkPolicy::Unrestricted,
+            false,
             true,
         )?;
         return run_acp_command(cmd, &turn_sandbox.cwd, &runtime.model, &prompt, TIMEOUT);
@@ -114,11 +116,13 @@ pub(super) fn answer(
                     runtime.is_guest,
                     true,
                 )?;
+                let network = auth.network_policy();
                 return run_claude_cli(
                     &claude,
                     &turn_sandbox,
                     &path,
                     &auth.env,
+                    network,
                     system,
                     &runtime.model,
                     &prompt,
@@ -131,11 +135,13 @@ pub(super) fn answer(
                 let prompt = format_conversation(system, turns, question);
                 let auth =
                     prepare_agent_auth(Agent::Codex, &turn_sandbox, creds, runtime.is_guest, true)?;
+                let network = auth.network_policy();
                 return run_codex_cli(
                     &codex,
                     &turn_sandbox,
                     &path,
                     &auth.env,
+                    network,
                     &runtime.model,
                     &prompt,
                     TIMEOUT,
@@ -159,6 +165,7 @@ pub(super) fn answer(
         })
         .ok_or(Error::Model)?;
     let auth = prepare_agent_auth(agent, &turn_sandbox, creds, runtime.is_guest, false)?;
+    let network = auth.network_policy();
     let prompt = format_conversation(system, turns, question);
     let cmd = sandbox::build_command(
         &program,
@@ -169,6 +176,8 @@ pub(super) fn answer(
         &auth.env,
         false,
         false,
+        network,
+        runtime.is_guest,
         true,
     )?;
     run_acp_command(cmd, &turn_sandbox.cwd, &runtime.model, &prompt, TIMEOUT)
@@ -185,9 +194,17 @@ fn proxy_providers(agent: Agent) -> &'static [Backend] {
 }
 
 pub(super) struct PreparedAuth {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) proxy: Option<AuthProxy>,
     pub(super) env: Vec<(String, String)>,
+}
+
+impl PreparedAuth {
+    pub(super) fn network_policy(&self) -> NetworkPolicy {
+        match &self.proxy {
+            Some(proxy) => NetworkPolicy::LoopbackPortOnly(proxy.addr().port()),
+            None => NetworkPolicy::Unrestricted,
+        }
+    }
 }
 
 /// Prepares authentication for a sandboxed built-in agent turn without ever
@@ -438,6 +455,7 @@ fn run_claude_cli(
     turn_sandbox: &TurnSandbox,
     path: &OsStr,
     safe_env: &[(String, String)],
+    network: NetworkPolicy,
     system: &str,
     model: &str,
     prompt: &str,
@@ -474,6 +492,8 @@ fn run_claude_cli(
         safe_env,
         true,
         false,
+        network,
+        false,
         true,
     )?;
     let deadline = Instant::now() + timeout;
@@ -508,6 +528,7 @@ fn run_codex_cli(
     turn_sandbox: &TurnSandbox,
     path: &OsStr,
     safe_env: &[(String, String)],
+    network: NetworkPolicy,
     model: &str,
     prompt: &str,
     timeout: Duration,
@@ -567,6 +588,8 @@ fn run_codex_cli(
         path,
         safe_env,
         false,
+        false,
+        network,
         false,
         false,
     )?;

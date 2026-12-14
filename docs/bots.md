@@ -49,10 +49,17 @@ apply. Sending, deleting, inviting and revoking stay in the interactive UI.
     stdin writes, and full process-tree teardown (Unix process groups and
     Windows Job Objects). When a matching provider API key is saved in Bots or
     set in the host environment, Sheprd starts an ephemeral loopback auth proxy
-    so the real API key never enters the sandboxed process; when no API key is
-    configured, single-agent host OAuth files are staged into the turn's
-    ephemeral `HOME` only for tool-disabled CLIs or owner-only turns (shared
-    guest turns on tool-capable ACP agents require a proxied API key). For `claude`,
+    that forwards only model inference endpoints (blocking provider file, batch,
+    and account endpoints) so the real API key never enters the sandboxed
+    process. On macOS, proxied turns also deny all network access except
+    outbound connections to that exact loopback proxy port (blocking cloud
+    metadata, other loopback services such as Ollama, LAN, and internet hosts);
+    on Linux, guest turns on tool-capable ACP agents fail closed because
+    `bwrap --unshare-net` cannot simultaneously reach the host loopback proxy
+    (use Claude CLI, Codex CLI, or a direct model provider on Linux). When no
+    API key is configured, single-agent host OAuth files are staged into the
+    turn's ephemeral `HOME` only for tool-disabled CLIs or owner-only turns
+    (shared guest turns on tool-capable ACP agents require a proxied API key). For `claude`,
     Sheprd passes `--restricted --tools "" --strict-mcp-config --disable-slash-commands --permission-mode dontAsk --no-session-persistence`
     (disabling all built-in tools); for `codex`, Sheprd disables shell/app/browser
     tools (`--disable shell_tool --disable unified_exec --disable apps --disable browser_use --disable computer_use -c approval_policy="never" --sandbox read-only --ephemeral --ignore-user-config --ignore-rules`)

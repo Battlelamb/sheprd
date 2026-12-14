@@ -78,5 +78,3 @@ ALSA for audio, and `wl-paste` (Wayland) or `xclip` (X11) for terminal paste.
 ## License
 
 [Apache-2.0](LICENSE) · [Notices](NOTICE) · [Protocol attribution](crates/sheprd-protocol/NOTICE.md)
-
-Sheprd is an independent project, unaffiliated with [Herdr](https://herdr.dev/).

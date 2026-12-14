@@ -471,30 +471,39 @@ fun WorkspaceDetailScreen(
     }
 
     if (renaming && workspace != null) {
-        val namerPane = workspace.chats.firstOrNull { it.summary?.connected == true }?.pane
+        val namerPane = workspace.chats.filter { it.summary?.connected == true }
+            .maxByOrNull { maxOf(it.summary?.turnStartedMs ?: 0L, it.summary?.lastTurnEndedMs ?: 0L) }?.pane
+        val namingScope = rememberCoroutineScope()
+        var asking by remember { mutableStateOf(false) }
+        var namingError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { renaming = false },
             title = { Text("Rename Workspace") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true, label = { Text("Name") })
+                    OutlinedTextField(value = newName, onValueChange = { newName = it; namingError = null }, enabled = !asking, singleLine = true, label = { Text("Name") })
                     if (namerPane != null) {
-                        TextButton(onClick = {
-                            scope.launch {
+                        TextButton(enabled = !asking, onClick = {
+                            asking = true
+                            namingError = null
+                            namingScope.launch {
                                 fleet.suggestWorkspaceTitle(PaneKey(key.device, namerPane))
                                     .onSuccess { suggested -> newName = suggested }
+                                    .onFailure { namingError = it.message ?: "Could not suggest a name." }
+                                asking = false
                             }
                         }) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Ask Agent for Name")
+                            Text(if (asking) "Asking for a name…" else "Ask Agent for Name")
                         }
                     }
+                    namingError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = newName.isNotBlank(),
+                    enabled = !asking && newName.isNotBlank(),
                     onClick = {
                         renaming = false
                         scope.launch {

@@ -6,14 +6,17 @@ use sheprd_github::{Server, Tokens};
 use sheprd_review::{
     ChatInsights, Finding, FindingStatus, PullRequestTarget, model::title_from_body,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+// Match the automation reader's bound, with one deadline for the whole PR.
+const MAX_THREAD_PAGES: usize = 20;
 
 // i18n: data
-const QUERY: &str = r#"query($owner:String!, $repo:String!, $number:Int!) {
+const QUERY: &str = r#"query($owner:String!, $repo:String!, $number:Int!, $after:String) {
   repository(owner:$owner, name:$repo) {
     pullRequest(number:$number) {
-      reviewThreads(first:100) {
-        pageInfo { hasNextPage }
+      reviewThreads(first:100, after:$after) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           isResolved path line startLine originalLine originalStartLine
           comments(first:1) { nodes { author { __typename login } url body } }
@@ -34,6 +37,7 @@ struct Threads {
 #[serde(rename_all = "camelCase")]
 struct PageInfo {
     has_next_page: bool,
+    end_cursor: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +61,13 @@ struct Comments {
 struct Comment {
     author: Option<Author>,
     url: String,
-    body: String,
+    #[serde(rename = "body", deserialize_with = "comment_title")]
+    title: String,
+}
+
+// Retain only the bounded title when collecting many pages.
+fn comment_title<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    String::deserialize(deserializer).map(|body| title_from_body(&body))
 }
 
 #[derive(Deserialize)]
@@ -67,37 +77,72 @@ struct Author {
     login: String,
 }
 
-fn read(tokens: &Tokens, target: &PullRequestTarget) -> Option<Threads> {
+impl Author {
+    fn is_greptile(&self) -> bool {
+        // Only GitHub App bots, with the same logins as sheprd-automate.
+        self.kind == "Bot" // i18n: data
+            && ["greptile", "greptile[bot]", "greptile-apps", "greptile-apps[bot]"]
+                .iter().any(|login| self.login.eq_ignore_ascii_case(login))
+    }
+}
+
+fn read(tokens: &Tokens, target: &PullRequestTarget) -> Option<Vec<Thread>> {
     let (owner, repo) = target.repository.split_once('/')?;
     let token = tokens.for_owner(&Server::GitHub, owner)?;
-    let mut response = sheprd_github::graphql(
-        "chat_reviews",
-        token,
-        QUERY,
-        json!({"owner":owner, "repo":repo, "number":target.pr_number}),
-        Duration::from_secs(10),
-        || false,
-        &mut None,
-    )
-    .inspect_err(|error| tracing::debug!(category="reviews", %error, "Thread lookup failed"))
-    .ok()?;
-    serde_json::from_value(response["data"]["repository"]["pullRequest"]["reviewThreads"].take())
+    let deadline = Instant::now() + Duration::from_secs(30);
+    collect_threads(|after| {
+        let timeout = deadline.checked_duration_since(Instant::now())?;
+        let mut response = sheprd_github::graphql(
+            "chat_reviews",
+            token,
+            QUERY,
+            json!({"owner":owner, "repo":repo, "number":target.pr_number, "after":after}),
+            timeout.min(Duration::from_secs(10)),
+            || false,
+            &mut None,
+        )
+        .inspect_err(|error| tracing::debug!(category="reviews", %error, "Thread lookup failed"))
+        .ok()?;
+        serde_json::from_value(
+            response["data"]["repository"]["pullRequest"]["reviewThreads"].take(),
+        )
         .ok()
+    })
+}
+
+// A later page can disambiguate an ID or invalidate a seemingly unique
+// range match. Never apply a partial set, even if a later request fails.
+fn collect_threads(mut page: impl FnMut(Option<&str>) -> Option<Threads>) -> Option<Vec<Thread>> {
+    let mut threads = Vec::new();
+    let mut after = None;
+    for _ in 0..MAX_THREAD_PAGES {
+        let Threads { page_info, nodes } = page(after.as_deref())?;
+        threads.extend(nodes.into_iter().filter(Thread::is_greptile));
+        if !page_info.has_next_page {
+            return Some(threads);
+        }
+        let cursor = page_info.end_cursor?;
+        if cursor.is_empty() || after.as_ref() == Some(&cursor) {
+            return None;
+        }
+        after = Some(cursor);
+    }
+    None
 }
 
 impl Thread {
+    fn is_greptile(&self) -> bool {
+        self.comments
+            .nodes
+            .first()
+            .and_then(|comment| comment.author.as_ref())
+            .is_some_and(Author::is_greptile)
+    }
+
     fn matches(&self, finding: &Finding) -> bool {
         let Some(comment) = self.comments.nodes.first() else {
             return false;
         };
-        if !comment
-            .author
-            .as_ref()
-            // i18n: data
-            .is_some_and(|a| a.kind == "Bot" && a.login == "greptile-apps")
-        {
-            return false;
-        }
         if let Some(url) = &finding.url
             && url.contains("#discussion_r")
         {
@@ -120,7 +165,7 @@ impl Thread {
         };
         (matches_range(self.original_start_line, self.original_line)
             || matches_range(self.start_line, self.line))
-            && finding.title == title_from_body(&comment.body)
+            && finding.title == comment.title
     }
 }
 
@@ -147,12 +192,7 @@ pub(super) fn reconcile(
             insights.incomplete = true;
             continue;
         };
-        if threads.page_info.has_next_page {
-            // A second match beyond the first page could make a range ambiguous.
-            insights.incomplete = true;
-            continue;
-        }
-        apply(&mut rows, target, &threads.nodes);
+        apply(&mut rows, target, &threads);
     }
     rows.append(&mut insights.security_findings);
     insights.set_findings(rows);

@@ -1,4 +1,6 @@
-use crate::reviews::threads::{Thread, apply, reconcile};
+use crate::reviews::threads::{
+    Author, MAX_THREAD_PAGES, PageInfo, Thread, Threads, apply, collect_threads, reconcile,
+};
 use serde_json::json;
 use sheprd_review::{
     ChatInsights, Finding, FindingKind, FindingStatus, PullRequestTarget, Severity,
@@ -114,4 +116,96 @@ fn ambiguous_threads_security_and_unrelated_reports_are_untouched() {
     reconcile(&mut insights, &[target()], None);
     assert!(insights.incomplete);
     assert_eq!(insights.total_open(), 6);
+}
+
+fn page(nodes: Vec<Thread>, next: Option<&str>) -> Threads {
+    Threads {
+        nodes,
+        page_info: PageInfo {
+            has_next_page: next.is_some(),
+            end_cursor: next.map(str::to_owned),
+        },
+    }
+}
+
+#[test]
+fn trusted_bot_on_later_page_resolves_and_reopens_the_discussion() {
+    for login in [
+        "greptile",
+        "Greptile[bot]",
+        "greptile-apps",
+        "greptile-apps[bot]",
+    ] {
+        let (mut finding, mut thread) = pair("file", "Title", 1, 2);
+        finding.url = Some(thread.comments.nodes[0].url.clone());
+        finding.line_start = None;
+        thread.comments.nodes[0].author = Some(Author {
+            kind: "Bot".into(),
+            login: login.into(),
+        });
+        let mut pages = [page(Vec::new(), Some("cursor")), page(vec![thread], None)].into_iter();
+        let mut cursors = Vec::new();
+        let Some(mut threads) = collect_threads(|after| {
+            cursors.push(after.map(str::to_owned));
+            pages.next()
+        }) else {
+            panic!("expected complete thread pages");
+        };
+        assert_eq!(cursors, [None, Some("cursor".into())]);
+        let mut rows = vec![finding];
+        apply(&mut rows, &target(), &threads);
+        assert_eq!(rows[0].status, FindingStatus::Addressed);
+        threads[0].is_resolved = false;
+        apply(&mut rows, &target(), &threads);
+        assert_eq!(rows[0].status, FindingStatus::Open);
+    }
+}
+
+#[test]
+fn all_pages_participate_in_uniqueness_and_only_bot_logins_count() {
+    let (finding, thread) = pair("file", "Title", 1, 2);
+    let (_, mut second) = pair("file", "Title", 1, 2);
+    second.comments.nodes[0].url.push('9');
+    let mut first = vec![thread];
+    for (kind, login) in [
+        ("User", "greptile"),
+        ("Bot", "not-greptile"),
+        ("User", "greptile-apps"),
+    ] {
+        let (_, mut other) = pair("file", "Title", 1, 2);
+        other.comments.nodes[0].author = Some(Author {
+            kind: kind.into(),
+            login: login.into(),
+        });
+        first.push(other);
+    }
+    let mut pages = [page(first, Some("more")), page(vec![second], None)].into_iter();
+    let Some(threads) = collect_threads(|_| pages.next()) else {
+        panic!("expected both pages");
+    };
+    assert_eq!(threads.len(), 2);
+    let mut rows = vec![finding];
+    apply(&mut rows, &target(), &threads);
+    assert_eq!(rows[0].status, FindingStatus::Open);
+}
+
+#[test]
+fn incomplete_or_nonprogressing_pages_never_return_partial_matches() {
+    let (_, thread) = pair("file", "Title", 1, 2);
+    let mut first = Some(page(vec![thread], Some("next")));
+    assert!(collect_threads(|_| first.take()).is_none());
+    let mut broken = page(Vec::new(), None);
+    broken.page_info.has_next_page = true;
+    let mut missing_cursor = Some(broken);
+    assert!(collect_threads(|_| missing_cursor.take()).is_none());
+    assert!(collect_threads(|_| Some(page(Vec::new(), Some("same")))).is_none());
+    let mut count = 0;
+    assert!(
+        collect_threads(|_| {
+            count += 1;
+            Some(page(Vec::new(), Some(&count.to_string())))
+        })
+        .is_none()
+    );
+    assert_eq!(count, MAX_THREAD_PAGES);
 }

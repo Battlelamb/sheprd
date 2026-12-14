@@ -239,6 +239,9 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     crate::endpoint::watch_network();
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     crate::app_badge::install(cx);
+    // A Dock quit can arrive before any virtual machine has started.
+    #[cfg(target_os = "macos")]
+    crate::machine::install_quit(cx);
     cx.on_action(|_: &Quit, cx| crate::machine::request_quit(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());

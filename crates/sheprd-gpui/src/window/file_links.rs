@@ -16,6 +16,8 @@
 mod chat;
 mod text;
 
+pub(crate) use text::hold_editor_quit;
+
 use crate::SheprdWindow;
 use crate::editor::EditorTarget;
 use crate::terminal::{PaneLink, RowTarget, pane_link_at};

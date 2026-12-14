@@ -137,13 +137,14 @@ impl Document {
                         document: self,
                         theme,
                         saving: false,
+                        quit_after_save: false,
                         prompting: false,
                         error: None,
                     }
                 });
                 let weak = editor.downgrade();
                 window.on_window_should_close(cx, move |window, cx| {
-                    weak.update(cx, |editor, cx| editor.should_close(window, cx))
+                    weak.update(cx, |editor, cx| editor.should_close(false, window, cx))
                         .unwrap_or(true)
                 });
                 editor
@@ -160,6 +161,21 @@ impl Document {
     }
 }
 
+/// Ask about one file at a time. A discard resumes the quit and checks
+/// every remaining editor again. Keeping the file open cancels the quit.
+pub(crate) fn hold_editor_quit(cx: &mut App) -> bool {
+    cx.windows()
+        .into_iter()
+        .filter_map(|window| window.downcast::<Editor>())
+        .any(|handle| {
+            handle
+                .update(cx, |editor, window, cx| {
+                    !editor.should_close(true, window, cx)
+                })
+                .unwrap_or(true)
+        })
+}
+
 struct Editor {
     input: Entity<MultilineInput>,
     document: Document,
@@ -167,6 +183,7 @@ struct Editor {
     revision: usize,
     theme: Theme,
     saving: bool,
+    quit_after_save: bool,
     prompting: bool,
     error: Option<String>,
 }
@@ -216,7 +233,7 @@ impl Editor {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.saving || !self.dirty(cx) || self.input.read(cx).is_composing() {
+        if self.saving || self.prompting || !self.dirty(cx) || self.input.read(cx).is_composing() {
             return;
         }
         self.saving = true;
@@ -229,8 +246,14 @@ impl Editor {
             let result = writing.await;
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
+                let quit = std::mem::take(&mut this.quit_after_save);
                 match result {
-                    Ok(text) => this.document.text = text,
+                    Ok(text) => {
+                        this.document.text = text;
+                        if quit {
+                            crate::machine::request_quit(cx);
+                        }
+                    }
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                         this.error = Some(fl!("chat-text-conflict"))
                     }
@@ -244,12 +267,19 @@ impl Editor {
         .detach();
     }
 
-    fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.saving || self.prompting {
+    fn should_close(&mut self, quit: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.saving {
+            self.quit_after_save |= quit;
+            return false;
+        }
+        if self.prompting {
             return false;
         }
         if !self.dirty(cx) {
             return true;
+        }
+        if quit {
+            window.activate_window();
         }
         self.prompting = true;
         let answer = window.prompt(
@@ -264,10 +294,13 @@ impl Editor {
         );
         cx.spawn_in(window, async move |this, cx| {
             let discard = answer.await == Ok(1);
-            let _ = this.update_in(cx, |this, window, _| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.prompting = false;
                 if discard {
                     window.remove_window();
+                    if quit {
+                        crate::machine::request_quit(cx);
+                    }
                 }
             });
         })
@@ -276,7 +309,7 @@ impl Editor {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.should_close(window, cx) {
+        if self.should_close(false, window, cx) {
             window.remove_window();
         }
     }
@@ -440,6 +473,52 @@ mod tests {
         ] {
             fs::write(&path, bytes).unwrap();
             assert!(Document::read(path.clone()).is_none());
+        }
+    }
+
+    #[gpui::test]
+    fn quitting_prompts_for_each_dirty_editor_and_cancel_keeps_the_draft(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (view, main) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+        for name in ["one.txt", "two.txt"] {
+            let path = dir.path().join(name);
+            fs::write(&path, "saved").unwrap();
+            let doc = Document::read(path).unwrap();
+            main.update(|_, cx| view.update(cx, |view, cx| doc.open(view, cx)));
+            main.run_until_parked();
+        }
+        assert!(!main.update(|_, cx| crate::window::hold_editor_quit(cx)));
+        let editors = main
+            .windows()
+            .into_iter()
+            .filter_map(|handle| handle.downcast::<Editor>())
+            .collect::<Vec<_>>();
+        assert_eq!(editors.len(), 2);
+        for handle in &editors {
+            let mut editor = VisualTestContext::from_window((*handle).into(), main);
+            editor.simulate_input("draft ");
+        }
+        // Quit can be dispatched while the editor window is itself borrowed.
+        let mut active = VisualTestContext::from_window(editors[0].into(), main);
+        active.update(|_, cx| crate::machine::request_quit(cx));
+        active.run_until_parked();
+        assert!(active.has_pending_prompt());
+        active.simulate_prompt_answer(&crate::i18n::fl!("chat-text-discard"));
+        active.run_until_parked();
+        assert_eq!(main.windows().len(), 2);
+        assert!(main.has_pending_prompt());
+        main.simulate_prompt_answer(&crate::i18n::fl!("chat-text-cancel"));
+        main.run_until_parked();
+        assert!(!main.has_pending_prompt());
+        main.update(|_, cx| {
+            let remaining = editors
+                .iter()
+                .find_map(|handle| handle.read(cx).ok())
+                .unwrap();
+            assert_eq!(remaining.input.read(cx).text(), "draft saved");
+        });
+        for name in ["one.txt", "two.txt"] {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), "saved");
         }
     }
 

@@ -1628,8 +1628,10 @@ Small UTF-8 text attachments (up to 128 KiB) open in Sheprd’s text editor.
 Use **Save** or Cmd-S (Ctrl-S on Windows and Linux) to write changes to the
 original file. If another program has changed it, the editor keeps your edits
 open and warns you. Edits that exceed the limit leave your text and undo
-history intact. Other attachments keep their system opener. Inline links
-to source files and links with a line number keep your configured opener.
+history intact. Quitting asks about each unsaved file. **Keep editing** cancels
+the quit and leaves that draft open. Other attachments keep their system
+opener. Inline links to source files and links with a line number keep your
+configured opener.
 Remote paths stay readable without opening a same-named local file.
 
 ## Implementation and bounds

@@ -180,13 +180,7 @@ pub(super) fn prompt(terminal: &Terminal, prompt: &str) -> Result<(), Error> {
 pub(super) fn alone<'a>(mut names: impl Iterator<Item = &'a str>) -> Agent {
     names
         .next()
-        .and_then(|name| {
-            Agent::ALL
-                .iter()
-                .copied()
-                .find(|agent| agent.display_name() == name || agent.name() == name)
-        })
-        .filter(|agent| one_shot::answers_alone(*agent))
+        .map(one_shot::agent_for)
         .unwrap_or(Agent::Claude)
 }
 

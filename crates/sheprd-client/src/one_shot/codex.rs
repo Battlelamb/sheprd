@@ -32,6 +32,10 @@ pub fn stdin_args() -> Vec<OsString> {
         "--ephemeral",
         "--skip-git-repo-check",
         "--json",
+        // Skip AGENTS.md discovery. Even starting the filesystem helper
+        // to look for it fails under the no-files profile on macOS.
+        "-c",
+        "project_doc_max_bytes=0",
         "-c",
         &profile,
         "-c",

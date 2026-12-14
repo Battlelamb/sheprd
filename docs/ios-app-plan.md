@@ -491,12 +491,15 @@ app learns the pane it should open:
   the agent can take up to 30 s. A refusal, such as a busy agent or one
   Herdr reports no session for, is a `409` whose `error` the phone shows;
   every refusal comes before the agent is touched, and leaves it running.
-- `POST /api/v2/chat/{pane}/summarize` asks Claude, run once on its own,
-  where the chat stands, from the end of its transcript, whatever the
-  chat's agent: Codex and Gemini cannot run without tools or MCP servers.
-  Claude runs with no tools, no MCP server, only the user's own settings,
-  and no saved session, in a fresh private folder and its own process
-  group, which ends with it; it is stopped after 90 s. Nothing reaches the
+- `POST /api/v2/chat/{pane}/summarize` asks an isolated agent to summarize the end
+  of the transcript. Codex chats try Codex first with no file access, project
+  instructions, shell, user configuration, or MCP servers. If it is missing,
+  fails, or gives no answer, Claude gets the same excerpt. Other chats use
+  Claude directly. Claude runs without tools or MCP servers and reads only
+  user settings. Each run uses a fresh private folder, saves no session,
+  and ends its process group on exit. A 90 s timeout stops the request
+  without fallback. A failure names the agent and can report an API status
+  or recovery step without exposing raw output. Nothing reaches the
   chat itself. It answers `202` at once, or `400` when nothing was said yet or three summaries are
   already running, and the result reaches every phone as the chat's
   `summary.row_summary` on `home`: `{"state": "pending", "since_ms"}`,

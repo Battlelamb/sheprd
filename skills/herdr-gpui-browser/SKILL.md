@@ -663,6 +663,7 @@ what Sheprd shows or keeps.
 | Your branch's pull request, its checks, and (with your workspace focused) its comments | `sheprd pr`, `sheprd pr checks`, `sheprd pr comments` |
 | Ask to create your branch's pull request without `gh` credentials; focus the local checkout and your core pane first, then the user clicks Create pull request in Sheprd | `sheprd pr create`; only opens the native action, does not submit or return a PR URL; after confirmation use `sheprd pr` and `sheprd chat pr add URL` |
 | Diagnose missing GitHub details: last reported GraphQL quota and rate-limit retry delays | `sheprd pr quota --json` |
+| When asked to merge a GitHub PR in chat, request confirmation through Sheprd's GitHub sign-in on desktop or phone | Use `request_pull_request_merge` on `sheprd-rail` with the exact PR URL. Without MCP, run `sheprd chat rail add merge-N --title 'OWNER/REPO#N' --button 'Merge=merge:https://github.com/OWNER/REPO/pull/N'`. The user still needs to confirm. |
 | Ask the user to merge your branch's pull request (with the stack below it), or to add it to or take it out of the merge queue; they confirm in Sheprd | `sheprd pr merge`, `sheprd pr queue add\|remove` |
 | List the vulnerability reports outsiders filed and the open Dependabot alerts of your repositories, most severe first | `sheprd security --json` |
 | Show the user an alert's or a vulnerability report's page in Sheprd | `sheprd security open OWNER/NAME 42` or `... GHSA-xxxx-xxxx-xxxx` |

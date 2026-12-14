@@ -567,9 +567,8 @@ struct ChatDocument: View {
                 title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
                 subtitle: observer.subtitle,
                 refreshing: observer.stale && observer.problem == nil && model.fleet.signals.connections.contains {
-                    $0.id == key.device && Fleet.isOnline($0.presentedStatus)
+                    $0.id == key.device && $0.isOnline
                 },
-                refreshProblem: observer.problem,
                 favorite: observer.favoriteTarget,
                 canOpenSession: canOpenSession,
                 promptsOnly: filter.promptsOnly,
@@ -605,6 +604,9 @@ struct ChatDocument: View {
                 }
                 if terminal == nil { InboxRecovery(key: key) }
                 authOverlay
+                ChatLinkBanner(device: key.device, problem: observer.problem)
+                    .frame(maxWidth: Self.readableWidth + 40)
+                    .padding(.horizontal, Tokens.Space.xl)
                 if composerTranscript.readOnly && terminal == nil && key.pane.hasPrefix("core:") {
                     MoveNotice(key: key, store: store)
                 } else {
@@ -795,7 +797,6 @@ private struct ChatTopChromeOverlay: View {
     let title: String
     let subtitle: String
     let refreshing: Bool
-    let refreshProblem: String?
     let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let promptsOnly: Bool
@@ -853,10 +854,6 @@ private struct ChatTopChromeOverlay: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
-
-            ChatLinkBanner(device: device, problem: refreshProblem)
-                .frame(maxWidth: ChatDocument.readableWidth + 40)
-                .padding(.horizontal, 14)
 
             if showingMachine, !expandedMachine, let machine = activeMachine {
                 LiveMachineBanner(

@@ -23,12 +23,12 @@ impl OrchestratorView {
         }
         if self.pr.take_settled() {
             if let Some(outcome) = self.pr.outcome()
-                && outcome.merged
-                && let Some(url) = &outcome.url
                 && let Some(shared) = cx.try_global::<crate::pull_request::Shared>()
                 && let Ok(mut store) = shared.0.try_borrow_mut()
             {
-                store.mark_merged(url);
+                for url in &outcome.merged_urls {
+                    store.mark_merged(url);
+                }
             }
             self.refresh();
         }

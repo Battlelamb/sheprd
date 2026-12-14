@@ -102,8 +102,8 @@ workspace or an unknown status clears it. This is native
 (`crates/sheprd-gpui/src/window/edge_light.rs`), not a Luau mod: it follows
 both sides of each macOS window corner and uses square corners in fullscreen.
 
-**Settings > Indicators > Edge Lighting** offers **Show Edge Lighting** to
-switch the perimeter light off entirely. **Auto (status)**, a preset, or a
+It is off by default. **Settings > Indicators > Edge Lighting** offers
+**Show Edge Lighting** to switch the perimeter light on. **Auto (status)**, a preset, or a
 custom `#RRGGBB` color picks its tint; the stroke width (1–12 logical pixels)
 and trail length (5–50% of the perimeter) shape it. Off darkens the edge for
 agent interaction cues too. The same values are available as

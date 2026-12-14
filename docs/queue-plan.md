@@ -62,7 +62,7 @@ The model in `analyze.py` (24 groups for the 112 merges, 1.5 runs per
 group, one nightly run a day; each run costs the measured 339 runner-minutes
 of a full-matrix CI run plus 26 for the iOS and Android checks every train
 needs; releases unchanged) brings the window from 68,015 to 27,272
-runner-minutes, 60% less, or 243 per merged pull request. Compute in the
+runner-minutes, 60% less, or 244 per merged pull request. Compute in the
 local check slots is not counted.
 
 ## Goals

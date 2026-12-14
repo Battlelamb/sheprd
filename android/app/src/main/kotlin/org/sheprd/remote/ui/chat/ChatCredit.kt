@@ -64,8 +64,6 @@ internal fun ChatCreditLine(credit: ChatCredit, modifier: Modifier = Modifier) {
                 pace.line,
                 style = style,
                 color = paceColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }

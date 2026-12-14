@@ -24,8 +24,7 @@ struct CreditLine: View {
                 Text(verbatim: pace.line)
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(paceColor(pace))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

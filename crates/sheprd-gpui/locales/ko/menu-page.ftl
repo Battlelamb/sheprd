@@ -69,7 +69,6 @@ menu-page-tab = 탭
 menu-page-teleport = Teleport
 menu-page-themes = 테마
 menu-page-version-mismatch = 버전 불일치
-menu-page-welcome-back = 다시 오신 것을 환영합니다
 menu-page-workspace = 워크스페이스
 menu-page-trust-worktree-script = 워크트리 스크립트 신뢰
 menu-page-usage = { $provider } 사용량

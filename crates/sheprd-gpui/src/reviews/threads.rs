@@ -139,22 +139,10 @@ impl Thread {
             .is_some_and(Author::is_greptile)
     }
 
-    fn matches(&self, finding: &Finding) -> bool {
+    fn matches_location(&self, finding: &Finding) -> bool {
         let Some(comment) = self.comments.nodes.first() else {
             return false;
         };
-        if let Some(url) = &finding.url
-            && url.contains("#discussion_r")
-        {
-            return url == &comment.url;
-        }
-        if comment
-            .url
-            .split_once("#discussion_r")
-            .is_some_and(|(_, id)| id == finding.id)
-        {
-            return true;
-        }
         if finding.file_path.as_ref() != Some(&self.path) {
             return false;
         }
@@ -167,6 +155,38 @@ impl Thread {
             || matches_range(self.start_line, self.line))
             && finding.title == comment.title
     }
+}
+
+// Repeated reviews can share a title and range. Only consider those
+// weaker matches when no discussion ID matched and no URL was supplied.
+fn matching_thread<'a>(threads: &'a [Thread], finding: &Finding) -> Option<&'a Thread> {
+    let discussion = finding
+        .url
+        .as_deref()
+        .filter(|url| url.contains("#discussion_r"));
+    let mut exact = threads.iter().filter(|thread| {
+        let Some(comment) = thread.comments.nodes.first() else {
+            return false;
+        };
+        if let Some(url) = discussion {
+            return url == comment.url;
+        }
+        comment
+            .url
+            .split_once("#discussion_r")
+            .is_some_and(|(_, id)| id == finding.id)
+    });
+    if let Some(thread) = exact.next() {
+        return exact.next().is_none().then_some(thread);
+    }
+    if discussion.is_some() {
+        return None;
+    }
+    let mut locations = threads
+        .iter()
+        .filter(|thread| thread.matches_location(finding));
+    let thread = locations.next()?;
+    locations.next().is_none().then_some(thread)
 }
 
 fn belongs(f: &Finding, target: &PullRequestTarget) -> bool {
@@ -204,10 +224,7 @@ fn apply(rows: &mut Vec<Finding>, target: &PullRequestTarget, threads: &[Thread]
         if !belongs(row, target) {
             return true;
         }
-        let mut matches = threads.iter().filter(|t| t.matches(row));
-        if let Some(thread) = matches.next()
-            && matches.next().is_none()
-        {
+        if let Some(thread) = matching_thread(threads, row) {
             row.status = if thread.is_resolved {
                 FindingStatus::Addressed
             } else {

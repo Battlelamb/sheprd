@@ -209,3 +209,33 @@ fn incomplete_or_nonprogressing_pages_never_return_partial_matches() {
     );
     assert_eq!(count, MAX_THREAD_PAGES);
 }
+
+#[test]
+fn exact_discussion_wins_over_repeated_ranges_in_either_order() {
+    let (mut finding, resolved) = pair("file", "Repeated", 1, 2);
+    let (_, mut reopened) = pair("file", "Repeated", 1, 2);
+    reopened.comments.nodes[0].url.push('9');
+    reopened.is_resolved = false;
+    let mut threads = [resolved, reopened];
+    for _ in 0..2 {
+        finding.id = "1".into();
+        finding.status = FindingStatus::Open;
+        let mut rows = vec![finding.clone()];
+        apply(&mut rows, &target(), &threads);
+        assert_eq!(rows[0].status, FindingStatus::Addressed);
+
+        finding.id = "19".into();
+        finding.status = FindingStatus::Addressed;
+        let mut rows = vec![finding.clone()];
+        apply(&mut rows, &target(), &threads);
+        assert_eq!(rows[0].status, FindingStatus::Open);
+        threads.reverse();
+    }
+
+    // A provider ID may be unrelated to GitHub's numeric ID.
+    finding.url = Some(threads[0].comments.nodes[0].url.clone());
+    finding.status = FindingStatus::Open;
+    let mut rows = vec![finding];
+    apply(&mut rows, &target(), &threads);
+    assert_eq!(rows[0].status, FindingStatus::Addressed);
+}

@@ -72,8 +72,15 @@ struct PromptTitleRibbon: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-prompt-title")
         .accessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
-        .accessibilityValue(open ? "Expanded" : "Collapsed")
+        .accessibilityValue(Self.headerValue(open: open, refreshing: refreshing))
         .accessibilityHint(open ? "Hides the prompt" : "Shows the whole prompt")
+    }
+
+    static func headerValue(open: Bool, refreshing: Bool) -> String {
+        if refreshing {
+            return open ? String(localized: "Expanded, updating chat") : String(localized: "Collapsed, updating chat")
+        }
+        return open ? String(localized: "Expanded") : String(localized: "Collapsed")
     }
 
     private var panel: some View {

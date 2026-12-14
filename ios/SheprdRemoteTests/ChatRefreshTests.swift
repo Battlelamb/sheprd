@@ -8,6 +8,13 @@ final class ChatRefreshTests: XCTestCase {
     private let key = PaneKey(device: "computer", pane: "chat")
     private let cursor = Cursor(epoch: UUID(), seq: 10)
 
+    func testPromptButtonReportsRefreshAlongsideExpansionToVoiceOver() {
+        XCTAssertEqual(PromptTitleRibbon.headerValue(open: false, refreshing: true), "Collapsed, updating chat")
+        XCTAssertEqual(PromptTitleRibbon.headerValue(open: true, refreshing: true), "Expanded, updating chat")
+        XCTAssertEqual(PromptTitleRibbon.headerValue(open: false, refreshing: false), "Collapsed")
+        XCTAssertEqual(PromptTitleRibbon.headerValue(open: true, refreshing: false), "Expanded")
+    }
+
     func testReopenBeforeDiskWriteFinishesAndAfterRelaunch() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

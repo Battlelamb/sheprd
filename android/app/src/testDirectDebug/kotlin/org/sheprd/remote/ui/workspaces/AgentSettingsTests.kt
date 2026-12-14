@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.workspaces
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -12,13 +13,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -29,12 +31,19 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.sheprd.model.AgentChoice
 import org.sheprd.model.ChatStart
+import org.sheprd.model.Created
+import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.OptionChoice
+import org.sheprd.model.PaneKey
 import org.sheprd.remote.data.AgentStartSetting
 import org.sheprd.remote.data.AppRepository
+import org.sheprd.remote.data.CreationPictures
+import org.sheprd.remote.data.CreationTracker
+import org.sheprd.remote.ui.chat.ChatDrafts
 import org.sheprd.remote.ui.chat.component.composeRule
 import org.sheprd.remote.ui.chat.component.declared
 import org.sheprd.remote.ui.chat.component.shoot
+import org.sheprd.remote.ui.chat.restoreFirstPrompt
 import org.sheprd.remote.ui.theme.SheprdTheme
 
 @RunWith(RobolectricTestRunner::class)
@@ -53,6 +62,25 @@ class AgentSettingsTests {
         thoughtLevels = listOf(OptionChoice("high", "High")), thoughtOption = "reasoning",
         modes = listOf(OptionChoice("agent", "Agent")), modeOption = "permissions",
     )
+
+    @Test
+    fun pictureOnlyPromptTransfersToTheDraftOnlyWhenUnsent() = runTest {
+        val tracker = CreationTracker(backgroundScope, { _, _ -> error("unexpected post") }, { _, _ -> error("unexpected poll") })
+        val uri = Uri.parse("content://photos/1")
+        val key = PaneKey("mac", "picture")
+        val request = NewWorkspaceRequest(cwd = "/repo", agent = "copilot", start = ChatStart(model = "b"), attachments = listOf("1"))
+        for (sent in listOf(true, false)) {
+            var discarded = false
+            val created = Created(pane = "picture", prompted = sent, started = sent)
+            tracker.made("mac", request, null, created, pictures = CreationPictures(listOf(uri)) { discarded = true })
+            val item = tracker.items.value.single()
+            tracker.restoreFirstPrompt(item, created)
+            tracker.dismiss(item.id)
+            assertEquals(sent, discarded)
+            assertEquals(if (sent) emptyList() else listOf(uri), ChatDrafts[key].images)
+            ChatDrafts.clear(key)
+        }
+    }
 
     @Test
     fun removedChoicesAreOmittedAndLegacyModesNeedNoOption() {

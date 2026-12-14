@@ -67,7 +67,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -90,6 +89,7 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.remote.system.prepareSharedImage
 import org.sheprd.remote.ui.chat.ClipboardPictures
 import org.sheprd.model.RecentWorkspace
+import org.sheprd.remote.data.CreationPictures
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
@@ -262,11 +262,9 @@ fun NewWorkspaceSheet(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    // Pasted pictures are the app's own copies: once the sheet goes, sent or
-    // cancelled, they are read or abandoned, so they go too.
-    val leftPictures by rememberUpdatedState(pictures)
+    // Read the live state even if dismissal skips the next recomposition.
     DisposableEffect(Unit) {
-        onDispose { ClipboardPictures.discard(context, leftPictures) }
+        onDispose { ClipboardPictures.discard(context, pictures) }
     }
 
     LaunchedEffect(Unit) {
@@ -384,8 +382,13 @@ fun NewWorkspaceSheet(
             }
             // The form closes once the computer accepts it; a toast follows
             // each step and offers Open when staying on the current screen.
-            val accepted = fleet.startCreation(device, request, autoOpenFrom, onMade = remember)
+            val app = context.applicationContext
+            val localPictures = if (sent.isEmpty()) null else CreationPictures(sent) {
+                ClipboardPictures.discard(app, sent)
+            }
+            val accepted = fleet.startCreation(device, request, autoOpenFrom, pictures = localPictures, onMade = remember)
             if (accepted.getOrNull() == true) {
+                if (localPictures != null) pictures = emptyList()
                 onDismiss()
                 return@launch
             }
@@ -397,8 +400,9 @@ fun NewWorkspaceSheet(
             // An older computer: wait for it here, as before.
             fleet.createWorkspaceResult(device, request).onSuccess { created ->
                 remember()
+                fleet.creations.made(device, request, autoOpenFrom, created, pictures = localPictures)
+                if (localPictures != null) pictures = emptyList()
                 onDismiss()
-                fleet.creations.made(device, request, autoOpenFrom, created)
             }.onFailure {
                 error = it.message ?: "Could not create workspace"
                 busy = false

@@ -898,11 +898,12 @@ class FleetController(
         req: NewWorkspaceRequest,
         origin: String?,
         issue: NewWorkspaceRequest.IssueTask? = req.task,
+        pictures: CreationPictures? = null,
         onMade: () -> Unit = {},
     ): Result<Boolean> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
-            creations.start(device, req, origin, issue, onMade).also { started ->
+            creations.start(device, req, origin, issue, pictures, onMade).also { started ->
                 if (started && req.opens != "shell") recordRecentAgent(req.agent)
             }
         }.onFailure { if (it is CancellationException) throw it }

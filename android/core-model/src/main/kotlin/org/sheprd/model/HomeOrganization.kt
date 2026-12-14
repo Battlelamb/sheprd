@@ -88,7 +88,12 @@ enum class AgentSort(val label: String) {
     WORKSPACE("Workspace"),
     COMPUTER("Computer");
 
-    data class Section(val id: String, val title: String, val items: List<HomeRow>)
+    data class Section(val id: String, val title: String, val items: List<HomeRow>) {
+        val countLabel: String = run {
+            val hosts = if (id == "recent") items.mapTo(mutableSetOf()) { it.computer.device }.size else 0
+            if (hosts > 1) "${items.size} on $hosts hosts" else items.size.toString()
+        }
+    }
 
     companion object {
         fun organize(sort: AgentSort, chats: List<ChatItem>, agents: List<TerminalItem>): List<Section> {

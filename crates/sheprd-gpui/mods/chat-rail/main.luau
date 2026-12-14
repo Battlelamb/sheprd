@@ -5,7 +5,6 @@
 local ui = require("@sheprd/ui")
 
 local MAX_ROWS = 24
-local AUTO_SHOW_ENDED = 5
 
 local function label_or(value, fallback)
 	if type(value) == "string" and value ~= "" then
@@ -14,19 +13,7 @@ local function label_or(value, fallback)
 	return fallback
 end
 
-local function heading(text)
-	return ui.text({ text = text, weight = "bold", tone = "muted", size = "small" })
-end
-
-local function is_folded(state, key, auto_fold)
-	local override = state.folded[key]
-	if override ~= nil then
-		return override
-	end
-	return auto_fold
-end
-
-local function section_header(id, key, title, badge_text, badge_tone, subtitle, folded)
+local function section_header(id, key, title, badge_text, badge_tone, subtitle, folded, action)
 	local row = ui.row({
 		id = id,
 		gap = "small",
@@ -34,11 +21,14 @@ local function section_header(id, key, title, badge_text, badge_tone, subtitle, 
 		expanded = not folded,
 		aria_label = title,
 		msg = { toggle_section = key, folded = folded },
-		heading(title),
+		ui.text({ text = title, weight = "bold", tone = "muted", size = "small", truncate = action ~= nil }),
 		ui.spacer(),
 	})
 	if subtitle then
 		table.insert(row, ui.text({ text = subtitle, tone = "muted", size = "small", truncate = true }))
+	end
+	if action then
+		table.insert(row, action)
 	end
 	table.insert(row, ui.badge({ text = badge_text, tone = badge_tone }))
 	return row
@@ -122,7 +112,7 @@ local function plan_section(state, chat)
 		end
 	end
 
-	local folded = is_folded(state, "plan", false)
+	local folded = state.folded["plan"] == true
 	local badge_tone = if done == total then "success" else "muted"
 	local section = ui.column({ gap = "small" })
 	table.insert(
@@ -198,7 +188,7 @@ local function main_ci_section(state, chat)
 	if not ci then
 		return nil
 	end
-	local folded = is_folded(state, "main_ci", false)
+	local folded = state.folded["main_ci"] == true
 	local section = ui.column({ gap = "small" })
 	table.insert(
 		section,
@@ -251,7 +241,7 @@ local function pull_requests_section(state, chat)
 		return nil
 	end
 	local labels = chat.labels or {}
-	local folded = is_folded(state, "pull_requests", chat.busy)
+	local folded = state.folded["pull_requests"] == true
 	local section = ui.column({ gap = "small" })
 	table.insert(
 		section,
@@ -337,7 +327,7 @@ local function work_section(
 		end
 	end
 
-	local folded = is_folded(state, key, false)
+	local folded = state.folded[key] == true
 	local fallback_summary = if #running > 0
 		then tostring(#running) .. " running"
 		else tostring(#ended) .. " ended"
@@ -350,33 +340,27 @@ local function work_section(
 			table.insert(section, activity_row(item, icon_name, running_word, chat.read_only, labels))
 		end
 		if #ended > 0 then
-			local auto_show = #running == 0 and #ended <= AUTO_SHOW_ENDED
-			local show_ended = state.ended[key]
-			if show_ended == nil then
-				show_ended = auto_show
-			end
-			if #running > 0 or #ended > AUTO_SHOW_ENDED then
-				local fold_text = label_or(ended_label, tostring(#ended) .. " ended")
-				table.insert(
-					section,
-					ui.row({
-						gap = "small",
-						align = "center",
-						expanded = show_ended,
-						aria_label = fold_text,
-						msg = { toggle_ended = key, shown = show_ended },
-						ui.icon({
-							name = if show_ended then "chevron-down" else "chevron-right",
-							tone = "muted",
-						}),
-						ui.text({
-							text = fold_text,
-							tone = "muted",
-							size = "small",
-						}),
-					})
-				)
-			end
+			local show_ended = state.ended[key] == true
+			local fold_text = label_or(ended_label, tostring(#ended) .. " ended")
+			table.insert(
+				section,
+				ui.row({
+					gap = "small",
+					align = "center",
+					expanded = show_ended,
+					aria_label = fold_text,
+					msg = { toggle_ended = key, shown = show_ended },
+					ui.icon({
+						name = if show_ended then "chevron-down" else "chevron-right",
+						tone = "muted",
+					}),
+					ui.text({
+						text = fold_text,
+						tone = "muted",
+						size = "small",
+					}),
+				})
+			)
 			if show_ended then
 				local shown = math.min(#ended, MAX_ROWS)
 				for i = 1, shown do
@@ -522,7 +506,7 @@ local function review_issues_section(state, chat)
 		return nil
 	end
 	local labels = chat.labels or {}
-	local folded = is_folded(state, "greptile", false)
+	local folded = state.folded["greptile"] == true
 	local badge_text = label_or(labels.review_open_count, tostring(total) .. " open")
 	local badge_tone = "muted"
 	for _, item in items do
@@ -547,7 +531,13 @@ local function review_issues_section(state, chat)
 			badge_text,
 			badge_tone,
 			nil,
-			folded
+			folded,
+			if total > 0 then ui.button({
+				id = "chat-rail-review-fix-all",
+				label = label_or(labels.review_fix_all, "Fix all"),
+				tone = "accent",
+				draft_all_reviews = true,
+			}) else nil
 		)
 	)
 	if not folded then
@@ -633,7 +623,7 @@ local function changed_section(state, chat)
 		return nil
 	end
 	local labels = chat.labels or {}
-	local folded = is_folded(state, "changed", chat.busy)
+	local folded = state.folded["changed"] == true
 	local section = ui.column({ gap = "small" })
 	table.insert(
 		section,

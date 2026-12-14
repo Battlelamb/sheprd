@@ -29,6 +29,21 @@ class CoreModelFixtureTests {
     }
 
     @Test
+    fun labelEditsEchoTheOriginalChatAndTerminalTargets() {
+        val event = SheprdJson.decodeFromString<LiveEvent.HomeEvent>(v2Fixture("home.json").readText())
+        val space = event.home.workspaces.first()
+        val chat = space.chats.first()
+        val terminal = space.terminals.first()
+        val chatTarget = requireNotNull(chat.labelTarget)
+        val terminalTarget = requireNotNull(terminal.agent?.labelTarget)
+        assertTrue(chatTarget != terminalTarget)
+        val chatDraft = requireNotNull(AgentLabels.from(HomeRow.Chat(ChatItem(DemoData.studio, space, chat))))
+        val terminalDraft = requireNotNull(AgentLabels.from(HomeRow.AgentTerminal(TerminalItem(DemoData.studio, space, terminal))))
+        assertEquals(chatTarget, chatDraft.copy(agent = listOf("Review")).edit?.target)
+        assertEquals(terminalTarget, terminalDraft.copy(shared = listOf("Review")).edit?.target)
+    }
+
+    @Test
     fun decodesAllV2LiveEventFixtures() {
         val homeEvent = SheprdJson.decodeFromString<LiveEvent>(v2Fixture("home.json").readText())
         assertTrue(homeEvent is LiveEvent.HomeEvent)
@@ -149,6 +164,7 @@ class CoreModelFixtureTests {
     @Test
     fun decodesCreationFixturesAndEncodesDaemonFields() {
         val newOpts = SheprdJson.decodeFromString<NewOptions>(v2Fixture("new.json").readText())
+        assertTrue(newOpts.issueTasks)
         assertTrue(newOpts.agents.any { it.id == "claude" })
         assertEquals(listOf("/Users/me/code/herdr-gpui"), newOpts.recent)
         assertEquals(listOf("/Users/me/code"), newOpts.rootPaths)

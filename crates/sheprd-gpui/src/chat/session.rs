@@ -62,6 +62,9 @@ pub(crate) struct Session {
     acks: VecDeque<(CommandId, Option<Rejection>)>,
     /// The agent the program greeted with, until a transcript names one.
     agent: String,
+    /// An empty replay or agent restart must not turn a conversation back
+    /// into a fresh chat, even if it briefly has no entries.
+    conversation_started: bool,
     /// Turn ends and model or thinking level changes, for the credit ledger.
     credit: crate::usage::ledger::Boundary,
     /// The last change applied, or `None` when the next connection must
@@ -145,6 +148,7 @@ impl Session {
         }
         self.agent = transcript.agent.clone();
         self.transcript = transcript;
+        self.observe_conversation();
         self.cursor = Some(cursor);
         self.revisions.clear();
         self.snapshots = 1;
@@ -197,6 +201,40 @@ impl Session {
     /// Greeted, and holding the program's current transcript.
     pub(crate) fn live(&self) -> bool {
         self.welcomed && self.cursor.is_some()
+    }
+
+    fn observe_conversation(&mut self) {
+        let t = &self.transcript;
+        self.conversation_started |= !t.entries.is_empty()
+            || t.truncated
+            || t.turn.is_some()
+            || !t.queued.is_empty()
+            || t.status == sheprd_chat_protocol::Status::Working
+            || t.session.as_ref().is_some_and(|s| s.continued.is_some());
+    }
+
+    pub(super) fn before_first_prompt(&self) -> bool {
+        !self.conversation_started && !self.sending_prompt()
+    }
+
+    pub(super) fn sending_prompt(&self) -> bool {
+        self.pending
+            .iter()
+            .any(|pending| matches!(pending.command, Command::Prompt { .. }))
+    }
+
+    /// A prompt can be in flight before either daemon reports work, and a
+    /// shell or monitor can outlive the turn that started it.
+    pub(crate) fn blocks_cleanup(&self) -> bool {
+        let transcript = self.transcript();
+        self.sending_prompt()
+            || !transcript.queued.is_empty()
+            || transcript.turn.is_some()
+            || !matches!(
+                transcript.standing(),
+                sheprd_chat_protocol::Standing::Idle | sheprd_chat_protocol::Standing::Exited
+            )
+            || transcript.still_running() > 0
     }
 
     pub(crate) fn transcript(&self) -> &Transcript {
@@ -454,6 +492,14 @@ impl Session {
             .collect()
     }
 
+    /// The last mode requested, until the program accepts or rejects it.
+    pub(super) fn pending_mode(&self) -> Option<&str> {
+        self.pending
+            .iter()
+            .rev()
+            .find_map(|pending| super::modes::chosen(&self.transcript, &pending.command))
+    }
+
     /// Records `command` as waiting and returns the message that sends it.
     pub(crate) fn submit(&mut self, command: Command) -> Result<ClientMessage> {
         if self.transcript.read_only {
@@ -478,6 +524,7 @@ impl Session {
     pub(crate) fn receive(&mut self, message: ServerMessage) -> Result<bool> {
         let changed = self.apply(message)?;
         if changed {
+            self.observe_conversation();
             let _ = self.credit.observe(&self.transcript);
         }
         Ok(changed)
@@ -710,7 +757,19 @@ impl Session {
                         }
                     }
                 }
-                self.pending.retain(|pending| pending.id != id);
+                // Even a successful acknowledgement clears the home’s pending label.
+                let mut mode_changed = false;
+                self.pending.retain(|pending| {
+                    if pending.id != id {
+                        return true;
+                    }
+                    if rejected.is_none() && matches!(pending.command, Command::Prompt { .. }) {
+                        self.conversation_started = true;
+                    }
+                    mode_changed =
+                        super::modes::chosen(&self.transcript, &pending.command).is_some();
+                    false
+                });
                 self.record_ack(id, rejected);
                 // Another client answering first is how a race ends, not
                 // a failure worth showing.
@@ -718,7 +777,7 @@ impl Session {
                 if shown.is_some() {
                     self.rejection = shown;
                 }
-                Ok(shown.is_some())
+                Ok(mode_changed || shown.is_some())
             }
             ServerMessage::Bye { reason } => Err(Error::Bye(reason)),
         }

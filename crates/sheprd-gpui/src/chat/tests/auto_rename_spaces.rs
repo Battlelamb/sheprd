@@ -61,6 +61,7 @@ fn turn_done(id: u64) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(TurnSummary {
+            patch: None,
             duration_ms: 10,
             ended_ms: None,
             end: TurnEnd::Done,
@@ -73,6 +74,7 @@ fn turn_cancelled(id: u64) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Turn(TurnSummary {
+            patch: None,
             duration_ms: 10,
             ended_ms: None,
             end: TurnEnd::Cancelled,

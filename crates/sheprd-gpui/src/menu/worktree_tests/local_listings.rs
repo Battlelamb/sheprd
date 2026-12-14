@@ -27,7 +27,10 @@ fn branches() -> Vec<Branch> {
     ]
 }
 
-fn install_local_listings(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
+pub(in crate::menu) fn install_local_listings(
+    view: &Entity<SheprdWindow>,
+    cx: &mut VisualTestContext,
+) {
     cx.update(|_, cx| {
         view.update(cx, |view, _| {
             let source = view.menu.worktree.as_mut().unwrap();

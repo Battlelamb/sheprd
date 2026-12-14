@@ -161,6 +161,7 @@ fn entries() -> Vector {
             entry: entry(
                 6,
                 EntryKind::Turn(TurnSummary {
+                    patch: None,
                     ended_ms: None,
                     duration_ms: 6000,
                     end: TurnEnd::Done,
@@ -296,6 +297,7 @@ fn session() -> Vector {
         },
         Change::Queue {
             queued: vec![Queued {
+                edit_token: None,
                 guest: None,
                 attachments: vec![sheprd_chat_protocol::Attachment {
                     path: "/tmp/shot.png".into(),
@@ -309,6 +311,7 @@ fn session() -> Vector {
         Change::Clients { count: 2 },
         Change::Session {
             session: Some(SessionInfo {
+                restored_entries: Default::default(),
                 can_steer: false,
                 continued: None,
                 cwd: Some("/work".into()),

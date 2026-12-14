@@ -4,7 +4,7 @@
 //! `CommandId`, so a rejection (such as `AgentFixed` while an initial `--load`
 //! replays) is returned as an error instead of premature success.
 
-use super::{Watches, callers_pane, in_window, not_found, socket};
+use super::{Watches, in_window, not_found, socket, target_pane};
 use crate::control::protocol::{
     Caller, ErrorCode, Response,
     chat::{ModelChoiceInfo, Reply, SWITCH_WAIT_SECONDS, valid_model},
@@ -320,23 +320,6 @@ pub(super) fn serve_parked(
         ),
         cx,
     );
-}
-
-fn target_pane(
-    caller: &Caller,
-    pane: Option<String>,
-    view: &crate::SheprdWindow,
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<crate::SheprdWindow>,
-) -> Option<String> {
-    pane.or_else(|| callers_pane(caller))
-        .or_else(|| view.focused_core_chat_key(window, cx))
-        .or_else(|| {
-            view.live
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.focused_pane_id.clone())
-        })
 }
 
 fn rejection_code(rejection: Rejection) -> ErrorCode {

@@ -19,6 +19,11 @@ struct SpecimenHome: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
+            Section {
+                MoveBanner {}
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
             if let asking = CatalogSamples.asking {
                 Section {
                     AnswerCard(item: asking.item, question: asking.question, open: {})
@@ -33,7 +38,9 @@ struct SpecimenHome: View {
                 if !rows.isEmpty {
                     Section {
                         if !folded.contains(status) {
-                            ForEach(rows) { ChatRowLabel(item: $0) }
+                            ForEach(rows) { item in
+                                WorkspaceRowLabel(unread: item.unread) { ChatRowLabel(item: item) }
+                            }
                         }
                     } header: {
                         SectionHeader(title: title, mark: .status(status), count: rows.count, folded: folded.contains(status)) {

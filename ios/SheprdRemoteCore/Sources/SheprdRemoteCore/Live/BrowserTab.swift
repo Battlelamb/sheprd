@@ -4,6 +4,7 @@ extension Home {
     /// A browser tab the desktop has open in a workspace
     /// (`crates/sheprd-remote-control/src/native/model.rs`).
     public struct Browser: Codable, Hashable, Sendable, Identifiable {
+        public var live: Bool? = nil
         public var tab: String
         public var title: String
         public var kind: Kind
@@ -227,5 +228,35 @@ public enum BrowserTabURL {
         var info = bridged.userInfo
         info[NSLocalizedDescriptionKey] = error.localizedDescription
         return NSError(domain: bridged.domain, code: bridged.code, userInfo: info)
+    }
+}
+
+/// Even an unchanged browser image receives a new, single-use frame number.
+/// A poll owns the input slot through decoding and publishing that number.
+public enum BrowserInput {
+    public static func accepts(_ start: UInt64, current: UInt64, inFlight: Bool, queued: Bool) -> Bool {
+        start != 0 && start == current && !inFlight && !queued
+    }
+}
+
+/// A pinch invalidates the entire overlapping drag, even when one finger
+/// lifts first. Both viewers reset this when SwiftUI cancels the recognizers.
+public struct LiveFrameTouch: Sendable {
+    public private(set) var frame: UInt64?
+    private var pinched = false
+
+    public init() {}
+
+    public mutating func begin(_ stamp: UInt64) {
+        if !pinched && frame == nil { frame = stamp }
+    }
+
+    public mutating func magnify() {
+        frame = nil
+        pinched = true
+    }
+
+    public mutating func reset() {
+        self = Self()
     }
 }

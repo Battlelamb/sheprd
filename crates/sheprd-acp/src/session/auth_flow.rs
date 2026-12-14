@@ -15,6 +15,9 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Takes a pending agent relaunch queued during [`Self::tick`].
     pub(crate) fn take_launch(&mut self) -> Option<Flow> {
+        if self.idle.retiring.is_some() {
+            return None;
+        }
         self.launch.take().map(|agent| Flow::Launch {
             agent,
             harness: self.harness,

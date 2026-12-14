@@ -15,6 +15,155 @@ automations (`[sidebar] automations = false`). Sheprd then leaves the
 section off the activity bar and neither reads nor starts any host's daemon;
 daemons already running keep running their approved scripts.
 
+The same daemon also releases explicitly confirmed [one-time chat
+recoveries](mobile-inbox.md#usage-limits) on its normal tick. Global pause
+blocks new releases. The live chat owns cancellation and execution.
+
+## On a paired phone
+
+In **Workspaces**, open a computer’s menu and choose **Automations**.
+The same row inside a workspace starts with its project selected when
+the computer can match it to a registered checkout. Choose another project,
+**Personal**, or **All projects** on that computer. The phone shows the
+host’s next firing in your local time alongside the schedule and its zone.
+The computer owns the clock, caps, approvals and run records.
+
+| Workspace before | Workspace with Automations | Project and recent outcomes |
+| --- | --- | --- |
+| ![Existing workspace](images/mobile-automations/before.png) | ![Workspace entry](images/mobile-automations/after.png) | ![Automations on Studio](images/mobile-automations/list.png) |
+
+These iPhone simulator examples use a synthetic workspace and script reports.
+The Android app has the same actions in its workspace and computer menus.
+
+- Open a script for its triggers, host plan and last 50 runs. Tap a run for
+  step outcomes and the last 200 lines or 16 KiB per step, whichever fits.
+  Output is filtered for known secrets and control characters. Treat scripts,
+  plans and logs as sensitive. An agent link requires a matching live pane
+  and workspace on that computer.
+- **Run now** asks you to confirm the computer, script, trigger and plan.
+  Select one open workspace for a space trigger. The host passes the selection
+  through `run-now --confirmed-space`. Before running, the scheduler checks
+  the script revision, repository, open workspace, checkout and branch again
+  with the host. If the host is unavailable or the target changed, review the
+  selection again. Update both host and scheduler for this check.
+  A trigger without inputs
+  runs its full action. Use desktop for other inputs, ambiguous checkouts,
+  or scripts that depend on worktree setup commands. Pause and disable affect
+  future firings. Stopping the current run does not undo completed steps.
+- **New automation** builds a notification or agent task from the form.
+  Choose manual, a time and days, an interval, five-field cron, commit or
+  push. PR events in the form send notifications for PRs with agents.
+  Leave the time zone blank for computer time or enter an IANA zone for
+  clock and cron schedules. Review agent permissions, costs and the number
+  of matching spaces, especially when reusing a chat.
+- **Draft with an agent** starts a separate chat in the workspace you choose
+  after you confirm sending your description. It can spend tokens. Copy the
+  Luau reply into the editor. Review the full host-generated plan and source,
+  then save to a registered repository. An unchanged phone template reopens
+  in the form. Custom scripts open as Luau so you can edit their triggers
+  without dropping other steps. Pending, invalid, personal and running scripts
+  need desktop editing. Each save adds a unique revision comment and requires
+  fresh approval on the computer. Saving alone cannot start the script.
+
+### One workspace or conversation
+
+In the iOS or Android editor choose a Claude or Codex chat, then **Run in**
+for manual, interval, time or cron tasks. **Each open workspace** keeps the
+existing space trigger. Selecting a checkout pins the repository, folder
+and branch. Choose **New chat each run** or **Continue** with a particular
+connected native chat. A scheduled prompt can queue behind an active turn.
+A continued chat retains its permissions and context. Selecting a chat
+doesn't grant any new permissions.
+
+The host checks the selection when checking and saving the draft and again
+on each firing. Herdr 1 identifies workspaces by ID and checkout. Herdr 2
+and tmux identify them by open checkout directory. Only unique registered
+checkouts are offered. The phone excludes additional named Herdr 1 sessions
+and WSL sessions because the scheduler cannot route tasks into them.
+A missing destination, changed branch, or changed
+chat session or permission mode pauses scheduling. Restore the original
+target and resume, or edit the destination and review the new revision.
+The host never picks a replacement chat. The chat checks the approved
+session, checkout, agent and permission settings again when accepting a
+scheduled prompt. A watch that finds the chat busy at that point waits
+for another idle opportunity. Older chat programs reject this guarded
+command, so update the computer and restart the chat before resuming.
+Older hosts without destination
+metadata still support the earlier form.
+
+### Watch for changes
+
+In a native chat's activity panel, open Pull requests and choose **Watch
+for changes** for its linked PR. Choose events, review the computer, chat,
+checkout, exact prompt, costs and Luau plan, then save for desktop approval.
+This requires a current same-repository GitHub.com PR, matching local HEAD,
+and GitHub access on the computer. A PR mentioned in conversation alone
+doesn't authorize a watch. The prompt asks the agent to summarize and wait.
+This is an instruction to the agent, not a permissions sandbox.
+
+The phone generates a one-minute interval with one `chat_task` step. This
+uses the existing scheduler, budgets, history and GitHub check/conflict
+predicates. `sheprd.on_pr` still handles open PR conditions. It cannot
+distinguish individual new reviews or reliably report merger or closure.
+The watch reads one PR by number, including its explicit terminal state.
+
+- The first successful read establishes a baseline. A first failure, all
+  checks passing, a new conflict, or new submitted reviews from other
+  accounts can wake the chat. Only the latest 100 reviews for the PR are
+  examined, filtered to the current commit. Review bodies and logs stay
+  out of the prompt. Each update includes the PR number, SHA and status.
+- Repeated snapshots are silent. A busy or queued chat waits with one
+  combined update. A push discards obsolete pending results. The host
+  rechecks GitHub and waits for the checkout to match before sending an
+  open PR update. Closing ends the watch. Merging ends it after the
+  optional final message. It never merges the PR itself.
+- The phone can disconnect. The computer persists the last observations
+  and pending update across daemon restarts. GitHub failures back off
+  from one to fifteen minutes. Eight failed reads, ten consecutive
+  review-only wakes, changed account or uncertain delivery pause the
+  script. A delivery is claimed before sending. A crash can lose a wake
+  to avoid automatically sending it twice. Inspect the chat before resuming.
+- **Manage watch** opens the normal script history. **Stop watching**
+  disables future checks and discards pending events. A message already
+  sent continues. Restarting or resuming establishes a new baseline.
+  **Stop run** only interrupts the current firing. Offline phone actions
+  require reconnecting and confirming again.
+
+Inspect the plan with `sheprd-automate check FILE`, list the step contract
+with `sheprd-automate steps`, and inspect state with
+`sheprd-automate status --json`. Use `sheprd-automate disable SCRIPT` to
+stop a watch on its host. The paired API adds optional target branch and
+conversation metadata and an optional draft binding. Conversation IDs
+are opaque session fingerprints. Keep them and destination paths private.
+
+### Phone API and recovery
+
+The paired device reads `GET /api/v2/automations` (optionally with
+`?script=<id>`) and `GET /api/v2/automations/runs/<id>`. These project
+`sheprd-automate status`, `runs` and `runs show` JSON. The authenticated
+`POST /api/v2/automations/actions` accepts an intent UUID and a typed request
+for run-now, stop, pause, resume, enable, disable, check or save. Check uses
+`sheprd-automate check-draft NAME --json` with the proposed Luau on standard
+input. It returns the source hash, rendered plan and whether the plan uses
+worktree commands. The host verifies the hash and refuses worktree commands.
+Only the installed automation tool loads Luau, so static hosts need no C++
+runtime. An older tool without this command must be updated before drafting.
+The check does not save, approve or run any steps. Save rechecks the approved
+base revision, destination, proposed bytes and plan. Mobile drafts are
+limited to 64 KiB, plans to 128 KiB. There is no mobile approval, repository
+registration, global pause or cap change.
+
+Use an updated computer with the automation tools installed. Demo mode
+and the sidebar opt-out block these calls. Offline summaries can be stale.
+No writes are queued on the phone. If the connection drops while submitting,
+refresh history or inspect the file on the computer before trying again.
+After submission the detail screen checks history up to ten times for a newer
+manual run. It never retries the submission automatically. If the outcome is
+uncertain, check the host history before confirming another run. The computer keeps
+up to 4,096 device-scoped receipts for seven days. Repeating the same intent
+returns its recorded result or an uncertain outcome without resubmitting.
+A new confirmation is a new intent.
+
 ## A script
 
 Scripts live in `.herdr/automations/NAME.luau` in a repository, or in
@@ -272,6 +421,8 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 | `notify("text")` | Post a notification |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open GitHub PRs that have an opened agent tab and prompt matching idle agents (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, or `any`) |
 | `pr_check("ci_passed", { wait?, check?, timeout? })` | In a `for_each = "pr"` trigger, check the pass's pull request: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`. With `wait = "30m"` it asks GitHub again every 30 seconds while the answer is pending (checks running, mergeability unknown, no Greptile review of the commit yet); pending at the end counts as failed. It refreshes `{failed_checks}` and `{greptile_score}` for the steps after it |
+| `pr_land { method?, bypass_queue?, rounds?, ci?, greptile? }` | In a `sheprd.manual` or `sheprd.action` trigger with `for_each = "pr"`, take the PR a person picked until it is merged, prompting its agent only with what there is to fix (below) |
+| `chat_task { cwd, branch, workspace, harness, prompt, chat?, watch? }` | Pin one open checkout and optionally an exact native chat. The phone supplies the opaque chat fingerprint and the optional JSON PR watch selection. See [Watch for changes](#watch-for-changes). |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent pane, herdr-core terminal, or native chat |
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if it is dirty or has diverged |
 | `rail_panel { id, title, cwd?, badge?, pinned?, below_header?, body }` | Add or update a structured panel (progress bar, findings list, checklist, callout, actions, etc.) in the worktree's ACP chat right sidebar; `cwd` defaults to the current pass's worktree or repository |
@@ -282,6 +433,59 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 | `worktree { name, base? }` | Create a worktree |
 
 `pr_agents` expands `{pr_number}`, `{pr_title}`, `{pr_url}`, `{pr_branch}`, `{pr_head_sha}`, `{failed_checks}`, and `{greptile_score}` per matched PR, and deduplicates across runs by `once_per = "commit" | "review" | "none"`. `issue_agents` expands `{issue_number}`, `{issue_title}`, `{issue_body}`, `{issue_url}`, and `{issue_labels}` per selected issue, ranks by `sort = "importance" | "newest" | "oldest" | "most_commented"`, and chains multiple turns when `prompts = { ... }` (or `follow_ups`) is given. Both enforce `agents_per_run`, host `max_agents`, and daily token caps.
+
+### Approving a pull request (`pr_land`)
+
+`pr_land` takes a pull request you approve until it is merged. Running it is
+the approval. Pick a pull request from **+ → Automations → This chat's PR**
+in its chat or with `run-now --pr N`. A
+script that calls it on a schedule, from `sheprd.on_pr`, or without
+`for_each = "pr"` does not load, and a run started for **All open PRs** merges
+nothing. Install the built-in `approve-and-merge` sample to use it:
+
+```lua
+sheprd.manual({ name = "approve-and-merge", title = "Approve & merge", for_each = "pr" }, function()
+  local landed = pr_land { method = "merge", bypass_queue = false, rounds = 6, check = false }
+  notify("PR " .. landed.log_tail)
+end)
+```
+
+| Option | Default | Does |
+| --- | --- | --- |
+| `method` | `"merge"` | `"merge"`, `"squash"` or `"rebase"` |
+| `bypass_queue` | `false` | Merge as an admin, past the merge queue and branch rules (`gh pr merge --admin`). GitHub then refuses nothing, so the checks below are the only ones. `false` waits for the queue to merge it |
+| `rounds` | `6` | The most times it prompts the PR's agent (0 to 16); `agents_per_run` caps it too |
+| `ci` | `true` | Every check of the commit must have run and passed, not only the required ones |
+| `greptile` | `true` | Greptile must give that commit 5/5, and its security review, where there is one, must not advise against merging |
+
+It costs no tokens while it waits. Reading GitHub every 30 seconds, it:
+
+- runs cancelled jobs, and jobs that failed on their network or runner, again,
+  once per commit;
+- asks Greptile for a review when none of the commit comes by itself within 10
+  minutes (3 once CI is done), through `sheprd pr greptile` and your sign-in;
+- resolves the bot conversations the agent pushed a fix for or replied to;
+- merges once two reads in a row, with nothing pending between them, find
+  everything passed, and only the commit it
+  read (`--match-head-commit`).
+
+The agent gets a turn only when there is something to fix. Except for
+conflicts, which keep CI from starting, it waits until every check and review
+is in, then sends one prompt with all of it: the part of each failed log that
+says what went wrong, and the open findings. When the agent pushes nothing, the
+failed jobs run again or Greptile is asked again, once.
+
+It stops and leaves the pull request to you when a person's conversation is
+open, a person replied on a bot's finding, or a reviewer requested changes; when
+the pull request gets a commit other than the one the agent's own checkout made
+in a turn it asked for; when it is a draft, when no check runs, when the agent pushed no
+fix, or after `rounds` prompts. Its line (`log_tail`) says which. A panel in the
+right sidebar of the pull request's chats shows what it waits for and how it
+ended. Running it again is safe: it starts from where the pull request stands.
+
+The agent's tokens, cached input included, count toward `tokens_per_day` and
+the host's `max_tokens_per_day` (10,000,000 unless `config.toml` says more), so
+a long fix may need a higher one.
 
 ### Plan usage
 
@@ -435,7 +639,7 @@ Every command takes `--json`; errors are then `{"ok": false, "message": ...}`.
   "worktree"`) or `sheprd chat rail add --worktree`.
 - Each ACP chat right sidebar also includes an **Automations** section
   showing runs attached to that tab/agent (such as runs started from the
-  composer's automations button or targeted at that pane, with live step
+  composer’s **+** > **Automations** menu or targeted at that pane, with live step
   progress and Stop/Dismiss controls) alongside upcoming scheduled
   automations that apply to the worktree or agent (sorted soonest first with
   countdowns like `in 5 min` and a quick Run button).
@@ -470,6 +674,7 @@ max_agents = 3                # agents automations may run at once
 max_tokens_per_day = 10000000 # every script together
 # terminals = "herdr-core"    # "herdr", "herdr-core" or "tmux" (below)
 # herdr = "/path/to/herdr"    # when not on PATH
+# sheprd = "/path/to/sheprd"  # asks for Greptile reviews in pr_land; when not on PATH
 # herdr_session = "work"      # a Herdr session other than the default
 # herdr_core = "/path/to/herdr-core" # started when no core runs, if not on PATH
 # gh = "/path/to/gh"          # GitHub CLI for pr_agents/issue_agents, if not on PATH

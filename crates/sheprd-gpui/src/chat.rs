@@ -15,6 +15,7 @@
 //! be reached shows its terminal cells as before.
 // i18n: migrated
 
+pub(crate) mod audio;
 mod auto_convert;
 mod background;
 pub(crate) mod brief;
@@ -33,8 +34,10 @@ pub(crate) mod effects;
 mod existing;
 mod glide;
 mod harnesses;
+mod home;
 mod link;
 mod list;
+mod long_form;
 pub(crate) mod main_ci;
 pub(crate) mod modes;
 pub(crate) mod next_steps;

@@ -90,6 +90,7 @@ pub(crate) enum Preference {
     ShowRepositoryIcons(bool),
     ShowMenuBar(bool),
     ShowWindowControls(bool),
+    UseXwayland(bool),
     /// `status_icons`: the set agent status is drawn with.
     StatusIcons(StatusIcons),
     /// `[tab_labels] agent_title`: unnamed tabs show their agent's title.
@@ -126,6 +127,8 @@ pub(crate) enum Preference {
     ClipboardPosition(Option<ClipboardToastPosition>),
     /// `[terminal] padding_x` or `padding_y`: both sides of one axis.
     TerminalPadding(Axis, Sides),
+    SoundEnabled(bool),
+    SoundTheme(SoundTheme),
     /// `[sound] volume`, in percent.
     SoundVolume(u8),
     StatusBar(status_bar::Edit),
@@ -384,6 +387,7 @@ impl Config {
                 Preference::ShowWindowControls(value) => {
                     (None, "show_window_controls", Some(value.into()))
                 }
+                Preference::UseXwayland(value) => (None, "use_xwayland", Some(value.into())),
                 Preference::SmoothScroll(value) => (None, "smooth_scroll", Some(value.into())),
                 Preference::StatusIcons(value) => {
                     (None, "status_icons", Some(value.as_str().into()))
@@ -554,6 +558,12 @@ impl Config {
                 Preference::Remote(edit) => {
                     let (key, value) = edit.entry()?;
                     (Some("remote"), key, Some(value))
+                }
+                Preference::SoundEnabled(enabled) => {
+                    (Some("sound"), "enabled", Some(enabled.into()))
+                }
+                Preference::SoundTheme(theme) => {
+                    (Some("sound"), "theme", Some(theme.as_str().into()))
                 }
                 Preference::SoundVolume(value) => {
                     if value > SoundConfig::MAX_VOLUME {

@@ -27,7 +27,6 @@ pub(crate) enum Page {
     Application,
     /// The one-time offer to move `Herdr.app` to `Sheprd.app`.
     AppRename,
-    AppUpdate,
     /// Approving an automation script, or enabling automations on a host.
     Automation,
     /// The account menu's Azure DevOps tokens, beside GitHub's and GitLab's.
@@ -149,8 +148,6 @@ pub(crate) enum Page {
     Usage(crate::usage::Provider),
     /// A daemon refused the handshake until one side is updated.
     VersionMismatch,
-    /// Suggestions waiting when the person comes back after hours away.
-    WelcomeBack,
     Workspace,
     /// Asks whether to trust a repository's worktree script before it runs.
     WorktreeScript,

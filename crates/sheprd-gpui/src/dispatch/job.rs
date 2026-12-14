@@ -140,6 +140,9 @@ impl Then {
 }
 
 pub(crate) struct Job {
+    /// Only this standalone window may be closed by the response.
+    pub(crate) session: Option<gpui::EntityId>,
+    pub(crate) launch: Option<crate::worktree_landing::Launch>,
     pub(crate) worktree_backend: Option<crate::menu::worktree_backend::Backend>,
     arrival: Option<Dispatched>,
     arrival_deadline: Option<std::time::Instant>,
@@ -184,6 +187,8 @@ impl Job {
             tracing::warn!(%error, "could not start the dispatch worker");
         }
         Self {
+            session: None,
+            launch: None,
             worktree_backend: None,
             arrival: None,
             arrival_deadline: None,
@@ -214,6 +219,45 @@ impl Job {
                     let _ = events.send(Event::Step(step));
                 };
                 then.run(&origin, &destination, &mut report, cancelled)
+            },
+        )
+    }
+
+    /// Resolve HEAD on the dispatch worker, in the source pane's own Git
+    /// directory. Only the resulting object ID goes through the common dir.
+    pub(crate) fn from_checkout(
+        origin: FreshOrigin,
+        destination: HostRepositories,
+        folder: std::path::PathBuf,
+    ) -> Self {
+        Self::spawn(
+            destination.place.label.clone(),
+            origin.repo_label.clone(),
+            move |events, cancelled| {
+                let checkout = sheprd_memory::Checkout::find(&folder)
+                    .map_err(|_| crate::Error::StaleWorkspace)?;
+                if checkout.common_dir != std::path::Path::new(&origin.repo_key) {
+                    return Err(crate::Error::StaleWorkspace);
+                }
+                let git_dir = checkout
+                    .git_dir
+                    .to_str()
+                    .ok_or(crate::Error::StaleWorkspace)?;
+                let base =
+                    teleport::resolve_commit(&origin.place.host, git_dir, "HEAD", cancelled)?;
+                Then::KeptWorktree {
+                    base,
+                    branch: crate::worktree::proposed_branch(),
+                    label: None,
+                }
+                .run(
+                    &origin,
+                    &destination,
+                    &mut |step| {
+                        let _ = events.send(Event::Step(step));
+                    },
+                    cancelled,
+                )
             },
         )
     }
@@ -304,6 +348,8 @@ impl Job {
         let (sender, events) = mpsc::channel();
         let _ = sender.send(Event::Done(result));
         Self {
+            session: None,
+            launch: None,
             worktree_backend: None,
             arrival: None,
             arrival_deadline: None,

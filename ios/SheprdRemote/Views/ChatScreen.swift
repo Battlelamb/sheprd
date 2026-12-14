@@ -14,7 +14,10 @@ struct ChatScreen: View {
     @State private var store: ChatStore?
     @State private var observer: ChatScreenObserver
     @State private var showingSession = false
+    @State private var continuation: ConversationDestination?
+    @State private var historyAfterSession = false
     @State private var showingPanel = false
+    @State private var showingDevices = false
     @State private var showingMachine = false
     @State private var expandedMachine = false
     @State private var machineStream = LiveMachineStream()
@@ -65,7 +68,7 @@ struct ChatScreen: View {
     /// The person sees the chat: its window is in front, unlocked, and no
     /// sheet covers it.
     private var inFront: Bool {
-        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !expandedMachine
+        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine
             && observer.activeQuestion == nil && window?.covered(model) != true
     }
 
@@ -79,6 +82,7 @@ struct ChatScreen: View {
                     composerTranscript: composerTranscript,
                     canOpenSession: observer.terminal == nil,
                     openSession: { showingSession = true },
+                    continueChat: { continuation = ConversationDestination(point: $0, session: store.transcript?.session?.id) },
                     filter: $filter,
                     nearby: nearby,
                     activeMachine: activeMachine,
@@ -96,6 +100,7 @@ struct ChatScreen: View {
                 // here, where it explains why the chat can't load.
                 VStack(spacing: 0) {
                     ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    if let store { OutboxPanel(store: store, online: false) }
                     ContentUnavailableView {
                         Label("Can't show this conversation", systemImage: "text.bubble")
                     } description: {
@@ -109,6 +114,7 @@ struct ChatScreen: View {
             } else {
                 VStack(spacing: 0) {
                     ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    if let store { OutboxPanel(store: store, online: false) }
                     ProgressView("Loading the chat…").frame(maxHeight: .infinity)
                 }
             }
@@ -119,6 +125,11 @@ struct ChatScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .hidesConnectionToast()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let space = observer.workspacePill {
+                LinkedIssue(key: WorkspaceKey(device: key.device, workspace: space.id))
+            }
+        }
         .toolbar {
             // The space pill takes the bar's leading side so the workspace
             // name stays visible alongside the trailing controls.
@@ -137,9 +148,15 @@ struct ChatScreen: View {
             ToolbarItem(placement: .topBarTrailing) { barButtons }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-        .sheet(isPresented: $showingSession) {
+        .modifier(ConversationSheets(key: key, workspace: observer.workspacePill?.id, selection: $continuation))
+        .sheet(isPresented: $showingSession, onDismiss: {
+            if historyAfterSession { historyAfterSession = false; continuation = ConversationDestination() }
+        }) {
             if let store {
-                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit) {
+                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit, history: {
+                    historyAfterSession = true
+                    showingSession = false
+                }) {
                     showingSession = false
                     dismiss()
                 }
@@ -155,13 +172,22 @@ struct ChatScreen: View {
                     .presentationBackground(Color(.systemGroupedBackground))
             }
         }
+        .fullScreenCover(isPresented: $showingDevices) {
+            DeviceViewer(key: key).environment(model)
+        }
         .fullScreenCover(isPresented: $expandedMachine) {
             if let machine = activeMachine {
                 LiveMachineSheet(device: key.device, machine: machine, stream: machineStream)
                     .environment(model)
             }
         }
-        .onChange(of: activeMachine.map { "\($0.name)|\($0.hostId ?? "")" }, initial: true) {
+        .onChange(of: showingMachine) {
+            if !showingMachine { machineStream.recording.stop() }
+        }
+        .onChange(of: activeMachine?.isRunning) {
+            if activeMachine?.isRunning != true { machineStream.recording.stop() }
+        }
+        .onChange(of: activeMachine?.id, initial: true) {
             machineStream.syncTarget(device: key.device, machine: activeMachine)
         }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
@@ -179,6 +205,7 @@ struct ChatScreen: View {
             }
         }
         .onChange(of: scenePhase) {
+            if scenePhase != .active { machineStream.recording.stop() }
             if scenePhase == .active {
                 nearby.update(key, computer: observer.computer, setting: openNearby, model: model)
             } else {
@@ -186,7 +213,7 @@ struct ChatScreen: View {
             }
         }
         .sheet(item: question) { permission in
-            QuestionSheet(key: key, permission: permission)
+            QuestionSheet(key: key, permission: permission).id(permission.question?.fileToken)
                 .environment(model)
         }
         .onAppear {
@@ -245,6 +272,7 @@ struct ChatScreen: View {
             #endif
         }
         .onDisappear {
+            if !expandedMachine { machineStream.recording.stop() }
             observer.detach()
             if let store { model.fleet.closeChat(store) }
             nearby.stop()
@@ -267,8 +295,12 @@ struct ChatScreen: View {
     }
 
     /// How many buttons this chat has besides the three every chat keeps.
+    private var deviceCount: Int {
+        model.fleet.machines.first { $0.id == key.device }?.home?.simulators?.filter { $0.pane == key.pane }.count ?? 0
+    }
+
     private var extraButtons: Int {
-        [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil].count { $0 }
+        [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil, deviceCount > 0].count { $0 }
     }
 
     /// Whether the bar has room for every button and the workspace's name.
@@ -325,6 +357,12 @@ struct ChatScreen: View {
                     .fixedSize()
                     .accessibilityLabel("Open the terminal")
             }
+        }
+        if deviceCount > 0 {
+            Button { showingDevices = true } label: {
+                if inMenu { Label("Devices (\(deviceCount))", systemImage: "iphone.gen3") }
+                else { DeviceCount(count: deviceCount).modifier(BarButtonFrame()) }
+            }.accessibilityLabel("Devices in this chat, \(deviceCount)")
         }
         if let machine = activeMachine {
             if !inMenu {
@@ -394,25 +432,8 @@ struct ChatScreen: View {
     }
 }
 
-struct ContextRing: View {
-    /// How full the context is; nil, an empty ring, before the agent says.
-    var percent: Int?
-    var size: CGFloat = 20
-    var lineWidth: CGFloat = 3
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(.quaternary, lineWidth: lineWidth)
-            Circle().trim(from: 0, to: Double(percent ?? 0) / 100)
-                .stroke((percent ?? 0) > 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: size, height: size)
-        .accessibilityLabel(percent.map { "Context \($0) percent full" } ?? "Session")
-    }
-}
-
 struct ChatDocument: View {
+    @Environment(ChatJumps.self) private var jumps: ChatJumps?
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let key: PaneKey
@@ -421,6 +442,7 @@ struct ChatDocument: View {
     let composerTranscript: Transcript
     let canOpenSession: Bool
     let openSession: () -> Void
+    let continueChat: (ResponsePoint?) -> Void
     @Binding var filter: TurnFilterState
     let nearby: OpenNearbyModel
     let activeMachine: Home.Machine?
@@ -428,8 +450,13 @@ struct ChatDocument: View {
     @Binding var expandedMachine: Bool
     let machineStream: LiveMachineStream
     @State private var problem: String?
+    @State private var editing: QueueEdit?
+    @State private var retained: QueueEdit?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
+    @State private var missingMessage = false
+    @State private var review: ReviewSession?
+    @State private var reviewDraft = TurnReviewDraft()
     /// Scroll chrome published by `ChatTableController` only when a flag flips.
     @State private var chrome = ChatChromeState()
     /// Whether the title's prompt panel is open; its scrim covers the
@@ -454,6 +481,38 @@ struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
+        .task(id: jumps?.request(for: key)?.id) {
+            guard let jumps, let request = jumps.request(for: key) else { return }
+            filter.clear()
+            let found = await chrome.reveal(request.target, in: store, shownTurns: $shownTurns)
+            guard !Task.isCancelled, jumps.finish(request) else { return }
+            missingMessage = !found
+        }
+        .overlay {
+            if chrome.findingMessage {
+                ProgressView("Finding the message…").padding().background(.regularMaterial, in: .rect(cornerRadius: Tokens.Radius.md))
+            }
+        }
+        .alert("Couldn’t find the message", isPresented: $missingMessage) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The message isn’t in the chat history available on this device.")
+        }
+        .sheet(isPresented: Binding(get: { review?.presented == true }, set: { review?.presented = $0 }), onDismiss: {
+            review?.turns = []
+            review?.loading = true
+        }) {
+            if let review { ReviewSheet(session: review, store: store) }
+        }
+        .sheet(item: $editing) { edit in
+            MessageEditor(edit: edit, store: store, fleet: model.fleet) { retained = edit }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let retained {
+                Button("Review unsent edit · This chat only") { editing = retained; self.retained = nil }
+                    .buttonKind(.secondary)
+            }
+        }
         .onChange(of: filter.promptsOnly) { _, now in
             chrome.showTopBars()
             if now {
@@ -520,17 +579,23 @@ struct ChatDocument: View {
                     RunningCapsule(startedMs: observer.turnStartedMs, tools: observer.workingTools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if terminal == nil { InboxRecovery(key: key) }
                 authOverlay
-                Composer(
-                    key: key,
-                    store: store,
-                    transcript: composerTranscript,
-                    destination: terminal == nil ? .chat : .terminal,
-                    credit: observer.credit,
-                    problem: $problem
-                )
-                .frame(maxWidth: Self.readableWidth + 40)
-                .frame(maxWidth: .infinity)
+                if composerTranscript.readOnly && terminal == nil && key.pane.hasPrefix("core:") {
+                    MoveNotice(key: key, store: store)
+                } else {
+                    Composer(
+                        key: key,
+                        store: store,
+                        transcript: composerTranscript,
+                        reviewDraft: reviewDraft,
+                        destination: terminal == nil ? .chat : .terminal,
+                        credit: observer.credit,
+                        problem: $problem, history: { continueChat(nil) }, openSession: openSession
+                    )
+                    .frame(maxWidth: Self.readableWidth + 40)
+                    .frame(maxWidth: .infinity)
+                }
             }
             .animation(.snappy, value: observer.isWorking)
             // The bar is drawn over the chat's own scrim, so it gets its own.
@@ -552,6 +617,18 @@ struct ChatDocument: View {
         let terminal = observer.terminal
         let openURL = openURL
         return ChatTableController.Actions(
+            fork: { continueChat($0) },
+            review: { id in
+                guard let workspace = observer.workspacePill?.id else {
+                    problem = "Workspace unavailable. Reconnect to review changes."
+                    return
+                }
+                if review?.epoch != store.cursor?.epoch || review?.pane != key || review?.key.workspace != workspace {
+                    review = ReviewSession(store: store, draft: reviewDraft, observer: observer, workspace: workspace, selected: id)
+                }
+                review?.selected = id
+                review?.presented = true
+            },
             openURL: { openURL($0) },
             togglePeek: { turnId in
                 withAnimation(.snappy(duration: 0.34)) {
@@ -574,6 +651,10 @@ struct ChatDocument: View {
             },
             loadEarlier: { shownTurns += 10 },
             sendNow: { sendNow($0) },
+            editQueued: { row in
+                if retained != nil { problem = "Review or discard your unsent edit first." }
+                else { editing = QueueEdit(queued: row) }
+            },
             unqueue: { unqueue($0) },
             sendChatReply: { text in
                 if terminal != nil {
@@ -889,71 +970,6 @@ private struct ChatJumpButtonOverlay: View {
         .allowsHitTesting(shown)
         .accessibilityHidden(!shown)
         .animation(.snappy, value: shown)
-    }
-}
-
-/// The latest prompt, three lines at most, over the top of the chat while
-/// its heading is scrolled away; a tap scrolls back to it.
-struct PinnedPrompt: View {
-    static let anchor = "latest-prompt"
-    let text: String
-    let reveal: () -> Void
-
-    var body: some View {
-        Button(action: reveal) {
-            HStack(alignment: .top, spacing: 10) {
-                Rectangle().fill(.tint).frame(width: 3)
-                Text(text).font(.subheadline.weight(.semibold)).lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .chatBarGlass(.rect(cornerRadius: 16))
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: ChatDocument.readableWidth + 40)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 2)
-        .accessibilityIdentifier("chat-pinned-prompt")
-        .accessibilityLabel("Your prompt: \(text)")
-        .accessibilityHint("Scrolls to it")
-    }
-}
-
-/// A prompt on its way, until the transcript shows it as a turn or queued.
-struct OutgoingRow: View {
-    let outgoing: Outgoing
-    let computer: String
-    let agent: String
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            VStack(alignment: .leading, spacing: 6) {
-                if !outgoing.text.isEmpty { Text(outgoing.text).lineLimit(6) }
-                let pictures = outgoing.uploads.count
-                if pictures > 0 {
-                    Label("\(pictures) picture\(pictures == 1 ? "" : "s")", systemImage: "photo")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(.tint.opacity(0.18), in: .rect(cornerRadius: 16))
-            ThinProgress(value: outgoing.progress).frame(width: 140)
-            Text(stageLine).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-        .accessibilityElement(children: .combine)
-    }
-
-    private var stageLine: String {
-        switch outgoing.stage {
-        case .uploading:
-            let pictures = outgoing.uploads.count == 1 ? "picture" : "pictures"
-            return "Uploading \(pictures)… \(Int((outgoing.progress / 0.8 * 100).rounded()))%"
-        case .toComputer: return "Sending to \(computer)…"
-        case .toAgent: return "Sending to \(agent)…"
-        }
     }
 }
 

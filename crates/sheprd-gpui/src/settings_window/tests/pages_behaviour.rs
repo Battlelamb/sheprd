@@ -152,6 +152,16 @@ fn behaviour_pages_route_every_row_to_its_preference(cx: &mut TestAppContext) {
     let delay = view.read_with(cx, |view, _| view.config.notifications.delay_seconds);
     for (section, selector, expected) in [
         (
+            Section::Sound,
+            "sound-enabled-toggle",
+            Preference::SoundEnabled(false),
+        ),
+        (
+            Section::Sound,
+            "sound-orc-select",
+            Preference::SoundTheme(crate::config::SoundTheme::Orc),
+        ),
+        (
             Section::StatusBar,
             "status-system-load-toggle",
             Preference::ShowSystemLoad(false),
@@ -165,6 +175,12 @@ fn behaviour_pages_route_every_row_to_its_preference(cx: &mut TestAppContext) {
             Section::General,
             "general-ports-toggle",
             Preference::ShowListeningPorts(false),
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            Section::General,
+            "general-xwayland-toggle",
+            Preference::UseXwayland(true),
         ),
         (
             Section::General,

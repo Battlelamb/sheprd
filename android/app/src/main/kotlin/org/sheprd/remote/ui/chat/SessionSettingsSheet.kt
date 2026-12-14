@@ -93,12 +93,17 @@ internal fun SessionSettingsSheet(
     onToggleFavorite: () -> Unit,
     onDismiss: () -> Unit,
     onCommand: (ChatCommand) -> Unit,
+    onMove: (() -> Unit)? = null,
     nextAgent: String? = null,
     onPickAgent: (String) -> Unit = { onCommand(ChatCommand.SetAgent(it)) },
     credit: ChatCredit? = null,
+    onHistory: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        SessionSettingsContent(transcript, hostName, backend, canFavorite, isFavorite, onToggleFavorite, onCommand, nextAgent, onPickAgent, credit)
+        SessionSettingsContent(
+            transcript, hostName, backend, canFavorite, isFavorite, onToggleFavorite, onCommand,
+            onMove = onMove, nextAgent = nextAgent, onPickAgent = onPickAgent, credit = credit, onHistory = onHistory,
+        )
     }
 }
 
@@ -112,10 +117,12 @@ internal fun SessionSettingsContent(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onCommand: (ChatCommand) -> Unit,
+    onMove: (() -> Unit)? = null,
     nextAgent: String? = null,
     onPickAgent: (String) -> Unit = { onCommand(ChatCommand.SetAgent(it)) },
     // Each other choice's plan credit against the current one, beside the model and thinking choices.
     credit: ChatCredit? = null,
+    onHistory: (() -> Unit)? = null,
 ) {
     val layout = SessionSettingsLayout.of(transcript)
     // The one setting row whose choices are open; tapping another closes it.
@@ -146,7 +153,14 @@ internal fun SessionSettingsContent(
         }
 
         ContextCard(transcript, hostName, transcript.runsOn(backend))
+        if (onHistory != null && !transcript.readOnly) {
+            androidx.compose.material3.TextButton(onClick = onHistory) { Text("Agent history and related chats") }
+        }
+        if (onMove != null) {
+            androidx.compose.material3.TextButton(onClick = onMove) { Text(if (transcript.readOnly) "View move" else "Continue on another computer") }
+        }
 
+        if (transcript.readOnly) return@Column
         val harnesses = transcript.harnesses?.takeIf { it.available.size > 1 }
         if (layout.rows.isNotEmpty() || harnesses != null) {
             SectionLabel("Conversation")

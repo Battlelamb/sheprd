@@ -88,7 +88,7 @@ fn demo_transcript() -> Transcript {
     transcript.entries = vec![
         entry(1, EntryKind::User { guest: None, text: "Add the remote control plan".into(), files: 0, note: None}),
         entry(2, EntryKind::Agent { text: "Done.".into() }),
-        entry(3, EntryKind::Turn(TurnSummary { duration_ms: 125_000, ended_ms: None, end: TurnEnd::Done, tokens: None })),
+        entry(3, EntryKind::Turn(TurnSummary { patch: None, duration_ms: 125_000, ended_ms: None, end: TurnEnd::Done, tokens: None })),
         entry(4, EntryKind::User { guest: None, text: "Write the plan in docs/ and give me mockups".into(), files: 0, note: None}),
         entry(5, EntryKind::Tool(Tool {
             call_id: "1".into(),
@@ -226,6 +226,7 @@ fn write_preview_pages() {
             .collect(),
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        recap_seen: None,
         absent: Vec::new(),
     };
     let lists = Lists {

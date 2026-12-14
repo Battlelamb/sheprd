@@ -292,6 +292,7 @@ impl SheprdWindow {
                 review_issues: fl!("reviews-rail-issues"),
                 review_open_count: review_labels.summary,
                 review_footer: review_labels.footer,
+                review_fix_all: fl!("reviews-rail-fix-all"),
                 review_refresh: fl!("reviews-rail-refresh"),
                 review_trigger: fl!("reviews-rail-trigger"),
                 review_triggering: fl!("reviews-rail-triggering"),

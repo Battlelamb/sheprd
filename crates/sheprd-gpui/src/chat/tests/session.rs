@@ -172,8 +172,17 @@ fn a_new_snapshot_replaces_the_transcript() {
 }
 
 #[test]
+fn empty_replays_do_not_reopen_home() {
+    let mut session = live(cursor(1, 1), vec![agent(1, "Earlier conversation")]);
+    session.receive(snapshot(cursor(2, 0), vec![])).unwrap();
+    assert!(!session.before_first_prompt());
+}
+
+#[test]
 fn commands_wait_for_their_acknowledgement() {
     let mut session = live(cursor(1, 0), Vec::new());
+    assert!(session.before_first_prompt());
+    assert!(!session.blocks_cleanup());
     let ClientMessage::Command { id, .. } = session
         .submit(Command::Prompt {
             origin: None,
@@ -184,9 +193,11 @@ fn commands_wait_for_their_acknowledgement() {
     else {
         panic!("a command");
     };
+    assert!(session.blocks_cleanup());
     session.submit(Command::Cancel).unwrap();
     let resent = session.resend();
     assert_eq!(resent.len(), 2);
+    assert!(!session.before_first_prompt());
     assert!(matches!(&resent[0], ClientMessage::Command { id: first, .. } if *first == id));
     assert!(
         !session
@@ -194,6 +205,7 @@ fn commands_wait_for_their_acknowledgement() {
             .unwrap()
     );
     assert_eq!(session.rejection(), None);
+    assert!(!session.before_first_prompt());
 }
 
 #[test]

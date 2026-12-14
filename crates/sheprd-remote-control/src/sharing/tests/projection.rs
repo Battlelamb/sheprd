@@ -109,6 +109,14 @@ fn only_explicit_text_crosses_the_boundary() {
     );
     f.push(4, tool("private-tool-output"));
     f.push(5, agent("visible response"));
+    f.push(
+        6,
+        agent(
+            "Sign in first.\n:::oauth Sign in\nurl: https://private-login.test\n\
+             Then enter it.\ncode: private-code\n:::\n:::secret Key\nkey: private-key\n\
+             dest: private-dest\n:::",
+        ),
+    );
     f.transcript.auto_accept = true;
     f.transcript.clients = 99;
     f.transcript.status = Status::Failed {
@@ -119,7 +127,7 @@ fn only_explicit_text_crosses_the_boundary() {
     let (cursor, transcript) = snapshot(f.read(&guest, None, 0).unwrap());
     assert_ne!(cursor.epoch, f.cursor.epoch);
     assert!(transcript.read_only);
-    assert_eq!(transcript.entries.len(), 2);
+    assert_eq!(transcript.entries.len(), 3);
     assert!(!transcript.auto_accept);
     assert_eq!(transcript.clients, 0);
     let bytes = serde_json::to_string(&transcript).unwrap();
@@ -127,6 +135,7 @@ fn only_explicit_text_crosses_the_boundary() {
     assert!(!bytes.contains("stable-agent-session"));
     assert!(bytes.contains("question"));
     assert!(bytes.contains("visible response"));
+    assert!(bytes.contains("Then enter it."));
 }
 
 #[test]

@@ -35,6 +35,7 @@ fn ask(bridge: &mut Bridge, multiple: bool) -> (i64, Value) {
 fn the_question_goes_to_clients_whole_with_descriptions() {
     let mut bridge = opened();
     let (_, params) = ask(&mut bridge, true);
+    assert_eq!(params["_meta"]["herdr.questionFiles"], true);
     assert_eq!(
         params["_meta"]["herdr.question"],
         json!({

@@ -165,11 +165,17 @@ struct UsageSummaryTests {
     // MARK: Cost card
 
     @Test func costCardDesignsAndTheirDemoCards() {
-        #expect(CostCardDesign.allCases.map(\.rawValue) == ["classic", "receipt"])
+        #expect(CostCardDesign.allCases.map(\.rawValue) == ["classic", "receipt", "story", "grid"])
         #expect(CostCardDesign.classic.pixelSize == (1200, 675))
         #expect(CostCardDesign.receipt.pixelSize == (1080, 1350))
         #expect(CostCardDesign.receipt.demoResource == "cost-card-demo-receipt")
-        #expect(CostCardDesign.stored("story") == .classic)
+        #expect(CostCardDesign.story.pixelSize == (1080, 1920))
+        #expect(CostCardDesign.grid.pixelSize == (1200, 675))
+        #expect(CostCardDesign.story.demoResource == "cost-card-demo-story")
+        #expect(CostCardDesign.grid.demoResource == "cost-card-demo-grid")
+        #expect(CostCardDesign.stored("story") == .story)
+        #expect(CostCardDesign.stored("poster") == .classic)
+        #expect(CostCardDesign.drawn("grid") == .grid)
         #expect(CostCardDesign.drawn(nil) == .classic)
         #expect(CostCardDesign.drawn("receipt") == .receipt)
     }

@@ -1,6 +1,11 @@
 import Foundation
 import SheprdRemoteCore
 
+private struct ReadFailures: LocalizedError {
+    let messages: [String]
+    var errorDescription: String? { messages.joined(separator: "\n") }
+}
+
 /// What the phone asks a computer to do to its chats, tabs, and
 /// workspaces, each one call to the daemon at the address its link uses.
 extension Fleet {
@@ -28,7 +33,7 @@ extension Fleet {
     /// the latest request fails.
     func setFavorite(_ favorite: Bool, for key: PaneKey) async throws {
         if demo {
-            setDemoFavorite(favorite, for: key)
+            updateDemo { DemoFleet.setFavorite(favorite, for: key, in: &$0) }
             return
         }
         let (token, shouldStart) = pendingFavorites.begin(key, favorite: favorite)
@@ -108,12 +113,19 @@ extension Fleet {
 
     /// Marks `keys` read or unread, one request per computer.
     func setRead(_ read: Bool, for keys: [PaneKey]) async throws {
+        var failures: [String] = []
         for (device, keys) in Dictionary(grouping: keys, by: \.device) {
             let panes = keys.map(\.pane)
-            try await call(device) { client, token in
-                try await client.setRead(read, panes: panes, bearer: token)
+            do {
+                try await call(device) { client, token in
+                    try await client.setRead(read, panes: panes, bearer: token)
+                }
+            } catch {
+                let computer = machines.first { $0.id == device }?.computer.name ?? device
+                failures.append("\(computer) — \(error.localizedDescription)")
             }
         }
+        if !failures.isEmpty { throw ReadFailures(messages: failures) }
     }
 
     /// Asks for a chat's row summary; every phone's list shows it when the
@@ -164,7 +176,7 @@ extension Fleet {
         }
     }
 
-    /// A short title for a chat from Claude, run once on its own.
+    /// A short title for a chat from its agent in a separate session.
     func suggestTitle(_ key: PaneKey) async throws -> String {
         let pane = key.pane
         return try await call(key.device) { client, token in
@@ -212,6 +224,28 @@ extension Fleet {
         let workspace = key.workspace
         try await call(key.device) { client, token in
             try await client.removeWorktree(workspace, discard: discard, bearer: token)
+        }
+    }
+}
+
+extension Fleet {
+    func saveLabels(_ labels: AgentLabelDraft) async throws {
+        guard let edit = labels.edit else { return }
+        if demo {
+            updateDemo { machines in
+                if let i = machines.firstIndex(where: { $0.id == labels.key.device }), var home = machines[i].home {
+                    labels.apply(to: &home)
+                    machines[i].home = home
+                }
+            }
+            return
+        }
+        do {
+            try await call(labels.key.device) { client, bearer in
+                try await client.saveLabels(edit, bearer: bearer)
+            }
+        } catch RemoteError.status(404, _) {
+            throw RemoteError.status(404, String(localized: "Update Sheprd on this computer to edit labels."))
         }
     }
 }

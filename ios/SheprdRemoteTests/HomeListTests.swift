@@ -10,6 +10,27 @@ import XCTest
 final class HomeListTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testLabelTapsFollowReusedButtonsAndToggleOnlyThatFilter() throws {
+        let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 1, detailLines: 1)
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        let store = AgentScopeStore()
+        let labels = HomeLabelButtons()
+        labels.filter = { store.toggleLabel($0) }
+        labels.show(["Release", "Widgets"], in: view, style: style)
+        labels.place([CGRect(x: 0, y: 0, width: 80, height: 24), CGRect(x: 90, y: 0, width: 80, height: 24)])
+        let point = CGPoint(x: 120, y: 12)
+        let button = try XCTUnwrap(view.hitTest(point, with: nil) as? UIButton)
+        button.sendActions(for: .touchUpInside)
+        XCTAssertEqual(store.label, "Widgets")
+        labels.show(["Widgets", "Release"], in: view, style: style)
+        button.sendActions(for: .touchUpInside)
+        XCTAssertEqual(store.label, "Release")
+        store.toggleLabel("RELEASE")
+        XCTAssertNil(store.label)
+        labels.show(["Widgets"], in: view, style: style)
+        XCTAssertTrue(view.hitTest(point, with: nil) === view)
+    }
+
     private func rows(now: Date? = nil) -> [HomeRow] {
         let now = now ?? self.now
         return DemoData.computers.flatMap { computer -> [HomeRow] in
@@ -74,6 +95,29 @@ final class HomeListTests: XCTestCase {
         let first = state(builder, rows)
         let later = state(builder, rows, at: now.addingTimeInterval(61))
         XCTAssertTrue(first.contents.contains { later.contents[$0.key] !== $0.value }, "times such as 5m age")
+    }
+
+    func testRecentCountsDistinctListedHostsEvenWhenFolded() throws {
+        let sample = try XCTUnwrap(rows().compactMap { row -> ChatItem? in
+            if case let .chat(item) = row { item } else { nil }
+        }.first)
+        func chat(_ host: String, _ pane: String, favorite: Bool = false) -> HomeRow {
+            var computer = sample.computer
+            computer.device = host
+            var chat = sample.chat
+            chat.pane = pane
+            chat.favorite = favorite
+            return .chat(ChatItem(computer: computer, workspace: sample.workspace, chat: chat))
+        }
+
+        let builder = HomeListBuilder()
+        let single = [chat("a", "1"), chat("a", "2"), chat("b", "3", favorite: true)]
+        XCTAssertEqual(state(builder, single).sections.map(\.countLabel), ["1", "2"])
+        let multi = single + [chat("c", "4"), chat("d", "5")]
+        let recent = try XCTUnwrap(state(builder, multi).sections.last)
+        XCTAssertEqual(recent.countLabel, "4 on 3 hosts")
+        let folded = state(builder, multi, folded: [recent.key])
+        XCTAssertEqual(folded.sections.last?.countLabel, recent.countLabel)
     }
 
     func testAFoldedSectionKeepsItsCountButNoRows() {
@@ -226,18 +270,34 @@ final class HomeListTests: XCTestCase {
                 XCTAssertLessThanOrEqual(frame.maxY, short.height, content.id)
             }
             XCTAssertGreaterThan(short.title.minX, short.rail.maxX)
-            XCTAssertLessThanOrEqual(short.title.maxX, short.chevron.minX)
+            XCTAssertLessThanOrEqual(short.title.maxX, short.accessory.minX)
             if !content.face.place.isEmpty {
                 XCTAssertGreaterThanOrEqual(short.place.minY, short.detail.maxY, content.id)
                 XCTAssertLessThanOrEqual(short.place.maxY, short.height, content.id)
             }
-            if content.face.unread {
-                XCTAssertGreaterThan(short.dot.width, 0, content.id)
-                XCTAssertGreaterThanOrEqual(short.dot.minX, short.title.maxX, content.id)
-                if short.time.width > 0 {
-                    XCTAssertLessThan(short.dot.maxX, short.time.minX, content.id)
-                }
+            XCTAssertEqual(short.accessory.midY, short.height / 2, accuracy: 0.5, content.id)
+            XCTAssertGreaterThan(short.accessory.minX, short.detail.maxX, content.id)
+            if short.time.width > 0 {
+                XCTAssertEqual(short.time.maxX, short.detail.maxX, accuracy: 0.5, content.id)
             }
+        }
+    }
+
+    func testUnreadDotReplacesChevronWithoutTakingTitleSpace() throws {
+        let read = try content { $0.unread = false }
+        let unread = try content { $0.unread = true }
+        XCTAssertTrue(unread.face.accessibility.contains(String(localized: "Unread")))
+        let style = HomeRowStyle(traits: UITraitCollection(preferredContentSizeCategory: .large), titleLines: 2, detailLines: 3)
+        let chevron = try XCTUnwrap(style.chevron)
+        for width: CGFloat in [274, 361] {
+            let before = read.layout(style, width: width, leading: 20, trailing: 20)
+            let after = unread.layout(style, width: width, leading: 20, trailing: 20)
+            XCTAssertEqual(before.accessory.size, chevron.size)
+            XCTAssertEqual(after.accessory.size, CGSize(width: Tokens.Size.unreadDot, height: Tokens.Size.unreadDot))
+            XCTAssertEqual(after.accessory.midX, before.accessory.midX, accuracy: 0.5)
+            XCTAssertEqual(after.accessory.midY, after.height / 2, accuracy: 0.5)
+            XCTAssertEqual(after.title.width, before.title.width)
+            XCTAssertEqual(after.title.maxX, after.detail.maxX)
         }
     }
 
@@ -271,37 +331,36 @@ final class HomeListTests: XCTestCase {
     }
 
     func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {
-        guard let base = rows().compactMap({ row -> TerminalItem? in
-            if case let .agent(item) = row { return item }
-            return nil
-        }).first else {
-            return XCTFail("the demo lists a terminal agent")
-        }
+        // The demo can contain only plain shells. Supply the detected agent this test needs.
+        let json = """
+        {"id":"w1","label":"app","cwd":"/tmp/app","chats":[],"terminals":[
+            {"tab":"t1","label":"tests","zoomed":false,"panes":[{"pane":"p1","focused":true}],
+             "agent":{"name":"claude","status":"working","pane":"p1","title":"Run suite","preview":"14 passed"}}
+        ]}
+        """
+        let workspace = try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+        let named = try XCTUnwrap(workspace.terminals.first)
 
         // Custom tab name stays visible alongside screen preview when grouped under workspace.
-        var named = base.terminal
-        named.label = "tests"
-        named.agent?.title = "Run suite"
-        named.agent?.preview = "14 passed"
-        let namedItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: named)
+        let namedItem = TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: named)
         XCTAssertEqual(RowText.terminalPreview(of: namedItem, showsWorkspace: false), "tests · 14 passed")
         XCTAssertEqual(RowText.terminalPreview(of: namedItem, showsWorkspace: true), "14 passed")
 
         // Numbered or duplicate tab labels are omitted rather than repeated.
         var numbered = named
         numbered.label = "2"
-        let numberedItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: numbered)
+        let numberedItem = TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: numbered)
         XCTAssertEqual(RowText.terminalPreview(of: numberedItem, showsWorkspace: false), "14 passed")
 
         var duplicate = named
         duplicate.label = "Run suite"
-        let duplicateItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: duplicate)
+        let duplicateItem = TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: duplicate)
         XCTAssertEqual(RowText.terminalPreview(of: duplicateItem, showsWorkspace: false), "14 passed")
 
         // Without a screen preview, the custom tab label stands on its own.
         var noPreview = named
         noPreview.agent?.preview = nil
-        let noPreviewItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: noPreview)
+        let noPreviewItem = TerminalItem(computer: DemoData.studio, workspace: workspace, terminal: noPreview)
         XCTAssertEqual(RowText.terminalPreview(of: noPreviewItem, showsWorkspace: false), "tests")
     }
 

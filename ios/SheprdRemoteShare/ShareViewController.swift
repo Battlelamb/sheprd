@@ -78,7 +78,55 @@ final class ShareModel {
     var selectedProjectPath: String = ""
     var customProjectPath: String = ""
     var selectedWorkspaceId: String = ""
-    var branch: String = NewWorkspaceRequest.proposedBranch()
+    private let proposal = NewWorkspaceRequest.proposedBranch()
+    private var editedBranch: String?
+    var branch: String {
+        get { editedBranch ?? NewWorkspaceRequest.branch(title: title, proposal: proposal) }
+        set { editedBranch = NewWorkspaceRequest.branchText(newValue) }
+    }
+    private var recent: RecentWorkspace.Made?
+    var preferredBackend: String?
+    var backend: WorktreeBackend? {
+        currentOptions?.backend(preferring: preferredBackend ?? recent?.workspace.backend)
+    }
+
+    var selectedTerminal: String?
+    var terminals: [String] {
+        guard !loadingSharedItems else { return [] }
+        return currentOptions?.shareTerminals(backend: backend, hasPictures: !pictures.isEmpty) ?? []
+    }
+    var terminal: String? { selectedTerminal.flatMap { terminals.contains($0) ? $0 : nil } }
+    var usesProvider: Bool { worktreeMode != .createNew || (backend != .t3 && terminal == nil) }
+
+    struct Project: Equatable {
+        let computer: String
+        let path: String
+    }
+    var project: Project? {
+        guard unlocked, destination == .worktree, worktreeMode == .createNew, !selectedComputerId.isEmpty,
+              !effectiveProjectPath.isEmpty, currentOptions?.backends != nil else { return nil }
+        return Project(computer: selectedComputerId, path: effectiveProjectPath)
+    }
+    private var loadedProject: Project?
+    private var loadedBases: [NewSources.Base] = []
+    var bases: [NewSources.Base] { loadedProject == project ? loadedBases : [] }
+    var selectedBase: NewSources.Base?
+    var base: NewSources.Base? { selectedBase.flatMap { bases.contains($0) ? $0 : nil } ?? bases.first }
+
+    func loadBases() async {
+        guard let project, project != loadedProject else { return }
+        // Debounce typing in the custom path field.
+        if currentOptions?.folders.contains(project.path) != true {
+            try? await Task.sleep(for: .milliseconds(350))
+        }
+        guard !Task.isCancelled else { return }
+        let sources = try? await BackgroundCommands.newSources(computer: project.computer, cwd: project.path)
+        guard !Task.isCancelled, self.project == project else { return }
+        selectedBase = nil
+        loadedBases = sources?.bases ?? []
+        loadedProject = project
+    }
+
     var title: String = ""
     var selectedAgentId: String = "claude"
     var selectedModelId: String = ""
@@ -164,10 +212,11 @@ final class ShareModel {
         guard hasContent else { return false }
         switch destination {
         case .worktree:
-            guard selectedComputer != nil, !selectedAgentId.isEmpty else { return false }
+            guard selectedComputer != nil, !usesProvider || !selectedAgentId.isEmpty else { return false }
             switch worktreeMode {
             case .createNew:
-                return !effectiveProjectPath.isEmpty && Self.plausibleBranch(branch)
+                return currentOptions != nil && !effectiveProjectPath.isEmpty
+                    && NewWorkspaceRequest.plausibleBranch(branch)
             case .chooseExisting:
                 return selectedWorkspace != nil
             }
@@ -188,6 +237,7 @@ final class ShareModel {
         chat = chats.first
         computers = (try? ComputerStore.load()) ?? []
 
+        recent = ShareOptionsCache.recentWorkspace
         let cache = ShareOptionsCache.load()
         optionsByComputer = cache.byComputer
         workspacesByComputer = cache.workspacesByComputer
@@ -337,6 +387,7 @@ final class ShareModel {
             do {
                 let home = try await BackgroundCommands.home(computer: fp)
                 guard !Task.isCancelled else { return }
+                recent = RecentWorkspace.latest(local: recent, homes: [(computer.device, home)])
                 let mapped = home.workspaces.map(ShareOptionsCache.CachedWorkspace.init(workspace:))
                 workspacesByComputer[fp] = mapped
                 ShareOptionsCache.recordWorkspaces(from: home, forComputer: fp)
@@ -380,11 +431,21 @@ final class ShareModel {
                 let request = NewWorkspaceRequest(
                     cwd: effectiveProjectPath,
                     branch: branch.trimmingCharacters(in: .whitespacesAndNewlines),
-                    agent: agent?.id ?? selectedAgentId,
+                    agent: agent?.id ?? (selectedAgentId.isEmpty ? "codex" : selectedAgentId),
                     prompt: prompt,
-                    start: start,
-                    title: trimmedTitle.isEmpty ? nil : trimmedTitle
+                    start: usesProvider ? start : nil,
+                    title: trimmedTitle.isEmpty ? nil : trimmedTitle,
+                    opens: terminal == nil ? nil : .shell,
+                    backend: backend, base: base?.commit, terminal: terminal
                 )
+                let repo = currentWorkspaces.first { $0.cwd == request.cwd }?.repoLabel
+                let choices = RecentWorkspace.Made(device: computer.device, workspace: RecentWorkspace(
+                    folder: request.cwd, project: repo ?? URL(filePath: request.cwd).lastPathComponent,
+                    start: "new_branch", opens: (request.opens ?? .chat).rawValue,
+                    agent: request.agent, updatedMs: 0,
+                    backend: request.backend?.rawValue ?? preferredBackend ?? recent?.workspace.backend,
+                    terminal: request.terminal
+                ))
                 statusText = rawImages.isEmpty ? "Starting worktree & agent…" : "Preparing & uploading screenshots…"
                 Task { [self] in
                     do {
@@ -394,6 +455,7 @@ final class ShareModel {
                         }
                         try await BackgroundCommands.startWorktreeFromShare(
                             request,
+                            choices: choices,
                             pictures: jpegs,
                             computer: computerId,
                             onStep: { [weak self] step in
@@ -560,12 +622,6 @@ final class ShareModel {
             modeId: selectedModeId,
             autoAccept: autoAccept
         ))
-    }
-
-    /// The daemon validates the branch thoroughly; this catches typos up front.
-    static func plausibleBranch(_ name: String) -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        return !trimmed.isEmpty && !trimmed.contains(" ") && !trimmed.contains("..") && !trimmed.hasPrefix("-")
     }
 
     /// A shared picture arrives as data, a file, or an image, by app.

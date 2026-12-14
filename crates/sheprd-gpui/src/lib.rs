@@ -25,6 +25,7 @@ mod aux_window;
 mod avatars;
 mod backdrop;
 mod bell;
+mod bots;
 mod browser;
 mod bundled;
 mod caffeine;
@@ -176,6 +177,7 @@ mod review;
 #[cfg(feature = "reviews")]
 mod reviews;
 mod scrollback;
+mod scrollbar;
 mod search_input;
 mod security;
 mod session_model;

@@ -1,5 +1,5 @@
 //! The machine's screen drawn in a chat like a screenshot, with a caption line
-//! naming it, offering the chat's other machines, and holding its controls.
+//! naming it and offering the chat's other machines, and a dock for controls.
 
 use super::{ChatMachineWatches, STREAM_LEASE_TTL, stream_spec, viewer_id};
 use crate::{
@@ -89,12 +89,16 @@ impl SheprdWindow {
         // (20 fps damage-driven on macOS; fast wake-on-action on Linux).
         // Fall back to the adaptive polling loop for remote borrowed VMs or
         // older guest agents that do not support `op: "stream"`.
+        let watch = cx.try_global::<ChatMachineWatches>()?.0.get(&pane_id)?;
+        let recorder = watch.recorder.clone();
+        let polling = watch.polling.clone();
+        let mut source = None;
         let mut use_polling = bound.remote.is_some();
         if bound.remote.is_none() && mode != StreamMode::Paused && bound.state == "running" {
             let snap = stream::subscribe(
                 &viewer_id(&pane_id),
                 &bound.name,
-                stream_spec(mode, tall),
+                recorder.spec(stream_spec(mode, tall)),
                 STREAM_LEASE_TTL,
                 cx,
             );
@@ -104,6 +108,9 @@ impl SheprdWindow {
                         frame = Some(streamed.texture.clone());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
+                        if snap.status == StreamStatus::Streaming {
+                            source = Some(streamed.feed.clone());
+                        }
                         problem = None;
                         unchanged_streak =
                             if streamed.received_at.elapsed() > Duration::from_secs(2) {
@@ -151,6 +158,15 @@ impl SheprdWindow {
             }
         }
 
+        if use_polling
+            && mode != StreamMode::Paused
+            && bound.state == "running"
+            && problem.is_none()
+            && frame.is_some()
+        {
+            source = Some(polling);
+        }
+        recorder.bind(source.as_ref());
         if use_polling && !was_running && mode != StreamMode::Paused {
             let touch_pane = pane_id.clone();
             let touch_name = bound.name.clone();
@@ -371,19 +387,18 @@ impl SheprdWindow {
             )
             .children(switcher)
             .children(host_badge)
-            // Takes the room left, so its changing text moves no button.
-            .child(div().flex_1().min_w_0().truncate().child(status_text))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(speed_btn)
-                    .child(pause_btn)
-                    .child(size_btn)
-                    .child(open_tab_btn)
-                    .child(close_btn),
-            );
+            .child(div().flex_1().min_w_0().truncate().child(status_text));
+
+        // Keep the device names readable as the timer and Show file appear.
+        let dock = self
+            .live_screen_dock()
+            .flex_wrap()
+            .child(recorder.controls(viewer_id(&pane_id), self, cx))
+            .child(speed_btn)
+            .child(pause_btn)
+            .child(size_btn)
+            .child(open_tab_btn)
+            .child(close_btn);
 
         Some(
             div()
@@ -391,8 +406,11 @@ impl SheprdWindow {
                 .w_full()
                 .flex()
                 .flex_col()
+                .items_start()
+                .gap(px(4.))
                 .child(screen)
                 .child(caption)
+                .child(dock)
                 .into_any_element(),
         )
     }

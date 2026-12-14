@@ -306,9 +306,29 @@ impl Context {
         pod: Option<&str>,
     ) -> Option<String> {
         if self.direct {
-            // A finder could not look without its guide, so that still goes.
-            let find = self.find.take()?;
-            return Some(note::wrap(None, None, false, &note::find(&find)));
+            // A finder needs its guide, and clients showing `::next` buttons
+            // need the suggestion prompt on every ACP agent, including
+            // Antigravity. Other Sheprd notes stay out.
+            let mut body = String::new();
+            if let Some(find) = self.find.take() {
+                body.push_str(&note::find(&find));
+            }
+            let guest = origin.as_ref().and_then(|origin| origin.guest.as_ref());
+            let suggesting = origin
+                .as_ref()
+                .filter(|_| guest.is_none())
+                .filter(|origin| origin.suggests);
+            if let Some(origin) = suggesting {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str(&self.part(Kind::Suggest, Some(origin.clone())));
+                body.push_str(&self.shortcuts(Some(origin)));
+            }
+            if body.is_empty() {
+                return None;
+            }
+            return Some(note::wrap(None, None, false, &body));
         }
         // A guest's prompt says nothing of where the person is.
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());

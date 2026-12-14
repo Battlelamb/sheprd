@@ -309,3 +309,28 @@ fn check_burst(cx: &mut TestAppContext, full: bool) {
     let left = behind(&view, cx);
     assert!(left <= 1., "at the new end in one frame: {left}");
 }
+
+#[gpui::test]
+fn a_hidden_list_does_not_drive_window_frames(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::mux::Priority;
+    let (view, _peer, cx) = gliding(cx);
+    let program = Program::new();
+    assert!(grow_last(&view, &program, cx) > 20.);
+    view.update(cx, |view, _| {
+        let now = crate::motion::now();
+        let chats = &mut view.chats;
+        chats
+            .pane_mut("w1:p1")
+            .unwrap()
+            .set_stream_priority(Priority::Background);
+        assert!(!chats.glide(now, true));
+        chats
+            .pane_mut("w1:p1")
+            .unwrap()
+            .set_stream_priority(Priority::High);
+        chats.set_raw("w1:p1", true);
+        assert!(!chats.glide(now, true));
+        chats.set_raw("w1:p1", false);
+        assert!(chats.glide(now, true));
+    });
+}

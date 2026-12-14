@@ -13,3 +13,53 @@ workspace = true
 serde.workspace      = true
 serde_json.workspace = true
 thiserror.workspace  = true
+base64 = { optional = true, workspace = true }
+chrono = { optional = true, workspace = true }
+getrandom = { optional = true, workspace = true }
+percent-encoding = { optional = true, workspace = true }
+secrecy = { optional = true, workspace = true }
+sha2 = { optional = true, workspace = true }
+sheprd-client = { optional = true, workspace = true }
+sheprd-credentials = { optional = true, workspace = true }
+sheprd-relay = { optional = true, workspace = true }
+sheprd-updater = { optional = true, workspace = true }
+toml = { optional = true, workspace = true }
+ureq = { features = ["platform-verifier"], optional = true, workspace = true }
+url = { optional = true, workspace = true }
+uuid = { optional = true, workspace = true }
+zeroize = { optional = true, workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { optional = true, workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { optional = true, workspace = true }
+windows = { features = ["Win32_System_Threading"], optional = true, workspace = true }
+
+[features]
+client = [
+    "dep:base64",
+    "dep:chrono",
+    "dep:getrandom",
+    "dep:percent-encoding",
+    "dep:secrecy",
+    "dep:sha2",
+    "dep:sheprd-relay",
+    "dep:sheprd-updater",
+    "dep:ureq",
+    "dep:url",
+    "dep:zeroize",
+]
+gateway = [
+    "client",
+    "dep:process-wrap",
+    "dep:rustix",
+    "dep:sheprd-client",
+    "dep:sheprd-credentials",
+    "dep:toml",
+    "dep:uuid",
+    "dep:windows",
+]
+
+[dev-dependencies]
+tempfile.workspace = true

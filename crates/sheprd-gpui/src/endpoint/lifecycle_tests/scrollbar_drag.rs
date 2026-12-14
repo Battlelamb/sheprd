@@ -90,3 +90,64 @@ fn scrollbar_drag_survives_a_snapshot_ahead_of_its_surface(cx: &mut gpui::TestAp
     });
     assert!(scroll(&mut server) > 0);
 }
+
+/// A pane's thumb draws wide while the pointer is over its track, as every
+/// scrollbar's does, and slims down once the pointer leaves.
+#[gpui::test]
+fn the_pane_thumb_widens_under_the_pointer(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        Fixture(cx.new(|cx| crate::sidebar::layout_tests::fixture_window(window, cx)))
+    });
+    let view = fixture.update(cx, |fixture, _| fixture.0.clone());
+    let (endpoint, _server) = connected_endpoint("ssh:scrollbar-hover");
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            prepare_mouse(view, endpoint, cx);
+            let pane = &mut Arc::make_mut(view.live.surface.as_mut().unwrap()).panes[0];
+            pane.scrollbar_rect = Some(SurfaceRect {
+                x: 38,
+                y: 1,
+                width: 1,
+                height: 22,
+            });
+            pane.scroll = Some(PaneSurfaceScrollMetrics {
+                offset_from_bottom: 0,
+                max_offset_from_bottom: 1000,
+                viewport_rows: 22,
+            });
+            let hot = |view: &SheprdWindow| view.painter.borrow().hot_scrollbar;
+            view.hover_scrollbar(mouse_position(view, 38.5, 4.5), cx);
+            assert!(hot(view).is_some(), "over the track");
+            view.hover_scrollbar(mouse_position(view, 20.5, 4.5), cx);
+            assert_eq!(hot(view), None, "over the text");
+
+            let outside = mouse_position(view, 20.5, 12.);
+            assert!(view.scrollbar_mouse_down(
+                &MouseDownEvent {
+                    position: mouse_position(view, 38.5, 22.5),
+                    button: MouseButton::Left,
+                    ..Default::default()
+                },
+                cx,
+            ));
+            assert!(view.scrollbar_mouse_move(
+                &MouseMoveEvent {
+                    position: outside,
+                    pressed_button: Some(MouseButton::Left),
+                    ..Default::default()
+                },
+                cx,
+            ));
+            assert!(hot(view).is_some(), "held away from the track");
+            assert!(view.scrollbar_mouse_up(
+                &MouseUpEvent {
+                    position: outside,
+                    button: MouseButton::Left,
+                    ..Default::default()
+                },
+                cx,
+            ));
+            assert_eq!(hot(view), None, "release needs no further movement");
+        });
+    });
+}

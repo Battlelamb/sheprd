@@ -13,7 +13,7 @@ use gpui::{prelude::*, *};
 use sheprd_chat_protocol::Command;
 
 impl SheprdWindow {
-    /// The two icon-only actions beside the composer settings.
+    /// An icon-only action beside the composer settings.
     pub(in crate::chat) fn chat_composer_action(
         &self,
         id: &'static str,
@@ -67,7 +67,13 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn render_chat_composer(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_chat_composer(
+        &self,
+        chat: &ChatPane,
+        docking: Option<f32>,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let transcript = chat.session.transcript();
@@ -131,9 +137,13 @@ impl SheprdWindow {
         let attach = {
             let pane_id = pane_id.clone();
             self.chat_composer_action("chat-attach", "icons/plus.svg", theme.subtext())
+                .aria_label(fl!("chat-shortcuts-palette-tools"))
+                .when(chat.shortcuts.is_open(), |button| {
+                    button.bg(rgb(theme.active))
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    this.browse_chat_files(&pane_id, window, cx);
+                    this.toggle_chat_shortcuts(&pane_id, window, cx);
                 }))
         };
         // On this machine only a pasted picture or text is ever pending.
@@ -280,10 +290,10 @@ impl SheprdWindow {
                             .size(px(12.))
                             .text_color(rgb(if on { theme.text_on(fill) } else { theme.muted })),
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         if on {
-                            this.send_chat_composer(&pane_id, cx);
+                            this.submit_chat_draft(&pane_id, window, cx);
                         }
                     }))
             }
@@ -295,6 +305,7 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .gap(px(4.))
+            .child(self.render_chat_long_form_button(chat, cx))
             .when(transcript.status.accepts_prompts(), |row| {
                 row.child(self.render_chat_voice_button(chat, cx))
             })
@@ -314,17 +325,10 @@ impl SheprdWindow {
                     .then(|| self.render_chat_auto_accept(chat, cx).into_any_element()),
             )
             .collect();
-        let shortcuts = div()
-            .id("chat-composer-tools")
-            .flex()
-            .items_center()
-            .child(self.render_chat_shortcuts_button(chat, cx))
-            .children(self.render_chat_automations_button(chat, cx));
         let parts = ComposerParts {
             chips,
             draft,
             attach,
-            shortcuts,
             settings,
             usage: self.render_chat_usage(chat),
             send,
@@ -349,16 +353,28 @@ impl SheprdWindow {
                         .child(fl!("chat-status-commands"))
                 }),
         };
-        let card = layout_for(self.config.chat.layout).composer(parts, &self.chat_look());
+        let position = if chat.shows_home() {
+            0.
+        } else {
+            docking.unwrap_or(1.)
+        };
+        let long_form = chat.long_form.open;
+        let card = if long_form {
+            self.render_chat_long_form(chat, parts, cx)
+        } else {
+            layout_for(self.config.chat.layout).composer(parts, &self.chat_look())
+        };
         div()
             .relative()
             .flex_none()
+            // The long-form editor takes the height the transcript gives up.
+            .when(long_form, |composer| composer.flex_1().min_h_0())
             .flex()
             .flex_col()
             .gap(px(6.))
             .px(px(12.))
             .pt(px(8.))
-            .pb(px(16.))
+            .pb(px(4. + 12. * position))
             .children(problem.map(|problem| {
                 div()
                     .debug_selector(|| "chat-problem".into())
@@ -378,15 +394,18 @@ impl SheprdWindow {
                     .filter(|menu| {
                         !matches!(
                             menu,
-                            super::super::chats::Menu::Shortcuts
+                            super::super::chats::Menu::HomeHosts
+                                | super::super::chats::Menu::HomeModes
+                                | super::super::chats::Menu::Shortcuts
                                 | super::super::chats::Menu::Automations
                                 | super::super::chats::Menu::Resume
+                                | super::super::chats::Menu::Suggestions(_)
                         )
                     })
                     .map(|menu| self.render_chat_menu(chat, &menu, cx)),
             )
-            .children(self.render_chat_shortcuts(chat, cx))
-            .children(self.render_chat_resume(chat, cx))
+            .children(self.render_chat_palette(chat, height, cx))
+            .children(self.render_chat_picker(chat, cx))
             .children(self.render_chat_automations(chat, cx))
     }
 }

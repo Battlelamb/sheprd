@@ -46,16 +46,13 @@ fn composer_action_icons_follow_font_size(cx: &mut TestAppContext) {
     for font_size in [14., 24., 48.] {
         view.update(cx, |view, _| view.config.terminal.size = font_size);
         poll(&view, &program, cx);
-        for (id, mark) in [
-            ("chat-attach", "chat-attach-icon"),
-            ("chat-shortcuts", "chat-shortcuts-icon"),
-        ] {
-            let button = cx.debug_bounds(id).unwrap();
-            let icon = cx.debug_bounds(mark).unwrap();
-            let side = gpui::px(font_size - 1.);
-            assert_eq!(icon.size, gpui::size(side, side));
-            assert!(button.contains(&icon.origin) && button.contains(&icon.bottom_right()));
-        }
+        assert!(cx.debug_bounds("chat-shortcuts").is_none());
+        assert!(cx.debug_bounds("chat-automations").is_none());
+        let button = cx.debug_bounds("chat-attach").unwrap();
+        let icon = cx.debug_bounds("chat-attach-icon").unwrap();
+        let side = gpui::px(font_size - 1.);
+        assert_eq!(icon.size, gpui::size(side, side));
+        assert!(button.contains(&icon.origin) && button.contains(&icon.bottom_right()));
     }
 }
 
@@ -210,6 +207,7 @@ fn a_long_queue_keeps_the_composer_in_the_pane(cx: &mut TestAppContext) {
     transcript.status = Status::Working;
     transcript.queued = (0..20)
         .map(|n| sheprd_chat_protocol::Queued {
+            edit_token: None,
             guest: None,
             attachments: Vec::new(),
             id: sheprd_chat_protocol::CommandId::random(),
@@ -247,6 +245,7 @@ fn a_steered_prompt_cannot_be_withdrawn_or_sent_now(cx: &mut TestAppContext) {
     transcript.queued = [true, false]
         .into_iter()
         .map(|steered| sheprd_chat_protocol::Queued {
+            edit_token: None,
             guest: None,
             attachments: Vec::new(),
             id: sheprd_chat_protocol::CommandId::random(),
@@ -258,6 +257,7 @@ fn a_steered_prompt_cannot_be_withdrawn_or_sent_now(cx: &mut TestAppContext) {
     let waiting = transcript.queued[1].id;
     transcript.turn = Some(sheprd_chat_protocol::Turn { started_ms: 1 });
     transcript.session = Some(sheprd_chat_protocol::SessionInfo {
+        restored_entries: Default::default(),
         can_steer: true,
         continued: None,
         cwd: None,

@@ -3,12 +3,13 @@
 //! query made while rendering.
 
 // i18n: migrated
-use super::{
+use crate::menu::{
     Page, WorkspaceAction,
     worktree_source::{Row, Tab, faded_hint},
 };
 use crate::{
     SheprdWindow,
+    fonts::StyledFont as _,
     i18n::fl,
     repo_items::{Kind, Origin},
 };
@@ -134,16 +135,54 @@ impl SheprdWindow {
                     }),
             );
         }
+        div().flex_none().child(self.worktree_search()).child(strip)
+    }
+
+    fn worktree_search(&self) -> Div {
         div()
+            .debug_selector(|| "worktree-search".into())
             .flex_none()
-            .child(
-                div()
-                    .debug_selector(|| "worktree-search".into())
-                    .px(px(16.))
-                    .pt(px(10.))
-                    .child(source.search.clone()),
+            .px(px(16.))
+            .pt(px(10.))
+            .children(
+                self.menu
+                    .worktree
+                    .as_ref()
+                    .map(|source| source.search.clone()),
             )
-            .child(strip)
+    }
+
+    /// Keep the native input, keyboard handling and virtual list together.
+    /// Moonframe owns the surrounding dialog and the form for a picked row.
+    pub(crate) fn render_hosted_worktree_listing(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The tab action arrives on the main window. Focus search here,
+        // in the window that actually owns the native listing.
+        if let Some(source) = &self.menu.worktree
+            && !source.search.read(cx).focus.is_focused(window)
+        {
+            window.focus(&source.search.read(cx).focus.clone(), cx);
+        }
+        let font = &self.config.ui;
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .text_font(font)
+            .text_size(px(font.size))
+            .line_height(px(font.line_height()))
+            .text_color(rgb(self.theme.foreground))
+            .track_focus(&self.menu.focus)
+            .on_key_down(cx.listener(|this, event, window, cx| {
+                this.with_worktree(|this| this.menu_key_down(event, window, cx));
+            }))
+            .child(self.worktree_search())
+            .child(self.render_worktree_items(cx))
+            .into_any_element()
     }
 
     /// The open listing: how much of it the search kept, the rows themselves,
@@ -263,7 +302,9 @@ impl SheprdWindow {
                         "worktree-items",
                         rows,
                         cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                            range.map(|row| this.render_worktree_row(row, cx)).collect()
+                            this.with_worktree(|this| {
+                                range.map(|row| this.render_worktree_row(row, cx)).collect()
+                            })
                         }),
                     )
                     .track_scroll(&source.scroll)
@@ -284,7 +325,7 @@ impl SheprdWindow {
                     .border_color(rgb(theme.active))
                     .text_color(rgb(theme.muted))
                     .when(message.is_some(), |status| {
-                        status.text_color(super::danger(theme))
+                        status.text_color(crate::menu::danger(theme))
                     })
                     .child(
                         div()
@@ -369,14 +410,16 @@ impl SheprdWindow {
                 )
             })
             .on_hover(cx.listener(move |this, hovered, _, cx| {
-                if *hovered && let Some(source) = &mut this.menu.worktree {
-                    source.selected = row;
-                    cx.notify();
-                }
+                this.with_worktree(|this| {
+                    if *hovered && let Some(source) = &mut this.menu.worktree {
+                        source.selected = row;
+                        cx.notify();
+                    }
+                });
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.pick_worktree_row(row, cx);
+                this.with_worktree(|this| this.pick_worktree_row(row, cx));
             }))
             .into_any_element()
     }
@@ -488,17 +531,15 @@ impl SheprdWindow {
         }
     }
 
-    /// Keys the new worktree dialog owns beyond typing: Tab between the
-    /// form's fields, Ctrl-Tab through the strip, and the listings' rows.
-    /// Reports whether the key was consumed, so the branch form keeps its
-    /// existing handling untouched.
+    /// Handles form submission shortcuts, Tab between fields, Ctrl-Tab
+    /// through the strip, and navigation in the listings.
     pub(super) fn worktree_source_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.menu.page != Some(Page::Dialog(WorkspaceAction::NewWorktree)) {
+        if self.workspace_dialog_page() != Some(Page::Dialog(WorkspaceAction::NewWorktree)) {
             return false;
         }
         if self
@@ -509,7 +550,7 @@ impl SheprdWindow {
         {
             return false;
         }
-        // A composition in either text field owns Tab until it commits.
+        // A composition owns Tab and Enter until it commits.
         if self.menu.worktree.as_ref().is_some_and(|source| {
             source.search.read(cx).is_composing()
                 || source.name.read(cx).is_composing()
@@ -519,6 +560,21 @@ impl SheprdWindow {
         }
         let modifiers = event.keystroke.modifiers;
         let mut key = event.keystroke.key.as_str();
+        // Create and send works from the whole form. An open base picker
+        // or a listing keeps its own Enter handling.
+        if key == "enter"
+            && (modifiers == Modifiers::command() || modifiers == Modifiers::control())
+            && self
+                .menu
+                .worktree
+                .as_ref()
+                .is_some_and(|source| source.tab == Tab::New && !source.base.listing())
+        {
+            if !event.is_held {
+                self.submit_workspace_dialog(window, cx);
+            }
+            return true;
+        }
         if key == "tab" {
             if modifiers.alt || modifiers.platform {
                 return false;

@@ -113,6 +113,11 @@ impl SheprdWindow {
                             .collect()
                     })
                     .unwrap_or_default();
+                #[cfg(target_os = "macos")]
+                let tabs: Vec<_> = tabs
+                    .into_iter()
+                    .filter(|id| !crate::browser::live::controlled(*id, cx))
+                    .collect();
                 self.reload_browser_tabs(&tabs);
                 return;
             }

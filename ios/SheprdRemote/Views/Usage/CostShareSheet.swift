@@ -10,10 +10,8 @@ struct CostShareSheet: View {
     let summary: UsageSummary
     /// Who drew the summary: one computer, or `all` for the sum.
     let source: String
-    /// The online computers that may draw the card, in the order to try.
-    let computers: [CardComputer]
+    let demo: Bool
 
-    @Environment(AppModel.self) private var model
     /// The summary as Share was tapped, kept while the tab reads on.
     @State private var taken: UsageSummary?
 
@@ -30,8 +28,8 @@ struct CostShareSheet: View {
             readingNote: "Reading token usage…",
             designKey: Self.designKey,
             reload: {},
-            fetch: { [summary, computers, model] design in
-                try await UsageCardFetch.cost(design, summary: summary, on: computers, model: model)
+            fetch: { [summary, demo] design in
+                try await UsageCardFetch.cost(design, summary: summary, demo: demo)
             }
         )
         .onAppear {

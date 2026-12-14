@@ -177,6 +177,7 @@ fn json(command: &Command) -> bool {
     match command {
         Command::Approve { json, .. }
         | Command::Check { json, .. }
+        | Command::CheckDraft { json, .. }
         | Command::Disable { json, .. }
         | Command::Enable { json, .. }
         | Command::InstallSample { json, .. }
@@ -261,8 +262,34 @@ fn answer(command: &Command, paths: &Paths) -> Result<Answer> {
             Answer::of(text, &json!({ "samples": samples }))
         }
         Command::Check { file, .. } => check(file),
+        Command::CheckDraft { name, .. } => {
+            let plan = check_draft(name, io::stdin().lock())?;
+            Answer::of(&plan.text, &plan)
+        }
         _ => with_store(command, paths),
     }
+}
+
+pub(super) fn check_draft(
+    name: &str,
+    input: impl io::Read,
+) -> Result<sheprd_automation::report::DraftPlan> {
+    use sheprd_automation::{MAX_SCRIPT_BYTES, report::DraftPlan};
+    use std::io::Read as _;
+    super::personal::sanitize_filename(name)?;
+    let mut text = String::new();
+    input
+        .take(MAX_SCRIPT_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(Error::io("stdin"))?;
+    if text.len() as u64 > MAX_SCRIPT_BYTES {
+        return Err(sheprd_automation::Error::TooLarge {
+            size: text.len() as u64,
+            limit: MAX_SCRIPT_BYTES,
+        }
+        .into());
+    }
+    Ok(DraftPlan::build(&Source::new(name, text))?)
 }
 
 fn check(file: &Path) -> Result<Answer> {
@@ -297,6 +324,7 @@ fn needs_write_store(command: &Command) -> bool {
         | Command::Samples { .. }
         | Command::Steps { .. }
         | Command::Check { .. }
+        | Command::CheckDraft { .. }
         | Command::Serve
         | Command::Watch => false,
         Command::Approve { .. }
@@ -567,6 +595,7 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
         | Command::Samples { .. }
         | Command::Steps { .. }
         | Command::Check { .. }
+        | Command::CheckDraft { .. }
         | Command::SetTokensPerDay { .. }
         | Command::Serve
         | Command::Watch => Answer::of("", &Value::Null),

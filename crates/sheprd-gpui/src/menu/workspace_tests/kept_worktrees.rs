@@ -102,6 +102,21 @@ fn a_kept_folder_outside_git_offers_no_worktrees(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn moonframe_open_shortcut_shows_existing_kept_checkouts(cx: &mut TestAppContext) {
+    let (view, cx, _) = window(cx, MAIN, Some(false));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.hosted = true;
+            view.luau_new_worktree = true;
+            view.open_worktree_shortcut(crate::menu::WorktreeShortcut::Open, window, cx);
+            assert!(view.menu.page.is_none());
+            assert_eq!(view.hosted_new_worktree()["listing"], "existing");
+            assert!(view.focus.is_focused(window));
+        });
+    });
+}
+
+#[gpui::test]
 fn the_new_worktree_dialog_reads_the_kept_folder(cx: &mut TestAppContext) {
     let (view, cx, id) = window(cx, LINKED, Some(true));
     cx.update(|window, cx| {
@@ -428,3 +443,38 @@ fn a_kept_dialog_outlives_the_tick_without_herdr_1(cx: &mut TestAppContext) {
 mod close;
 mod reuse;
 mod workflows;
+
+#[gpui::test]
+fn a_chat_checkout_is_kept_in_the_background_without_a_shell(cx: &mut TestAppContext) {
+    let (view, cx, id) = window(cx, LINKED, Some(true));
+    let answer = crate::menu::KeptAnswer::for_chat();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.kept_worktree_done.push(KeptDone::Checkout {
+                request: "chat".into(),
+                landing: Box::new(KeptLanding::in_background(
+                    view.endpoints[0].connection.target.clone(),
+                    answer.clone(),
+                    "topic",
+                )),
+                result: Ok((
+                    Ask::Create {
+                        branch: "topic".into(),
+                        base: "refs/heads/feature".into(),
+                        label: None,
+                    },
+                    NEW.into(),
+                )),
+            });
+            view.poll_kept_worktree(window, cx);
+            let created = answer.take().unwrap().unwrap();
+            assert_eq!(created.path, NEW);
+            assert_eq!(created.branch, "topic");
+            assert_eq!(view.kept_in_front(), Some(id.as_str()));
+            let sessions = view.sessions(view.selected_endpoint);
+            let workspace = sessions.workspace(&created.workspace).unwrap();
+            assert_eq!(workspace.cwd, NEW);
+            assert!(workspace.tabs.is_empty());
+        })
+    });
+}

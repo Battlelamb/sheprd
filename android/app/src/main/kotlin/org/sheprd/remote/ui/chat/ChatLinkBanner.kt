@@ -51,7 +51,7 @@ internal data class ChatLinkNotice(val kind: Kind, val title: String, val detail
             MachineLinkState.OFFLINE -> ChatLinkNotice(
                 Kind.OFFLINE,
                 "Can't reach $computer",
-                diagnostic?.takeIf { it.isNotBlank() } ?: "Prompts can't be sent until it's back. Retrying…",
+                diagnostic?.takeIf { it.isNotBlank() } ?: "Chat messages can wait on this phone. Retrying…",
             )
             MachineLinkState.CONNECTING -> if (patient) ChatLinkNotice(Kind.CONNECTING, "Connecting to $computer…", null) else null
             MachineLinkState.REVOKED -> ChatLinkNotice(Kind.UNPAIRED, "$computer unpaired this phone", "Pair it again from Settings.")

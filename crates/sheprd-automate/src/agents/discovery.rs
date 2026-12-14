@@ -22,6 +22,16 @@ use std::{
 /// Discovers currently opened agents across Herdr 1 panes or Herdr 2 terminals,
 /// enriching native ACP chats with live status and tracked `(owner/repo, pr)`.
 pub fn discover_open_agents(drive: &Drive, until: Until<'_>) -> Result<Vec<OpenAgent>, Error> {
+    discover_in(drive, until, None)
+}
+
+// A fixed destination only needs endpoint candidates in one checkout.
+// The caller verifies the selected conversation before delivery.
+pub(super) fn discover_in(
+    drive: &Drive,
+    until: Until<'_>,
+    checkout: Option<&Path>,
+) -> Result<Vec<OpenAgent>, Error> {
     let mut found = Vec::new();
     match drive {
         Drive::Herdr(herdr) => {
@@ -31,13 +41,20 @@ pub fn discover_open_agents(drive: &Drive, until: Until<'_>) -> Result<Vec<OpenA
                     continue;
                 }
                 let cwd = pane.cwd.map(PathBuf::from);
+                if checkout.is_some() && cwd.as_deref() != checkout {
+                    continue;
+                }
                 let branch = pane.branch.or_else(|| cwd.as_deref().and_then(git_branch));
-                let (idle, pull_requests) = match &pane.chat_endpoint {
-                    Some(endpoint) => match chat::inspect(endpoint, until) {
-                        Ok(state) => (state.is_idle(), state.pull_requests),
-                        Err(_) => (is_herdr_idle(pane.agent_status.as_deref()), Vec::new()),
-                    },
-                    None => (is_herdr_idle(pane.agent_status.as_deref()), Vec::new()),
+                let (idle, pull_requests) = if checkout.is_some() {
+                    (false, Vec::new())
+                } else {
+                    match &pane.chat_endpoint {
+                        Some(endpoint) => match chat::inspect(endpoint, until) {
+                            Ok(state) => (state.is_idle(), state.pull_requests),
+                            Err(_) => (is_herdr_idle(pane.agent_status.as_deref()), Vec::new()),
+                        },
+                        None => (is_herdr_idle(pane.agent_status.as_deref()), Vec::new()),
+                    }
                 };
                 found.push(OpenAgent {
                     pane: pane.pane_id,
@@ -66,19 +83,26 @@ pub fn discover_open_agents(drive: &Drive, until: Until<'_>) -> Result<Vec<OpenA
                     continue;
                 }
                 let cwd = (!terminal.cwd.is_empty()).then(|| PathBuf::from(&terminal.cwd));
+                if checkout.is_some() && cwd.as_deref() != checkout {
+                    continue;
+                }
                 let branch = cwd.as_deref().and_then(git_branch);
-                let (idle, pull_requests) = match &endpoint {
-                    Some(endpoint) => match chat::inspect(endpoint, until) {
-                        Ok(state) => (state.is_idle(), state.pull_requests),
-                        Err(_) => (
+                let (idle, pull_requests) = if checkout.is_some() {
+                    (false, Vec::new())
+                } else {
+                    match &endpoint {
+                        Some(endpoint) => match chat::inspect(endpoint, until) {
+                            Ok(state) => (state.is_idle(), state.pull_requests),
+                            Err(_) => (
+                                is_core_idle(terminal.status.as_ref().map(|s| s.state)),
+                                Vec::new(),
+                            ),
+                        },
+                        None => (
                             is_core_idle(terminal.status.as_ref().map(|s| s.state)),
                             Vec::new(),
                         ),
-                    },
-                    None => (
-                        is_core_idle(terminal.status.as_ref().map(|s| s.state)),
-                        Vec::new(),
-                    ),
+                    }
                 };
                 let space_id = terminal
                     .labels
@@ -109,10 +133,17 @@ pub fn discover_open_agents(drive: &Drive, until: Until<'_>) -> Result<Vec<OpenA
                     continue;
                 };
                 let cwd = terminal.cwd.clone();
+                if checkout.is_some() && cwd.as_deref() != checkout {
+                    continue;
+                }
                 let branch = cwd.as_deref().and_then(git_branch);
-                let (idle, pull_requests) = match chat::inspect(&endpoint, until) {
-                    Ok(state) => (state.is_idle(), state.pull_requests),
-                    Err(_) => (crate::tmux::quiet(&terminal), Vec::new()),
+                let (idle, pull_requests) = if checkout.is_some() {
+                    (false, Vec::new())
+                } else {
+                    match chat::inspect(&endpoint, until) {
+                        Ok(state) => (state.is_idle(), state.pull_requests),
+                        Err(_) => (crate::tmux::quiet(&terminal), Vec::new()),
+                    }
                 };
                 let space_id = terminal
                     .labels

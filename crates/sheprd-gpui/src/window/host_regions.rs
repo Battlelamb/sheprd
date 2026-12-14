@@ -18,6 +18,8 @@ pub enum Region {
     Build,
     SidebarActions,
     Worktrees,
+    /// Search and virtualized results inside the new worktree dialog.
+    WorktreeListing,
     Agents,
     /// The device picker under the sidebar's lists, as the sidebar ends with
     /// it, while `[sidebar] device_footer` shows it.
@@ -185,6 +187,7 @@ impl SheprdWindow {
         // listener, Escape would leave focus in a panel or bar it reached.
         div()
             .size_full()
+            .capture_key_down(cx.listener(Self::suggestion_key))
             .capture_key_down(cx.listener(Self::chrome_focus_key))
             .child(content)
             .into_any_element()
@@ -244,6 +247,15 @@ impl SheprdWindow {
                 } else {
                     Empty.into_any_element()
                 }
+            }
+            Region::WorktreeListing if self.luau_new_worktree_open() => {
+                self.with_worktree(|this| {
+                    if this.worktree_listing() {
+                        this.render_hosted_worktree_listing(window, cx)
+                    } else {
+                        Empty.into_any_element()
+                    }
+                })
             }
             Region::Overlay => {
                 // See-through: it only holds what draws over the window.
@@ -425,14 +437,13 @@ impl SheprdWindow {
         }
         root.extend(self.render_tab_ghost(cx));
         root.extend(self.render_core_note(cx).map(IntoElement::into_any_element));
+        root.extend(self.unanchored_suggestions(cx));
         root.extend(self.render_toasts(window, cx));
         root.extend(self.render_agent_interactions(window, cx));
         root.extend(self.render_file_transfer(window, cx));
         root.extend(self.render_menu_leaving(window, cx));
-        // A custom Luau picker handles the sheet it opened, and the layout's
-        // own new worktree dialog its form.
-        if self.menu.page.is_some() && !self.hosted_picker_open() && !self.luau_new_worktree_open()
-        {
+        // A custom Luau picker handles the sheet it opened.
+        if self.menu.page.is_some() && !self.hosted_picker_open() {
             root.extend([self.render_menu(window, cx).into_any_element()]);
         }
         root.extend(self.render_tour(window, cx));

@@ -14,8 +14,10 @@ workspace = true
 # The daemon itself. Sheprd depends on this crate without it, for the
 # control protocol and `app` alone, so Tokio never reaches the GUI.
 default = ["server", "tmux"]
+disk = ["dep:sysinfo"]
 tmux = ["dep:sheprd-tmux"]
 server = [
+    "dep:sheprd-mcp",
     "dep:aes-gcm",
     "dep:axum",
     "dep:flate2",
@@ -31,6 +33,7 @@ server = [
     "dep:listeners",
     "dep:maud",
     "dep:mdns-sd",
+    "sheprd-automation/client",
     "dep:sheprd-backend",
     "dep:sheprd-session",
     "dep:percent-encoding",
@@ -51,12 +54,11 @@ server = [
     "dep:sheprd-usage",
     "dep:sheprd-vcs",
     "dep:socket2",
-    "dep:sysinfo",
+    "disk",
     "dep:time",
     "dep:tokio",
     "dep:tokio-rustls",
     "dep:tracing-subscriber",
-    "dep:ureq",
     "dep:x509-parser",
 ]
 
@@ -72,6 +74,7 @@ path              = "src/main.rs"
 required-features = ["server"]
 
 [dependencies]
+sheprd-mcp = { optional = true, features = ["gateway"], workspace = true }
 # A borrowed GitHub token on the control socket, redacted in `Debug`.
 secrecy.workspace              = true
 sheprd-apns                    = { optional = true, workspace = true }
@@ -135,6 +138,7 @@ quinn          = { optional = true, workspace = true }
 rcgen          = { optional = true, workspace = true }
 resvg          = { optional = true, workspace = true }
 rustls         = { optional = true, workspace = true }
+sheprd-automation.workspace = true
 sheprd-backend = { optional = true, workspace = true }
 sheprd-core-client.workspace = true
 sheprd-session = { optional = true, workspace = true }
@@ -158,13 +162,21 @@ tokio          = { features = ["fs", "io-std", "io-util"], optional = true, work
 tokio-rustls   = { optional = true, workspace = true }
 # The daemon log: requests, refused handshakes, and errors phones report.
 tracing-subscriber = { features = ["fmt"], optional = true, workspace = true }
-ureq           = { optional = true, workspace = true }
+ureq.workspace = true
 x509-parser    = { optional = true, workspace = true }
 
 # The host name for the CA's name and `HOSTNAME.local`.
 [target.'cfg(unix)'.dependencies]
 
+[target.'cfg(windows)'.dependencies]
+# Assigns bot ACP child processes to a Windows Job Object so every descendant
+# terminates cleanly on completion or timeout.
+process-wrap.workspace = true
+windows = { features = ["Win32_System_Threading"], workspace = true }
+
 [dev-dependencies]
+# Exercise the real planner without starting a daemon in the draft tests.
+sheprd-automation = { features = ["engine"], workspace = true }
 anyhow.workspace            = true
 futures-util.workspace      = true
 # A real relay on loopback, for the daemon's relay tests.

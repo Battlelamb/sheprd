@@ -1,5 +1,6 @@
 # 앱 업데이트: GitHub에서 새 릴리스를 확인하고, 내려받고, 설치하고, 릴리스 노트를 보여 줍니다. 버전과 노트는 데이터입니다.
 update-panel-title = 앱 업데이트
+update-panel-open-failed = 앱 업데이트 창을 열 수 없습니다.
 update-panel-subtitle = GitHub에서 업데이트
 update-panel-close = 닫기
 update-panel-current-version = 현재 버전

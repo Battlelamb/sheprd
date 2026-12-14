@@ -173,8 +173,11 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
     private func readModel() {
         guard isViewLoaded else { return }
         let listed = model.agentListFilter()
-        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) }
-        let terminals = model.fleet.terminalItems.filter { listed($0.computer, $0.workspace) }
+        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace, $0.chat.labels) }
+        let includeShells = model.agentScopeStore.label == nil
+        let terminals = model.fleet.terminalItems.filter {
+            (includeShells || $0.agent != nil) && listed($0.computer, $0.workspace, $0.agent?.labels)
+        }
         let agents = terminals.filter { $0.agent != nil }
         let shells = terminals.filter { $0.agent == nil }
         let now = Date.now
@@ -198,7 +201,8 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                 nextItems[content.id] = .agent(content)
             }
             if let last = ids.last { nextUnseparated.insert(last) }
-            nextSections.append(SectionModel(id: "\(sort.rawValue)/\(section.id)", title: section.title, rows: ids))
+            let title = section.recentCounts.map { "\(section.title)  \($0)" } ?? section.title
+            nextSections.append(SectionModel(id: "\(sort.rawValue)/\(section.id)", title: title, rows: ids))
         }
 
         if !shells.isEmpty {
@@ -233,6 +237,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
         }
 
         let rearranged = nextSections != sections
+        let oldTitles = rearranged ? Dictionary(uniqueKeysWithValues: sections.map { ($0.id, $0.title) }) : [:]
         sections = nextSections
         itemsByID = nextItems
         unseparated = nextUnseparated
@@ -243,6 +248,9 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
             for sec in sections {
                 snapshot.appendSections([sec.id])
                 snapshot.appendItems(sec.rows, toSection: sec.id)
+                if let oldTitle = oldTitles[sec.id], oldTitle != sec.title {
+                    snapshot.reloadSections([sec.id])
+                }
             }
             let present = Set(snapshot.itemIdentifiers)
             snapshot.reconfigureItems(changedIDs.filter(present.contains))
@@ -286,6 +294,7 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
             let cell = table.dequeueReusableCell(withIdentifier: HomeRowCell.reuseID, for: indexPath)
             guard let row = cell as? HomeRowCell else { return cell }
             row.act = { [weak self] in self?.act($0, on: content) }
+            row.labels.filter = { [weak self] in self?.model.agentScopeStore.toggleLabel($0) }
             row.show(content, style: style, last: unseparated.contains(id), now: .now)
             return row
         case let .shell(title, _):
@@ -354,6 +363,9 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
                         image: UIImage(systemName: read.unread ? "envelope.open" : "envelope.badge")
                     ) { _ in
                         self.model.setRead(read.unread, [read.key])
+                    })
+                    menuItems.append(UIAction(title: String(localized: "Manage labels"), image: UIImage(systemName: "tag")) { _ in
+                        self.manageLabels(read.key, model: self.model)
                     })
                 }
                 if let fav = content.favorite {

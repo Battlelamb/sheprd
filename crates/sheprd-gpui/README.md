@@ -163,12 +163,13 @@ are not restored. Geometry is stored in `window-state.json` under
 (`%LOCALAPPDATA%\herdr\gpui` on Windows when `HOME` is unset). Native
 test modes skip this state. Up to 64 main windows are restored.
 
-The Rust GitHub updater verifies signed archive manifests and presents a shared
-GPUI panel through **app updates** in the sidebar menu or **Herdr > Check for
-Updates...**. Background offers change the status version label without taking
-focus. **Download** and **Install Update** are separate approvals; closing the
-panel does not cancel work. Explicit **Cancel** requests cancellation.
-The panel shows archive download progress and an animated bar for work without a
+The Rust GitHub updater verifies signed archive manifests. Open the separate,
+resizable **App Updates** window from the status bar version, the sidebar menu,
+or **Check for Updates...**. You can keep using the workspace while it is open.
+Background offers change the status version label without taking focus.
+With automatic updates off, **Download** and **Install Update** are separate
+approvals. Closing the window leaves work running. **Cancel** requests cancellation.
+The window shows archive download progress and an animated bar for work without a
 known percentage. Homebrew-managed installs use `brew upgrade --cask` on their cask;
 if the installed version is behind the offer, `brew update` refreshes metadata
 before one retry. Linux distribution installs download the signed package matching
@@ -959,6 +960,22 @@ together; invalid edits keep the last valid settings and show a load error.
 Reload waits while a theme preview/save is active. The manual GUI config reload
 action remains available; daemon config reload is separate.
 
+To adjust vertical scrollbars, put either or both of these config-only
+settings above the first table in `config-gpui.local.toml`. Values are whole
+numbers in logical pixels.
+
+```toml
+scrollbar_width = 6        # Resting width, 2–12
+scrollbar_grab_width = 24  # Hover and drag area, 8–48 (default 16)
+```
+
+The thumb defaults to 6 pixels and doubles in width on hover or drag, up to
+12 pixels. Increase `scrollbar_grab_width` to make it easier to catch without
+changing its appearance. The grab area always covers at least the expanded
+thumb and its 2-pixel outer margin. This applies to chat, orchestrator,
+review and Settings. Terminal scrollbars keep a one-column grab area to
+preserve text selection. Update notes display only the resting thumb.
+
 Settings opens a separate, reusable native window with **Appearance, Fonts,
 Indicators, Sound, Notifications, Integrations, Plugins, Code, and General** in
 a sidebar. General lists every optional `[features]` flag with a switch and a
@@ -1016,7 +1033,7 @@ fallbacks and unrelated settings in `config-gpui.local.toml`. General retains
 browser-skill installation/removal and configuration paths.
 
 Settings groups its pages: Appearance (Theme, Sidebar, Fonts, Status bar),
-Behaviour (General, Tabs & panes, Code, Notifications), Connect (Integrations,
+Behaviour (General, Tabs & panes, Code, Notifications, Sound), Connect (Integrations,
 Plugins, Cloud devices) and Advanced (Configuration), with a search box above
 them that finds any row. Every row shows whether it is shared with Herdr or
 local to this app. General has **Show listening ports**, **Checkpoint agent
@@ -1025,9 +1042,10 @@ worktrees of merged PRs**, the browser skill and **Install beta releases**.
 Tabs & panes has the tab bar, **Confirm before closing** a tab, pane or
 workspace, **Focus follows mouse** and session restore. Notifications has
 delivery, **Finished notifications**, the in-app toast overrides (a 0-3600
-second delay field), agent sounds with a 0-100% **Volume**, and the status
-indicator style and icon set. An override dropdown's first entry follows
-Herdr's value and removes only the local override. Sidebar has the layout
+second delay field) and Herdr's shared agent sound switch. Sound has a local
+mute switch, **Volume** and a theme picker with previews. An override
+dropdown's first entry follows Herdr's value and removes only the local
+override. Sidebar has the layout
 preset, selection marks, **Device footer**, **Show agents**, **Show search**,
 **Show repository icons**, **Show device icons**, spacing sliders and host
 colours. Theme ends with the window backdrop and terminal padding. Custom sound
@@ -1240,9 +1258,11 @@ workspace and terminals, once its GitHub pull request is merged. It is off by
 default because it deletes a checkout without asking. It acts only on this
 machine's daemon, only on linked worktrees, and only when the checkout has no
 uncommitted or untracked files, sits exactly at the pull request's merged head
-commit, and has no agent working or waiting on a prompt. A repository with an
-archive script is left for the delete dialog. The focused workspace opens that
-dialog instead of being removed. The branch is not deleted, and a checkout
+commit, and has no agent working or waiting in any space sharing the checkout.
+Queued prompts and background work such as monitors count as active. A repository
+with an archive script is left for the delete dialog. The focused workspace
+asks first. The suggestion closes if Sheprd detects new work or changes.
+The branch is not deleted, and a checkout
 the daemon finds dirty is never force removed.
 Set `auto_pull = true` (**Settings > General > Automatically pull remote Git
 changes**) to periodically fetch configured remotes and fast-forward the main
@@ -1279,6 +1299,8 @@ unless it was toggled earlier or a plugin sets the agent view, which keeps the
 header shown while that view is active.
 
 Spaces keeps a local Herdr 1 project in the list when its last terminal tab closes. Select the row to reopen its folder or use **Remove from list**. Explicitly closing a workspace through its menu forgets the project. App-kept workspaces continue to use their shared Spaces document.
+
+On each host, the sidebar groups worktrees by Git's common directory. Two clones with the same remote URL stay separate. After you rename the main checkout on macOS or Linux, a linked worktree may still point to the old directory. With the main checkout open, Sheprd can group the worktree if exactly one open repository has a matching Git registration pointing back to it. This leaves Git's files untouched. If Git itself can no longer open a linked worktree, run `git worktree repair` from the renamed main checkout.
 
 When a parent folder and two direct Git projects are open in the same session, their rows form a foldable group. Two child folder names starting with the parent name and an underscore also qualify. Turn off **Group folders automatically** in **Settings > Sidebar** (`[sidebar] auto_workspace_groups = false`) to group only the folders you list. List parent paths under `[sidebar] workspace_groups` to group their direct children either way. Linked worktrees stay with their checkout, one step under it when the checkout is itself in a folder group. A folded group shows the most urgent status among its members.
 
@@ -1865,15 +1887,22 @@ Sound is enabled by default; Droid alone defaults to off. Agent values are
 override `path`, and relative paths resolve beside the local TUI config.
 `HERDR_DISABLE_SOUND` or `NEXTEST`, when present, disables playback entirely.
 
-Volume is this app's own, since Herdr's `[ui.sound]` has none: `[sound] volume`
-in `config-gpui.local.toml`, a percentage of each sound's own level from 0 to 100
-(default 50), also under **Settings > Notifications > Volume**. It follows loudness rather than
-raw amplitude, so 50 plays at a quarter of the amplitude, about 12 dB quieter;
-0 plays nothing. It applies to every sound, previews and `sound play` included,
-and not to the system alert `[bell]` plays, which follows the OS alert volume.
+**Settings > Sound** saves Sheprd's own preferences in `config-gpui.local.toml`.
+Turning off **Play sounds in Sheprd** mutes automatic agent notifications and
+chat cues, keeping the selected theme and volume. Herdr's shared switch under
+**Notifications** and per-agent rules still apply to notifications.
+**Classic** uses custom paths when present. **Orc Foreman**, **Rubber Duck**
+and **Arcade** use their own bundled sounds. Preview Done and Needs you on any
+row without selecting it, even while muted.
+
+Volume runs from 0 to 100. The default of 50 plays at a quarter of the
+file's amplitude, about 12 dB quieter. Zero silences previews and `sound play`
+too. The terminal bell follows the OS alert volume.
 
 ```toml
 [sound]
+enabled = true
+theme = "orc" # classic (default), orc, duck, arcade
 volume = 30
 ```
 
@@ -2640,12 +2669,29 @@ process details or agent sessions, which is why Teleport uses the CLI.
 
 ## Where A New Worktree Opens
 
+In Moonframe, **New worktree** opens in a separate window. Press Cmd-N
+(Ctrl-Shift-N on Linux and Windows) again to bring your draft forward.
+Pick a result under **Existing**, **Branch**, **PR**
+or **Issues** to fill in the New worktree form. Edit the name, type an optional
+first prompt and choose a terminal or chat agent. **Back** returns to the
+filtered results. The selected checkout, branch or PR determines the Git
+branch. An issue suggests a new branch you can edit and a base you can choose.
+**Create** fetches the PR if needed and creates the checkout. **Open** uses
+the existing checkout without running setup. On the Herdr 1 fallback, opening
+an existing checkout leaves its terminal alone and offers no agent launch.
+
 In **New worktree**, **Backend** shows the selection for this checkout. Choose
-**Herdr 1**, **Herdr 2**, **tmux** (in tmux-enabled builds), or **T3 Code**
-before creating it. For T3 Code, pair once on the destination host with
+**Herdr**, **T3 Code**, or **tmux** when available on the destination host.
+Sheprd remembers the last choice and defaults to Herdr. Herdr uses Herdr 2
+when available. A muted note explains when Sheprd falls back to Herdr 1.
+For T3 Code, pair once on the destination host with
 `sheprd-t3 pair --token-file ~/.sheprd-t3-token`. Sheprd starts a T3 thread
 in the new checkout and opens it as a chat. The dialog choice applies to this
 creation and leaves the terminal preference in Settings intact.
+
+With an agent selected and a first prompt entered, press **Cmd+Enter** or
+**Ctrl+Enter** anywhere in the new branch form to **Create and send**.
+In the prompt, **Enter** also submits and **Shift+Enter** adds a line.
 
 The New worktree dialog's **Opens in** row of icons chooses what the checkout's
 first pane shows: **Terminal**, the shell Herdr opens there, or one of the
@@ -2666,10 +2712,10 @@ in the window and leaves the shell running in the new checkout.
 
 When more than one host is connected, the New worktree dialog (its branch form)
 and the New workspace dialog for a Git checkout offer a host for the new
-checkout. The three hosts with the most room are tiles, best first; every other
-host, offline ones last, opens from the Other field below them. The host the
-window shows stays chosen until you pick another, so pressing Enter still
-creates where it always did.
+checkout. **New worktree** pins **Local** first and selects it when available.
+Otherwise it starts on the current host, as **New workspace** always does.
+The remaining rows show the highest-ranked hosts. Choosing a worktree
+destination from the overflow list keeps it visible alongside Local.
 
 Hosts rank by spare cores: cores less the 5 minute load average (or the CPU
 share where there is none), from the same samples as the CPU and memory
@@ -3541,6 +3587,18 @@ own page for each one. Tabs are saved in
 `$XDG_STATE_HOME/herdr/gpui/browser-tabs.json` (default `~/.local/state/`) and
 come back after a restart; closing a workspace in Herdr removes its tabs.
 
+**Linux on Wayland.** Enable **Settings → General → Browser tabs on Wayland**
+or run `sheprd config set use_xwayland true`, then quit and reopen Sheprd.
+This runs all Sheprd windows through XWayland so WebKitGTK can display pages
+in tabs. **Other apps on the same X11 display may see Sheprd windows and
+record keystrokes, including passwords typed in terminals.** Only enable
+this if you trust those apps. X11 sessions already support tabs.
+
+With the setting off (the default), or if XWayland is unavailable,
+Sheprd uses native Wayland and
+opens local pages in the system browser. To switch back, turn the setting
+off and restart Sheprd.
+
 - Open one from a group's **…** menu, with **New Browser Tab** (`cmd-shift-b`)
   in the command palette, from a clicked link
   (see [Terminal Links](#terminal-links)), or from an agent (below). A new
@@ -3577,8 +3635,9 @@ come back after a restart; closing a workspace in Herdr removes its tabs.
   only its own scripts in pages. On
   Windows, a frame inside a page that links to an application's URL scheme
   gets WebView2's own confirmation prompt rather than being refused outright.
-- Pages are native web views (WebKit on macOS, WebView2 on Windows). On
-  macOS a page lies beneath the window's own drawing. Menus, popovers,
+- Pages are native web views (WebKit on macOS, WebKitGTK on Linux X11 or
+  XWayland, WebView2 on Windows). On macOS a page lies beneath the window's
+  own drawing. Menus, popovers,
   dialogs, tooltips, toasts, notice cards, and the file-transfer card show
   over it, and
   the page stays live around them. The grip between two groups keeps its
@@ -3989,6 +4048,25 @@ button for the agent last started, the others sliding out beside it; `off`
 hides them. Settings > General picks one while ACP chats are on, and
 `sheprd config set chat.launcher beside` sets it from a script.
 
+**Chat home.** A new local chat opens with **What should we work on?**
+You can type while the agent starts. The composer stays centered until
+you send your first prompt, then moves to the bottom of the conversation.
+The right sidebar starts closed on this screen. Use its header button
+to open it. Prompts go to the current chat on its current computer and
+checkout. The row under the composer shows the branch when known and
+the agent’s mode. Click the mode to see permissions, or press Shift+Tab
+in an idle local composer to cycle modes.
+
+The command `sheprd worktree create --agent codex --prompt "Run the tests" --yes`
+starts a worktree chat in the background.
+
+When available, cards offer to investigate failed default-branch checks,
+review a pull request already assigned to you for review, or continue a
+handoff from this branch or repository. Clicking a card adds a prompt to
+your draft for you to edit and send. Recent sessions come from the same
+local index as `/resume` and include the repository’s other worktrees.
+Selecting one shows its open chat or resumes it in a new tab.
+
 **Company endpoints.** Variables in `[chat.env]` go into the environment of
 every chat's tab, on this machine or an SSH host: `GH_HOST` for Copilot on
 GitHub Enterprise, `ANTHROPIC_BASE_URL` for a gateway, and so on. Settings >
@@ -4007,6 +4085,8 @@ model, thinking level, and mode; the gear lists the rest, such as toggles.
 Each finished turn leaves a line with its duration and tokens, and an agent
 message copies with the button under it. In the prompt box `/` completes the
 agent's commands (Tab or a click takes one) and Up recalls earlier prompts.
+Type [`/suggestions`](../../docs/rich-chat.md#suggested-next-message) to search
+the agent's previous suggestions and put one back in the prompt box.
 
 If a focused Herdr 1 pane stays in the TUI, open **Window > Logs** and search
 on the Mac displaying the TUI for `Focused pane chat attachment`. The record
@@ -4070,6 +4150,31 @@ described in [agent session evidence](../../docs/agent-session-evidence.md).
 See `crates/sheprd-acp/README.md` for the program itself and
 [remote core chat acceptance](../../docs/remote-core-chats.md) for validation
 and remaining runtime checks.
+
+### Recording a live screen
+
+Click **Record** beside a live Android, remote desktop or VM screen in chat,
+or in the top left of a Linux KVM or borrowed VM tab. The red **Stop** button
+shows elapsed time. Click it once to finish. **Show file** reveals the MP4 in
+`~/Movies/Sheprd` on macOS or `~/Videos/Sheprd` elsewhere. A notification
+gives the path or explains why saving failed. The [display command](../../docs/cli.md#remote-host--android-displays-display)
+can start, stop and check the recording.
+
+Keep the viewer visible. Pausing, closing, switching devices, losing the
+stream or leaving the viewer off screen ends the recording. A reconnect
+needs a new click. Recordings also finish after an hour, before the MP4
+exceeds 4 GiB, or if the screen changes size after setup, for example when
+rotating a phone.
+
+The silent Motion JPEG MP4 contains the stream pixels without Sheprd controls.
+It can be large. Each changed frame is independently decodable. Timing follows
+frame arrivals on a 60 Hz timeline, holding the last frame through idle periods.
+Recording requests up to 60 fps and native size within stream limits (up to
+2560 pixels on the longest edge for Android and remote desktops). During
+setup a higher resolution frame can replace the initial preview. Older agents,
+polled VM screens, capture backends and slow links may deliver smaller or fewer
+frames. A busy writer drops frames to keep the viewer responsive.
+For remote clients, see [recording on phones and the web](../sheprd-remote-control/README.md#recording-a-live-screen).
 
 ## VS Code
 
@@ -4568,7 +4673,7 @@ Ctrl+Shift+U is left unbound for
   type `close` to consent explicitly. Unverifiable status, including remote
   endpoints and missing Git metadata, also requires this consent. Cancel keeps
   the workspaces open. New
-  worktree proposes the branch name the daemon would generate, previews the
+  worktree proposes a random `worktree/adjective-noun-xxxx` branch, previews the
   checkout path derived from it, rejects invalid Git branch names before submission,
   reports failures in the active dialog tab rather than the connection status, and selects
   and reveals the created checkout once the daemon reports it. Rename and branch
@@ -4829,6 +4934,13 @@ Ctrl+Shift+U is left unbound for
    one more sign-in to obtain a refresh token. Revoked or expired refresh tokens
    also require sign-in. See
   [setup, cancellation, scopes, and sign-out](../../README.md#native-github-sign-in).
+- If GitHub denies the GitHub App permission to merge the branch's pull
+  request, the chat rail offers **Merge with GitHub CLI** for that commit.
+  Confirming it uses this computer's `gh` sign-in for just that merge. Sheprd
+  checks that it belongs to the same GitHub account and checks the pull
+  request's head and readiness again. The CLI token stays in memory and the
+  saved sign-in is unchanged. **Merge when ready** never switches sign-ins
+  automatically. Stacks and merge queues keep their own merge flow.
 - When the GitHub CLI is signed in to github.com, the main account's GitHub
   panel offers **Use GitHub CLI authentication** beside the device sign-in. The
   panel asks `gh auth token --hostname github.com` on a background thread, at
@@ -4918,7 +5030,8 @@ Ctrl+Shift+U is left unbound for
   since no base is used then, and for a Herdr 1 workspace on another host,
   whose branches the window cannot read; creation then starts from `HEAD`,
   or from a linked worktree's branch.
-  Pull request, issue, and branch rows of the listing tabs keep their own base.
+  Pull requests and local branches keep their own base. The classic dialog
+  also uses the default base for issues.
   As with a typed branch, one that already exists is checked out as it is, at
   its own commit, such as a branch left behind by a removed worktree of the
   same name, and one still checked out elsewhere is refused with Git's
@@ -5600,7 +5713,7 @@ bar, then back to the terminal; **Shift+F6** (Focus Previous Region) goes the
 other way. Inside a region, Tab and Shift+Tab move between its controls and
 wrap, the arrows also move in the sidebar, Enter or Space uses the control, and
 Escape returns to the terminal. The focused control has an accent ring.
-**F10** opens the menu bar. Both region commands can be rebound in Keyboard
+By default, **F10** opens the menu bar. Both region commands can be rebound in Keyboard
 Shortcuts (Cmd+F6 and Cmd+Shift+F6 on macOS). A region's controls are tab
 stops only while it holds the keyboard, so clicking a chrome button never pulls
 typing away from the terminal.
@@ -5795,17 +5908,25 @@ the separate downloadable build-time Metal compiler. Integrated Linux ARM64
 compilation, Clippy, default/all-feature tests, and release CLI checks were
 verified in Ubuntu 24.04, not native desktop rendering or input. Linux uses
 [Ctrl+Shift application shortcuts](#keyboard-shortcuts); explicitly configured
-`cmd` bindings still mean Super. Linux shows an **in-window menu
-bar** using the same Herdr, File, Edit, View, Terminal, and Window definitions as
-macOS (plus QA when `features.qa_menu` is on). It remains visible with the sidebar hidden
-and collapses to **Menu** in narrow windows. In client-decorated windows, the
-minimize, maximize, and close buttons share its right edge. Drag the empty
-menu-bar background to move the window; it also supports the title bar's
-double-click and right-click behavior. Press **F10** to open a menu; arrows
-navigate, Enter selects, and Escape or F10 dismisses. Submenus open in the same
-panel; their back header returns to the parent. The menu shows current layout
-checkmarks and configured shortcuts, and restores the previous input focus on
-dismissal. Desktop-global menus are not exported. Tests cover wire colors,
+`cmd` bindings still mean Super. Linux and Windows show an **in-window menu bar** with
+Sheprd, File, Edit, View, Terminal, Workspace, Tab, Pane, Agent, Tools, Window,
+and Help. Turn on `features.qa_menu` to add QA. macOS keeps its system menu bar.
+The headings use the configured font and language. When they no longer fit
+beside the window controls, **Menu** opens the list of headings instead.
+Hiding the sidebar leaves the bar visible. Set `show_menu_bar = false` to
+start with it hidden, or use **Terminal → Toggle Menu Bar** for the session.
+Drag the empty bar to move the window. Its background also supports the
+title bar's double-click and right-click behavior.
+
+Hover or click a submenu to open it beside its parent. Each level scrolls
+independently. **F10** opens the menus even with the bar hidden, unless you
+use F10 as a prefix or assign it to another shortcut. Use Up and Down to
+select, Right to enter a submenu, Left to return, and Enter to
+activate. At the top level Left and Right switch headings when they aren't
+entering a submenu. Escape closes one level, and F10 dismisses the whole
+menu. Dismissal restores the previous input focus. The menu shows current
+layout checkmarks and configured shortcuts.
+Desktop-global menus are not exported. Tests cover wire colors,
 cell modifiers, viewport bounds, semantic key selection, revision coherence,
 creation request parameters, workspace-local tab cycling, wheel accumulation,
 pane-relative hit testing, and popup routing.

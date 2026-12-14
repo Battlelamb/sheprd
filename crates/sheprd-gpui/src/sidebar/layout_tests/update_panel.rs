@@ -5,13 +5,7 @@ use super::*;
 #[gpui::test]
 fn an_offered_update_shows_its_release_notes(cx: &mut gpui::TestAppContext) {
     use crate::updater::State;
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        crate::bind_keys(cx);
-        let view = cx.new(|cx| fixture_window(window, cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        SidebarFixture(view)
-    });
-    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    let (view, cx) = crate::update_panel::update_fixture(cx);
 
     // Absence is only provable before any notes have been drawn, so the release
     // without notes is drawn first.
@@ -55,13 +49,7 @@ fn an_offered_update_shows_its_release_notes(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_homebrew_upgrade_in_progress_offers_nothing_to_interrupt(cx: &mut gpui::TestAppContext) {
     use crate::updater::State;
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        crate::bind_keys(cx);
-        let view = cx.new(|cx| fixture_window(window, cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        SidebarFixture(view)
-    });
-    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    let (view, cx) = crate::update_panel::update_fixture(cx);
     // Homebrew output is arbitrary length; a long line must not burst the panel.
     let states = [
         State::Upgrading {
@@ -89,10 +77,6 @@ fn a_homebrew_upgrade_in_progress_offers_nothing_to_interrupt(cx: &mut gpui::Tes
                 panel.top() >= px(0.) && panel.bottom() <= px(height),
                 "{state:?}: {panel:?}"
             );
-            cx.update(|window, cx| {
-                view.update(cx, |view, cx| view.dismiss_menu(window, cx));
-                full_draw(window, cx).clear(cx);
-            });
         }
     }
 }
@@ -121,16 +105,19 @@ fn qa_update_progress_actions_are_isolated_and_dismissible(cx: &mut gpui::TestAp
                 window.dispatch_action(Box::new(ShowUpdateDownloadPreview), cx);
             }
         });
-        cx.update(|window, cx| {
-            full_draw(window, cx).clear(cx);
+        let updates = crate::update_panel::test_window(&view, cx);
+        updates.update(|_, cx| {
             let view = view.read(cx);
-            assert_eq!(view.menu.page, Some(crate::menu::Page::AppUpdate));
+            assert!(view.menu.page.is_none());
             assert_eq!(view.updater.state(), &before);
             if homebrew {
-                assert!(matches!(view.update_preview, Some(State::Upgrading { .. })));
+                assert!(matches!(
+                    view.update_window.preview,
+                    Some(State::Upgrading { .. })
+                ));
             } else {
                 assert_eq!(
-                    view.update_preview,
+                    view.update_window.preview,
                     Some(State::Downloading {
                         received: 50_000_000,
                         total: 100_000_000
@@ -138,28 +125,28 @@ fn qa_update_progress_actions_are_isolated_and_dismissible(cx: &mut gpui::TestAp
                 );
             }
         });
-        let bar = cx.debug_bounds("app-update-progress").unwrap();
-        let fill = cx.debug_bounds("app-update-progress-fill").unwrap();
+        let bar = updates.debug_bounds("app-update-progress").unwrap();
+        let fill = updates.debug_bounds("app-update-progress-fill").unwrap();
         assert!(
             (fill.size.width - bar.size.width * if homebrew { 0.3 } else { 0.5 }).abs() < px(1.)
         );
         if homebrew {
-            let close = cx.debug_bounds("app-update-close").unwrap();
-            cx.simulate_click(close.center(), Default::default());
+            let close = updates.debug_bounds("app-update-close").unwrap();
+            updates.simulate_click(close.center(), Default::default());
         } else {
             // Even Cancel belongs to the preview, never to the real worker.
-            assert!(cx.debug_bounds("app-update-action").is_some());
-            cx.simulate_keystrokes("enter");
+            assert!(updates.debug_bounds("app-update-action").is_some());
+            updates.simulate_keystrokes("enter");
             assert_eq!(
-                view.read_with(cx, |view, _| view.update_preview.clone()),
+                view.read_with(cx, |view, _| view.update_window.preview.clone()),
                 Some(State::Idle)
             );
-            cx.simulate_keystrokes("escape");
+            updates.simulate_keystrokes("escape");
         }
         cx.update(|window, cx| {
             let view = view.read(cx);
             assert!(view.menu.page.is_none());
-            assert!(view.update_preview.is_none());
+            assert!(view.update_window.preview.is_none());
             assert!(view.focus.is_focused(window));
             assert_eq!(view.updater.state(), &before);
         });
@@ -169,13 +156,7 @@ fn qa_update_progress_actions_are_isolated_and_dismissible(cx: &mut gpui::TestAp
 #[gpui::test]
 fn update_progress_tracks_downloads_and_keeps_verification_busy(cx: &mut gpui::TestAppContext) {
     use crate::updater::State;
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        crate::bind_keys(cx);
-        let view = cx.new(|cx| fixture_window(window, cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        SidebarFixture(view)
-    });
-    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    let (view, cx) = crate::update_panel::update_fixture(cx);
     let states = [
         (
             State::Downloading {
@@ -256,13 +237,7 @@ fn update_progress_tracks_downloads_and_keeps_verification_busy(cx: &mut gpui::T
 #[gpui::test]
 fn the_homebrew_update_states_stay_inside_the_panel(cx: &mut gpui::TestAppContext) {
     use crate::updater::State;
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        crate::bind_keys(cx);
-        let view = cx.new(|cx| fixture_window(window, cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        SidebarFixture(view)
-    });
-    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    let (view, cx) = crate::update_panel::update_fixture(cx);
     let disabled = cx.update(|_, cx| view.read(cx).updater.state().clone());
     let states = [
         State::Homebrew {
@@ -298,10 +273,6 @@ fn the_homebrew_update_states_stay_inside_the_panel(cx: &mut gpui::TestAppContex
             cx.simulate_click(action.center(), Default::default());
             // A preview click must never reach the real update service.
             cx.update(|_, cx| assert_eq!(view.read(cx).updater.state(), &disabled));
-            cx.update(|window, cx| {
-                view.update(cx, |view, cx| view.dismiss_menu(window, cx));
-                full_draw(window, cx).clear(cx);
-            });
         }
     }
 }

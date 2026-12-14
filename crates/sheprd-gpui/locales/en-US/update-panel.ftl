@@ -2,6 +2,7 @@
 # and showing its release notes. Versions and the notes are data.
 
 update-panel-title = App Updates
+update-panel-open-failed = Could not open the App Updates window.
 update-panel-subtitle = Updates from GitHub
 update-panel-close = Close
 update-panel-current-version = Current version

@@ -8,6 +8,7 @@ struct ComputerScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
     let device: String
     @State private var forgetting: Computer?
     @State private var agentsController = ComputerAgentsController()
@@ -43,6 +44,25 @@ struct ComputerScreen: View {
                 .listRowBackground(Color.clear)
             }
             ComputerTagsSection(computer: computer)
+                .task(id: phase) {
+                    if phase == .active { await model.fleet.outbox.load() }
+                }
+            if !model.fleet.outbox.loaded, model.fleet.outbox.problem != nil, !LockState.shared.hidesNames {
+                Section("On this phone") { OutboxRecovery(box: model.fleet.outbox) }
+            }
+            let pending = model.fleet.outbox.destinations(computer)
+            if !pending.isEmpty, !LockState.shared.hidesNames {
+                Section("On this phone") {
+                    ForEach(pending, id: \.self) { key in
+                        let rows = model.fleet.outbox.items(key, computer.fingerprint)
+                        NavigationLink {
+                            ChatScreen(key: key, title: "Saved messages")
+                        } label: {
+                            Label("\(key.pane) · \(rows.count) waiting", systemImage: "iphone")
+                        }
+                    }
+                }
+            }
             // The sizes do not change, so a cached home still tells them
             // while the computer is offline.
             if let load = machine?.home?.load, load.cores != nil || load.memoryTotal != nil {
@@ -54,6 +74,9 @@ struct ComputerScreen: View {
                         LabeledContent("Memory", value: memory)
                     }
                 }
+            }
+            Section {
+                NavigationLink { BotsView(device: device) } label: { Label("Bots", systemImage: "person.2") }
             }
             ComputerAgentsSection(device: device, name: name, controller: agentsController)
             ComputerLoadHistorySection(device: device)

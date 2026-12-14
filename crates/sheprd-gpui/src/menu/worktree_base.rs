@@ -4,7 +4,7 @@
 //! the full hash shown, so the checkout starts there even if the branch moves
 //! or is deleted before Git runs. Nothing is fetched.
 
-use super::{Page, WorkspaceAction, worktree_source::Tab};
+use super::{Page, WorkspaceAction};
 use crate::{
     SheprdWindow,
     direction::Logical,
@@ -287,23 +287,25 @@ impl SheprdWindow {
         source.base.task = Some(cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                if this.menu.endpoint_target != endpoint {
-                    return;
-                }
-                let Some(source) = this
-                    .menu
-                    .worktree
-                    .as_mut()
-                    .filter(|source| source.search.entity_id() == request)
-                else {
-                    return;
-                };
-                let missing = source.base.listed(result);
-                source.base.refresh_list(cx);
-                if let Some(missing) = missing {
-                    this.menu.error = Some(fl!("worktree-base-missing", branch = missing));
-                }
-                cx.notify();
+                this.with_worktree(|this| {
+                    if this.menu.endpoint_target != endpoint {
+                        return;
+                    }
+                    let Some(source) = this
+                        .menu
+                        .worktree
+                        .as_mut()
+                        .filter(|source| source.search.entity_id() == request)
+                    else {
+                        return;
+                    };
+                    let missing = source.base.listed(result);
+                    source.base.refresh_list(cx);
+                    if let Some(missing) = missing {
+                        this.menu.error = Some(fl!("worktree-base-missing", branch = missing));
+                    }
+                    cx.notify();
+                })
             });
         }));
     }
@@ -323,24 +325,23 @@ impl SheprdWindow {
 
     /// Why the dropdown is disabled, said under it; `None` while it works.
     pub(super) fn worktree_base_note(&self) -> Option<String> {
-        let picker = &self.menu.worktree.as_ref()?.base;
+        let picker = &self.menu.worktree_source()?.base;
         if let Some(unavailable) = &picker.unavailable {
             return Some(unavailable.clone());
         }
-        let branch = self.menu.input.as_ref()?.text.trim();
+        let branch = self.draft_branch()?.trim();
         picker
             .exists(branch)
             .then(|| fl!("worktree-base-branch-exists", branch = branch))
     }
 
-    /// The full commit a creation from the branch form starts at. A picked
-    /// row of a listing tab keeps its own base.
+    /// The full commit for New or an issue reviewed in the form.
     pub(in crate::menu) fn form_base(&self) -> Option<String> {
         let source = self
             .menu
             .worktree
             .as_ref()
-            .filter(|source| source.tab == Tab::New)?;
+            .filter(|source| source.editable_branch())?;
         source
             .base
             .commit()
@@ -350,9 +351,8 @@ impl SheprdWindow {
     /// Whether the branch form must wait for a requested base to be listed.
     pub(in crate::menu) fn worktree_base_pending(&self) -> bool {
         self.menu
-            .worktree
-            .as_ref()
-            .is_some_and(|source| source.tab == Tab::New && source.base.pending())
+            .worktree_source()
+            .is_some_and(|source| source.editable_branch() && source.base.pending())
     }
 
     pub(super) fn toggle_worktree_base(&mut self, window: &mut Window, cx: &mut Context<Self>) {

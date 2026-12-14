@@ -33,7 +33,8 @@ pub const VERSION: u32 = 1;
 /// `ServerMessage::DeltaSnapshot`, 17 is `Command::ShowComponent`.
 /// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 17;
+/// Revision 18 adds the optional inbox and conditional inbox edits.
+pub const REVISION: u32 = 18;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -79,6 +80,8 @@ pub enum ClientKind {
     Cli,
     /// The remote control daemon, on behalf of paired phones.
     Remote,
+    /// Remote control with inbox updates at the legacy phone entry revision.
+    RemoteInbox,
     #[serde(other)]
     Other,
 }
@@ -130,6 +133,32 @@ pub enum ClientMessage {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
 pub enum Command {
+    /// Issued only over the chosen local attach socket. An older program
+    /// must reject this instead of accepting an unguarded prompt.
+    BoundPrompt {
+        endpoint: crate::EndpointId,
+        key: String,
+        idle_only: bool,
+        text: String,
+    },
+    /// Only sent to a program advertising Transcript::prompt_delivery_v1.
+    /// A distinct command prevents older programs ignoring the guard.
+    DeliverPrompt {
+        target: Box<DeliveryTarget>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft_editor: Option<crate::EditorId>,
+        text: String,
+        attachments: Vec<Attachment>,
+        origin: Origin,
+    },
+    /// Reconcile the host's private handoff decision on the session writer.
+    SyncHandoff {
+        thread: crate::thread::ThreadId,
+        locked: bool,
+    },
+    Inbox {
+        edit: crate::inbox::Edit,
+    },
     /// Sends a prompt now, or queues it behind the running turn.
     Prompt {
         text: String,
@@ -171,6 +200,22 @@ pub enum Command {
     SetOption {
         id: String,
         value: OptionValue,
+    },
+    /// Replace a still-waiting row. Only retain attachments by their original
+    /// indices. On the phone API new attachments must be upload IDs.
+    EditQueued {
+        id: CommandId,
+        edit_token: CommandId,
+        text: String,
+        keep: Vec<usize>,
+        attachments: Vec<Attachment>,
+    },
+    /// Explicitly submit a custom answer with one staged document.
+    AnswerWithFile {
+        permission: PermissionId,
+        file_token: CommandId,
+        text: String,
+        attachment: Attachment,
     },
     /// Withdraws a queued prompt before it is sent.
     Unqueue {
@@ -349,6 +394,37 @@ pub enum ServerMessage {
     Bye { reason: ByeReason },
 }
 
+/// Check this in the session task, immediately before accepting the prompt.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeliveryTarget {
+    pub epoch: Uuid,
+    pub agent: String,
+    pub model: Option<String>,
+    pub auto_accept: bool,
+    /// Automatic resumption also requires an unchanged transcript.
+    pub seq: Option<u64>,
+}
+
+impl DeliveryTarget {
+    pub fn matches(&self, chat: &Transcript, cursor: Cursor) -> bool {
+        chat.prompt_delivery_v1
+            && !chat.read_only
+            && chat.auth.is_none()
+            && chat.permissions.is_empty()
+            && self.epoch == cursor.epoch
+            && self.seq.is_none_or(|seq| {
+                seq == cursor.seq
+                    && matches!(chat.status, crate::Status::Idle)
+                    && !chat.auto_accept
+                    && chat.queued.is_empty()
+            })
+            && self.agent == chat.agent
+            && self.auto_accept == chat.auto_accept
+            && self.model.as_deref() == chat.current_choice(crate::OptionCategory::Model)
+            && chat.status.accepts_prompts()
+    }
+}
+
 /// Why a command did nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
@@ -357,6 +433,8 @@ pub enum Rejection {
     EmptyPrompt,
     #[error("the prompt is longer than the program accepts")]
     PromptTooLong,
+    #[error("the chat is busy, so the watch update was not submitted")]
+    WatchBusy,
     #[error("the agent cannot take prompts")]
     NotReady,
     #[error("no turn is running")]

@@ -90,6 +90,14 @@ The rows and buttons show once the app has found `sheprd-acp`, first beside its 
 
 In a Herdr 2 tab, starting a chat splits the pane in use and runs the chat beside it, so a tab can hold several chats along with plain terminals. The chat view comes back after a restart and shows in every window that shows the pane. A chat in a terminal on another machine keeps its terminal view, as does a `sheprd-acp` started by hand in a Herdr 2 pane.
 
+## Idle chats
+
+On Linux, native Codex and Claude agents can sleep after 30 idle minutes following a successful turn. Your chat and worktree stay open. Reading the conversation leaves the agent asleep. Sending a message or changing the model or mode resumes the same session. If it cannot resume or restore your settings, the message waits for your review.
+
+Drafts, queued prompts, permission requests, running tasks and unrecognized child processes keep the agent awake. The agent needs a verified session log. Tool processes restart with the agent, so temporary state such as REPL variables can be lost.
+
+To change the timeout for new chats, set `SHEPRD_CHAT_HIBERNATE_MINUTES` in the chat environment under Settings > General. Use whole minutes, or set it to `0` to keep agents awake.
+
 ## Resuming an earlier session
 
 Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…** from the palette with a chat focused, to list the earlier Claude and Codex sessions of the chat's project (its Git repository and every worktree of it) on this computer, newest first. Type to filter; Enter or a click continues the session in a new chat tab beside this one. A session a chat in any window already runs is marked **Open** there, and picking it shows that chat instead. `sheprd chat resume` lists them from a shell, and `sheprd chat resume SESSION` continues one.
@@ -215,7 +223,7 @@ Every part of the note is a template you can replace. Copy the built-in file fro
 | `terminal.md` | In the chat view of the agent's terminal pane |
 | `remote.md` | Anywhere else that cannot open the agent's files, such as the desktop app over SSH |
 | `phone.md` | In the iPhone and iPad app or the phone web app |
-| `space-name.md` | Background naming of a space (automatic after an agent turn when **Settings > Chat > Automatically rename spaces** / `[chat] auto_rename_spaces` is on, waiting up to 3 round trips if the agent replies `NONE`, or manual **Name with Claude** (or Codex) in Rename workspace); accepts `{{ context }}` (built-in copy in `crates/sheprd-chat-protocol/prompts/space-name.md`) |
+| `space-name.md` | Background naming of a space (automatic after an agent turn when **Settings > Chat > Automatically rename spaces** / `[chat] auto_rename_spaces` is on, waiting up to 3 round trips if the agent replies `NONE`, or manual **Name with Claude**, **Name with Codex**, or **Name with Copilot** in Rename workspace); accepts `{{ context }}` (built-in copy in `crates/sheprd-chat-protocol/prompts/space-name.md`) |
 
 `{{ name }}` is replaced by a value:
 

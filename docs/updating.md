@@ -6,7 +6,7 @@ embedded in the executable. macOS updates replace the installed app with the
 contract replaces a standalone executable. By default (`[updates] auto_update = true`,
 Settings > General > Automatically install updates), new releases download, install,
 and restart Sheprd on their own with the same signature and digest checks; turning
-that setting off restores explicit approval in the update dialog. Updating the GUI
+that setting off restores explicit approval in the App Updates window. Updating the GUI
 must not stop or upgrade the daemon or its terminals.
 
 The protected release pipeline builds macOS on Apple Silicon and Intel, combining
@@ -130,10 +130,13 @@ here only for readability:
   `Sheprd-VERSION-TARGET.tar.gz` trees containing desktop files, icons, licenses,
   and third-party notices. The manual archives require the external
   [Linux desktop/runtime dependencies](../README.md#linux-builds).
-- Each compressed archive is 1 through 1 GiB (`1073741824` bytes) in the client
-  updater (release packaging still caps every published asset at 256 MiB /
-  `268435456` bytes while older clients remain deployed), with its exact byte
-  length and lowercase 64-character SHA-256 digest in the manifest.
+- Release packaging and the updater accept individual assets from 1 byte
+  through 1 GiB (`1073741824` bytes). The manifest records each compressed
+  archive's exact byte length and lowercase 64-character SHA-256 digest.
+  Desktop versions before `20261209.1` can reject the entire release if any
+  asset exceeds 256 MiB, even one for another platform. If that happens,
+  install the latest desktop release manually using the
+  [installation instructions](../README.md#install) to resume automatic updates.
 - `update-manifest.sig` is a **raw 64-byte Ed25519 signature**, not hex, base64,
   PEM, or a Sigstore signature. OpenSSL signs the exact JSON bytes using
   `pkeyutl -sign -rawin`. Any whitespace change requires regenerating the signature.
@@ -480,10 +483,9 @@ are preserved, but links escaping the bundle and special permission bits are
 rejected. Ownership names are empty, uid/gid and timestamps are zero; gzip has no
 source filename or timestamp. Unsupported USTAR paths fail rather than generating
 extended headers. Packaging limits are 10000 entries, 1 GiB expanded including
-headers and padding, and 256 MiB compressed (for compatibility with older
-installed updaters); the client extractor independently enforces 20000 entries,
-2 GiB expanded, and 1 GiB compressed. Packaging guards do not replace the
-client's independent validation.
+headers and padding, and 1 GiB compressed. The client extractor independently
+enforces 20000 entries, 2 GiB expanded, and 1 GiB compressed. Packaging guards
+do not replace the client's independent validation.
 
 `create DIRECTORY VERSION` writes compact, stable JSON without a trailing newline
 to `DIRECTORY/update-manifest.json`. It considers only the three exact supported
@@ -541,8 +543,10 @@ latest, and the Homebrew job is skipped. Betas take the next calendar version
 like any release. Release notes fold every unpromoted beta into the release after
 it, listing the changes since the newest non-beta tag.
 
-Open **App Updates** from the version in the status bar to see the latest
-production release. On the beta channel, **Recent** combines all newer betas into
+Click the version in the status bar to open **App Updates** in its own
+resizable window. You can keep working while you read the latest production
+release notes. Clicking the version again brings the window forward and keeps
+your selection. On the beta channel, **Recent** combines all newer betas into
 one entry, with the newest build's version, date, and GitHub link. Promotion
 moves the cutoff to the promoted version. **Recent** disappears until there is
 a newer beta. The reader removes repeated notes and skips changes scoped to
@@ -550,10 +554,10 @@ phone apps, the website, CI, docs, or release tooling
 (`crates/sheprd-updater/src/release/changelog.rs`).
 
 A dot marks a section with changes whose version is newer than the one running
-when the dialog was last opened. The dialog reads the public releases API on
-opening and refreshes after ten minutes or when an offer falls outside the
+when the window was last opened. The reader checks the public releases API
+on opening and refreshes after ten minutes or when an offer falls outside the
 listed versions. A window under 600 by 420 points, or a list that cannot be
-read, gets the single-column dialog with the offered release's cumulative
+read, gets the single-column view with the offered release's cumulative
 notes and any skipped production releases.
 
 `just release-promote VERSION` dispatches `promote.yml`. After checking that

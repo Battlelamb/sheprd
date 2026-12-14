@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChatOp {
+    Inbox {
+        pane: Option<String>,
+        action: Option<sheprd_remote_control::control::inbox::Action>,
+        until_ms: Option<u64>,
+    },
     Status,
     /// Opens a tab running a `herdr-acp` chat with a built-in agent, by
     /// name, or with none, the caller's own chat's agent and settings.
@@ -37,6 +42,16 @@ pub enum ChatOp {
     },
     /// The person's text shortcuts, which every chat's composer offers.
     Shortcuts,
+    /// Slash commands advertised by the active agent in this pane.
+    Commands {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
+    /// Recent suggested prompts from the pane's loaded chat transcript.
+    Suggestions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
     /// Lists the earlier agent sessions of a project on this computer that
     /// a chat can continue, newest first, or continues one in a new chat
     /// tab, as a chat's `/resume` does. A session a chat already runs is
@@ -198,6 +213,10 @@ pub struct ChatInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    Inbox {
+        pane_id: String,
+        state: sheprd_remote_control::control::inbox::State,
+    },
     Chats {
         chats: Vec<ChatInfo>,
     },
@@ -243,6 +262,15 @@ pub enum Reply {
         agent: String,
         pane_id: String,
     },
+    Commands {
+        pane_id: String,
+        commands: Vec<sheprd_remote_control::control::SlashCommand>,
+        complete: bool,
+    },
+    Suggestions {
+        pane_id: String,
+        suggestions: Vec<SuggestionInfo>,
+    },
     /// The text shortcuts, pinned first and the rest ordered by `sort`.
     Shortcuts {
         shortcuts: Vec<ShortcutInfo>,
@@ -269,6 +297,16 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         scheduled: bool,
     },
+}
+
+/// One of the last 100 distinct suggestions, newest reply first. Shortcut
+/// bodies stay in the shortcuts list so the answer fits one control frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionInfo {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    pub sent: bool,
 }
 
 /// The chat's current ACP agent/model and the providers and models it can
@@ -366,16 +404,23 @@ pub struct ShortcutInfo {
 pub fn bounded_shortcuts(
     shortcuts: impl IntoIterator<Item = ShortcutInfo>,
 ) -> (Vec<ShortcutInfo>, bool) {
+    bounded_choices(shortcuts)
+}
+
+pub fn bounded_choices<T: Serialize>(choices: impl IntoIterator<Item = T>) -> (Vec<T>, bool) {
     let mut listed = Vec::new();
     let mut bytes = 0;
-    for shortcut in shortcuts {
+    for choice in choices {
         // One more for the comma between entries; one that cannot be
         // encoded is counted as too large to list.
-        bytes += serde_json::to_string(&shortcut).map_or(usize::MAX, |encoded| encoded.len() + 1);
+        bytes = usize::saturating_add(
+            bytes,
+            serde_json::to_string(&choice).map_or(usize::MAX, |encoded| encoded.len() + 1),
+        );
         if bytes > MAX_SHORTCUT_BYTES {
             return (listed, false);
         }
-        listed.push(shortcut);
+        listed.push(choice);
     }
     (listed, true)
 }

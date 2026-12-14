@@ -27,6 +27,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import org.sheprd.model.MorningRecap
+import org.sheprd.remote.ui.home.MorningSheet
+import org.sheprd.remote.ui.design.MorningBulb
 import org.sheprd.model.AgentSort
 import org.sheprd.model.Home
 import org.sheprd.model.HomeRow
@@ -82,6 +85,20 @@ internal fun SpecimenHome() {
     if (asking != null && question != null) {
         AnswerCard(item = asking, question = question, activity = null, onOpenChat = {}, onAnswer = { null })
     }
+    var seen by remember { mutableStateOf(false) }
+    var recap by remember { mutableStateOf(false) }
+    MorningBulb("1 needs attention · 1 ready to merge", seen, !seen, {}, {
+        seen = true
+        recap = true
+    })
+    if (recap) {
+        val pulls = listOf(
+            Home.PullRequest(412, "https://github.com/sheprd-demo/forecast/pull/412", Home.PullRequest.Tone.ATTENTION),
+            Home.PullRequest(408, "https://github.com/sheprd-demo/studio/pull/408", Home.PullRequest.Tone.READY),
+        )
+        MorningSheet(System.currentTimeMillis() / 1000 - 8 * 3600, pulls.mapNotNull { MorningRecap.item(it, null) },
+            onOpenPullRequest = {}, ask = {}, later = {}, dismiss = { recap = false })
+    }
     AgentSort.organize(AgentSort.PRIORITY, chats.filter { it.question == null }, emptyList()).forEach { section ->
         SectionHeader(section.title, count = section.items.size, lead = sectionLead(section.id), folded = false, onToggle = {})
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
@@ -108,6 +125,7 @@ internal fun SpecimenSettings() {
     var wallpaper by remember { mutableStateOf(false) }
     var appearance by remember { mutableIntStateOf(0) }
     BannerCard(Icons.Rounded.Hub, Color(0xFF7B74F7), "Join the studio fleet", "studio offers 2 more computers to this phone.", actionLabel = "Join", onAction = {}, secondaryActionLabel = "Later", onSecondaryAction = {}, onDismiss = {})
+    org.sheprd.remote.ui.chat.MoveNotice {}
     SectionHeader("Connection")
     SettingsExpressiveGroup {
         SettingsNavRow(Icons.Rounded.Computer, Color(0xFF4C8DF6), "Computers", "2 paired · 1 online", SettingsItemPosition.FIRST, onClick = {}, dotColor = Tokens.Status.idle.current)

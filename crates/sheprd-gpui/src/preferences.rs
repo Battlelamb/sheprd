@@ -157,6 +157,8 @@ pub struct Chrome {
     pub chat_rail_width: Option<f32>,
     /// The section keys of the chat right sidebar, in the order the user dragged them.
     pub chat_rail_order: Vec<String>,
+    /// The section keys that start collapsed in new chat rails.
+    pub chat_rail_folded: Vec<String>,
     /// The section keys the user hid from the chat right sidebar.
     pub chat_rail_hidden: Vec<String>,
     /// The review's file list's width, once dragged.
@@ -328,6 +330,7 @@ fn read_chrome(path: &Path) -> crate::Result<Chrome> {
         mod_panel_width: panel_width("mod_panel_width_px"),
         chat_rail_width: panel_width("chat_rail_width_px"),
         chat_rail_order: rail_keys(object.get("chat_rail_order")),
+        chat_rail_folded: rail_keys(object.get("chat_rail_folded")),
         chat_rail_hidden: rail_keys(object.get("chat_rail_hidden")),
         review_files_width: panel_width("review_files_width_px"),
         details_position: object
@@ -376,7 +379,20 @@ const MAX_DEVICE_ID: usize = 1024;
 const MAX_RAIL_SECTIONS: usize = 64;
 const MAX_RAIL_KEY: usize = 96;
 
-/// Stored section keys for the chat right sidebar (order or hidden set).
+/// Keep the most recent choices even when agents create many distinct panels.
+pub(crate) fn remember_rail_fold(folded: &mut Vec<String>, key: &str, open: bool) {
+    folded.retain(|other| other != key);
+    if !open && key.len() <= MAX_RAIL_KEY {
+        folded.insert(0, key.to_owned());
+        if folded.len() > MAX_RAIL_SECTIONS {
+            // A stream of one-off panel IDs must not displace built-in sections.
+            let oldest = folded.iter().rposition(|key| key.contains(':'));
+            folded.remove(oldest.unwrap_or(MAX_RAIL_SECTIONS));
+        }
+    }
+}
+
+/// Stored section keys for the chat right sidebar.
 fn rail_keys(value: Option<&serde_json::Value>) -> Vec<String> {
     let mut keys = Vec::new();
     for key in value
@@ -443,6 +459,7 @@ fn write_chrome(path: &Path, chrome: Chrome) -> crate::Result<()> {
                     .chat_rail_width
                     .filter(|width| width.is_finite() && *width > 0.0),
                 "chat_rail_order": chrome.chat_rail_order,
+                "chat_rail_folded": chrome.chat_rail_folded,
                 "chat_rail_hidden": chrome.chat_rail_hidden,
                 "details_position": chrome.details_position,
                 "review_files_width_px": chrome

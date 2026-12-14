@@ -2,7 +2,7 @@
 //! ([`sheprd_chat_protocol::Settings`]), set once the agent's new session
 //! opens.
 
-use sheprd_chat_protocol::{ConfigOption, OptionKind, OptionValue, Rejection, Setting};
+use sheprd_chat_protocol::{ConfigOption, OptionKind, OptionValue, Rejection, Setting, Status};
 
 use super::{Session, Update};
 
@@ -23,6 +23,7 @@ impl<R: FnMut(Update)> Session<R> {
                 .filter(|settings| harness.is_some_and(|agent| settings.is_for(agent)))
             else {
                 if self.config.settings.take().is_some() {
+                    self.status(Status::Idle);
                     self.next_queued();
                 }
                 return;
@@ -74,7 +75,27 @@ impl<R: FnMut(Update)> Session<R> {
                 }
             }
             self.config.settings = None;
-            self.remember_carried();
+            if let Some(expected) = self.idle.waking.take() {
+                // A resumed agent may have lost a model or permission mode.
+                // Never run the queued prompt under an unexpected setting.
+                let mode = self.transcript.modes.as_ref().map(|m| &m.current);
+                let mode_changed = expected.mode.as_ref().is_some_and(|id| Some(id) != mode);
+                let missing = expected.options.iter().any(|setting| {
+                    !self
+                        .transcript
+                        .options
+                        .iter()
+                        .any(|option| option.id == setting.id && holds(option, &setting.value))
+                });
+                if mode_changed || missing {
+                    self.hold_queue();
+                    self.notice(sheprd_chat_protocol::NoticeLevel::Warning,
+                        "Some settings could not be restored. Check the model and permission mode before sending.".into());
+                }
+            } else {
+                self.remember_carried();
+            }
+            self.status(Status::Idle);
             self.next_queued();
             return;
         }

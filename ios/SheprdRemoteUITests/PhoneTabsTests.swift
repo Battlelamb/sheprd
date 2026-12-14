@@ -6,6 +6,54 @@ import XCTest
 /// and the Search tab finds chats and GitHub items.
 final class PhoneTabsTests: XCTestCase {
     @MainActor
+    func testSearchAppearsOnlyWhileExploringDemoOnUnpairedPhone() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let explore = app.buttons["Explore the Demo"]
+        let search = app.tabBars.buttons["Search"].firstMatch
+        XCTAssertTrue(explore.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(search.exists)
+
+        explore.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        app.buttons["End"].tap()
+        XCTAssertTrue(explore.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        XCTAssertFalse(search.exists)
+    }
+
+    @MainActor
+    func testWorkspaceBackendIsSelectableInOneTap() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Opens New Workspace from the iPhone tab bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let create = app.buttons["newWorkspace"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+
+        let segments = app.segmentedControls.buttons
+        let herdr = segments["Herdr"]
+        XCTAssertTrue(herdr.waitForExistence(timeout: 5))
+        XCTAssertFalse(segments["Herdr 1"].exists)
+        XCTAssertFalse(segments["Herdr 2"].exists)
+        for label in ["tmux", "T3 Code"] {
+            XCTAssertTrue(segments[label].isHittable, label)
+        }
+        segments["tmux"].tap()
+        XCTAssertTrue(segments["tmux"].isSelected)
+        herdr.tap()
+        XCTAssertTrue(herdr.isSelected)
+        XCTAssertFalse(segments["tmux"].isSelected)
+    }
+
+    @MainActor
     func testSearchReopensWithKeyboard() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
         continueAfterFailure = false
@@ -91,6 +139,28 @@ final class PhoneTabsTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Pull Requests"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Issues"].exists)
         attach(app, "Search: relay")
+    }
+
+    @MainActor
+    func testMorningRecapWaitsForATapAndPreparesADraft() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone Ask bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-demoMorning", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let bulb = app.buttons["morningRecap"].firstMatch
+        XCTAssertTrue(bulb.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["ask"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["Remind me in 4 hours"].exists)
+        attach(app, "Morning bulb")
+        bulb.tap()
+        let ask = app.buttons["Ask an agent what to tackle first"].firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 5))
+        attach(app, "Morning recap")
+        ask.tap()
+        let field = app.descendants(matching: .any)["askField"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue((field.value as? String)?.contains("sheprd-demo/forecast/pull/412") == true)
     }
 
     /// What is typed in the quick question stays when it is closed, and a

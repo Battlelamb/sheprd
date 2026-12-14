@@ -26,7 +26,7 @@ mod github_listings;
 mod github_sign_in_hint;
 mod gitlab_issues;
 mod hosted_form;
-mod local_listings;
+pub(in crate::menu) mod local_listings;
 mod name_field;
 mod name_label_language;
 mod open_remove_shortcuts;
@@ -101,7 +101,12 @@ fn settle_lookup(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
     panic!("the listing worker did not answer");
 }
 
-fn open_dialog(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, connected: bool, tab: Tab) {
+pub(in crate::menu) fn open_dialog(
+    view: &Entity<SheprdWindow>,
+    cx: &mut VisualTestContext,
+    connected: bool,
+    tab: Tab,
+) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let ssh = matches!(
@@ -127,9 +132,11 @@ fn open_dialog(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, connecte
             view.open_workspace_menu("w3", Default::default(), window, cx);
             view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
             if connected {
-                let source = view.menu.worktree.as_mut().unwrap();
-                source.install(origin(), items());
-                view.select_worktree_tab(tab, window, cx);
+                view.with_worktree(|view| {
+                    let source = view.menu.worktree.as_mut().unwrap();
+                    source.install(origin(), items());
+                    view.select_worktree_tab(tab, window, cx);
+                });
             }
         });
     });
@@ -157,5 +164,5 @@ fn click_name(cx: &mut VisualTestContext) {
 }
 
 fn tab(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Tab {
-    cx.update(|_, cx| view.read(cx).menu.worktree.as_ref().unwrap().tab)
+    cx.update(|_, cx| view.read(cx).menu.worktree_source().unwrap().tab)
 }

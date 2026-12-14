@@ -54,6 +54,7 @@ impl SheprdWindow {
         super::main_window::MainWindow::register(window, cx);
         #[cfg(target_os = "linux")]
         crate::browser::linux::observe_window(window);
+        let update_window = crate::update_panel::Panel::new(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // Created by the first window; each later one shares its PR answers.
@@ -131,6 +132,9 @@ impl SheprdWindow {
                 // Checkouts removed while another app was in front.
                 this.recheck_removed_closed_projects(cx);
             } else {
+                if this.menu.application.is_some() {
+                    this.dismiss_menu(window, cx);
+                }
                 this.shift_taps.cancel();
                 this.recent_panes.finish();
                 this.disarm_prefix();
@@ -183,20 +187,20 @@ impl SheprdWindow {
             agent_sort: preferences::AgentSort::default(),
             agent_sort_modified: false,
             announcement_scroll: ScrollHandle::default(),
-            app_update_notes: Default::default(),
-            app_update_notes_scroll: ScrollHandle::new(),
             arrival: None,
             auto_rename: Default::default(),
             automations: Default::default(),
             avatars: None,
             backdrop: Default::default(),
             bell: crate::bell::Bell::default(),
+            bots: Default::default(),
             bounds: Bounds::default(),
             browser,
             catalog,
             cell_width: 9.,
             chat_button_expiry: Default::default(),
             chat_drafts,
+            chat_rail_folded: Vec::new(),
             chat_rail_hidden: Vec::new(),
             chat_rail_order: Vec::new(),
             chat_rail_width: crate::panel_resize::CHAT_RAIL,
@@ -402,8 +406,7 @@ impl SheprdWindow {
             tour: crate::tour::Tour::new(cx.focus_handle()),
             traces: Default::default(),
             tunnels: Default::default(),
-            update_preview: None,
-            update_reader: Default::default(),
+            update_window,
             updater: updater::Updater::default(),
             usage: Default::default(),
             usage_activity: Default::default(),

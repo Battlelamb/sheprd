@@ -105,6 +105,20 @@ pub(super) fn choose_passes(
     trigger: &TriggerPlan,
     deadline: Instant,
 ) -> Result<Option<Chosen>, String> {
+    let confirmed = job
+        .input
+        .as_ref()
+        .and_then(|input| input.confirmed.as_deref());
+    if let Some(space) = confirmed
+        && (trigger.for_each != Some(InputKind::Space)
+            || space.script_hash != job.source.hash
+            || job
+                .repo
+                .as_deref()
+                .is_some_and(|repo| repo != std::path::Path::new(&space.repo)))
+    {
+        return Err("The confirmed script or trigger changed. Review it again.".into());
+    }
     let Some(kind) = trigger.for_each else {
         return Ok(Some((vec![Pass::Once], Vec::new())));
     };
@@ -134,6 +148,13 @@ pub(super) fn choose_passes(
             let registered = candidate_repos(store, None);
             let chosen = spaces::passes(drive, job.repo.as_deref(), wanted_slice, &registered)
                 .map_err(|error| format!("could not list the spaces: {error}"))?;
+            if let Some(space) = confirmed
+                && (!registered.contains(&PathBuf::from(&space.repo))
+                    || !matches_confirmed(&chosen.passes, space)
+                    || !host_confirms(space))
+            {
+                return Err("The confirmed workspace or branch changed, or its host is unavailable. Refresh and review the target again.".into());
+            }
             let mut notes = Vec::new();
             if !chosen.missing.is_empty() {
                 notes.push(format!(
@@ -231,4 +252,61 @@ pub(super) fn nothing_to_do(job: &Job, trigger: &TriggerPlan) -> String {
 #[cfg(all(test, unix))]
 pub(crate) fn fold_batch_for_test(kind: InputKind, passes: Vec<Pass>) -> Pass {
     resolve::fold_batch(kind, passes)
+}
+
+// Herdr 1 can resolve by path after an ID disappears. Core and tmux
+// resolve by directory alone. Verify the result and the host's current
+// layout (including its boot) before folding a batch or taking any step.
+fn matches_confirmed(
+    passes: &[SpaceValues],
+    space: &sheprd_automation::report::ConfirmedSpace,
+) -> bool {
+    matches!(passes, [only] if only.id == space.workspace
+        && only.path == space.cwd
+        && only.branch == space.branch.as_deref().unwrap_or_default())
+}
+
+fn host_confirms(space: &sheprd_automation::report::ConfirmedSpace) -> bool {
+    use sheprd_remote_control::control;
+    let Some(dir) = sheprd_client::local_path::state_dir() else {
+        return false;
+    };
+    let address = control::address(&dir.join("remote"));
+    let request = control::Request::VerifyAutomationSpace {
+        space: Box::new(space.clone()),
+    };
+    matches!(
+        control::request(&address, &request),
+        Ok(control::Response::Done)
+    )
+}
+
+#[test]
+fn confirmed_space_never_falls_back_to_another_workspace_or_branch() {
+    let expected = sheprd_automation::report::ConfirmedSpace {
+        target: "token".into(),
+        workspace: "w1".into(),
+        cwd: "/trees/topic".into(),
+        repo: "/repo".into(),
+        branch: Some("topic".into()),
+        script_hash: "a".into(),
+    };
+    let mut pass = SpaceValues {
+        id: expected.workspace.clone(),
+        path: expected.cwd.clone(),
+        branch: "topic".into(),
+        ..SpaceValues::default()
+    };
+    let valid = |item: &SpaceValues| matches_confirmed(std::slice::from_ref(item), &expected);
+    assert!(valid(&pass));
+    assert!(!matches_confirmed(&[], &expected));
+    assert!(!matches_confirmed(&[pass.clone(), pass.clone()], &expected));
+    pass.id = "w2".into();
+    assert!(!valid(&pass));
+    pass.id = "w1".into();
+    pass.branch = "main".into();
+    assert!(!valid(&pass));
+    pass.branch = "topic".into();
+    pass.path = "/other".into();
+    assert!(!valid(&pass));
 }

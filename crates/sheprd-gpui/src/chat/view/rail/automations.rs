@@ -241,7 +241,6 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_automations(
         &self,
         chat: &ChatPane,
-        busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let pane_id = &chat.target.pane_id;
@@ -345,9 +344,10 @@ impl SheprdWindow {
             (count.to_string(), color)
         };
 
-        let folded_step =
-            (!chat.rail_folds.is_open(RailSection::Automations, busy)).then_some(folded_label);
-        let folded_step = folded_step.flatten();
+        let open = self
+            .chat_rail_fold(chat, RailSection::Automations)
+            .is_open();
+        let folded_step = if open { None } else { folded_label };
 
         let has_attached = attached.is_some() || !pane_runs.is_empty();
         let has_scheduled = !scheduled.is_empty();
@@ -408,9 +408,9 @@ impl SheprdWindow {
         Some(self.render_chat_rail_section(
             chat,
             RailSection::Automations,
-            busy,
             Heading {
                 badge_color,
+                action: None,
                 below_header: None,
                 full: (item_count.max(1) as f32) * ROW_HEIGHT + 24.,
                 step: folded_step,

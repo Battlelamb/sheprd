@@ -337,7 +337,9 @@ fn turn_ended(
     privacy: Privacy,
 ) -> Option<Notification> {
     // The user stopped it, so they know.
-    if summary.end == TurnEnd::Cancelled {
+    if summary.end == TurnEnd::Cancelled
+        || (before.inbox.is_some_and(|s| s.deferred()) && summary.end == TurnEnd::Done)
+    {
         return None;
     }
     // Token counts mean little on a lock screen; the chat keeps them.

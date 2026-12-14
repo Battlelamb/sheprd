@@ -34,21 +34,14 @@ impl SheprdWindow {
     }
 
     /// Why the dialog would not send a prompt now, or `None` when it would.
-    /// Agents start through this computer's command line, on the backends
-    /// that run them, and a shell has nothing to ask.
     pub(super) fn worktree_prompt_unasked(&self) -> Option<String> {
-        let elsewhere = self
-            .menu
-            .dispatch
-            .as_ref()
-            .is_some_and(|picker| picker.destination() != Destination::Here);
-        if elsewhere {
+        if matches!(self.worktree_destination(), Some(Destination::Sandbox(_))) {
             return Some(fl!("worktree-prompt-elsewhere"));
         }
         if !matches!(self.worktree_backend(), Backend::HERDR | Backend::CORE) {
             return Some(fl!("worktree-prompt-backend"));
         }
-        match self.menu.landing.as_ref().map(|picker| picker.chosen) {
+        match self.menu.worktree_agent().map(|picker| picker.chosen) {
             None => Some(fl!("worktree-prompt-no-agent")),
             Some(Landing::Terminal) => Some(fl!("worktree-prompt-shell")),
             Some(Landing::Agent(_) | Landing::Chat(_)) => None,
@@ -60,7 +53,7 @@ impl SheprdWindow {
         if self.worktree_prompt_unasked().is_some() {
             return None;
         }
-        let source = self.menu.worktree.as_ref()?;
+        let source = self.menu.worktree_source()?;
         let text = source.prompt.read(cx).text().trim();
         (!text.is_empty()).then(|| text.to_owned())
     }
@@ -96,14 +89,6 @@ impl SheprdWindow {
         let shift_only =
             modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
         let plain = !modifiers.modified();
-        // ⌘ on macOS, Ctrl elsewhere, alone.
-        let secondary = !modifiers.shift
-            && !modifiers.alt
-            && if cfg!(target_os = "macos") {
-                modifiers.platform && !modifiers.control
-            } else {
-                modifiers.control && !modifiers.platform
-            };
         match event.keystroke.key.as_str() {
             "enter" if shift_only => {
                 prompt.update(cx, |input, cx| {
@@ -117,7 +102,7 @@ impl SheprdWindow {
                 cx.stop_propagation();
                 window.prevent_default();
                 // A key held across the dialog's opening cannot create.
-                if (plain || secondary) && !event.is_held {
+                if plain && !event.is_held {
                     self.submit_workspace_dialog(window, cx);
                 }
                 true

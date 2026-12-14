@@ -170,9 +170,8 @@ impl Browser {
         }
     }
 
-    /// Where each page drew in the frame being drawn, which the window's
-    /// backgrounds leave unpainted.
-    #[cfg(target_os = "macos")]
+    /// Where each page drew, used to present chat pages and to leave their
+    /// bounds unpainted on macOS.
     pub(crate) fn drawn_pages(&self) -> super::page::Drawn {
         self.pages.drawn()
     }
@@ -282,6 +281,14 @@ impl SheprdWindow {
         }
     }
 
+    fn xwayland_hint(&self, _cx: &App) -> Option<SharedString> {
+        #[cfg(target_os = "linux")]
+        if !self.config.use_xwayland && super::linux::offers_xwayland(_cx) {
+            return Some(fl!("browser-xwayland-hint").into());
+        }
+        None
+    }
+
     /// Opens a tab in the focused workspace, or tells the user why not.
     pub(crate) fn open_browser_tab(
         &mut self,
@@ -292,7 +299,12 @@ impl SheprdWindow {
         if !super::embedded() {
             match url {
                 Some(url) => cx.open_url(url.as_str()),
-                None => self.show_flash(Flash::warning(fl!("browser-unsupported")), cx),
+                None => {
+                    let message = self
+                        .xwayland_hint(cx)
+                        .unwrap_or_else(|| fl!("browser-unsupported").into());
+                    self.show_flash(Flash::warning(message), cx);
+                }
             }
             return;
         }

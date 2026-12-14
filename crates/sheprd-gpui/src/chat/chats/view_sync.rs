@@ -179,3 +179,27 @@ impl ChatPane {
         self.selection.validate(self.prepared.text());
     }
 }
+
+impl super::Chats {
+    /// Moves each visible list a frame's step toward its end while it follows a
+    /// reply, or with `smooth` off all the way there, and says whether to
+    /// draw another frame.
+    pub(crate) fn glide(&mut self, now: Instant, smooth: bool) -> bool {
+        let mut more = false;
+        for pane in &mut self.panes {
+            // Hidden lists get no layout to settle a scroll. They must not
+            // schedule another window frame or consume a burst of new rows.
+            if pane.stream_priority != sheprd_chat_protocol::mux::Priority::High
+                || self.raw.contains(&pane.target)
+            {
+                continue;
+            }
+            if pane.selection.is_selecting() {
+                more |= pane.tick_text_drag(now);
+            } else if pane.selection.is_empty() {
+                more |= pane.glide.tick(&pane.list, now, smooth);
+            }
+        }
+        more
+    }
+}

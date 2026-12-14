@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Share
@@ -199,12 +200,13 @@ private fun LibraryPicture(entry: LibraryEntry, fleet: FleetController, onTap: (
     var step by remember(entry.id) { mutableStateOf<String?>(LibraryWords.progress(0, 0)) }
     var problem by remember(entry.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(entry.id) {
-        val result = files.file(entry) { read, total -> step = LibraryWords.progress(read, total) }
-        if (result is LibraryFile.Ready) {
-            full = withContext(Dispatchers.Default) { decodePicture(result.file, PictureDecoding.VIEWER_MAX_SIDE) }
-            if (full == null) problem = "This picture can't be shown. Save it to open it elsewhere."
-        } else {
-            problem = LibraryWords.problem(entry.item, result)
+        files.withFile(entry, onProgress = { read, total -> step = LibraryWords.progress(read, total) }) { result ->
+            if (result is LibraryFile.Ready) {
+                full = withContext(Dispatchers.Default) { decodePicture(result.file, PictureDecoding.VIEWER_MAX_SIDE) }
+                if (full == null) problem = "This picture can't be shown. Save it to open it elsewhere."
+            } else {
+                problem = LibraryWords.problem(entry.item, result)
+            }
         }
         step = null
     }
@@ -242,12 +244,13 @@ private fun LibraryPage(entry: LibraryEntry, fleet: FleetController, onOpenChat:
     var problem by remember(entry.id) { mutableStateOf<String?>(null) }
     var step by remember(entry.id) { mutableStateOf(LibraryWords.progress(0, 0)) }
     LaunchedEffect(entry.id) {
-        val result = fleet.library.files.file(entry) { read, total -> step = LibraryWords.progress(read, total) }
-        when {
-            result !is LibraryFile.Ready -> problem = LibraryWords.problem(entry.item, result)
-            result.file.length() > MAX_PAGE_BYTES -> problem = "This page is too large to show here. Save it instead."
-            else -> code = withContext(Dispatchers.IO) { runCatching { result.file.readText() }.getOrNull() }
-                .also { if (it == null) problem = "This page can't be read. Try again." }
+        fleet.library.files.withFile(entry, onProgress = { read, total -> step = LibraryWords.progress(read, total) }) { result ->
+            when {
+                result !is LibraryFile.Ready -> problem = LibraryWords.problem(entry.item, result)
+                result.file.length() > MAX_PAGE_BYTES -> problem = "This page is too large to show here. Save it instead."
+                else -> code = withContext(Dispatchers.IO) { runCatching { result.file.readText() }.getOrNull() }
+                    .also { if (it == null) problem = "This page can't be read. Try again." }
+            }
         }
     }
     HtmlPage(
@@ -311,6 +314,7 @@ internal fun LibrarySheetBody(actions: LibraryActions, preview: ImageBitmap?) {
             when {
                 item.kind == LibraryKind.LINK -> LibraryButton("Open", Icons.AutoMirrored.Rounded.OpenInNew, actions, Modifier.weight(1f), onClick = actions::openLink)
                 item.purged -> Unit
+                item.isVideo -> LibraryButton("Play", Icons.Rounded.PlayArrow, actions, Modifier.weight(1f), onClick = actions::openFile)
                 actions.installs -> LibraryButton("Install", Icons.Rounded.InstallMobile, actions, Modifier.weight(1f), onClick = actions::install)
                 else -> LibraryButton("Open", Icons.AutoMirrored.Rounded.OpenInNew, actions, Modifier.weight(1f), onClick = actions::openFile)
             }

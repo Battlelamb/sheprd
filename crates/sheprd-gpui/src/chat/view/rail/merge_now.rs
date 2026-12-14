@@ -9,7 +9,7 @@ use crate::{
     SheprdWindow,
     chat::{
         chats::ChatPane,
-        rail_merge::{AUTO_MERGE, MERGE_NOW, MergeButton},
+        rail_merge::{AUTO_MERGE, MERGE_CLI, MERGE_NOW, MergeButton},
     },
     config::corners,
     i18n::fl,
@@ -21,7 +21,7 @@ use gpui::{prelude::*, *};
 /// How a merge control looks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
-    Primary,
+    Neutral,
     Outline,
     Disabled,
     Warning,
@@ -88,17 +88,15 @@ impl SheprdWindow {
         }
         let label = merge_label(pr);
         let (state, label) = self.rail_merge_button(&pane, MERGE_NOW, &pr.url, &label);
-        let merge = |look| {
+        let merge = |id, label: String, look| {
             let (pane, url) = (pane.clone(), pr.url.clone());
-            self.rail_merge_pill(MERGE_NOW, label.clone(), look).when(
-                look != Look::Disabled,
-                |button| {
+            self.rail_merge_pill(id, label, look)
+                .when(look != Look::Disabled, |button| {
                     button.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        this.click_rail_merge(&pane, MERGE_NOW, &url, window, cx);
+                        this.click_rail_merge(&pane, id, &url, window, cx);
                     }))
-                },
-            )
+                })
         };
         let toggle = |label, look| {
             let (pane, url) = (pane.clone(), pr.url.clone());
@@ -111,7 +109,7 @@ impl SheprdWindow {
         };
         let row = div().flex().flex_col().gap(px(6.));
         let (row, note) = match (auto, state) {
-            (_, MergeButton::Merging) => (row.child(merge(Look::Primary)), None),
+            (_, MergeButton::Merging) => (row.child(merge(MERGE_NOW, label, Look::Neutral)), None),
             (Some(auto), _) => {
                 let label = if auto.stopped {
                     fl!("chat-rail-auto-merge-stopped")
@@ -121,13 +119,27 @@ impl SheprdWindow {
                 let note = (state == MergeButton::Blocked).then(|| why_not_ready(pr));
                 (row.child(toggle(label, Look::Warning)), note)
             }
-            (None, MergeButton::Ready) => (row.child(merge(Look::Primary)), None),
-            (None, MergeButton::Confirm) => (row.child(merge(Look::Warning)), None),
+            (None, MergeButton::Ready) => (row.child(merge(MERGE_NOW, label, Look::Neutral)), None),
+            (None, MergeButton::Confirm) => {
+                (row.child(merge(MERGE_NOW, label, Look::Warning)), None)
+            }
             (None, MergeButton::Blocked) => (
-                row.child(merge(Look::Disabled))
+                row.child(merge(MERGE_NOW, label, Look::Disabled))
                     .child(toggle(fl!("chat-rail-auto-merge"), Look::Outline)),
                 Some(why_not_ready(pr)),
             ),
+        };
+        let row = if state != MergeButton::Merging && self.rail_merge.offers_cli(pr) {
+            let (state, label) =
+                self.rail_merge_button(&pane, MERGE_CLI, &pr.url, &fl!("chat-rail-merge-cli"));
+            let look = if state == MergeButton::Confirm {
+                Look::Warning
+            } else {
+                Look::Outline
+            };
+            row.child(merge(MERGE_CLI, label, look))
+        } else {
+            row
         };
         let theme = &self.theme;
         let small = self.chat_small_text();
@@ -166,8 +178,9 @@ impl SheprdWindow {
         let theme = &self.theme;
         let hues = super::super::Hues::of(theme);
         let fill = theme.primary();
+        let active = theme.active;
         let (bg, border, text) = match look {
-            Look::Primary => (rgb(fill), rgb(fill), rgb(theme.text_on(fill))),
+            Look::Neutral => (rgb(active).opacity(0.), rgb(active), rgb(theme.foreground)),
             Look::Outline => (rgb(fill).opacity(0.), rgb(fill), rgb(fill)),
             Look::Disabled => (rgb(theme.active), rgb(theme.active), rgb(theme.muted)),
             Look::Warning => (
@@ -193,6 +206,9 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .justify_center()
+            .when(look == Look::Neutral, |button| {
+                button.hover(move |style| style.bg(rgb(active)))
+            })
             .when(look != Look::Disabled, |button| button.cursor_pointer())
             .child(div().truncate().child(label))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

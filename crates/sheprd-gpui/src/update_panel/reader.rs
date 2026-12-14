@@ -3,7 +3,7 @@
 //! that cannot be read, keeps the single column of `update_panel.rs`.
 // i18n: migrated
 
-use super::{THUMB_WIDTH, scroll_bar};
+use super::scroll_bar;
 use crate::{
     SheprdWindow, ago,
     changelog::Changelog,
@@ -15,18 +15,14 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
-/// The dialog's width at the default font size.
-pub(crate) const WIDTH: f32 = 680.;
 /// The least window that fits both columns, at the default font size.
 const LEAST: Size<f32> = Size {
     width: 600.,
     height: 420.,
 };
-/// The columns' height, until a short window takes some of it.
-const HEIGHT: f32 = 360.;
 const VERSIONS_WIDTH: f32 = 210.;
 
-/// What the dialog's reader has chosen and where it is scrolled.
+/// What the window's reader has chosen and where it is scrolled.
 #[derive(Default)]
 pub(crate) struct Reader {
     /// The version picked by hand; until then [`first_shown`] decides.
@@ -38,7 +34,7 @@ pub(crate) struct Reader {
     revealed: std::cell::RefCell<Option<String>>,
 }
 
-/// The newest release that brought something new to this app since the dialog
+/// The newest release that brought something new to this app since the window
 /// was last opened, or just the newest if neither section did.
 fn first_shown(store: &Changelog) -> Option<&ReleaseChanges> {
     let releases = store.releases();
@@ -106,10 +102,6 @@ fn link(id: &'static str, label: String, url: String, theme: &Theme) -> Stateful
 }
 
 impl SheprdWindow {
-    fn update_state(&self) -> &State {
-        self.update_preview.as_ref().unwrap_or(self.updater.state())
-    }
-
     fn offered_version(&self) -> Option<&str> {
         match self.update_state() {
             State::Available { version, .. }
@@ -118,13 +110,6 @@ impl SheprdWindow {
             | State::Restart { version } => Some(version),
             _ => None,
         }
-    }
-
-    /// Opens the reader at its start and reads the list when it is due.
-    pub(super) fn open_changelog(&mut self, cx: &mut Context<Self>) {
-        self.update_reader = Reader::default();
-        self.refresh_changelog(cx);
-        Changelog::mark_seen(cx);
     }
 
     /// Reads the list again when it is old or lacks the release on offer.
@@ -149,7 +134,8 @@ impl SheprdWindow {
     }
 
     fn shown_release<'a>(&self, store: &'a Changelog) -> Option<&'a ReleaseChanges> {
-        self.update_reader
+        self.update_window
+            .reader
             .selected
             .as_deref()
             .and_then(|version| {
@@ -162,13 +148,16 @@ impl SheprdWindow {
     }
 
     fn select_release(&mut self, version: String, cx: &mut Context<Self>) {
-        self.update_reader.selected = Some(version);
-        self.update_reader.changes.set_offset(Point::default());
+        self.update_window.reader.selected = Some(version);
+        self.update_window
+            .reader
+            .changes
+            .set_offset(Point::default());
         cx.notify();
     }
 
     /// Shows the next release down the list, or up it, stopping at its ends.
-    pub(crate) fn step_changelog(&mut self, down: bool, cx: &mut Context<Self>) {
+    pub(super) fn step_changelog(&mut self, down: bool, cx: &mut Context<Self>) {
         let Some(store) = Changelog::get(cx) else {
             return;
         };
@@ -185,7 +174,7 @@ impl SheprdWindow {
         } else {
             shown.saturating_sub(1)
         };
-        self.update_reader.versions.scroll_to_item(next);
+        self.update_window.reader.versions.scroll_to_item(next);
         self.select_release(releases[next].version.clone(), cx);
     }
 
@@ -245,7 +234,7 @@ impl SheprdWindow {
         }) else {
             return;
         };
-        let reader = &self.update_reader;
+        let reader = &self.update_window.reader;
         if reader.revealed.borrow().as_ref() == Some(&version) {
             return;
         }
@@ -256,22 +245,21 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    pub(super) fn render_update_reader(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_update_reader(&self, cx: &mut Context<Self>) -> Div {
         self.reveal_shown(cx);
         let font = &self.config.ui;
         let theme = &self.theme;
-        let scale = font.size / 12.;
         let state = self.update_state();
         let (message, action) = self.update_message_action(state);
         let rule = rgb(theme.active);
-        let everywhere = self.update_preview.is_none() && self.has_updatable_remote_hosts();
+        let everywhere = self.can_offer_update_all();
         div()
             .debug_selector(|| "app-update-panel".into())
             .flex()
             .flex_col()
             .min_w_0()
             .min_h_0()
-            .max_h((window.viewport_size().height - px(34.)).max(px(0.)))
+            .flex_1()
             .overflow_hidden()
             .child(
                 div()
@@ -322,14 +310,14 @@ impl SheprdWindow {
                             .children(action.map(|action| {
                                 self.app_update_button(action, state, cx).flex_none()
                             }))
-                            .child(self.app_update_close(cx)),
+                            .child(self.app_update_close()),
                     )
                     .children(self.app_update_progress(state))
                     // A list kept from before still shows when reading it again
                     // failed, so the failure and a way to retry show with it.
                     .children(self.render_changelog_failure(cx))
                     // A preview never reaches the updater; say so.
-                    .when(self.update_preview.is_some(), |header| {
+                    .when(self.update_window.preview.is_some(), |header| {
                         header.child(
                             div()
                                 .debug_selector(|| "app-update-preview".into())
@@ -342,7 +330,7 @@ impl SheprdWindow {
                 Some(store) if !store.releases().is_empty() => div()
                     .debug_selector(|| "changelog".into())
                     .flex()
-                    .h(px(HEIGHT * scale))
+                    .flex_1()
                     .min_h_0()
                     .child(self.render_versions(store, cx))
                     .children(
@@ -352,7 +340,7 @@ impl SheprdWindow {
                 _ => div()
                     .debug_selector(|| "changelog-loading".into())
                     .flex()
-                    .h(px(HEIGHT * scale))
+                    .flex_1()
                     .min_h_0()
                     .items_center()
                     .justify_center()
@@ -365,6 +353,7 @@ impl SheprdWindow {
 
     fn render_versions(&self, store: &Changelog, cx: &Context<Self>) -> Div {
         let theme = &self.theme;
+        let width = self.config.scrollbar_width.rest();
         let font = &self.config.ui;
         let shown = self
             .shown_release(store)
@@ -467,16 +456,21 @@ impl SheprdWindow {
                             .debug_selector(|| "changelog-versions".into())
                             .role(Role::TabList)
                             .aria_label(fl!("changelog-releases"))
-                            .track_scroll(&self.update_reader.versions)
+                            .track_scroll(&self.update_window.reader.versions)
                             .flex()
                             .flex_col()
                             .min_h_0()
                             .gap(px(2.))
                             .p(px(8.))
+                            .pr(px(width + crate::scrollbar::INSET))
                             .overflow_y_scroll()
                             .children(rows),
                     )
-                    .child(scroll_bar(&self.update_reader.versions, theme)),
+                    .child(scroll_bar(
+                        &self.update_window.reader.versions,
+                        theme,
+                        width,
+                    )),
             )
             .child(
                 div()
@@ -496,6 +490,7 @@ impl SheprdWindow {
 
     fn render_changes(&self, release: &ReleaseChanges) -> Div {
         let theme = &self.theme;
+        let width = self.config.scrollbar_width.rest();
         let font = &self.config.ui;
         let when = published(release);
         let rows = release.changes.iter().enumerate().map(|(index, change)| {
@@ -560,13 +555,13 @@ impl SheprdWindow {
                         div()
                             .id("changelog-changes")
                             .debug_selector(|| "changelog-changes".into())
-                            .track_scroll(&self.update_reader.changes)
+                            .track_scroll(&self.update_window.reader.changes)
                             .flex()
                             .flex_col()
                             .min_h_0()
                             .gap(px(8.))
                             .pl(px(16.))
-                            .pr(px(16. + THUMB_WIDTH))
+                            .pr(px(16. + width))
                             .pb(px(12.))
                             .overflow_y_scroll()
                             .when(release.changes.is_empty(), |list| {
@@ -587,7 +582,7 @@ impl SheprdWindow {
                                 )
                             }),
                     )
-                    .child(scroll_bar(&self.update_reader.changes, theme)),
+                    .child(scroll_bar(&self.update_window.reader.changes, theme, width)),
             )
             .child(div().flex().flex_none().px(px(16.)).py(px(10.)).child(link(
                 "app-update-notes-page",

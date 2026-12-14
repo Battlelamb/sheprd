@@ -29,7 +29,7 @@ class ChatLinkNoticeTests {
         assertEquals("Can't reach Studio", notice?.title)
         assertEquals("Connection refused", notice?.detail)
         val plain = ChatLinkNotice.of(MachineLinkState.OFFLINE, "Studio", " ", patient = false)
-        assertEquals("Prompts can't be sent until it's back. Retrying…", plain?.detail)
+        assertEquals("Chat messages can wait on this phone. Retrying…", plain?.detail)
     }
 
     @Test

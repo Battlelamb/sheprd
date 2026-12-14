@@ -1,3 +1,4 @@
+import SheprdGitHub
 import SheprdRemoteCore
 import SwiftUI
 
@@ -10,6 +11,8 @@ struct WorkspaceScreen: View {
     @Environment(\.stackPush) private var stackPush
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let key: WorkspaceKey
+    @State private var history: ConversationDestination?
+    @State private var liveTab: Home.Browser?
     @State private var agents: [AgentChoice] = []
     /// What a tap is starting: an agent's id, or `terminal`.
     @State private var starting: String?
@@ -21,6 +24,7 @@ struct WorkspaceScreen: View {
     @State private var opened: Route?
     /// Files changed and not committed; `nil` until Sheprd says.
     @State private var changedFiles: Int?
+    @State private var fileAccess: CheckoutFiles?
     @State private var renaming = false
     @State private var newName = ""
     /// Why the last rename failed, shown apart from a tab that did not start.
@@ -30,6 +34,7 @@ struct WorkspaceScreen: View {
     @State private var pendingName: String?
     /// What a row's swipe asked to close, waiting for confirmation.
     @State private var closing: CloseTarget?
+    @State private var labels: AgentLabelDraft?
     #if DEBUG
     /// `-openChanges` has opened the changes.
     @State private var openedChanges = false
@@ -56,18 +61,36 @@ struct WorkspaceScreen: View {
         let machine = model.fleet.machines.first { $0.id == key.device }
         if let machine, let workspace = machine.home?.workspaces.first(where: { $0.id == key.workspace }) {
             content(machine, workspace)
+                .sheet(item: $history) { request in
+                    ChatContinuations(workspace: key, selection: request) { target, title, _ in
+                        guard request.finish(ifPresented: &history) else { return }
+                        show(.chat(target, title: title))
+                    }
+                }
+                .sheet(item: $labels) { draft in
+                    LabelEditor(draft: draft, fleet: model.fleet)
+                        .presentationDetents([.height(draft.canShare ? 540 : 340), .large])
+                        .presentationDragIndicator(.visible)
+                }
         } else {
             ContentUnavailableView("This workspace is gone", systemImage: "folder.badge.questionmark",
                                    description: Text("It was closed in Sheprd, or its computer is not connected."))
         }
     }
 
+    private func manageLabels(_ key: PaneKey?) -> (@MainActor @Sendable () -> Void)? {
+        guard let key else { return nil }
+        return {
+            guard let machine = model.fleet.machines.first(where: { $0.id == key.device }), let home = machine.home else { return }
+            labels = AgentLabelDraft(key: key, host: machine.computer.name, home: home)
+        }
+    }
+
     private func content(_ machine: Fleet.Machine, _ workspace: Home.Workspace) -> some View {
         let chats = model.fleet.chatItems.filter { $0.computer.device == key.device && $0.workspace.id == key.workspace }
         let terminals = model.fleet.terminalItems.filter { $0.computer.device == key.device && $0.workspace.id == key.workspace }
-        // The chat answered last knows best what the workspace is about.
         let namer = chats.filter { $0.chat.summary?.connected == true }
-            .max { ($0.lastAnswer ?? .distantPast) < ($1.lastAnswer ?? .distantPast) }
+            .max { namingActivity($0) < namingActivity($1) }
         return endingDialogs(List {
             Section {
                 StackLink(.worktrees(key)) {
@@ -80,6 +103,7 @@ struct WorkspaceScreen: View {
                         ComputerRow(computer: machine.computer, name: model.displayName(machine.computer), status: machine.presentedStatus)
                     }
                 }
+                LinkedIssue(key: key)
                 if let pullRequest = workspace.pullRequest, DemoPullRequest.shows(pullRequest, on: key.device) {
                     // The demo's has a conversation of its own to show.
                     NavigationLink {
@@ -88,17 +112,47 @@ struct WorkspaceScreen: View {
                     } label: {
                         WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) }
                     }
-                } else if let pullRequest = workspace.pullRequest, let url = URL(string: pullRequest.url) {
-                    // Plain text and a chevron, like the rows below, not a
-                    // tinted web link.
-                    Link(destination: url) {
-                        WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) }
-                    }.tint(.primary)
+                } else if let pullRequest = workspace.pullRequest, let target = PullRequestTarget.badge(workspace) {
+                    let route = PullRequestRoute(
+                        host: target.host, owner: target.owner, repo: target.repo, number: target.number,
+                        url: PullRequestLink.https(pullRequest.url)
+                    )
+                    let title = GitHubDirect.shared.title(for: route)
+                    NavigationLink {
+                        PullRequestDetailScreen(
+                            target: target,
+                            summary: PullRequestSummary(number: pullRequest.number, title: title, url: pullRequest.url,
+                                                        look: PullRequestLook(tone: pullRequest.tone))
+                        ).makesRoomForConnectionToast()
+                    } label: {
+                        WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest, title: title) }
+                    }
+                } else if let pullRequest = workspace.pullRequest, let url = PullRequestLink.https(pullRequest.url) {
+                    Link(destination: url) { WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) } }.tint(.primary)
                 }
+                Button("Agent history", systemImage: "clock.arrow.circlepath") { history = ConversationDestination() }
                 if workspace.branch != nil {
                     RouteLink(.changes(key)) {
                         WorkspaceRowLabel(showsDisclosure: opener == nil) {
                             ChangesRow(count: changedFiles, uncommitted: workspace.uncommitted ?? false)
+                        }
+                    }
+                    if let fileAccess, fileAccess.branch == workspace.branch {
+                        NavigationLink {
+                            FilesScreen(files: fileAccess).makesRoomForConnectionToast()
+                        } label: {
+                            WorkspaceRowLabel { Label("Files", systemImage: "folder") }
+                        }
+                    }
+                }
+                NavigationLink {
+                    AutomationScreen(device: key.device, workspace: key.workspace)
+                } label: {
+                    WorkspaceRowLabel {
+                        HStack(spacing: Tokens.Space.l) {
+                            Image(systemName: "bolt").font(.system(size: Tokens.Icon.sm, weight: .semibold))
+                                .frame(width: 28, height: 28).background(.fill.secondary, in: .rect(cornerRadius: 28 * 0.28))
+                            Text("Automations")
                         }
                     }
                 }
@@ -106,8 +160,8 @@ struct WorkspaceScreen: View {
             .navigationLinkIndicatorVisibility(.hidden)
             Section {
                 ForEach(chats) { item in
-                    RouteLink(.chat(item.key, title: item.chat.title)) {
-                        WorkspaceRowLabel(showsDisclosure: opener == nil) {
+                    RouteLink(.chat(item.key, title: item.chat.title), manageLabels: manageLabels(item.key)) {
+                        WorkspaceRowLabel(showsDisclosure: opener == nil, unread: item.unread) {
                             ChatRowLabel(item: item, showsComputer: false, showsWorkspace: false, showsPullRequest: false)
                         }
                     }
@@ -116,8 +170,8 @@ struct WorkspaceScreen: View {
                 }
                 ForEach(terminals.filter { $0.agent != nil }) { item in
                     if let route = item.route {
-                        RouteLink(route) {
-                            WorkspaceRowLabel(showsDisclosure: opener == nil) {
+                        RouteLink(route, manageLabels: manageLabels(HomeRow.agent(item).readTarget?.key)) {
+                            WorkspaceRowLabel(showsDisclosure: opener == nil, unread: item.unread) {
                                 AgentTerminalRowLabel(item: item, showsComputer: false, showsWorkspace: false, showsPullRequest: false)
                             }
                         }
@@ -135,7 +189,17 @@ struct WorkspaceScreen: View {
                     }
                 }
                 ForEach(workspace.browserTabs) { browser in
-                    if browser.served {
+                    if browser.live == true && browser.kind == .web {
+                        Button { liveTab = browser } label: {
+                            WorkspaceRowLabel {
+                                HStack {
+                                    BrowserRowLabel(browser: browser)
+                                    Spacer()
+                                    Image(systemName: "desktopcomputer")
+                                }
+                            }
+                        }.tint(.primary)
+                    } else if browser.served {
                         RouteLink(.browser(BrowserKey(device: key.device, tab: browser.tab), title: browser.title)) {
                             WorkspaceRowLabel(showsDisclosure: opener == nil) { BrowserRowLabel(browser: browser) }
                         }
@@ -160,6 +224,11 @@ struct WorkspaceScreen: View {
         }
         // Tabs the computer opens or closes slide in and out, and the
         // count rolls, rather than the rows jumping into place.
+        .fullScreenCover(item: $liveTab) { tab in
+            NavigationStack {
+                LiveBrowserScreen(key: key, tab: tab)
+            }
+        }
         .animation(reduceMotion ? nil : .snappy, value: chats.map(\.id) + terminals.map(\.id) + workspace.browserTabs.map { "browser \($0.tab)" })
         // The iPad shows this screen in a sheet, which the app's own link
         // browsing cannot open over.
@@ -240,6 +309,11 @@ struct WorkspaceScreen: View {
         // Keyed on the whole status, so a link that comes back at another
         // address loads again: a phone waking from sleep still shows the
         // address it had, and the first try there fails.
+        .task(id: FilesLoad(status: machine.status, branch: workspace.branch)) {
+            guard isOnline(machine) else { return }
+            let access = await model.fleet.fileAccess(key, branch: workspace.branch)
+            if !Task.isCancelled { fileAccess = access }
+        }
         .task(id: machine.status) {
             guard isOnline(machine) else { return }
             while agents.isEmpty, !Task.isCancelled {
@@ -402,56 +476,30 @@ struct WorkspaceScreen: View {
         return agents.first { $0.id == agent }?.name ?? (agent.isEmpty ? String(localized: "Agent") : agent.capitalized)
     }
 
-    /// Asks the workspace's chat for a short name, then renames the
-    /// workspace to it. The prompt and its answer stay in that chat, where
-    /// it waits its turn behind anything the agent is doing; the phone
-    /// reads the answer from the transcript, as no agent can rename a
-    /// workspace Sheprd keeps for Herdr 2.
+    private func namingActivity(_ item: ChatItem) -> Date {
+        guard let started = item.chat.summary?.turnStartedMs else { return item.lastAnswer ?? .distantPast }
+        return max(item.lastAnswer ?? .distantPast, Date(timeIntervalSince1970: Double(started) / 1000))
+    }
+
+    /// The computer runs a separate session, even while this chat is busy.
     private func askName(of item: ChatItem, current: String) {
-        let prompt = WorkspaceNaming.prompt(current: current)
-        let (device, pane, agent) = (key.device, item.chat.pane, agentName(item))
-        askedAgent = agent
+        guard askedAgent == nil, pendingName == nil else { return }
+        askedAgent = agentName(item)
         Task {
             defer { askedAgent = nil }
-            // Only this prompt's answer counts: an earlier identical prompt
-            // that failed would otherwise answer a retry still queued.
-            let before = try? await model.fleet.call(device) { client, token in
-                try await client.chat(pane, bearer: token)
-            }
-            let after = before?.transcript.entries.last?.id
             do {
-                let refused = try await model.fleet.call(device) { client, token in
-                    try await client.command(.prompt(text: prompt), pane: pane, bearer: token)
-                }
-                if let refused {
-                    renameProblem = refused
+                let title = try await model.fleet.suggestTitle(item.key)
+                let machine = model.fleet.machines.first { $0.id == key.device }
+                guard let workspace = machine?.home?.workspaces.first(where: { $0.id == key.workspace }),
+                      workspace.label == current, workspace.chats.contains(where: { $0.pane == item.chat.pane }) else { return }
+                guard let name = WorkspaceNaming.name(from: title) else {
+                    renameProblem = String(localized: "\(agentName(item)) did not suggest a name.")
                     return
                 }
+                rename(to: name, from: current)
             } catch {
                 renameProblem = error.localizedDescription
-                return
             }
-            // Long enough for a busy agent to finish first, bounded so the
-            // title does not spin forever; a dropped link is tried again.
-            let deadline = ContinuousClock.now + .seconds(180)
-            while ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .seconds(2))
-                guard let snapshot = try? await model.fleet.call(device, { client, token in
-                    try await client.chat(pane, bearer: token)
-                }) else { continue }
-                switch WorkspaceNaming.answer(to: prompt, in: snapshot.transcript, after: after) {
-                case let .name(name)?:
-                    askedAgent = nil
-                    rename(to: name, from: current)
-                    return
-                case .noName?:
-                    renameProblem = String(localized: "\(agent) did not suggest a name.")
-                    return
-                case nil:
-                    continue
-                }
-            }
-            renameProblem = String(localized: "\(agent) did not answer in time.")
         }
     }
 
@@ -696,19 +744,26 @@ private struct Summary: View {
     }
 }
 
-private struct WorkspaceRowLabel<Content: View>: View {
+struct WorkspaceRowLabel<Content: View>: View {
     var showsDisclosure = true
+    var unread = false
     @ViewBuilder var content: Content
     @ScaledMetric private var disclosureWidth = 12
 
     var body: some View {
         HStack(spacing: 8) {
             content.frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.forward")
-                .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                .frame(width: disclosureWidth)
-                .opacity(showsDisclosure ? 1 : 0)
-                .accessibilityHidden(true)
+            Group {
+                if unread {
+                    UnreadDot(unread: true, side: Tokens.Size.unreadDot)
+                } else {
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        .opacity(showsDisclosure ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: disclosureWidth)
         }
     }
 }
@@ -743,10 +798,10 @@ private struct ComputerRow: View {
     }
 }
 
-/// The workspace's pull request: its number, its state as an icon, and
-/// a link to it, opened where Settings › Open Links In says.
+/// The workspace's pull request: its number, its state as an icon, and native detail destination.
 private struct PullRequestRow: View {
     var pullRequest: Home.PullRequest
+    var title: String?
 
     var body: some View {
         let tone = pullRequest.tone
@@ -754,8 +809,11 @@ private struct PullRequestRow: View {
             Image(systemName: "arrow.triangle.pull").font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(tone.color)
                 .frame(width: 28, height: 28).background(tone.color.opacity(0.15), in: .rect(cornerRadius: 28 * 0.28))
-            Text(verbatim: "Pull request #\(pullRequest.number)").foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
+                Text(verbatim: "Pull request #\(pullRequest.number)").foregroundStyle(.primary)
+                if let title { Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             WorkspaceRowStatus {
                 Image(systemName: tone.symbol).foregroundStyle(tone.color).imageScale(.large)
             }
@@ -837,4 +895,10 @@ private struct TerminalRowLabel: View {
         let name = URL(fileURLWithPath: path).lastPathComponent
         return path.isEmpty || name.isEmpty || name == "/" ? String(localized: "Terminal") : name
     }
+}
+
+
+private struct FilesLoad: Equatable {
+    let status: LinkStatus
+    let branch: String?
 }

@@ -11,7 +11,27 @@ use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE};
 
 impl SheprdWindow {
-    /// Sends what the composer holds, as Enter does.
+    /// Typed commands belong to the window. Programmatic sends (e.g. forms)
+    /// still go directly to the agent.
+    pub(in crate::chat) fn submit_chat_draft(
+        &mut self,
+        pane_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pane) = self.chats.pane(pane_id)
+            && !super::super::view::sign_in::wants_code(pane)
+            && let Some(input) = &pane.composer
+            && input.read(cx).text().trim().strip_prefix('/')
+                == Some(super::super::next_steps::COMMAND)
+        {
+            self.open_chat_suggestions(pane_id, window, cx);
+            return;
+        }
+        self.send_chat_composer(pane_id, cx);
+    }
+
+    /// Sends what the composer holds.
     pub(in crate::chat) fn send_chat_composer(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         let Some(input) = self
             .chats
@@ -52,6 +72,12 @@ impl SheprdWindow {
             pane.error = Some(fl!("chat-prompt-too-long"));
             return;
         }
+        if self.route_home_prompt(pane_id, &text, cx) {
+            return;
+        }
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
         if !text.trim().is_empty() {
             pane.history.push(&text, pane.session.transcript());
         }
@@ -63,12 +89,22 @@ impl SheprdWindow {
             })
             .collect();
         let origin = Some(pane.target.origin(cx));
+        let home = pane.shows_home();
         match pane.send(Command::Prompt {
             attachments,
             origin,
             text,
         }) {
             Ok(_) => {
+                if home {
+                    pane.home_sent = Some(crate::motion::now());
+                    if matches!(
+                        pane.menu,
+                        Some(chats::Menu::HomeModes | chats::Menu::HomeHosts)
+                    ) {
+                        pane.menu = None;
+                    }
+                }
                 pane.error = None;
                 pane.attachments.clear();
                 if pane.menu == Some(chats::Menu::Shortcuts) {
@@ -77,7 +113,12 @@ impl SheprdWindow {
                     pane.shortcuts.set(false, crate::motion::now(), false);
                 }
                 let used = std::mem::take(&mut pane.pending_shortcut_uses);
-                input.update(cx, |input, cx| input.clear(cx));
+                // A sent message folds the long-form editor back.
+                pane.long_form.close();
+                input.update(cx, |input, cx| {
+                    input.clear(cx);
+                    input.set_fill(false, cx);
+                });
                 if !used.is_empty() {
                     crate::text_shortcuts::Store::record_uses(cx, &used);
                 }

@@ -5,6 +5,13 @@ use gpui::{px, size};
 
 #[test]
 fn catalog_search_matches_title_description_and_page() {
+    for query in ["Warcraft", "duck", "arcade"] {
+        assert!(
+            catalog::search(query)
+                .iter()
+                .any(|&i| catalog::CATALOG[i].id == "sound-theme")
+        );
+    }
     let hits = catalog::search("indent");
     assert_eq!(hits.len(), 1);
     assert_eq!(catalog::CATALOG[hits[0]].id, "sidebar-indent");
@@ -64,12 +71,15 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             Section::Tabs => entry.id.starts_with("tabs-"),
             Section::Chat => entry.id.starts_with("chat-"),
             Section::Notifications => entry.id.starts_with("notif-"),
+            Section::Sound => entry.id.starts_with("sound-") || entry.id == "notif-volume",
             Section::Voice => entry.id.starts_with("voice-"),
             Section::TextShortcuts => entry.id.starts_with("text-shortcuts-"),
             Section::StatusBar => entry.id.starts_with("status-"),
             Section::Code => entry.id.starts_with("code-"),
             Section::Integrations => entry.id.starts_with("integrations-"),
             Section::Plugins => entry.id.starts_with("plugins-"),
+            #[cfg(feature = "mcp")]
+            Section::Mcp => entry.id.starts_with("mcp-"),
             Section::Providers => entry.id.starts_with("providers-"),
             #[cfg(feature = "cloud")]
             Section::CloudDevices => {

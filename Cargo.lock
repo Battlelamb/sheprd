@@ -12257,6 +12257,7 @@ dependencies = [
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-remote-control",
  "sheprd-tmux",
  "sheprd-usage",
  "sysinfo 0.39.6",
@@ -12355,6 +12356,7 @@ dependencies = [
  "sheprd-backend",
  "sheprd-client",
  "sheprd-github",
+ "sheprd-machine-protocol",
  "sheprd-remote-control",
  "tempfile",
  "thiserror 2.0.21",
@@ -12435,6 +12437,7 @@ dependencies = [
 name = "sheprd-fleet-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "moonframe-diagram",
  "p256 0.14.0",
  "serde",
@@ -12442,6 +12445,7 @@ dependencies = [
  "sheprd-announcements",
  "sheprd-relay-directory",
  "sheprd-remote-control",
+ "sheprd-traces",
  "thiserror 2.0.21",
 ]
 
@@ -12543,6 +12547,7 @@ dependencies = [
  "sheprd-github",
  "sheprd-i18n",
  "sheprd-library",
+ "sheprd-machine-protocol",
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-mods",
@@ -12645,12 +12650,41 @@ dependencies = [
 ]
 
 [[package]]
-name = "sheprd-mcp"
+name = "sheprd-machine-protocol"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sheprd-mcp"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "percent-encoding",
+ "process-wrap",
+ "rustix",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sheprd-client",
+ "sheprd-credentials",
+ "sheprd-relay",
+ "sheprd-updater",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "ureq",
+ "url",
+ "uuid",
+ "windows 0.62.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -12919,6 +12953,7 @@ dependencies = [
  "mdns-sd",
  "p256 0.14.0",
  "percent-encoding",
+ "process-wrap",
  "pulldown-cmark",
  "qrcode",
  "quinn",
@@ -12932,6 +12967,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sheprd-apns",
+ "sheprd-automation",
  "sheprd-backend",
  "sheprd-chat-protocol",
  "sheprd-client",
@@ -12939,6 +12975,7 @@ dependencies = [
  "sheprd-credentials",
  "sheprd-github",
  "sheprd-library",
+ "sheprd-mcp",
  "sheprd-relay",
  "sheprd-relay-agent",
  "sheprd-session",
@@ -12965,6 +13002,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "windows 0.62.2",
  "x509-parser",
 ]
 
@@ -12972,16 +13010,14 @@ dependencies = [
 name = "sheprd-review"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
  "chrono",
- "getrandom 0.4.3",
  "percent-encoding",
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.11.3",
  "sheprd-client",
  "sheprd-credentials",
+ "sheprd-mcp",
  "sheprd-updater",
  "tempfile",
  "thiserror 2.0.21",

@@ -230,6 +230,7 @@ bundle profile="release" features="":
     xcrun swiftc -O -swift-version 6 -module-name SheprdShare -parse-as-library \
         -Xlinker -e -Xlinker _NSExtensionMain \
         -framework AppKit -framework SwiftUI -framework Foundation -framework UniformTypeIdentifiers \
+        ios/SheprdRemoteCore/Sources/SheprdRemoteCore/Live/BranchProposal.swift \
         macos/sheprd-share/Models.swift macos/sheprd-share/ControlSocket.swift \
         macos/sheprd-share/ShareViewController.swift macos/sheprd-share/ShareView.swift \
         -o "$share_appex/Contents/MacOS/SheprdShare"
@@ -497,7 +498,7 @@ test-pr-closure:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_close_low_confidence_prs.py
 
 # Mirrors the `deploy` job of .github/workflows/site.yml from this checkout:
-# generate /docs in a throwaway venv,
+# generate /docs in a throwaway venv, verify and keep the live signed mobile feeds,
 # then upload website/site with no Netlify build. It refuses a dirty tree or
 # a commit not on origin/main unless given `--allow-unpublished`;
 # `--dry-run` does everything but the upload. Needs the `netlify` CLI, logged
@@ -539,6 +540,7 @@ site-deploy *flags:
     python3 -m venv "$venv"
     PIP_DISABLE_PIP_VERSION_CHECK=1 "$venv/bin/pip" install --quiet --require-hashes -r website/requirements.txt
     "$venv/bin/python" website/tools/docs.py
+    python3 -B website/tools/preserve_changelogs.py
     test -f website/site/docs/index.html || { echo "error: website/site/docs/index.html was not generated" >&2; exit 1; }
     if [ -e website/site/relays.json.sig ]; then
         echo "Removing website/site/relays.json.sig: only CI signs the relay list." >&2

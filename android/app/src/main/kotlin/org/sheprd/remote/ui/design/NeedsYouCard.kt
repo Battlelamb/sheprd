@@ -3,6 +3,7 @@ package org.sheprd.remote.ui.design
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -64,12 +66,18 @@ fun AnswerCard(
     onAnswer: suspend (PermissionOption) -> String?,
     onAnswerQuestion: suspend (List<String>) -> String? = { "This question cannot be answered here." },
     showsComputer: Boolean = true,
+    fileFleet: org.sheprd.remote.data.FleetController? = null,
+    onManageLabels: (() -> Unit)? = null,
+    onFilterLabel: ((String) -> Unit)? = null,
 ) {
+    val fileToken = question.question?.fileToken
+    val file = remember(item.key, question.id, fileToken) { QuestionFileState() }
     val scope = rememberCoroutineScope()
-    var sending by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var chosenOptions by remember(question.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var customAnswer by remember(question.id) { mutableStateOf("") }
+    var menuOpen by remember(item.key, question.id, fileToken) { mutableStateOf(false) }
+    var sending by remember(item.key, question.id, fileToken) { mutableStateOf(false) }
+    var problem by remember(item.key, question.id, fileToken) { mutableStateOf<String?>(null) }
+    var chosenOptions by remember(item.key, question.id, fileToken) { mutableStateOf<Set<String>>(emptySet()) }
+    var customAnswer by remember(item.key, question.id, fileToken) { mutableStateOf("") }
     val placeParts = RowText.placeParts(
         computerName = item.computer.name,
         workspace = item.workspace,
@@ -105,7 +113,11 @@ fun AnswerCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenChat),
+                    modifier = Modifier.fillMaxWidth().combinedClickable(
+                        onClick = onOpenChat,
+                        onLongClickLabel = "Manage labels",
+                        onLongClick = onManageLabels?.let { { menuOpen = true } },
+                    ),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Row(
@@ -128,12 +140,17 @@ fun AnswerCard(
                         )
                     }
                     PlaceText(parts = placeParts)
+                    if (onManageLabels != null) {
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            ManageLabelsItem { menuOpen = false; onManageLabels() }
+                        }
+                    }
                 }
 
             val tags = item.workspace.rowLabels(item.chat.labels)
             if (tags.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    tags.forEach { TagPill(it) }
+                    AgentTags(tags, onFilterLabel, onManageLabels)
                 }
             }
 
@@ -153,7 +170,11 @@ fun AnswerCard(
                             val selected = opt.label in chosenOptions
                             FilterChip(
                                 selected = selected,
+                                enabled = !sending && !file.busy && !file.locked,
                                 onClick = {
+                                    // Never attach a custom response to a fixed choice.
+                                    file.clear()
+                                    if (!asked.multiple) customAnswer = ""
                                     chosenOptions = if (asked.multiple) {
                                         if (selected) chosenOptions - opt.label else chosenOptions + opt.label
                                     } else {
@@ -174,20 +195,34 @@ fun AnswerCard(
                 }
                 OutlinedTextField(
                     value = customAnswer,
-                    onValueChange = { customAnswer = it },
+                    onValueChange = {
+                        customAnswer = it
+                        if (!asked.multiple && it.isNotBlank()) chosenOptions = emptySet()
+                    },
+                    enabled = !sending && !file.locked,
                     label = { Text(if (asked.options.isEmpty()) "Your answer" else "Or type your own answer") },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (fileToken != null && fileFleet != null) {
+                    androidx.compose.runtime.key(item.key, question.id, fileToken) {
+                        QuestionFilePicker(file, item, question.id, fileToken, fileFleet, sending) {
+                            chosenOptions = emptySet()
+                        }
+                    }
+                }
                 val readyAnswers = asked.answers(chosenOptions, customAnswer)
                 Button(
-                    enabled = !sending && readyAnswers.isNotEmpty(),
+                    enabled = !sending && !file.busy && !file.locked &&
+                        (if (file.selected) file.upload != null else readyAnswers.isNotEmpty()),
                     onClick = {
                         sending = true
                         problem = null
                         scope.launch {
-                            problem = onAnswerQuestion(readyAnswers)
+                            problem = if (file.selected && fileFleet != null && fileToken != null) {
+                                file.answer(fileFleet, item, question.id, fileToken, customAnswer)
+                            } else onAnswerQuestion(readyAnswers)
                             sending = false
                         }
                     },

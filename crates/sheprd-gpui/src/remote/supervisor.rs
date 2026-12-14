@@ -16,8 +16,11 @@ use sheprd_remote_control::control::pull_requests::PullRequests;
 use sheprd_remote_control::control::usage::ProviderUsage;
 use sheprd_remote_control::control::{self, Device, DeviceId, Request, Response, Status};
 
+#[cfg(target_os = "macos")]
+mod browser_live;
 mod browser_tabs;
 mod changes;
+mod device_live;
 mod displays;
 mod github;
 mod heal;
@@ -349,6 +352,8 @@ impl Supervisor {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
+                #[cfg(target_os = "macos")]
+                cx.update(crate::browser::live::expire);
                 cx.update(Self::tick);
             }
         })
@@ -403,6 +408,7 @@ impl Supervisor {
 
     /// Starts what is due: a service change for new settings, then a poll.
     pub(crate) fn tick(cx: &mut App) {
+        crate::display::simulator::expire(cx);
         let executor = cx.background_executor().clone();
         let supervisor = cx.global_mut::<Self>();
         if supervisor.quitting || !supervisor.loaded {
@@ -479,6 +485,9 @@ impl Supervisor {
         Self::poll_voice(cx);
         Self::poll_machine_frames(cx);
         Self::poll_display_frames(cx);
+        Self::poll_device_live(cx);
+        #[cfg(target_os = "macos")]
+        Self::poll_browser_live(cx);
         Self::poll_secrets(cx);
         let supervisor = cx.global_mut::<Self>();
         let watched = supervisor.watchers.get() > 0;

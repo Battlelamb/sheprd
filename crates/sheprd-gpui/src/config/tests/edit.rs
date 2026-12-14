@@ -128,3 +128,6 @@ fn reading_never_writes() -> anyhow::Result<()> {
     assert_eq!(fs::read_dir(&temp.0)?.count(), 0);
     Ok(())
 }
+
+mod catalog;
+mod sound;

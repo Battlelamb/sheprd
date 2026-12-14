@@ -27,8 +27,8 @@ const MARKED: usize = 64;
 /// already kept of it.
 #[derive(Debug)]
 pub(crate) struct Start {
-    dir: PathBuf,
-    id: ThreadId,
+    pub(super) dir: PathBuf,
+    pub(super) id: ThreadId,
     /// The newest entry id the thread's file knows, kept or trimmed.
     last: Option<EntryId>,
     saved: Vec<Entry>,
@@ -73,7 +73,7 @@ pub(super) struct Keep {
     /// kept.
     created_ms: Option<u64>,
     cwd: PathBuf,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     marked: BTreeSet<EntryId>,
     /// Saved entries still available to match during initial recovery.
     recovery: Vec<Entry>,
@@ -198,7 +198,7 @@ impl Keep {
     }
 
     /// Whether the record is on disk, or will be from now on.
-    fn kept(&self) -> bool {
+    pub(super) fn kept(&self) -> bool {
         self.created_ms.is_some()
     }
 
@@ -626,6 +626,22 @@ impl<R: FnMut(Update)> Session<R> {
         );
     }
 
+    /// Drop only the acknowledged move after flushing the completed turn.
+    pub(super) fn finish_arrival(&mut self, job: uuid::Uuid) {
+        use sheprd_chat_protocol::continuation::{self, Fence};
+        if let (Some(keep), Some(thread)) = (&self.keep, &self.transcript.thread)
+            && let Err(error) = continuation::read(&keep.dir, thread.id).and_then(|fence| {
+                if matches!(fence, Some(Fence::Arrived { job: pending, .. }) if pending == job) {
+                    continuation::store(&keep.dir, thread.id, None)?;
+                }
+                Ok(())
+            })
+        {
+            self.keep_failed(&error);
+            self.say_keep_failure();
+        }
+    }
+
     /// The first prompt, `shown`, reached the agent: the thread is kept from
     /// now on, titled by it.
     pub(super) fn keep_started(&mut self, shown: &str) {
@@ -638,6 +654,16 @@ impl<R: FnMut(Update)> Session<R> {
         keep.created_ms = Some(now_ms());
         keep.title = thread::title(shown);
         self.thread_changed();
+    }
+
+    /// Called after keep_opened flushes the last entries of the replay.
+    pub(super) fn restored_entries(&self) -> BTreeMap<EntryId, EntryId> {
+        self.keep
+            .iter()
+            .flat_map(|keep| &keep.recovered)
+            .filter(|(display, saved)| **display != saved.id)
+            .map(|(display, saved)| (saved.id, *display))
+            .collect()
     }
 
     /// The session continued or opened: entries from now on are new.

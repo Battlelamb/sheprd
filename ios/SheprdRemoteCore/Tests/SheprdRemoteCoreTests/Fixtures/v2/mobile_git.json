@@ -1,0 +1,44 @@
+{
+  "message": "",
+  "history": [],
+  "failed": false,
+  "unknown": false,
+  "status": {
+    "version": 1,
+    "snapshot": "first",
+    "branch": "day",
+    "worktree": "cedar",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "author": "Example",
+    "upstream": "origin/day",
+    "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "remote": "origin",
+    "destination": "day",
+    "ahead": 1,
+    "behind": 0,
+    "blocked": false,
+    "github": true,
+    "files": [
+      {
+        "path": "clock",
+        "staged": "M",
+        "unstaged": "M",
+        "conflict": false
+      }
+    ]
+  },
+  "pull": {
+    "provider": "github",
+    "server": "github.com",
+    "baseRepository": "nest/finch",
+    "headRepository": "bird/finch",
+    "number": 42,
+    "url": "https://github.com/nest/finch/pull/42",
+    "baseRef": "main",
+    "headRef": "day",
+    "baseOid": "cccccccccccccccccccccccccccccccccccccccc",
+    "headOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "workingBranch": "day",
+    "account": "bird"
+  }
+}

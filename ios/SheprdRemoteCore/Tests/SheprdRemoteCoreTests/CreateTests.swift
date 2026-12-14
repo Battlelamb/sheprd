@@ -4,8 +4,79 @@ import Testing
 
 /// The new workspace and new chat answers, from the daemon's own types.
 @Suite struct CreateTests {
+    @Test func backendSegmentsFollowTheDestinationInDisplayOrder() {
+        var options = NewOptions(agents: [], recent: [], roots: [])
+        options.backends = ["tmux", "herdr-core", "future", "herdr", "tmux", "t3code"]
+        #expect(options.offeredBackends == [.core, .t3, .tmux])
+        #expect(options.backend(preferring: nil) == .core)
+        #expect(options.offeredBackends.map(\.label) == ["Herdr", "T3 Code", "tmux"])
+        #expect(options.backend(preferring: "herdr") == .core)
+        #expect(options.backend(preferring: "herdr")?.availabilityHint == nil)
+        options.backends = ["tmux", "herdr"]
+        #expect(options.offeredBackends == [.herdr, .tmux])
+        #expect(options.backend(preferring: "herdr-core") == .herdr)
+        #expect(options.backend(preferring: nil)?.label == "Herdr")
+        #expect(options.backend(preferring: nil)?.availabilityHint == "Using Herdr 1 because Herdr 2 is unavailable on this computer.")
+        #expect(options.backend(preferring: "tmux")?.availabilityHint == nil)
+        options.backends = ["tmux", "t3code"]
+        #expect(options.offeredBackends == [.t3, .tmux])
+        #expect(options.backend(preferring: "herdr") == .t3)
+        options.backends = ["future"]
+        #expect(options.backend(preferring: nil) == nil)
+    }
+
+    @Test func backendDefaultsAndWorkspaceRequest() throws {
+        var options = NewOptions(agents: [], recent: [], roots: [])
+        #expect(options.backend(preferring: "tmux") == nil)
+        options.backends = ["future", "herdr", "herdr-core", "tmux", "t3code"]
+        #expect(options.backend(preferring: nil) == .core)
+        #expect(options.backend(preferring: "future") == .core)
+        #expect(options.backend(preferring: "tmux") == .tmux)
+        #expect(options.backend(preferring: "t3code") == .t3)
+        options.backends = ["herdr"]
+        #expect(options.backend(preferring: "tmux") == .herdr)
+        let commit = String(repeating: "a", count: 40)
+        let request = NewWorkspaceRequest(cwd: "/a", branch: "fix", agent: "codex", opens: .shell,
+                                          backend: .core, base: commit, terminal: "claude")
+        let body = try JSONEncoder().encode(request)
+        let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])
+        #expect(object["backend"] == "herdr-core")
+        #expect(object["base"] == commit)
+        #expect(object["terminal"] == "claude")
+    }
+
+    @Test func terminalPromptWaitComesAfterCheckoutAndLeavesTimeToPollTheResult() {
+        var request = NewWorkspaceRequest(cwd: "/a", agent: "codex", prompt: "hello")
+        #expect(request.shareCreationTimeout == .seconds(90))
+        request.opens = .shell
+        request.backend = .core
+        request.terminal = "claude"
+        #expect(request.shareCreationTimeout == .seconds(210))
+        request.prompt = " "
+        #expect(request.shareCreationTimeout == .seconds(90))
+    }
+
+    @Test func shareUsesTerminalOnlyForHerdr2Text() {
+        var options = NewOptions(agents: [], recent: [], roots: [])
+        options.terminals = ["codex", "claude"]
+        #expect(options.shareTerminals(backend: .core, hasPictures: false) == ["codex", "claude"])
+        #expect(options.shareTerminals(backend: .core, hasPictures: true).isEmpty)
+        for backend: WorktreeBackend? in [nil, .t3, .tmux, .herdr] {
+            #expect(options.shareTerminals(backend: backend, hasPictures: false).isEmpty)
+        }
+    }
+
+    @Test func shareAndWorkspaceProposeTheSameBranch() {
+        #expect(NewWorkspaceRequest.branch(title: " Fix UI! ", proposal: "fallback") == "worktree/fix-ui")
+        #expect(NewWorkspaceRequest.branch(title: "   ", proposal: "fallback") == "fallback")
+        #expect(NewWorkspaceRequest.branchText("/Fix//.ui login") == "Fix/ui-login")
+        #expect(!NewWorkspaceRequest.plausibleBranch("feature/"))
+        #expect(!NewWorkspaceRequest.plausibleBranch("feature.lock"))
+    }
+
     @Test func newOptionsListAgentsAndOfferedFolders() throws {
         let options = try JSONDecoder().decode(NewOptions.self, from: WireTests.fixture("new"))
+        #expect(options.issueTasks == true)
         #expect(options.agents.first == AgentChoice(id: "antigravity", name: "Antigravity"))
         #expect(options.agents.contains(AgentChoice(id: "muse", name: "Muse Code")))
         #expect(options.roots.first?.path == "/Users/me/code")
@@ -85,19 +156,15 @@ import Testing
         #expect(try JSONDecoder().decode(NewWorkspaceRequest.Source.self, from: JSONEncoder().encode(round)) == round)
     }
 
-    /// The values `generated_branches_are_namespaced_and_reproducible`
-    /// pins on the desktop, so the two clients keep proposing alike.
     @Test func proposedBranchesMatchTheDesktop() {
-        #expect(NewWorkspaceRequest.proposedBranch(seed: 0) == "worktree/brave-river-0000")
-        #expect(NewWorkspaceRequest.proposedBranch(seed: 9) == "worktree/calm-cloud-0009")
-        #expect(NewWorkspaceRequest.proposedBranch(seed: .max) == "worktree/silver-valley-ffff")
-    }
-
-    @Test func clockProposalsAreSeededInMicroseconds() {
-        let date = Date(timeIntervalSince1970: 1)
-        #expect(NewWorkspaceRequest.proposedBranch(at: date) == NewWorkspaceRequest.proposedBranch(seed: 1_000_000))
-        // A clock before 1970 still proposes a branch rather than trapping.
-        #expect(NewWorkspaceRequest.proposedBranch(at: Date(timeIntervalSince1970: -1)) == "worktree/brave-river-0000")
+        #expect(NewWorkspaceRequest.proposedBranch(seed: 0) == "worktree/able-acorn-0000")
+        #expect(NewWorkspaceRequest.proposedBranch(seed: 0x0081_0009) == "worktree/agile-arch-0009")
+        #expect(NewWorkspaceRequest.proposedBranch(seed: .max) == "worktree/wise-zebra-ffff")
+        let branches = (0..<(128 * 128)).map { pair in
+            NewWorkspaceRequest.proposedBranch(seed: (UInt64(pair) << 16) | 0xcafe)
+        }
+        #expect(branches.allSatisfy { $0.hasSuffix("-cafe") })
+        #expect(Set(branches).count == 128 * 128)
     }
 
     @Test func creationStatusFollowsEachStep() throws {

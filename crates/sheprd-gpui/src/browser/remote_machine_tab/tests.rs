@@ -70,3 +70,41 @@ fn closing_a_tab_whose_loop_stopped_drops_its_watch(cx: &mut TestAppContext) {
         assert!(cx.global::<Watches>().watches.is_empty());
     });
 }
+
+#[gpui::test]
+fn hidden_recording_tab_keeps_stop_and_status_within_its_workspace(cx: &mut TestAppContext) {
+    use super::RecordAction;
+    use crate::sidebar::layout_tests::{fixture_window, snapshot};
+
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        let mut shown = snapshot(40);
+        shown.focused_workspace_id = Some("w0".into());
+        shown.focused_tab_id = Some("t0".into());
+        view.live.snapshot = Some(std::sync::Arc::new(shown));
+        view
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let Some((scope, _)) = view.browser_key() else {
+                panic!("missing test workspace");
+            };
+            for workspace in ["w0", "w1"] {
+                let Some(id) = Store::update(cx, |store| {
+                    store.open(scope.clone(), workspace, Some(Location::Devices), None)
+                }) else {
+                    panic!("the tab did not open");
+                };
+                let watch = Watch::new(cx.focus_handle());
+                cx.default_global::<Watches>().watches.insert(id, watch);
+                assert!(view.tab_recorder(id, RecordAction::Start, cx).is_none());
+                for action in [RecordAction::Stop, RecordAction::Status] {
+                    assert_eq!(
+                        view.tab_recorder(id, action, cx).is_some(),
+                        workspace == "w0"
+                    );
+                }
+            }
+        });
+    });
+}

@@ -94,7 +94,7 @@ fn analytics_filter_never_sends_empty_arrays_or_unpaired_times() {
 #[test]
 fn sse_and_tool_result_decoding_handles_errors_and_tenant_required() {
     let sse = b"event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"ok\\\":true}\"}]}}\n\n";
-    let parsed = parse_sse_json(sse).unwrap();
+    let parsed = parse_sse_json(&sse[..], &json!(1)).unwrap();
     let tool = decode_tool_result(&parsed["result"]).unwrap();
     assert_eq!(tool["ok"], json!(true));
 

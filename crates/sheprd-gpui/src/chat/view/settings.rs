@@ -55,15 +55,16 @@ pub(in crate::chat) fn matching<'a>(
     })
 }
 
+pub(super) fn bypass(id: &str, name: &str) -> bool {
+    [id, name]
+        .iter()
+        .any(|text| text.to_ascii_lowercase().contains("bypass"))
+}
+
 /// Whether the agent's own modes already include not asking for
 /// permission, such as Claude's "Bypass permissions"; the composer then
 /// leaves out its auto-accept button rather than offer the same twice.
 pub(super) fn agent_bypasses(transcript: &Transcript) -> bool {
-    let bypass = |id: &str, name: &str| {
-        [id, name]
-            .iter()
-            .any(|text| text.to_ascii_lowercase().contains("bypass"))
-    };
     let options = transcript
         .options
         .iter()
@@ -198,14 +199,26 @@ impl SheprdWindow {
                     matches!(&option.kind, OptionKind::Select { choices, .. }
                         if choices.len() > SEARCHABLE)
                 }),
-            Menu::Shortcuts | Menu::Resume => true,
-            Menu::Agent | Menu::Modes | Menu::Settings | Menu::Automations => false,
+            Menu::Shortcuts | Menu::Resume | Menu::Suggestions(_) => true,
+            Menu::Agent
+            | Menu::HomeHosts
+            | Menu::HomeModes
+            | Menu::Modes
+            | Menu::Settings
+            | Menu::Automations => false,
         };
         let was_shortcuts = pane.menu == Some(Menu::Shortcuts);
         let shortcuts = opening && menu == Menu::Shortcuts;
         let resume = menu == Menu::Resume;
-        // The shortcuts' popover keeps its field while it fades out.
+        let suggestions = matches!(menu, Menu::Suggestions(_));
+        // The composer palette keeps its field while it fades out.
         let keep_search = !opening && menu == Menu::Shortcuts;
+        if shortcuts {
+            pane.palette = Default::default();
+            pane.completion = 0;
+        } else if was_shortcuts {
+            pane.palette.dismissed = true;
+        }
         pane.menu = opening.then_some(menu);
         pane.shortcuts.set(shortcuts, crate::motion::now(), false);
         let search = (opening && long).then(|| {
@@ -214,8 +227,8 @@ impl SheprdWindow {
                 // The menu draws the field's frame.
                 input.set_frameless(cx);
                 input.set_appearance(font, theme, cx);
-                if shortcuts {
-                    input.set_placeholder_with(|| fl!("chat-shortcuts-search"), cx);
+                if suggestions {
+                    input.set_placeholder_with(|| fl!("chat-suggestions-search"), cx);
                 } else if resume {
                     input.set_placeholder_with(|| fl!("chat-resume-search"), cx);
                 } else {
@@ -223,7 +236,16 @@ impl SheprdWindow {
                 }
                 input
             });
-            let redraw = cx.observe(&input, |this, _, cx| this.redraw_terminal(cx));
+            let key = pane_id.to_owned();
+            let redraw = cx.subscribe(
+                &input,
+                move |this, _, _: &crate::search_input::Changed, cx| {
+                    if shortcuts && let Some(pane) = this.chats.pane_mut(&key) {
+                        pane.reset_palette_selection();
+                    }
+                    this.redraw_terminal(cx);
+                },
+            );
             (input, redraw)
         });
         let Some(pane) = self.chats.pane_mut(pane_id) else {
@@ -263,15 +285,15 @@ impl SheprdWindow {
         let Some(menu) = pane.menu.clone() else {
             return;
         };
-        // The `/resume` the picker took out of the composer as it opened.
+        // The slash command the picker cleared as it opened.
         let emptied = pane
             .composer
             .as_ref()
             .is_some_and(|input| input.read(cx).text().is_empty());
-        if menu == Menu::Resume && emptied {
+        if matches!(menu, Menu::Resume | Menu::Suggestions(_) | Menu::Setting(_)) && emptied {
             return;
         }
-        // Staging shortcuts into the composer keeps the shortcuts popover open
+        // Staging shortcuts into the composer keeps the palette open
         // while its search field holds focus.
         if menu == Menu::Shortcuts
             && pane
@@ -435,7 +457,11 @@ impl SheprdWindow {
             .render_chat_agent_button(chat, cx)
             .into_iter()
             .collect();
+        let home_mode = chat.shows_home() && super::home::modes(transcript).next().is_some();
         for category in AT_HAND {
+            if home_mode && category == OptionCategory::Mode {
+                continue;
+            }
             let Some(option) = transcript.option(category) else {
                 continue;
             };
@@ -507,7 +533,8 @@ impl SheprdWindow {
                 )),
             });
         }
-        if transcript.option(OptionCategory::Mode).is_none()
+        if !home_mode
+            && transcript.option(OptionCategory::Mode).is_none()
             && let Some(modes) = &transcript.modes
         {
             let name = modes
@@ -663,8 +690,15 @@ impl SheprdWindow {
         let mut rows: Vec<AnyElement> = Vec::new();
         match menu {
             Menu::Agent => rows.extend(self.chat_agent_rows(chat, row, cx)),
-            // Drawn by `render_chat_shortcuts`, which animates it.
-            Menu::Shortcuts | Menu::Automations | Menu::Resume => return div().into_any_element(),
+            // These have their own popovers over the composer.
+            Menu::HomeHosts
+            | Menu::HomeModes
+            | Menu::Shortcuts
+            | Menu::Automations
+            | Menu::Resume
+            | Menu::Suggestions(_) => {
+                return div().into_any_element();
+            }
             Menu::Modes => {
                 let Some(modes) = &transcript.modes else {
                     return div().into_any_element();
@@ -823,9 +857,11 @@ impl SheprdWindow {
         // Over the composer, whose foot holds the buttons that open it.
         div()
             .absolute()
-            .bottom(relative(1.))
+            .when(chat.long_form.open, |frame| frame.bottom(px(66.)))
+            .when(!chat.long_form.open, |frame| frame.bottom(relative(1.)))
             .left(px(12.))
-            .w(px(360.))
+            .right(px(12.))
+            .max_w(px(360.))
             .child(
                 div()
                     .id("chat-menu")

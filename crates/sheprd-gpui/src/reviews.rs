@@ -108,14 +108,17 @@ impl SheprdWindow {
         if !self.reviews_enabled() {
             return None;
         }
-        // Only the chat's own pull requests, not those it only read: the Git menu's PR belongs to
-        // whichever workspace that menu last opened on, not to this chat.
-        // The transcript keeps github.com pull requests only, so GitLab merge
-        // requests reach review services through `sheprd pr review URL`.
-        let pulls = chat.session.transcript().worked_pull_requests();
+        // Match the rail's branch PR even when the transcript never recorded it.
+        // It comes first because the Review button targets the first PR.
+        let own = self.chat_own_pull_request(chat);
+        let others = chat
+            .session
+            .transcript()
+            .mentioned_pull_requests(own.as_ref())
+            .filter(|pull| !pull.only_viewed());
         let mut key = InsightsKey { pulls: Vec::new() };
         let mut targets = Vec::new();
-        for pull in pulls.rev().take(4) {
+        for pull in own.iter().chain(others).take(4) {
             let default_branch = self
                 .menu
                 .pr_cache
@@ -278,6 +281,38 @@ impl SheprdWindow {
             });
         if let Some((finding, source)) = found {
             self.draft_review_fix(pane_id, &finding, &source, cx);
+        }
+    }
+
+    pub(crate) fn draft_all_review_fixes(
+        &mut self,
+        pane_id: &str,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.chats.pane(pane_id) else {
+            return;
+        };
+        let Some((reviews, _, _)) = self.chat_reviews(chat) else {
+            return;
+        };
+        if reviews.findings.is_empty() {
+            return;
+        }
+        let Some(composer) = &chat.composer else {
+            return;
+        };
+        let draft = composer.read(cx).text();
+        let used = if draft.trim().is_empty() {
+            0
+        } else {
+            draft.len() + 2
+        };
+        let budget = sheprd_chat_protocol::MAX_PROMPT_SIZE.saturating_sub(used);
+        if let Some(prompt) = prompt::all_fixes(&reviews.findings, budget) {
+            self.draft_chat_prompt(pane_id, &prompt, window, cx);
+        } else {
+            self.show_flash(Flash::warning(fl!("chat-prompt-too-long")), cx);
         }
     }
 

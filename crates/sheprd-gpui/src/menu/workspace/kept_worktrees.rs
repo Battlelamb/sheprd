@@ -294,8 +294,8 @@ impl SheprdWindow {
         });
         cx.spawn(async move |this, cx| {
             let result = listed.await;
-            let _ =
-                this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.with_worktree(|this| {
                     let open: Vec<_> = match &result {
                         Ok(checkouts) => checkouts
                             .iter()
@@ -329,7 +329,8 @@ impl SheprdWindow {
                     }
                     source.refresh();
                     cx.notify();
-                });
+                })
+            });
         })
         .detach();
     }
@@ -367,25 +368,25 @@ impl SheprdWindow {
     /// What the dialog asks of `checkout`, and where it lands. Read now: the
     /// dialog may close before Git is done.
     fn dialog_checkout_request(&self, checkout: String, ask: Ask, cx: &App) -> CheckoutRequest {
+        // An explicit Open can start a fresh tab. A checkout found while
+        // recovering a failed Create must never receive the drafted prompt.
+        let launch = matches!(ask, Ask::Create { .. })
+            || (self
+                .menu
+                .worktree
+                .as_ref()
+                .is_some_and(|source| source.review.is_some())
+                && self.worktree_backend() != crate::menu::worktree_backend::Backend::HERDR);
+        let picker = self.menu.landing.as_ref().filter(|_| launch);
         let landing = Landing {
-            backend: matches!(ask, Ask::Create { .. }).then(|| self.worktree_backend()),
+            backend: launch.then(|| self.worktree_backend()),
             label: match &ask {
                 Ask::Create { label, .. } => label.clone().or_else(|| self.worktree_name(cx)),
+                Ask::Open { .. } if launch => self.worktree_name(cx),
                 Ask::Open { .. } => None,
             },
-            // An opened checkout keeps whatever it runs, so it lands in a shell.
-            chosen: self
-                .menu
-                .landing
-                .as_ref()
-                .filter(|_| matches!(ask, Ask::Create { .. }))
-                .map(|picker| picker.chosen),
-            prompt: self
-                .menu
-                .landing
-                .as_ref()
-                .filter(|_| matches!(ask, Ask::Create { .. }))
-                .and_then(|picker| picker.prompt.clone()),
+            chosen: picker.map(|picker| picker.chosen),
+            prompt: picker.and_then(|picker| picker.prompt.clone()),
             group: self
                 .menu
                 .target
@@ -464,7 +465,12 @@ impl SheprdWindow {
     /// Lands Git work a kept workspace's dialog finished off the UI thread.
     pub(crate) fn poll_kept_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for done in std::mem::take(&mut self.kept_worktree_done) {
-            self.land_kept_done(done, window, cx);
+            if matches!(&done, KeptDone::Checkout { request, .. } if self.menu.worktree_request() == Some(request.as_str()))
+            {
+                self.with_worktree(|this| this.land_kept_done(done, window, cx));
+            } else {
+                self.land_kept_done(done, window, cx);
+            }
         }
     }
 
@@ -472,7 +478,7 @@ impl SheprdWindow {
         match done {
             KeptDone::Checkout {
                 request,
-                mut landing,
+                landing,
                 result,
             } => {
                 let current = self.menu.creation.as_deref() == Some(request.as_str());
@@ -480,7 +486,7 @@ impl SheprdWindow {
                     self.menu.creation = None;
                 }
                 // A command-line creation hears how it ended, and only it does.
-                if let Some(asked) = landing.answer.take() {
+                if let Some(asked) = landing.answer.clone() {
                     let endpoint = landing.endpoint.clone();
                     let made = result.map(|(ask, path)| {
                         self.land_kept_checkout(&ask, *landing, path.clone(), false, window, cx);
@@ -582,7 +588,11 @@ impl SheprdWindow {
                     path: path.clone(),
                     root: None,
                 });
-                self.queue_kept_setup(*setup);
+                if let Some(chat) = landing.answer.as_ref().filter(|asked| asked.for_chat()) {
+                    chat.hand_off_setup(*setup);
+                } else {
+                    self.queue_kept_setup(*setup);
+                }
             }
             if let Some(repo) = &landing.repo {
                 let endpoint = &landing.endpoint;
@@ -595,9 +605,16 @@ impl SheprdWindow {
         if let Some(group) = &landing.group {
             self.collapsed_repos_mut().remove(group);
         }
-        let chosen = matches!(ask, Ask::Create { .. })
-            .then_some(landing.chosen)
-            .flatten();
+        if landing
+            .answer
+            .as_ref()
+            .is_some_and(|asked| asked.for_chat())
+            && let Some(scope) = background.as_ref()
+        {
+            self.keep_workspace_in(scope, None, Some(Path::new(&path)), cx);
+            return;
+        }
+        let chosen = landing.chosen.filter(|_| landing.notice.is_none());
         let asked = chosen
             .filter(|chosen| *chosen != crate::worktree_landing::Landing::Terminal)
             .zip(landing.prompt);
@@ -938,3 +955,6 @@ impl From<work::Checkout> for Entry {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

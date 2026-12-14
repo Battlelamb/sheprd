@@ -30,6 +30,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     /// What the list asks of the SwiftUI around it.
     struct Actions {
         var open: (Route) -> Void = { _ in }
+        var selectChat: ((PaneKey) -> Void)?
         var toggle: (String) -> Void = { _ in }
         var close: (CloseTarget) -> Void = { _ in }
         var forget: (Computer) -> Void = { _ in }
@@ -504,6 +505,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             let cell = table.dequeueReusableCell(withIdentifier: HomeCardCell.reuseID, for: indexPath)
             guard let card = cell as? HomeCardCell else { return cell }
             card.show(item, asked: asked, layout: layout, state: answering[id] ?? HomeCardState(), style: style)
+            card.labels.filter = { [weak self] in self?.model.agentScopeStore.toggleLabel($0) }
             card.open = { [weak self] in self?.actions.open(.chat(item.key, title: item.chat.title)) }
             card.answer = { [weak self] in self?.answer($0, to: asked, in: item, id: id) }
             card.reportsGeometry = { [weak self] in self?.reported($0) }
@@ -513,6 +515,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         guard let row = cell as? HomeRowCell else { return cell }
         row.reportsGeometry = { [weak self] in self?.reported($0) }
         row.act = { [weak self] in self?.act($0, on: content) }
+        row.labels.filter = { [weak self] in self?.model.agentScopeStore.toggleLabel($0) }
         row.show(content, style: style, last: unseparated.contains(id), now: .now)
         return row
     }
@@ -780,13 +783,13 @@ final class HomeHeaderView: UITableViewHeaderFooterView {
         text.append(NSAttributedString(string: section.title, attributes: [.font: font, .foregroundColor: color]))
         let count = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
         text.append(NSAttributedString(
-            string: "  \(section.count.formatted())",
+            string: "  \(section.countLabel)",
             attributes: [.font: count, .foregroundColor: UIColor.tertiaryLabel]
         ))
         configuration.attributedText = text
-        configuration.textProperties.numberOfLines = 1
+        configuration.textProperties.numberOfLines = section.recentCounts == nil ? 1 : 0
         contentConfiguration = configuration
-        accessibilityLabel = String(localized: "\(section.folded ? "Expand" : "Collapse") \(section.title), \(section.count)")
+        accessibilityLabel = String(localized: "\(section.folded ? "Expand" : "Collapse") \(section.title), \(section.countLabel)")
     }
 
     /// A status as a filled round icon, idle included.

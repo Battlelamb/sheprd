@@ -123,9 +123,9 @@ final class AppModel {
     /// What the New Workspace form was last created with on this phone,
     /// for computers too old to keep it (`recentWorkspace`). Kept across
     /// launches.
-    @ObservationIgnored var ownRecentWorkspace = UserDefaults.standard.data(forKey: "recentWorkspace")
-        .flatMap({ try? JSONDecoder().decode(RecentWorkspace.Made.self, from: $0) }) {
-        didSet { UserDefaults.standard.set(ownRecentWorkspace.flatMap { try? JSONEncoder().encode($0) }, forKey: "recentWorkspace") }
+    var ownRecentWorkspace: RecentWorkspace.Made? {
+        get { ShareOptionsCache.recentWorkspace }
+        set { ShareOptionsCache.recentWorkspace = newValue }
     }
     /// Agents picked while a chat's agent answered, which each chat switches
     /// to once that turn ends.
@@ -170,6 +170,8 @@ final class AppModel {
     var notice: String?
     /// New workspaces computers are making in the background.
     var creations: [PendingCreation] = []
+    var unsentIssuePrompts: [UnsentIssuePrompt] = []
+    var issueLinks: [WorkspaceKey: IssueRoute] = [:]
     /// Counts every move between screens, so a workspace made in the
     /// background knows whether the person moved since asking. Nothing
     /// draws it.
@@ -178,6 +180,7 @@ final class AppModel {
     var noticeTitle: String?
     /// What each chat's composer held when the person left it, kept
     /// until they come back, for as long as the app runs.
+    var draftContext: [PaneKey: [DraftContext]] = [:]
     @ObservationIgnored var drafts: [PaneKey: ComposerDraft] = [:]
     /// The agent message whose suggested next message (`NextStep`) each
     /// chat's composer no longer offers: dismissed, edited, or sent. Kept
@@ -331,6 +334,7 @@ final class AppModel {
     let tagFilter = TagFilterStore()
     let asking = AskAgent()
     let quick = QuickAsk()
+    let morning = MorningReturn()
     let agentScopeStore = AgentScopeStore()
     let shortcuts = ShortcutStore()
     /// Agents on paired computers driving the app, where each is allowed.
@@ -349,6 +353,7 @@ final class AppModel {
     /// again (`LinkNotice`).
     var dismissedNotices: Set<LinkNotice.Key> = []
     private let paths = NWPathMonitor()
+    private(set) var networkUnavailable = false
 
     init() {
         let sessions = Sessions()
@@ -446,8 +451,12 @@ final class AppModel {
         // At launch too: Spotlight may hold chats from before the lock.
         spotlight.update(WidgetSummary.load())
         WatchLink.shared.start()
-        paths.pathUpdateHandler = { [weak self] _ in
-            Task { @MainActor in self?.fleet.networkChanged() }
+        paths.pathUpdateHandler = { [weak self] path in
+            let unavailable = path.status == .unsatisfied
+            Task { @MainActor in
+                self?.networkUnavailable = unavailable
+                self?.fleet.networkChanged()
+            }
         }
         paths.start(queue: .main)
     }
@@ -637,6 +646,9 @@ final class AppModel {
 
     func forget(_ computer: Computer) {
         privateRelays.forget(computer)
+        creations.removeAll { $0.device == computer.device && $0.issue != nil }
+        draftContext = draftContext.filter { $0.key.device != computer.device }
+        Task { await FileDraftStore.shared.forget(computer.device) }
         computers.removeAll { $0.device == computer.device }
         save()
         if ownRecentWorkspace?.device == computer.device { ownRecentWorkspace = nil }

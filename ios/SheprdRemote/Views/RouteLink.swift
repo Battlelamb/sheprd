@@ -21,14 +21,19 @@ struct RouteLink<Label: View>: View {
     @Environment(\.supportsMultipleWindows) private var multipleWindows
     let route: Route
     let label: Label
+    let manageLabels: (@MainActor @Sendable () -> Void)?
 
-    init(_ route: Route, @ViewBuilder label: () -> Label) {
+    init(_ route: Route, manageLabels: (@MainActor @Sendable () -> Void)? = nil, @ViewBuilder label: () -> Label) {
+        self.manageLabels = manageLabels
         self.route = route
         self.label = label()
     }
 
     var body: some View {
         link.contextMenu {
+            if let manageLabels {
+                Button("Manage labels", systemImage: "tag", action: manageLabels)
+            }
             // As the sidebar's own rows offer, for a tab found by search.
             if multipleWindows, opener != nil {
                 Button("Open in New Window", systemImage: "macwindow.badge.plus") { openWindow(value: route) }

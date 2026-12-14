@@ -82,7 +82,8 @@ fn transcript() -> Transcript {
 }
 
 pub(super) fn home() -> Home {
-    let mut layout = layout(EndpointId::random());
+    // The label targets in Home are derived from these endpoint IDs.
+    let mut layout = layout(EndpointId::from(uuid::Uuid::from_u128(1)));
     layout.name_session("default");
     // A named session the daemon follows beside the default one.
     layout.workspaces.push(Workspace {
@@ -114,13 +115,16 @@ pub(super) fn home() -> Home {
     layout.workspaces[0].chats.push(ChatRow {
         pane: "p3".into(),
         tab: "t3".into(),
-        endpoint: EndpointId::random(),
+        endpoint: EndpointId::from(uuid::Uuid::from_u128(3)),
         agent: None,
         title: "Starting".into(),
         named: true,
         status: AgentStatus::Unknown,
     });
     let summary = Summary {
+        epoch: None,
+        thread_id: None,
+        inbox: None,
         connected: true,
         standing: sheprd_chat_protocol::Standing::Asking,
         status: Status::Working,
@@ -160,6 +164,7 @@ pub(super) fn home() -> Home {
             cwd: "/work-spaces-tab".into(),
             branch: "worktree/spaces-tab".into(),
         }],
+        recap_seen: None,
         absent: Vec::new(),
     };
     let mut home = Home::project(Sources {
@@ -180,6 +185,7 @@ pub(super) fn home() -> Home {
             load5_tenths: Some(42),
             memory: 67,
             memory_bytes: Some(34_359_738_368),
+            disk: None,
         }),
         summaries: [("p1".to_owned(), summary)].into(),
         pull_requests: &pull_requests,
@@ -196,6 +202,8 @@ pub(super) fn home() -> Home {
         start: "new_branch".into(),
         opens: "chat".into(),
         agent: "codex".into(),
+        backend: None,
+        terminal: None,
         least_busy: false,
         updated_ms: 1_770_000_000_000,
     });
@@ -408,7 +416,9 @@ fn every_fixture_reads_back_as_what_wrote_it() {
 
 #[test]
 fn chat_credit_matches_the_mobile_fixture() {
-    use sheprd_traces::credit::chat::{Basis, ChatCredit, Need, Spent, Suggestion};
+    use sheprd_traces::credit::chat::{
+        Basis, ChatCredit, Need, Pace, PaceWindow, Spent, Suggestion,
+    };
     let credit = ChatCredit {
         family: "claude-opus-5-5".into(),
         prompt: Some("1.1%".into()),
@@ -440,6 +450,14 @@ fn chat_credit_matches_the_mobile_fixture() {
             choice: "sonnet".into(),
             name: "Sonnet".into(),
             factor: "~0.4×".into(),
+        }),
+        pace: Some(Pace {
+            rate: "1.5×".into(),
+            ratio: 1.5,
+            window: PaceWindow::Weekly,
+            runs_out: Some("1d 4h".into()),
+            resets_in: "3d 12h".into(),
+            exhausted: false,
         }),
     };
     check("chat_credit", &credit);

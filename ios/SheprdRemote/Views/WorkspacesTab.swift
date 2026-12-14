@@ -51,6 +51,7 @@ struct WorkspacesTab: View {
     @State private var openedWorkspace: WorkspaceKey?
     /// The computer whose page is open from its header menu.
     @State private var details: String?
+    @State private var automationDevice: String?
     @State private var forgetting: Computer?
     /// What the table shows, as the toolbar needs it: updated only when a
     /// value changes so live fleet reports never rebuild this view tree.
@@ -68,6 +69,7 @@ struct WorkspacesTab: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
+        .navigationDestination(item: $automationDevice) { AutomationScreen(device: $0) }
         .navigationDestination(item: $details) { ComputerScreen(device: $0).makesRoomForConnectionToast() }
         .onChange(of: model.pendingComputer, initial: true) { _, device in
             guard let device else { return }
@@ -114,6 +116,7 @@ struct WorkspacesTab: View {
                 openWorkspace: { key in
                     if let stackPush { stackPush.push(.workspace(key)) } else { openedWorkspace = key }
                 },
+                openAutomations: { automationDevice = $0 },
                 openDetails: { details = $0 },
                 forget: { forgetting = $0 },
                 pairAgain: { window?.pairing = true },
@@ -205,13 +208,14 @@ struct MachineStatus: View {
 struct LoadGauge: View {
     var label: String
     var percent: Int
+    var barColor: Color? = nil
 
     var body: some View {
         HStack(spacing: 5) {
             Text(label).font(.caption2.weight(.semibold))
             Capsule().fill(.quaternary).frame(width: 34, height: 5)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(percent >= 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    Capsule().fill(barColor ?? (percent >= 80 ? .orange : .secondary))
                         .frame(width: 34 * CGFloat(min(max(percent, 0), 100)) / 100, height: 5)
                 }
             Text("\(percent)%").font(.caption2.monospacedDigit())

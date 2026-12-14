@@ -63,10 +63,10 @@ See the [install guide](website/docs/install.md) for requirements and manual dow
 [SSH hosts](website/docs/ssh-hosts.md) · [Virtual machines](docs/cli.md#working-inside-a-virtual-mac) ·
 [CLI and MCP](docs/cli.md) · [App updates](docs/updating.md)
 
-## Build from source
+## From source
 
-With Rust and `just` installed, run `just run` from the repository root.
-See [contributor setup](CONTRIBUTING.md#setup) for prerequisites and
+Follow the [setup instructions](CONTRIBUTING.md#setup) for your platform,
+then run `just run` from the repository root. See
 [the crate map](docs/crate-map.md) for the Rust and GPUI architecture.
 
 ### Linux builds

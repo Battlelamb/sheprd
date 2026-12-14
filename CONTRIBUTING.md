@@ -23,10 +23,17 @@ human and agent contributors alike.
 
 ## Setup
 
-Install rustup and, on macOS, the Xcode command-line tools. On Ubuntu 24.04 or
-openSUSE Tumbleweed, run `bash scripts/install-linux-deps.sh` for build
-libraries and fonts;
-see [Linux builds](README.md#linux-builds) for runtime requirements and limitations.
+Install Rust with rustup and install `just`. Then set up your platform.
+
+- **macOS** — Install the Xcode command-line tools.
+- **Windows** — Use the MSVC Rust toolchain. Install the Visual Studio C++
+  Build Tools and Windows SDK. For `just run` and `just run-debug`, put Bash
+  on your `PATH` (for example, run them in Git Bash). `just install` uses
+  `cmd.exe` and works from PowerShell.
+- **Linux** — On Ubuntu 24.04 or openSUSE Tumbleweed, run
+  `bash scripts/install-linux-deps.sh` for build libraries and fonts.
+  See [Linux builds](README.md#linux-builds) for runtime requirements.
+
 The toolchain is pinned in
 `rust-toolchain.toml` and GPUI is pinned to an exact version, so `rustup show`
 is enough — do not upgrade either as a side effect of another change. `mise.toml`
@@ -45,6 +52,9 @@ Naming changes must preserve the [compatibility inventory](docs/rebranding.md),
 including installed identities, saved data and managed skill identifiers.
 
 ## Verifying a Change
+
+On Unix, the tests need `python3` and `jq` on `PATH`. The Linux dependency
+script installs both. On macOS, run `brew install python jq`.
 
 Run the workspace gates before opening a PR:
 

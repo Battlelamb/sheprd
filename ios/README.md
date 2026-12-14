@@ -286,9 +286,12 @@ row. No per-agent data crosses into Luau. The saved property list contains
 only layout data. MoonKit checks the payload, source, prelude and host schema
 before reusing it. Bump `LuauAgents.Layout.schema` when changing how a node
 is interpreted. With Luau selected, the app starts preparation in the
-background at launch. A list that opens sooner displays native rows until
-the layout is ready. Each window observes the generation to invalidate
-its own row cache, respecting the usual pause during scrolling.
+background at launch. A list that opens sooner displays native rows.
+If the header and all four row variants preserve native output, publishing
+the template keeps the existing rows and measurements without scheduling a
+refresh. New and changed rows bind through MoonKit. Each window observes
+the layout revision for edits that change the output, respecting the usual
+pause during scrolling. Keep the identity checks in sync with the bindings.
 Debug overlays bypass the saved layout. A missing or undecodable cache
 rebuilds from the bundle, and an invalid layout falls back to native rows.
 Use a normal workspace for views that read providers, state or app context.
@@ -338,7 +341,12 @@ In a debug build, edit this screen with `sheprd phone luau ios/Luau/agents --wat
   nonempty model, excluding table layout and painting. Compare
   `engineSetupMs`, `layoutPrefetched` and `layoutCacheHit` across launches.
   `firstPopulationUsedLuau` records whether the first model already used the
-  template. The benchmark fails if preparation fails or Luau never draws a row.
+  template. A ready layout at revision zero can reuse every native row
+  until the data changes. `luauRows` counts bindings only. The benchmark
+  rejects failed or unfinished preparation. With demo churn enabled, it
+  also requires Luau to bind rows as the fleet changes.
+  The [Agents benchmark record](../docs/investigations/ios-agents-luau/README.md)
+  includes the trial data, Swift harnesses and startup handoff analysis.
 
 ## Files shared in chat
 

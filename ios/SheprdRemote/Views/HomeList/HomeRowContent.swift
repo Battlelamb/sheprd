@@ -11,6 +11,8 @@ import UIKit
 /// both read `RowText`, so the two lists cannot drift apart.
 @MainActor
 final class HomeRowContent {
+    nonisolated static let terminalSymbol = "apple.terminal"
+
     /// What the row looks like. Two rows with equal faces draw the same,
     /// so an update that leaves a face as it was touches no cell.
     struct Face: Equatable {
@@ -190,7 +192,7 @@ final class HomeRowContent {
         let tags = item.workspace.rowLabels(agent: item.agent?.labels)
         var face = Face(
             title: item.title, unread: item.unread, rail: rail,
-            trailing: trailing, symbol: "apple.terminal", detail: detail, place: place,
+            trailing: trailing, symbol: terminalSymbol, detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags,
             accessibility: spoken(
                 unread: item.unread, title: item.title, status: rail?.label, drafted: false,

@@ -1,3 +1,4 @@
+import Observation
 import SheprdRemoteCore
 import UIKit
 import XCTest
@@ -137,28 +138,35 @@ final class HomeListTests: XCTestCase {
         XCTAssertTrue(next.cacheHit)
     }
 
-    func testImmediateOpenShowsNativeRowsThenRefreshesEveryWindow() async throws {
-        let loading = LuauAgents.Preparation(cache: nil)
-        let first = HomeListBuilder(), second = HomeListBuilder()
-        first.luau = LuauAgents(preparation: loading)
-        second.luau = LuauAgents(preparation: loading)
+    func testImmediateOpenKeepsNativeRowsWithoutWakingEitherWindow() async throws {
+        let cache = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cache) }
         let sample = rows()
-        let initial = state(first, sample)
-        let other = state(second, sample)
-        XCTAssertFalse(initial.contents.isEmpty)
-        XCTAssertEqual(first.luau?.rowsDrawn, 0)
-        XCTAssertEqual(first.luau?.failures, 0)
-        await loading.prepare()
-        XCTAssertTrue(loading.ready)
-        XCTAssertEqual(loading.generation, 1)
-        for (builder, original) in [(first, initial), (second, other)] {
-            let bound = state(builder, sample)
-            XCTAssertEqual(bound.arrangement, original.arrangement)
-            XCTAssertEqual(builder.luau?.rowsDrawn, original.contents.count)
-            for (id, item) in original.contents {
-                let content = try XCTUnwrap(bound.contents[id])
-                XCTAssertFalse(content === item)
-                XCTAssertTrue(content.looks(like: item))
+        for cached in [false, true] {
+            let loading = LuauAgents.Preparation(cache: cache)
+            let windows = [HomeListBuilder(), HomeListBuilder()].map { builder in
+                builder.luau = LuauAgents(preparation: loading)
+                let initial = withObservationTracking {
+                    state(builder, sample)
+                } onChange: {
+                    XCTFail("An equivalent template scheduled another list pass")
+                }
+                XCTAssertFalse(initial.contents.isEmpty)
+                XCTAssertEqual(builder.luau?.rowsDrawn, 0)
+                return (builder, initial)
+            }
+            await loading.prepare()
+            XCTAssertTrue(loading.ready)
+            for (builder, initial) in windows {
+                XCTAssertEqual(builder.luau?.cacheHit, cached)
+                let next = state(builder, sample)
+                XCTAssertEqual(next.arrangement, initial.arrangement)
+                XCTAssertEqual(builder.luau?.rowsDrawn, 0)
+                for (id, item) in initial.contents { XCTAssertTrue(next.contents[id] === item) }
+
+                // A later cache miss uses the published layout.
+                _ = state(builder, sample, at: now.addingTimeInterval(60))
+                XCTAssertEqual(builder.luau?.rowsDrawn, sample.count)
             }
         }
     }
@@ -186,6 +194,29 @@ final class HomeListTests: XCTestCase {
     }
 
     #if DEBUG
+    func testChangesToAnyTemplateVariantInvalidateNativeRows() async throws {
+        let folder = try XCTUnwrap(LuauLive.bundled("agents"))
+        let source = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
+        let plan = LuauAgents.Preparation(cache: nil)
+        await plan.prepare()
+        XCTAssertTrue(plan.ready)
+        let edits = [
+            ("{title}", "New {title}"), ("{count}", "Total {count}"),
+            ("{detail}", "More {detail}"), ("{symbol}", "star"),
+            ("apple.terminal", "folder"), ("bold", "regular"), ("primary", "secondary"),
+            ("{workspace}", "none"), ("{host}", "none"), ("{label}", "none"), ("{pull}", "none"),
+        ]
+        for (from, to) in edits {
+            let changed = source.replacingOccurrences(of: from, with: to)
+            let problem = await plan.reload(overlay: changed)
+            XCTAssertNil(problem, from)
+            XCTAssertNotEqual(plan.layoutRevision, 0, from)
+        }
+        let reset = await plan.reload(overlay: nil)
+        XCTAssertNil(reset)
+        XCTAssertEqual(plan.layoutRevision, 0)
+    }
+
     func testLiveAgentsReloadInvalidatesCachedRowsAndFallsBackSafely() async throws {
         let screen = "agents"
         let folder = try XCTUnwrap(LuauLive.bundled(screen))
@@ -238,11 +269,8 @@ final class HomeListTests: XCTestCase {
         XCTAssertNil(controller.luau)
         show(.luau)
         await controller.luau?.preparation.prepare()
-        let deadline = ContinuousClock.now + .seconds(2)
-        while controller.luau?.rowsDrawn == 0 && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        XCTAssertEqual(controller.luau?.rowsDrawn, native.contents.count)
+        XCTAssertTrue(controller.luau?.preparation.ready == true)
+        XCTAssertEqual(controller.luau?.rowsDrawn, 0)
         XCTAssertEqual(controller.luau?.failures, 0)
         XCTAssertEqual(controller.state.arrangement, native.arrangement)
         show(.swift)

@@ -6,13 +6,14 @@ import Observation
 /// HomeListBuilder's cache miss, before native layout and artwork caching.
 @MainActor
 final class LuauAgents {
-    /// One plan for every window on the same model. Only the generation
-    /// participates in Home's observation, never the per-row counters.
+    /// One plan for every window on the same model. Home observes only
+    /// changes that can affect the rows it has already built.
     @MainActor @Observable
     final class Preparation {
         fileprivate let template: MoonTemplate<Layout>
         private let startup: Task<Void, Never>
-        private(set) var generation: UInt64 = 0
+        /// Zero represents native output, including while preparation runs.
+        private(set) var layoutRevision: UInt64 = 0
         var ready: Bool { template.layout != nil }
 
         init(cache: URL? = URL.cachesDirectory.appending(path: "agents.moonplan")) {
@@ -34,7 +35,11 @@ final class LuauAgents {
             #endif
             template.onChange = { [weak self] in
                 guard let self else { return }
-                self.generation = self.template.generation
+                // Publishing an equivalent plan must not wake the list. Future
+                // cache misses still bind through the newly prepared template.
+                let native = self.template.layout?.preservesNativeOutput ?? true
+                let next = native ? 0 : self.template.generation
+                if self.layoutRevision != next { self.layoutRevision = next }
             }
         }
 
@@ -91,6 +96,14 @@ final class LuauAgents {
         let title, count: MoonText
         let chat, chatUnread, terminal, terminalUnread: Row
 
+        var preservesNativeOutput: Bool {
+            title.isIdentity && count.isIdentity
+                && chat.preservesNativeOutput(unread: false, terminal: false)
+                && chatUnread.preservesNativeOutput(unread: true, terminal: false)
+                && terminal.preservesNativeOutput(unread: false, terminal: true)
+                && terminalUnread.preservesNativeOutput(unread: true, terminal: true)
+        }
+
         init?(template root: Node) {
             guard root.kind == .list, let section = root.children.first, section.kind == .section,
                   let header = section.elements("header").first, header.children.count == 2,
@@ -111,6 +124,13 @@ final class LuauAgents {
         let title, detail: MoonText
         let icon: String?
         let bold, primary, workspace, host, pull, labels: Bool
+
+        /// The identity case of bind(_:terminal:) for every possible agent.
+        func preservesNativeOutput(unread: Bool, terminal: Bool) -> Bool {
+            title.isIdentity && detail.isIdentity && bold == unread && primary == unread
+                && (icon == "{symbol}" || (terminal && icon == HomeRowContent.terminalSymbol))
+                && workspace && host && pull && labels
+        }
 
         init?(_ section: Node, key: String) {
             guard let link = section.children.first(where: { $0.string("key") == key }),

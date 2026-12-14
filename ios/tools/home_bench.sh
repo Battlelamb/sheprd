@@ -70,15 +70,21 @@ while [ "$i" -le "$runs" ]; do
 done
 xcrun simctl terminate "$device" "$bundle" 2>/dev/null || true
 
-python3 - "$out" "$screen" "$engine" <<'EOF'
+python3 - "$out" "$screen" "$engine" "$churn" <<'EOF'
 import json, pathlib, statistics, sys
 runs = [json.loads(p.read_text()) for p in sorted(pathlib.Path(sys.argv[1]).glob("*.json"))]
 for run in runs:
     if "error" in run:
         sys.exit(run["error"])
     if sys.argv[2] == "home":
-        if run.get("engine") != sys.argv[3] or run.get("fallbacks") or (sys.argv[3] == "luau" and not run.get("luauRows")):
+        if run.get("engine") != sys.argv[3] or run.get("fallbacks"):
             sys.exit("Agents did not run the selected engine cleanly")
+        if sys.argv[3] == "luau":
+            # A static fleet can keep all of its initially native rows.
+            static = sys.argv[4].lower() in {"no", "false", "0"}
+            reused = static and run.get("firstPopulationUsedLuau") is False and run.get("layoutRevision") == 0
+            if not run.get("layoutReady") or not (run.get("luauRows") or reused):
+                sys.exit("Agents did not prepare a usable Luau layout")
 for key, label in [
     ("engineSetupMs", "Engine setup, ms"),
     ("firstPopulationMs", "First populated model including engine setup, ms"),

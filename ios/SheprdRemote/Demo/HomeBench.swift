@@ -31,6 +31,8 @@ enum HomeBench {
             metrics["layoutPrefetched"] = home.layoutPrefetched
             metrics["firstPopulationUsedLuau"] = home.firstPopulationUsedLuau
             metrics["layoutCacheHit"] = home.luau?.cacheHit ?? false
+            metrics["layoutReady"] = home.luau?.preparation.ready ?? false
+            metrics["layoutRevision"] = home.luau?.preparation.layoutRevision
             metrics["engineSetupMs"] = home.engineSetupMs
             metrics["luauRows"] = home.luau?.rowsDrawn ?? 0
             metrics["fallbacks"] = home.luau?.failures ?? 0

@@ -14,6 +14,7 @@ mod api;
 mod assets;
 pub(crate) mod attention;
 mod bots;
+mod chat;
 mod chat_credit;
 pub(crate) mod delivery;
 mod favorites;
@@ -393,26 +394,7 @@ pub(crate) fn router(state: Shared) -> Router {
             "/api/v2/workspaces/{workspace}/context",
             post(crate::native::context::request).layer(DefaultBodyLimit::max(4096)),
         )
-        .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
-        .route(
-            "/api/v2/chat/{pane}/history",
-            get(crate::native::chat_history),
-        )
-        .route(
-            "/api/v2/chat/{pane}/credit",
-            post(chat_credit::post).layer(DefaultBodyLimit::max(chat_credit::MAX_BODY)),
-        )
-        .route(
-            "/api/v2/chat/{pane}/summarize",
-            post(crate::native::summarize),
-        )
-        .route("/api/v2/chat/{pane}/title", post(crate::native::title))
-        .route(
-            "/api/v2/chat/{pane}/share",
-            get(share::overview).post(share::create),
-        )
-        .route("/api/v2/chat/{pane}/share/preview", post(share::preview))
-        .route("/api/v2/chat/{pane}/show", post(show::show))
+        .merge(chat::routes())
         .route("/api/v2/fleet", get(fleet::status))
         .route(
             "/api/v2/fleet/join",
@@ -483,7 +465,6 @@ pub(crate) fn router(state: Shared) -> Router {
             "/api/v2/chat-moves",
             post(crate::native::chat_moves::request),
         )
-        .route("/api/v2/chat/{pane}/inbox", post(crate::native::edit_inbox))
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
         .route("/api/v2/library", get(library::list))

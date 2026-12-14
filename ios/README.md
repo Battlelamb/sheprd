@@ -662,6 +662,11 @@ the phone: Apple sees only "Sheprd", "New activity", and ciphertext.
      first.
    - **Finished turns:** Reply, whose text becomes the next prompt. Reply
      asks for Face ID or the passcode on a locked phone.
+   - **Ready to Merge** in Settings > Notifications is off by default.
+     Turn it on to hear when an open workspace pull request on a paired
+     computer becomes ready. A tap opens the pull request. Each computer
+     needs a version that supports these alerts and refreshes PR badges.
+     The setting syncs when the phone reaches each computer.
    - **Where they run:** an action runs in the app without opening it,
      and signs in with the device key.
 4. **Clears and badges.** An answer given elsewhere sends a background

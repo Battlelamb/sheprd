@@ -260,6 +260,15 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
 `GET /api/v2/chat/{pane}` answers a `chat_snapshot` message (below)
 without its `type`.
 
+For a truncated chat, **Load earlier messages** requests
+`GET /api/v2/chat/{pane}/history?epoch=UUID&before=ENTRY_ID`. Use the current
+cursor’s epoch and the oldest displayed entry ID. The reply carries
+`entries` (up to 100 strictly earlier entries, oldest first), `has_more`,
+and `trimmed` (the computer cannot supply the rest). Only the requesting
+phone sees the page. It keeps pages apart from the live cursor and cache,
+drops them on a new epoch or when leaving the chat, and stops requesting
+more after 32 pages or 24 MiB of image data. Older daemons return 404.
+
 `GET /api/v2/search?q=TEXT` searches what was said in every chat the
 daemon follows: user and agent messages, ignoring case and runs of
 whitespace. The query is 2 to 100 characters, or the answer is 400. It

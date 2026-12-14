@@ -1,9 +1,18 @@
 //! The host needs thread identity for a reviewed move. Keep the phone
 //! stream at its previous shape, including one change for every cursor.
-use super::{Chat, State, View, lock};
+use crate::hub::chat::{Chat, State, View, lock};
 use sheprd_chat_protocol::{Change, Entry, EntryKind, Transcript, thread::ThreadId};
 
-fn for_phone(entry: &mut Entry) {
+fn name_guest(text: &mut String, guest: &mut Option<sheprd_chat_protocol::Guest>) {
+    if let Some(guest) = guest.take() {
+        *text = format!("{}: {text}", guest.label());
+    }
+}
+
+pub(super) fn for_phone(entry: &mut Entry) {
+    if let EntryKind::User { text, guest, .. } = &mut entry.kind {
+        name_guest(text, guest);
+    }
     if let EntryKind::Handoff(handoff) = &entry.kind {
         entry.kind = handoff.as_notice();
     }
@@ -12,6 +21,9 @@ fn for_phone(entry: &mut Entry) {
 impl State {
     pub(super) fn phone_snapshot(&mut self, transcript: &mut Transcript) {
         self.thread = transcript.thread.take();
+        for queued in &mut transcript.queued {
+            name_guest(&mut queued.text, &mut queued.guest);
+        }
         for entry in &mut transcript.entries {
             for_phone(entry)
         }
@@ -24,6 +36,12 @@ impl State {
                 Change::Clients {
                     count: self.transcript.clients,
                 }
+            }
+            Change::Queue { queued } => {
+                for item in queued {
+                    name_guest(&mut item.text, &mut item.guest);
+                }
+                change
             }
             Change::Push { entry } | Change::Replace { entry } => {
                 for_phone(entry);
@@ -53,7 +71,7 @@ impl Chat {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::hub::chat::continuation::*;
     use sheprd_chat_protocol::{Agent, Cursor, EntryId, HandedOver, ServerMessage, thread::Thread};
 
     #[test]

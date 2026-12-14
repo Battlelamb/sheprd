@@ -106,6 +106,20 @@ parent Wayland socket without exposing its HOME or runtime directory to daemons.
   end-to-end verification.
 - Keep user-facing docs in step with behavior changes.
 
+### Automatic PR closure
+
+An [hourly workflow](.github/workflows/close-low-confidence-prs.yml) checks
+open PRs, including drafts, once the head commit’s committer timestamp is more
+than 48 hours old. It closes a PR if Greptile’s latest summary scores that
+commit below 5/5 or its latest pull-request CI run ended in `failure`,
+`timed_out`, or `startup_failure`. A missing or stale review does not count
+as a low score. Comments and labels do not reset the clock.
+
+The workflow explains the closure and keeps the branch. Push fixes and reopen
+the PR for another review. To preview the policy with an authenticated GitHub
+CLI, run `python3 scripts/close-low-confidence-prs.py --repo sheprd-labs/sheprd`.
+Run `just test-pr-closure` to test the policy.
+
 ## License
 
 By contributing, you agree that your contributions are licensed under

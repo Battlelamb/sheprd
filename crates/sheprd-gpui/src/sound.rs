@@ -41,6 +41,7 @@ pub(crate) fn muted() -> bool {
 const REPEAT_WINDOW: Duration = Duration::from_secs(2);
 
 struct Pending {
+    received: Instant,
     event: SemanticNotification,
     deadline: Instant,
     expires: Instant,
@@ -100,6 +101,7 @@ impl Policy {
                 self.pending.pop_front();
             }
             self.pending.push_back(Pending {
+                received,
                 validate: delay > 0 || event.kind == Kind::Finished,
                 event,
                 deadline: received + Duration::from_secs(delay),
@@ -110,11 +112,11 @@ impl Policy {
         self.tick(live, focused, now, emit);
     }
 
-    /// Forgets the notifications still waiting whose workspace or tab the
-    /// user has muted since they arrived.
-    fn forget(&mut self, silenced: impl Fn(&SemanticNotification) -> bool) {
-        self.incoming.retain(|(_, event)| !silenced(event));
-        self.pending.retain(|pending| !silenced(&pending.event));
+    /// Apply the same mute rules to every stage of the delay.
+    fn retain(&mut self, audible: impl Fn(Instant, &SemanticNotification) -> bool) {
+        self.incoming.retain(|(at, event)| audible(*at, event));
+        self.pending
+            .retain(|pending| audible(pending.received, &pending.event));
     }
 
     fn tick(
@@ -221,6 +223,19 @@ struct Job {
     queued: Instant,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Preferences {
+    config: SoundConfig,
+    // Even a mute and unmute between polls cancels earlier alerts.
+    unmuted_at: Option<Instant>,
+}
+
+impl Preferences {
+    fn allows(self, received: Instant) -> bool {
+        self.config.enabled && self.unmuted_at.is_none_or(|at| received >= at)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Service {
     sender: Option<mpsc::SyncSender<Job>>,
@@ -228,7 +243,7 @@ pub(crate) struct Service {
     reload: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     /// Only held to copy preferences, never across audio or file I/O.
-    preferences: Arc<Mutex<SoundConfig>>,
+    preferences: Arc<Mutex<Preferences>>,
 }
 
 impl Service {
@@ -237,7 +252,26 @@ impl Service {
     }
 
     pub(crate) fn configure(&self, config: SoundConfig) {
-        *self.preferences.lock().unwrap_or_else(|e| e.into_inner()) = config;
+        let mut prefs = self.preferences.lock().unwrap_or_else(|e| e.into_inner());
+        if !prefs.config.enabled && config.enabled {
+            prefs.unmuted_at = Some(Instant::now());
+        }
+        prefs.config = config;
+    }
+
+    /// Chat cues use a separate player, but share the latest settings even
+    /// when a window has postponed its own config reload.
+    pub(crate) fn cue_volume(&self) -> u8 {
+        self.preferences
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config
+            .cue_volume()
+    }
+
+    pub(crate) fn notification_filter(&self) -> impl Fn(Instant) -> bool {
+        let prefs = *self.preferences.lock().unwrap_or_else(|e| e.into_inner());
+        move |received| prefs.allows(received)
     }
 
     pub(crate) fn new() -> Self {
@@ -305,12 +339,13 @@ impl Service {
                     {
                         continue;
                     }
-                    let mut config = *preferences.lock().unwrap_or_else(|e| e.into_inner());
+                    let prefs = *preferences.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut config = prefs.config;
                     let qa = matches!(job.request, PlaybackRequest::Preview);
                     let sound = match job.request {
                         PlaybackRequest::Notification { boot, event } => {
-                            if !recent.first(boot.as_deref(), &event, job.queued)
-                                || !config.enabled
+                            if !prefs.allows(job.queued)
+                                || !recent.first(boot.as_deref(), &event, job.queued)
                                 || !current.sound.allows(event.agent.as_deref())
                             {
                                 continue;
@@ -475,8 +510,10 @@ impl Service {
         if std::mem::take(&mut live.reload_sound) {
             self.reload();
         }
-        live.sound_events.retain(|(_, event)| !silenced(event));
-        policy.forget(&silenced);
+        let allowed = self.notification_filter();
+        let audible = |at, event: &SemanticNotification| allowed(at) && !silenced(event);
+        live.sound_events.retain(|(at, event)| audible(*at, event));
+        policy.retain(audible);
         let settings = self
             .settings
             .try_lock()

@@ -44,3 +44,31 @@ fn themes_apply_to_notifications_and_explicit_play_but_previews_do_not_change_th
     service.preview();
     assert_eq!(next(), (Sound::Done, SoundTheme::Classic, None));
 }
+
+#[test]
+fn unmuting_does_not_revive_a_job_waiting_for_the_worker() {
+    let (resume, blocked) = mpsc::channel();
+    let (sender, played) = mpsc::channel();
+    let service = Service::start(
+        move || {
+            blocked.recv_timeout(Duration::from_secs(3)).unwrap();
+            Ok(Settings::default())
+        },
+        move |sound, _, _, _, _| {
+            sender.send(sound).unwrap();
+            Ok(())
+        },
+    );
+    assert!(service.play_agent(Sound::Request, None, "pending"));
+    service.configure(SoundConfig {
+        enabled: false,
+        ..Default::default()
+    });
+    service.configure(SoundConfig::default());
+    assert!(service.play(Sound::Done));
+    resume.send(()).unwrap();
+    assert_eq!(
+        played.recv_timeout(Duration::from_secs(3)).unwrap(),
+        Sound::Done
+    );
+}

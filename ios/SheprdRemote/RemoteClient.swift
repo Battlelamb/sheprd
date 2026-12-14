@@ -113,14 +113,6 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
-/// A shared app's install link, as the computer opened it on a relay.
-struct InstallLink: Decodable, Sendable {
-    let page: String
-    let install: String
-    let title: String
-    let version: String
-}
-
 enum RemoteError: Error, LocalizedError {
     /// The status, and what to tell the person (`Refusal`).
     case status(Int, String)
@@ -217,13 +209,6 @@ final class RemoteClient: Sendable {
                 : "The computer couldn’t send this file (HTTP \(status)).")
         }
         return temporary
-    }
-
-    /// Opens a shared app's install link (`GET /api/v2/files/{key}/install`)
-    /// on a relay that serves them; `install` is the `itms-services` link
-    /// iOS installs from.
-    func installLink(_ file: SharedFileLink, bearer: String) async throws -> InstallLink {
-        try await send("GET", "/api/v2/files/" + file.id + "/install", bearer: bearer, timeout: 20)
     }
 
     /// Sends a chat command; answers why the chat refused it, if it did.

@@ -56,7 +56,7 @@ pub(super) async fn install(
     _: Device,
     State(state): State<Shared>,
     Path(key): Path<String>,
-) -> Result<Json<crate::control::InstallLink>, ApiError> {
+) -> Result<Json<crate::relay::install::PhoneInstall>, ApiError> {
     use crate::relay::install::{Refusal, open};
     let opening = state.clone();
     tokio::task::spawn_blocking(move || {

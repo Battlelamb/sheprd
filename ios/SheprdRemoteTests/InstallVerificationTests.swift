@@ -129,9 +129,21 @@ final class InstallVerificationTests: XCTestCase {
         XCTAssertThrowsError(try decode(ios: details.replacingOccurrences(of: "Reader", with: "Other")))
         let duplicate = query + "&b=org.example.Reader"
         XCTAssertThrowsError(try decode(page: base + duplicate, manifest: base + "/manifest.plist" + duplicate))
-        for invalid in ["http://relay.example", "https://a@relay.example", "https://relay.example/.."] {
+        for prefix in ["/~team", "/.well-known/group+1", "/org%20name/%C3%A9", "/team;region=us"] {
+            let url = base.replacingOccurrences(of: "/install/", with: prefix + "/install/")
+            let link = try decode(page: url + query, manifest: url + "/manifest.plist" + query)
+            XCTAssertEqual(link.page.absoluteString, url + query)
+            XCTAssertThrowsError(try decode(page: url + query))
+        }
+        for invalid in ["http://relay.example", "https://a@relay.example", "https://relay.example/..",
+                        "https://relay.example/%2e.", "https://relay.example/a%2Fb",
+                        "https://relay.example/%5C", "https://relay.example/%00"] {
             let url = base.replacingOccurrences(of: "https://relay.example", with: invalid)
             XCTAssertThrowsError(try decode(page: url + query, manifest: url + "/manifest.plist" + query))
+        }
+        for invalid in [String(base.dropLast()), base + "X", base + "/extra",
+                        base.replacingOccurrences(of: "/install/", with: "/other/")] {
+            XCTAssertThrowsError(try decode(page: invalid + query, manifest: invalid + "/manifest.plist" + query))
         }
         XCTAssertThrowsError(try decode(page: "file:///tmp/test"))
         XCTAssertThrowsError(try decode(manifest: "https://other.example/manifest.plist"))

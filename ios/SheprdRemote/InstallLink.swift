@@ -67,9 +67,17 @@ struct InstallLink: Decodable, Sendable {
         guard raw.utf8.count <= 4096, raw.hasPrefix("https://"),
               let url = URL(string: raw, encodingInvalidCharacters: false),
               let host = url.host(), !host.isEmpty,
-              url.user == nil, url.password == nil, url.fragment == nil,
-              url.path(percentEncoded: true).wholeMatch(of: /(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\/install\/[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]{43}/) != nil
-        else { return nil }
+              url.user == nil, url.password == nil, url.fragment == nil else { return nil }
+
+        // Endpoint preserves a proxy's path before the fixed install route.
+        // Validate each prefix segment without rewriting the signed URL.
+        let path = url.path(percentEncoded: true)
+        guard let route = path.firstMatch(of: /\/install\/[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]{43}\z/) else { return nil }
+        for segment in path[..<route.range.lowerBound].split(separator: "/") {
+            guard let decoded = segment.removingPercentEncoding,
+                  decoded != ".", decoded != "..", !decoded.contains("/"), !decoded.contains("\\"),
+                  decoded.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        }
         return url
     }
 

@@ -15,15 +15,12 @@ final class LuauLive {
 
     private final class Weak {
         weak var workspace: Workspace?
-        let didReload: () -> Void
-        init(_ workspace: Workspace, didReload: @escaping () -> Void) {
-            self.workspace = workspace
-            self.didReload = didReload
-        }
+        init(_ workspace: Workspace) { self.workspace = workspace }
     }
 
     /// The screens open now, by name.
     private var open: [String: Weak] = [:]
+    weak var agents: LuauAgents?
 
     /// The bundled Luau of `screen`, as `Luau/pull-requests`.
     static func bundled(_ screen: String) -> URL? {
@@ -42,14 +39,14 @@ final class LuauLive {
     }
 
     /// `workspace` draws `screen`: a push reloads it.
-    func register(_ workspace: Workspace, screen: String, didReload: @escaping () -> Void = {}) {
-        open[screen] = Weak(workspace, didReload: didReload)
+    func register(_ workspace: Workspace, screen: String) {
+        open[screen] = Weak(workspace)
     }
 
     /// Lays `files` over `screen`'s bundled ones (no files: back to the
     /// bundled ones), reloads it if it is open, else checks them without
     /// drawing, and says what that found.
-    func apply(screen: String, files: [String: String]) -> AgentLuauReport {
+    func apply(screen: String, files: [String: String], prefetched: LuauAgents.Preparation? = nil) async -> AgentLuauReport {
         guard let bundled = Self.bundled(screen) else {
             return AgentLuauReport(shown: false, problems: ["this app has no Luau screen named \(screen)"])
         }
@@ -58,9 +55,14 @@ final class LuauLive {
         } catch {
             return AgentLuauReport(shown: false, problems: ["could not save the files: \(error.localizedDescription)"])
         }
+        if screen == "agents" {
+            let shown = agents != nil
+            let plan = agents?.preparation ?? prefetched ?? LuauAgents.Preparation(cache: nil)
+            let problem = await plan.reload(overlay: files["main.luau"])
+            return AgentLuauReport(shown: shown, problems: problem.map { [$0] } ?? [])
+        }
         if let workspace = open[screen]?.workspace {
             workspace.reload()
-            open[screen]?.didReload()
             return Self.report(workspace, shown: true)
         }
         let workspace = Workspace(folders: Self.folders(screen, bundled: bundled))

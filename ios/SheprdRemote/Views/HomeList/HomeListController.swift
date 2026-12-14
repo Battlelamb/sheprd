@@ -52,6 +52,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     #if DEBUG
     private(set) var firstPopulationMs: Double?
     private(set) var layoutPrefetched = false
+    private(set) var firstPopulationUsedLuau = false
     private(set) var engineSetupMs = 0.0
     #endif
     private var feed: HomeListFeed?
@@ -247,13 +248,8 @@ final class HomeListController: UIViewController, UITableViewDelegate {
             let start = CACurrentMediaTime()
             layoutPrefetched = model.agentsLayout?.ready == true
             #endif
-            let renderer = LuauAgents(preparation: model.agentsLayout)
-            builder.luau = renderer
+            builder.luau = LuauAgents(preparation: model.prepareAgentsLayout())
             #if DEBUG
-            renderer.onReload = { [weak self, weak renderer] in
-                self?.builder.luau = renderer
-                self?.modelChanged()
-            }
             engineSetupMs = (CACurrentMediaTime() - start) * 1000
             #endif
         }
@@ -305,6 +301,7 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         }
         #if DEBUG
         if firstPopulationMs == nil, !next.contents.isEmpty {
+            firstPopulationUsedLuau = luau?.preparation.ready == true
             firstPopulationMs = engineSetupMs + (CACurrentMediaTime() - start) * 1000
         }
         #endif

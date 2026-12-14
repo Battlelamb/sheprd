@@ -29,6 +29,7 @@ enum HomeBench {
         if let home = (list as? UITableView)?.delegate as? HomeListController {
             metrics["engine"] = home.luau == nil ? "swift" : "luau"
             metrics["layoutPrefetched"] = home.layoutPrefetched
+            metrics["firstPopulationUsedLuau"] = home.firstPopulationUsedLuau
             metrics["layoutCacheHit"] = home.luau?.cacheHit ?? false
             metrics["engineSetupMs"] = home.engineSetupMs
             metrics["luauRows"] = home.luau?.rowsDrawn ?? 0

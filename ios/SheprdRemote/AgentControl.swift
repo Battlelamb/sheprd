@@ -188,14 +188,16 @@ final class AgentControl {
             answer(.done(state(for: computer, model: model)))
         case let .luau(screen, files):
             #if DEBUG
-            let report = LuauLive.shared.apply(screen: screen, files: files)
             log.notice("an agent on \(computer.name, privacy: .public) changed the Luau of \(screen, privacy: .public)")
             banner = Banner(
                 computer: model.displayName(computer),
                 text: files.isEmpty ? "\(screen) is back to its bundled Luau" : "\(screen)'s Luau changed by an agent on \(model.displayName(computer))",
                 note: false
             )
-            answer(.luau(report))
+            Task {
+                let report = await LuauLive.shared.apply(screen: screen, files: files, prefetched: model.agentsLayout)
+                answer(.luau(report))
+            }
             #else
             // Only a debug build runs Luau it did not ship with.
             answer(.refused(.other))

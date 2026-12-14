@@ -104,6 +104,7 @@ final class HomeListBuilder {
     }
 
     private var entries: [String: Entry] = [:]
+    private var generation: UInt64?
     var luau: LuauAgents? {
         didSet { entries.removeAll(keepingCapacity: true) }
     }
@@ -113,6 +114,13 @@ final class HomeListBuilder {
         showsComputer: Bool, unpaired: [Computer], announcement: Announcement.Message? = nil, now: Date,
         pullRequest: (Home.Workspace) -> Home.PullRequest?
     ) -> HomeListState {
+        // Read even when every row is cached so the controller observes
+        // initial preparation, live edits and fallback after a failed edit.
+        let current = luau?.preparation.generation
+        if generation != current {
+            entries.removeAll(keepingCapacity: true)
+            generation = current
+        }
         let minute = Int(now.timeIntervalSince1970 / 60)
         var state = HomeListState(announcement: announcement, unpaired: unpaired)
         var kept: [String: Entry] = [:]

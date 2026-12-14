@@ -78,7 +78,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `SheprdRemoteWidgets/` | The lock screen and Dynamic Island layouts |
 | `Shared/` | The Live Activity's attributes, compiled into both targets |
 | `Mockups/` | The SwiftUI mockups the screens were picked from (`just ios-mockups`); the `effects` round draws text sizes and message effects with the app's own `Views/Effects` |
-| `SheprdRemote/Luau/`, `Luau/` | Screens moving to Luau, drawn by [MoonKit](https://github.com/moonframehq/moonswift) (pinned in `project.yml`): the Swift seam and providers, and the bundled Luau. See [Screens in Luau](#screens-in-luau) |
+| `SheprdRemote/Luau/`, `Luau/` | Screens moving to Luau, drawn by [MoonKit](https://github.com/moonframehq/moonframe/tree/main/runtimes/moonswift) (pinned in `project.yml`): the Swift seam and providers, and the bundled Luau. See [Screens in Luau](#screens-in-luau) |
 | `Spikes/` | Phase 0 spikes (`docs/ios-spikes.md`) |
 | `tools/` | The simulator loop's control client and the TestFlight upload scripts |
 
@@ -276,15 +276,19 @@ section headers, titles, previews and footers. The table keeps its measured
 heights, cached artwork, question cards, accessibility and gestures. Fleet
 changes wait until scrolling stops. The iPad sidebar is unchanged.
 
-**Caching a Luau layout.** For a single-file, pure view, `MoonTemplate`
-runs the script once and compiles its nodes to a typed Swift layout.
+**Caching a Luau layout.** Xcode resolves MoonKit from the root Swift package
+of Moonframe at the commit in `project.yml`. That revision includes the Luau
+runtime and its shared components. For a single-file, pure view, MoonKit’s
+`MoonTemplate` runs the script once and compiles its nodes to a typed Swift layout.
 Agents has four row variants (chat or terminal, read or unread).
 `HomeListBuilder` binds fresh values like `{title}` only when building a
 row. No per-agent data crosses into Luau. The saved property list contains
-only layout data. A SHA-256 digest of the source and host schema invalidates
-it on edits. With Luau selected, the app preloads this layout on a background
-queue during startup. A list that opens sooner can read it independently.
-Bump the schema when changing how a node is interpreted.
+only layout data. MoonKit checks the payload, source, prelude and host schema
+before reusing it. Bump `LuauAgents.Layout.schema` when changing how a node
+is interpreted. With Luau selected, the app starts preparation in the
+background at launch. A list that opens sooner displays native rows until
+the layout is ready. Each window observes the generation to invalidate
+its own row cache, respecting the usual pause during scrolling.
 Debug overlays bypass the saved layout. A missing or undecodable cache
 rebuilds from the bundle, and an invalid layout falls back to native rows.
 Use a normal workspace for views that read providers, state or app context.
@@ -332,9 +336,9 @@ In a debug build, edit this screen with `sheprd phone luau ios/Luau/agents --wat
   `ENGINE=luau SKIP_BUILD=1 tools/home_bench.sh SIMULATOR_UDID 3 20` at
   the same scale. `firstPopulationMs` includes engine setup and the first
   nonempty model, excluding table layout and painting. Compare
-  `engineSetupMs`, `layoutPrefetched` and `layoutCacheHit` across launches to separate first
-  compilation from reuse. The benchmark fails
-  if Luau falls back to native rows or never draws a row.
+  `engineSetupMs`, `layoutPrefetched` and `layoutCacheHit` across launches.
+  `firstPopulationUsedLuau` records whether the first model already used the
+  template. The benchmark fails if preparation fails or Luau never draws a row.
 
 ## Files shared in chat
 

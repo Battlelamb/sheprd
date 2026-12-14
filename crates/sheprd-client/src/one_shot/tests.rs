@@ -1,4 +1,4 @@
-use super::*;
+use crate::one_shot::*;
 
 #[test]
 fn claude_runs_with_no_tools_mcp_servers_project_settings_or_session() {
@@ -37,6 +37,7 @@ fn codex_runs_with_no_shell_files_user_config_or_session() {
             .windows(2)
             .any(|pair| pair[0] == option && pair[1] == value)
     };
+    assert!(pairs("-c", "project_doc_max_bytes=0"));
     assert!(pairs("--disable", "shell_tool"));
     assert!(pairs("--disable", "unified_exec"));
     assert!(pairs(
@@ -73,25 +74,34 @@ fn codex_events_give_its_message_and_tell_when_it_acts() {
 }
 
 #[test]
-fn claude_answers_for_agents_that_cannot_run_alone_and_backs_codex() {
-    let programs = |agent| {
-        candidates(agent)
-            .into_iter()
-            .map(|candidate| (candidate.agent, candidate.program))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(programs(Agent::Claude), [(Agent::Claude, "claude".into())]);
-    assert_eq!(
-        programs(Agent::Codex),
-        [
-            (Agent::Codex, "codex".into()),
-            (Agent::Claude, "claude".into())
-        ]
-    );
-    for agent in Agent::ALL.iter().copied() {
-        if !answers_alone(agent) {
-            assert_eq!(programs(agent), [(Agent::Claude, "claude".into())]);
-        }
+fn naming_uses_a_small_model_of_the_same_agent_only() {
+    for (agent, model) in [
+        (Agent::Claude, "haiku"),
+        (Agent::Codex, "gpt-6-luna"),
+        (Agent::Copilot, "claude-haiku-4.5"),
+    ] {
+        assert_eq!(naming_agent(agent.name()), Some(agent));
+        assert_eq!(naming_agent(agent.display_name()), Some(agent));
+        let candidate = naming_candidate(agent).unwrap();
+        assert_eq!(candidate.program, agent.name());
+        assert_eq!(candidate.agent, agent);
+        assert!(
+            candidate
+                .args
+                .windows(2)
+                .any(|pair| pair[0] == "--model" && pair[1] == model)
+        );
+    }
+    assert!(naming_candidate(Agent::Gemini).is_none());
+    assert_eq!(naming_agent("custom"), None);
+    let copilot = naming_candidate(Agent::Copilot).unwrap();
+    assert!(!copilot.args.contains(&"-p".into()));
+    for flag in [
+        "--disable-builtin-mcps",
+        "--available-tools=sheprd_no_tools",
+        "--no-custom-instructions",
+    ] {
+        assert!(copilot.args.contains(&flag.into()));
     }
 }
 
@@ -309,4 +319,24 @@ fn a_failed_fallback_names_the_agent_that_failed_last() {
     .unwrap_err();
     assert_eq!(failure.agent, Agent::Claude);
     assert!(matches!(failure.error, Error::NoAgent));
+}
+
+/// Exercise the installed CLI and its sign-in with synthetic context only.
+#[test]
+#[ignore = "set SHEPRD_TEST_NAMING_AGENT to an installed agent, consumes one model request"]
+fn live_naming_session_reads_its_stdin() {
+    use sheprd_chat_protocol::naming::{
+        SPACE_PROMPT, SpaceName, render_space_prompt, space_title_from,
+    };
+    let agent = naming_agent(&std::env::var("SHEPRD_TEST_NAMING_AGENT").unwrap()).unwrap();
+    let prompt = render_space_prompt(
+        SPACE_PROMPT,
+        "Person: Fix the sidebar flicker when opening a tab.\nAgent: Fixed the sidebar flicker.",
+    );
+    let answer = ask_agent(agent, &prompt, &AtomicBool::new(false)).unwrap();
+    assert!(
+        matches!(space_title_from(&answer), SpaceName::Name(name)
+        if name.to_lowercase().contains("sidebar") && !name.starts_with('●')),
+        "{agent:?}: {answer}"
+    );
 }

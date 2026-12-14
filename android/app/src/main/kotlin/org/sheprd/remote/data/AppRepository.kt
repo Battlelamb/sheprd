@@ -22,14 +22,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.ActivityGrouping
+import org.sheprd.model.AgentChoice
 import org.sheprd.model.AgentSort
 import org.sheprd.model.AppAppearance
 import org.sheprd.model.AppFont
 import org.sheprd.model.AppTextSize
+import org.sheprd.model.ChatStart
 import org.sheprd.model.Computer
 import org.sheprd.model.Home
 import org.sheprd.model.LinkOpening
@@ -84,6 +87,31 @@ data class UserSettings(
         val defaultRelays = listOf(
             SavedRelay("https://sfo3.relay.sheprd.org", name = "San Francisco", region = "sfo3"),
             SavedRelay("https://ams3.relay.sheprd.org", name = "Amsterdam", region = "ams3"),
+        )
+    }
+}
+
+@Serializable
+internal data class AgentStartSetting(
+    val autoAccept: Boolean = false,
+    val mode: String? = null,
+    val model: String? = null,
+    val thoughtLevel: String? = null,
+) {
+    // Only send choices still offered, using the current computer's option IDs.
+    fun start(agent: AgentChoice): ChatStart? {
+        val mode = agent.modes.firstOrNull { it.id == this.mode }?.id
+        val model = agent.models.firstOrNull { it.id == this.model }?.id
+        val thought = agent.thoughtLevels.firstOrNull { it.id == thoughtLevel }?.id
+        if (mode == null && model == null && thought == null && !autoAccept) return null
+        return ChatStart(
+            mode = mode,
+            option = agent.modeOption.takeIf { mode != null },
+            model = model,
+            modelOption = agent.modelOption.takeIf { model != null },
+            thoughtLevel = thought,
+            thoughtOption = agent.thoughtOption.takeIf { thought != null },
+            autoAccept = autoAccept,
         )
     }
 }
@@ -214,6 +242,17 @@ class AppRepository(private val context: Context) {
     }
 
     private val creationPrefs = context.getSharedPreferences("sheprd_new_workspace", Context.MODE_PRIVATE)
+
+    // Keep permission choices local to the paired computer and agent that showed them.
+    internal fun agentStart(device: String, agent: String): AgentStartSetting =
+        creationPrefs.getString("agent.$device.$agent", null)
+            ?.let { runCatching { SheprdJson.decodeFromString<AgentStartSetting>(it) }.getOrNull() }
+            ?: AgentStartSetting()
+
+    internal fun saveAgentStart(device: String, agent: String, settings: AgentStartSetting) {
+        val value = SheprdJson.encodeToString(AgentStartSetting.serializer(), settings)
+        creationPrefs.edit().putString("agent.$device.$agent", value).apply()
+    }
 
     /** Whether this phone stays on its current screen after New Workspace. */
     var createWorkspaceInBackground: Boolean

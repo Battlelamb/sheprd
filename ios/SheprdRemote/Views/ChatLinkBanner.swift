@@ -5,12 +5,15 @@ import SwiftUI
 struct ChatLinkBanner: View {
     @Environment(AppModel.self) private var model
     let device: String
+    var refreshing = false
+    var problem: String?
     @State private var patient = false
     @State private var retrying = false
 
     var body: some View {
         let connection = model.fleet.signals.connections.first { $0.id == device }
-        let name = LockState.shared.hidesNames ? "this computer" : connection.map { model.displayName($0.computer) } ?? "this computer"
+        let locked = LockState.shared.hidesNames
+        let name = locked ? "this computer" : connection.map { model.displayName($0.computer) } ?? "this computer"
         // The last presented status can still say online during a reconnect.
         if let notice = ChatLinkNotice(connection?.status, computer: name) {
             let visible = notice.visible(afterGrace: patient)
@@ -25,7 +28,27 @@ struct ChatLinkBanner: View {
                 if !Task.isCancelled { patient = true }
             }
             .onDisappear { patient = false }
+        } else if let problem, !locked {
+            Label(problem, systemImage: "exclamationmark.triangle")
+                .font(.subheadline)
+                .padding(8)
+                .chatBarGlass(.rect(cornerRadius: 14))
+        } else if refreshing, connection?.status != .outdated {
+            Self.refreshIndicator
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .chatBarGlass(.capsule)
         }
+    }
+
+    static var refreshIndicator: some View {
+        HStack(spacing: 5) {
+            ProgressView().controlSize(.small)
+            Text("Updating…").font(.caption).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Updating chat")
+        .accessibilityIdentifier("chat-refresh")
     }
 
     private func strip(_ notice: ChatLinkNotice) -> some View {
@@ -75,5 +98,15 @@ struct ChatLinkBanner: View {
         .background(.background, in: .rect(cornerRadius: Tokens.Radius.md))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-link-banner")
+    }
+}
+
+extension View {
+    /// Glass for the bars over the top of the chat. Plain glass over a white
+    /// page all but vanishes, so a hairline and a soft shadow outline it.
+    func chatBarGlass(_ shape: some InsettableShape) -> some View {
+        glassEffect(.regular, in: shape)
+            .overlay(shape.strokeBorder(.separator, lineWidth: 1))
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
     }
 }

@@ -34,10 +34,17 @@ public struct ChatHistory: Sendable {
     private static let maxPages = 32
     private static let maxEntries = 100 * maxPages
 
-    private static func imageSize(_ entries: some Sequence<Entry>) -> Int {
-        entries.reduce(0) { size, entry in
-            if case let .image(_, image, _) = entry.kind { return size + image.data.utf8.count }
-            return size
+    private static func imageSize(_ entry: Entry) -> Int {
+        switch entry.kind {
+        case let .image(_, image, _):
+            return image.data.utf8.count
+        case let .tool(tool):
+            return tool.content.reduce(0) { size, item in
+                if case let .image(image) = item { return size + image.data.utf8.count }
+                return size
+            }
+        default:
+            return 0
         }
     }
 
@@ -77,17 +84,27 @@ public struct ChatHistory: Sendable {
             return false
         }
         pending = nil
-        entries.insert(contentsOf: page.entries, at: 0)
+        // Keep the newest entries that fit. Skipping just the oversized
+        // entry would leave a gap between the page and the live window.
+        var kept = 0
+        for entry in page.entries.reversed() {
+            let bytes = Self.imageSize(entry)
+            guard entries.count + kept < Self.maxEntries, bytes <= Self.maxImageBytes - imageBytes else { break }
+            imageBytes += bytes
+            kept += 1
+        }
+        entries.insert(contentsOf: page.entries.suffix(kept), at: 0)
         pages += 1
-        imageBytes += Self.imageSize(page.entries)
-        if !page.hasMore {
+        if kept < page.entries.count {
+            state = .limit
+        } else if !page.hasMore {
             state = page.trimmed ? .trimmed : .complete
         } else if pages >= Self.maxPages || entries.count >= Self.maxEntries || imageBytes >= Self.maxImageBytes {
             state = .limit
         } else {
             state = .available
         }
-        return !page.entries.isEmpty
+        return kept > 0
     }
 
     /// Keep the join contiguous as the live window slides forward or a
@@ -101,14 +118,14 @@ public struct ChatHistory: Sendable {
         guard first != old.entries.first?.id else { return }
         if let index = old.entries.firstIndex(where: { $0.id == first }) {
             let slid = old.entries.prefix(index)
-            imageBytes += Self.imageSize(slid)
+            imageBytes += slid.reduce(0) { $0 + Self.imageSize($1) }
             guard entries.count + index <= Self.maxEntries, imageBytes <= Self.maxImageBytes else {
                 self = Self()
                 return
             }
             entries.append(contentsOf: slid)
         } else if let index = entries.firstIndex(where: { $0.id == first }) {
-            imageBytes -= Self.imageSize(entries[index...])
+            imageBytes -= entries[index...].reduce(0) { $0 + Self.imageSize($1) }
             entries.removeSubrange(index...)
         } else {
             self = Self()

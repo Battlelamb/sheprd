@@ -84,6 +84,50 @@ struct ChatHistoryTests {
         #expect(history.entries.isEmpty)
     }
 
+    private func screenshotTool() throws -> Tool {
+        let json = #"{"call_id":"screen","title":"Screenshots","status":"completed"}"#
+        var tool = try JSONDecoder().decode(Tool.self, from: Data(json.utf8))
+        let image = ChatImage(data: String(repeating: "A", count: 4 * 1024 * 1024), mimeType: "image/png")
+        tool.content = [.image(image), .text("Result"), .image(image)]
+        return tool
+    }
+
+    @Test func toolImagesAloneReachTheHistoryLimit() throws {
+        var history = ChatHistory()
+        let live = transcript([4])
+        let tool = try screenshotTool()
+        for id: EntryId in [3, 2, 1] {
+            let start = history.begin(live, epoch: epoch)
+            let request = try #require(start)
+            let entry = Entry(id: id, kind: .tool(tool))
+            history.receive(.init(entries: [entry], hasMore: true, trimmed: false), for: request)
+        }
+        #expect(history.entries.map(\.id) == [1, 2, 3])
+        #expect(history.state == .limit)
+        #expect(history.begin(live, epoch: epoch) == nil)
+    }
+
+    @Test func pageCrossingImageLimitKeepsOnlyTheContiguousSuffix() throws {
+        var history = ChatHistory()
+        let live = transcript([8])
+        let tool = try screenshotTool()
+        let image = ChatImage(data: "AAAA", mimeType: "image/png")
+        let pages = [
+            [Entry(id: 7, kind: .image(author: .agent, image: image))],
+            [Entry(id: 6, kind: .tool(tool))],
+            [Entry(id: 5, kind: .tool(tool))],
+            [Entry(id: 2, kind: .agent(text: "Earlier")), Entry(id: 3, kind: .tool(tool)),
+             Entry(id: 4, kind: .agent(text: "Later"))],
+        ]
+        for page in pages {
+            let start = history.begin(live, epoch: epoch)
+            let request = try #require(start)
+            history.receive(.init(entries: page, hasMore: page.count == 1, trimmed: false), for: request)
+        }
+        #expect(history.entries.map(\.id) == [4, 5, 6, 7])
+        #expect(history.state == .limit)
+    }
+
     @Test func boundedHistoryAndDisjointSnapshots() throws {
         var history = ChatHistory()
         let live = transcript([100])

@@ -24,6 +24,7 @@ final class ChatStore {
     private(set) var stale = true
     /// Set when a change did not fit; the fleet fetches a snapshot.
     private(set) var diverged = false
+    var resumeCursor: Cursor? { diverged ? nil : cursor }
     /// Prompts this phone sent that the transcript does not show yet.
     private(set) var outgoing: [Outgoing] = []
     /// Why the computer would not show the chat, while nothing came.
@@ -86,6 +87,7 @@ final class ChatStore {
 
     /// Marks the transcript stale after its link drops or the app backgrounds.
     func markStale() {
+        problem = nil
         stale = true
     }
 
@@ -103,6 +105,7 @@ final class ChatStore {
     func apply(_ event: LiveEvent) {
         switch event {
         case let .chatSnapshot(snapshot):
+            problem = nil
             let previous = transcript
             transcript = snapshot.transcript
             effects.history(snapshot.transcript, epoch: snapshot.cursor?.epoch, mark: effects.ledger.mark)
@@ -113,7 +116,14 @@ final class ChatStore {
             diverged = false
             pushed.applySnapshot(previous: previous, snapshot: snapshot.transcript, cursor: snapshot.cursor)
         case let .chatResumed(_, cursor, connected):
-            self.cursor = cursor
+            // A late acknowledgement for a previous subscription cannot
+            // make a different (or absent) transcript safe to send against.
+            guard transcript != nil, self.cursor == cursor, !diverged else {
+                stale = true
+                diverged = true
+                return
+            }
+            problem = nil
             self.connected = connected
             stale = false
             pushed.applyResumed(cursor: cursor)
@@ -124,11 +134,12 @@ final class ChatStore {
                 do {
                     try current.apply(item.change)
                 } catch {
+                    stale = true
                     diverged = true
                     return
                 }
-                cursor = item.cursor
             }
+            if let last = changes.last { cursor = last.cursor }
             transcript = current
             pushed.applyChanges(changes)
             effects.live(current, changed: changes.compactMap(\.change.entry))

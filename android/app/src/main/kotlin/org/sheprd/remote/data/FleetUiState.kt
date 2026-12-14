@@ -45,6 +45,7 @@ data class ChatViewState(
     val cursor: Cursor? = null,
     val connected: Boolean = false,
     val problem: String? = null,
+    internal val complete: Boolean = true,
 )
 
 @Immutable

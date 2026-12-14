@@ -3,7 +3,7 @@
 //! `app.sheprd_new_worktree`, and the edits it sends back.
 use crate::embed::NewWorktreeEdit;
 use crate::luau_window::{Action, Data, action};
-use moonframe::moonframe_core::{Node, Pressed, Roots, Workspace};
+use moonframe::moonframe_core::{Node, Pressed, Request, Roots, WindowRequest, Workspace};
 
 fn data(value: &serde_json::Value) -> Data {
     match value {
@@ -80,6 +80,105 @@ fn state() -> serde_json::Value {
     })
 }
 
+fn windows(workspace: &mut Workspace) -> Vec<WindowRequest> {
+    workspace
+        .take_requests()
+        .into_iter()
+        .filter_map(|(_, request)| match request {
+            Request::Window(window) => Some(window),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn one_window_per_session_closes_with_its_form() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    let mut form = state();
+    for session in [7, 8] {
+        form["session"] = session.into();
+        workspace.set_host("sheprd_new_worktree", data(&form));
+        workspace.flush();
+        assert!(
+            matches!(windows(&mut workspace).as_slice(), [WindowRequest::Open {name, ..}] if name == "new_worktree")
+        );
+        form["listing"] = "issues".into();
+        workspace.set_host("sheprd_new_worktree", data(&form));
+        workspace.flush();
+        assert!(windows(&mut workspace).is_empty());
+        form["raise"] = session.into();
+        workspace.set_host("sheprd_new_worktree", data(&form));
+        workspace.flush();
+        assert!(
+            matches!(windows(&mut workspace).as_slice(), [WindowRequest::Open {name, ..}] if name == "new_worktree")
+        );
+        workspace.take_outbox();
+        for closed in [session - 1, session] {
+            workspace.send(
+                "new_worktree",
+                "new_worktree",
+                Data::map([("closed", Data::Integer(closed))]),
+            );
+            let edits = workspace
+                .take_outbox()
+                .into_iter()
+                .filter_map(|(_, _, message)| action(&message))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                edits,
+                (closed == session)
+                    .then_some(Action::NewWorktree(NewWorktreeEdit::Cancel))
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            );
+        }
+        workspace.set_host("sheprd_new_worktree", Data::Nil);
+        workspace.flush();
+        assert_eq!(
+            windows(&mut workspace),
+            [WindowRequest::Close("new_worktree".into())]
+        );
+    }
+}
+
+#[test]
+fn tabs_and_footer_buttons_share_the_dialogs_control_scale() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    let mut form = state();
+    for armed in [true, false] {
+        form["armed"] = armed.into();
+        workspace.set_host("sheprd_new_worktree", data(&form));
+        workspace.flush();
+        let slot = workspace.slot("new_worktree").unwrap();
+        assert!(slot.error().is_none(), "{:?}", slot.error());
+        let Some(Node::Stack(window)) = slot.view() else {
+            panic!("missing window");
+        };
+        let [_, Node::Stack(header), _, Node::Stack(footer)] = window.children.as_slice() else {
+            panic!("unexpected window layout");
+        };
+        let Some(Node::Stack(tab_track)) = header.children.last() else {
+            panic!("missing tab track");
+        };
+        assert_eq!(tab_track.children.len(), 5);
+        for tab in &tab_track.children {
+            let Node::Stack(segment) = tab else {
+                panic!("expected segmented tab row, got {tab:?}");
+            };
+            assert_eq!(segment.frame.height, Some(28.));
+        }
+        let [_, Node::Stack(cancel), Node::Stack(submit)] = footer.children.as_slice() else {
+            panic!("missing footer actions");
+        };
+        assert_eq!(cancel.frame.height, Some(30.));
+        assert_eq!(submit.frame.height, Some(30.));
+        assert!(cancel.action.is_some());
+        assert_eq!(submit.action.is_some(), armed);
+    }
+}
+
 /// The stock layout's dialog draws the form from Sheprd's state, in both
 /// columns, with nothing for a closed dialog.
 #[test]
@@ -93,10 +192,10 @@ fn the_mod_draws_the_form_from_sheprds_state() -> anyhow::Result<()> {
         .unwrap_or_else(|| panic!("missing the new_worktree mod"));
     assert!(slot.error().is_none(), "{:?}", slot.error());
     let view = slot.view().unwrap_or_else(|| panic!("missing its view"));
-    let Node::Overlay(dialog) = view else {
+    let Node::Stack(dialog) = view else {
         panic!("expected the worktree dialog");
     };
-    assert_eq!(dialog.to.as_deref(), Some("provider:sheprd"));
+
     for (cmd, ctrl, shift) in [
         (true, false, false),
         (false, true, false),
@@ -110,9 +209,7 @@ fn the_mod_draws_the_form_from_sheprds_state() -> anyhow::Result<()> {
             shift,
             alt: false,
         };
-        let message = dialog
-            .keys
-            .message(dialog.dismiss.as_ref(), &key, cmd, true);
+        let message = dialog.keys.message(None, &key, cmd, true);
         assert_eq!(
             message.and_then(action),
             (!shift).then_some(Action::NewWorktree(NewWorktreeEdit::Submit))
@@ -147,7 +244,7 @@ fn the_mod_draws_the_form_from_sheprds_state() -> anyhow::Result<()> {
 }
 
 #[test]
-fn all_tabs_keep_one_overlay_and_only_listings_mount_the_native_picker() {
+fn all_tabs_keep_one_window_and_only_listings_mount_the_native_picker() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
     let mut dialog = state();
@@ -161,16 +258,11 @@ fn all_tabs_keep_one_overlay_and_only_listings_mount_the_native_picker() {
         workspace.flush();
         let slot = workspace.slot("new_worktree").unwrap();
         assert!(slot.error().is_none(), "{:?}", slot.error());
-        let Some(Node::Overlay(sheet)) = slot.view() else {
-            panic!("missing overlay on {key}")
+        let Some(Node::Stack(sheet)) = slot.view() else {
+            panic!("missing window on {key}")
         };
-        assert!(sheet.open && sheet.backdrop);
-        assert_eq!((sheet.width, sheet.height), (Some(720.), Some(500.)));
-        let Node::Stack(content) = sheet.content.as_ref() else {
-            panic!("missing dialog")
-        };
-        let [header, body, footer] = content.children.as_slice() else {
-            panic!("unexpected content on {key}: {content:?}")
+        let [_, header, body, footer] = sheet.children.as_slice() else {
+            panic!("unexpected content on {key}: {sheet:?}")
         };
         let header = format!("{header:?}");
         for label in [
@@ -204,10 +296,10 @@ fn all_tabs_keep_one_overlay_and_only_listings_mount_the_native_picker() {
             workspace.flush();
             let slot = workspace.slot("new_worktree").unwrap();
             assert!(slot.error().is_none(), "{:?}", slot.error());
-            let Some(Node::Overlay(sheet)) = slot.view() else {
+            let Some(Node::Stack(sheet)) = slot.view() else {
                 panic!("missing review on {key}")
             };
-            assert_eq!((sheet.width, sheet.height), (Some(720.), Some(500.)));
+
             let debug = format!("{sheet:?}");
             for text in [
                 "First prompt",
@@ -272,73 +364,6 @@ fn each_dialog_message_becomes_its_edit() {
     );
     assert_eq!(of(vec![("new_worktree", "name".into())]), None);
     assert_eq!(of(vec![("new_worktree", "other".into())]), None);
-}
-
-#[test]
-fn tabs_and_footer_buttons_share_the_dialogs_control_scale() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let mut workspace = Workspace::open(Roots::new([root]), true);
-    workspace.set_host("sheprd_new_worktree", data(&state()));
-    workspace.flush();
-    let slot = workspace.slot("new_worktree").unwrap();
-    assert!(slot.error().is_none(), "{:?}", slot.error());
-    let Some(Node::Overlay(sheet)) = slot.view() else {
-        panic!("missing overlay");
-    };
-    let Node::Stack(content) = sheet.content.as_ref() else {
-        panic!("missing dialog");
-    };
-    let [Node::Stack(header), _, Node::Stack(footer)] = content.children.as_slice() else {
-        panic!("unexpected dialog layout");
-    };
-    // The header ends with the segmented tab track whose five segments sit at 28px.
-    let Some(Node::Stack(tab_track)) = header.children.last() else {
-        panic!("missing tab track");
-    };
-    assert_eq!(tab_track.children.len(), 5);
-    for tab in &tab_track.children {
-        let Node::Stack(segment) = tab else {
-            panic!("expected segmented tab row, got {tab:?}");
-        };
-        assert_eq!(segment.frame.height, Some(28.));
-    }
-    // Footer actions sit on the 30px control scale instead of rem-sized medium buttons.
-    let buttons: Vec<_> = footer
-        .children
-        .iter()
-        .skip(1)
-        .map(|node| match node {
-            Node::Stack(row) => row,
-            other => panic!("expected 30px action button row, got {other:?}"),
-        })
-        .collect();
-    assert_eq!(buttons.len(), 2);
-    for button in &buttons {
-        assert_eq!(button.frame.height, Some(30.));
-        assert!(button.action.is_some());
-    }
-    // Disarming the form drops the submit action while keeping Cancel interactive.
-    let mut unarmed = state();
-    unarmed["armed"] = false.into();
-    workspace.set_host("sheprd_new_worktree", data(&unarmed));
-    workspace.flush();
-    let Some(Node::Overlay(sheet)) = workspace.slot("new_worktree").unwrap().view() else {
-        panic!("missing unarmed overlay");
-    };
-    let Node::Stack(content) = sheet.content.as_ref() else {
-        panic!("missing unarmed dialog");
-    };
-    let Node::Stack(footer) = &content.children[2] else {
-        panic!("missing unarmed footer");
-    };
-    let Node::Stack(cancel) = &footer.children[1] else {
-        panic!("missing cancel button");
-    };
-    let Node::Stack(submit) = &footer.children[2] else {
-        panic!("missing submit button");
-    };
-    assert!(cancel.action.is_some());
-    assert!(submit.action.is_none());
 }
 
 /// Moonframe starts a native provider only when the app ships its manifest:

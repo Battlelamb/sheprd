@@ -1,11 +1,11 @@
--- The new worktree dialog, drawn here rather than by Sheprd, so changing it
+-- The new worktree window, drawn here rather than by Sheprd, so changing it
 -- needs no rebuild: in `just run-moonframe` saving this file reloads it, and
 -- a copy in ~/.config/sheprd/mods/new_worktree changes it in any build.
 --
 -- Sheprd keeps the dialog's state and creates the worktree; it publishes
 -- what to show as `app.sheprd_new_worktree` (nil while closed) and takes
 -- each edit as `{ new_worktree = what, ... }` sent to `provider:sheprd`
--- (see src/luau_window/new_worktree.rs). All tabs share the same overlay.
+-- (see src/luau_window/new_worktree.rs). All tabs share the same window.
 -- Sheprd draws the search field and virtual list inside the listing tabs.
 --
 -- Two columns, so it never scrolls: what the checkout is for on the left
@@ -13,8 +13,8 @@
 -- base, backend).
 
 local SHEPRD = "provider:sheprd"
-local WIDTH = 720
-local HEIGHT = 500
+local WINDOW = "new_worktree"
+local SIZE = { width = 720, height = 500 }
 local WHERE = 250
 local CONTROL_HEIGHT = 30
 local TAB_HEIGHT = 28
@@ -27,6 +27,12 @@ local function send(what: string, extra: { [string]: any }?)
 	end
 	return msg
 end
+
+local shortcuts = {
+	escape = send("cancel"),
+	["cmd-enter"] = send("submit"),
+	["ctrl-enter"] = send("submit"),
+}
 
 local function caption(text: string)
 	return ui.text { text, size = "small", tone = "muted" }
@@ -71,6 +77,7 @@ local function action_button(label: string, primary: boolean, disabled: boolean,
 	return ui.row {
 		class = if disabled then nil elseif primary then "nw-btn-primary" else "nw-btn-cancel",
 		align = "center", justify = "center", height = CONTROL_HEIGHT, shrink = false,
+		accessibility_label = label,
 		cursor = if disabled then nil else "pointer",
 		msg = if disabled then nil else msg,
 		to = if disabled then nil else SHEPRD,
@@ -107,15 +114,16 @@ local function meter(host: any, theme: any)
 end
 
 local function host_row(host: any, theme: any)
+	local enabled = host.online and not host.fixed
 	return ui.row {
-		class = if not host.picked and host.online then "nw-host" else nil,
+		class = if not host.picked and enabled then "nw-host" else nil,
 		align = "center", gap = "small", height = 28, shrink = false,
-		cursor = if host.online then "pointer" else nil,
+		cursor = if enabled then "pointer" else nil,
 		-- A new machine a cloud provider makes has an index, not an id.
-		msg = if not host.online then nil
+		msg = if not enabled then nil
 			elseif host.sandbox ~= nil then send("sandbox", { index = host.sandbox })
 			else send("host", { id = host.id }),
-		to = if host.online then SHEPRD else nil,
+		to = if enabled then SHEPRD else nil,
 		style = {
 			padding = { x = 7 }, radius = 6,
 			border = if host.picked then "all" else nil,
@@ -126,7 +134,7 @@ local function host_row(host: any, theme: any)
 		ui.icon { if host.picked then "circle-dot" else "circle", size = "small", tone = if host.picked then nil else "muted" },
 		ui.row { grow = true, ui.text { host.label, truncate = true } },
 		if host.tag and not host.picked then ui.text { host.tag, size = "small", tone = "muted" } else false,
-		meter(host, theme),
+		if not host.fixed then meter(host, theme) else false,
 		ui.row { width = 18, shrink = false, justify = "end", ui.text { host.spare or "", size = "small", tone = "muted" } },
 	}
 end
@@ -141,16 +149,26 @@ local function where(nw: any, theme: any)
 		table.insert(rows, host_row(host, theme))
 	end
 	if hosts.more then
-		table.insert(rows, ui.row {
-			align = "center", gap = "small", height = 24, cursor = "pointer",
-			msg = send("more_hosts"), to = SHEPRD,
-			style = { padding = { x = 6 } },
-			ui.row { grow = true, ui.text { hosts.more, size = "small", tone = "muted" } },
-			ui.icon { if hosts.open then "chevron-up" else "chevron-down", size = "small", tone = "muted" },
-		})
+		local rest = { gap = "none" }
 		for _, host in hosts.rest do
-			table.insert(rows, host_row(host, theme))
+			table.insert(rest, host_row(host, theme))
 		end
+		table.insert(rows, ui.popover {
+			open = hosts.open, dismiss = send("more_hosts"), to = SHEPRD,
+			side = "bottom", align = "start", width = WHERE, gap = 4,
+			content = ui.column {
+				height = math.min(208, #hosts.rest * 28 + 10), scroll = true,
+				style = { padding = 4, radius = 8, background = "card", border = "all", border_color = theme.active },
+				ui.column(rest),
+			},
+			ui.row {
+				align = "center", gap = "small", height = 24, cursor = "pointer",
+				msg = send("more_hosts"), to = SHEPRD,
+				style = { padding = { x = 6 } },
+				ui.row { grow = true, ui.text { hosts.more, size = "small", tone = "muted" } },
+				ui.icon { if hosts.open then "chevron-up" else "chevron-down", size = "small", tone = "muted" },
+			},
+		})
 	end
 	return ui.column {
 		gap = "small",
@@ -303,7 +321,7 @@ local function form(nw: any, theme: any, session: number, typed: boolean)
 			value = nw.name.value,
 			placeholder = nw.name.placeholder,
 			change = send("name"), to = SHEPRD,
-			submit = send("submit"),
+			submit = send("submit"), keys = shortcuts,
 		},
 		caption(nw.captions.prompt),
 		ui.input {
@@ -312,7 +330,7 @@ local function form(nw: any, theme: any, session: number, typed: boolean)
 			placeholder = nw.prompt.placeholder,
 			enter = "submit",
 			change = { prompt = true, session = session },
-			submit = send("submit"),
+			submit = send("submit"), keys = shortcuts,
 		},
 		-- Kept as a line either way, so the field never jumps.
 		ui.row { height = 18, shrink = false,
@@ -330,7 +348,7 @@ local function form(nw: any, theme: any, session: number, typed: boolean)
 				id = "nw-branch-" .. tostring(session),
 				value = nw.branch.value, caret = "end", mono = true,
 				change = send("branch"), to = SHEPRD,
-				submit = send("submit"),
+				submit = send("submit"), keys = shortcuts,
 			} else ui.row {
 				height = CONTROL_HEIGHT, align = "center", tooltip = nw.branch.value,
 				ui.text { nw.branch.value, truncate = true, style = { font = "mono" } },
@@ -348,6 +366,9 @@ local function form(nw: any, theme: any, session: number, typed: boolean)
 end
 
 return mod {
+	title = "New worktree",
+	window = { size = SIZE, min_size = SIZE },
+	subscribe = { "provider/sheprd_new_worktree" },
 	-- Nothing is kept across launches: a dialog's session id is only
 	-- unique within one, so a prompt kept from before could match a new one.
 	init = function()
@@ -358,9 +379,28 @@ return mod {
 		if type(msg) ~= "table" then
 			return
 		end
+		if msg.topic == "provider/sheprd_new_worktree" then
+			-- Edits and host refreshes must not raise a window behind another.
+			local session = msg.value and msg.value.session
+			local raise = msg.value and msg.value.raise
+			if session == state.session and raise == state.raise then
+				return
+			end
+			if session ~= state.session then
+				state.session = session
+				state.prompt = ""
+			end
+			state.raise = raise
+			return state, { { to = "app:window", msg = if session then { open = WINDOW } else { close = WINDOW } } }
+		end
+		if msg.closed then
+			if msg.closed == state.session then
+				return state, { { to = SHEPRD, msg = send("cancel") } }
+			end
+			return
+		end
 		-- The prompt is kept here too, so the button can say it sends it.
-		if msg.prompt ~= nil then
-			state.session = msg.session
+		if msg.prompt ~= nil and msg.session == state.session then
 			state.prompt = msg.value or ""
 			return state, { { to = SHEPRD, msg = send("prompt", { value = state.prompt }) } }
 		end
@@ -388,34 +428,29 @@ return mod {
 			action_button(nw.captions.cancel, false, false, send("cancel"), theme),
 			if not nw.listing then action_button(submit_label, true, not nw.armed, send("submit"), theme) else false,
 		}
-		return ui.overlay {
-			open = true, place = "center", backdrop = true,
-			width = WIDTH, height = HEIGHT,
-			dismiss = send("cancel"), to = SHEPRD,
-			keys = {
-				escape = send("cancel"),
-				["cmd-enter"] = send("submit"),
-				["ctrl-enter"] = send("submit"),
+		return ui.column {
+			gap = "none", grow = true, style = { background = "card" },
+			keys = shortcuts,
+			ui.row {
+				width = 0, height = 0, shrink = false,
+				ui.view { name = "worktree_window", id = "lifecycle", props = session },
 			},
-			content = ui.column {
-				class = "nw-dialog", gap = "none", grow = true,
-				ui.row {
-					align = "center", gap = "normal", shrink = false,
-					style = { padding = { x = 16, y = 12 }, border = "bottom", border_color = theme.active },
-					ui.icon { "plus", tone = "muted" },
-					ui.column {
-						gap = "none", grow = true,
-						ui.text { nw.title, weight = "semibold", size = "title" },
-						ui.text { nw.repo, size = "small", tone = "muted", truncate = true },
-					},
-					tabs(nw, theme),
+			ui.row {
+				align = "center", gap = "normal", shrink = false,
+				style = { padding = { x = 16, y = 12 }, border = "bottom", border_color = theme.active },
+				ui.icon { "plus", tone = "muted" },
+				ui.column {
+					gap = "none", grow = true,
+					ui.text { nw.title, weight = "semibold", size = "title" },
+					ui.text { nw.repo, size = "small", tone = "muted", truncate = true },
 				},
-				if nw.listing then ui.view {
-					name = "sheprd", id = "worktree_listing", props = { region = "worktree_listing" },
-				} else form(nw, theme, session, typed),
-				if not nw.listing and nw.error then ui.text { nw.error, size = "small", style = { color = theme.danger, padding = { x = 16 } } } else false,
-				footer,
+				tabs(nw, theme),
 			},
+			if nw.listing then ui.view {
+				name = "sheprd", id = "worktree_listing", props = { region = "worktree_listing" },
+			} else form(nw, theme, session, typed),
+			if not nw.listing and nw.error then ui.text { nw.error, size = "small", style = { color = theme.danger, padding = { x = 16 } } } else false,
+			footer,
 		}
 	end,
 }

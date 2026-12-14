@@ -178,6 +178,39 @@ final class UIKitListTests: XCTestCase {
         XCTAssertEqual(typed.full, typed.pinned)
     }
 
+    func testStickyPromptTracksActiveTurnAndClearsWhenPromptVisible() {
+        let rows: [StickyPrompt.Row] = [
+            StickyPrompt.Row(turnId: 1, text: "First prompt", minY: 40, maxY: 100),
+            StickyPrompt.Row(turnId: 3, text: "Second prompt", minY: 400, maxY: 460),
+            StickyPrompt.Row(turnId: 4, text: "Steering prompt", minY: 460, maxY: 520),
+        ]
+        let resolve: (CGFloat) -> StickyPrompt? = { top in
+            StickyPrompt.resolve(count: rows.count, viewportTop: top) { rows[$0] }
+        }
+
+        XCTAssertNil(StickyPrompt.resolve(count: 0, viewportTop: 100) { _ in nil })
+        // Above or intersecting the first prompt -> nothing sticks.
+        XCTAssertNil(resolve(0))
+        XCTAssertNil(resolve(40))
+        XCTAssertNil(resolve(99))
+        // Inside turn 1's response -> turn 1 sticks.
+        XCTAssertEqual(resolve(100), StickyPrompt(turnId: 1, text: "First prompt"))
+        XCTAssertEqual(resolve(350), StickyPrompt(turnId: 1, text: "First prompt"))
+        // Once turn 2's prompt reaches the top edge, turn 1 clears immediately.
+        XCTAssertNil(resolve(400))
+        XCTAssertNil(resolve(459))
+        // Back-to-back steering prompt visible -> earlier prompt does not stick over it.
+        XCTAssertNil(resolve(460))
+        XCTAssertNil(resolve(519))
+        // Inside turn 2's response -> steering prompt sticks.
+        XCTAssertEqual(resolve(520), StickyPrompt(turnId: 4, text: "Steering prompt"))
+        XCTAssertEqual(resolve(900), StickyPrompt(turnId: 4, text: "Steering prompt"))
+        // Unlaid-out rows (zero height) never trigger a false pin.
+        let zeroRow = StickyPrompt.Row(turnId: 9, text: "Empty", minY: 0, maxY: 0)
+        XCTAssertNil(StickyPrompt.resolve(count: 1, viewportTop: 50) { _ in zeroRow })
+        XCTAssertEqual(PinnedPrompt.oneLine("  First line\n\nsecond\tline  "), "First line second line")
+    }
+
     func testModelFollowerPauseSuppressesUpdatesUntilResumed() {
         let follower = ModelFollower()
         var reads = 0

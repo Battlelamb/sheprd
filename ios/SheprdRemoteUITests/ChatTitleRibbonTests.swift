@@ -47,14 +47,13 @@ final class ChatTitleRibbonTests: XCTestCase {
         let pinnedPrompt = app.buttons["chat-pinned-prompt"]
         XCTAssertTrue(pinnedPrompt.waitForExistence(timeout: 5))
 
-        // Dragging downward scrolls up through the conversation and hides both top pills.
+        // Dragging downward scrolls up through the conversation and hides the title ribbon.
         let scroll = app.tables.firstMatch.exists ? app.tables.firstMatch : app.scrollViews.firstMatch
         XCTAssertTrue(scroll.waitForExistence(timeout: 5))
         scroll.swipeDown()
 
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: title)
-        expectation(for: gone, evaluatedWith: pinnedPrompt)
         waitForExpectations(timeout: 5)
 
         // Dragging upward scrolls back down and brings the session ribbon back.
@@ -81,11 +80,12 @@ final class PromptTitleRibbonTests: XCTestCase {
         let (app, title) = launch()
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.value as? String, "Collapsed")
-        XCTAssertFalse(app.buttons["chat-pinned-prompt"].exists)
 
         title.tap()
         XCTAssertTrue(app.buttons[goToPrompt].waitForExistence(timeout: 5))
         XCTAssertEqual(title.value as? String, "Expanded")
+        // Opening the prompt panel hides the sticky prompt bar underneath.
+        XCTAssertFalse(app.buttons["chat-pinned-prompt"].exists)
 
         app.buttons[goToPrompt].tap()
         XCTAssertTrue(app.buttons[goToPrompt].waitForNonExistence(timeout: 5))

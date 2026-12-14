@@ -73,7 +73,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var allTurns: [ArraySlice<Entry>] = []
     private var interactionStates: [EntryId: InteractionReply] = [:]
     private var chatPictures: [GalleryPicture] = []
-    private var latestPromptRowID: String?
+    private var promptAnchors: [(rowID: String, turnId: EntryId, text: String)] = []
     /// Secrets commands asked for, kept once seen so an answered card shows
     /// its receipt until the chat is left.
     private var askedSecrets: [Home.Secret] = []
@@ -213,7 +213,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
     func showTopBars() {
         topBars.show()
-        chrome?.update(away: chrome?.away ?? false, promptAbove: chrome?.promptAbove ?? false, topBarsHidden: false)
+        chrome?.update(away: chrome?.away ?? false, stickyPrompt: chrome?.stickyPrompt, topBarsHidden: false)
     }
 
     func scrollToBottom(animated: Bool) {
@@ -285,7 +285,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
         var nextIDs: [String] = []
         var nextRows: [String: RowModel] = [:]
-        var nextLatestPromptID: String?
+        var nextPromptAnchors: [(rowID: String, turnId: EntryId, text: String)] = []
 
         func append(_ id: String, _ kind: ItemKind, signature: Int) {
             nextIDs.append(id)
@@ -314,8 +314,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 append(id, .divider, signature: config.filter.promptsOnly ? 1 : 0)
             case let .prompt(turnId, text, isLatest, collapsedMeta, spoken):
                 let id = "prompt/\(turnId)"
-                if isLatest { nextLatestPromptID = id }
                 let brief = transcript.brief(turnId)
+                let pinned = ChatChromeState.prompt(text, brief: brief != nil).pinned
+                nextPromptAnchors.append((rowID: id, turnId: turnId, text: pinned))
                 let peeked = config.filter.isPeeked(turnId)
                 var h = Hasher()
                 h.combine(text); h.combine(isLatest); h.combine(collapsedMeta); h.combine(spoken)
@@ -440,7 +441,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
         }
         let rearranged = nextIDs != oldIDs
-        latestPromptRowID = nextLatestPromptID
+        promptAnchors = nextPromptAnchors
 
         // Fast path: churn tick with identical transcript rows does ZERO table work!
         guard rearranged || !reconfigureIDs.isEmpty || !reloadIDs.isEmpty || (dataSource?.snapshot().numberOfItems ?? 0) == 0 else {
@@ -944,10 +945,15 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             scrollToBottom(animated: false)
         }
 
-        var promptAboveNow = false
-        if !config.filter.promptsOnly, let pid = latestPromptRowID, let ip = dataSource?.indexPath(for: pid) {
-            let rect = table.rectForRow(at: ip)
-            promptAboveNow = rect.maxY < offsetY + inset.top
+        let stickyPromptNow: StickyPrompt? = if !config.filter.promptsOnly {
+            StickyPrompt.resolve(count: promptAnchors.count, viewportTop: offsetY + inset.top) { index in
+                let anchor = promptAnchors[index]
+                guard let ip = dataSource?.indexPath(for: anchor.rowID) else { return nil }
+                let rect = table.rectForRow(at: ip)
+                return StickyPrompt.Row(turnId: anchor.turnId, text: anchor.text, minY: rect.minY, maxY: rect.maxY)
+            }
+        } else {
+            nil
         }
         topBars.update(
             offset: offsetY,
@@ -957,7 +963,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             insetBottom: inset.bottom,
             userScrolling: userScrolling
         )
-        chrome?.update(away: awayNow, promptAbove: promptAboveNow, topBarsHidden: topBars.hidden)
+        chrome?.update(away: awayNow, stickyPrompt: stickyPromptNow, topBarsHidden: topBars.hidden)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

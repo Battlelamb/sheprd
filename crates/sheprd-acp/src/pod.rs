@@ -234,8 +234,11 @@ pub(crate) fn run(request: Request, json: bool) -> Result<()> {
     if request == Request::Exchange {
         return exchange::serve();
     }
-    let cwd = std::env::current_dir()?;
-    let checkout = Checkout::find(&cwd)?;
+    // Match Pod::open and the canonical worktree root used for relative paths.
+    // On Windows Git prints a drive path with forward slashes, while the host
+    // hashes the verbatim Windows path returned by the filesystem.
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let checkout = Checkout::read(&cwd).ok_or(sheprd_memory::Error::NotInCheckout)?;
     let path = sheprd_memory::path(&checkout.common_dir)
         .context("no state directory")?
         .with_file_name("pod.sqlite3");

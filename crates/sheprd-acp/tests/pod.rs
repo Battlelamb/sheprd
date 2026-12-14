@@ -70,11 +70,14 @@ fn cli_pod_checks_only_other_chats_and_never_changes_the_index() {
             time,
         )
         .unwrap();
-    let check = |args: &[&str]| {
+    // The command must recognize the host's checkout even from a subdirectory.
+    let subdir = cwd.join("src");
+    std::fs::create_dir(&subdir).unwrap();
+    let check = |dir: &std::path::Path, args: &[&str]| {
         let output = sheprd_client::new_command(env!("CARGO_BIN_EXE_sheprd-acp"))
             .env(AGENT_CHAT_ENV, id.as_str())
             .env("XDG_STATE_HOME", &state)
-            .current_dir(cwd)
+            .current_dir(dir)
             .args(["pod", "--json"])
             .args(args)
             .output()
@@ -86,18 +89,26 @@ fn cli_pod_checks_only_other_chats_and_never_changes_the_index() {
         );
         serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout).unwrap()
     };
-    assert!(check(&["plan", "net.rs", "LIMIT"]).is_empty());
+    assert!(check(cwd, &["plan", "net.rs", "LIMIT"]).is_empty());
     assert_eq!(
-        check(&["plan", "net.rs", "TIMEOUT"])[0]["member"]["agent"],
+        check(cwd, &["plan", "net.rs", "TIMEOUT"])[0]["member"]["agent"],
         "Codex"
     );
-    let groups = check(&["groups"]);
+    let groups = check(cwd, &["groups"]);
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[1]["symbol"], "TIMEOUT");
     assert_eq!(groups[1]["members"].as_array().unwrap().len(), 2);
-    let hits = check(&["staged"]);
+    let hits = check(cwd, &["staged"]);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0]["path"], "net.rs");
+    assert_eq!(check(&subdir, &["staged"]), hits);
+    assert!(check(&subdir, &["plan", "other.rs"]).is_empty());
+    let events = check(cwd, &["status"]);
+    assert!(events.iter().any(|event| {
+        event["member"]["chat"] == me.chat
+            && std::path::Path::new(event["path"].as_str().unwrap())
+                == std::path::Path::new("src/other.rs")
+    }));
     assert_eq!(run(&["ls-files", "-s"]), before);
 }
 

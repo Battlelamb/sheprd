@@ -187,6 +187,7 @@ impl SheprdWindow {
         // listener, Escape would leave focus in a panel or bar it reached.
         div()
             .size_full()
+            .capture_key_down(cx.listener(Self::suggestion_key))
             .capture_key_down(cx.listener(Self::chrome_focus_key))
             .child(content)
             .into_any_element()
@@ -436,6 +437,7 @@ impl SheprdWindow {
         }
         root.extend(self.render_tab_ghost(cx));
         root.extend(self.render_core_note(cx).map(IntoElement::into_any_element));
+        root.extend(self.unanchored_suggestions(cx));
         root.extend(self.render_toasts(window, cx));
         root.extend(self.render_agent_interactions(window, cx));
         root.extend(self.render_file_transfer(window, cx));

@@ -593,7 +593,6 @@ impl SheprdWindow {
                     Page::Install
                         | Page::AgentSkill
                         | Page::AppRename
-                        | Page::WelcomeBack
                         | Page::VersionMismatch
                         | Page::OpenCheckout
                         | Page::OpenLink
@@ -783,8 +782,6 @@ impl SheprdWindow {
             panel = panel.child(self.render_agent_skill_offer(cx));
         } else if page == Page::AppRename {
             panel = panel.child(self.render_app_rename_offer(cx));
-        } else if page == Page::WelcomeBack {
-            panel = panel.child(self.render_welcome_back(cx));
         } else if page == Page::VersionMismatch {
             panel = panel.child(self.render_version_mismatch(cx));
         } else if page == Page::WorktreeScript {

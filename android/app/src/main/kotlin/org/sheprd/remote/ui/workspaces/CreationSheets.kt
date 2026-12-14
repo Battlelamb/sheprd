@@ -66,6 +66,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -189,6 +190,7 @@ fun NewWorkspaceSheet(
     fleet: FleetController,
     initialDevice: String? = null,
     initialFolder: String? = null,
+    initialPrompt: String = "",
     /** Where the person stands, so the workspace opens by itself only if they stay. */
     origin: String = "",
     onDismiss: () -> Unit,
@@ -221,7 +223,7 @@ fun NewWorkspaceSheet(
     var editedBranch by remember { mutableStateOf<String?>(null) }
     var preference by remember { mutableStateOf(recent?.workspace?.backend) }
     var terminal by remember { mutableStateOf(recent?.workspace?.terminal) }
-    var wantsShell by remember { mutableStateOf(recent?.workspace?.opens == "shell") }
+    var wantsShell by remember { mutableStateOf(initialPrompt.isEmpty() && recent?.workspace?.opens == "shell") }
     val backend = options?.backend(preference)
     var sources by remember(selectedDevice, folder) { mutableStateOf<NewSources?>(null) }
     val shell = wantsShell && (backend != null || sources != null) && backend != WorktreeBackend.T3
@@ -251,7 +253,7 @@ fun NewWorkspaceSheet(
     val slug = GitHubTextSanitizer.slug(title)
     val branch = editedBranch ?: if (slug.isEmpty()) proposedBranch else "worktree/$slug"
     var selectedAgent by remember { mutableStateOf("") }
-    var prompt by remember { mutableStateOf("") }
+    var prompt by rememberSaveable { mutableStateOf(initialPrompt) }
     var terminalPrompt by remember { mutableStateOf("") }
     val promptsTerminal = terminalAgent != null && backend == WorktreeBackend.CORE
     // Sent with the first prompt; uploaded when Create is tapped.

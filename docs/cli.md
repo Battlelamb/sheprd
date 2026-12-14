@@ -936,15 +936,17 @@ Review services, or under `[[reviews.services]]` in `config-gpui.toml`.
 | Command | What it does |
 | --- | --- |
 | `suggest [list]` | The suggestions waiting, newest first: key, title, what taking it does, age, and why. Exits 4 when there are none |
-| `suggest add TITLE (--prompt TEXT [--agent AGENT] \| --open SECTION) [--reason TEXT] [--key KEY]` | Offer a suggestion in the status bar's suggestions chip and the next Welcome back card. Taking it starts a chat with AGENT (else Claude when the window offers it, else the first agent offered) whose first prompt is TEXT (at most 8 KB), or shows an activity bar SECTION, as `ui panel` names them. One with the same KEY replaces it. Not offered while KEY was dismissed in the last day or command suggestions are off; the answer says so |
+| `suggest add TITLE (--prompt TEXT [--agent AGENT] \| --open SECTION) [--reason TEXT] [--key KEY]` | Offer a suggestion behind the status bar lightbulb. Taking it starts a chat with AGENT (else Claude when the window offers it, else the first agent offered) whose first prompt is TEXT (at most 8 KB), or shows an activity bar SECTION, as `ui panel` names them. One with the same KEY replaces it. Not offered while KEY was dismissed in the last day or command suggestions are off; the answer says so |
 | `suggest dismiss KEY` | Withdraw it; KEY is not suggested again for a day |
-| `suggest show` | Show the waiting suggestions in the window's Welcome back card. Exits 4 when there are none |
+| `suggest show` | Open the suggestions list, even when the status bar is hidden. Use Up and Down to select, Enter to accept, and Escape to close. Exits 4 when there are none |
 
 Suggestions propose what to do next outside any prompt, each with why it is
 offered and one action. Besides those scripts and agents add, Sheprd offers
-two itself. After four hours away, the first input in a window shows a Welcome
-back card suggesting a chat that says what needs you, looking at the pull
-requests you worked on in the past day. When today's tokens across every
+two itself. After four hours away, the first input in a window adds a
+suggestion to review the past day's pull requests with an agent. The status
+bar lightbulb wiggles once unless motion is reduced. It stays amber until
+you open the list. Nothing opens automatically or takes keyboard focus.
+When today's tokens across every
 machine reach twice a usual day's (the average of the week's days with usage,
 read every 15 minutes from [Traces](traces.md)), it suggests the Usage
 section. **Later** hides a suggestion for four hours; dismissing it keeps its

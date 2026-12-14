@@ -16,6 +16,9 @@ local SHEPRD = "provider:sheprd"
 local WIDTH = 720
 local HEIGHT = 500
 local WHERE = 250
+local CONTROL_HEIGHT = 30
+local TAB_HEIGHT = 28
+local BACKEND_HEIGHT = 26
 
 local function send(what: string, extra: { [string]: any }?)
 	local msg = { new_worktree = what }
@@ -29,19 +32,59 @@ local function caption(text: string)
 	return ui.text { text, size = "small", tone = "muted" }
 end
 
--- A pill that sends `msg` to Sheprd, marked when `on`.
-local function pill(label: string, on: boolean, enabled: boolean, msg: any, theme: any, hint: string?)
+-- One segment inside a segmented control track, marked when `on`.
+local function segment(
+	label: string,
+	count: number?,
+	on: boolean,
+	enabled: boolean,
+	msg: any,
+	theme: any,
+	height: number,
+	radius: number,
+	pad_x: number,
+	hint: string?
+)
 	return ui.row {
-		align = "center", shrink = false, tooltip = hint,
+		class = if not on and enabled then "nw-seg" else nil,
+		align = "center", height = height, shrink = false, tooltip = hint,
 		cursor = if enabled then "pointer" else nil,
 		msg = if enabled then msg else nil, to = if enabled then SHEPRD else nil,
 		style = {
-			padding = { x = 8, y = 3 }, radius = 6, border = "all",
-			border_color = if on then theme.accent else theme.active,
-			background = if on then theme.active else nil,
+			gap = 5, padding = { x = pad_x }, radius = radius, border = "all",
+			border_color = if on then theme.accent else "#00000000",
+			background = if on then theme.surface else nil,
+			shadow = if on then "small" else nil,
 			opacity = if enabled or on then 1 else 0.45,
 		},
-		ui.text { label, size = "small" },
+		ui.text {
+			label,
+			weight = if on then "semibold" else "medium",
+			tone = if on then nil else "muted",
+		},
+		if count ~= nil then ui.text { tostring(count), size = "small", tone = "muted" } else false,
+	}
+end
+
+-- A footer button on the dialog's control scale, following `theme.font_size`.
+local function action_button(label: string, primary: boolean, disabled: boolean, msg: any, theme: any)
+	return ui.row {
+		class = if disabled then nil elseif primary then "nw-btn-primary" else "nw-btn-cancel",
+		align = "center", justify = "center", height = CONTROL_HEIGHT, shrink = false,
+		cursor = if disabled then nil else "pointer",
+		msg = if disabled then nil else msg,
+		to = if disabled then nil else SHEPRD,
+		style = {
+			padding = { x = if primary then 16 else 13 }, radius = 6, border = "all",
+			border_color = if primary then theme.accent else theme.active,
+			background = if primary then theme.accent else nil,
+			opacity = if disabled then 0.45 else 1,
+		},
+		ui.text {
+			label,
+			weight = if primary then "semibold" else "medium",
+			style = if primary then { color = theme.on_accent or theme.background } else nil,
+		},
 	}
 end
 
@@ -65,7 +108,8 @@ end
 
 local function host_row(host: any, theme: any)
 	return ui.row {
-		class = "nw-host", align = "center", gap = "small", height = 26, shrink = false,
+		class = if not host.picked and host.online then "nw-host" else nil,
+		align = "center", gap = "small", height = 28, shrink = false,
 		cursor = if host.online then "pointer" else nil,
 		-- A new machine a cloud provider makes has an index, not an id.
 		msg = if not host.online then nil
@@ -73,7 +117,7 @@ local function host_row(host: any, theme: any)
 			else send("host", { id = host.id }),
 		to = if host.online then SHEPRD else nil,
 		style = {
-			padding = { x = 6 }, radius = 6,
+			padding = { x = 7 }, radius = 6,
 			border = if host.picked then "all" else nil,
 			border_color = if host.picked then theme.accent else nil,
 			background = if host.picked then theme.active else nil,
@@ -136,12 +180,13 @@ local function base(nw: any, theme: any)
 			side = "bottom", align = "start", gap = 4, width = WHERE,
 			content = ui.column { scroll = true, height = 220, ui.column(rows) },
 			ui.row {
-				align = "center", gap = "small", height = 28,
+				class = if picked.enabled then "nw-control" else nil,
+				align = "center", gap = "small", height = CONTROL_HEIGHT,
 				cursor = if picked.enabled then "pointer" else nil,
 				msg = if picked.enabled then send("base_list") else nil,
 				to = if picked.enabled then SHEPRD else nil,
 				style = {
-					padding = { x = 8 }, radius = 6, border = "all", border_color = theme.active,
+					padding = { x = 9 }, radius = 6, border = "all", border_color = theme.active,
 					opacity = if picked.enabled then 1 else 0.45,
 				},
 				ui.row { grow = true, ui.text { picked.label, truncate = true } },
@@ -154,15 +199,24 @@ local function base(nw: any, theme: any)
 end
 
 local function backends(nw: any, theme: any)
-	local row = { wrap = true, gap = "small" }
+	local track = {
+		align = "center", wrap = true, hug = true,
+		style = {
+			gap = 2, padding = 2, radius = 7,
+			background = "secondary", border = "all", border_color = theme.active,
+		},
+	}
 	for _, backend in nw.backends do
-		table.insert(row, pill(backend.label, backend.on, backend.enabled, send("backend", { key = backend.key }), theme))
+		table.insert(track, segment(
+			backend.label, nil, backend.on, backend.enabled,
+			send("backend", { key = backend.key }), theme, BACKEND_HEIGHT, 5, 11
+		))
 	end
 	local hint = nw.backend_hint or nw.t3_note
 	return ui.column {
 		gap = "small",
 		caption(nw.captions.backend),
-		ui.row(row),
+		ui.row(track),
 		if hint then caption(hint) else false,
 	}
 end
@@ -172,7 +226,8 @@ local function tiles(line: any, theme: any)
 	table.insert(row, ui.row { width = 64, shrink = false, ui.text { line.label, size = "small", tone = "muted" } })
 	for _, tile in line.tiles do
 		table.insert(row, ui.row {
-			width = 30, height = 30, shrink = false, align = "center", justify = "center",
+			class = if not tile.on then "nw-control" else nil,
+			width = CONTROL_HEIGHT, height = CONTROL_HEIGHT, shrink = false, align = "center", justify = "center",
 			cursor = "pointer", tooltip = tile.label,
 			msg = send("landing", { key = tile.key }), to = SHEPRD,
 			style = {
@@ -199,15 +254,21 @@ local function landing(nw: any, theme: any)
 end
 
 local function tabs(nw: any, theme: any)
-	local row = { align = "center", gap = "small" }
+	local track = {
+		align = "center", shrink = false,
+		style = {
+			gap = 2, padding = 2, radius = 8,
+			background = "secondary", border = "all", border_color = theme.active,
+		},
+	}
 	for _, tab in nw.tabs do
-		local label = tab.label
-		if tab.count then
-			label = label .. "  " .. tostring(tab.count)
-		end
-		table.insert(row, pill(label, tab.selected, tab.enabled and (not tab.selected or nw.review ~= nil), send("tab", { key = tab.key }), theme, tab.hint))
+		local clickable = tab.enabled and (not tab.selected or nw.review ~= nil)
+		table.insert(track, segment(
+			tab.label, tab.count, tab.selected, clickable,
+			send("tab", { key = tab.key }), theme, TAB_HEIGHT, 6, 10, tab.hint
+		))
 	end
-	return ui.row(row)
+	return ui.row(track)
 end
 
 local function source(nw: any, theme: any)
@@ -219,10 +280,10 @@ local function source(nw: any, theme: any)
 		gap = "small",
 		caption(nw.captions.source),
 		ui.row {
-			class = "nw-host", align = "center", gap = "small", height = 28,
+			class = "nw-control", align = "center", gap = "small", height = CONTROL_HEIGHT,
 			cursor = "pointer", tooltip = review.label,
 			msg = send("tab", { key = review.key }), to = SHEPRD,
-			style = { padding = { x = 8 }, radius = 6, border = "all", border_color = theme.active },
+			style = { padding = { x = 9 }, radius = 6, border = "all", border_color = theme.active },
 			ui.icon { "chevron-left", size = "small", tone = "muted" },
 			ui.row { grow = true, ui.text { review.label, truncate = true } },
 			caption(nw.captions.back),
@@ -271,7 +332,7 @@ local function form(nw: any, theme: any, session: number, typed: boolean)
 				change = send("branch"), to = SHEPRD,
 				submit = send("submit"),
 			} else ui.row {
-				height = 28, align = "center", tooltip = nw.branch.value,
+				height = CONTROL_HEIGHT, align = "center", tooltip = nw.branch.value,
 				ui.text { nw.branch.value, truncate = true, style = { font = "mono" } },
 			},
 		},
@@ -318,18 +379,14 @@ return mod {
 		local session = nw.session
 		local typed = state.session == session and (state.prompt or "") ~= ""
 		local sends = typed and nw.prompt.unasked == nil and not (nw.review and nw.review.shell_only)
+		local submit_label = if nw.waiting then nw.waiting elseif sends then nw.create_send else nw.create
 		local footer = ui.row {
-			align = "center", gap = "small", shrink = false,
-			style = { padding = { x = 16, y = 12 }, border = "top", border_color = theme.active },
+			align = "center", gap = "normal", shrink = false,
+			style = { padding = { x = 16, y = 11 }, border = "top", border_color = theme.active },
 			if nw.listing then ui.row { grow = true, ui.text { nw.captions.choose, size = "small", tone = "muted", truncate = true } }
 				else ui.row { grow = true, tooltip = nw.creates, ui.text { nw.folder, size = "small", tone = "muted", truncate = true } },
-			ui.button { nw.captions.cancel, variant = "ghost", msg = send("cancel"), to = SHEPRD },
-			if not nw.listing then ui.button {
-				if nw.waiting then nw.waiting elseif sends then nw.create_send else nw.create,
-				variant = "primary",
-				disabled = not nw.armed,
-				msg = send("submit"), to = SHEPRD,
-			} else false,
+			action_button(nw.captions.cancel, false, false, send("cancel"), theme),
+			if not nw.listing then action_button(submit_label, true, not nw.armed, send("submit"), theme) else false,
 		}
 		return ui.overlay {
 			open = true, place = "center", backdrop = true,

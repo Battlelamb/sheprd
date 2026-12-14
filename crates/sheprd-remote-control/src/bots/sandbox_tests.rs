@@ -2,7 +2,7 @@ use super::{
     Backend, Error, acp,
     credentials::Credentials,
     proxy::{AuthProxy, is_allowed_inference_path},
-    sandbox::{self, NetworkPolicy},
+    sandbox,
 };
 use secrecy::SecretString;
 use sheprd_chat_protocol::Agent;
@@ -342,7 +342,7 @@ done
         &[],
         false,
         true,
-        NetworkPolicy::DenyAll,
+        sandbox::NetworkPolicy::DenyAll,
         false,
         true,
     )
@@ -457,7 +457,7 @@ fn os_sandbox_restricts_network_to_proxy_port_only() {
         &[],
         false,
         false,
-        NetworkPolicy::LoopbackPortOnly(allowed_port),
+        sandbox::NetworkPolicy::LoopbackPortOnly(allowed_port),
         true,
         true,
     )

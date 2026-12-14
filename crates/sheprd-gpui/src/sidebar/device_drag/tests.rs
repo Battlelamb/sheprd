@@ -4,7 +4,7 @@ use super::landing;
 use crate::{
     SheprdWindow,
     reorder::{Beside, LIFT_DELAY},
-    sidebar::layout_tests::{fixture_window, full_draw, snapshot},
+    sidebar::layout_tests::{fixture_window, full_draw, reveal_in_spaces, snapshot},
 };
 use gpui::{Entity, Modifiers, MouseButton, VisualTestContext, point, px, size};
 use sheprd_client::ConnectTarget;
@@ -182,15 +182,9 @@ fn a_header_pressed_in_a_scrolled_list_stays_under_the_pointer(cx: &mut gpui::Te
     cx.simulate_resize(size(px(800.), px(600.)));
     draw(cx);
     draw(cx);
-    // Scroll until the last device's header is in view.
-    view.update(cx, |view, _| {
-        view.sidebar_scroll[0].set_offset(point(px(0.), px(-1_000_000.)))
-    });
-    draw(cx);
-    draw(cx);
+    let header = reveal_in_spaces(&view, cx, "host-ssh:c");
     let offset = view.read_with(cx, |view, _| view.sidebar_scroll[0].offset().y);
     assert!(offset < px(0.), "the list must scroll for this test");
-    let header = cx.debug_bounds("host-ssh:c").unwrap();
     let held = point(header.center().x, header.top() + px(5.));
     cx.simulate_mouse_down(held, MouseButton::Left, Modifiers::default());
     cx.executor().advance_clock(LIFT_DELAY);

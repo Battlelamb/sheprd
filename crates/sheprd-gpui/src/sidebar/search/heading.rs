@@ -196,7 +196,9 @@ impl SheprdWindow {
             (Some(style), Some(appearance)) => (
                 style.frame(field, &appearance, focused, look.mark),
                 look.inset().max(8.),
-                4.,
+                // Keep the same row budget across desktops. Taller native
+                // fields use the space reserved for the Mac focus ring.
+                (36. - style.height()) / 2.,
             ),
             _ => (look.field_frame(field, open, theme), look.inset(), 0.),
         };

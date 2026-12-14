@@ -8,12 +8,29 @@ type Props = {
 	pos: string?,
 	selected: boolean?,
 	unread: boolean?,
+	status: string?,
 	rail: string?,
+	stack: string?,
+	grow: boolean?,
 	theme: any,
 	msg: any?,
 	to: any?,
 	context: any?,
 }
+
+-- The status bar's color for `status`: none for an idle agent with nothing
+-- unread, whose bar keeps its room empty; an unread idle one reads as done.
+local function rail_for(status: string?, unread: boolean, theme: any): string?
+	local colors = theme.status or {}
+	if status == "blocked" then
+		return colors.blocked or theme.danger
+	elseif status == "working" then
+		return colors.working or theme.warning
+	elseif status == "done" or unread then
+		return colors.done or theme.success
+	end
+	return nil
+end
 
 local LIFT_SHADOW = "0 1px 2px #0000000f, 0 3px 10px #00000014"
 
@@ -34,6 +51,8 @@ local function frame(look: string, selected: boolean, pos: string, theme: any)
 	local wrap: any, radius: any, pad_y = { x = 8, y = 3 }, 12, 8
 	if look == "compact" then
 		wrap, radius, pad_y = { x = 8, y = 2 }, 10, 5
+	elseif look == "tile" then
+		wrap, pad_y = { x = 0, y = 0 }, 10
 	elseif look == "grouped" then
 		local first = pos == "single" or pos == "first"
 		local last = pos == "single" or pos == "last"
@@ -58,11 +77,14 @@ return component {
 	description = "An agent of the Agents panel as the Android app draws it: a borderless tinted card with a status bar at its leading edge and an unread dot at its trailing edge; the selected card lifts on the editor's background.",
 	when = "For each agent of the Agents panel, with its title, preview and details as children.",
 	props = {
-		["look"] = "\"cards\", \"grouped\", \"compact\" or \"flat\", from the sidebar layout",
+		["look"] = "\"cards\", \"grouped\", \"compact\" or \"flat\", from the sidebar layout, or \"tile\" for a grid or board, with no outer margin",
 		["pos"] = "\"single\", \"first\", \"middle\" or \"last\" in its section, for the grouped look",
 		["selected"] = "whether it is the focused agent",
 		["unread"] = "whether it has news the person has not read",
-		["rail"] = "the status bar's color; none leaves its room empty",
+		["status"] = "the agent's status, which colors the status bar: none when idle",
+		["rail"] = "the status bar's color, over the one `status` gives",
+		["stack"] = "a gap (\"none\", \"small\", \"normal\") to stack the children in a column beside the bar; without it they sit in its row",
+		["grow"] = "whether the card fills its row (true)",
 		["theme"] = "`app.sheprd_theme`, for the colors",
 		["msg"] = "what a click sends",
 		["to"] = "where the click goes",
@@ -75,18 +97,34 @@ return component {
 		local wrap, style = frame(props.look or "flat", props.selected == true, props.pos or "single", theme)
 		style.gap = 9
 		-- No `gap` prop: one would override the style's gap, even "none".
+		local grow = props.grow ~= false
 		local row: any = {
 			class = "mf-agent-card",
-			grow = true,
+			grow = grow,
+			shrink = if grow then nil else false,
 			align = "stretch",
 			msg = props.msg,
 			to = props.to,
 			context = props.context,
 			style = style,
-			ui.row { width = 3, shrink = false, style = { radius = 2, background = props.rail, margin = { y = 2 } } },
+			-- Only on a board: a cursor makes a pointer handler, which the
+			-- scrolled Agents list must not attach.
+			cursor = if props.look == "tile" then "pointer" else nil,
+			ui.row {
+				width = 3,
+				shrink = false,
+				style = { radius = 2, background = props.rail or rail_for(props.status, props.unread == true, theme), margin = { y = 2 } },
+			},
 		}
+		local content: any = row
+		if props.stack then
+			content = { grow = true, gap = props.stack }
+		end
 		for _, child in ipairs(props :: any) do
-			table.insert(row, child)
+			table.insert(content, child)
+		end
+		if props.stack then
+			table.insert(row, ui.column(content))
 		end
 		table.insert(row, ui.column {
 			width = 6,
@@ -96,6 +134,6 @@ return component {
 				ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } }
 			else false,
 		})
-		return ui.column { grow = true, gap = "none", style = { padding = wrap }, ui.row(row) }
+		return ui.column { grow = grow, shrink = if grow then nil else false, gap = "none", style = { padding = wrap }, ui.row(row) }
 	end,
 }

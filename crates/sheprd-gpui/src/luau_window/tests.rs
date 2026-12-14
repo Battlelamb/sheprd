@@ -265,6 +265,7 @@ mod details;
 mod devices;
 mod fleet_table;
 mod focus;
+mod host_scope;
 mod keys;
 mod layouts;
 mod new_worktree;

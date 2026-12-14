@@ -50,6 +50,10 @@ pub fn claude_args(prompt: &str) -> Vec<OsString> {
 /// [`claude_args`] when the full rendered prompt is piped on standard input,
 /// keeping session excerpts out of process arguments and OS command-line limits.
 pub fn claude_stdin_args() -> Vec<OsString> {
+    claude_output_args("text")
+}
+
+fn claude_output_args(format: &str) -> Vec<OsString> {
     [
         "-p",
         "--tools",
@@ -59,7 +63,7 @@ pub fn claude_stdin_args() -> Vec<OsString> {
         "user",
         "--strict-mcp-config",
         "--output-format",
-        "text",
+        format,
     ]
     .iter()
     .map(OsString::from)
@@ -86,6 +90,22 @@ pub fn naming_agent(name: &str) -> Option<Agent> {
     })
 }
 
+/// Phone summaries try Codex for Codex chats and otherwise use Claude.
+pub fn summary_agent(name: &str) -> Agent {
+    naming_agent(name)
+        .filter(|agent| *agent == Agent::Codex)
+        .unwrap_or(Agent::Claude)
+}
+
+/// Summaries can fall back to Claude if Codex gives no answer.
+pub fn ask_summary(
+    agent: Agent,
+    prompt: &str,
+    cancelled: &AtomicBool,
+) -> Result<String, Unanswered> {
+    run_candidates(summary_candidates(agent), prompt, WAIT, cancelled)
+}
+
 /// Why [`ask_agent`] got no answer: the last agent run, and its failure.
 #[derive(Debug)]
 pub struct Unanswered {
@@ -110,11 +130,44 @@ pub fn ask_agent(agent: Agent, prompt: &str, cancelled: &AtomicBool) -> Result<S
 
 /// A program [`ask_agent`] may run, and how its answer comes.
 struct Candidate {
-    /// The agent it runs. Codex prints its events ([`codex::read`]); the
-    /// others, the answer alone.
-    agent: Agent,
+    output: Output,
     program: OsString,
     args: Vec<OsString>,
+}
+
+#[derive(Clone, Copy)]
+enum Output {
+    ClaudeJson,
+    CodexEvents,
+    Text(Agent),
+}
+
+impl Output {
+    fn agent(self) -> Agent {
+        match self {
+            Self::CodexEvents => Agent::Codex,
+            Self::ClaudeJson => Agent::Claude,
+            Self::Text(agent) => agent,
+        }
+    }
+}
+
+/// Summary providers in order of preference.
+fn summary_candidates(agent: Agent) -> Vec<Candidate> {
+    let mut candidates = Vec::new();
+    if agent == Agent::Codex {
+        candidates.push(Candidate {
+            output: Output::CodexEvents,
+            program: "codex".into(),
+            args: codex_stdin_args(),
+        });
+    }
+    candidates.push(Candidate {
+        output: Output::ClaudeJson,
+        program: "claude".into(),
+        args: claude_output_args("json"),
+    });
+    candidates
 }
 
 /// Keep excerpts on stdin, out of process listings. Only use agents that
@@ -146,7 +199,11 @@ fn naming_candidate(agent: Agent) -> Option<Candidate> {
         _ => return None,
     };
     Some(Candidate {
-        agent,
+        output: if agent == Agent::Codex {
+            Output::CodexEvents
+        } else {
+            Output::Text(agent)
+        },
         program: agent.name().into(),
         args,
     })
@@ -164,7 +221,7 @@ pub fn run_first(
     cancelled: &AtomicBool,
 ) -> Result<String, Error> {
     let candidates = candidates.into_iter().map(|(program, args)| Candidate {
-        agent: Agent::Claude,
+        output: Output::Text(Agent::Claude),
         program,
         args,
     });
@@ -183,14 +240,14 @@ fn run_candidates(
         error: Error::NoAgent,
     };
     for candidate in candidates {
-        let agent = candidate.agent;
+        let agent = candidate.output.agent();
         if cancelled.load(Ordering::Acquire) {
             let error = Error::Cancelled;
             return Err(Unanswered { agent, error });
         }
         match run_one(candidate, input, wait, cancelled) {
             Ok(answer) => return Ok(answer),
-            Err(error @ (Error::NoAgent | Error::Failed | Error::Empty)) => {
+            Err(error @ (Error::NoAgent | Error::Failed | Error::Api(_) | Error::Empty)) => {
                 last = Unanswered { agent, error };
             }
             Err(error) => return Err(Unanswered { agent, error }),
@@ -202,7 +259,7 @@ fn run_candidates(
 /// `candidate`'s answer, or [`Error::NoAgent`] when it is not installed.
 fn run_one(
     Candidate {
-        agent,
+        output,
         program,
         args,
     }: Candidate,
@@ -221,7 +278,7 @@ fn run_one(
     // A user service's or a desktop app's `PATH` is bare; the login
     // shell's finds the agents the user's own shell runs.
     crate::login_env::apply(&mut command);
-    if agent == Agent::Copilot {
+    if output.agent() == Agent::Copilot {
         // Keep session files and user MCP configuration out of this run.
         command.env("COPILOT_HOME", folder.path());
     }
@@ -236,13 +293,7 @@ fn run_one(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     match command.spawn() {
-        Ok(child) => answer(
-            child,
-            input.to_owned(),
-            agent == Agent::Codex,
-            wait,
-            cancelled,
-        ),
+        Ok(child) => answer(child, input.to_owned(), output, wait, cancelled),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(Error::NoAgent),
         Err(error) => Err(Error::Start(error)),
     }
@@ -251,7 +302,7 @@ fn run_one(
 fn answer(
     mut child: std::process::Child,
     input: String,
-    events: bool,
+    format: Output,
     wait: Duration,
     cancelled: &AtomicBool,
 ) -> Result<String, Error> {
@@ -267,7 +318,7 @@ fn answer(
     if let Some(stdout) = child.stdout.take() {
         let acted = acted.clone();
         thread::spawn(move || {
-            if events {
+            if matches!(format, Output::CodexEvents) {
                 let _ = sender.send(codex::read(stdout, &acted));
                 return;
             }
@@ -300,15 +351,39 @@ fn answer(
     // What it started and left running would hold the output open.
     end_group(&child);
     let bytes = output.recv_timeout(DRAIN).unwrap_or_default();
-    if !status.success() || acted.load(Ordering::Acquire) {
+    if acted.load(Ordering::Acquire) {
         return Err(Error::Failed);
     }
-    let text =
-        sheprd_chat_protocol::excerpt::one_line(&String::from_utf8_lossy(&bytes), MAX_ANSWER_CHARS);
+    let answer = match format {
+        Output::ClaudeJson => claude_result(&bytes, status.success())?,
+        _ if !status.success() => return Err(Error::Failed),
+        _ => String::from_utf8_lossy(&bytes).into_owned(),
+    };
+    let text = sheprd_chat_protocol::excerpt::one_line(&answer, MAX_ANSWER_CHARS);
     if text.is_empty() {
         return Err(Error::Empty);
     }
     Ok(text)
+}
+
+/// Claude can exit unsuccessfully with a structured result, or report
+/// is_error alongside subtype "success". Never forward its raw diagnostics.
+fn claude_result(bytes: &[u8], success: bool) -> Result<String, Error> {
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        is_error: bool,
+        api_error_status: Option<u16>,
+        result: Option<String>,
+    }
+
+    let reply: Reply = serde_json::from_slice(bytes).map_err(|_| Error::Failed)?;
+    if !success || reply.is_error {
+        return Err(match reply.api_error_status {
+            Some(status @ 400..=599) => Error::Api(status),
+            _ => Error::Failed,
+        });
+    }
+    reply.result.ok_or(Error::Empty)
 }
 
 /// Kills what is left of the agent's process group. Windows has none here;

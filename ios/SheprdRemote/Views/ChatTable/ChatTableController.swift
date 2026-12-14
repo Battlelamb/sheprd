@@ -266,7 +266,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
     private func readModel() {
         guard isViewLoaded else { return }
-        guard let raw = store.transcript else { return }
+        guard let raw = store.displayedTranscript else { return }
         let transcript = model.fleet.chat(raw, for: key)
         let outgoing = store.outgoing
         let computerName = model.shownComputers.first { $0.device == key.device }?.name ?? "your computer"
@@ -296,8 +296,13 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             var h = Hasher()
             h.combine(snapshot.hidden)
             append("banner/loadMore", .loadMore(nextCount: min(snapshot.hidden, 10), hidden: snapshot.hidden), signature: h.finalize())
-        } else if transcript.truncated {
-            append("banner/truncated", .truncated, signature: 1)
+        } else if transcript.truncated, !transcript.entries.isEmpty, store.history.state != .complete {
+            var h = Hasher()
+            h.combine(store.history.state)
+            h.combine(store.history.entries.count)
+            h.combine(config.filter.promptsOnly)
+            h.combine(store.cursor != nil)
+            append("banner/truncated", .truncated, signature: h.finalize())
         }
 
         var hasReview = false
@@ -442,6 +447,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             return
         }
 
+        // When a page arrives in a short chat, following the bottom would
+        // hide the messages just requested. Keep the old first row in view.
+        let anchor = oldIDs.first { !$0.hasPrefix("banner/") }
+        let prepended = rearranged && oldIDs.first?.hasPrefix("banner/") == true
+            && table.indexPathsForVisibleRows?.contains(where: { $0.row == 0 }) == true
+            && anchor != nextIDs.first(where: { !$0.hasPrefix("banner/") })
         let wasAtLatest = atLatest
         orderedIDs = nextIDs
         rowsByID = nextRows
@@ -457,7 +468,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             if !toReload.isEmpty { ds.reloadItems(toReload) }
             if !toReconfigure.isEmpty { ds.reconfigureItems(toReconfigure) }
             let animate = didInitialScroll && table.window != nil && !UIAccessibility.isReduceMotionEnabled
-            dataSource.apply(ds, animatingDifferences: animate)
+            dataSource.apply(ds, animatingDifferences: animate && !prepended)
         } else if !reconfigureIDs.isEmpty || !reloadIDs.isEmpty {
             var ds = dataSource.snapshot()
             if !reloadIDs.isEmpty { ds.reloadItems(reloadIDs) }
@@ -469,6 +480,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         if !didInitialScroll, !orderedIDs.isEmpty, table.bounds.height > 0 {
             didInitialScroll = true
             scrollToBottom(animated: false)
+        } else if prepended, !userScrolling, let anchor, let path = dataSource.indexPath(for: anchor) {
+            table.scrollToRow(at: path, at: .bottom, animated: false)
+            updateScrollChrome()
         } else if wasAtLatest, !userScrolling {
             scrollToBottom(animated: false)
         } else {
@@ -714,10 +728,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
 
         case .truncated:
-            return hostedCell(table, indexPath, id: id) {
-                Label("Older messages stay on the computer", systemImage: "clock.arrow.circlepath")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+            return hostedCell(table, indexPath, id: id) { historyButton(promptsOnly: config.filter.promptsOnly) }
 
         case let .secret(secret, asked):
             return hostedCell(table, indexPath, id: id) {

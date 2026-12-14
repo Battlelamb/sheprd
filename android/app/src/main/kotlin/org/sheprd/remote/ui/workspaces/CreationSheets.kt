@@ -82,7 +82,6 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.AgentChoice
 import org.sheprd.github.GitHubTextSanitizer
 import org.sheprd.github.WorktreeItem
-import org.sheprd.model.ChatStart
 import org.sheprd.model.NewOptions
 import org.sheprd.model.NewSources
 import org.sheprd.model.WorktreeBackend
@@ -255,6 +254,8 @@ fun NewWorkspaceSheet(
     var prompt by remember { mutableStateOf("") }
     var terminalPrompt by remember { mutableStateOf("") }
     val promptsTerminal = terminalAgent != null && backend == WorktreeBackend.CORE
+    val chatAgents = if (shell || backend == WorktreeBackend.T3) emptyList() else options?.agents.orEmpty()
+    val chatAgent = chatAgents.firstOrNull { it.id == selectedAgent }
     // Sent with the first prompt; uploaded when Create is tapped.
     var pictures by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var uploading by remember { mutableStateOf(false) }
@@ -317,6 +318,7 @@ fun NewWorkspaceSheet(
         }
     fun submit() {
         if (!ready) return
+        val start = chatAgent?.let { fleet.repository.agentStart(selectedDevice, it.id).start(it) }
         val autoOpenFrom = origin.takeUnless { createInBackground }
         busy = true
         error = null
@@ -353,13 +355,6 @@ fun NewWorkspaceSheet(
                 }
             }
             val agentId = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } }
-            val agentSettings = fleet.settings.value.agentSettings[agentId]
-            val start = if (agentSettings?.autoAccept == true || agentSettings?.mode != null) {
-                ChatStart(
-                    mode = agentSettings?.mode,
-                    autoAccept = agentSettings?.autoAccept ?: false,
-                )
-            } else null
             val request = NewWorkspaceRequest(
                 cwd = folder.trim(),
                 branch = branchName,
@@ -729,21 +724,17 @@ fun NewWorkspaceSheet(
                             )
 
                             // Agent section — branded icon tiles matching iOS AgentGrid
-                            options?.agents?.takeIf { !shell && backend != WorktreeBackend.T3 && it.isNotEmpty() }?.let { agents ->
+                            if (chatAgents.isNotEmpty()) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SectionCaption("Agent")
                                     AgentChoiceGrid(
-                                        agents = agents,
+                                        agents = chatAgents,
                                         selectedId = selectedAgent,
+                                        enabled = !busy,
                                         onSelect = { selectedAgent = it },
                                     )
-                                    // Show settings for the selected agent
-                                    agents.firstOrNull { it.id == selectedAgent }?.let { agent ->
-                                        AgentSettingsCard(
-                                            agent = agent,
-                                            repository = fleet.repository,
-                                            onSettingsChanged = {},
-                                        )
+                                    if (chatAgent != null) {
+                                        AgentSettingsCard(chatAgent, selectedDevice, fleet.repository, enabled = !busy)
                                     }
                                 }
                             }
@@ -892,9 +883,10 @@ private fun WorktreeTagPill(repo: String? = null) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentChoiceGrid(
+internal fun AgentChoiceGrid(
     agents: List<AgentChoice>,
     selectedId: String,
+    enabled: Boolean,
     onSelect: (String) -> Unit,
 ) {
     val rows = remember(agents) { agents.chunked(3) }
@@ -909,7 +901,7 @@ private fun AgentChoiceGrid(
                     Card(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { onSelect(agent.id) },
+                            .clickable(enabled = enabled) { onSelect(agent.id) },
                         shape = MaterialTheme.shapes.medium,
                         colors = CardDefaults.cardColors(
                             containerColor = if (selected) {

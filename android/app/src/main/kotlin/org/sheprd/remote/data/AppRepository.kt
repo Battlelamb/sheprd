@@ -26,10 +26,12 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.ActivityGrouping
+import org.sheprd.model.AgentChoice
 import org.sheprd.model.AgentSort
 import org.sheprd.model.AppAppearance
 import org.sheprd.model.AppFont
 import org.sheprd.model.AppTextSize
+import org.sheprd.model.ChatStart
 import org.sheprd.model.Computer
 import org.sheprd.model.Home
 import org.sheprd.model.LinkOpening
@@ -77,8 +79,6 @@ data class UserSettings(
     val githubLogin: String = "",
     val githubSection: String = "pullRequests",
     val recentAgent: String = "",
-    /** Agent preferences: mode and auto-accept settings per agent. */
-    val agentSettings: Map<String, AgentStartSetting> = emptyMap(),
     /** Computer device ids folded in the Workspaces list. */
     val collapsedComputers: Set<String> = emptySet(),
 ) {
@@ -91,10 +91,29 @@ data class UserSettings(
 }
 
 @Serializable
-data class AgentStartSetting(
+internal data class AgentStartSetting(
     val autoAccept: Boolean = false,
     val mode: String? = null,
-)
+    val model: String? = null,
+    val thoughtLevel: String? = null,
+) {
+    // Only send choices still offered, using the current computer's option IDs.
+    fun start(agent: AgentChoice): ChatStart? {
+        val mode = agent.modes.firstOrNull { it.id == this.mode }?.id
+        val model = agent.models.firstOrNull { it.id == this.model }?.id
+        val thought = agent.thoughtLevels.firstOrNull { it.id == thoughtLevel }?.id
+        if (mode == null && model == null && thought == null && !autoAccept) return null
+        return ChatStart(
+            mode = mode,
+            option = agent.modeOption.takeIf { mode != null },
+            model = model,
+            modelOption = agent.modelOption.takeIf { model != null },
+            thoughtLevel = thought,
+            thoughtOption = agent.thoughtOption.takeIf { thought != null },
+            autoAccept = autoAccept,
+        )
+    }
+}
 
 /**
  * Persists user settings, paired computers, and instant-launch cached homes/transcripts.
@@ -140,7 +159,6 @@ class AppRepository(private val context: Context) {
             githubLogin = p[KEY_GH_LOGIN] ?: "",
             githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
             recentAgent = p[KEY_RECENT_AGENT] ?: "",
-            agentSettings = p[KEY_AGENT_SETTINGS]?.let { runCatching { SheprdJson.decodeFromString(MapSerializer(String.serializer(), AgentStartSetting.serializer()), it) }.getOrNull() } ?: emptyMap(),
             collapsedComputers = p[KEY_COLLAPSED_COMPUTERS] ?: emptySet(),
         )
     }
@@ -179,7 +197,6 @@ class AppRepository(private val context: Context) {
                 githubLogin = p[KEY_GH_LOGIN] ?: "",
                 githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
                 recentAgent = p[KEY_RECENT_AGENT] ?: "",
-                agentSettings = p[KEY_AGENT_SETTINGS]?.let { runCatching { SheprdJson.decodeFromString(MapSerializer(String.serializer(), AgentStartSetting.serializer()), it) }.getOrNull() } ?: emptyMap(),
                 collapsedComputers = p[KEY_COLLAPSED_COMPUTERS] ?: emptySet(),
             )
             val next = transform(current)
@@ -213,12 +230,22 @@ class AppRepository(private val context: Context) {
             p[KEY_GH_LOGIN] = next.githubLogin
             p[KEY_GH_SECTION] = next.githubSection
             p[KEY_RECENT_AGENT] = next.recentAgent
-            p[KEY_AGENT_SETTINGS] = SheprdJson.encodeToString(MapSerializer(String.serializer(), AgentStartSetting.serializer()), next.agentSettings)
             p[KEY_COLLAPSED_COMPUTERS] = next.collapsedComputers
         }
     }
 
     private val creationPrefs = context.getSharedPreferences("sheprd_new_workspace", Context.MODE_PRIVATE)
+
+    // Keep permission choices local to the paired computer and agent that showed them.
+    internal fun agentStart(device: String, agent: String): AgentStartSetting =
+        creationPrefs.getString("agent.$device.$agent", null)
+            ?.let { runCatching { SheprdJson.decodeFromString<AgentStartSetting>(it) }.getOrNull() }
+            ?: AgentStartSetting()
+
+    internal fun saveAgentStart(device: String, agent: String, settings: AgentStartSetting) {
+        val value = SheprdJson.encodeToString(AgentStartSetting.serializer(), settings)
+        creationPrefs.edit().putString("agent.$device.$agent", value).apply()
+    }
 
     /** Whether this phone stays on its current screen after New Workspace. */
     var createWorkspaceInBackground: Boolean
@@ -358,7 +385,6 @@ class AppRepository(private val context: Context) {
         private val KEY_GH_LOGIN = stringPreferencesKey("github_login")
         private val KEY_GH_SECTION = stringPreferencesKey("github_section")
         private val KEY_RECENT_AGENT = stringPreferencesKey("recent_agent")
-        private val KEY_AGENT_SETTINGS = stringPreferencesKey("agent_settings")
         private val KEY_REVIEW_PROMPT = stringPreferencesKey("review_prompt")
         private val KEY_COLLAPSED_COMPUTERS = stringSetPreferencesKey("collapsed_computers")
     }

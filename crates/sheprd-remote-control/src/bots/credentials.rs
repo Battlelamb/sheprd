@@ -55,12 +55,20 @@ const ENTRY: Entry<StoreError> = Entry {
     validate: |value| decode(value).map(drop),
 };
 
+#[cfg(all(test, not(unix)))]
+type MemorySlot = std::sync::Arc<std::sync::Mutex<Option<SecretString>>>;
+
 /// Where bot provider API keys live on this computer.
 #[derive(Clone, Debug)]
 pub(super) struct Credentials {
     directory: PathBuf,
     store: Store,
     read_env: bool,
+    /// `sheprd_credentials::Store::File` requires POSIX permissions and returns
+    /// `Unsupported` on Windows; Windows unit tests use an isolated in-memory
+    /// slot rather than touching the host's Credential Manager.
+    #[cfg(all(test, not(unix)))]
+    memory: Option<MemorySlot>,
 }
 
 impl Credentials {
@@ -90,6 +98,8 @@ impl Credentials {
             directory,
             store: Store::File,
             read_env: false,
+            #[cfg(not(unix))]
+            memory: Some(std::sync::Arc::new(std::sync::Mutex::new(None))),
         }
     }
 
@@ -100,6 +110,14 @@ impl Credentials {
     }
 
     fn load_saved(&self) -> Result<BTreeMap<String, String>> {
+        #[cfg(all(test, not(unix)))]
+        if let Some(memory) = &self.memory {
+            let guard = memory.lock().map_err(|_| Error::Credentials)?;
+            return match guard.as_ref() {
+                Some(secret) => Ok(decode(secret)?),
+                None => Ok(BTreeMap::new()),
+            };
+        }
         if self.store == Store::File && !self.directory.exists() {
             return Ok(BTreeMap::new());
         }
@@ -144,6 +162,15 @@ impl Credentials {
                 serde_json::to_string(&map).map_err(|_| Error::Invalid)?,
             ))
         };
+        #[cfg(all(test, not(unix)))]
+        if let Some(memory) = &self.memory {
+            if let Some(secret) = secret.as_ref() {
+                (ENTRY.validate)(secret)?;
+            }
+            let mut guard = memory.lock().map_err(|_| Error::Credentials)?;
+            *guard = secret;
+            return Ok(());
+        }
         sheprd_credentials::save_entry(self.store, &ENTRY, &self.directory, secret.as_ref())
             .map_err(Error::from)?;
         Ok(())

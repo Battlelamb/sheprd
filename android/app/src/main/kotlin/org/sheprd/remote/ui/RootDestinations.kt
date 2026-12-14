@@ -129,6 +129,7 @@ internal fun TabRootContent(
             onOpenDeployServer = actions.onOpenDeployServer,
             onOpenVoice = actions.onOpenVoice,
             onNewWorkspace = { actions.onNewWorkspace(null, null) },
+            onOpenPullRequest = actions.onOpenPullRequest,
             onSearch = actions.onSearch,
             place = actions.place,
         )

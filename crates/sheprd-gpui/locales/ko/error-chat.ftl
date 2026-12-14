@@ -73,6 +73,7 @@ error-chat-visual-not-an-image = 이 주소는 그림으로 응답하지 않습�
 error-chat-visual-panicked = 수식 렌더러가 실패했습니다
 error-chat-rejection-empty-prompt = 프롬프트가 비어 있습니다
 error-chat-rejection-prompt-too-long = 프롬프트가 프로그램이 받을 수 있는 길이보다 깁니다
+error-chat-rejection-watch-busy = 채팅이 사용 중이어서 지켜보기 업데이트를 보내지 않았습니다
 error-chat-rejection-not-ready = 에이전트가 프롬프트를 받을 수 없습니다
 error-chat-rejection-not-working = 실행 중인 턴이 없습니다
 error-chat-rejection-unknown-permission = 이 권한 요청에는 이미 답했습니다

@@ -101,4 +101,5 @@ sidebar-merge-hosts-by-host = 호스트별
 sidebar-merge-hosts-merged-hint = 모든 호스트의 프로젝트를 중복 없이 보는 중(클릭하면 호스트별로 묶음)
 sidebar-merge-hosts-by-host-hint = 호스트별로 묶는 중(클릭하면 모든 호스트를 프로젝트별로 합침)
 sidebar-monitors-running = 모니터 { $count }개 실행 중
+sidebar-older-worktrees = 이전 워크트리 { $count }개
 sidebar-host-paused = 일시 정지

@@ -448,6 +448,7 @@ internal fun ControlsPage() {
             onDismiss = {},
         )
         ComposerBarSamples()
+        org.sheprd.remote.ui.design.ComposerPaletteSample()
     }
     CatalogSection("Plan credit") {
         val credit = DemoChatCredit.sample

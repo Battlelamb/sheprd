@@ -6,6 +6,8 @@ import SwiftUI
 /// Buttons, search and filters, the composer's parts, and the next step.
 struct CatalogControls: View {
     @State private var range: ClosedRange<Int>? = 7...10
+    @State private var browsing = false
+    @State private var tab = ComposerChoice.Tab.commands
     @State private var query = ""
     @State private var filters: Set<String> = ["Unread"]
     @State private var view = "Pull requests"
@@ -104,6 +106,13 @@ struct CatalogControls: View {
                     ChangedFile(path: "retry.test.ts", status: .added, added: 12, removed: 0, shown: .text)
                 ], total: 2)) { _ in 1 }
             }
+            Button("Browse composer actions") { browsing = true }
+                .sheet(isPresented: $browsing) {
+                    ComposerPalette(agent: "Codex", choices: ComposerChoice.choices(
+                        commands: [SlashCommand(name: "skill:pdf", description: "Read PDFs")],
+                        shortcuts: [.proceed], session: true, model: true),
+                        full: false, paste: true, context: true, busy: false, tab: $tab) { _ in browsing = false }
+                }
             CatalogSection(title: "Composer", note: "One capsule: attach, the field, then mic and talk, send, or stop as the draft and the agent allow.") {
                 HStack(alignment: .bottom, spacing: 2) {
                     IconCircleButton(systemImage: "plus", label: "Attach", inline: true) {}

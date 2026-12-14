@@ -921,14 +921,21 @@ selectable conversation text.
 Text shortcuts are prompts you send often, such as asking the agent to carry
 on. Pinned shortcuts always stay at the top; the rest are ordered automatically
 with the most used first by default, or manually in your own order, across
-desktop and mobile. Type `/` in the composer to see them first, above the
-agent's own slash commands, matched against what follows the slash by label or
-text; **Tab** or a click takes the selected one. The shortcuts button beside
-**+** opens them in a popover with a search field, where **Enter** takes the
-first match. In both lists a pin marks a pinned shortcut and a speech bubble
-marks the rest, as on the phone. Either way a shortcut sends at once when
-nothing else is drafted, as on the phone, and otherwise joins the end of the
-draft. Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
+desktop and mobile.
+
+On desktop, click **+** to attach files or browse commands, text shortcuts and
+skills. **See All** opens a searchable category. Use the back arrow to return.
+Type `/` at the start of a draft for the same grouped suggestions. Use **↑**
+and **↓** to select, **Tab**, **Enter** or a click to choose, and **Escape**
+to dismiss. In long form, **Enter** still inserts a newline. Commands and
+skills go before the draft, shortcuts go at the end, and a choice from slash
+completion replaces the query. Review the result before sending. Next chips
+still send in one click. Cmd-click (Ctrl-click elsewhere) stages shortcuts
+on separate lines and keeps the **+** menu open. Cmd/Ctrl-Enter does the
+same in its search field. When the agent offers a model picker and no
+`/model` command, that row opens the native picker while idle.
+
+Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
 delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of
 the popover; `sheprd chat shortcuts` lists them. They are one list: each
 computer's `sheprd-remote-control` keeps a copy for its phones, and Sheprd
@@ -936,10 +943,25 @@ reads this computer's and every connected SSH host's that has the program,
 keeps the latest edit, and offers it to the others, so an edit made anywhere
 reaches all of them. A host without the program is skipped.
 
+On iOS and Android, tap **+** to browse Commands, Shortcuts and Skills.
+The sheet remembers the last tab. Search matches names and descriptions.
+Type `/` at the start of a draft for grouped suggestions. Pick a shortcut to
+insert its text and edit it before sending. Next suggestions still send in
+one tap. **Manage** opens shortcut settings. The mobile `/status` and
+`/model` rows open session settings when the agent has no command of its
+own with that name and the setting is available.
+
+`sheprd chat commands` lists the commands advertised by the active agent.
+The built-in Codex bridge offers `/review` for uncommitted changes and
+`/compact` for summarizing the thread. Send either on its own. It also
+publishes up to 256 enabled skills from the workspace as `/skill:NAME`
+commands. Add the task after the skill name. Older hosts and other agents
+may offer different commands or no skills.
+
 Automations can run on a chat too. When the chat's host has an approved
 automation whose trigger runs `for_each = "pr"` (see
-[Automations](automations.md)), an automations button shows beside the
-shortcuts button. Its popover names the chat's pull request, the last the
+[Automations](automations.md)), choose **+** then **Automations**.
+The popover names the chat's pull request, the last the
 agent worked on rather than only read, switches between
 **This chat's PR** and **All open PRs**, and lists those automations, each
 with **Run**. **This chat's PR** runs the trigger once, for the pull request of

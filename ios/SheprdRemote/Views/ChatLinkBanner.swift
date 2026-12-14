@@ -9,6 +9,8 @@ import SwiftUI
 struct ChatLinkBanner: View {
     @Environment(AppModel.self) private var model
     let device: String
+    var refreshing = false
+    var problem: String?
     @State private var patient = false
 
     var body: some View {
@@ -24,6 +26,16 @@ struct ChatLinkBanner: View {
             if let notice {
                 strip(notice)
                     .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let problem, !locked {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .padding(8)
+                    .chatBarGlass(.rect(cornerRadius: 14))
+            } else if refreshing, status != .outdated {
+                Self.refreshIndicator
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .chatBarGlass(.capsule)
             }
         }
         .animation(.snappy(duration: 0.25), value: notice)
@@ -33,6 +45,16 @@ struct ChatLinkBanner: View {
             try? await Task.sleep(for: ConnectionToast.grace)
             patient = !Task.isCancelled
         }
+    }
+
+    static var refreshIndicator: some View {
+        HStack(spacing: 5) {
+            ProgressView().controlSize(.small)
+            Text("Updating…").font(.caption).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Updating chat")
+        .accessibilityIdentifier("chat-refresh")
     }
 
     private func strip(_ notice: ChatLinkNotice) -> some View {
@@ -57,5 +79,15 @@ struct ChatLinkBanner: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("chat-link-banner")
+    }
+}
+
+extension View {
+    /// Glass for the bars over the top of the chat. Plain glass over a white
+    /// page all but vanishes, so a hairline and a soft shadow outline it.
+    func chatBarGlass(_ shape: some InsettableShape) -> some View {
+        glassEffect(.regular, in: shape)
+            .overlay(shape.strokeBorder(.separator, lineWidth: 1))
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
     }
 }

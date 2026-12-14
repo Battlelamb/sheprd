@@ -71,7 +71,7 @@ impl Drop for Slot {
 /// Blocking: the summary of `input`.
 pub(crate) fn run(agent: Agent, input: &str) -> Result<String, Error> {
     let prompt = format!("{PROMPT}\n\n{input}");
-    one_shot::ask_agent(agent, &prompt, &std::sync::atomic::AtomicBool::new(false))
+    one_shot::ask_summary(agent, &prompt, &std::sync::atomic::AtomicBool::new(false))
         .map_err(|failure| Error::unanswered(agent, failure))
 }
 

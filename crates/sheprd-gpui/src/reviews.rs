@@ -284,6 +284,38 @@ impl SheprdWindow {
         }
     }
 
+    pub(crate) fn draft_all_review_fixes(
+        &mut self,
+        pane_id: &str,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.chats.pane(pane_id) else {
+            return;
+        };
+        let Some((reviews, _, _)) = self.chat_reviews(chat) else {
+            return;
+        };
+        if reviews.findings.is_empty() {
+            return;
+        }
+        let Some(composer) = &chat.composer else {
+            return;
+        };
+        let draft = composer.read(cx).text();
+        let used = if draft.trim().is_empty() {
+            0
+        } else {
+            draft.len() + 2
+        };
+        let budget = sheprd_chat_protocol::MAX_PROMPT_SIZE.saturating_sub(used);
+        if let Some(prompt) = prompt::all_fixes(&reviews.findings, budget) {
+            self.draft_chat_prompt(pane_id, &prompt, window, cx);
+        } else {
+            self.show_flash(Flash::warning(fl!("chat-prompt-too-long")), cx);
+        }
+    }
+
     /// Forces an immediate background refresh of `pane_id`'s reviews.
     pub(crate) fn refresh_chat_reviews(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         if let Some(chat) = self.chats.pane(pane_id)

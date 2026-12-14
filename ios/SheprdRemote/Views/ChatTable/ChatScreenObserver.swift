@@ -20,7 +20,8 @@ final class ChatScreenObserver {
         let agent: String
         let draft: Draft?
         let isWorking: Bool
-        let commandNames: [String]
+        let commands: [SlashCommand]
+        let hasModel: Bool
         let nextStep: NextStep.Offer?
     }
 
@@ -266,7 +267,8 @@ final class ChatScreenObserver {
             agent: live.agent,
             draft: live.draft,
             isWorking: live.status == .working,
-            commandNames: live.commands.map(\.name),
+            commands: live.commands,
+            hasModel: live.options.contains { $0.category == .model },
             nextStep: NextStep.offer(in: live)
         )
         // A terminal agent's composer types into its terminal: no credit.

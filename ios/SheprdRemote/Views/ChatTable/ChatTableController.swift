@@ -234,8 +234,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     }
 
     func scrollToResponse(_ id: EntryId) -> Bool {
-        guard table.window != nil, didInitialScroll,
-              let index = dataSource?.indexPath(for: "entry/\(id)") else { return false }
+        guard table.window != nil, didInitialScroll, let dataSource else { return false }
+        let targets: [ChatTurnRow.ID] = [.entry(id), .prompt(id), .markdownBlock(id, 0)]
+        guard let index = targets.lazy.compactMap({ dataSource.indexPath(for: Self.idString($0)) }).first
+        else { return false }
         table.scrollToRow(at: index, at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
         return true
     }
@@ -367,6 +369,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = Self.idString(row.id)
                 var h = Hasher()
                 h.combine(text)
+                h.combine(store.cursor?.epoch)
                 switch interactionStates[entryId] {
                 case nil:
                     h.combine(0)
@@ -701,8 +704,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
 
         case let .agentMessage(entryId, text, message):
+            let epoch = store.cursor?.epoch
             return hostedCell(table, indexPath, id: id) {
-                AgentMessageView(id: entryId, text: text, parsed: message)
+                AgentMessageView(id: entryId, text: text, parsed: message, epoch: epoch)
             }
 
         case let .showFullHere(turnId):

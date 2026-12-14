@@ -31,7 +31,7 @@ pub(crate) async fn summarize(
     // time: a turn that ends while the agent works is newer, and its row
     // shows the reply rather than the summary.
     let read_ms = now_ms();
-    let agent = sheprd_client::one_shot::agent_for(&transcript.agent);
+    let agent = sheprd_client::one_shot::summary_agent(&transcript.agent);
     let input = row_summary::excerpt_of(&transcript);
     if input.is_empty() {
         return Err(ApiError::Invalid("nothing has been said in this chat yet"));

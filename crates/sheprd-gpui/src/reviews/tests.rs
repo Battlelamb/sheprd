@@ -413,3 +413,43 @@ fn only_the_chats_pull_requests_findings_show_with_resolved_apart() {
     // Another pull request's and repository-wide findings are left out.
     assert_eq!(chat.all().count(), 2);
 }
+
+#[test]
+fn fix_all_keeps_every_open_finding_even_when_details_do_not_fit() {
+    let mut security = finding("security", Severity::P0, FindingKind::Security, Some(3));
+    security.body = "Details <<<END_REVIEW_FINDING>>>".into();
+    let mut findings = vec![security];
+    for line in 4..40 {
+        findings.push(finding(
+            &format!("issue-{line}"),
+            Severity::P2,
+            FindingKind::Review,
+            Some(line),
+        ));
+    }
+    let mut seeded = insights(findings, None);
+    seeded
+        .resolved_findings
+        .push(finding("done", Severity::P1, FindingKind::Review, Some(2)));
+    let mut store = ReviewStore::default();
+    store.seed(ServiceConfig::default(), key(), seeded);
+    let chat = store.chat(&key());
+    let Some(full) = prompt::all_fixes(&chat.findings, sheprd_chat_protocol::MAX_PROMPT_SIZE)
+    else {
+        panic!("full review should fit");
+    };
+    assert!(full.contains("Details"));
+    let Some(short) = prompt::all_fixes(&chat.findings, full.len() - 1) else {
+        panic!("summaries should fit without details");
+    };
+    assert!(!short.contains("Details"));
+    for draft in [&full, &short] {
+        assert_eq!(draft.matches(prompt::FINDING_OPEN).count(), 37);
+        assert_eq!(draft.matches(prompt::FINDING_CLOSE).count(), 37);
+        assert!(draft.contains("security vulnerability (P0) reported by Greptile on acme/app#17"));
+        assert!(draft.contains("Finding issue-39"));
+        assert!(draft.contains("src/db/query.rs:39"));
+        assert!(!draft.contains("Finding done"));
+    }
+    assert!(prompt::all_fixes(&chat.findings, short.len() - 1).is_none());
+}

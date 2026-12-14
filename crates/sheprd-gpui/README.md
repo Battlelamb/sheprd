@@ -4663,7 +4663,7 @@ Ctrl+Shift+U is left unbound for
   type `close` to consent explicitly. Unverifiable status, including remote
   endpoints and missing Git metadata, also requires this consent. Cancel keeps
   the workspaces open. New
-  worktree proposes the branch name the daemon would generate, previews the
+  worktree proposes a random `worktree/adjective-noun-xxxx` branch, previews the
   checkout path derived from it, rejects invalid Git branch names before submission,
   reports failures in the active dialog tab rather than the connection status, and selects
   and reveals the created checkout once the daemon reports it. Rename and branch

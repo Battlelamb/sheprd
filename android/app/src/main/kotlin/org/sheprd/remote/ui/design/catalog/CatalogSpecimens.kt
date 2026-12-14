@@ -108,6 +108,7 @@ internal fun SpecimenSettings() {
     var wallpaper by remember { mutableStateOf(false) }
     var appearance by remember { mutableIntStateOf(0) }
     BannerCard(Icons.Rounded.Hub, Color(0xFF7B74F7), "Join the studio fleet", "studio offers 2 more computers to this phone.", actionLabel = "Join", onAction = {}, secondaryActionLabel = "Later", onSecondaryAction = {}, onDismiss = {})
+    org.sheprd.remote.ui.chat.MoveNotice {}
     SectionHeader("Connection")
     SettingsExpressiveGroup {
         SettingsNavRow(Icons.Rounded.Computer, Color(0xFF4C8DF6), "Computers", "2 paired · 1 online", SettingsItemPosition.FIRST, onClick = {}, dotColor = Tokens.Status.idle.current)

@@ -35,7 +35,7 @@ fn the_git_popup_and_commit_dialog_show_only_messages_under_en_xa() {
         let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
         cx.simulate_resize(size(px(900.), px(700.)));
         draw(cx);
-        recorder.take();
+        recorder.baseline();
         let pr = crate::pull_request::fixture().unwrap();
         let data = cut([
             // The title bar's Git chip names the repository.

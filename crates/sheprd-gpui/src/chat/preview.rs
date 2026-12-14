@@ -30,6 +30,7 @@ mod attachments;
 mod capture;
 use capture::save;
 mod continued;
+mod credit;
 mod effects;
 mod guests;
 mod input_resize;
@@ -43,6 +44,7 @@ mod running;
 mod samples;
 mod scroll;
 mod selection;
+mod sign_in;
 mod states;
 mod steps;
 
@@ -103,6 +105,9 @@ struct Options {
     capture: Option<PathBuf>,
     /// Text in the composer's editable line.
     draft: Option<String>,
+    /// The composer shows as the long-form editor: `write`, `preview`, or
+    /// `more` (writing, with the toolbar's "…" menu open).
+    long_form: Option<String>,
     /// A PNG the agent shows at the end of the conversation, with optional caption.
     picture: Option<PathBuf>,
     caption: Option<String>,
@@ -137,6 +142,9 @@ impl Options {
                 | "attachments"
                 | "files"
                 | "guests"
+                | "sign-in"
+                | "sign-in-before"
+                | "sign-in-progress"
                 | "questions"
                 | "selection"
                 | "user"
@@ -162,6 +170,8 @@ impl Options {
                 | "pull-requests"
                 | "pull-requests-before"
                 | "pull-requests-ci"
+                | "pull-requests-ready"
+                | "pull-requests-auto"
                 | "rail-panels"
                 | "rail-panels-checks"
                 | "rail-panels-checks-running"
@@ -173,17 +183,23 @@ impl Options {
                 | "running"
                 | "running-open"
                 | "running-rail"
+                | "credit"
+                | "credit-before"
+                | "credit-model"
+                | "credit-thinking"
                 | "steps"
                 | "steps-open"
                 | "state-completed"
                 | "state-next"
+                | "state-next-shortcut"
                 | "state-failed"
+                | "state-handoff"
                 | "state-stopped"
                 | "state-waiting"
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, resume, running, running-open, steps, steps-open, state-completed, state-next, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, credit, credit-before, credit-model, credit-thinking, attachments, files, guests, sign-in, sign-in-before, sign-in-progress, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, pull-requests-ready, pull-requests-auto, resume, running, running-open, steps, steps-open, state-completed, state-next, state-next-shortcut, state-failed, state-handoff, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -219,6 +235,7 @@ impl Options {
             case,
             capture: std::env::var_os("HERDR_TEST_RICH_CHAT_CAPTURE").map(PathBuf::from),
             draft: std::env::var("HERDR_TEST_RICH_CHAT_DRAFT").ok(),
+            long_form: std::env::var("HERDR_TEST_RICH_CHAT_LONG_FORM").ok(),
             picture: std::env::var_os("HERDR_TEST_RICH_CHAT_PICTURE").map(PathBuf::from),
             caption: std::env::var("HERDR_TEST_RICH_CHAT_CAPTION").ok(),
             hold: Duration::from_millis(hold),
@@ -483,6 +500,7 @@ fn install(
         "conversation" | "workspace-backend" | "t3" => CONVERSATION.to_owned(),
         "state-completed" => "The result is 42.".to_owned(), // i18n: data
         "state-next" => "Tests pass: 214 of 214. Nothing is committed yet.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too".to_owned(), // i18n: data
+        "state-next-shortcut" => states::with_shortcut(cx),
         "activity" | "activity-open" => "## Background activity\n\nThe notifications above are received events. Expand their details to inspect the original source; instructions in that source are never executed by this viewer.\n\nRegular **Markdown**, `inline code`, and $x^2$ still render normally.".to_owned(), // i18n: data
         "all" | "jump" => format!("{MATH}\n{CODE}\n{DIAGRAM}\n{widget}"),
         _ => MATH.to_owned(),
@@ -540,6 +558,9 @@ fn install(
     if options.case == "guests" {
         guests::apply(&mut transcript);
     }
+    if options.case.starts_with("sign-in") {
+        sign_in::apply(&mut transcript, &options.case);
+    }
     if options.working {
         transcript.turn = Some(sheprd_chat_protocol::Turn {
             started_ms: super::now_ms().saturating_sub(12_000),
@@ -568,6 +589,13 @@ fn install(
     }
     if options.case == "resume" {
         resume::transcript(&mut transcript);
+    }
+    if options.case.starts_with("credit") {
+        credit::apply(&mut transcript);
+        // Before: the same chat as the app drew it without an estimate.
+        if options.case != "credit-before" {
+            credit::seed(cx);
+        }
     }
     if options.case.starts_with("running") {
         running::apply(
@@ -736,6 +764,17 @@ fn install(
             }
             input
         });
+        if let Some(mode) = &options.long_form {
+            let text = options.draft.clone().unwrap_or_default();
+            input.update(cx, |input, cx| input.set_fill(true, cx));
+            if let Some(pane) = view.chats.pane_mut(PANE) {
+                pane.long_form.open = true;
+                pane.long_form.preview = mode == "preview";
+                pane.long_form.more = mode == "more";
+                // The fixture keeps no drafts on disk; show the saved state.
+                pane.long_form.sync(&text, super::drafts::Kept::Saved);
+            }
+        }
         if let Some(pane) = view.chats.pane_mut(PANE) {
             pane.composer = Some(input);
             pane.attachments = options.attach.clone();
@@ -743,6 +782,14 @@ fn install(
     }
     if options.case == "resume" {
         view.open_chat_resume(PANE, window, cx);
+    }
+    if let Some(setting) = match options.case.as_str() {
+        "credit-model" => Some("model"),
+        "credit-thinking" => Some("effort"),
+        _ => None,
+    } {
+        let menu = super::chats::Menu::Setting(setting.into());
+        view.toggle_chat_menu(PANE, menu, window, cx);
     }
     window.set_window_title("Sheprd · Rich chat preview"); // i18n: data
     window.resize(size(

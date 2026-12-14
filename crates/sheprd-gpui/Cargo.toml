@@ -38,14 +38,16 @@ sheprd-commands.workspace       = true
 sheprd-control-protocol.workspace = true
 sheprd-core-client.workspace    = true
 sheprd-session.workspace        = true
+sheprd-t3.workspace             = true
 sheprd-credentials.workspace    = true
 sheprd-demo.workspace           = true
 sheprd-diagnostics.workspace    = true
 sheprd-github.workspace         = true
 sheprd-review = { optional = true, workspace = true }
 sheprd-i18n.workspace           = true
-sheprd-mcp                      = { optional = true, workspace = true }
+sheprd-mcp = { optional = true, features = ["gateway"], workspace = true }
 sheprd-library.workspace        = true
+sheprd-machine-protocol.workspace = true
 sheprd-memory.workspace         = true
 sheprd-mods.workspace           = true
 sheprd-notify.workspace         = true
@@ -55,7 +57,7 @@ sheprd-relay.workspace          = true
 # Sheprd's signed relay list, for Settings to offer its relays.
 sheprd-relay-directory.workspace = true
 # Remote control without its server: the control protocol and `app`.
-sheprd-remote-control.workspace         = true
+sheprd-remote-control                   = { features = ["disk"], workspace = true }
 # A plain host's relay agent without its runtime: its `status --json` and
 # the access file the app hands it (Settings > Fleet).
 sheprd-relay-agent.workspace            = true
@@ -90,7 +92,7 @@ futures-lite  = { optional = true, workspace = true }
 moonframe     = { optional = true, workspace = true }
 # The `diagram` feature: Mermaid and DOT fences in chats drawn as diagrams.
 gpui-component    = { optional = true, workspace = true }
-moonframe-diagram = { optional = true, workspace = true }
+moonframe-diagram = { features = ["view"], optional = true, workspace = true }
 sha2.workspace                 = true
 skrifa.workspace               = true
 sysinfo.workspace              = true

@@ -449,8 +449,12 @@ The same holds for two more agents, each through a translator of its own
   extension and Python SDK drive; OpenAI marks it experimental. Its modes are
   Codex's approval presets (Read Only, Auto, Full Access), its models and
   reasoning efforts come from `model/list` and go with each turn, and command,
-  file-change, and extra-access approvals become permission requests. A
-  configured model the account does not offer gives way to Codex's default.
+  file-change, extra-access and MCP tool approvals become permission requests.
+  For MCP tools the bridge handles Codex's empty `mcp_tool_call` confirmation
+  forms. Only an explicit **Allow once** approves a call. Dismissing the
+  question cancels it. Forms that request data or a sign-in URL remain
+  unsupported. A configured model the account does not offer gives way to
+  Codex's default.
   `--load` shows earlier messages from Codex's own rollout log, as for Claude.
 - **pi** (`@earendil-works/pi-coding-agent`) runs as `--mode rpc`, the JSON
   lines pi's `docs/rpc.md` documents. Which pi-family program starts is the
@@ -526,6 +530,11 @@ change from **Ctrl+O** here and from the header's buttons in Sheprd; the
 agent's slash commands complete after `/`, and Up and Down step through the
 session's earlier prompts, whichever client sent them. PgUp/PgDn and the mouse
 wheel scroll back through the transcript without changing the prompt.
+
+A [single-chat move](../../docs/chat-continuation.md) locks the original
+thread across restarts. Only an incoming thread with local move state can
+start with `--thread` without `--load`. Its first ordinary message carries
+the reviewed text through the existing quoted handoff mechanism.
 
 ## Choosing the agent
 

@@ -69,11 +69,23 @@ fn git_names_the_checkout_of_a_folder_the_daemon_reports_none_for() {
     };
     let reported = crate::sidebar::layout_tests::REPO_KEY.trim_end_matches("/.git");
     let folders = HashMap::from([
-        ("/tmp".to_owned(), found.clone()),
-        (reported.to_owned(), Worktree::default()),
+        (
+            "/tmp".to_owned(),
+            FolderCheckout {
+                tree: found.clone(),
+                replaces: None,
+            },
+        ),
+        (
+            reported.to_owned(),
+            FolderCheckout {
+                tree: Worktree::default(),
+                replaces: Some("stale".into()),
+            },
+        ),
     ]);
     if cfg!(unix) {
-        let asked: Vec<_> = unreported_folders(&snapshot).collect();
+        let asked: Vec<_> = checkout_folders(&snapshot, false).collect();
         assert_eq!(asked, ["/tmp", "/tmp", "/tmp"], "w3 has the daemon's own");
     }
     let session = of_snapshot_with(&snapshot, &folders);
@@ -103,6 +115,7 @@ fn a_host_lists_herdr_1_then_core_workspaces() {
     ));
     let sessions = Sessions {
         births: Default::default(),
+        order: Default::default(),
         core: Some(core),
         core_answers: true,
         herdr_1: Some(herdr_1),
@@ -125,6 +138,7 @@ fn a_host_lists_herdr_1_then_core_workspaces() {
 fn each_session_names_its_keeper() {
     let sessions = Sessions {
         births: Default::default(),
+        order: Default::default(),
         core: Some(Arc::new(Session::default())),
         core_answers: false,
         herdr_1: Some(Arc::new(of_snapshot(&snapshot(1)))),
@@ -153,6 +167,7 @@ fn core_agents_in_herdr_1_workspaces_bring_their_checkouts() {
     });
     let sessions = Sessions {
         births: Default::default(),
+        order: Default::default(),
         core: Some(alone.clone()),
         core_answers: true,
         herdr_1: Some(herdr_1.clone()),
@@ -162,6 +177,7 @@ fn core_agents_in_herdr_1_workspaces_bring_their_checkouts() {
     assert!(Arc::ptr_eq(&same, &alone), "nothing missing, nothing built");
     let sessions = Sessions {
         births: Default::default(),
+        order: Default::default(),
         core: Some(Arc::new(Session {
             agents: vec![agent("w3")],
             ..Session::default()
@@ -198,6 +214,7 @@ fn merged_sessions_list_herdr_1_then_the_core() {
     );
     let both = Sessions {
         births: Default::default(),
+        order: Default::default(),
         core: Some(core),
         herdr_1: Some(herdr_1),
         marks: Default::default(),
@@ -210,6 +227,27 @@ fn merged_sessions_list_herdr_1_then_the_core() {
     assert_eq!(merged.focused.as_deref(), Some("w0"), "Herdr 1's focus");
     assert_eq!(merged.agents.len(), 2);
     assert!(Sessions::default().merged().workspaces.is_empty());
+}
+
+#[test]
+fn merged_sessions_follow_the_order_the_user_mixed_them_in() {
+    let herdr_1 = Arc::new(of_snapshot(&snapshot(2)));
+    let mut kept = herdr_1.workspaces[0].clone();
+    kept.id = "kept".into();
+    kept.keeper = Keeper::App;
+    let both = Sessions {
+        core: Some(Arc::new(Session {
+            workspaces: vec![kept],
+            ..Session::default()
+        })),
+        herdr_1: Some(herdr_1),
+        order: Order::new(["w0", "kept", "w1"]),
+        core_answers: true,
+        ..Sessions::default()
+    };
+    let merged = both.merged();
+    let ids: Vec<_> = merged.workspaces.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["w0", "kept", "w1"]);
 }
 
 #[test]

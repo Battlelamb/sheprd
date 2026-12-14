@@ -505,7 +505,7 @@ impl SheprdWindow {
         }
     }
 
-    fn submit_tab_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn submit_tab_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = &self.menu.tab else { return };
         let Some(input) = &tab.input else { return };
         if tab.pending.is_some() || input.read(cx).is_composing() {

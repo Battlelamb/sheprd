@@ -336,7 +336,10 @@ fn a_lost_worker_reports_instead_of_resending() {
     assert!(actions.running().is_none());
     assert!(actions.waiting.is_none());
     assert!(actions.take_settled());
-    assert_eq!(actions.error(), Some(Error::Worker.to_string().as_str()));
+    assert!(matches!(
+        actions.error(),
+        Some(crate::Error::PrActions(Error::Worker))
+    ));
 }
 
 #[test]

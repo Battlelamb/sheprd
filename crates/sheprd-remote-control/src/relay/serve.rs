@@ -237,13 +237,15 @@ async fn fleet_session(
     use crate::control::fleet::removal::{
         PROOF_LEN, PURPOSE_FOLLOW, PURPOSE_REMOVAL, PURPOSE_SSH, PURPOSE_SYNC, proves,
     };
+    use crate::fleet::spread::mcp::PURPOSE_MCP;
+    use crate::native::chat_moves::PURPOSE;
     let mut first = [0];
     tokio::io::AsyncReadExt::read_exact(&mut tunnel, &mut first)
         .await
         .map_err(super::Error::Ssh)?;
     if !matches!(
         first[0],
-        PURPOSE_REMOVAL | PURPOSE_SSH | PURPOSE_SYNC | PURPOSE_FOLLOW
+        PURPOSE_REMOVAL | PURPOSE_SSH | PURPOSE_SYNC | PURPOSE_FOLLOW | PURPOSE_MCP | PURPOSE
     ) {
         // No purpose byte, so no proof: the member's only if an earlier
         // session proved this key for it.
@@ -285,8 +287,21 @@ async fn fleet_session(
         supersede(state, remote).await;
     }
     match first[0] {
+        PURPOSE => {
+            if peer.ssh && !state.demo {
+                crate::native::chat_moves::serve(state, peer.member, &mut tunnel).await;
+            }
+            Ok(())
+        }
         PURPOSE_REMOVAL => {
             crate::fleet::removals::serve(fleet.clone(), &fleet.inbound, &mut tunnel).await;
+            Ok(())
+        }
+        PURPOSE_MCP => {
+            if kept {
+                crate::fleet::spread::mcp::serve(fleet.clone(), peer.member, hash, &mut tunnel)
+                    .await;
+            }
             Ok(())
         }
         PURPOSE_SYNC => {

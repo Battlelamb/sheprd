@@ -9,9 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.ChangeScope
+import org.sheprd.model.GitPullHandoff
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.ui.settings.SettingsPage
+import org.sheprd.remote.ui.workspaces.destination
 
 class RootNavigationTests {
     private val chat = DetailRoute.Chat(PaneKey("mac", "p1"), "Weather widget")
@@ -20,6 +22,47 @@ class RootNavigationTests {
     private fun RootNavigation.roundTrip(): RootNavigation {
         val saved = with(RootNavigation.Saver) { SaverScope { true }.save(this@roundTrip) }!!
         return RootNavigation.Saver.restore(saved)!!
+    }
+
+    @Test fun projectResultsSurviveBackButStayOutOfSavedStateAndOtherAccounts() {
+        val nav = RootNavigation()
+        nav.push(DetailRoute.Projects)
+        val results = nav.entries.single().projectPages!!.forAccount("me")
+        val row = org.sheprd.github.ProjectTask("id", "Ready", "Map", "luma/atlas")
+        results.rows.value = listOf(row)
+        results.next.value = "page3"
+        results.after.value = "page2"
+        results.pending.value = false
+        results.lastRead.value = "10:30"
+        nav.push(chat)
+        assertTrue(nav.back())
+        val pages = nav.entries.single().projectPages!!
+        val restored = pages.forAccount("me")
+        assertEquals(listOf(row), restored.rows.value)
+        assertEquals("page2", restored.after.value)
+        assertEquals("page3", restored.next.value)
+        assertEquals("10:30", restored.lastRead.value)
+        assertFalse(restored.pending.value)
+        assertTrue(nav.roundTrip().entries.single().projectPages!!.forAccount("me").rows.value.isEmpty())
+        val rejected = pages.forAccount("")
+        assertTrue(rejected.rows.value.isEmpty())
+        assertFalse(rejected.pending.value)
+        assertTrue(pages.forAccount("different").pending.value)
+    }
+
+    @Test
+    fun publishedForkSurvivesRestoringNavigation() {
+        val receipt = GitPullHandoff("github", "github.com", "nest/finch", "bird/finch", 42,
+            "https://github.com/nest/finch/pull/42", "main", "day", "c".repeat(40), "b".repeat(40), "local", "bird")
+        val nav = RootNavigation()
+        nav.push(DetailRoute.Changes(workspace))
+        nav.push(DetailRoute.PullRequest(receipt.destination()))
+        val restored = nav.roundTrip()
+        val shown = (restored.front as DetailRoute.PullRequest).pr
+        assertEquals("nest/finch", shown.fullRepo)
+        assertEquals(receipt, shown.publication)
+        assertTrue(restored.back())
+        assertEquals(DetailRoute.Changes(workspace), restored.front)
     }
 
     @Test

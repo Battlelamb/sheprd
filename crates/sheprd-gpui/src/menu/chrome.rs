@@ -48,13 +48,20 @@ impl SheprdWindow {
     }
 
     pub(crate) fn dismiss_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The standalone form is on loan. Closing it must leave the main
+        // menu, its keyboard focus and any theme preview alone.
+        if self.menu.page.is_none() && self.menu.worktree.is_some() && self.luau_new_worktree_open()
+        {
+            self.menu.worktree = None;
+            cx.notify();
+            return;
+        }
         if !self.cancel_theme_preview(cx) {
             return;
         }
         // Whatever the pointer was resting on, this dismissal ends that intent.
         self.hover = None;
         self.hover_menu = None;
-        self.update_preview = None;
         self.dismiss_release_notes();
         // Closing the offer without an answer is a "not now": it asks once.
         if self.menu.page == Some(Page::AgentSkill)
@@ -354,6 +361,10 @@ impl SheprdWindow {
                         .unwrap_or(px(
                             if page == Page::Dialog(WorkspaceAction::DeleteWorktree) {
                                 480.
+                            } else if page == Page::Dialog(WorkspaceAction::NewWorktree) {
+                                // The branch form's two columns: what the
+                                // checkout is for, and where it is made.
+                                720.
                             } else if settled {
                                 // A listing needs room for a title and its branch.
                                 560.
@@ -518,7 +529,6 @@ impl SheprdWindow {
                         | Page::DeviceTheme
                         | Page::Palette
                         | Page::CodeSearch
-                        | Page::AppUpdate
                         | Page::GitHub
                         | Page::GitLab
                         | Page::AzureDevOps
@@ -605,10 +615,7 @@ impl SheprdWindow {
                     .max_h((viewport.height - px(24.)).max(px(0.)))
             })
             .when(
-                matches!(
-                    page,
-                    Page::AppUpdate | Page::RenameDevice | Page::ForwardPort
-                ),
+                matches!(page, Page::RenameDevice | Page::ForwardPort),
                 |panel| panel.flex().flex_col().overflow_hidden().shadow_lg(),
             )
             .when(page == Page::About, |panel| {
@@ -770,8 +777,6 @@ impl SheprdWindow {
             panel = panel.child(self.render_code_search(cx));
         } else if page == Page::ConfirmClose {
             panel = panel.child(self.render_close_confirmation(cx));
-        } else if page == Page::AppUpdate {
-            panel = panel.child(self.render_app_update(window, cx));
         } else if page == Page::About {
             panel = panel.child(self.render_about(cx));
         } else if page == Page::AgentSkill {

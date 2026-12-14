@@ -1,6 +1,7 @@
 //! Open-agent discovery, native chat / terminal agent launching, multi-turn
 //! prompting, and the `prompt_agent`, `pr_agents`, and `issue_agents` steps.
 
+pub(crate) mod bound;
 mod discovery;
 mod read_only;
 mod reuse;
@@ -629,7 +630,7 @@ struct Launched {
     chat_endpoint: Option<EndpointId>,
 }
 
-fn synthetic_position(step_position: u32, index: u32) -> u32 {
+pub(crate) fn synthetic_position(step_position: u32, index: u32) -> u32 {
     if index == 0 {
         step_position
     } else {

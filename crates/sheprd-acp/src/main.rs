@@ -10,6 +10,7 @@ mod claude;
 mod cli;
 mod codex;
 mod context;
+mod credit;
 mod display;
 mod error;
 mod files;
@@ -144,6 +145,13 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::Gateway(agent)) => match sheprd_mcp::gateway::forward(agent) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error}");
                 ExitCode::FAILURE
             }
         },

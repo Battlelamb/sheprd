@@ -1,9 +1,9 @@
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 local prs = {
   { number = "#12", title = "Faster sync", ok = true },
   { number = "#15", title = "New login", ok = false },
 }
-return herdr.mod {
+return sheprd.mod {
   init = function() return { picked = { [1] = true }, how = "Merge", note = "" } end,
   update = function(state, msg)
     if msg == "go" then
@@ -11,7 +11,7 @@ return herdr.mod {
       for index, pr in prs do
         if state.picked[index] then table.insert(chosen, pr.number) end
       end
-      return state, { herdr.send(state.how .. " " .. table.concat(chosen, ", "),
+      return state, { sheprd.send(state.how .. " " .. table.concat(chosen, ", "),
         { pull_requests = chosen, how = state.how, note = state.note }) }
     elseif type(msg) == "number" then
       state.picked[msg] = not state.picked[msg]

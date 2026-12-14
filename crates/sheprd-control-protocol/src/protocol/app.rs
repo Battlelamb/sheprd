@@ -19,6 +19,7 @@ pub enum ActivityPanel {
     Tasks,
     Security,
     Automations,
+    Bots,
     Ports,
     Usage,
     Traces,
@@ -35,6 +36,7 @@ impl ActivityPanel {
         Self::Tasks,
         Self::Security,
         Self::Automations,
+        Self::Bots,
         Self::Ports,
         Self::Usage,
         Self::Traces,
@@ -52,6 +54,7 @@ impl ActivityPanel {
             Self::Tasks => "tasks",
             Self::Security => "security",
             Self::Automations => "automations",
+            Self::Bots => "bots",
             Self::Ports => "ports",
             Self::Usage => "usage",
             Self::Traces => "traces",
@@ -150,7 +153,23 @@ pub enum FontSize {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpAction {
+    Add { target: String, args: Vec<String> },
+    Disable,
+    Enable,
+    Remove,
+    SignIn,
+    SignOut,
+    Share,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiOp {
+    /// Opens a review in Settings. Credentials never cross this interface.
+    Mcp {
+        name: String,
+        action: McpAction,
+    },
     /// Settings pages and row IDs, or navigation to one page.
     Settings {
         page: Option<String>,

@@ -9,8 +9,14 @@ pub enum Error {
     Announcements(#[from] sheprd_announcements::Error),
     #[error("a fleet request is over its bounds")]
     Bounds,
+    #[error(transparent)]
+    Card(#[from] sheprd_traces::habits::card::Error),
     #[error("the saved fleet log holds operations that no longer check out")]
     Damaged,
+    #[error("unknown usage card design")]
+    Design,
+    #[error("a fence is not a diagram this app draws")]
+    Diagram,
     #[error(transparent)]
     Log(#[from] fleet::Error),
     #[error("an operation is signed by another member than this one")]
@@ -35,7 +41,10 @@ impl Error {
         match self {
             Self::Announcements(_) => "announcements",
             Self::Bounds => "bounds",
+            Self::Card(_) => "card",
             Self::Damaged => "damaged",
+            Self::Design => "design",
+            Self::Diagram => "diagram",
             Self::Log(_) => "log",
             Self::NotMine => "not_mine",
             Self::OtherFleet => "other_fleet",

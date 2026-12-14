@@ -150,9 +150,11 @@
     var summary = (picked ? "Picked " + name(picked) : "Shortlisted " + shortlist.map(name).join(", ")) + (note ? ": " + note : "");
     var data = { picked: picked, shortlist: shortlist.slice(), note: note };
     var status = document.getElementById("status");
-    // The app injects window.herdr into local pages; elsewhere copy the result instead.
-    if (window.herdr && typeof window.herdr.send === "function") {
-      window.herdr.send(summary, data);
+    // The app injects window.sheprd (also window.herdr, its old name) into
+    // local pages; elsewhere copy the result instead.
+    var bridge = window.sheprd || window.herdr;
+    if (bridge && typeof bridge.send === "function") {
+      bridge.send(summary, data);
       status.textContent = "Added to notes. Press Send to agent.";
     } else if (navigator.clipboard) {
       navigator.clipboard.writeText(summary + "\n" + JSON.stringify(data)).then(function () {

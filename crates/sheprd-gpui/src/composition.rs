@@ -1,7 +1,9 @@
+//! Starting the native GPUI platform.
+//!
 //! How a Windows window reaches the screen. A page is a child window, so it
 //! shows only if GPUI's drawing stays below the window's children. GPUI's
 //! DirectComposition target used to be topmost, which hid every page behind
-//! GPUI's opaque paint (#826); since gpui-pre 0.3.12 it sits below them.
+//! GPUI's opaque paint (#826); since gpui-pre 0.3.12 it has sat below them.
 //!
 //! Opaque windows still start without DirectComposition: GPUI then draws into
 //! the window itself, and a page that is not repainting survives a lost GPU
@@ -19,12 +21,12 @@ use gpui::Application;
 #[cfg(windows)]
 const DISABLE: &str = "GPUI_DISABLE_DIRECT_COMPOSITION";
 
-/// Starts GPUI for windows that begin `translucent` or not. The variable
+/// Selects the window backend at startup. On Windows the override
 /// lasts only while GPUI starts, so terminals and other programs the app
 /// starts never inherit it. A value the user set is left to GPUI.
-pub(crate) fn application(translucent: bool) -> Application {
+pub(crate) fn application(config: &crate::config::Config) -> Application {
     #[cfg(windows)]
-    if !translucent && std::env::var_os(DISABLE).is_none() {
+    if !config.backdrop.translucent() && std::env::var_os(DISABLE).is_none() {
         // SAFETY: Windows guards its environment block, and the standard
         // library's accessors, which other threads use, take its lock.
         unsafe { std::env::set_var(DISABLE, "1") };
@@ -33,6 +35,30 @@ pub(crate) fn application(translucent: bool) -> Application {
         unsafe { std::env::remove_var(DISABLE) };
         return application;
     }
-    let _ = translucent;
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = config;
+    #[cfg(target_os = "linux")]
+    {
+        let platform = gpui_platform::current_platform(false);
+        PLATFORM.with(|slot| {
+            let _ = slot.set(std::rc::Rc::downgrade(&platform));
+        });
+        crate::browser::linux::init(Application::with_platform(platform), config.use_xwayland)
+    }
+    #[cfg(not(target_os = "linux"))]
     gpui_platform::application()
+}
+
+// GPUI exposes cursor hiding on Platform only. Keep a weak reference to the
+// application's own connection on the UI thread, without extending its life.
+#[cfg(target_os = "linux")]
+thread_local! {
+    static PLATFORM: std::cell::OnceCell<std::rc::Weak<dyn gpui::Platform>> = const { std::cell::OnceCell::new() };
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn hide_cursor_until_mouse_moves() {
+    if let Some(platform) = PLATFORM.with(|slot| slot.get().and_then(std::rc::Weak::upgrade)) {
+        platform.hide_cursor_until_mouse_moves();
+    }
 }

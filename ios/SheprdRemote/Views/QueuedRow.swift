@@ -8,6 +8,7 @@ struct QueuedRow: View {
     let queued: Queued
     let sendNow: () -> Void
     let remove: () -> Void
+    var edit: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
@@ -22,12 +23,14 @@ struct QueuedRow: View {
                     HStack(spacing: 8) {
                         status
                         Spacer(minLength: 0)
+                        editButton
                         removeButton
                         sendButton
                     }
                     VStack(alignment: .trailing, spacing: 8) {
                         status
                         HStack(spacing: 8) {
+                            editButton
                             removeButton
                             sendButton
                         }
@@ -35,34 +38,41 @@ struct QueuedRow: View {
                     VStack(alignment: .trailing, spacing: 8) {
                         status
                         sendButton
+                        editButton
                         removeButton
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+        // The chat's cells can inherit an icon-only label style, which
+        // left the buttons without their words.
+        .labelStyle(.titleAndIcon)
+    }
+
+    @ViewBuilder private var editButton: some View {
+        if let edit, queued.editToken != nil {
+            Button("Edit", action: edit).buttonStyle(ActionPillStyle(primary: false))
+                .accessibilityLabel("Edit queued message")
+        }
     }
 
     private var removeButton: some View {
         Button(action: remove) {
-            Label("Remove", systemImage: "xmark")
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1).fixedSize()
-                .padding(.horizontal, 4).frame(minHeight: 30)
+            Label("Remove", systemImage: "xmark").lineLimit(1).fixedSize()
         }
-        .buttonStyle(.glass)
+        // Not glass: in the chat's table cells a glass button can draw
+        // its capsule without its label.
+        .buttonStyle(ActionPillStyle(primary: false))
         .accessibilityLabel("Remove from the queue")
     }
 
     private var sendButton: some View {
         Button(action: sendNow) {
             // A held prompt waits for no turn: it starts one.
-            Label(queued.held ? "Send now" : "Steer now", systemImage: "arrow.up")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1).fixedSize()
-                .padding(.horizontal, 4).frame(minHeight: 30)
+            Label(queued.held ? "Send now" : "Steer now", systemImage: "arrow.up").lineLimit(1).fixedSize()
         }
-        .buttonStyle(.glassProminent)
+        .buttonStyle(ActionPillStyle(primary: true))
     }
 
     private var bubble: some View {

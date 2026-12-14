@@ -10,6 +10,15 @@ use sheprd_chat_protocol::EntryId;
 use std::time::Instant;
 
 impl ChatPane {
+    /// Takes an observed chat's status from its daemon. The list keys follow
+    /// the status (an agent message still being written is prepared apart),
+    /// so a change refreshes the view on its next shown poll.
+    pub(crate) fn set_observed_status(&mut self, status: sheprd_chat_protocol::Status) -> bool {
+        let changed = self.session.set_observed_status(status);
+        self.view_stale |= changed;
+        changed
+    }
+
     /// Brings the list and the prepared bodies up to the transcript.
     pub(super) fn sync_view(&mut self) {
         let started = Instant::now();
@@ -168,5 +177,29 @@ impl ChatPane {
         self.prepared
             .update(self.session.transcript(), &self.list_keys);
         self.selection.validate(self.prepared.text());
+    }
+}
+
+impl super::Chats {
+    /// Moves each visible list a frame's step toward its end while it follows a
+    /// reply, or with `smooth` off all the way there, and says whether to
+    /// draw another frame.
+    pub(crate) fn glide(&mut self, now: Instant, smooth: bool) -> bool {
+        let mut more = false;
+        for pane in &mut self.panes {
+            // Hidden lists get no layout to settle a scroll. They must not
+            // schedule another window frame or consume a burst of new rows.
+            if pane.stream_priority != sheprd_chat_protocol::mux::Priority::High
+                || self.raw.contains(&pane.target)
+            {
+                continue;
+            }
+            if pane.selection.is_selecting() {
+                more |= pane.tick_text_drag(now);
+            } else if pane.selection.is_empty() {
+                more |= pane.glide.tick(&pane.list, now, smooth);
+            }
+        }
+        more
     }
 }

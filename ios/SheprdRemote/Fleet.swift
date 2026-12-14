@@ -15,6 +15,8 @@ final class Fleet {
     struct Machine: Identifiable {
         var computer: Computer
         var status: LinkStatus = .connecting
+        /// Changes even when a reconnect reaches the same address.
+        var connectionID: UUID?
         var lastKnownStatus: LinkStatus?
         var home: Home?
         /// `home` came from the cache and the link has not refreshed it.
@@ -42,8 +44,7 @@ final class Fleet {
     /// Low-frequency, value-deduplicated signals derived from `machines`
     /// so root/toolbar SwiftUI views never invalidate on routine status ticks.
     @ObservationIgnored let signals = FleetSignals()
-    /// How each computer's addresses fared in its link's latest race, apart
-    /// from `machines` so a retry redraws only the computer's page.
+    /// Kept apart so a retry redraws only the computer’s page.
     private(set) var attempts: [String: AddressAttempts] = [:]
     /// Each computer's latest link events, for an agent's `sheprd phone links`.
     @ObservationIgnored private(set) var linkLogs: [String: LinkLog] = [:]
@@ -55,7 +56,6 @@ final class Fleet {
     private var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
     private var chats: [PaneKey: ChatStore] = [:]
-    /// Questions from tapped notifications for chats not yet opened.
     @ObservationIgnored private var seededQuestions: [PaneKey: Permission] = [:]
     private var terms: [PaneKey: TermStore] = [:]
     /// How many views show each chat or terminal: iPad windows can show
@@ -112,6 +112,7 @@ final class Fleet {
     private static let slowCall: Duration = .seconds(5)
     /// Commands sent to chats that have not come back yet.
     let pending = PendingCommands()
+    let outbox = PhoneOutbox()
     private var active = false
     let sessions: Sessions
     let cache: Cache
@@ -141,6 +142,7 @@ final class Fleet {
         }
         let wanted = Set(computers.map(\.device))
         for machine in machines where !wanted.contains(machine.id) {
+            outbox.forget(machine.id)
             carrier?.forget(machine.id)
             stopLink(machine.id)
             cache.clear(machine.id)
@@ -316,8 +318,8 @@ final class Fleet {
         }
     }
 
-    func setDemoFavorite(_ favorite: Bool, for key: PaneKey) {
-        DemoFleet.setFavorite(favorite, for: key, in: &machines)
+    func updateDemo(_ change: (inout [Machine]) -> Void) {
+        if demo { change(&machines) }
     }
 
     /// Terminal tabs with an agent in them, listed beside the chats.
@@ -578,13 +580,13 @@ final class Fleet {
     /// Sends a command to a chat; answers a reason to show when it failed
     /// or the chat refused it. Until the chat shows it, `chat(_:for:)`
     /// draws it as done; a prompt has its own outgoing row instead.
-    func send(_ command: ChatCommand, to key: PaneKey) async -> String? {
+    func send(_ command: ChatCommand, to key: PaneKey, contextEpoch: String? = nil) async -> String? {
         let tracked: PendingCommand.ID? = command.isTracked ? pending.start(command, to: key) : nil
         let failure: String?
         do {
-            await waitWhileConnecting(key.device)
+            if contextEpoch == nil { await waitWhileConnecting(key.device) }
             failure = try await call(key.device) { client, token in
-                try await client.command(command, pane: key.pane, bearer: token)
+                try await client.command(command, pane: key.pane, bearer: token, contextEpoch: contextEpoch)
             }
         } catch {
             failure = error.localizedDescription
@@ -878,18 +880,15 @@ final class Fleet {
                 for store in chats.values where store.key.device == device { store.markStale() }
                 onOffline?(device)
             }
-            if case .revoked = status { stopLink(device) }
+            if case .revoked = status { outbox.forget(device); stopLink(device) }
             // A race is over once the link is up or down: the addresses
             // still trying lost to the winner, which may then have failed.
             if status != .connecting, attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }
-            if case .online = status {
+            if case let .online(origin) = status {
+                machines[index].connectionID = UUID()
                 onOnline?(machines[index].computer)
                 reportFailures(of: device)
-            }
-            // Over a path it already trusts, the phone learns the
-            // computer's relays and sends its keys for them; through a
-            // relay, it only refreshes their order and labels.
-            if case let .online(origin) = status {
+                // Learn relays directly, only refresh their order and labels through a relay.
                 enrollRelay(device, direct: origin != relayOrigins[device])
             }
             // A computer out of reach may be reached through another.

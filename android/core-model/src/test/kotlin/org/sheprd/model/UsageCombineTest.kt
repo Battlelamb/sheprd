@@ -129,6 +129,14 @@ class UsageCombineTest {
     }
 
     @Test
+    fun machinePickerListsEachMachineOnceAcrossComputers() {
+        val a = summary(listOf("a" to 100L, "b" to 10L), unlisted = listOf("x"))
+        val b = summary(listOf("b" to 50L, "c" to 5L))
+        assertEquals(listOf("a", "b", "x", "c"), UsageCombine.machines(listOf("A" to a, "B" to b)).map { it.id })
+        assertEquals(emptyList<UsageMachine>(), UsageCombine.machines(emptyList()))
+    }
+
+    @Test
     fun mergeOfOneIsItself() {
         val a = summary(listOf("a" to 30L))
         assertSame(a, UsageCombine.merge(listOf(a)))

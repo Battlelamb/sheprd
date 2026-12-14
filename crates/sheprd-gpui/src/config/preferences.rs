@@ -22,6 +22,8 @@ pub(crate) enum Preference {
     ChatCodeLineNumbers(bool),
     /// `[chat] code_stripes`: whether code blocks alternate line backgrounds.
     ChatCodeStripes(bool),
+    /// `[chat] link_previews`: whether shared links' social cards are fetched.
+    ChatLinkPreviews(bool),
     /// `[chat] glide`: whether chats scroll smoothly to new output.
     ChatGlide(bool),
     /// `[chat] global_modals`: whether urgent agent modals float over all apps.
@@ -88,6 +90,7 @@ pub(crate) enum Preference {
     ShowRepositoryIcons(bool),
     ShowMenuBar(bool),
     ShowWindowControls(bool),
+    UseXwayland(bool),
     /// `status_icons`: the set agent status is drawn with.
     StatusIcons(StatusIcons),
     /// `[tab_labels] agent_title`: unnamed tabs show their agent's title.
@@ -259,6 +262,9 @@ impl Config {
                 Preference::ChatCodeStripes(value) => {
                     (Some("chat"), "code_stripes", Some(value.into()))
                 }
+                Preference::ChatLinkPreviews(value) => {
+                    (Some("chat"), "link_previews", Some(value.into()))
+                }
                 Preference::ChatGlobalModals(value) => {
                     (Some("chat"), "global_modals", Some(value.into()))
                 }
@@ -379,6 +385,7 @@ impl Config {
                 Preference::ShowWindowControls(value) => {
                     (None, "show_window_controls", Some(value.into()))
                 }
+                Preference::UseXwayland(value) => (None, "use_xwayland", Some(value.into())),
                 Preference::SmoothScroll(value) => (None, "smooth_scroll", Some(value.into())),
                 Preference::StatusIcons(value) => {
                     (None, "status_icons", Some(value.as_str().into()))

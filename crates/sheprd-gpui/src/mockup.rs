@@ -167,7 +167,7 @@ pub(crate) fn run(options: MockupOptions) -> std::process::ExitCode {
             let mockup = current();
             let bounds = Bounds::centered(None, size(px(1400.), px(900.)), cx);
             let title = format!("Mockup: {}", mockup.title);
-            let result = cx.open_window(
+            crate::opening::window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     window_min_size: Some(size(px(640.), px(400.))),
@@ -176,7 +176,7 @@ pub(crate) fn run(options: MockupOptions) -> std::process::ExitCode {
                     app_id: Some(format!("{}.mockup", crate::constants::LINUX_APP_ID)),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     cx.new(|cx| {
                         window::MockupWindow::new(
                             mockup,
@@ -192,22 +192,25 @@ pub(crate) fn run(options: MockupOptions) -> std::process::ExitCode {
                         )
                     })
                 },
-            );
-            match result {
-                // The skill reads this line to know the window is up.
-                Ok(handle) => {
-                    println!("mockup: ready pid={}", std::process::id());
-                    if let Some(path) = capture_path {
-                        capture(handle, path, cx);
+                move |opened, cx| {
+                    match opened {
+                        // The skill reads this line to know the window is up.
+                        Ok(handle) => {
+                            println!("mockup: ready pid={}", std::process::id());
+                            if let Some(path) = capture_path {
+                                capture(handle, path, cx);
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("mockup: unable to open the window: {error}");
+                            open_failed.set(true);
+                            cx.quit();
+                        }
                     }
-                }
-                Err(error) => {
-                    eprintln!("mockup: unable to open the window: {error}");
-                    open_failed.set(true);
-                    cx.quit();
-                }
-            }
-            cx.activate(true);
+                    cx.activate(true);
+                },
+                cx,
+            );
         });
     if failed.get() {
         std::process::ExitCode::FAILURE

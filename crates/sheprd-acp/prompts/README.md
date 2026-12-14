@@ -18,7 +18,7 @@ your instructions for every chat.
 | `phone-app.md` | In the iPhone and iPad app, after `phone.md`: the text sizes and message effects it draws, which the phone web app does not |
 | `suggest.md` | With each message from an app that shows a suggested next message as a button (`suggests` in the prompt's origin): asks for a `::next` line when the next message is obvious |
 | `spoken.md` | Last, with each message the person said aloud: the answer is read aloud to them, so it is written for the ear |
-| `space-name.md` | Used by the desktop app's background Claude naming (including `[chat] auto_rename_spaces`); built-in copy in `crates/sheprd-chat-protocol/prompts/space-name.md`, accepts `{{ context }}` |
+| `space-name.md` | Used by the desktop app's background naming (Claude, or Codex for a Codex chat) (including `[chat] auto_rename_spaces`); built-in copy in `crates/sheprd-chat-protocol/prompts/space-name.md`, accepts `{{ context }}` |
 
 `remote.md` and `phone.md` also tell the agent the person cannot reach a
 hardware key, Touch ID, or a prompt on the agent's computer, so it pushes

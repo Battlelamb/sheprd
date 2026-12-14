@@ -9,9 +9,11 @@ mod herdr_request;
 mod kept;
 mod kept_request;
 mod kept_worktrees;
+mod new_worktree_form;
 pub(super) mod popover;
 mod removal_progress;
 mod render;
+pub(super) use render::create_label;
 mod requests;
 mod retained;
 mod reuse;
@@ -468,6 +470,11 @@ impl SheprdWindow {
     /// "New worktree" row would. When there is no source for one, a flash says
     /// why rather than the shortcut doing nothing visible.
     pub(crate) fn open_new_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.luau_new_worktree_open() {
+            self.raise_worktree();
+            cx.notify();
+            return;
+        }
         if let Some(kept) = self.kept_in_front().map(str::to_owned) {
             self.open_workspace_menu(&kept, Point::default(), window, cx);
             let offered = self.workspace_items().iter().any(|(action, _)| {
@@ -734,6 +741,12 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if action == WorkspaceAction::NewWorktree && self.menu.draft.is_some() {
+            self.dismiss_menu(window, cx);
+            self.raise_worktree();
+            cx.notify();
+            return;
+        }
         // Every listing and request of the dialog goes through the main
         // checkout; only the base remembers the linked checkout.
         // A linked checkout opens one only when its main checkout's shell has
@@ -807,8 +820,15 @@ impl SheprdWindow {
             return;
         }
         if action == WorkspaceAction::NewWorktree {
+            if let Some(picker) = &mut self.menu.dispatch {
+                picker.prefer_local();
+            }
             self.menu.landing = self.open_landing(cx);
             self.open_worktree_source(window, cx);
+            if self.luau_new_worktree_open() {
+                self.menu.detach_worktree();
+                window.focus(&self.focus, cx);
+            }
             cx.notify();
             return;
         }

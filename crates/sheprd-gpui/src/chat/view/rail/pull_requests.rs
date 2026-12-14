@@ -115,7 +115,6 @@ impl SheprdWindow {
     pub(super) fn render_chat_rail_pull_requests(
         &self,
         chat: &ChatPane,
-        busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let own = self.chat_own_pull_request(chat);
@@ -216,8 +215,10 @@ impl SheprdWindow {
                                 })),
                         );
                     }
-                    // Only the branch's own pull request has details, and its CI.
+                    // Only the branch's own pull request has details, its CI,
+                    // and, once it is ready, a button to merge it.
                     col.children(self.render_chat_rail_checks(chat, pr, index, cx))
+                        .children(self.render_chat_rail_merge_now(chat, pr, cx))
                 });
 
                 div()
@@ -247,7 +248,6 @@ impl SheprdWindow {
         Some(self.render_chat_rail_section(
             chat,
             RailSection::PullRequests,
-            busy,
             Heading {
                 badge_color: rgb(theme.muted),
                 below_header: None,

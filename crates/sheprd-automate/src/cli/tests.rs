@@ -31,6 +31,13 @@ fn parses_every_command() {
                 json: true,
             },
         ),
+        (
+            &["check-draft", "daily", "--json"],
+            Command::CheckDraft {
+                name: "daily".into(),
+                json: true,
+            },
+        ),
         (&["status"], Command::Status { json: false }),
         (&["list", "--json"], Command::Status { json: true }),
         (
@@ -202,6 +209,20 @@ fn takes_paths_that_are_not_utf8() {
 }
 
 #[test]
+fn draft_reads_bounded_stdin_and_returns_the_exact_plan() {
+    use sheprd_automation::{Limits, MAX_SCRIPT_BYTES, Plan, Source};
+    let source = Source::new("daily", NIGHTLY);
+    let plan = Plan::build(&source, Limits::default()).unwrap();
+    let draft = run::check_draft("daily", NIGHTLY.as_bytes()).unwrap();
+    assert_eq!(draft.hash, source.hash);
+    assert_eq!(draft.text, plan.to_string());
+    assert_eq!(draft.uses_run, plan.uses_run());
+    assert!(run::check_draft("../daily", NIGHTLY.as_bytes()).is_err());
+    let large = format!("{NIGHTLY}{}", " ".repeat(MAX_SCRIPT_BYTES as usize));
+    assert!(run::check_draft("daily", large.as_bytes()).is_err());
+}
+
+#[test]
 fn check_prints_the_plan_and_its_hash() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::under(dir.path());
@@ -271,6 +292,7 @@ fn steps_lists_the_catalog() {
         .iter()
         .map(|kind| kind.name().to_owned())
         .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name == "chat_task"));
     assert_eq!(names, expected);
 }
 
@@ -423,7 +445,7 @@ fn samples_list_and_install_sample_into_repository() {
 
     let install = Command::InstallSample {
         id: "pr-greptile-five".to_owned(),
-        repo: repo.clone(),
+        repo: Some(repo.clone()),
         json: true,
     };
     let (code, text) = output(&install, paths);
@@ -449,6 +471,68 @@ fn samples_list_and_install_sample_into_repository() {
         "{:?}",
         status.scripts
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_sample_without_repo_makes_a_personal_script() {
+    let fixture = crate::testing::Fixture::new();
+    let paths = &fixture.paths;
+    let install = Command::InstallSample {
+        id: "nightly-ci".to_owned(),
+        repo: None,
+        json: true,
+    };
+    let (code, text) = output(&install, paths);
+    assert_eq!(code, ExitCode::SUCCESS, "{text}");
+    assert!(paths.personal().join("nightly-ci.luau").is_file());
+
+    // A personal sample registers no repository and waits for approval.
+    let (code, text) = output(&Command::Status { json: true }, paths);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let status: sheprd_automation::report::Status = serde_json::from_str(&text).unwrap();
+    assert!(status.repos.is_empty(), "{:?}", status.repos);
+    assert!(
+        status.scripts.iter().any(|s| s.name == "nightly-ci"
+            && s.repo.is_none()
+            && s.state == sheprd_automation::report::ScriptState::AwaitingApproval),
+        "{:?}",
+        status.scripts
+    );
+    assert_eq!(
+        parse(args(&["install-sample", "pr-gate"])).unwrap(),
+        Command::InstallSample {
+            id: "pr-gate".to_owned(),
+            repo: None,
+            json: false,
+        }
+    );
+}
+
+#[test]
+fn repo_remove_takes_every_path_given() {
+    assert_eq!(
+        parse(args(&["repo", "remove", "/code/app", "/wt/app/pr-1"])).unwrap(),
+        Command::Repo {
+            action: RepoAction::Remove(vec!["/code/app".into(), "/wt/app/pr-1".into()]),
+            json: false,
+        }
+    );
+    assert!(parse(args(&["repo", "remove"])).is_err());
+}
+
+#[test]
+fn parses_the_token_cap() {
+    assert_eq!(
+        parse(args(&["caps", "tokens-per-day", "20000000", "--json"])).unwrap(),
+        Command::SetTokensPerDay {
+            tokens: 20_000_000,
+            json: true,
+        }
+    );
+    assert!(parse(args(&["caps", "tokens-per-day", "lots"])).is_err());
+    assert!(parse(args(&["caps", "agents", "3"])).is_err());
+    assert!(parse(args(&["caps"])).is_err());
 }
 
 #[test]
@@ -677,4 +761,50 @@ fn personal_put_and_remove_manage_synced_scripts_safely() {
     );
     assert!(!synced_path.exists());
     assert!(store.scripts().unwrap().is_empty());
+}
+
+#[test]
+fn confirmed_space_survives_the_cli_and_queue_without_downgrading() {
+    use crate::store::{RequestKind, Store};
+    let target = r#"{"target":"token","workspace":"w1","repo":"/repo","cwd":"/repo/topic","branch":"topic","script_hash":"rev"}"#;
+    let Command::RunNow { input, .. } =
+        parse(args(&["run-now", "task", "--confirmed-space", target])).unwrap()
+    else {
+        panic!()
+    };
+    let input = input.unwrap();
+    assert_eq!(
+        input.confirmed.as_ref().unwrap().branch.as_deref(),
+        Some("topic")
+    );
+    assert!(
+        parse(args(&[
+            "run-now",
+            "task",
+            "--confirmed-space",
+            target,
+            "--space",
+            "other"
+        ]))
+        .is_err()
+    );
+    assert!(parse(args(&["run-now", "task", "--confirmed-space", "{}"])).is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("queue.sqlite");
+    let store = Store::open(&path).unwrap();
+    let request = RequestKind::RunNow {
+        path: "task".into(),
+        trigger: Some("1".into()),
+        input: Some(input),
+    };
+    store.push_request(&request, 10).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let kind: String = db
+        .query_row("SELECT kind FROM requests", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(kind, "run-confirmed-space");
+    assert_eq!(store.take_requests(11).unwrap()[0].kind, request);
+    store.push_request(&request, 12).unwrap();
+    db.execute("UPDATE requests SET input=NULL", []).unwrap();
+    assert!(store.take_requests(13).unwrap().is_empty());
 }

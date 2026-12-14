@@ -9,14 +9,22 @@ private enum Loading<Value> {
     case failed(String)
 }
 
-/// A workspace's whole change, read-only: its files for either base, and
-/// its pull request's checks. Sheprd reads the checkout; this only shows
-/// what it sends. The one thing it sends back is a prompt, after asking.
+/// Legacy comparison and checks stay available independently of the host Git capability.
 struct ChangesScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
     let key: WorkspaceKey
+    var review: ReviewSession?
+    @State private var git = WorkspaceGit()
     @State private var scope = ChangeScope.uncommitted
+    @State private var showingTurn = true
+    private var turnMode: Bool { review != nil && showingTurn }
+    private var comparison: Binding<ChangeScope?> {
+        Binding(get: { turnMode ? nil : scope }, set: { value in
+            showingTurn = value == nil
+            if let value { scope = value }
+        })
+    }
     @State private var files = Loading<ChangeList>.waiting
     @State private var readChecks: PullRequestChecks?
     /// The branch's pull request when GitHub answered: title, state, review.
@@ -58,7 +66,7 @@ struct ChangesScreen: View {
     /// as a phone waking from sleep still shows the address it had and the
     /// first try there fails.
     private struct Reading: Equatable {
-        var scope: ChangeScope
+        var scope: ChangeScope?
         var status: LinkStatus?
     }
 
@@ -91,7 +99,10 @@ struct ChangesScreen: View {
     var body: some View {
         List {
             Section {
-                Picker("Compare", selection: $scope) {
+                Picker("Compare", selection: comparison) {
+                    if let review {
+                        Text(review.isLatest ? "Latest turn" : review.label).tag(nil as ChangeScope?)
+                    }
                     Text("Uncommitted").tag(ChangeScope.uncommitted)
                     Text("Branch").tag(ChangeScope.branch)
                 }
@@ -99,7 +110,10 @@ struct ChangesScreen: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
-            if scope == .branch, let checks {
+            if turnMode, let review {
+                ReviewTurnFiles(session: review)
+            }
+            if !turnMode, scope == .branch, let checks {
                 PullRequestHeader(checks: checks, pullRequest: pullRequest, workspace: workspace, origin: checksOrigin) {
                     sending = $0
                 }
@@ -117,7 +131,14 @@ struct ChangesScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            filesSection
+            if review == nil && scope == .uncommitted && (git.status != nil || git.pending != nil || !git.notice.isEmpty || git.busy) {
+                GitChanges(key: key, label: workspace?.worktree?.label ?? workspace?.label ?? key.workspace,
+                           computer: machine?.computer.name ?? "", git: git)
+            }
+            if !turnMode && (review != nil || scope == .branch || git.status == nil) { filesSection }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let review { ReviewButton(session: review) }
         }
         .navigationTitle("Changes")
         .navigationBarTitleDisplayMode(.inline)
@@ -126,7 +147,10 @@ struct ChangesScreen: View {
         // sheet that the app's own link browsing cannot open over.
         .browsesLinks(othersToSystem: true)
         .refreshable { await reload() }
-        .task(id: Reading(scope: scope, status: machine?.status)) { await loadFiles() }
+        .task(id: Reading(scope: turnMode ? nil : scope, status: machine?.status)) {
+            if review == nil && scope == .uncommitted { await git.refresh(model.fleet, key) }
+            await loadFiles()
+        }
         .task(id: ChecksReading(status: machine?.status, number: workspace?.pullRequest?.number,
                                branch: workspace?.branch, cwd: workspace?.cwd,
                                github: workspace?.github, lenders: lenderKeys,
@@ -162,6 +186,7 @@ struct ChangesScreen: View {
     #endif
 
     private func reload() async {
+        await git.refresh(model.fleet, key)
         async let files: Void = loadFiles()
         async let checks: Void = loadChecks()
         _ = await (files, checks)
@@ -170,14 +195,15 @@ struct ChangesScreen: View {
     /// A refresh runs outside the task keyed on the comparison, so switching
     /// does not cancel it: its answer counts only for what is still shown.
     private func loadFiles() async {
+        guard !turnMode else { return }
         let (device, id, scope) = (key.device, key.workspace, scope)
         files = .waiting
         do {
             let list = try await model.fleet.changes(device, workspace: id, scope: scope)
-            guard !Task.isCancelled, scope == self.scope else { return }
+            guard !Task.isCancelled, !turnMode, scope == self.scope else { return }
             files = .loaded(list)
         } catch {
-            guard !Task.isCancelled, scope == self.scope else { return }
+            guard !Task.isCancelled, !turnMode, scope == self.scope else { return }
             files = .failed(error.localizedDescription)
         }
     }
@@ -248,12 +274,17 @@ struct ChangesScreen: View {
                                        systemImage: "checkmark.circle")
             }
         case let .loaded(list):
+            if let review {
+                @Bindable var session = review
+                ReviewFilter(hideTests: $session.hideTests, changes: list) { review.count($0, source: scope.rawValue) }
+            }
             Section {
-                ForEach(list.files) { file in
+                ForEach(list.files.filter { review?.hideTests != true || !$0.isTestFile }) { file in
                     NavigationLink {
-                        FileDiffScreen(key: key, scope: scope, file: file).makesRoomForConnectionToast()
+                        FileDiffScreen(key: key, scope: scope, file: file, review: review).makesRoomForConnectionToast()
                     } label: {
                         FileRow(file: file)
+                        if let review { ReviewCount(session: review, path: file.path, source: scope.rawValue) }
                     }
                 }
                 if list.unlisted > 0 {
@@ -261,7 +292,8 @@ struct ChangesScreen: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             } header: {
-                Text(header(list))
+                if review != nil { ReviewFileHeader(changes: list, title: header(list)) }
+                else { Text(header(list)) }
             }
         }
     }
@@ -401,6 +433,7 @@ private struct FileDiffScreen: View {
     let key: WorkspaceKey
     let scope: ChangeScope
     let file: ChangedFile
+    var review: ReviewSession?
     @State private var diff = Loading<FileDiff>.waiting
 
     var body: some View {
@@ -419,7 +452,11 @@ private struct FileDiffScreen: View {
         case let .loaded(diff) where diff.lines.isEmpty:
             ContentUnavailableView("Nothing to show", systemImage: "doc.text", description: Text(diff.note ?? ""))
         case let .loaded(diff):
-            DiffView(diff: diff)
+            if let review {
+                ReviewDiff(session: review, diff: diff, source: scope.rawValue)
+            } else {
+                DiffView(diff: diff, filesKey: key)
+            }
         }
     }
 
@@ -442,6 +479,10 @@ private struct FileDiffScreen: View {
 /// patches from GitHub.
 struct DiffView: View {
     let diff: FileDiff
+    var filesKey: WorkspaceKey?
+    @Environment(AppModel.self) private var model
+    @State private var fileAccess: CheckoutFiles?
+    @State private var selectedLine: DiffLine?
     /// The screen's width, which colored lines fill however short.
     @State private var width: CGFloat?
 
@@ -453,9 +494,30 @@ struct DiffView: View {
                     Label(note, systemImage: "scissors").font(.footnote).foregroundStyle(.secondary)
                         .padding(12).frame(width: width, alignment: .leading)
                 }
-                ForEach(Array(diff.lines.enumerated()), id: \.offset) { _, line in DiffLineRow(line: line) }
+                ForEach(Array(diff.lines.enumerated()), id: \.offset) { _, line in
+                    if fileAccess != nil, line.new != nil {
+                        Button { selectedLine = line } label: { DiffLineRow(line: line) }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Select this line to open in Files")
+                    } else { DiffLineRow(line: line) }
+                }
             }
             .frame(minWidth: width, alignment: .leading)
+        }
+        .task(id: filesKey) {
+            guard let filesKey else { return }
+            let machine = model.fleet.machines.first { $0.id == filesKey.device }
+            let branch = machine?.home?.workspaces.first { $0.id == filesKey.workspace }?.branch
+            fileAccess = await model.fleet.fileAccess(filesKey, branch: branch)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let fileAccess, let line = selectedLine ?? diff.lines.first(where: { $0.new != nil }), let n = line.new {
+                NavigationLink {
+                    SourceScreen(files: fileAccess, target: SourceTarget(path: diff.path, line: Int(n), expected: line.text))
+                } label: {
+                    Label("Open line \(n) in Files", systemImage: "doc.text")
+                }.padding().background(.regularMaterial, in: Capsule())
+            }
         }
         .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         // Both axes would otherwise center a diff shorter than the screen.
@@ -463,8 +525,10 @@ struct DiffView: View {
     }
 }
 
-private struct DiffLineRow: View {
+struct DiffLineRow: View {
     var line: DiffLine
+    var selectable = false
+    var selected = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -478,7 +542,8 @@ private struct DiffLineRow: View {
         .font(.system(.caption, design: .monospaced))
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 8).padding(.vertical, 1)
-        .background(background)
+        .frame(minHeight: selectable ? Tokens.Size.tapTargetIOS : nil)
+        .background(selected ? Color.accentColor.opacity(0.2) : background)
     }
 
     private var number: String {
@@ -504,7 +569,7 @@ private struct SendLogSheet: View {
     let check: PullRequestCheck
     @State private var excerpt = Loading<String>.waiting
     @State private var excerptOrigin: ReadOrigin?
-    @State private var pane: String?
+    @State private var recipient: PromptDestination?
     @State private var sendingNow = false
     @State private var problem: String?
 
@@ -533,8 +598,8 @@ private struct SendLogSheet: View {
                         Section { Text("Start a chat in this workspace to send it this log.").foregroundStyle(.secondary) }
                     } else {
                         Section("Send to") {
-                            Picker("Chat", selection: $pane) {
-                                ForEach(chats) { item in Text(item.chat.title).tag(Optional(item.chat.pane)) }
+                            Picker("Chat", selection: $recipient) {
+                                ForEach(chats) { item in Text(item.chat.title).tag(Optional(item.promptDestination)) }
                             }
                             .labelsHidden()
                             .pickerStyle(.inline)
@@ -550,6 +615,8 @@ private struct SendLogSheet: View {
                     if let problem { Section { Text(problem).foregroundStyle(.red) } }
                 }
             }
+            .disabled(sendingNow)
+            .interactiveDismissDisabled(sendingNow)
             .navigationTitle(check.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -564,11 +631,10 @@ private struct SendLogSheet: View {
     }
 
     private var ready: Bool {
-        if case .loaded = excerpt { pane != nil } else { false }
+        if case .loaded = excerpt { chats.contains { $0.promptDestination == recipient } } else { false }
     }
 
     private func load() async {
-        pane = pane ?? chats.first?.chat.pane
         guard let job = check.job else { return }
         let signOuts = GitHubDirect.shared.signOuts
         if excerptOrigin == .github {
@@ -589,6 +655,7 @@ private struct SendLogSheet: View {
                 Sourced(try await ask(), from: .computer(machine?.computer.name ?? ""))
             }
             guard !Task.isCancelled, signOuts == GitHubDirect.shared.signOuts else { return }
+            recipient = recipient ?? chats.first?.promptDestination
             excerpt = .loaded(read.value.excerpt)
             excerptOrigin = read.origin
         } catch {
@@ -598,17 +665,14 @@ private struct SendLogSheet: View {
     }
 
     private func send() {
-        guard case let .loaded(text) = excerpt, let pane else { return }
+        guard !sendingNow, case let .loaded(text) = excerpt, let recipient else { return }
         let prompt = checkPrompt(check: check.name, excerpt: text)
-        let device = key.device
         sendingNow = true
         problem = nil
         Task {
             defer { sendingNow = false }
             do {
-                let rejected = try await model.fleet.call(device) { client, token in
-                    try await client.command(.prompt(text: prompt), pane: pane, bearer: token)
-                }
+                let rejected = try await model.fleet.sendPrivatePrompt(prompt, to: recipient)
                 if let rejected { problem = rejected } else { dismiss() }
             } catch {
                 problem = error.localizedDescription

@@ -1,8 +1,14 @@
 //! The agent's suggested next messages (`::next`) as chips above the
 //! composer: a click sends one as a prompt, an Option-click puts it in the
-//! composer to edit, and ✕ puts them all away until the next reply.
+//! composer to edit, and ✕ puts them all away until the next reply. The
+//! one chip to continue with has no ✕: typing puts it away. A suggestion
+//! naming a text shortcut shows its title and sends its text.
 
-use super::super::{chats::ChatPane, next_steps::offer};
+use crate::chat::{
+    chats::{ChatPane, Menu},
+    next_steps::{Chip, chips, offer},
+    view::shortcuts::TEXT_SHORTCUT_ICON,
+};
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
@@ -15,6 +21,9 @@ impl SheprdWindow {
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        if matches!(chat.menu, Some(Menu::Suggestions(_))) {
+            return None;
+        }
         let empty = chat
             .composer
             .as_ref()
@@ -24,12 +33,17 @@ impl SheprdWindow {
             return None;
         }
         let offer = offer(chat.session.transcript(), chat.next_dismissed)?;
+        let chips = chips(offer.steps, &crate::text_shortcuts::Store::current(cx));
+        if chips.is_empty() {
+            return None;
+        }
         let theme = &self.theme;
         let small = self.chat_small_text();
         let pane_id = chat.target.pane_id.clone();
         let dismissed_in = pane_id.clone();
         let entry = offer.entry;
-        let chips = offer.steps.into_iter().enumerate().map(|(index, text)| {
+        let continues = offer.continues;
+        let chips = chips.into_iter().enumerate().map(|(index, chip)| {
             let main = index == 0;
             let (fill, border, ink) = if main {
                 let fill = theme.primary();
@@ -55,7 +69,20 @@ impl SheprdWindow {
                 .text_color(rgb(ink))
                 .cursor_pointer()
                 .hover(|chip| chip.border_color(rgb(theme.primary())))
-                .child(div().min_w_0().child(safe_text(&text, 200)))
+                .when(chip.shortcut.is_some(), |button| {
+                    button.child(
+                        svg()
+                            .path(TEXT_SHORTCUT_ICON)
+                            .id("shortcut-icon")
+                            .debug_selector(move || format!("chat-next-shortcut-{index}"))
+                            .role(Role::Image)
+                            .aria_label(fl!("chat-shortcuts-button"))
+                            .flex_none()
+                            .size(small)
+                            .text_color(rgb(ink)),
+                    )
+                })
+                .child(div().min_w_0().child(safe_text(&chip.label, 200)))
                 .child(
                     svg()
                         .flex_none()
@@ -67,9 +94,9 @@ impl SheprdWindow {
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
                     if event.modifiers().alt {
-                        this.edit_chat_next_step(&pane_id, &text, window, cx);
+                        this.edit_chat_next_step(&pane_id, &chip.text, window, cx);
                     } else {
-                        this.send_chat_next_step(&pane_id, entry, &text, cx);
+                        this.send_chat_next_step(&pane_id, entry, &chip, cx);
                     }
                 }))
         });
@@ -95,41 +122,48 @@ impl SheprdWindow {
                 cx.stop_propagation();
                 this.dismiss_chat_next_steps(&dismissed_in, entry, cx);
             }));
+        let row = div()
+            .debug_selector(|| "chat-next-steps".into())
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .px(px(4.));
+        // Continuing sits alone over the send button, as the prompt it
+        // sends would; typing anything puts it away, so it needs no ✕.
+        if continues {
+            return Some(row.justify_end().children(chips));
+        }
         Some(
-            div()
-                .debug_selector(|| "chat-next-steps".into())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.))
-                .px(px(4.))
-                .child(
-                    div()
-                        .text_size(small)
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!("chat-next-label")),
-                )
-                .children(chips)
-                .child(dismiss)
-                .child(
-                    div()
-                        .text_size(small)
-                        .text_color(rgb(theme.muted))
-                        .child(fl!("chat-next-hint")),
-                ),
+            row.child(
+                div()
+                    .text_size(small)
+                    .text_color(rgb(theme.subtext()))
+                    .child(fl!("chat-next-label")),
+            )
+            .children(chips)
+            .child(dismiss)
+            .child(
+                div()
+                    .text_size(small)
+                    .text_color(rgb(theme.muted))
+                    .child(fl!("chat-next-hint")),
+            ),
         )
     }
 
-    /// Sends `text`, one of `entry`'s suggestions, as the next prompt, as
-    /// if typed and sent. Once sent, `entry`'s chips go away at once, before
-    /// the prompt reaches the transcript, so a second click sends nothing.
+    /// Sends `chip`, one of `entry`'s suggestions, as the next prompt, as
+    /// if typed and sent, counting a use of the shortcut it names. Once
+    /// sent, `entry`'s chips go away at once, before the prompt reaches the
+    /// transcript, so a second click sends nothing.
     pub(in crate::chat) fn send_chat_next_step(
         &mut self,
         pane_id: &str,
         entry: EntryId,
-        text: &str,
+        chip: &Chip,
         cx: &mut Context<Self>,
     ) {
+        let text = chip.text.as_str();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
@@ -137,7 +171,13 @@ impl SheprdWindow {
             return;
         }
         pane.history.push(text, pane.session.transcript());
-        let origin = Some(pane.target.origin());
+        let mut origin = pane.target.origin(cx);
+        // The agent hears the order this use makes; the count itself is
+        // saved only once the prompt went.
+        if let Some(id) = &chip.shortcut {
+            origin.shortcuts = crate::text_shortcuts::Store::hints_after_use(cx, id);
+        }
+        let origin = Some(origin);
         pane.error = match pane.send(Command::Prompt {
             attachments: Vec::new(),
             origin,
@@ -145,6 +185,9 @@ impl SheprdWindow {
         }) {
             Ok(_) => {
                 pane.next_dismissed = Some(entry);
+                if let Some(id) = &chip.shortcut {
+                    crate::text_shortcuts::Store::record_use(cx, id);
+                }
                 None
             }
             Err(error) => Some(crate::i18n::Localize::localize(&error)),
@@ -153,7 +196,7 @@ impl SheprdWindow {
     }
 
     /// Puts `text` in the composer and focuses it, to edit before sending.
-    fn edit_chat_next_step(
+    pub(super) fn edit_chat_next_step(
         &mut self,
         pane_id: &str,
         text: &str,

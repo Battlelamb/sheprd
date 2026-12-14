@@ -20,6 +20,7 @@ fn with(status: Status, entries: Vec<EntryKind>) -> Transcript {
 
 fn ended(end: TurnEnd) -> EntryKind {
     EntryKind::Turn(TurnSummary {
+        patch: None,
         duration_ms: 1000,
         ended_ms: None,
         end,

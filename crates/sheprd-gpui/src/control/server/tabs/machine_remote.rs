@@ -108,7 +108,7 @@ pub(super) fn serve(
         let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
             .map(std::borrow::Cow::into_owned);
         if matches!(request, TabOp::MachineRelease { .. }) {
-            crate::machine::live::note_pane_release(pane, name, cx);
+            crate::machine::live::note_pane_release(pane, name, Some(id.as_str()), cx);
         } else if let Some((kind, action_label)) = crate::machine::live::describe_tab_op(&request) {
             notify_action_done = Some((name.to_owned(), id.clone()));
             crate::machine::live::note_action(

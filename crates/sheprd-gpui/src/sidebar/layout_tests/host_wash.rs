@@ -161,7 +161,10 @@ fn layers(cx: &mut gpui::VisualTestContext, selector: &'static str) -> Vec<gpui:
         quads.sort_by_key(|quad| quad.order);
         quads
             .into_iter()
-            .filter(|quad| quad.bounds == region)
+            // GPUI paints a large rounded quad as tiles; count its middle one.
+            .filter(|quad| {
+                quad.bounds == region && quad.content_mask.bounds.contains(&region.center())
+            })
             .map(|quad| quad.background)
             .filter(|background| background.as_solid().is_some_and(|color| color.a > 0.))
             .collect()

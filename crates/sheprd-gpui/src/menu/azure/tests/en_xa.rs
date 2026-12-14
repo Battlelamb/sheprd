@@ -28,7 +28,7 @@ fn cut(names: &[&str]) -> Vec<String> {
 fn the_azure_devops_page_shows_only_messages_under_en_xa() {
     under_en_xa("Azure DevOps page en-XA leak", |cx, recorder| {
         let (view, cx) = page(cx);
-        recorder.take();
+        recorder.baseline();
         view.update_in(cx, |view, _, cx| {
             let account = Account {
                 name: "Dev Example".into(),

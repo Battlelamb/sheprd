@@ -10,13 +10,13 @@ use gpui::{EntityInputHandler, Modifiers, TestAppContext, VisualTestContext, px}
 use sheprd_client::ConnectTarget;
 
 const KIT: &str = r##"```sheprd-luau
-local ui = require("@herdr/ui")
-return herdr.mod {
+local ui = require("@sheprd/ui")
+return sheprd.mod {
   init = function() return { tab = "List", how = "Merge", count = 2, note = "", picked = false } end,
   update = function(state, msg)
     if msg == "row" then state.picked = not state.picked
     elseif msg == "go" then
-      return state, { herdr.send(table.concat({ state.tab, state.how, state.count,
+      return state, { sheprd.send(table.concat({ state.tab, state.how, state.count,
         state.note, tostring(state.picked) }, "/")) }
     else state[msg.id] = msg.value end
     return state
@@ -111,8 +111,8 @@ fn controls_carry_their_values_to_update(cx: &mut TestAppContext) {
 
 /// A field that takes digits only, and one whose value is never drawn.
 const DIGITS: &str = r##"```sheprd-luau
-local ui = require("@herdr/ui")
-return herdr.mod {
+local ui = require("@sheprd/ui")
+return sheprd.mod {
   init = function() return { port = "" } end,
   update = function(state, msg)
     if msg.id == "port" and not string.find(msg.value, "%D") then state.port = msg.value end

@@ -88,7 +88,12 @@ enum class AgentSort(val label: String) {
     WORKSPACE("Workspace"),
     COMPUTER("Computer");
 
-    data class Section(val id: String, val title: String, val items: List<HomeRow>)
+    data class Section(val id: String, val title: String, val items: List<HomeRow>) {
+        val countLabel: String = run {
+            val hosts = if (id == "recent") items.mapTo(mutableSetOf()) { it.computer.device }.size else 0
+            if (hosts > 1) "${items.size} on $hosts hosts" else items.size.toString()
+        }
+    }
 
     companion object {
         fun organize(sort: AgentSort, chats: List<ChatItem>, agents: List<TerminalItem>): List<Section> {
@@ -335,7 +340,7 @@ object DemoData {
             {"id":"w5","label":"website","branch":"main","cwd":"/Users/demo/website","session":"default",
              "worktree":{"key":"/Users/demo/website/.git","label":"website","is_linked_worktree":false},
              "chats":[
-               {"pane":"c5","tab":"t5","title":"Landing page copy","agent":"Codex","status":"idle",
+               {"pane":"c5","tab":"t5","title":"Make the landing page copy shorter and…","agent":"Codex","status":"idle",
                 "summary":{"connected":true,"status":{"state":"idle"},"questions":0,
                            "last_text":"Rewrote the hero and the three feature blurbs."}}
              ],

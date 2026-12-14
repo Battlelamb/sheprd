@@ -24,7 +24,7 @@ pub(crate) const SIZE_SCRIPT: &str = include_str!("chat_size.js");
 pub(crate) enum ChatPagePost {
     /// How tall its content is, in CSS pixels.
     Size(f32),
-    /// A result `herdr.send` gave, as the text it adds to the message box.
+    /// A result `sheprd.send` gave, as the text it adds to the message box.
     Sent(String),
 }
 

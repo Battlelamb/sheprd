@@ -89,6 +89,10 @@ impl SheprdWindow {
         };
         let shown = self.rail_merge.button(armed, pr.as_deref(), Instant::now());
         let label = match shown {
+            MergeButton::Confirm if id == rail_merge::MERGE_CLI => fl!(
+                "chat-rail-merge-cli-confirm",
+                number = pr.as_ref().map_or(0, |pr| pr.number)
+            ),
             MergeButton::Confirm => fl!(
                 "chat-rail-merge-confirm",
                 number = pr.as_ref().map_or(0, |pr| pr.number)
@@ -139,7 +143,7 @@ impl SheprdWindow {
             move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.rail_merge.clear_send();
-                this.send_rail_prompt(&send_pane, &text, cx);
+                let _ = this.send_rail_prompt(&send_pane, &text, cx);
             },
         ));
         let cancel = action("rail-send-cancel", fl!("chat-rail-send-cancel"), false).on_click(

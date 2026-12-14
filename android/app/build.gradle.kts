@@ -154,6 +154,10 @@ composeCompiler {
 // Tests that draw run in one variant; the plugin names its configuration only later.
 val testDirectDebugImplementation = configurations.maybeCreate("testDirectDebugImplementation")
 
+// The Android framework Robolectric runs, fetched and cached by Gradle; left to
+// Robolectric, each CI run downloads it again, and that download fails at times.
+val robolectricSdk = configurations.create("robolectricSdk") { isTransitive = false }
+
 dependencies {
     implementation(project(":core-model"))
     implementation(project(":core-tunnel"))
@@ -209,12 +213,24 @@ dependencies {
     "playImplementation"(libs.play.review.ktx)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.junit)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testDirectDebugImplementation(platform(libs.androidx.compose.bom))
     testDirectDebugImplementation(libs.androidx.compose.ui.test.junit4)
     testDirectDebugImplementation(libs.robolectric)
+    robolectricSdk(libs.robolectric.sdk35)
 }
+
+val stageRobolectricSdk = tasks.register<Sync>("stageRobolectricSdk") {
+    from(robolectricSdk)
+    into(layout.buildDirectory.dir("robolectric-sdk"))
+}
+
+// The card fonts themselves are embedded in the native library.
+android.sourceSets["main"].assets.srcDir(rootDir.resolve("../assets/card-fonts/notices"))
 
 // The Design Catalog, in debug builds only, runs the components both apps and
 // the desktop are tested on.
@@ -228,7 +244,10 @@ tasks.named("preBuild") { dependsOn(stageFixtures) }
 // Draws components on this computer: Robolectric's graphics and the Luau VM
 // built for it. One variant is enough.
 tasks.withType<Test>().matching { it.name == "testDirectDebugUnitTest" }.configureEach {
-    dependsOn(":core-luau:buildHostLuau")
+    dependsOn(":core-luau:buildHostLuau", stageRobolectricSdk)
+    // Robolectric reads its framework from there and downloads nothing.
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-sdk").get().asFile.path)
     val luau = project(":core-luau").layout.buildDirectory.file("host-luau/${System.mapLibraryName("sheprd_luau")}")
     systemProperty("sheprd.luau.library", luau.get().asFile.path)
     // Where to write pictures of them (`-Psheprd.shots=DIR`); none otherwise.

@@ -10,8 +10,9 @@ struct AgentPanel: View {
     @Environment(\.dismiss) private var dismiss
     let key: PaneKey
     let store: ChatStore
-    /// The page of the pull request of the branch the workspace has out.
-    let branchPullRequest: String?
+    /// The pull request of the branch the workspace has out, as the
+    /// computer's badge colors it.
+    let branchPullRequest: Home.PullRequest?
     /// Activities a Stop was sent for, until they end or `stopWait`
     /// passes without them ending.
     @State private var stopping: Set<String> = []
@@ -22,7 +23,7 @@ struct AgentPanel: View {
         NavigationStack {
             Group {
                 if let transcript = store.transcript {
-                    content(transcript.withPullRequest(ownPage: branchPullRequest))
+                    content(transcript.withPullRequest(ownPage: branchPullRequest?.url))
                 } else {
                     ProgressView()
                 }
@@ -127,8 +128,14 @@ struct AgentPanel: View {
                             ForEach(transcript.changedFiles) { DiffBlock(path: $0.path, old: $0.old, new: $0.new) }
                         }
                     case .pullRequests:
-                        let listed = transcript.pullRequests(ownPage: branchPullRequest)
-                        ChatPullRequestList(own: listed.own, mentioned: listed.mentioned)
+                        let listed = transcript.pullRequests(ownPage: branchPullRequest?.url)
+                        ChatPullRequestList(own: listed.own, ownTone: branchPullRequest?.tone, mentioned: listed.mentioned)
+                        if let own = listed.own, !transcript.readOnly {
+                            NavigationLink {
+                                AutomationScreen(device: key.device, watchPane: key.pane,
+                                    watch: AutomationWatch(slug: own.repo, number: own.number))
+                            } label: { Label("Watch for changes · #\(own.number)", systemImage: "eye") }
+                        }
                     }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
@@ -469,24 +476,33 @@ private struct PlanList: View {
     }
 }
 
-/// The chat header's button for the panel: hidden until the agent reports
-/// something, and counting what runs.
+/// The chat header's button for the panel, counting what runs. Always there:
+/// before the agent reports anything, the panel says what it will show.
 struct AgentPanelButton: View {
-    let transcript: Transcript
+    let running: Int
     let open: () -> Void
 
     var body: some View {
-        let running = transcript.runningActivities
         Button(action: open) {
-            HStack(spacing: 3) {
-                Image(systemName: "list.bullet.clipboard")
-                    .symbolEffect(.pulse, isActive: running > 0)
-                if running > 0 {
-                    Text("\(running)").font(.subheadline.weight(.semibold)).monospacedDigit()
-                        .contentTransition(.numericText())
+            // The count sits on the icon, so work starting moves nothing.
+            Image(systemName: "list.bullet.clipboard")
+                .symbolEffect(.pulse, isActive: running > 0)
+                .modifier(BarButtonFrame())
+                .overlay(alignment: .topTrailing) {
+                    if running > 0 {
+                        Text(running > 99 ? "99+" : "\(running)")
+                            .font(.system(size: Tokens.Icon.badge, weight: .bold)).monospacedDigit()
+                            .contentTransition(.numericText())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(.tint, in: .capsule)
+                            .padding(.top, 4)
+                            .padding(.trailing, 2)
+                    }
                 }
-            }
         }
+        .accessibilityIdentifier("chat-bar-activity")
         .accessibilityLabel("Activity")
         .accessibilityValue(running > 0 ? "\(running) running" : "")
         .accessibilityHint("Shows sub-agents, shells, the plan, changed files, and pull requests")

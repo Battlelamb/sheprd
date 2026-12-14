@@ -57,6 +57,8 @@ case "$round" in
      ipad="" ;;
   trees) phone="trees-A-0 trees-B-0 trees-C-0 trees-D-0"
      ipad="" ;;
+  newprompt) phone="newprompt-A-0 newprompt-A-1 newprompt-B-0 newprompt-B-1 newprompt-C-0 newprompt-C-1"
+     ipad="" ;;
   newfrom) phone="newfrom-Pull-0 newfrom-Pull-1 newfrom-Shell-0 newfrom-Menu-0"
      ipad="" ;;
   csettings) phone="csettings-A-0 csettings-B-0 csettings-B-1 csettings-C-0 csettings-D-0"

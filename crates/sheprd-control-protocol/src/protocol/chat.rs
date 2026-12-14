@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChatOp {
+    Inbox {
+        pane: Option<String>,
+        action: Option<sheprd_remote_control::control::inbox::Action>,
+        until_ms: Option<u64>,
+    },
     Status,
     /// Opens a tab running a `herdr-acp` chat with a built-in agent, by
     /// name, or with none, the caller's own chat's agent and settings.
@@ -20,6 +25,14 @@ pub enum ChatOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
     },
+    /// Start the chat as the only tab of a new background space.
+    NewSpace {
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+    },
     /// Moves a pane's terminal agent into a chat in the same pane and
     /// conversation: stops its CLI, then continues its session in the chat.
     Convert {
@@ -29,6 +42,11 @@ pub enum ChatOp {
     },
     /// The person's text shortcuts, which every chat's composer offers.
     Shortcuts,
+    /// Recent suggested prompts from the pane's loaded chat transcript.
+    Suggestions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
     /// Lists the earlier agent sessions of a project on this computer that
     /// a chat can continue, newest first, or continues one in a new chat
     /// tab, as a chat's `/resume` does. A session a chat already runs is
@@ -123,6 +141,14 @@ impl ChatOp {
             Self::New {
                 prompt: Some(_), ..
             } => BRIEF_WAIT_SECONDS,
+            Self::NewSpace { prompt, .. } => {
+                super::work::SPACE_CREATE_WAIT_SECONDS
+                    + if prompt.is_some() {
+                        BRIEF_WAIT_SECONDS
+                    } else {
+                        0
+                    }
+            }
             Self::Switch { agent: Some(_), .. } | Self::Switch { model: Some(_), .. } => {
                 SWITCH_WAIT_SECONDS
             }
@@ -182,6 +208,10 @@ pub struct ChatInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    Inbox {
+        pane_id: String,
+        state: sheprd_remote_control::control::inbox::State,
+    },
     Chats {
         chats: Vec<ChatInfo>,
     },
@@ -208,6 +238,10 @@ pub enum Reply {
     Started {
         agent: String,
     },
+    /// The first tab has opened and has a pane key.
+    Space {
+        space: Box<super::work::SpaceInfo>,
+    },
     /// The agent is moving into a chat, which attaches once it has stopped
     /// and the program reports.
     Converting {
@@ -222,6 +256,10 @@ pub enum Reply {
     AlreadyOpen {
         agent: String,
         pane_id: String,
+    },
+    Suggestions {
+        pane_id: String,
+        suggestions: Vec<SuggestionInfo>,
     },
     /// The text shortcuts, pinned first and the rest ordered by `sort`.
     Shortcuts {
@@ -249,6 +287,16 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         scheduled: bool,
     },
+}
+
+/// One of the last 100 distinct suggestions, newest reply first. Shortcut
+/// bodies stay in the shortcuts list so the answer fits one control frame.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionInfo {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
+    pub sent: bool,
 }
 
 /// The chat's current ACP agent/model and the providers and models it can

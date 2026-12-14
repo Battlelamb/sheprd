@@ -371,6 +371,10 @@ impl SheprdWindow {
 
 /// Opens the Add Device window for `owner`, or brings the open one forward.
 fn open(owner: WeakEntity<SheprdWindow>, cx: &mut App) {
+    crate::opening::settled(move |cx| open_settled(owner, cx), cx);
+}
+
+fn open_settled(owner: WeakEntity<SheprdWindow>, cx: &mut App) {
     let Ok((open, scale)) = owner.read_with(cx, |view, _| {
         (view.menu.add.window, view.config.ui.size / 12.)
     }) else {
@@ -391,7 +395,8 @@ fn open(owner: WeakEntity<SheprdWindow>, cx: &mut App) {
         px(rail::HEIGHT * scale + crate::titlebar::HEIGHT),
     );
     let bounds = Bounds::centered(None, size, cx);
-    let opened = cx.open_window(
+    let opener = owner.clone();
+    crate::opening::window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(gpui::size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
@@ -399,33 +404,31 @@ fn open(owner: WeakEntity<SheprdWindow>, cx: &mut App) {
             app_owns_titlebar_drag: cfg!(target_os = "macos"),
             ..Default::default()
         },
-        {
-            let owner = owner.clone();
-            move |window, cx| {
-                crate::taskbar::mark(window, cx);
-                cx.new(|cx| AddDeviceWindow::new(owner, window, cx))
+        move |window, cx| {
+            crate::taskbar::mark(window, cx);
+            cx.new(|cx| AddDeviceWindow::new(opener, window, cx))
+        },
+        move |opened, cx| match opened {
+            Ok(handle) => {
+                let _ = owner.update(cx, |view, cx| {
+                    // Closed before it could open: nothing is left to show.
+                    if view.menu.add.page.is_none() {
+                        cx.defer(move |cx| {
+                            let _ = handle.update(cx, |_, window, _| window.remove_window());
+                        });
+                        return;
+                    }
+                    view.menu.add.window = Some(handle);
+                });
+                let _ = handle.update(cx, |view, window, cx| view.take_focus(window, cx));
+            }
+            Err(error) => {
+                tracing::error!(category = "device_setup", %error, "Unable to open Add Device");
+                let _ = owner.update(cx, |view, cx| view.close_add_device(cx));
             }
         },
+        cx,
     );
-    match opened {
-        Ok(handle) => {
-            let _ = owner.update(cx, |view, cx| {
-                // Closed before it could open: nothing is left to show.
-                if view.menu.add.page.is_none() {
-                    cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, _| window.remove_window());
-                    });
-                    return;
-                }
-                view.menu.add.window = Some(handle);
-            });
-            let _ = handle.update(cx, |view, window, cx| view.take_focus(window, cx));
-        }
-        Err(error) => {
-            tracing::error!(category = "device_setup", %error, "Unable to open Add Device");
-            let _ = owner.update(cx, |view, cx| view.close_add_device(cx));
-        }
-    }
 }
 
 /// The Add Device window's view: the main window's forms, drawn here.

@@ -1,15 +1,15 @@
 //! Mods: small sandboxed Luau programs that add to Sheprd without a Rust
 //! change (`docs/mods-plan.md`). A mod is a folder holding `mod.toml` and
-//! `main.luau`; its main chunk returns `herdr.mod { init, update, view }`.
+//! `main.luau`; its main chunk returns `sheprd.mod { init, update, view }`.
 //! `view` returns a tree of plain tables that [`Node`] checks, so a mod
 //! describes its UI as data and the app draws it. Buttons carry a catalog
 //! command or a message for `update`, never a Lua function, so a tree can
 //! leave the thread its mod runs on.
 //!
 //! ```lua
-//! local ui = require("@herdr/ui")
+//! local ui = require("@sheprd/ui")
 //!
-//! return herdr.mod {
+//! return sheprd.mod {
 //!   watch = { "agents" },
 //!   init = function() return { open = false } end,
 //!   update = function(state, msg)

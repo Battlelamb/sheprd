@@ -31,6 +31,15 @@ mod kit;
 mod layouts;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
+#[cfg(target_os = "macos")]
+pub(crate) mod live;
+#[cfg(target_os = "macos")]
+pub(crate) use live::controlled as phone_controlled;
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn phone_controlled(_: TabId, _: &gpui::App) -> bool {
+    false
+}
+
 mod local_files;
 mod location;
 #[cfg(any(not(any(target_os = "macos", windows)), test))]
@@ -98,7 +107,7 @@ pub(crate) use store::rex_space_id;
 pub(crate) use store::spaces as shared;
 pub(crate) use store::{
     ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, MAX_HOST_WORKSPACES, MAX_WORKSPACES,
-    Refused, Scope, Store, Tab, TabId, herdr_app_id, is_herdr_app, is_kept_id,
+    Refused, Scope, Store, Tab, TabId, herdr_app_id, is_herdr_app, is_kept_id, is_t3, t3_id,
 };
 pub(crate) use tab_appear::{Leaving, Listed};
 pub(crate) use tab_scroll::{Thumb, ThumbDrag};

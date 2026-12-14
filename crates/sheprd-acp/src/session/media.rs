@@ -79,6 +79,35 @@ pub(crate) struct MediaIndex {
 }
 
 impl MediaIndex {
+    /// Retain the lightweight location hints used by resolve_media. A lazy
+    /// reference may outlive its source, so only discard recoverable copies.
+    pub(super) fn release_cached_images(&mut self, live: &Transcript, kept: bool) {
+        self.entries.retain(|id, cached| {
+            // A failed thread write drops the reader but leaves disk hints.
+            if kept && self.disk_entries.contains_key(id) {
+                return false;
+            }
+            // A tool update can replace an image at the same entry ID.
+            // Compare inline bytes without decoding or hashing them again.
+            let Some(entry) = self
+                .live_entries
+                .get(id)
+                .and_then(|entry_id| live.entry(*entry_id))
+            else {
+                return true;
+            };
+            match &entry.kind {
+                EntryKind::Image { image, .. } => image.data != cached.data,
+                EntryKind::Tool(tool) => !tool.content.iter().any(|content| {
+                    matches!(content, ToolContent::Image { image } if image.data == cached.data)
+                }),
+                _ => true,
+            }
+        });
+        self.order.retain(|id| self.entries.contains_key(id));
+        self.bytes = self.entries.values().map(|image| image.data.len()).sum();
+    }
+
     /// Whether `media_id` is already tracked in `live_entries` or there is
     /// room to record a new live location without evicting any existing live ID.
     fn can_track_live(&self, media_id: &str) -> bool {
@@ -367,6 +396,7 @@ pub(crate) fn tail_snapshot(
     let mut slim = Transcript {
         activities: transcript.activities.clone(),
         agent: transcript.agent.clone(),
+        prompt_delivery_v1: transcript.prompt_delivery_v1,
         auth: transcript.auth.clone(),
         auto_accept: transcript.auto_accept,
         briefs: transcript.briefs.clone(),
@@ -376,6 +406,7 @@ pub(crate) fn tail_snapshot(
         draft: transcript.draft.clone(),
         entries: transcript.entries[start..].to_vec(),
         harnesses: transcript.harnesses.clone(),
+        inbox: transcript.inbox,
         modes: transcript.modes.clone(),
         options: transcript.options.clone(),
         permissions: transcript.permissions.clone(),

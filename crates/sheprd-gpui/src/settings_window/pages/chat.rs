@@ -289,6 +289,20 @@ impl SettingsWindow {
                 )),
             )
             .child(
+                ui::row(
+                    theme,
+                    "chat-link-previews",
+                    fl!("settings-chat-link-previews"),
+                )
+                .description(fl!("settings-chat-link-previews-description"))
+                .switch(self.preference_toggle(
+                    "chat-link-previews-toggle",
+                    chat.link_previews,
+                    Preference::ChatLinkPreviews(!chat.link_previews),
+                    cx,
+                )),
+            )
+            .child(
                 ui::row(theme, "chat-render-html", fl!("settings-chat-render-html"))
                     .description(fl!("settings-chat-render-html-description"))
                     .last()

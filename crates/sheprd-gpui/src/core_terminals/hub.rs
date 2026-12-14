@@ -119,6 +119,15 @@ impl Hub {
         }
     }
 
+    /// A Herdr 1-only host for tests of the daemon's worktree requests.
+    #[cfg(test)]
+    pub(crate) fn without_core_for_test() -> Self {
+        Self {
+            state: State::Unavailable(Arc::new(Error::NotBundled)),
+            ..Self::with_join(|_| Err(Error::NotBundled))
+        }
+    }
+
     /// How many attempts it made, for tests on every platform.
     #[cfg(test)]
     pub(crate) fn dials(&self) -> usize {

@@ -32,6 +32,9 @@ herdr-core terminal of its new worktree.
    which can only use `sh` and `notify`).
 3. Run `sheprd-automate check FILE` and fix every error it names; read the
    plan it prints and check every branch says what the user asked.
+   For an unsaved draft, pipe its Luau to `sheprd-automate check-draft NAME --json`.
+   It returns the exact source hash, plan text and `uses_run` flag without
+   saving or approving anything.
 4. Show the user the plan, then make sure the repository is registered:
    `sheprd-automate repo add PATH` (once per repository and host).
 5. Ask the user to approve it. Run `sheprd automation approve FILE` to open
@@ -89,6 +92,16 @@ at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
 (unique). Times use the host's zone unless `tz` names one.
 
+For a single linked GitHub PR and a specific native chat, use the paired
+phone’s **Watch for changes** flow. It generates an interval and a
+`chat_task` with a host-issued session fingerprint. Preserve its literal
+checkout, branch, workspace, chat and event choices when editing. Never guess
+a fingerprint or replace a missing chat with another agent. The same step
+without a watch pins a scheduled task to one open checkout and optionally a
+conversation. The chat must support guarded scheduled prompts. If it refuses
+one, check the destination and chat version before resuming. Never retry
+with an unguarded prompt. Check the full plan again and leave approval to the person.
+
 For work per pull request (keep a PR green, nudge its agent), declare the
 trigger with `for_each = "pr"` instead of looping: the handler runs once
 per open PR that has an opened agent, or only for a chat's own PR when the
@@ -98,6 +111,9 @@ user starts it from the chat's automations button (`run-now --pane PANE`).
 `prompt_agent { target = fire.pr.agent, ... }` prompts that PR's agent. Prefer
 `pr_check` gates over prompting an agent to check: a green PR then costs no
 agent turn.
+
+For "I approve this PR, take it from here and merge it", install the
+`approve-and-merge` sample (`pr_land`) rather than prompting an agent to loop.
 
 To react when a PR comes back failed, approved or conflicting ("when CI
 fails, have its agent fix it", "tell me when a PR goes red"), use
@@ -141,6 +157,7 @@ sample does exactly this; install it rather than writing one from scratch.
 | `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree, or in a new tab of a space with `space`, and send its prompt(s); `reuse = true` prompts the one the script started there before while it is still open; `read_only = true` starts a Claude chat that cannot run commands, edit, or load project settings |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent or native chat |
 | `pr_check("ci_passed", { wait = "30m", check = false })` | In a `for_each = "pr"` trigger only: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`; `wait` re-asks GitHub every 30s while pending |
+| `pr_land { method?, bypass_queue?, rounds?, ci?, greptile? }` | In a `sheprd.manual` or `sheprd.action` trigger with `for_each = "pr"` only: take the PR the user picked until it is MERGED, doing all the waiting, re-runs, Greptile requests and conversation resolving without an agent, and prompting its agent only with what there is to fix. Pass `bypass_queue = true` only when the user asks to merge past the merge queue and branch rules |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open PRs with an opened agent (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, `any`) and prompt matching idle agents |
 | `issue_agents { harness, mode?, prompt\|prompts, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open issues, rank by `importance`/`newest`/`oldest`/`most_commented`, and start agent chats in new worktrees |
 | `usage_check("claude", { window = "weekly", spare = 20, max_used = 80, check = false })` | AI plan usage on this host (provider ids as in Sheprd's status bar, such as `claude`, `codex`): passes when, at the rate used so far, every named window (`all` by default, or `session`, `daily`, `weekly`, `monthly`) keeps at least `spare`% unused at its reset and has no more than `max_used`% used; unreadable usage fails |

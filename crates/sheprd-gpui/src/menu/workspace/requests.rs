@@ -4,6 +4,7 @@
 use super::chosen_label;
 use crate::{
     NavigationTarget, SheprdWindow,
+    connection::DialogSlot,
     dialog_input::DialogInput,
     i18n::fl,
     menu::{Page, Removal, Submission, WorkspaceAction, endpoint_error},
@@ -106,6 +107,9 @@ impl SheprdWindow {
     pub(crate) fn update_workspace_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_pending_removal(window, cx);
         self.poll_creations(window, cx);
+        if self.menu.draft.is_some() {
+            self.with_worktree(|this| this.update_checkout_dialog(window, cx));
+        }
         if let Some(check) = &mut self.menu.close_check
             && check.poll()
         {
@@ -138,6 +142,10 @@ impl SheprdWindow {
             }
             return;
         }
+        self.update_checkout_dialog(window, cx);
+    }
+
+    fn update_checkout_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_checkout_list(cx);
         if self.menu.deletion.is_none() && self.menu.creation.is_none() {
             return;
@@ -170,7 +178,7 @@ impl SheprdWindow {
             self.menu.reset();
             return;
         }
-        let Some((id, Some(result))) = &self.live.dialog_response else {
+        let Some((id, Some(result))) = self.checkout_slot().reply(&self.live) else {
             return;
         };
         if self.menu.deletion.is_some() {
@@ -204,15 +212,23 @@ impl SheprdWindow {
         self.request_checkout_direct(boot, method, params).map(Some)
     }
 
-    pub(super) fn request_checkout_direct(
-        &mut self,
+    pub(in crate::menu) fn checkout_slot(&self) -> DialogSlot {
+        if self.menu.worktree.is_some() && self.luau_new_worktree_open() {
+            DialogSlot::Worktree
+        } else {
+            DialogSlot::Main
+        }
+    }
+
+    pub(in crate::menu) fn request_checkout_direct(
+        &self,
         boot: &str,
         method: sheprd_client::Method,
         params: serde_json::Value,
     ) -> crate::Result<String> {
         self.endpoints[self.selected_endpoint]
             .connection
-            .request_dialog(boot, method, params)
+            .request_in_dialog(self.checkout_slot(), boot, method, params)
     }
 
     /// Follow the checkout the daemon opened. The daemon switches its own
@@ -274,12 +290,8 @@ impl SheprdWindow {
         self.navigate_endpoint(&endpoint, NavigationTarget::Workspace(&opened), cx);
     }
 
-    pub(in crate::menu) fn submit_workspace_dialog(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(Page::Dialog(action)) = self.menu.page else {
+    pub(crate) fn submit_workspace_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Page::Dialog(action)) = self.workspace_dialog_page() else {
             return;
         };
         if action == WorkspaceAction::Note {
@@ -292,7 +304,7 @@ impl SheprdWindow {
         }
         // A base a command asked for is chosen once it is listed; creating
         // before then would start from `HEAD` instead.
-        if new_form && self.worktree_base_pending() {
+        if new_form && (self.worktree_base_pending() || !self.worktree_backend_available()) {
             return;
         }
         if action == WorkspaceAction::OpenWorktree
@@ -318,6 +330,12 @@ impl SheprdWindow {
             return;
         }
         let name = self.worktree_name(cx);
+        // What the agent is asked first, read once, as the dialog may close
+        // before the checkout exists.
+        let prompt = new_form.then(|| self.worktree_prompt(cx)).flatten();
+        if let Some(picker) = &mut self.menu.landing {
+            picker.prompt = prompt;
+        }
         if let Some(target) = self.dispatch_choice(action) {
             match self.submit_dispatch(action, &target, name) {
                 Ok(()) => {

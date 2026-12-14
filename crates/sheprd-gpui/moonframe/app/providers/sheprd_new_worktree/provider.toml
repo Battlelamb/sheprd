@@ -1,0 +1,6 @@
+# The open new worktree dialog's form, shared as `app.sheprd_new_worktree`
+# on its own, so typing in it runs only the dialog's view. Rust in
+# src/menu/worktree_hosted.rs; `mods/new_worktree` draws it.
+interval = 60.0
+kind     = "native"
+start    = "always"

@@ -14,15 +14,18 @@ struct ChatScreen: View {
     @State private var store: ChatStore?
     @State private var observer: ChatScreenObserver
     @State private var showingSession = false
+    @State private var continuation: ConversationDestination?
+    @State private var historyAfterSession = false
     @State private var showingPanel = false
+    @State private var showingDevices = false
     @State private var showingMachine = false
     @State private var expandedMachine = false
     @State private var machineStream = LiveMachineStream()
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
+    @State private var barWidth: CGFloat = 0
     @State private var nearby = OpenNearbyModel()
     @AppStorage(OpenNearby.key) private var openNearby = OpenNearby.fallback
-    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.scenePhase) private var scenePhase
     @Environment(WindowState.self) private var window: WindowState?
     @Environment(\.dismiss) private var dismiss
@@ -49,27 +52,6 @@ struct ChatScreen: View {
             .liveTarget(forPane: key.pane, workspace: observer.workspacePill?.id)
     }
 
-    /// How many buttons the bar's trailing side shows. The space pill gives
-    /// them room on a phone: when they do not fit, iOS folds the last ones
-    /// into a "•••" menu, so even one icon would take an extra tap.
-    private var trailingButtonCount: Int {
-        [
-            observer.computer != nil && model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby),
-            terminalRoute != nil,
-            activeMachine != nil,
-            observer.promptCount > 0,
-            observer.hasActivityPanel && store?.transcript != nil,
-            observer.usagePercent != nil,
-        ].filter { $0 }.count
-    }
-
-    /// The space pill's widest label: narrower on a phone for each trailing
-    /// button past the first, so the bar never overflows into a menu.
-    private var spacePillMaxWidth: CGFloat {
-        guard width != .regular else { return 240 }
-        return max(64, 150 - CGFloat(max(0, trailingButtonCount - 1)) * 40)
-    }
-
     /// The phone's stay near the chat's computer (presence); `nil` away.
     private var nearbyVisit: Int? {
         observer.computer.flatMap { model.nearbyVisit($0) }
@@ -86,7 +68,7 @@ struct ChatScreen: View {
     /// The person sees the chat: its window is in front, unlocked, and no
     /// sheet covers it.
     private var inFront: Bool {
-        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !expandedMachine
+        scenePhase == .active && !LockState.shared.hidesNames && !showingSession && !showingPanel && !showingDevices && !expandedMachine
             && observer.activeQuestion == nil && window?.covered(model) != true
     }
 
@@ -100,6 +82,7 @@ struct ChatScreen: View {
                     composerTranscript: composerTranscript,
                     canOpenSession: observer.terminal == nil,
                     openSession: { showingSession = true },
+                    continueChat: { continuation = ConversationDestination(point: $0, session: store.transcript?.session?.id) },
                     filter: $filter,
                     nearby: nearby,
                     activeMachine: activeMachine,
@@ -117,6 +100,7 @@ struct ChatScreen: View {
                 // here, where it explains why the chat can't load.
                 VStack(spacing: 0) {
                     ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    if let store { OutboxPanel(store: store, online: false) }
                     ContentUnavailableView {
                         Label("Can't show this conversation", systemImage: "text.bubble")
                     } description: {
@@ -130,6 +114,7 @@ struct ChatScreen: View {
             } else {
                 VStack(spacing: 0) {
                     ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    if let store { OutboxPanel(store: store, online: false) }
                     ProgressView("Loading the chat…").frame(maxHeight: .infinity)
                 }
             }
@@ -140,6 +125,11 @@ struct ChatScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .hidesConnectionToast()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let space = observer.workspacePill {
+                LinkedIssue(key: WorkspaceKey(device: key.device, workspace: space.id))
+            }
+        }
         .toolbar {
             // The space pill takes the bar's leading side so the workspace
             // name stays visible alongside the trailing controls.
@@ -151,52 +141,22 @@ struct ChatScreen: View {
             // Keeps the system from drawing a second truncated title between
             // the space pill and the trailing buttons; the full title lives in
             // the ribbon right under the bar.
+            // An `EmptyView` counts as no item, and the title comes back.
             ToolbarItem(placement: .principal) {
-                EmptyView()
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
             }
-            if let computer = observer.computer, model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    OpenNearbyButton(key: key, computer: computer, nearby: nearby)
-                }
-            }
-            if let route = terminalRoute {
-                ToolbarItem(placement: .topBarTrailing) {
-                    RouteLink(route) { Image(systemName: "apple.terminal") }
-                        .accessibilityLabel("Open the terminal")
-                }
-            }
-            if let machine = activeMachine {
-                ToolbarItem(placement: .topBarTrailing) {
-                    LiveMachineButton(machine: machine, active: showingMachine) {
-                        withAnimation(.snappy) { showingMachine.toggle() }
-                    }
-                }
-            }
-            if observer.promptCount > 0 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    PromptsFilterButton(active: filter.promptsOnly, count: observer.promptCount) {
-                        withAnimation(.snappy(duration: 0.34)) {
-                            filter.toggleFilter()
-                        }
-                    }
-                }
-            }
-            // The desktop rail's sections: sub-agents, shells, the plan,
-            // changed files, and pull requests, once the agent reports any.
-            if observer.hasActivityPanel, let transcript = store?.transcript {
-                ToolbarItem(placement: .topBarTrailing) {
-                    AgentPanelButton(transcript: transcript) { showingPanel = true }
-                }
-            }
-            if let percent = observer.usagePercent {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingSession = true } label: { ContextRing(percent: percent) }
-                }
-            }
+            ToolbarItem(placement: .topBarTrailing) { barButtons }
         }
-        .sheet(isPresented: $showingSession) {
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+        .modifier(ConversationSheets(key: key, workspace: observer.workspacePill?.id, selection: $continuation))
+        .sheet(isPresented: $showingSession, onDismiss: {
+            if historyAfterSession { historyAfterSession = false; continuation = ConversationDestination() }
+        }) {
             if let store {
-                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName) {
+                SessionSheet(key: key, store: store, name: observer.name, backend: observer.backendName, credit: observer.credit, history: {
+                    historyAfterSession = true
+                    showingSession = false
+                }) {
                     showingSession = false
                     dismiss()
                 }
@@ -212,13 +172,22 @@ struct ChatScreen: View {
                     .presentationBackground(Color(.systemGroupedBackground))
             }
         }
+        .fullScreenCover(isPresented: $showingDevices) {
+            DeviceViewer(key: key).environment(model)
+        }
         .fullScreenCover(isPresented: $expandedMachine) {
             if let machine = activeMachine {
                 LiveMachineSheet(device: key.device, machine: machine, stream: machineStream)
                     .environment(model)
             }
         }
-        .onChange(of: activeMachine.map { "\($0.name)|\($0.hostId ?? "")" }, initial: true) {
+        .onChange(of: showingMachine) {
+            if !showingMachine { machineStream.recording.stop() }
+        }
+        .onChange(of: activeMachine?.isRunning) {
+            if activeMachine?.isRunning != true { machineStream.recording.stop() }
+        }
+        .onChange(of: activeMachine?.id, initial: true) {
             machineStream.syncTarget(device: key.device, machine: activeMachine)
         }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
@@ -236,6 +205,7 @@ struct ChatScreen: View {
             }
         }
         .onChange(of: scenePhase) {
+            if scenePhase != .active { machineStream.recording.stop() }
             if scenePhase == .active {
                 nearby.update(key, computer: observer.computer, setting: openNearby, model: model)
             } else {
@@ -243,7 +213,7 @@ struct ChatScreen: View {
             }
         }
         .sheet(item: question) { permission in
-            QuestionSheet(key: key, permission: permission)
+            QuestionSheet(key: key, permission: permission).id(permission.question?.fileToken)
                 .environment(model)
         }
         .onAppear {
@@ -302,6 +272,7 @@ struct ChatScreen: View {
             #endif
         }
         .onDisappear {
+            if !expandedMachine { machineStream.recording.stop() }
             observer.detach()
             if let store { model.fleet.closeChat(store) }
             nearby.stop()
@@ -317,6 +288,104 @@ struct ChatScreen: View {
         if defaults.bool(forKey: "agentPanel") || defaults.string(forKey: "agentPanel") == "large" { showingPanel = true }
     }
     #endif
+
+    /// The computer to offer opening this chat on, while near it.
+    private var nearbyComputer: Computer? {
+        model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby) ? observer.computer : nil
+    }
+
+    /// How many buttons this chat has besides the three every chat keeps.
+    private var deviceCount: Int {
+        model.fleet.machines.first { $0.id == key.device }?.home?.simulators?.filter { $0.pane == key.pane }.count ?? 0
+    }
+
+    private var extraButtons: Int {
+        [nearbyComputer != nil, terminalRoute != nil, activeMachine != nil, deviceCount > 0].count { $0 }
+    }
+
+    /// Whether the bar has room for every button and the workspace's name.
+    private var roomyBar: Bool { barWidth >= 600 }
+
+    /// The bar's trailing buttons, in one item: the system folds separate
+    /// items into its own menu well before the bar is full, the last first.
+    /// The prompts, the desktop rail's activity, and the session with its
+    /// context are always there and end the row, so each keeps its place;
+    /// what only some chats have comes before them.
+    private var barButtons: some View {
+        HStack(spacing: 0) {
+            Group {
+                if extraButtons > 1, !roomyBar {
+                    Menu { extras(inMenu: true) } label: { Image(systemName: "ellipsis").modifier(BarButtonFrame()) }
+                        .accessibilityLabel("More")
+                } else {
+                    extras(inMenu: false)
+                }
+                PromptsFilterButton(active: filter.promptsOnly, count: observer.promptCount) {
+                    withAnimation(.snappy(duration: 0.34)) {
+                        filter.toggleFilter()
+                    }
+                }
+                .disabled(observer.promptCount == 0 && !filter.promptsOnly)
+                AgentPanelButton(running: observer.runningActivities) { showingPanel = true }
+                    .disabled(!observer.hasTranscript)
+                Button { showingSession = true } label: {
+                    ContextRing(percent: observer.usagePercent).modifier(BarButtonFrame())
+                }
+                .accessibilityIdentifier("chat-bar-session")
+                .accessibilityHint("Shows the agent, model, and context window")
+                .disabled(!observer.hasTranscript)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// The buttons only some chats have: an icon each in the bar, a titled
+    /// row each in the menu.
+    @ViewBuilder
+    private func extras(inMenu: Bool) -> some View {
+        if let nearbyComputer {
+            OpenNearbyButton(key: key, computer: nearbyComputer, nearby: nearby, inMenu: inMenu)
+        }
+        if let route = terminalRoute {
+            if inMenu, let stackPush {
+                // A navigation link does nothing inside a menu.
+                Button("Open the terminal", systemImage: "apple.terminal") { stackPush.push(route) }
+            } else if inMenu {
+                RouteLink(route) { Label("Open the terminal", systemImage: "apple.terminal") }
+            } else {
+                RouteLink(route) { Image(systemName: "apple.terminal").modifier(BarButtonFrame()) }
+                    .fixedSize()
+                    .accessibilityLabel("Open the terminal")
+            }
+        }
+        if deviceCount > 0 {
+            Button { showingDevices = true } label: {
+                if inMenu { Label("Devices (\(deviceCount))", systemImage: "iphone.gen3") }
+                else { DeviceCount(count: deviceCount).modifier(BarButtonFrame()) }
+            }.accessibilityLabel("Devices in this chat, \(deviceCount)")
+        }
+        if let machine = activeMachine {
+            if !inMenu {
+                LiveMachineButton(machine: machine, active: showingMachine, action: toggleMachine)
+            } else {
+                Button(showingMachine ? "Hide \(machine.name)" : "Show \(machine.name)",
+                       systemImage: machine.isAndroid ? "iphone" : "desktopcomputer", action: toggleMachine)
+            }
+        }
+    }
+
+    private func toggleMachine() {
+        withAnimation(.snappy) { showingMachine.toggle() }
+    }
+
+    /// The widest the workspace pill's label may be. The buttons come first:
+    /// short of room, the system folds them all into a menu of its own. 137
+    /// is Back, the margins and gaps, and the pill's and buttons' own padding.
+    private var pillWidth: CGFloat {
+        if roomyBar { return 240 }
+        let buttons = 3 + (extraButtons > 0 ? 1 : 0)
+        return min(150, barWidth - 137 - CGFloat(buttons) * BarButtonFrame.width)
+    }
 
     @ViewBuilder
     private func spacePill(_ workspace: ChatScreenObserver.WorkspacePill) -> some View {
@@ -352,32 +421,19 @@ struct ChatScreen: View {
         HStack(spacing: 5) {
             Image(systemName: "square.stack.3d.up")
                 .foregroundStyle(.tint)
-            Text(LockState.shared.hidesNames ? "Space" : workspace.label)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
+            // Under this, a name is two letters and an ellipsis.
+            if pillWidth >= 80 {
+                Text(LockState.shared.hidesNames ? "Space" : workspace.label)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
         }
-        .frame(maxWidth: spacePillMaxWidth, alignment: .leading)
+        .frame(maxWidth: max(24, pillWidth), alignment: .leading)
     }
 }
 
-struct ContextRing: View {
-    var percent: Int
-    var size: CGFloat = 20
-    var lineWidth: CGFloat = 3
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(.quaternary, lineWidth: lineWidth)
-            Circle().trim(from: 0, to: Double(percent) / 100)
-                .stroke(percent > 80 ? AnyShapeStyle(.orange) : AnyShapeStyle(.tint), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: size, height: size)
-        .accessibilityLabel("Context \(percent) percent full")
-    }
-}
-
-private struct ChatDocument: View {
+struct ChatDocument: View {
+    @Environment(ChatJumps.self) private var jumps: ChatJumps?
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let key: PaneKey
@@ -386,6 +442,7 @@ private struct ChatDocument: View {
     let composerTranscript: Transcript
     let canOpenSession: Bool
     let openSession: () -> Void
+    let continueChat: (ResponsePoint?) -> Void
     @Binding var filter: TurnFilterState
     let nearby: OpenNearbyModel
     let activeMachine: Home.Machine?
@@ -393,10 +450,19 @@ private struct ChatDocument: View {
     @Binding var expandedMachine: Bool
     let machineStream: LiveMachineStream
     @State private var problem: String?
+    @State private var editing: QueueEdit?
+    @State private var retained: QueueEdit?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
+    @State private var missingMessage = false
+    @State private var review: ReviewSession?
+    @State private var reviewDraft = TurnReviewDraft()
     /// Scroll chrome published by `ChatTableController` only when a flag flips.
     @State private var chrome = ChatChromeState()
+    /// Whether the title's prompt panel is open; its scrim covers the
+    /// composer's bar as well as the chat.
+    @State private var promptPanelOpen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     /// Lines stay this wide at most on an iPad or an unfolded iPhone, so
@@ -415,6 +481,38 @@ private struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
+        .task(id: jumps?.request(for: key)?.id) {
+            guard let jumps, let request = jumps.request(for: key) else { return }
+            filter.clear()
+            let found = await chrome.reveal(request.target, in: store, shownTurns: $shownTurns)
+            guard !Task.isCancelled, jumps.finish(request) else { return }
+            missingMessage = !found
+        }
+        .overlay {
+            if chrome.findingMessage {
+                ProgressView("Finding the message…").padding().background(.regularMaterial, in: .rect(cornerRadius: Tokens.Radius.md))
+            }
+        }
+        .alert("Couldn’t find the message", isPresented: $missingMessage) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The message isn’t in the chat history available on this device.")
+        }
+        .sheet(isPresented: Binding(get: { review?.presented == true }, set: { review?.presented = $0 }), onDismiss: {
+            review?.turns = []
+            review?.loading = true
+        }) {
+            if let review { ReviewSheet(session: review, store: store) }
+        }
+        .sheet(item: $editing) { edit in
+            MessageEditor(edit: edit, store: store, fleet: model.fleet) { retained = edit }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let retained {
+                Button("Review unsent edit · This chat only") { editing = retained; self.retained = nil }
+                    .buttonKind(.secondary)
+            }
+        }
         .onChange(of: filter.promptsOnly) { _, now in
             chrome.showTopBars()
             if now {
@@ -458,7 +556,8 @@ private struct ChatDocument: View {
                 activeMachine: activeMachine,
                 showingMachine: $showingMachine,
                 expandedMachine: $expandedMachine,
-                machineStream: machineStream
+                machineStream: machineStream,
+                panelOpen: $promptPanelOpen
             )
         }
         .overlay(alignment: .bottomTrailing) {
@@ -480,18 +579,35 @@ private struct ChatDocument: View {
                     RunningCapsule(startedMs: observer.turnStartedMs, tools: observer.workingTools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                if terminal == nil { InboxRecovery(key: key) }
                 authOverlay
-                Composer(
-                    key: key,
-                    store: store,
-                    transcript: composerTranscript,
-                    destination: terminal == nil ? .chat : .terminal,
-                    problem: $problem
-                )
-                .frame(maxWidth: Self.readableWidth + 40)
-                .frame(maxWidth: .infinity)
+                if composerTranscript.readOnly && terminal == nil && key.pane.hasPrefix("core:") {
+                    MoveNotice(key: key, store: store)
+                } else {
+                    Composer(
+                        key: key,
+                        store: store,
+                        transcript: composerTranscript,
+                        reviewDraft: reviewDraft,
+                        destination: terminal == nil ? .chat : .terminal,
+                        credit: observer.credit,
+                        problem: $problem, history: { continueChat(nil) }
+                    )
+                    .frame(maxWidth: Self.readableWidth + 40)
+                    .frame(maxWidth: .infinity)
+                }
             }
             .animation(.snappy, value: observer.isWorking)
+            // The bar is drawn over the chat's own scrim, so it gets its own.
+            .overlay {
+                if promptPanelOpen {
+                    PromptPanelScrim {
+                        withAnimation(PromptTitleRibbon.motion(opening: false, reduceMotion: reduceMotion)) {
+                            promptPanelOpen = false
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -501,6 +617,18 @@ private struct ChatDocument: View {
         let terminal = observer.terminal
         let openURL = openURL
         return ChatTableController.Actions(
+            fork: { continueChat($0) },
+            review: { id in
+                guard let workspace = observer.workspacePill?.id else {
+                    problem = "Workspace unavailable. Reconnect to review changes."
+                    return
+                }
+                if review?.epoch != store.cursor?.epoch || review?.pane != key || review?.key.workspace != workspace {
+                    review = ReviewSession(store: store, draft: reviewDraft, observer: observer, workspace: workspace, selected: id)
+                }
+                review?.selected = id
+                review?.presented = true
+            },
             openURL: { openURL($0) },
             togglePeek: { turnId in
                 withAnimation(.snappy(duration: 0.34)) {
@@ -523,6 +651,10 @@ private struct ChatDocument: View {
             },
             loadEarlier: { shownTurns += 10 },
             sendNow: { sendNow($0) },
+            editQueued: { row in
+                if retained != nil { problem = "Review or discard your unsent edit first." }
+                else { editing = QueueEdit(queued: row) }
+            },
             unqueue: { unqueue($0) },
             sendChatReply: { text in
                 if terminal != nil {
@@ -536,7 +668,7 @@ private struct ChatDocument: View {
                         return error.localizedDescription
                     }
                 }
-                return await fleet.send(.prompt(text: text, attachments: []), to: key)
+                return await fleet.send(.prompt(text: text, shortcuts: model.shortcuts.hints), to: key)
             }
         )
     }
@@ -605,24 +737,29 @@ private struct PromptsFilterButton: View {
         Button(action: toggle) {
             Image(systemName: "line.3.horizontal.decrease")
                 .fontWeight(active ? .semibold : .regular)
+                .foregroundStyle(active ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .background {
+                    if active { Circle().fill(.tint).frame(width: 34, height: 34) }
+                }
+                .modifier(BarButtonFrame())
         }
-        .modifier(ActiveToolbarGlass(active: active))
         .haptic(.selection, trigger: active)
+        .accessibilityIdentifier("chat-bar-prompts")
         .accessibilityLabel("My prompts only")
         .accessibilityValue(active ? "On, \(count) prompt\(count == 1 ? "" : "s")" : "Off")
         .accessibilityHint("Collapses responses so only prompts you sent show")
     }
 }
 
-private struct ActiveToolbarGlass: ViewModifier {
-    let active: Bool
+/// The room each button takes in the chat's bar, all of it to tap.
+struct BarButtonFrame: ViewModifier {
+    static let width: CGFloat = 44
 
     func body(content: Content) -> some View {
-        if active {
-            content.buttonStyle(.glassProminent)
-        } else {
-            content
-        }
+        content
+            .font(.body)
+            .frame(width: Self.width, height: Tokens.Size.tapTargetIOS)
+            .contentShape(.rect)
     }
 }
 
@@ -630,38 +767,18 @@ private struct ActiveToolbarGlass: ViewModifier {
 /// chat title and model line room to breathe. The prompts filter shows only
 /// as the selected toolbar button, so filtering adds nothing here.
 ///
-/// When the title is only the start of the pinned prompt, the ribbon takes
-/// the prompt's place: one card with the prompt (a tap scrolls to it) over
-/// the model line (a tap opens the session), instead of two cards saying
-/// the same thing.
+/// A chat named after its latest prompt has a `PromptTitleRibbon` instead.
 private struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
-    let prompt: (text: String, reveal: () -> Void)?
     let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let openSession: () -> Void
     let toggleFavorite: () -> Void
 
     var body: some View {
-        HStack(alignment: prompt == nil ? .center : .top, spacing: 10) {
-            if let prompt {
-                Rectangle().fill(.tint).frame(width: 3)
-                VStack(alignment: .leading, spacing: 4) {
-                    Button(action: prompt.reveal) {
-                        Text(prompt.text).font(.subheadline.weight(.semibold)).lineLimit(3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat-pinned-prompt")
-                    .accessibilityLabel("Your prompt: \(prompt.text)")
-                    .accessibilityHint("Scrolls to it")
-                    if !subtitle.isEmpty { session(showsTitle: false) }
-                }
-            } else {
-                session(showsTitle: true)
-            }
+        HStack(spacing: 10) {
+            session
             if let favorite {
                 Button(action: toggleFavorite) {
                     FavoriteStarIcon(favorite: favorite.favorite)
@@ -678,7 +795,7 @@ private struct ChatTitleRibbon: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
-        .padding(.vertical, prompt == nil ? 8 : 10)
+        .padding(.vertical, 8)
         .chatBarGlass(.rect(cornerRadius: 18))
         .frame(maxWidth: ChatDocument.readableWidth + 40)
         .padding(.horizontal, 14)
@@ -693,12 +810,10 @@ private struct ChatTitleRibbon: View {
         return lines.isEmpty ? fallback : lines.joined(separator: ", ")
     }
 
-    private func session(showsTitle: Bool) -> some View {
+    private var session: some View {
         Button(action: openSession) {
             VStack(alignment: .leading, spacing: 1) {
-                if showsTitle {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                }
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
@@ -711,13 +826,13 @@ private struct ChatTitleRibbon: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-session-title")
-        .accessibilityLabel(Self.sessionLabel(title: showsTitle ? title : "", subtitle: subtitle, fallback: title))
+        .accessibilityLabel(Self.sessionLabel(title: title, subtitle: subtitle, fallback: title))
         .disabled(!canOpenSession)
         .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
     }
 }
 
-private extension View {
+extension View {
     /// Glass for the bars over the top of the chat. Plain glass over a white
     /// page all but vanishes, so a hairline and a soft shadow outline it.
     func chatBarGlass(_ shape: some InsettableShape) -> some View {
@@ -744,26 +859,49 @@ private struct ChatTopChromeOverlay: View {
     @Binding var showingMachine: Bool
     @Binding var expandedMachine: Bool
     let machineStream: LiveMachineStream
+    @Binding var panelOpen: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let barsVisible = !chrome.topBarsHidden
-        let promptVisible = barsVisible && !promptsOnly && chrome.promptAbove && chrome.latestPrompt != nil && chrome.latestTurnId != nil
-        // A title cut from the pinned prompt merges the two into one card.
-        let merged = promptVisible && !subtitle.isEmpty
-            && chrome.latestPrompt.map { ChatTitle.repeats(title, prompt: $0) } == true
+        // A title cut from the latest prompt opens a panel with the whole
+        // prompt, so the prompt is not pinned under it as well. A brief's
+        // title repeats its goal; the panel still shows all of it.
+        let titlePrompt = chrome.latestPrompt.flatMap { ChatTitle.repeats(title, prompt: $0) ? chrome.latestPromptFull ?? $0 : nil }
+        let promptVisible = barsVisible && !promptsOnly && chrome.promptAbove && titlePrompt == nil
+            && chrome.latestPrompt != nil && chrome.latestTurnId != nil
         VStack(spacing: 6) {
             if barsVisible {
-                ChatTitleRibbon(
-                    title: title,
-                    subtitle: subtitle,
-                    prompt: merged ? chrome.latestPrompt.flatMap { text in
-                        chrome.latestTurnId.map { id in (text, { chrome.scrollToPrompt(id, animated: true) }) }
-                    } : nil,
-                    favorite: favorite,
-                    canOpenSession: canOpenSession,
-                    openSession: openSession,
-                    toggleFavorite: toggleFavorite
-                )
+                Group {
+                    if let titlePrompt, let latestId = chrome.latestTurnId {
+                        PromptTitleRibbon(
+                            title: title,
+                            subtitle: subtitle,
+                            prompt: titlePrompt,
+                            open: panelOpen,
+                            favorite: favorite?.favorite,
+                            toggle: { setPanel(open: !panelOpen) },
+                            reveal: {
+                                setPanel(open: false)
+                                chrome.scrollToPrompt(latestId, animated: true)
+                            },
+                            openSession: canOpenSession ? {
+                                setPanel(open: false)
+                                openSession()
+                            } : nil,
+                            toggleFavorite: toggleFavorite
+                        )
+                    } else {
+                        ChatTitleRibbon(
+                            title: title,
+                            subtitle: subtitle,
+                            favorite: favorite,
+                            canOpenSession: canOpenSession,
+                            openSession: openSession,
+                            toggleFavorite: toggleFavorite
+                        )
+                    }
+                }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
@@ -783,7 +921,7 @@ private struct ChatTopChromeOverlay: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            if promptVisible, !merged, let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
+            if promptVisible, let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
                 PinnedPrompt(text: prompt) {
                     chrome.scrollToPrompt(latestId, animated: true)
                 }
@@ -792,7 +930,21 @@ private struct ChatTopChromeOverlay: View {
         }
         .animation(.snappy(duration: 0.25), value: barsVisible)
         .animation(.snappy(duration: 0.25), value: promptVisible)
-        .animation(.snappy(duration: 0.25), value: merged)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            if panelOpen {
+                PromptPanelScrim { setPanel(open: false) }
+            }
+        }
+        .onChange(of: barsVisible && titlePrompt != nil) { _, shown in
+            if !shown { panelOpen = false }
+        }
+    }
+
+    private func setPanel(open: Bool) {
+        withAnimation(PromptTitleRibbon.motion(opening: open, reduceMotion: reduceMotion)) {
+            panelOpen = open
+        }
     }
 }
 
@@ -818,71 +970,6 @@ private struct ChatJumpButtonOverlay: View {
         .allowsHitTesting(shown)
         .accessibilityHidden(!shown)
         .animation(.snappy, value: shown)
-    }
-}
-
-/// The latest prompt, three lines at most, over the top of the chat while
-/// its heading is scrolled away; a tap scrolls back to it.
-struct PinnedPrompt: View {
-    static let anchor = "latest-prompt"
-    let text: String
-    let reveal: () -> Void
-
-    var body: some View {
-        Button(action: reveal) {
-            HStack(alignment: .top, spacing: 10) {
-                Rectangle().fill(.tint).frame(width: 3)
-                Text(text).font(.subheadline.weight(.semibold)).lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .chatBarGlass(.rect(cornerRadius: 16))
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: ChatDocument.readableWidth + 40)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 2)
-        .accessibilityIdentifier("chat-pinned-prompt")
-        .accessibilityLabel("Your prompt: \(text)")
-        .accessibilityHint("Scrolls to it")
-    }
-}
-
-/// A prompt on its way, until the transcript shows it as a turn or queued.
-struct OutgoingRow: View {
-    let outgoing: Outgoing
-    let computer: String
-    let agent: String
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            VStack(alignment: .leading, spacing: 6) {
-                if !outgoing.text.isEmpty { Text(outgoing.text).lineLimit(6) }
-                let pictures = outgoing.uploads.count
-                if pictures > 0 {
-                    Label("\(pictures) picture\(pictures == 1 ? "" : "s")", systemImage: "photo")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(.tint.opacity(0.18), in: .rect(cornerRadius: 16))
-            ThinProgress(value: outgoing.progress).frame(width: 140)
-            Text(stageLine).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-        .accessibilityElement(children: .combine)
-    }
-
-    private var stageLine: String {
-        switch outgoing.stage {
-        case .uploading:
-            let pictures = outgoing.uploads.count == 1 ? "picture" : "pictures"
-            return "Uploading \(pictures)… \(Int((outgoing.progress / 0.8 * 100).rounded()))%"
-        case .toComputer: return "Sending to \(computer)…"
-        case .toAgent: return "Sending to \(agent)…"
-        }
     }
 }
 

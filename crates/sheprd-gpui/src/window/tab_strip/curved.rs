@@ -236,7 +236,7 @@ fn margins(bounds: Bounds<Pixels>, card: Bounds<Pixels>) -> Vec<Bounds<Pixels>> 
 /// The chrome inside each of `card`'s corners, outside its rounding, with
 /// `radii` top left, top right, bottom left, bottom right. A square corner
 /// has none.
-fn fillets(card: Bounds<Pixels>, radii: [f32; 4]) -> [Option<Path<Pixels>>; 4] {
+fn fillets(card: Bounds<Pixels>, radii: [f32; 4]) -> [Option<Path>; 4] {
     let corners = [
         (card.origin, 1., 1.),
         (card.top_right(), -1., 1.),
@@ -262,12 +262,7 @@ fn fillets(card: Bounds<Pixels>, radii: [f32; 4]) -> [Option<Path<Pixels>>; 4] {
 /// The body over `span` of a tab list drawn in `bounds`, as 1git's
 /// `connectedTabSurface` draws it: rounded corners away from the content,
 /// and concave shoulders that flare out to meet it.
-fn body_path(
-    bounds: Bounds<Pixels>,
-    span: Span,
-    shape: &Connected,
-    side: Side,
-) -> Option<Path<Pixels>> {
+fn body_path(bounds: Bounds<Pixels>, span: Span, shape: &Connected, side: Side) -> Option<Path> {
     let height = f32::from(bounds.size.height);
     // Drawn for a strip above its content, foot at the bottom, and
     // mirrored for one below.

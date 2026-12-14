@@ -21,6 +21,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
     };
     let hosts = vec![cx.entity_id(), sidebar_view.entity_id()];
     let mark_layer = cx.new(|cx| crate::mark_layer::MarkLayer::new(window, hosts, cx));
+    let update_window = crate::update_panel::Panel::new(window, cx);
     let focus = cx.focus_handle();
     let terminal_focus = SheprdWindow::leave_region_with_terminal(&focus, window, cx);
     let agent_guidance = cx.new(|_| crate::agent_guidance::State::default());
@@ -33,25 +34,28 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         announcement_scroll: Default::default(),
         ci_steps: Default::default(),
         hosted: false,
+        luau_new_worktree: false,
         hosted_full_header: None,
         hosted_menu_bar: false,
         hosted_menu_bar_seen: Default::default(),
+        hosted_panel: false,
+        hosted_panel_seen: Default::default(),
         hosts_popover: false,
         suggestions: Default::default(),
+        chat_button_expiry: Default::default(),
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chat_rail_order: Vec::new(),
+        chat_rail_folded: Vec::new(),
         chat_rail_hidden: Vec::new(),
         chat_turns: Default::default(),
         chats: Default::default(),
         sound: Default::default(),
         bell: Default::default(),
+        update_window,
         updater: crate::updater::Updater::default(),
-        update_preview: None,
         daemon_text: Default::default(),
         demo_journal: Default::default(),
-        app_update_notes: Default::default(),
-        app_update_notes_scroll: gpui::ScrollHandle::new(),
         removal: None,
         memory: Default::default(),
         merged_cleanup: Default::default(),
@@ -198,6 +202,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         active: false,
         activity: Default::default(),
         sent_focus: None,
+        bots: Default::default(),
         bounds: Bounds::default(),
         title: crate::WINDOW_TITLE.to_owned(),
         titlebar_width: 0.,

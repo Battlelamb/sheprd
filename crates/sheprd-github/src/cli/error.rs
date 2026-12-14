@@ -4,6 +4,10 @@
 pub enum Error {
     // keep-sorted start
     #[error(
+        "GitHub CLI is signed in to a different account. Use `gh auth switch` to select the same account as Sheprd."
+    )]
+    AccountMismatch,
+    #[error(
         "GitHub CLI on this device keeps its token in the macOS keychain, which SSH sessions cannot read. Sign in here instead, or run `gh auth login --insecure-storage` there."
     )]
     HostKeychain,

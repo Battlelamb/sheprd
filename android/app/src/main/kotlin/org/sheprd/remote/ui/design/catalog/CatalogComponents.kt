@@ -58,6 +58,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import org.sheprd.model.CreditNeed
+import org.sheprd.model.CreditSuggestion
+import org.sheprd.model.DemoChatCredit
 import org.sheprd.model.DemoLibrary
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentSort
@@ -65,8 +68,14 @@ import org.sheprd.model.ChatRowState
 import org.sheprd.model.Home
 import org.sheprd.model.LibraryKind
 import org.sheprd.model.HomeRow
+import org.sheprd.remote.ui.chat.ChatCreditLine
+import org.sheprd.remote.ui.chat.ChatCreditSuggestion
+import org.sheprd.remote.ui.chat.CreditFactorPill
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.chat.NextStepSuggestions
+import org.sheprd.model.NextSuggestion
+import org.sheprd.remote.ui.chat.PromptPanel
+import org.sheprd.remote.ui.chat.PromptTitle
 import org.sheprd.remote.ui.design.AccountButton
 import org.sheprd.remote.ui.design.AccountLink
 import org.sheprd.remote.ui.design.AccountPerson
@@ -108,6 +117,7 @@ import org.sheprd.remote.ui.design.StatusBadge
 import org.sheprd.remote.ui.design.StatusGlyph
 import org.sheprd.remote.ui.design.StatusLine
 import org.sheprd.remote.ui.design.StatusRail
+import org.sheprd.remote.ui.design.EditableLabelPill
 import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.Toast
 import org.sheprd.remote.ui.design.ToastLead
@@ -177,6 +187,7 @@ internal fun StatusPage() {
         }
     }
     CatalogSection("Pills") {
+        EditableLabelPill("Review", rename = {}, remove = {})
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             TagPill("ios")
             TagPill("urgent")
@@ -326,6 +337,49 @@ private fun EdgeIndexExample() {
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun ControlsPage() {
+    CatalogSection("Turn completion") {
+        val step = org.sheprd.model.EntryKind.ToolEntry("read", status = org.sheprd.model.ToolStatus.COMPLETED,
+            title = "Read retry.ts").toTool()
+        val ended = remember { System.currentTimeMillis() }
+        for (end in listOf(org.sheprd.model.TurnEnd.DONE, org.sheprd.model.TurnEnd.CANCELLED, org.sheprd.model.TurnEnd.FAILED)) {
+            org.sheprd.remote.ui.chat.TurnCompletion(
+                org.sheprd.model.EntryKind.TurnEntry(453_000, end, endedMs = ended), listOf(step),
+            )
+        }
+    }
+    CatalogSection("Review changes") {
+        org.sheprd.remote.ui.chat.ReviewChangesCard(3, 26, 5) {}
+        org.sheprd.remote.ui.chat.ReviewChangesCard(0, 0, 0) {}
+        var hidden by remember { mutableStateOf(false) }
+        org.sheprd.remote.ui.chat.ReviewFilter(hidden, 1, 1,
+            listOf(org.sheprd.model.ChangedFile("retry.ts", added = 10, removed = 3)), 2) { hidden = it }
+    }
+    CatalogSection("Context tray") {
+        org.sheprd.remote.ui.chat.ContextTray(listOf(org.sheprd.model.DraftContext(
+            "sample", "demo", "example", org.sheprd.model.DraftContext.Kind.FILE,
+            "tides.ts", "Studio", first = 7, last = 10,
+        ))) {}
+    }
+    CatalogSection("Files · navigation, selection and editing") {
+        org.sheprd.remote.ui.workspaces.FileBreadcrumb("src/stations") {}
+        org.sheprd.remote.ui.workspaces.SourceSelection(20, 7..10) {}
+        org.sheprd.remote.ui.workspaces.EditorKeys {}
+    }
+    CatalogSection("InboxSelectionBar") {
+        org.sheprd.remote.ui.design.InboxSelectionBar(3, 2, 2, 0, false) {}
+        org.sheprd.remote.ui.design.InboxSelectionBar(0, 0, 0, 2, true) {}
+    }
+    CatalogSection("Browser control") {
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, false) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(true, false) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, true) {}
+    }
+    CatalogSection("Device control") {
+        org.sheprd.remote.ui.chat.DeviceCount(2)
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, false, device = true) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(true, false, device = true) {}
+        org.sheprd.remote.ui.workspaces.BrowserControlBar(false, true, device = true) {}
+    }
     CatalogSection("Buttons") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             SheprdButton("Pair", onClick = {})
@@ -341,6 +395,10 @@ internal fun ControlsPage() {
             IconCircleButton(Icons.Rounded.Mic, "Dictate", onClick = {})
             IconCircleButton(Icons.Rounded.Stop, "Stop", onClick = {}, role = ButtonRole.DESTRUCTIVE)
         }
+    }
+    CatalogSection("GitHub Projects") {
+        org.sheprd.remote.ui.github.ProjectItemLabel("Remember the offline map", "luma/atlas #42 · Open · @sky · mobile")
+        org.sheprd.remote.ui.github.ProjectItemLabel("Explore route sharing", "Draft · No repository")
     }
     CatalogSection("Search, filters and segments") {
         var query by remember { mutableStateOf("") }
@@ -362,20 +420,49 @@ internal fun ControlsPage() {
             }
         }
     }
+    CatalogSection("On this phone") {
+        org.sheprd.remote.ui.chat.OutboxRow(1, "Label both trailheads.", 1, false, {}, {})
+        org.sheprd.remote.ui.chat.OutboxRow(2, "Shorten the labels.", 0, true, {}, {})
+    }
+    CatalogSection("Queue edits and question files") {
+        var editing by remember { mutableStateOf<org.sheprd.remote.ui.chat.MessageEdit?>(null) }
+        val row = org.sheprd.model.Queued("sample", "Label both trailheads.", editToken = "revision")
+        org.sheprd.remote.ui.chat.QueuedPromptRow(row, {}, {}, {
+            editing = org.sheprd.remote.ui.chat.MessageEdit(row.text, emptyList(), row)
+        })
+        editing?.let { org.sheprd.remote.ui.chat.MessageEditor(it, { editing = null }) { null } }
+        org.sheprd.remote.ui.design.QuestionFileRow("survey.csv", false, true, true) {}
+        org.sheprd.remote.ui.design.QuestionFileRow("map.csv", true, false, false) {}
+        org.sheprd.remote.ui.design.QuestionFileRow("notes.txt", false, false, true) {}
+    }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
         NextStepSuggestions(
-            listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"),
+            listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too").map(NextSuggestion::plain),
             onSend = {},
             onEdit = {},
             onDismiss = {},
         )
         ComposerBarSamples()
     }
+    CatalogSection("Plan credit") {
+        val credit = DemoChatCredit.sample
+        credit.suggestion?.let { ChatCreditSuggestion(it, onUse = {}) }
+        ChatCreditSuggestion(CreditSuggestion(CreditNeed.DEEP, "model", "opus", "Opus", "~2.1×"), onUse = {})
+        ChatCreditLine(credit)
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+            listOf("~0.03×", "0.4×", "~1.7×", "1×").forEach { CreditFactorPill(it) }
+        }
+    }
 }
 
 @Composable
 internal fun SurfacesPage() {
+    CatalogSection("Pull request review") {
+        org.sheprd.remote.ui.design.ReviewDestination("nia", "lumen/hourglass #84", "b713e8a")
+        org.sheprd.remote.ui.design.ReviewThreadLabel("clock.ts · L42", resolved = false, outdated = false)
+        org.sheprd.remote.ui.design.ReviewThreadLabel("clock.ts · L19", resolved = true, outdated = true)
+    }
     CatalogSection("Needs-you card") {
         val asking = remember { CatalogSamples.askingChat() }
         val question = asking?.question
@@ -400,6 +487,21 @@ internal fun SurfacesPage() {
             dismissLabel = "Close",
             iconLabel = "Critical",
         )
+    }
+    CatalogSection("Prompt title · a chat named after its latest prompt") {
+        var open by remember { mutableStateOf(true) }
+        var favorite by remember { mutableStateOf(false) }
+        PromptTitle("Fix the widget refresh and open a pull request once…", open, onToggle = { open = !open })
+        if (open) {
+            PromptPanel(
+                prompt = "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
+                session = "Claude · Opus 5.5 · Default",
+                favorite = favorite,
+                onReveal = { open = false },
+                onSession = {},
+                onFavorite = { favorite = !favorite },
+            )
+        }
     }
     CatalogSection("Toasts") {
         Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")
@@ -444,6 +546,15 @@ internal fun SurfacesPage() {
     }
     CatalogSection("Sheet") {
         SheetMock("New workspace") { CreateSheetBody() }
+    }
+    CatalogSection("Card design picker · tap a thumbnail, Grid unavailable") {
+        CardDesignPickerSample()
+    }
+    CatalogSection("Cost card picker · Classic, Receipt, Story and Grid") {
+        CostCardPickerSample()
+    }
+    CatalogSection("Computer picker · All computers, counting note") {
+        AllComputersSample()
     }
 }
 

@@ -1,11 +1,19 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// New workspaces being made in the background, one capsule each above
-/// the tab bar: what the computer is doing and for how long, then Open
-/// when it is made while the person was elsewhere, or why it failed with
-/// Retry. Shown with the connection toast, and kept away from screens with
-/// their own input at the bottom, as it is.
+extension View {
+    /// A navigation stack can draw its toolbar over a safe area inset.
+    /// Keep the stack in place in the view hierarchy as notices come and go.
+    func creationNoticesAbove(when shown: Bool) -> some View {
+        VStack(spacing: 0) {
+            if shown { CreationToast() }
+            self
+        }
+    }
+}
+
+/// Shows progress for each new workspace, then Open for a workspace
+/// waiting for a tap or Retry for a failed creation.
 struct CreationToast: View {
     @Environment(AppModel.self) private var model
 
@@ -38,16 +46,18 @@ private struct CreationCapsule: View {
                             .monospacedDigit()
                     }
                 }
-            case .ready:
+            case let .ready(created):
                 ToastCapsule(
                     lead: .symbol("checkmark.circle.fill", Home.AgentStatus.idle.color), title: item.name,
-                    action: SurfaceAction(label: "Open") { model.act(on: item.id) }, tap: tap, close: close
-                ) { Text("Ready") }
+                    action: created.pane == nil && created.workspace == nil ? nil
+                        : SurfaceAction(label: "Open") { model.act(on: item.id) },
+                    tap: tap, close: close
+                ) { Text(item.openAutomatically ? "Ready" : "Workspace created") }
             case let .failed(error):
                 ToastCapsule(
                     lead: .symbol("exclamationmark.triangle.fill", Home.PullRequest.Tone.held.color), title: item.name,
-                    action: SurfaceAction(label: "Retry") { model.act(on: item.id) }, tap: tap, close: close
-                ) { Text("Not created: \(error)") }
+                    action: item.issue == nil ? SurfaceAction(label: "Retry") { model.act(on: item.id) } : nil, tap: tap, close: close
+                ) { Text(item.issue == nil ? "Not created: \(error)" : "Check Workspaces · \(error)") }
             }
         }
         .padding(.horizontal, Tokens.Space.xl).padding(.bottom, Tokens.Space.m)
@@ -60,7 +70,7 @@ private struct CreationCapsule: View {
         case .fetching: "Fetching the pull request"
         case .checkingOut: "Git is checking out files"
         case .opening: "Opening the workspace"
-        case .startingChat: "Starting the chat"
+        case .startingChat: item.request.terminal == nil ? "Starting the chat" : "Waiting for the agent"
         case .done, .failed, .working: "Creating the workspace"
         }
     }

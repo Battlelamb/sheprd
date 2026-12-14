@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 #[test]
 #[cfg(unix)]
 fn saves_reject_changed_deleted_created_or_replaced_originals() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let settings = Settings::load_path(path.clone())?;
     fs::write(&path, "# concurrently created\n")?;
@@ -44,7 +44,7 @@ fn saves_reject_changed_deleted_created_or_replaced_originals() -> anyhow::Resul
 #[test]
 #[cfg(unix)]
 fn late_files_hardlinks_permissions_and_size_are_protected() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let target = temp.path().join("target");
     fs::write(&target, "# untouched\n")?;
@@ -77,7 +77,7 @@ fn late_files_hardlinks_permissions_and_size_are_protected() -> anyhow::Result<(
 
 #[test]
 fn invalid_theme_edits_do_not_create_config_or_parent() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("missing/config.toml");
     let settings = Settings::load_path(path.clone())?;
     let error = settings
@@ -99,7 +99,7 @@ fn invalid_theme_edits_do_not_create_config_or_parent() -> anyhow::Result<()> {
 #[cfg(unix)]
 fn advisory_lock_is_nonblocking_and_released_after_saves() -> anyhow::Result<()> {
     use rustix::fs::{FlockOperation, flock};
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let settings = Settings::load_path(path)?.save(Edit::Sound(false))?;
     let lock = fs::OpenOptions::new()
@@ -123,7 +123,7 @@ fn advisory_lock_is_nonblocking_and_released_after_saves() -> anyhow::Result<()>
 #[test]
 #[cfg(unix)]
 fn parent_replacement_and_permission_changes_are_conflicts() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let parent = temp.path().join("config");
     fs::create_dir(&parent)?;
     let path = parent.join("config.toml");
@@ -146,7 +146,7 @@ fn parent_replacement_and_permission_changes_are_conflicts() -> anyhow::Result<(
 #[test]
 #[cfg(unix)]
 fn in_place_file_revision_changes_are_not_overwritten() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     fs::write(&path, "# unchanged contents\n")?;
     let settings = Settings::load_path(path.clone())?;
@@ -167,7 +167,7 @@ fn in_place_file_revision_changes_are_not_overwritten() -> anyhow::Result<()> {
 #[test]
 #[cfg(unix)]
 fn lock_symlinks_and_nonregular_configs_are_rejected() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = tempdir()?;
     let path = temp.path().join("config.toml");
     let settings = Settings::load_path(path.clone())?;
     let target = temp.path().join("target");

@@ -350,6 +350,13 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "settings-general-smooth-scroll",
         "settings-general-smooth-scroll-description",
     ),
+    #[cfg(target_os = "linux")]
+    entry(
+        Section::General,
+        "general-xwayland",
+        "settings-general-xwayland",
+        "settings-general-xwayland-description",
+    ),
     // One per `[features]` flag; a test checks none is missing.
     // keep-sorted start
     feature(Feature::AcpChats),
@@ -638,6 +645,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-link-previews",
+        "settings-chat-link-previews",
+        "settings-chat-link-previews-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-render-html",
         "settings-chat-render-html",
         "settings-chat-render-html-description",
@@ -683,6 +696,13 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "code-mode",
         "settings-code-mode",
         "settings-code-mode-description",
+    ),
+    #[cfg(feature = "mcp")]
+    entry(
+        Section::Mcp,
+        "mcp-servers",
+        "settings-section-mcp",
+        "settings-lead-mcp",
     ),
     entry(
         Section::Providers,

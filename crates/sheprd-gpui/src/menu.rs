@@ -45,9 +45,13 @@ mod workspace;
 mod workspace_close;
 pub(crate) mod worktree_backend;
 mod worktree_base;
+mod worktree_draft;
+mod worktree_hosted;
 mod worktree_note;
 mod worktree_open;
+mod worktree_prompt;
 mod worktree_render;
+mod worktree_review;
 mod worktree_shortcut;
 mod worktree_source;
 #[cfg(test)]

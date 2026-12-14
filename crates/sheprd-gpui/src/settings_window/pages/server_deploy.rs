@@ -114,17 +114,12 @@ impl Default for ServerDeployState {
 /// Opens Settings directly at the Deploy Server page.
 pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, cx: &mut App) {
     crate::settings_window::open(source, cx);
-    cx.defer(|cx| {
-        let Some(handle) = cx
-            .default_global::<crate::settings_window::SettingsWindowHandle>()
-            .window
-        else {
-            return;
-        };
-        let _ = handle.update(cx, |view, window, cx| {
+    crate::settings_window::open::once_open(
+        |view, window, cx| {
             view.select_section(Section::ServerDeploy, window, cx);
-        });
-    });
+        },
+        cx,
+    );
 }
 
 impl SettingsWindow {

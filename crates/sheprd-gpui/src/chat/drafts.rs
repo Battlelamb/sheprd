@@ -107,6 +107,19 @@ fn bounded(text: &str) -> &str {
 /// restored or last wrote, which only it may clear.
 pub(crate) type Seen = Option<u64>;
 
+/// Where a composer's draft stands on disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Kept {
+    /// Typed since the last write.
+    #[default]
+    Saving,
+    Saved,
+    /// Saved only up to [`MAX_TEXT_BYTES`].
+    Partly,
+    /// The drafts cannot be written here, or writing them failed.
+    Not,
+}
+
 /// The app's drafts, oldest edit first.
 #[derive(Default)]
 pub(crate) struct Drafts {
@@ -279,6 +292,26 @@ impl Drafts {
         .detach();
     }
 
+    /// Where the draft `text` stands on disk: still being written, kept,
+    /// kept only in part for its length, or not kept at all.
+    pub(crate) fn kept(cx: &App, text: &str) -> Kept {
+        let Some(drafts) = cx.try_global::<Self>() else {
+            return Kept::Not;
+        };
+        let Some(writer) = &drafts.writer else {
+            return Kept::Not;
+        };
+        if drafts.save_pending || drafts.dirty {
+            return Kept::Saving;
+        }
+        match writer.written() {
+            state_file::Written::Pending => Kept::Saving,
+            state_file::Written::Failed => Kept::Not,
+            state_file::Written::Saved if text.len() > MAX_TEXT_BYTES => Kept::Partly,
+            state_file::Written::Saved => Kept::Saved,
+        }
+    }
+
     /// The places holding a draft, shared until one comes or goes.
     pub(crate) fn current(cx: &App) -> Arc<Marks> {
         cx.try_global::<Self>()
@@ -371,7 +404,13 @@ impl SheprdWindow {
         let Some(place) = self.chat_draft_place(&pane.target) else {
             return;
         };
-        let text = composer.read(cx).text().to_owned();
+        // A code or key the sign-in asked for is never kept on disk; the
+        // message set aside for it is.
+        let text = if super::view::sign_in::wants_code(pane) {
+            pane.sign_in.held().to_owned()
+        } else {
+            composer.read(cx).text().to_owned()
+        };
         let chat = pane.target.endpoint.as_str().to_owned();
         let seen = Drafts::record(cx, &place, &chat, &text, pane.draft_seen);
         if let Some(pane) = self.chats.pane_mut(pane_id) {

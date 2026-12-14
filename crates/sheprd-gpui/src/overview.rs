@@ -1,6 +1,7 @@
 //! The activity bar's Overview: one page across the window's body for what
-//! needs the user on every host this window connects to. Agents waiting on
-//! the user and failed orchestrator runs lead, in a card of their own; then
+//! needs the user on every host this window connects to. Recent failed
+//! orchestrator runs show in a notice above the list (`runs`); agents waiting
+//! on the user lead the list, then
 //! finished ones ready for review, working agents by host, and idle ones.
 //! Rows can be pinned, snoozed until a time, or settled as finished
 //! (`marks`); agents that closed wait under Closed to be started again
@@ -43,6 +44,7 @@ mod presets;
 mod reopen;
 mod replies;
 mod row;
+mod runs;
 mod selection;
 mod view;
 
@@ -56,7 +58,7 @@ pub(crate) use replies::MAX_TEXT as MAX_REPLY;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(crate) use {core::core_agent_key, marks::Hold, model::agent_key};
 
-use crate::{SheprdWindow, i18n::fl, orchestrator::RunState, sidebar::ActivityPanel};
+use crate::{SheprdWindow, i18n::fl, sidebar::ActivityPanel};
 use gpui::{prelude::*, *};
 use std::{
     collections::{HashMap, HashSet},
@@ -139,7 +141,7 @@ pub(crate) struct Page {
     /// When the latest row needing the user entered its state, on the last
     /// tick, so the bar's count can tell new from already seen.
     needing_since: Option<SystemTime>,
-    /// Whether agents idle for over an hour are unfolded.
+    /// Whether agents idle for over half an hour are unfolded.
     idle_open: bool,
     alerts_open: bool,
     /// How many alerts the page last drew from, across its hosts.
@@ -167,6 +169,11 @@ pub(crate) struct Page {
     output: Option<excerpt::Excerpt>,
     /// The second `output` was last read in.
     output_read: u64,
+    /// Failed runs the user dismissed this session, by run id.
+    dismissed_runs: HashSet<String>,
+    /// Whether hosts out of reach are listed in the Fleet Strip rather than
+    /// folded into one pill.
+    offline_open: bool,
 }
 
 impl Page {
@@ -233,13 +240,16 @@ impl Page {
             inspector_menu: false,
             output: None,
             output_read: 0,
+            dismissed_runs: HashSet::new(),
+            offline_open: false,
         }
     }
 }
 
 impl SheprdWindow {
     /// Every row the page could list: each reachable host's agents, in
-    /// sidebar order, then the open orchestrators' failed runs.
+    /// sidebar order. Failed orchestrator runs are not agents; they show in
+    /// a notice of their own (`runs`).
     pub(crate) fn overview_rows(&self, cx: &App) -> Vec<Row> {
         let mut rows = Vec::new();
         for (index, endpoint) in self.endpoints.iter().enumerate() {
@@ -278,63 +288,6 @@ impl SheprdWindow {
             .any(|endpoint| self.is_core_overview_host(&endpoint.id))
         {
             rows.extend(self.core_overview_rows(&self.overview.since));
-        }
-        let mut runs = HashSet::new();
-        for (tab, view) in self.orchestrator_views() {
-            for (target, items, listed) in view.read(cx).listed() {
-                let host = self
-                    .endpoints
-                    .iter()
-                    .find(|endpoint| endpoint.connection.target == *target)
-                    .map(|endpoint| (endpoint.label.clone(), endpoint.id.clone()))
-                    .unwrap_or_default();
-                for run in listed {
-                    if run.state != RunState::Failed || !runs.insert(run.id.clone()) {
-                        continue;
-                    }
-                    let item = items
-                        .iter()
-                        .find(|item| item.key.canonical() == run.item_key);
-                    let title = item.map_or_else(
-                        || crate::orchestrator::key_label(&run.item_key),
-                        |item| format!("{} {}", item.identifier, item.title),
-                    );
-                    rows.push(Row {
-                        key: Key::Run { id: run.id.clone() },
-                        state: State::Failed,
-                        title: fl!("overview-run-failed", title = title),
-                        detail: run
-                            .message
-                            .as_deref()
-                            .map(|message| crate::notifications::safe_text(message, 200))
-                            .unwrap_or_else(|| run.agent.clone()),
-                        identity: None,
-                        workspace: run
-                            .workspace
-                            .as_ref()
-                            .and_then(|workspace| workspace.path.as_deref())
-                            .and_then(|path| path.file_name())
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                        branch: run
-                            .workspace
-                            .as_ref()
-                            .map(|workspace| workspace.branch.clone()),
-                        place: place::Place::of_folder(
-                            run.workspace
-                                .as_ref()
-                                .and_then(|workspace| workspace.path.as_deref()),
-                        ),
-                        doing: None,
-                        host: host.0.clone(),
-                        endpoint: host.1.clone(),
-                        since: Some(run.updated_at.into()),
-                        pr: None,
-                        open: Open::Run(tab),
-                        muted: false,
-                    });
-                }
-            }
         }
         rows
     }
@@ -575,8 +528,8 @@ impl SheprdWindow {
         self.activity_section() == Some(ActivityPanel::Overview)
     }
 
-    /// Shows what a row stands for: an agent's pane among the terminals, or
-    /// a run's item in the Issues section.
+    /// Shows a row's agent: its pane among the terminals, or its herdr-core
+    /// terminal.
     fn open_overview_row(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
         self.overview.menu = None;
         self.overview.selection.clear();
@@ -604,7 +557,6 @@ impl SheprdWindow {
                 }
                 window.focus(&self.focus, cx);
             }
-            Open::Run(_) => self.show_activity_panel(ActivityPanel::Issues, window, cx),
             Open::Core { tab, terminal } => {
                 self.show_activity_panel(ActivityPanel::Workspaces, window, cx);
                 self.activity.return_to = Some(ActivityPanel::Overview);
@@ -627,7 +579,6 @@ impl SheprdWindow {
                 ..
             } => (endpoint, workspace),
             Open::Core { .. } => return self.open_closed_core_agent(&agent, window, cx),
-            Open::Run(_) => return,
         };
         let current = self.endpoints.iter().enumerate().any(|(index, host)| {
             let live = if index == self.selected_endpoint {

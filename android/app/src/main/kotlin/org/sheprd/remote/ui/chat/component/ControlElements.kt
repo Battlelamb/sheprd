@@ -74,7 +74,7 @@ private const val MAX_INPUT = 2048
 private fun <T : Any> field(id: String, drawn: T): Field<T> {
     val slot = LocalComponentActions.current.slot
     val field = slot.field(id, drawn)
-    LaunchedEffect(field, drawn, slot.busy) { field.drew(drawn, slot.busy) }
+    LaunchedEffect(field, drawn, slot.busy, slot.answers) { field.drew(drawn, slot.busy) }
     return field
 }
 

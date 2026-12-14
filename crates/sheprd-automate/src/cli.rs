@@ -11,6 +11,7 @@ use std::{
 mod help;
 pub(crate) mod personal;
 mod run;
+mod sample;
 mod watch;
 
 #[cfg(test)]
@@ -31,6 +32,10 @@ pub enum Command {
         file: PathBuf,
         json: bool,
     },
+    CheckDraft {
+        name: String,
+        json: bool,
+    },
     Disable {
         file: PathBuf,
         json: bool,
@@ -42,10 +47,17 @@ pub enum Command {
     Help,
     InstallSample {
         id: String,
-        repo: PathBuf,
+        /// The repository to copy it into; `None` installs it as a personal
+        /// script, which runs on every registered repository.
+        repo: Option<PathBuf>,
         json: bool,
     },
     InstallService {
+        json: bool,
+    },
+    /// Sets the host's daily token cap in its `config.toml`.
+    SetTokensPerDay {
+        tokens: u64,
         json: bool,
     },
     Log {
@@ -145,7 +157,9 @@ pub enum PersonalAction {
 pub enum RepoAction {
     Add(PathBuf),
     List,
-    Remove(PathBuf),
+    /// One or more paths, such as a repository and the worktrees it was
+    /// also registered through.
+    Remove(Vec<PathBuf>),
 }
 
 /// How far back `usage` looks.
@@ -197,6 +211,7 @@ struct Arguments {
     trigger: Option<String>,
     panes: Vec<String>,
     spaces: Vec<String>,
+    confirmed_space: Option<String>,
     prs: Vec<String>,
     issues: Vec<String>,
     files: Vec<OsString>,
@@ -243,6 +258,10 @@ impl Arguments {
                 "--trigger" => parsed.trigger = Some(value()?),
                 "--pane" => parsed.panes.push(value()?),
                 "--space" => parsed.spaces.push(value()?),
+                "--confirmed-space" if parsed.confirmed_space.is_none() => {
+                    parsed.confirmed_space = Some(value()?)
+                }
+                "--confirmed-space" => return Err(Error::Unexpected(flag.into())),
                 "--pr" => parsed.prs.push(value()?),
                 "--issue" => parsed.issues.push(value()?),
                 "--step" => parsed.step = Some(value()?),
@@ -310,6 +329,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             "--trigger",
             "--pane",
             "--space",
+            "--confirmed-space",
             "--pr",
             "--issue",
             "--repo",
@@ -330,6 +350,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             hash: parsed.hash,
             json,
         },
+        "check-draft" => Command::CheckDraft {
+            name: parsed.one("name")?.to_string_lossy().into_owned(),
+            json,
+        },
         "check" => Command::Check {
             file: parsed.one("file")?.into(),
             json,
@@ -342,13 +366,25 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             file: parsed.one("script")?.into(),
             json,
         },
+        "caps" => {
+            match parsed.positional.first().and_then(|word| word.to_str()) {
+                Some("tokens-per-day") => {}
+                Some(other) => return Err(Error::Unexpected(other.to_owned())),
+                None => return Err(Error::Missing("tokens-per-day")),
+            }
+            let tokens = parsed.second("tokens")?;
+            Command::SetTokensPerDay {
+                tokens: os_number("tokens-per-day", &tokens)?,
+                json,
+            }
+        }
         "install-sample" => {
             if parsed.repos.len() > 1 {
                 return Err(Error::Unexpected("--repo".to_owned()));
             }
             Command::InstallSample {
                 id: parsed.one("sample")?.to_string_lossy().into_owned(),
-                repo: parsed.repos.pop().ok_or(Error::Missing("--repo"))?.into(),
+                repo: parsed.repos.pop().map(Into::into),
                 json,
             }
         }
@@ -427,7 +463,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
                 .map(|action| action.to_string_lossy().into_owned());
             let action = match action.as_deref() {
                 Some("add") => RepoAction::Add(parsed.second("path")?.into()),
-                Some("remove") => RepoAction::Remove(parsed.second("path")?.into()),
+                Some("remove") => {
+                    let paths: Vec<PathBuf> =
+                        parsed.positional.drain(1..).map(PathBuf::from).collect();
+                    if paths.is_empty() {
+                        return Err(Error::Missing("path"));
+                    }
+                    RepoAction::Remove(paths)
+                }
                 Some("list") | None => {
                     parsed.extra(1)?;
                     RepoAction::List
@@ -442,6 +485,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
             input: parse_run_input(
                 parsed.panes,
                 parsed.spaces,
+                parsed.confirmed_space,
                 parsed.prs,
                 parsed.issues,
                 parsed.repos,
@@ -512,6 +556,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
 fn parse_run_input(
     panes: Vec<String>,
     spaces: Vec<String>,
+    confirmed: Option<String>,
     prs: Vec<String>,
     issues: Vec<String>,
     repos: Vec<OsString>,
@@ -525,6 +570,11 @@ fn parse_run_input(
         chosen = Some((flag, input));
         Ok(())
     };
+    if let Some(raw) = confirmed {
+        let space = serde_json::from_str(&raw)
+            .map_err(|_| Error::Unexpected("invalid --confirmed-space".into()))?;
+        take("--confirmed-space", RunInput::confirmed_space(space))?;
+    }
     if !panes.is_empty() {
         take("--pane", RunInput::panes(panes))?;
     }

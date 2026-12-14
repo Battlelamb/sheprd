@@ -67,7 +67,7 @@ public enum DemoData {
         {"type": "home", "home": {
           "api": 1, "computer": "Studio", "fingerprint": "\#(studio.fingerprint.hex)", "connected": true,
           "waiting": 1, "working": 2, "version": "demo",
-          "load": {"cores": 12, "cpu": 38, "load5_tenths": 31, "memory": 54, "memory_bytes": 68719476736},
+          "load": {"cores": 12, "cpu": 38, "load5_tenths": 31, "memory": 54, "memory_bytes": 68719476736, "disk": {"available": 40000000000, "total": 1000000000000}},
           "workspaces": [
             {"id": "w1", "label": "forecast", "labels": ["Widgets"], "branch": "main", "cwd": "/Users/demo/forecast", "session": "default",
              "worktree": {"key": "/Users/demo/forecast/.git", "label": "forecast", "is_linked_worktree": false},
@@ -109,7 +109,7 @@ public enum DemoData {
         {"id": "w5", "label": "website", "branch": "main", "cwd": "/Users/demo/website", "session": "default",
          "worktree": {"key": "/Users/demo/website/.git", "label": "website", "is_linked_worktree": false},
          "chats": [
-           {"pane": "c5", "tab": "t5", "title": "Landing page copy", "agent": "Codex", "status": "idle",
+           {"pane": "c5", "tab": "t5", "title": "Make the landing page copy shorter and…", "agent": "Codex", "status": "idle",
             "summary": {"connected": true, "status": {"state": "idle"}, "questions": 0,
                         "last_text": "Rewrote the hero and the three feature blurbs."}}
          ],

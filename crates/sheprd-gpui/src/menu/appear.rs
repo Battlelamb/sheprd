@@ -207,8 +207,14 @@ impl SheprdWindow {
             .appear
             .leaving(now)
             .filter(|_| self.menu.page.is_none())
-            // A layout that draws the device picker closes its own.
-            .filter(|(page, _)| !(self.hosted && *page == Page::Devices));
+            // A layout that draws the device picker closes its own, and so
+            // does one that draws the new worktree dialog.
+            .filter(|(page, _)| !(self.hosted && *page == Page::Devices))
+            .filter(|(page, _)| {
+                !(self.hosted
+                    && self.luau_new_worktree
+                    && *page == Page::Dialog(super::WorkspaceAction::NewWorktree))
+            });
         let page = leaving.map(|(page, left)| {
             // Drawn as it was: its own fields and page back in the menu for
             // the length of this one draw, which only reads them.

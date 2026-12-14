@@ -82,13 +82,59 @@ impl fmt::Display for Halt {
 /// daemon's runs. Checking the cap counts them, so two runs starting agents
 /// at once cannot both take the last slot.
 #[derive(Debug, Default)]
-pub struct Slots(Mutex<u32>);
+pub struct Slots(Mutex<Reserved>);
+
+#[derive(Debug, Default)]
+struct Reserved {
+    starting: usize,
+    recoveries: usize,
+}
+
+impl Reserved {
+    fn capacity(&self, store: &Store, settings: &Settings) -> usize {
+        let live = store.agents(true).map_or(usize::MAX, |agents| agents.len());
+        (settings.caps.max_agents as usize)
+            .saturating_sub(live)
+            .saturating_sub(self.starting)
+    }
+}
+
+impl Slots {
+    /// Serialize ticket releases with ordinary agent reservations. Recount the
+    /// live ticket locks on every tick, including the first one after restart.
+    pub(crate) fn recover(
+        &self,
+        store: &Store,
+        settings: &Settings,
+        dir: &std::path::Path,
+        now_ms: u64,
+        paused: bool,
+    ) -> std::io::Result<usize> {
+        let mut reserved = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let limit = if paused
+            || !store.tokens_on(None, start_of_day()).is_ok_and(|tokens| {
+                tokens.map_or(0, |t| t.total()) < settings.caps.max_tokens_per_day
+            }) {
+            0
+        } else {
+            reserved.capacity(store, settings)
+        };
+        // If a scan fails, even partially, no other start can assume a free slot.
+        reserved.recoveries = usize::MAX;
+        let released = sheprd_chat_protocol::inbox::release(dir, now_ms, limit)?;
+        reserved.recoveries = released.held;
+        Ok(released.granted)
+    }
+}
 
 #[cfg(all(test, unix))]
 impl Slots {
     /// Holds `count` slots, as other runs starting agents do.
     pub(crate) fn hold_for_test(self: &Arc<Self>, count: u32) -> Vec<Reservation> {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += count;
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .starting += count as usize;
         (0..count).map(|_| Reservation(self.clone())).collect()
     }
 }
@@ -99,8 +145,8 @@ pub struct Reservation(Arc<Slots>);
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        let mut starting = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
-        *starting = starting.saturating_sub(1);
+        let mut reserved = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        reserved.starting = reserved.starting.saturating_sub(1);
     }
 }
 
@@ -250,13 +296,18 @@ pub fn execute(
                 (false, false, false, false, false, false, true)
             }
         };
+        // What the person picked: steps such as `pr_check` refresh the
+        // pass's values as GitHub changes, which no push may approve.
+        let picked_head = pr.borrow().head_sha.clone();
         let context = StepContext {
             paths,
             store: &store,
             drive,
             gh: settings.gh.as_deref(),
+            sheprd: settings.sheprd.as_deref(),
             run: job.run,
             script_path: &job.path,
+            source_hash: &job.source.hash,
             script_name: &job.source.name,
             repo: effective_repo,
             worktree_cwd: effective_worktree_cwd,
@@ -265,6 +316,7 @@ pub fn execute(
             reserved: &reserved,
             reserve_agent: &reserve_agent,
             pr: (trigger.for_each == Some(InputKind::Pr) && !trigger.batch).then_some(&pr),
+            picked: (job.input.is_some() && !job.on_pr && for_pr).then_some(picked_head.as_str()),
             now,
         };
         let agents_before = agents.get();
@@ -328,7 +380,8 @@ pub fn execute(
                     None => resolved.call.to_string(),
                 };
                 let kind = call.step.kind().name();
-                if call.step.kind() == Kind::RailPanel {
+                let watching = matches!(&call.step, sheprd_automation::Step::ChatTask { task } if task.watch.is_some());
+                if watching || matches!(call.step.kind(), Kind::RailPanel | Kind::PrLand) {
                     progress.suppress();
                 } else {
                     let total_steps = pass_steps_done.saturating_add(walker.remaining().max(1));
@@ -345,6 +398,9 @@ pub fn execute(
                     .timeout
                     .map_or(remaining, |timeout| timeout.min(remaining));
                 let result = steps::execute(&context, &resolved, position, timeout);
+                if watching && result.ok {
+                    notes.push(result.log_tail.clone());
+                }
                 progress.finish_step(
                     position,
                     result.ok,
@@ -483,22 +539,23 @@ fn agent_cap(
         return Err(Halt::HostTokens);
     }
     // Held while counting, so the count and the reservation are one step.
-    let mut starting = slots.0.lock().unwrap_or_else(PoisonError::into_inner);
-    let live = store
-        .agents(true)
-        .map(|agents| agents.len())
-        .unwrap_or(usize::MAX)
-        .saturating_add(usize::try_from(*starting).unwrap_or(usize::MAX));
-    if live >= usize::try_from(settings.caps.max_agents).unwrap_or(usize::MAX) {
+    let mut reserved = slots.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if reserved.capacity(store, settings) <= reserved.recoveries {
         return Err(Halt::HostAgents);
     }
-    *starting += 1;
+    reserved.starting += 1;
     Ok(Reservation(slots.clone()))
 }
 
 /// How many agents the script at `path` may start or prompt now under the
 /// host's caps and its own daily tokens.
-pub(crate) fn room(store: &Store, settings: &Settings, plan: &Plan, path: &str) -> usize {
+pub(crate) fn room(
+    store: &Store,
+    settings: &Settings,
+    slots: &Slots,
+    plan: &Plan,
+    path: &str,
+) -> usize {
     let today = start_of_day();
     let used = |path: Option<&str>| {
         store
@@ -512,10 +569,10 @@ pub(crate) fn room(store: &Store, settings: &Settings, plan: &Plan, path: &str) 
     {
         return 0;
     }
-    let live = store.agents(true).map_or(usize::MAX, |agents| agents.len());
-    usize::try_from(settings.caps.max_agents)
-        .unwrap_or(usize::MAX)
-        .saturating_sub(live)
+    let reserved = slots.0.lock().unwrap_or_else(PoisonError::into_inner);
+    reserved
+        .capacity(store, settings)
+        .saturating_sub(reserved.recoveries)
 }
 
 pub fn now() -> i64 {

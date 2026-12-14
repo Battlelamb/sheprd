@@ -4,6 +4,11 @@ use std::ffi::OsString;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatCommand {
+    Inbox {
+        pane: Option<String>,
+        action: Option<sheprd_chat_protocol::inbox::Action>,
+        until_ms: Option<u64>,
+    },
     /// The window's chat panes and how each shows.
     Status,
     /// Open a tab running a chat with `agent`, else the caller's own
@@ -13,6 +18,11 @@ pub enum ChatCommand {
         /// The pane whose workspace and folder it starts in, else the caller's.
         pane: Option<String>,
         /// A brief it starts with, as another agent's first prompt.
+        brief: Option<BriefSource>,
+    },
+    NewSpace {
+        agent: Option<sheprd_chat_protocol::Agent>,
+        label: String,
         brief: Option<BriefSource>,
     },
     /// List the earlier sessions of a project a chat can continue, or
@@ -35,6 +45,8 @@ pub enum ChatCommand {
     },
     /// The person's text shortcuts, which every chat's composer offers.
     Shortcuts,
+    /// The agent's previous prompt suggestions in this chat.
+    Suggestions { pane: Option<String> },
     /// Star or unstar a pane's agent.
     Favorite {
         switch: Switch,
@@ -111,17 +123,61 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
     };
     let switch = match verb.to_str() {
         Some("status" | "list") => return Ok(ChatCommand::Status),
+        Some("inbox") => {
+            use sheprd_chat_protocol::inbox::Action;
+            let pane = args.text_option("--pane")?;
+            let until_ms = args
+                .text_option("--until-ms")?
+                .map(|v| {
+                    v.parse::<u64>()
+                        .map_err(|_| CliError::InvalidValue("--until-ms"))
+                })
+                .transpose()?;
+            let action = match args.optional_text()?.as_deref() {
+                None => None,
+                Some("settle") => Some(Action::Settle),
+                Some("snooze") => Some(Action::Snooze),
+                Some("wake" | "reopen") => Some(Action::Wake),
+                Some("undo") => Some(Action::Undo),
+                Some("cancel") => Some(Action::Cancel),
+                _ => return Err(CliError::InvalidValue("chat inbox")),
+            };
+            if (action == Some(Action::Snooze)) != until_ms.is_some() {
+                return Err(CliError::InvalidValue("--until-ms"));
+            }
+            return Ok(ChatCommand::Inbox {
+                pane,
+                action,
+                until_ms,
+            });
+        }
         Some("shortcuts") => return Ok(ChatCommand::Shortcuts),
+        Some("suggestions") => {
+            return Ok(ChatCommand::Suggestions {
+                pane: args.text_option("--pane")?,
+            });
+        }
         Some("pr") => return pull_requests(args).map(ChatCommand::PullRequests),
         Some("rail") => return super::rail::rail(args).map(ChatCommand::Rail),
         Some("new") => {
             let pane = args.text_option("--pane")?;
+            let space = args.text_option("--new-space")?;
             let brief = brief(args)?;
             let agent = args
                 .optional_text()?
                 .map(|agent| agent.parse())
                 .transpose()
                 .map_err(|_| CliError::InvalidValue("AGENT"))?;
+            if let Some(label) = space {
+                if pane.is_some() {
+                    return Err(CliError::Conflicting("--pane", "--new-space"));
+                }
+                return Ok(ChatCommand::NewSpace {
+                    agent,
+                    label,
+                    brief,
+                });
+            }
             return Ok(ChatCommand::New { agent, pane, brief });
         }
         Some("resume") => {

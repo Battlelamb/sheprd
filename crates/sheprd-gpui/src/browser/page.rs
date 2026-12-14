@@ -9,8 +9,7 @@ use {
     crate::browser::{TabId, Zoom},
     gpui::{
         App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior,
-        InspectorElementId, IntoElement, LayoutId, MouseDownEvent, Pixels, Size, Style, Window,
-        point, px,
+        InspectorElementId, LayoutId, MouseDownEvent, Pixels, Size, Style, Window, point, px,
     },
     std::{
         cell::{Cell, RefCell},
@@ -141,6 +140,11 @@ impl Page {
             #[cfg(target_os = "macos")]
             Surface::Machine(view) => view.setHidden(!visible),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn set_phone_control(&self, active: bool) {
+        self.router.set_phone_control(active);
     }
 
     pub(crate) fn show(&self) {
@@ -336,14 +340,6 @@ pub(crate) struct PageElement {
 impl PageElement {
     pub(crate) fn new(id: TabId, page: Rc<Page>, drawn: Drawn) -> Self {
         Self { id, page, drawn }
-    }
-}
-
-impl IntoElement for PageElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

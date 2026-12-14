@@ -83,6 +83,7 @@ fn the_created_worktree_starts_from_the_commit_shown(cx: &mut gpui::TestAppConte
             view.endpoints[0].connection.handle = Some(client.handle.clone());
             *view.endpoints[0].connection.inbox.lock().unwrap() = view.live.clone();
             view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.core_terminals.hub = crate::core_terminals::Hub::without_core_for_test();
             view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
             // A fresh picker, so the fixture's own failed listing plays no part.
             let source = view.menu.worktree.as_mut().unwrap();

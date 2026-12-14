@@ -8,6 +8,8 @@ fn focused(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> &'static 
             "search"
         } else if view.worktree_name_focused(window, cx) {
             "name"
+        } else if view.worktree_prompt_focused(window, cx) {
+            "prompt"
         } else if view.worktree_base_focused(window) {
             "base"
         } else if view.menu.focus.is_focused(window) {
@@ -30,7 +32,7 @@ fn name(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
 }
 
 /// Tab and Shift-Tab move typing through the form's fields in the order they
-/// are drawn (search, name, branch, base), wrapping at either end, and never leave
+/// are drawn (search, name, prompt, branch, base), wrapping at either end, and never leave
 /// the tab. The field Tab lands in has its text selected, so typing replaces
 /// it, as in a native form.
 #[gpui::test]
@@ -40,12 +42,15 @@ fn tab_moves_between_the_forms_fields(cx: &mut gpui::TestAppContext) {
     open_dialog(&view, cx, false, Tab::New);
     assert_eq!(focused(&view, cx), "branch");
 
-    // The issue's case: from the branch back to the name above it, and on.
+    // The issue's case: from the branch back to the prompt and the name
+    // beside it, and on.
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(&view, cx), "prompt");
     cx.simulate_keystrokes("shift-tab");
     assert_eq!(focused(&view, cx), "name");
     cx.simulate_input("Batch Jobs UI");
     assert_eq!(branch(&view, cx), "worktree/batch-jobs-ui");
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("tab tab");
     assert_eq!(focused(&view, cx), "branch");
     cx.update(|_, cx| {
         let input = view.read(cx).menu.input.as_ref().unwrap();

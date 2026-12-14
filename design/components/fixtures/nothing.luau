@@ -1,9 +1,9 @@
 -- Draws nothing until its timer, and keeps a global of its own.
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 shown = false
-return herdr.mod {
+return sheprd.mod {
   update = function(state, msg)
-    if msg == "start" then return state, { herdr.timer(1, "show") } end
+    if msg == "start" then return state, { sheprd.timer(1, "show") } end
     shown = msg == "show"
   end,
   view = function()

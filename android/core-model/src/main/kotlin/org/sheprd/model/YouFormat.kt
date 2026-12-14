@@ -1,5 +1,7 @@
 package org.sheprd.model
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -80,13 +82,24 @@ object YouFormat {
         return "${day(day.at, zone)} · you ${duration(day.activeMs)} · agents ${duration(day.agentMs)} · $prompts"
     }
 
+    /**
+     * A daily average as people say it: `25 min` under an hour, then `3.4 h`. Exact ties round
+     * to even, as the computer's Rust formatting does, so the post text matches its own.
+     */
+    fun perDay(ms: Long): String {
+        val minutes = ms.coerceAtLeast(0L) / 60_000L
+        if (minutes < 60L) return "$minutes min"
+        return "${BigDecimal(ms / HOUR_MS).setScale(1, RoundingMode.HALF_EVEN).toPlainString()} h"
+    }
+
     /** Whole hours for the share text: rounded down, but at least 1 when any time was measured. */
     fun wholeHours(ms: Long): Long = if (ms <= 0L) 0L else maxOf(1L, ms / 3_600_000L)
 
     /**
      * The post text shared with the You card, e.g. `My last 30 days with Sheprd: 2,876 prompts,
-     * 2.4× leverage (387 agent hours to my 164), a 30-day streak. https://sheprd.org`. The
-     * leverage clause is left out until it is known, the streak clause for streaks of a day or less.
+     * 2.4× leverage (387 agent hours to my 164), 1.9 h a day, a 30-day streak. https://sheprd.org`.
+     * The leverage clause is left out until it is known, the daily average under a minute or
+     * without history, and the streak clause for streaks of a day or less.
      */
     fun shareText(summary: YouSummary, range: YouRange): String {
         val period = when (range) {
@@ -101,6 +114,8 @@ object YouFormat {
             val value = String.format(Locale.ROOT, "%.1f", leverage)
             parts += "$value× leverage (${count(wholeHours(totals.agentMs))} agent hours to my ${count(wholeHours(totals.activeMs))})"
         }
+        val daily = summary.daily
+        if (daily.days > 0L && daily.activeMs >= 60_000L) parts += "${perDay(daily.activeMs)} a day"
         if (summary.streak.current > 1L) parts += "a ${count(summary.streak.current)}-day streak"
         return "My $period with Sheprd: ${parts.joinToString(", ")}. https://sheprd.org"
     }

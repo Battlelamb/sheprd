@@ -20,9 +20,13 @@ struct RootView: View {
     /// The routes on `searchPath`, which cannot be read back from it.
     @State private var searchRoutes = PathRoutes()
     @State private var workspacesQuery = ""
+    /// The Search tab's words, typed in the tab bar's field.
+    @State private var searchQuery = ""
+    @FocusState private var searchFocused: Bool
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
+    @State private var jumps = ChatJumps()
     @State private var account = AccountState()
 
     /// What the avatar follows: the links, and the GitHub accounts the
@@ -165,6 +169,7 @@ struct RootView: View {
         }
         // Outside the sheets, so what they present reads them too.
         .environment(window)
+        .environment(jumps)
         .environment(account)
     }
 
@@ -244,6 +249,19 @@ struct RootView: View {
             .alert(model.noticeTitle ?? "Not sent", isPresented: Binding(get: { model.notice != nil && !accountCovers }, set: { if !$0 { model.notice = nil; model.noticeTitle = nil } })) {
             } message: {
                 Text(model.notice ?? "")
+            }
+            .alert(item: Binding(get: {
+                accountCovers || model.notice != nil || LockState.shared.hidesNames ? nil : model.unsentIssuePrompts.first
+            }, set: { _ in })) { prompt in
+                Alert(title: Text("First prompt not sent"),
+                      message: Text(verbatim: "Open a chat in \(prompt.name) and check before sending.\n\n\(prompt.text)"),
+                      primaryButton: .default(Text("Copy Prompt")) {
+                          UIPasteboard.general.string = prompt.text
+                          model.unsentIssuePrompts.removeAll { $0.id == prompt.id }
+                      },
+                      secondaryButton: .cancel(Text("Dismiss")) {
+                          model.unsentIssuePrompts.removeAll { $0.id == prompt.id }
+                      })
             }
             // A panel's sheet presents it over itself, as here it would be
             // behind it.
@@ -353,15 +371,30 @@ struct RootView: View {
                     .pushesRoutes(onto: $gitHubPath)
                     .connectionToast(pairing: $window.pairing)
             }
-            if showsTabs {
-                Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .apart) {
-                    NavigationStack(path: $searchPath) { SearchTab(path: $searchPath).makesRoomForConnectionToast().withRoutes() }
+            if model.hasComputers {
+                // Let destinations hide the bar themselves. Hiding it on the
+                // entire stack moves Search into the navigation bar on Back
+                // from Library, where the first tap only moves it back down.
+                Tab("Search", systemImage: "magnifyingglass", value: RootTab.search, role: .search) {
+                    NavigationStack(path: $searchPath) { SearchTab(path: $searchPath, query: $searchQuery).makesRoomForConnectionToast().withRoutes() }
                         .pushesRoutes(onto: $searchPath, tracking: $searchRoutes)
-                        .slidesTabBar(hidden: !searchPath.isEmpty)
                         .connectionToast(pairing: $window.pairing)
                 }
             }
         }
+        // On the tab view, so the Search tab's field is the tab bar's, at
+        // the bottom; picking the tab turns the bar into the field, focused
+        // with the keyboard up, as Photos does, and its close button folds
+        // it back into the tabs.
+        // Without a Search tab, SwiftUI puts the field above the setup offer.
+        .searchable($searchQuery, placement: .automatic, prompt: "Chats, workspaces, pull requests, issues", when: model.hasComputers)
+        .searchFocused($searchFocused)
+        .tabViewSearchActivation(.searchTabSelection)
+        .onChange(of: tab) { _, selected in
+            searchFocused = selected == .search && searchPath.isEmpty
+        }
+        // The large Search title stays over the field's results.
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
         // Ask and New Workspace in the bar above the tabs, under the thumb; not
         // while searching, nor before there is anything to make it on, nor
         // on a screen pushed over a tab, whose hidden tab bar would leave
@@ -541,6 +574,7 @@ struct CreatingSheet: View {
     var body: some View {
         switch creating {
         case let .project(device): NewProjectSheet(device: device)
+        case let .bots(device): NavigationStack { BotsView(device: device) }
         case let .loose(device): LooseChatSheet(device: device)
         case let .workspace(device, folder, session): NewWorkspaceSheet(device: device, folder: folder, session: session)
         case let .chat(device, workspace, label, agent): NewChatSheet(device: device, workspace: workspace, label: label, agent: agent)
@@ -573,13 +607,5 @@ extension Route {
         case let .browser(key, title): ServedBrowserScreen(key: key, title: title)
         case let .library(query): LibraryScreen(query: query)
         }
-    }
-}
-
-private extension TabRole {
-    /// Search in a button of its own beside the tabs. iOS 26 sets its search
-    /// tab apart by itself; from iOS 27 only a prominent tab is.
-    static var apart: TabRole {
-        if #available(iOS 27.0, *) { .prominent } else { .search }
     }
 }

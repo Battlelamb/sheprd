@@ -65,6 +65,7 @@ pub(crate) enum RfbInput {
 /// Live local RFB display session for one running KVM VM.
 #[derive(Clone)]
 pub(crate) struct RfbSession {
+    pub(crate) feed: crate::display::recording::Feed,
     latest: Arc<Mutex<Option<RfbFrame>>>,
     input_tx: Sender<RfbInput>,
     last_drawn: Arc<Mutex<Option<Instant>>>,
@@ -83,6 +84,8 @@ impl RfbSession {
         let last_drawn = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
 
+        let feed = crate::display::recording::Feed::default();
+        let feed_worker = feed.clone();
         let latest_worker = latest.clone();
         let last_drawn_worker = last_drawn.clone();
         let stop_worker = stop.clone();
@@ -93,16 +96,19 @@ impl RfbSession {
                 run_session(
                     &display_sock,
                     latest_worker,
+                    &feed_worker,
                     input_rx,
                     last_drawn_worker,
                     stop_worker,
                     on_frame,
                 );
+                feed_worker.end();
             })
             .map_err(|source| Error::Framework(format!("cannot spawn RFB thread: {source}")))?;
 
         Ok(Self {
             latest,
+            feed,
             input_tx,
             last_drawn,
             stop,
@@ -148,6 +154,7 @@ fn is_recently_drawn(last_drawn: &Arc<Mutex<Option<Instant>>>) -> bool {
 fn run_session(
     sock: &Path,
     latest: Arc<Mutex<Option<RfbFrame>>>,
+    feed: &crate::display::recording::Feed,
     input_rx: Receiver<RfbInput>,
     last_drawn: Arc<Mutex<Option<Instant>>>,
     stop: Arc<AtomicBool>,
@@ -243,6 +250,7 @@ fn run_session(
                         image: Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])),
                         seq,
                     };
+                    feed.bgra(frame.image.clone());
                     if let Ok(mut guard) = latest.lock() {
                         *guard = Some(frame);
                     }

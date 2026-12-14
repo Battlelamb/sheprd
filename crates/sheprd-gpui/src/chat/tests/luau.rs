@@ -11,12 +11,12 @@ use sheprd_client::ConnectTarget;
 use std::time::{Duration, Instant};
 
 const COMPONENT: &str = "Pick one:\n```sheprd-luau\n\
-local ui = require(\"@herdr/ui\")\n\
-return herdr.mod {\n\
+local ui = require(\"@sheprd/ui\")\n\
+return sheprd.mod {\n\
   init = function() return { count = 0 } end,\n\
   update = function(state, msg)\n\
     if msg == \"add\" then state.count += 1 end\n\
-    if msg == \"pick\" then return state, { herdr.send(\"Picked \" .. state.count) } end\n\
+    if msg == \"pick\" then return state, { sheprd.send(\"Picked \" .. state.count) } end\n\
     return state\n\
   end,\n\
   view = function(state)\n\

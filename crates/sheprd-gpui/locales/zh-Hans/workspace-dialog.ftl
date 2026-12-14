@@ -30,7 +30,6 @@ workspace-dialog-close-note = 将关闭 { $count } 个工作区并终止其中�
 
 workspace-dialog-name = 名称
 workspace-dialog-branch = 分支
-workspace-dialog-lands-in = 首个窗格
 workspace-dialog-creates-on = 在{ $host }上从{ $base }创建工作树。此操作不会授予仓库信任权限。
 workspace-dialog-creates-on-clone = 先将仓库克隆到{ $host }，再从{ $base }创建工作树。此操作不会授予仓库信任权限。
 workspace-dialog-creates-in = 创建{ $machine }并克隆仓库，然后从{ $base }创建工作树。此操作不会授予仓库信任权限。
@@ -58,5 +57,9 @@ workspace-dialog-remove-failed = 移除工作树失败：{ $error }
 workspace-dialog-unexpected = 守护进程返回了意外响应。请检查当前工作区的状态后再试。
 workspace-dialog-setup-failed = 设置脚本未能启动：{ $error }
 workspace-dialog-backend = 后端
+workspace-dialog-backend-herdr = Herdr
 workspace-dialog-backend-t3 = T3 Code
+workspace-dialog-backend-checking = 正在检查可用的后端…
+workspace-dialog-herdr-fallback = 此电脑上无法使用 Herdr 2，将使用 Herdr 1。
+workspace-dialog-no-backend = 所选主机上没有可用的后端。
 workspace-dialog-t3-pair = T3 Code 会在此工作树中打开一个会话。在所选主机上运行 sheprd-t3 pair --token-file ~/.sheprd-t3-token 完成配对。

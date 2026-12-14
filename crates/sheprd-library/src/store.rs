@@ -1,6 +1,8 @@
 //! The library, open: the schema, recording, and what other computers send.
 mod copies;
+mod pages;
 mod query;
+mod videos;
 
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
@@ -216,7 +218,9 @@ impl Library {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
+        videos::remember(&transaction, id, &new, content.path.as_deref())?;
         if known.is_some_and(|(at, _)| at >= new.at) {
+            transaction.commit()?;
             return Ok(id);
         }
         // By the clock, so a library made again still counts as newer.
@@ -399,6 +403,8 @@ impl Library {
                 )
                 .optional()?;
             if known.is_some_and(|(version, own)| own || version >= sent.item.version) {
+                // A preview another computer took still fills a gap.
+                pages::fill_thumb(&transaction, sent.item.id, sync::thumb(sent).as_deref())?;
                 continue;
             }
             let seq = next(&transaction)?;

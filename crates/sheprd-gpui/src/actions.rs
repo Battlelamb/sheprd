@@ -152,6 +152,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         .collect();
     cx.bind_keys(bindings);
     cx.bind_keys(crate::log_window::key_bindings());
+    cx.bind_keys([crate::update_panel::close_binding()]);
     cx.bind_keys(crate::host_setup::key_bindings());
     cx.bind_keys(crate::settings_window::key_bindings());
     cx.bind_keys(crate::remote::pairing_key_bindings());

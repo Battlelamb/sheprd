@@ -10,7 +10,7 @@
 # for the distroless image; move the Rust one by hand with the toolchain
 # (`docker buildx imagetools inspect rust:TAG`).
 
-ARG RUST_IMAGE=rust:1.99.0-alpine3.22@sha256:c3a5ad77ff2e5ec99fffaf62cb518e61a9dcbd9e1d7526d281a380db0be3bb3b
+ARG RUST_IMAGE=rust:1.100.1-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5
 
 FROM ${RUST_IMAGE} AS build
 RUN apk add --no-cache musl-dev

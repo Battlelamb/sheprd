@@ -19,7 +19,7 @@ struct ChatLinkNoticeTests {
         #expect(notice?.title == "Can't reach Studio")
         #expect(notice?.detail == "Connection refused")
         let plain = ChatLinkNotice(.offline(reason: " "), computer: "Studio", patient: false)
-        #expect(plain?.detail == "Prompts can't be sent until it's back. Retrying…")
+        #expect(plain?.detail == "Chat messages can wait on this phone. Retrying…")
     }
 
     @Test func anUnpairedComputerSaysSo() {

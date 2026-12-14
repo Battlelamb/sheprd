@@ -6,7 +6,8 @@
 
 use crate::{
     SheprdWindow,
-    i18n::fl,
+    github::{Server, ServerToken},
+    i18n::{Localize, fl},
     pr_actions::{self, Action, Landing, Target},
     pull_request::{MergeState, Outcome, PullRequest, State},
     window::Flash,
@@ -14,16 +15,30 @@ use crate::{
 use gpui::{Context, Window};
 use std::time::{Duration, Instant};
 
+mod auto;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 
+pub(crate) use auto::Auto;
+
 /// How long an armed confirmation waits for its second click.
 pub(crate) const CONFIRM_FOR: Duration = Duration::from_secs(5);
+
+/// The Pull requests section's Merge now button's id, which arms its
+/// confirmation apart from any agent button merging the same pull request.
+pub(crate) const MERGE_NOW: &str = "chat-rail-merge-now";
+/// A separate confirmation to use this computer's GitHub CLI just once.
+pub(crate) const MERGE_CLI: &str = "chat-rail-merge-cli";
+/// Its Merge when ready button's id.
+pub(crate) const AUTO_MERGE: &str = "chat-rail-auto-merge";
 
 #[derive(Default)]
 pub(crate) struct RailMerge {
     actions: pr_actions::Actions,
+    /// Stand in for the local gh subprocess and /user lookup in window tests.
+    #[cfg(test)]
+    cli_profile: Option<crate::github::Profile>,
     confirm: Option<Confirm>,
     /// The pull request the running or last merge is for.
     url: Option<String>,
@@ -32,6 +47,8 @@ pub(crate) struct RailMerge {
     /// The send button whose prompt shows for the user to confirm: its chat
     /// and its place in its panel.
     send: Option<(String, String)>,
+    /// The pull requests merge when ready follows.
+    auto: Vec<Auto>,
 }
 
 /// A merge button's first click, waiting for its second. It holds what the
@@ -118,6 +135,23 @@ impl RailMerge {
         }
     }
 
+    /// A refused App merge offers another sign-in only for the exact PR
+    /// and head GitHub refused. A different action clears the error.
+    pub(crate) fn offers_cli(&self, pr: &PullRequest) -> bool {
+        matches!(
+            self.actions.error(),
+            Some(sheprd_github::Error::PrActions(
+                pr_actions::Error::AppMergeDenied
+            ))
+        ) && self
+            .actions
+            .target()
+            .is_some_and(|target| target.url == pr.url && target.head() == pr.head_ref_oid)
+            && !pr.merge_queue
+            && pr.stack().is_none()
+            && ready(pr)
+    }
+
     /// The send button of chat `pane` whose prompt waits for confirmation.
     pub(crate) fn send_armed(&self, pane: &str) -> Option<&str> {
         self.send
@@ -149,7 +183,7 @@ impl RailMerge {
         url: &str,
         action: Action,
         allowed: &[crate::pull_request::MergeMethod],
-        token: crate::github::ServerToken,
+        token: ServerToken,
     ) -> crate::Result<()> {
         if self.actions.running().is_some() {
             return Err(pr_actions::Error::Busy.into());
@@ -195,6 +229,13 @@ impl SheprdWindow {
         let armed = Armed { pane, button, url };
         let (shown, head) = {
             let pr = self.rail_pull_request(url);
+            if button == MERGE_CLI
+                && !pr
+                    .as_deref()
+                    .is_some_and(|pr| self.rail_merge.offers_cli(pr))
+            {
+                return;
+            }
             (
                 self.rail_merge.button(armed, pr.as_deref(), now),
                 pr.map(|pr| pr.head_ref_oid.clone()).unwrap_or_default(),
@@ -216,7 +257,7 @@ impl SheprdWindow {
             }
             MergeButton::Confirm => {
                 if self.rail_merge.take_confirmed(armed, &head, now) {
-                    self.start_rail_merge(url, &head, cx);
+                    self.start_rail_merge(url, &head, button == MERGE_CLI, cx);
                 }
             }
         }
@@ -227,32 +268,47 @@ impl SheprdWindow {
     /// ready at the confirmed `head`: what the app showed may be minutes old,
     /// and a check that failed since, on the same commit, would not stop
     /// GitHub, which only refuses a moved head.
-    fn start_rail_merge(&mut self, url: &str, head: &str, cx: &mut Context<Self>) {
-        let token =
-            crate::chat::rail_pulls::parts(url).and_then(|(owner, ..)| self.rail_token(&owner));
-        let Some(token) = token else {
-            let error = sheprd_github::Error::Authentication.to_string();
-            self.show_flash(
-                Flash::warning(fl!("chat-rail-merge-failed", error = error)),
-                cx,
-            );
+    fn start_rail_merge(&mut self, url: &str, head: &str, use_cli: bool, cx: &mut Context<Self>) {
+        if self.rail_merge.checking.is_some() || self.rail_merge.actions.running().is_some() {
+            self.show_flash(Flash::warning(pr_actions::Error::Busy.localize()), cx);
             return;
-        };
+        }
+        let account = crate::chat::rail_pulls::parts(url).and_then(|(owner, ..)| {
+            let tokens = self.pr_tokens()?;
+            let (token, login) = tokens.reader(&Server::GitHub, &owner)?;
+            Some((token.clone(), login.to_owned()))
+        });
         self.rail_merge.checking = Some(url.to_owned());
         self.show_flash(
             Flash::hint(fl!("chat-rail-merge-checking", url = safe(url))),
             cx,
         );
+        #[cfg(test)]
+        let cli_profile = self.rail_merge.cli_profile.take();
         let (url, head) = (url.to_owned(), head.to_owned());
         cx.spawn(async move |this, cx| {
             let asked = url.clone();
             let read = cx
                 .background_executor()
-                .spawn(async move { crate::chat::rail_pulls::read(&asked, &token) })
+                .spawn(async move {
+                    let (mut token, login) = account.ok_or(sheprd_github::Error::Authentication)?;
+                    if use_cli {
+                        #[cfg(not(test))]
+                        let profile = sheprd_github::cli::profile()?;
+                        #[cfg(test)]
+                        let profile = cli_profile
+                            .ok_or(sheprd_github::cli::Error::SignedOut)
+                            .map_err(sheprd_github::Error::from)?;
+                        token = sheprd_github::cli::token_for_login(&profile, &login)?;
+                    }
+                    let pr = crate::chat::rail_pulls::read(&asked, &token)?
+                        .ok_or(pr_actions::Error::MergeChanged)?;
+                    Ok((pr, token, login))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.rail_merge.checking = None;
-                this.merge_checked(&url, &head, read, cx);
+                this.merge_checked(&url, &head, use_cli, read, cx);
                 cx.notify();
             });
         })
@@ -265,11 +321,15 @@ impl SheprdWindow {
         &mut self,
         url: &str,
         head: &str,
-        read: crate::Result<Option<PullRequest>>,
+        use_cli: bool,
+        read: crate::Result<(PullRequest, ServerToken, String)>,
         cx: &mut Context<Self>,
     ) {
         let result = (|| -> crate::Result<()> {
-            let pr = read?.ok_or(pr_actions::Error::MergeChanged)?;
+            let (pr, token, login) = read?;
+            if use_cli && !self.rail_merge.offers_cli(&pr) {
+                return Err(pr_actions::Error::MergeChanged.into());
+            }
             self.rail_pulls
                 .finish(url, Some(pr.clone()), Instant::now());
             if !(ready(&pr) && !head.is_empty() && pr.head_ref_oid == head) {
@@ -277,9 +337,13 @@ impl SheprdWindow {
             }
             let action = merge_action(&pr).ok_or(pr_actions::Error::MergeMethod)?;
             let target = Target::try_from(&pr)?;
-            let token = self
-                .rail_token(&target.owner)
+            // A device or account change while checking must not redirect a write.
+            let tokens = self
+                .pr_tokens()
                 .ok_or(sheprd_github::Error::Authentication)?;
+            if tokens.login_for(&target.server, &target.owner) != Some(login.as_str()) {
+                return Err(sheprd_github::Error::Authentication.into());
+            }
             self.rail_merge
                 .begin(target, &pr.url, action, &pr.merge_methods, token)
         })();
@@ -288,25 +352,36 @@ impl SheprdWindow {
                 Flash::hint(fl!("chat-rail-merge-started", url = safe(url))),
                 cx,
             ),
-            Err(error) => self.show_flash(
-                Flash::warning(fl!("chat-rail-merge-failed", error = error.to_string())),
-                cx,
-            ),
+            Err(error) => {
+                // Nothing reached GitHub: merge when ready may try again.
+                if !use_cli {
+                    self.rail_merge.auto_unsent(url, Instant::now());
+                }
+                self.show_flash(
+                    Flash::warning(fl!("chat-rail-merge-failed", error = error.localize())),
+                    cx,
+                );
+            }
         }
     }
 
     /// Drains the rail's merge worker; says how a finished merge went.
     /// Called from the window's poll task.
     pub(crate) fn update_rail_merge(&mut self, cx: &mut Context<Self>) -> bool {
-        let changed = self.rail_merge.actions.poll();
+        let changed = self.rail_merge.actions.poll() | self.drive_auto_merge(cx);
         if self.rail_merge.actions.take_settled() {
+            if let Some(url) = self.rail_merge.url.clone() {
+                let merged = self.rail_merge.actions.outcome().is_some();
+                let error = self.rail_merge.actions.error().map(Localize::localize);
+                self.rail_merge.auto_settled(&url, merged, error.as_deref());
+            }
             let flash = match (
                 self.rail_merge.actions.outcome(),
                 self.rail_merge.actions.error(),
             ) {
                 (Some(outcome), _) => Flash::success(outcome.message.clone()),
                 (None, Some(error)) => {
-                    Flash::warning(fl!("chat-rail-merge-failed", error = error.to_owned()))
+                    Flash::warning(fl!("chat-rail-merge-failed", error = error.localize()))
                 }
                 (None, None) => return true,
             };

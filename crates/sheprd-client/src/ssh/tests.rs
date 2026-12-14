@@ -6,6 +6,8 @@ mod command;
 #[cfg(unix)]
 mod config_dir;
 mod core_probe;
+#[cfg(unix)]
+mod early_exit;
 mod forward;
 mod incompatible;
 #[cfg(unix)]

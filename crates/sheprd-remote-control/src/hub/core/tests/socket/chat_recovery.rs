@@ -3,6 +3,42 @@ use sheprd_chat_protocol::{Agent, ENDPOINT_ENV, TOKEN};
 use std::path::Path;
 
 #[test]
+fn moved_chat_keeps_its_thread_and_gets_a_fresh_endpoint() {
+    let (source, fake) = fake();
+    source.poll().unwrap();
+    let thread = sheprd_chat_protocol::thread::ThreadId::random();
+    let launcher = crate::hub::Launcher {
+        program: Path::new("/bin/sheprd-acp").to_owned(),
+        choice: sheprd_client::agent_choice::AgentChoice::Open,
+        find: None,
+        continuation: None,
+    };
+    source
+        .receive_chat(Agent::Claude, &launcher, "/code", thread)
+        .unwrap();
+    let request = fake.inputs.recv_timeout(Duration::from_secs(2)).unwrap();
+    let request: Value = serde_json::from_slice(&request).unwrap();
+    let params = &request["params"];
+    assert_eq!(
+        params["argv"],
+        json!([
+            "/bin/sheprd-acp",
+            "--thread",
+            thread.to_string(),
+            "--choose",
+            "claude"
+        ])
+    );
+    assert_eq!(params["cwd"], "/code");
+    assert_eq!(params["keep"], true);
+    assert!(params["labels"][TOKEN].as_str().is_some());
+    assert_eq!(params["labels"][TOKEN], params["env"][ENDPOINT_ENV]);
+    assert!(params["labels"][sheprd_session::NEW_WORKSPACE_LABEL].is_string());
+    drop(source);
+    fake.server.join().unwrap();
+}
+
+#[test]
 fn a_lost_chat_keeps_its_terminal_and_folder_like_a_desktop_chat() {
     let (source, fake) = fake();
     source.poll().unwrap();
@@ -13,6 +49,7 @@ fn a_lost_chat_keeps_its_terminal_and_folder_like_a_desktop_chat() {
                 program: Path::new("/bin/sheprd-acp").to_owned(),
                 choice: sheprd_client::agent_choice::AgentChoice::Open,
                 find: None,
+                continuation: None,
             },
             "/code",
             None,

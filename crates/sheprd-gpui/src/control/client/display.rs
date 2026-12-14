@@ -1,4 +1,4 @@
-//! `display`: list, open, close, or capture screenshots from remote host
+//! `display`: list, open, close, record, or capture screenshots from remote host
 //! displays and ADB-connected Android devices.
 
 use super::{Context, Output, unexpected};
@@ -6,16 +6,18 @@ use crate::{
     cli::control::DisplayCommand,
     control::protocol::{
         Request, Response,
-        display::{DisplayOp, Reply},
+        display::{DisplayOp, RecordViewer, RecordingStatus, Reply},
     },
 };
 use std::fmt::Write as _;
 
 pub(super) fn display(command: DisplayCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
+        DisplayCommand::Device { target, pane, mode } => DisplayOp::Device { target, pane, mode },
         DisplayCommand::List { host } => DisplayOp::List { host },
         DisplayCommand::Open { target, pane, host } => DisplayOp::Open { target, pane, host },
         DisplayCommand::Close { pane } => DisplayOp::Close { pane },
+        DisplayCommand::Record { action, viewer } => DisplayOp::Record { action, viewer },
         DisplayCommand::Screenshot {
             target,
             path,
@@ -34,6 +36,17 @@ pub(super) fn display(command: DisplayCommand, context: &Context) -> crate::Resu
         }
     };
     match context.call(Request::Display, op)? {
+        Response::Display {
+            reply:
+                Reply::Device {
+                    id,
+                    managed,
+                    phone_controlled,
+                },
+        } => Output::data(
+            format!("{id}  managed={managed}  phone_controlled={phone_controlled}"),
+            &serde_json::json!({"id":id,"managed":managed,"phone_controlled":phone_controlled}),
+        ),
         Response::Display {
             reply: Reply::Displays { host, displays },
         } => {
@@ -82,6 +95,26 @@ pub(super) fn display(command: DisplayCommand, context: &Context) -> crate::Resu
                 "bytes": bytes,
             }),
         ),
+        Response::Display {
+            reply: Reply::Recording { viewer, status },
+        } => recording_output(viewer, status),
         other => Err(unexpected(other)),
     }
 }
+
+fn recording_output(viewer: RecordViewer, status: RecordingStatus) -> crate::Result<Output> {
+    let text = match &status {
+        RecordingStatus::Idle => "Idle".into(),
+        RecordingStatus::Recording { seconds } => format!("Recording ({seconds}s)"),
+        RecordingStatus::Saving => "Saving recording".into(),
+        RecordingStatus::Saved { path } => format!("Saved recording to {path}"),
+        RecordingStatus::Failed { message } => format!("Recording failed: {message}"),
+    };
+    Output::data(
+        text,
+        &serde_json::json!({ "viewer": viewer, "status": status }),
+    )
+}
+
+#[cfg(test)]
+mod tests;

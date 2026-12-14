@@ -143,10 +143,11 @@ fn vm_panel(target: Option<&LiveTarget<'_>>) -> Markup {
         div id="chat-vm-panel" class="hidden mx-3.5 mt-2 rounded-xl border border-line bg-raised overflow-hidden min-w-0" data-vm-name=(name) data-vm-host=(host) data-vm-url=(url) {
             div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-line text-xs min-w-0" {
                 span class="inline-block w-2 h-2 rounded-full bg-green shrink-0" data-vm-dot {}
-                b class="truncate shrink-0 max-w-[96px]" data-vm-title { (name) }
+                b class="truncate max-w-[96px]" data-vm-title { (name) }
                 span class="text-muted truncate flex-1 min-w-0" data-vm-status { "Live" }
                 button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-speed { "Live" }
                 button type="button" class="hidden px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-refresh { "Snap" }
+                button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-record { "Record" }
                 button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-pause { "Pause" }
                 button type="button" class="px-1.5 py-0.5 text-muted text-xs shrink-0" data-vm-close aria-label="Close live session" { "×" }
             }
@@ -397,10 +398,15 @@ fn extras(row: &ChatRow, transcript: &Transcript) -> Markup {
 }
 
 /// An agent's reply: its Markdown, with each row of action buttons drawn
-/// as links styled as buttons, the first the primary one.
+/// as links styled as buttons, the first the primary one. A button whose
+/// link has expired draws muted and opens nothing; one that expires later
+/// names when (`data-expires`), and `app.js` mutes it then.
 pub(super) fn agent_text(text: &str) -> Markup {
     use crate::push::directives::{Segment, segments};
     let segments = segments(text, super::safe_href);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
     // Each segment is parsed alone; the whole reply's link definitions let
     // a `[label][ref]` resolve across a row of buttons.
     let whole = (segments.len() > 1).then(|| pulldown_cmark::Parser::new_ext(text, super::OPTIONS));
@@ -413,8 +419,14 @@ pub(super) fn agent_text(text: &str) -> Markup {
                 Segment::Markdown(text) => (super::markdown_with(&text, defs)),
                 Segment::Buttons(row) => div class="action-row" {
                     @for (index, button) in row.iter().enumerate() {
-                        a class={ "action-btn" @if index == 0 { " action-btn-primary" } }
-                            href=(button.url) target="_blank" rel="noopener noreferrer" { (button.label) }
+                        @if button.expired(now) {
+                            span class="action-btn action-btn-expired" aria-disabled="true"
+                                title="This link has expired" { (button.label) }
+                        } @else {
+                            a class={ "action-btn" @if index == 0 { " action-btn-primary" } }
+                                href=(button.url) target="_blank" rel="noopener noreferrer"
+                                data-expires=[button.expires] { (button.label) }
+                        }
                     }
                 },
             }

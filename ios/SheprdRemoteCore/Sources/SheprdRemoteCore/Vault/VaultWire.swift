@@ -147,12 +147,14 @@ public struct VaultRequest: Codable, Equatable, Hashable, Identifiable, Sendable
 
     /// The request a chat's `:::secret` card stands for: the newest pending
     /// one on `pane` for `key` and `dest`. A card with no destination
-    /// matches on pane and key alone.
-    public static func pending(in requests: [VaultRequest], pane: String, key: String, dest: String) -> VaultRequest? {
+    /// matches on pane and key alone. A command's request has a card of its
+    /// own, which names it by `id`.
+    public static func pending(in requests: [VaultRequest], pane: String, key: String, dest: String, id: String? = nil) -> VaultRequest? {
+        if let id { return requests.first { $0.id == id } }
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let dest = dest.trimmingCharacters(in: .whitespacesAndNewlines)
         return requests
-            .filter { $0.pane == pane && $0.key == key && (dest.isEmpty || $0.dest == dest) }
+            .filter { $0.source != .command && $0.pane == pane && $0.key == key && (dest.isEmpty || $0.dest == dest) }
             .max { $0.created < $1.created }
     }
 }

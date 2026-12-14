@@ -1,13 +1,13 @@
 [workspace]
 members = ["crates/embed-resource", "crates/sheprd-*"]
 # Plain workspace builds omit opt-in adapters (tmux, rex).
-default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-announcements", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-review", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
+default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-announcements", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-review", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-machine-protocol", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
 resolver = "2"
 
 [workspace.package]
 edition      = "2024"
 license      = "Apache-2.0"
-rust-version = "1.99"
+rust-version = "1.100"
 # Cargo metadata only. Releases carry a derived calendar version YYYYMMDD.COUNTER
 # that CI embeds as HERDR_RELEASE_VERSION; this value never reaches the UI.
 version = "0.1.0"
@@ -61,7 +61,7 @@ crossbeam-channel    = "0.5"
 ed25519-dalek        = { default-features = false, features = ["std"], version = "2.2" }
 flate2               = "1"
 # Use the same strict macOS family lookup as GPUI, including legacy aliases.
-font-kit             = { package = "zed-font-kit", version = "=0.14.1-zed" }
+font-kit             = { package = "zed-font-kit", version = "=0.3.0" }
 libc                 = "0.2"
 # Safe macOS process birth/parent queries; second-resolution ps stamps can collide.
 libproc              = "0.15.0"
@@ -92,11 +92,11 @@ getrandom            = "0.4.3"
 snow-getrandom       = { package = "getrandom", version = "0.3" }
 wasm-bindgen         = "0.2.128"
 web-time             = "1.1"
-gpui                 = { package = "gpui-pre", version = "=0.3.12" }
-gpui_platform        = { package = "gpui-pre-platform", version = "=0.3.12" }
-# The theme moonframe-diagram paints with. Not `gpui-kit`: GPUI's derive macros
-# write `gpui_kit::` paths into any crate that names gpui-kit as a dependency.
-gpui-component       = { default-features = false, version = "=0.9.1" }
+gpui                 = "=0.3.0"
+gpui_platform        = "=0.3.0"
+# The theme moonframe-diagram paints with, at the gpui-kit revision Moonframe
+# pins: its first on the official GPUI 0.3.0, not on crates.io yet.
+gpui-component       = { default-features = false, git = "https://github.com/longbridge/gpui-kit", rev = "8ee238fcef5ab071529a628fb5a506eb86111144" }
 # Reads local repositories for the orchestrator without starting `git`:
 # discovery, config with its includes and URL rewrites, refs, and rev-parse.
 gix                  = { default-features = false, features = ["sha1"], version = "0.90" }
@@ -124,6 +124,7 @@ sheprd-github         = { path = "crates/sheprd-github" }
 sheprd-review       = { path = "crates/sheprd-review" }
 sheprd-i18n           = { path = "crates/sheprd-i18n" }
 sheprd-luau           = { path = "crates/sheprd-luau" }
+sheprd-machine-protocol = { path = "crates/sheprd-machine-protocol" }
 sheprd-mcp            = { path = "crates/sheprd-mcp" }
 sheprd-library        = { path = "crates/sheprd-library" }
 sheprd-memory         = { path = "crates/sheprd-memory" }
@@ -139,6 +140,7 @@ sheprd-relay-directory = { path = "crates/sheprd-relay-directory" }
 sheprd-remote-control         = { default-features = false, path = "crates/sheprd-remote-control" }
 sheprd-rex            = { path = "crates/sheprd-rex" }
 sheprd-session        = { path = "crates/sheprd-session" }
+sheprd-share-viewer   = { path = "crates/sheprd-share-viewer" }
 sheprd-t3             = { path = "crates/sheprd-t3" }
 sheprd-terminal       = { path = "crates/sheprd-terminal" }
 sheprd-tmux           = { path = "crates/sheprd-tmux" }
@@ -160,11 +162,12 @@ image                = { default-features = false, features = ["gif", "jpeg", "p
 # The sandboxed Luau interpreter behind automation scripts, built from source.
 mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # The `moonframe` feature of `sheprd-gpui` lays out the window in Luau, and
-# `moonframe-diagram` renders Mermaid and DOT fences in chat answers; both
-# are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
+# `moonframe-diagram` renders Mermaid and DOT fences in chat answers (its
+# GPUI `view` on the desktop, its SVG export on phones through
+# `sheprd-fleet-ffi`); both are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
 # pane rearrangement from PR #362).
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "e98b843982ebd146553b69c31e7b4ab72e12eb69" }
-moonframe-diagram    = { default-features = false, features = ["view"], git = "https://github.com/moonframehq/moonframe", rev = "e98b843982ebd146553b69c31e7b4ab72e12eb69" }
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "9cc175191a11b0b2d3af6bed52945f2843f8d4c1" }
+moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "9cc175191a11b0b2d3af6bed52945f2843f8d4c1" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own
@@ -183,7 +186,7 @@ objc2-foundation     = { default-features = false, features = ["NSAppleEventDesc
 block2               = "0.6.2"
 dispatch2            = { default-features = false, features = ["objc2", "std"], version = "0.3.1" }
 objc2-core-foundation = { default-features = false, features = ["CFCGTypes", "std"], version = "0.3.2" }
-objc2-web-kit        = { default-features = false, features = ["WKSnapshotConfiguration", "WKUIDelegate", "WKWebView", "block2", "objc2-app-kit", "objc2-core-foundation", "std"], version = "0.3.2" }
+objc2-web-kit        = { default-features = false, features = ["WKContentWorld", "WKFrameInfo", "WKSnapshotConfiguration", "WKUIDelegate", "WKWebView", "block2", "objc2-app-kit", "objc2-core-foundation", "std"], version = "0.3.2" }
 # Virtual machines shown in machine tabs, at the versions the other objc2 crates use.
 objc2-virtualization = { default-features = false, features = ["VZBootLoader", "VZDirectorySharingDeviceConfiguration", "VZDiskImageStorageDeviceAttachment", "VZEFIBootLoader", "VZEFIVariableStore", "VZEntropyDeviceConfiguration", "VZFileSerialPortAttachment", "VZGenericMachineIdentifier", "VZGenericPlatformConfiguration", "VZGraphicsDeviceConfiguration", "VZGraphicsDisplayConfiguration", "VZKeyboardConfiguration", "VZMACAddress", "VZMacAuxiliaryStorage", "VZMacGraphicsDeviceConfiguration", "VZMacGraphicsDisplayConfiguration", "VZMacHardwareModel", "VZMacKeyboardConfiguration", "VZMacMachineIdentifier", "VZMacOSBootLoader", "VZMacOSConfigurationRequirements", "VZMacOSInstaller", "VZMacOSRestoreImage", "VZMacPlatformConfiguration", "VZMacTrackpadConfiguration", "VZNATNetworkDeviceAttachment", "VZNetworkDeviceAttachment", "VZNetworkDeviceConfiguration", "VZPlatformConfiguration", "VZPointingDeviceConfiguration", "VZSerialPortAttachment", "VZSerialPortConfiguration", "VZSocketDevice", "VZSocketDeviceConfiguration", "VZStorageDeviceAttachment", "VZStorageDeviceConfiguration", "VZUSBKeyboardConfiguration", "VZUSBMassStorageDeviceConfiguration", "VZUSBScreenCoordinatePointingDeviceConfiguration", "VZVirtioBlockDeviceConfiguration", "VZVirtioConsoleDeviceSerialPortConfiguration", "VZVirtioEntropyDeviceConfiguration", "VZVirtioGraphicsDeviceConfiguration", "VZVirtioGraphicsScanoutConfiguration", "VZVirtioNetworkDeviceConfiguration", "VZVirtioSocketConnection", "VZVirtioSocketDevice", "VZVirtioSocketDeviceConfiguration", "VZVirtualMachine", "VZVirtualMachineConfiguration", "VZVirtualMachineDelegate", "VZVirtualMachineView", "block2", "objc2-app-kit", "std"], version = "0.3.2" }
 # Asks for Dock badge permission; the version GPUI's macOS platform already links.
@@ -283,7 +286,8 @@ httparse             = "1.10"
 tracing-subscriber   = { default-features = false, features = ["registry", "std"], version = "0.3" }
 unicode-normalization = "0.1.26"
 unicode-bidi         = "0.3.18"
-unicode-properties   = { version = "0.1.4", default-features = false, features = ["emoji"] }
+# GPUI's web backend locks exactly 0.1.3, so nothing newer resolves.
+unicode-properties   = { version = "0.1.3", default-features = false, features = ["emoji"] }
 unicode-segmentation = "1"
 unicode-width        = "0.2.2"
 ureq                 = "3"
@@ -315,8 +319,7 @@ zeroize              = "=1.9.2"
 [profile.dev]
 debug = "line-tables-only"
 
-# Strip symbol tables from release executables so distributed packages and
-# updater archives stay comfortably below installed updaters' 256 MiB cap.
+# Strip symbol tables to keep release packages and updater downloads small.
 [profile.release]
 strip = "symbols"
 

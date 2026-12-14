@@ -60,6 +60,7 @@ fn transcript_with_answer(text: &str) -> Transcript {
 
 fn turn(end: TurnEnd) -> Change {
     push(EntryKind::Turn(TurnSummary {
+        patch: None,
         ended_ms: None,
         duration_ms: 12_000,
         end,
@@ -72,6 +73,7 @@ fn a_permission_is_an_urgent_question() {
     let before = Transcript::new("Claude");
     let mut asked = permission(1, "Run rm -rf target");
     asked.question = Some(Question {
+        file_token: None,
         header: Some("Cleanup".to_owned()),
         multiple: false,
         options: vec![QuestionOption {
@@ -317,4 +319,48 @@ fn agent_text_is_cut_at_a_sentence_end() {
     let long = format!("{} end. more", "word ".repeat(30));
     let cut = sentences(&long);
     assert!(cut.ends_with("word\u{2026}"), "{cut}");
+}
+
+#[test]
+fn a_suggested_shortcut_becomes_its_text_or_goes() {
+    use crate::control::shortcuts::{TextShortcut, TextShortcuts};
+    let shortcut = |id: &str, text: String| TextShortcut {
+        id: id.into(),
+        title: "Title".into(),
+        text,
+        uses: 0,
+        pinned: false,
+    };
+    let shortcuts = TextShortcuts::new(
+        [
+            shortcut("ship", "  Commit and open a PR\n".into()),
+            shortcut("long", "x".repeat(500)),
+        ],
+        1,
+    );
+    let alert = Notification {
+        next: vec![
+            "shortcut:ship".into(),
+            "Run it".into(),
+            "shortcut:long".into(),
+            "shortcut:gone".into(),
+        ],
+        ..Notification::new(&CHAT, Kind::TurnEnded, "done".into(), String::new())
+    }
+    .with_shortcuts(&shortcuts);
+    assert_eq!(alert.next, ["Commit and open a PR", "Run it"]);
+}
+
+#[test]
+fn inbox_defer_skips_routine_finish_but_not_questions() {
+    let mut before = transcript_with_answer("done");
+    before.inbox = Some(sheprd_chat_protocol::inbox::State {
+        until_ms: Some(500),
+        ..Default::default()
+    });
+    assert!(decide(&CHAT, &before, &turn(TurnEnd::Done), Privacy::Generic).is_none());
+    let question = Change::PermissionAsked {
+        permission: permission(4, "Allow?"),
+    };
+    assert!(decide(&CHAT, &before, &question, Privacy::Generic).is_some());
 }

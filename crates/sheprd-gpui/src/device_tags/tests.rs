@@ -26,9 +26,22 @@ fn a_device_lists_once_under_its_first_tag_or_the_filter() {
 fn sections_sort_alphabetically_with_untagged_last() {
     let tags = tagged(&[("a", &["work"]), ("b", &["personal"]), ("c", &[])]);
     let all = tags.all();
-    let rank = |id| tags.rank(id, None, &all);
+    let rank = |id| tags.rank(id, "b", None, &all);
     assert!(rank("b") < rank("a"));
     assert!(rank("a") < rank("c"));
+}
+
+#[test]
+fn the_lead_device_s_section_sorts_first() {
+    let tags = tagged(&[("a", &["work"]), ("b", &["personal"]), ("c", &[])]);
+    let all = tags.all();
+    let rank = |lead, id| tags.rank(id, lead, None, &all);
+    // This computer tagged work lists above personal.
+    assert!(rank("a", "a") < rank("a", "b"));
+    assert!(rank("a", "b") < rank("a", "c"));
+    // Untagged, it leads too.
+    assert!(rank("c", "c") < rank("c", "b"));
+    assert!(rank("c", "b") < rank("c", "a"));
 }
 
 #[test]
@@ -175,4 +188,42 @@ fn a_slow_write_does_not_hold_up_the_next_save(cx: &mut gpui::TestAppContext) {
     drop(held);
     cx.run_until_parked();
     assert_eq!(read(&file).of("a"), ["work"]);
+}
+
+#[gpui::test]
+fn a_secondary_keeps_its_edit_from_the_daemon_and_the_file(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+    cx.update(|cx| {
+        cx.set_global(DeviceTags {
+            file: Some(file.clone()),
+            loaded: true,
+            read_only: true,
+            ..DeviceTags::default()
+        });
+        // Before any edit, a read takes what the daemon holds.
+        DeviceTags::answered(cx, "a", 0, Ok(Some(ComputerTags::new(["lab"], 5))));
+        assert_eq!(DeviceTags::current(cx).of("a"), ["lab"]);
+
+        DeviceTags::set(cx, "a", vec!["work".to_owned()]);
+        let this = cx.global::<DeviceTags>();
+        assert!(this.kept.contains("a"));
+        assert!(
+            this.links.get("a").is_none_or(|link| !link.due),
+            "nothing is offered to the daemon"
+        );
+        // A read that was on its way does not undo the edit here.
+        let offered_ms = DeviceTags::current(cx).offer("a").updated_ms;
+        DeviceTags::answered(cx, "a", offered_ms, Ok(Some(ComputerTags::new(["lab"], 5))));
+        assert_eq!(DeviceTags::current(cx).of("a"), ["work"]);
+    });
+    cx.run_until_parked();
+    assert!(!file.exists(), "a secondary's edits end with it");
+}
+
+#[test]
+fn the_read_script_offers_nothing() {
+    assert!(sync::READ_SCRIPT.contains("tags 2>/dev/null"));
+    assert!(!sync::READ_SCRIPT.contains("--offer"));
+    assert!(sync::READ_SCRIPT.contains("cat >/dev/null"));
 }

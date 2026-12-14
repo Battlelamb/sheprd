@@ -71,7 +71,7 @@ fn layout_draft_survives_settings_and_main_reloads_and_other_saves(cx: &mut Test
     use crate::config::LayoutMode;
     let main = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let writes = Arc::new(Mutex::new(Vec::new()));
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = main
             .update(cx, |view, _, cx| {
                 view.load_gui_config_with(|| Ok((Config::default(), Theme::default())), cx);
@@ -79,6 +79,9 @@ fn layout_draft_survives_settings_and_main_reloads_and_other_saves(cx: &mut Test
             })
             .unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, _, cx| {
@@ -129,9 +132,12 @@ fn layout_close_failure_retains_live_draft_until_explicit_retry(cx: &mut TestApp
     use crate::config::LayoutMode;
     let main = cx.add_window(crate::sidebar::layout_tests::fixture_window);
     let writes = Arc::new(Mutex::new(Vec::new()));
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let weak = main.update(cx, |_, _, cx| cx.weak_entity()).unwrap();
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let settings = cx.global::<SettingsWindowHandle>().window.unwrap();
         settings
             .update(cx, |view, window, cx| {

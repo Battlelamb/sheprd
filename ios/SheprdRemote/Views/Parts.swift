@@ -1,17 +1,6 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Compact unread dot paired with a row's trailing timestamp.
-private struct InlineUnreadDot: View {
-    var body: some View {
-        Circle()
-            .fill(.tint)
-            .frame(width: Tokens.Size.unreadDot, height: Tokens.Size.unreadDot)
-            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + Tokens.Size.unreadDot / 2 }
-            .accessibilityLabel("Unread")
-    }
-}
-
 /// Quiet metadata footer below an agent row's preview: worktree and host
 /// (omitted when grouped by workspace), optional tags, and pull request badge.
 private struct AgentRowFooter: View {
@@ -22,12 +11,27 @@ private struct AgentRowFooter: View {
     var showsComputer: Bool
     var showsWorkspace: Bool
     var showsPullRequest: Bool
+    var line: ChatStatusLine?
 
-    private var place: Text? {
-        RowPlace.place(
-            workspace: showsWorkspace ? workspace : nil,
-            computer: showsComputer ? computerName : nil
-        )
+    @ViewBuilder private var metadata: some View {
+        if showsWorkspace || showsComputer {
+            HStack(spacing: 0) {
+                if showsWorkspace {
+                    RowPlace.workspace(workspace)
+                        .accessibilityValue(!showsPullRequest && workspace.merged ? "Pull request merged" : "")
+                }
+                if showsComputer {
+                    if showsWorkspace { Text(" · ").foregroundStyle(.tertiary) }
+                    RowPlace.computer(computerName).layoutPriority(1)
+                }
+            }
+            .font(appFont.font(for: .caption))
+            .lineLimit(1)
+        }
+        Spacer(minLength: 0)
+        if showsBadge {
+            WorkspacePullRequestBadge(workspace: workspace).fixedSize()
+        }
     }
 
     private var showsBadge: Bool {
@@ -35,18 +39,10 @@ private struct AgentRowFooter: View {
     }
 
     var body: some View {
-        if place != nil || showsBadge {
-            HStack(alignment: .center, spacing: 6) {
-                if let place {
-                    place
-                        .font(appFont.font(for: .caption))
-                        .lineLimit(1)
-                        .accessibilityValue(showsWorkspace && !showsPullRequest && workspace.merged ? "Pull request merged" : "")
-                }
-                Spacer(minLength: 4)
-                if showsBadge {
-                    WorkspacePullRequestBadge(workspace: workspace).fixedSize()
-                }
+        if showsWorkspace || showsComputer || showsBadge || line != nil {
+            HStack(spacing: 6) {
+                metadata
+                if let line { StatusLine(line: line).layoutPriority(1) }
             }
             .padding(.top, 1)
         }
@@ -55,12 +51,25 @@ private struct AgentRowFooter: View {
 }
 
 private struct AgentLabels: View {
+    @Environment(AppModel.self) private var model: AppModel?
     let tags: [String]
 
     var body: some View {
         if !tags.isEmpty {
             PillFlow(spacing: 4) {
-                ForEach(tags, id: \.self) { TagPill(tag: $0) }
+                ForEach(tags, id: \.self) { tag in
+                    if let model {
+                        Button {
+                            model.agentScopeStore.label = tag
+                            model.pendingTabRoot = true
+                            model.pendingTab = .home
+                        } label: { TagPill(tag: tag) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Filter agents by this label")
+                    } else {
+                        TagPill(tag: tag)
+                    }
+                }
             }
             .padding(.top, 2)
         }
@@ -117,9 +126,7 @@ struct ChatRowLabel: View {
 
     var body: some View {
         let line = item.statusLine
-        // Pure typographic hierarchy: title + time, status line, full-width
-        // preview, and a quiet worktree · host footer with the pull request
-        // pill.
+        // Keep the title and preview full width. The footer carries the clock.
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 RowMarkdownText.text(title).lineLimit(RowLines.clamped(titleLines))
@@ -130,14 +137,10 @@ struct ChatRowLabel: View {
                         .font(.footnote).foregroundStyle(.tint)
                         .accessibilityLabel("Draft not sent")
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if item.unread { InlineUnreadDot() }
-                    if !line.carriesTime, let date = item.lastAnswer {
-                        LastAnswer(date: date, unread: item.unread)
-                    }
+                if !line.carriesTime, let date = item.lastAnswer {
+                    LastAnswer(date: date, unread: item.unread)
                 }
             }
-            StatusLine(line: line)
             detail
                 .font(appFont.font(for: .subheadline))
                 .foregroundStyle(item.unread ? .primary : .secondary)
@@ -149,7 +152,7 @@ struct ChatRowLabel: View {
                 tags: item.workspace.rowLabels(agent: item.chat.labels),
                 showsComputer: showsComputer,
                 showsWorkspace: showsWorkspace,
-                showsPullRequest: showsPullRequest
+                showsPullRequest: showsPullRequest, line: line
             )
             if let action = line.action { StatusActionButton(item: item, action: action) }
         }
@@ -315,11 +318,8 @@ struct AgentTerminalRowLabel: View {
                 Text(item.title).lineLimit(RowLines.clamped(titleLines))
                     .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if item.unread { InlineUnreadDot() }
-                    if !item.needsYou, !item.working, let date = item.changed {
-                        LastAnswer(date: date, unread: item.unread)
-                    }
+                if !item.needsYou, !item.working, let date = item.changed {
+                    LastAnswer(date: date, unread: item.unread)
                 }
             }
             Text("\(Image(systemName: "apple.terminal")) \(preview)")

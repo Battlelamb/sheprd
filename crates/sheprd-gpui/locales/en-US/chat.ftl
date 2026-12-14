@@ -63,6 +63,8 @@ chat-vm-pause = Pause
 chat-vm-resume = Resume
 chat-vm-expand = Expand
 chat-vm-compact = Compact
+# $kb is the size of the latest compressed frame in kilobytes.
+chat-vm-frame-size = { $kb } KB
 chat-vm-open-tab = Open Tab
 # $name is the virtual machine's name.
 chat-vm-connecting = Connecting to { $name }…
@@ -81,6 +83,34 @@ chat-empty-working-title = Your agent is working
 chat-empty-working-hint = Its first reply will appear here.
 chat-empty-ended-title = No conversation yet
 chat-empty-ended-hint = The agent stopped before the conversation began.
+chat-home-title = What should we work on?
+chat-home-local = This computer
+chat-home-here = Here
+chat-home-worktree = New worktree
+chat-home-hosts = Run on
+chat-home-pair = Pair another computer…
+chat-home-online = Online
+chat-home-base = From { $branch }
+chat-home-main-checkout = Main checkout
+chat-home-creating = Creating worktree…
+chat-home-setup = Setting up worktree…
+chat-home-setup-failed = Worktree setup did not complete. Check the destination before trying again.
+chat-home-starting = Starting { $agent }…
+chat-home-sending = Sending prompt…
+chat-home-unavailable = This checkout or chat is unavailable on the selected computer.
+chat-home-launch-failed = Created { $path } but the chat failed to start. { $reason }
+chat-home-timeout = Launch timed out. Check the destination before sending again.
+chat-home-mode-mismatch = The new chat has different permissions. Your prompt was kept here.
+chat-home-permissions = Permissions
+chat-home-changing = Switching to { $mode }…
+chat-home-cycle = Shift+Tab cycles modes
+chat-home-ci = Fix failing CI
+chat-home-fix = Investigate and fix the failing CI checks on { $branch } at { $commit }.
+chat-home-review = Review PR { $id }
+chat-home-review-prompt = Review pull request { $id } and summarize the findings here.
+chat-home-handoff = Pick up handoff
+chat-home-continue = Read handoff #{ $id } with `sheprd memory get { $id }` and pick up where it left off.
+chat-home-recent = Recent in { $repo }
 chat-empty-title = Start a conversation
 chat-empty-prompt-hint = Ask a question or describe a task in the composer below.
 chat-empty-terminal-hint = Type in the agent's terminal to begin a conversation.
@@ -95,6 +125,10 @@ chat-reply-in-terminal = Reply in terminal
 # The agent's suggested next messages, as chips above the composer.
 chat-next-label = Next
 chat-next-hint = ⌥-click to edit
+# Offered after another agent took over the chat, which is handed the
+# conversation only with a prompt, or after the person stopped a turn:
+# sent as that prompt.
+chat-next-continue = Continue where you left off
 # Files copying to an SSH host before the prompt is sent. $host is its name.
 chat-copying-files = { $count ->
     [one] Copying a file to { $host }…
@@ -253,6 +287,11 @@ chat-page-html-lines = { $count ->
     [one] HTML page · { $count } line
    *[other] HTML page · { $count } lines
 }
+# An HTML page the agent is still writing in its reply.
+chat-page-html-writing = { $count ->
+    [one] Writing HTML page · { $count } line
+   *[other] Writing HTML page · { $count } lines
+}
 chat-page-opening = Opening the page…
 chat-page-opened = Opened the page in your browser
 # $host is an SSH host's name.
@@ -395,3 +434,28 @@ chat-message-more-lines = { $count ->
     [one] { $count } more line in the file
    *[other] { $count } more lines in the file
 }
+
+## The sign-in card over the composer when a chat's agent needs signing in.
+chat-sign-in-title = Sign in to { $agent }
+chat-sign-in-progress = Signing in to { $agent }…
+chat-sign-in-failed = Signing in to { $agent } failed
+chat-sign-in-open = Open sign-in page
+chat-sign-in-cancel = Cancel
+chat-sign-in-copy = Copy code
+chat-sign-in-code = Code
+chat-sign-in-untrusted = The sign-in page is not on the agent's own sites, so it was not opened: { $url }
+chat-sign-in-cleared = The sign-in stopped waiting, so what you pasted for it was cleared from the message box.
+chat-sign-in-paste = Paste the { $label } in the message box and press Enter.
+
+# An action button whose link has expired, read by screen readers.
+chat-button-expired = { $label }, expired
+# The tooltip of an action button whose link has expired.
+chat-button-expired-hint = This link has expired
+
+chat-record-start = Record
+chat-record-stop = Stop { $time }
+chat-record-saving = Saving…
+chat-record-saved = Recording saved
+chat-record-failed = Recording failed
+chat-record-reveal = Show file
+chat-record-retry = Retry recording

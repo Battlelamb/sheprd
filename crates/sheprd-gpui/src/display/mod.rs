@@ -7,6 +7,8 @@
 pub(crate) mod actions;
 pub(crate) mod discovery;
 pub(crate) mod live;
+pub(crate) mod recording;
+pub(crate) mod simulator;
 pub(crate) mod stream;
 
 #[cfg(test)]

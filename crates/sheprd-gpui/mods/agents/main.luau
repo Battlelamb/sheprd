@@ -1,9 +1,9 @@
 --!strict
 -- Counts the agents waiting on you and those working, across every host.
 -- Click the item, or run its palette command, to list the waiting agents.
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 
-return herdr.mod({
+return sheprd.mod({
 	watch = { "agents" },
 
 	init = function()

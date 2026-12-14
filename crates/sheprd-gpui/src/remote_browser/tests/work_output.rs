@@ -153,13 +153,35 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
     use crate::control::protocol::work::{WorkOp, remote};
     use sheprd_backend::WorktreeBackend;
     let create = |branch: Option<&str>, backend, base: Option<&str>, yes| WorkOp::KeptCreate {
+        agent: None,
+        prompt: None,
         branch: branch.map(str::to_owned),
         backend,
         base: base.map(str::to_owned),
+        cwd: None,
         yes,
     };
     for (args, expected) in [
         (&["worktree", "create"][..], create(None, None, None, false)),
+        (
+            &[
+                "worktree",
+                "create",
+                "--agent=codex",
+                "--prompt",
+                "check tests",
+                "--yes",
+            ],
+            WorkOp::KeptCreate {
+                agent: Some("codex".into()),
+                prompt: Some("check tests".into()),
+                branch: None,
+                backend: None,
+                base: None,
+                cwd: None,
+                yes: true,
+            },
+        ),
         (
             &["worktree", "create", "feature", "--yes"],
             create(Some("feature"), None, None, true),
@@ -180,14 +202,53 @@ fn remote_worktree_creations_decode_as_the_apps_own() {
         let text = request(args).unwrap();
         let decoded = remote::Request::decode(&text).unwrap();
         assert_eq!(decoded.operation, expected, "{args:?}");
+        let expected_wait = if !args.contains(&"--yes") {
+            0
+        } else if args.contains(&"--agent=codex") {
+            600
+        } else {
+            120
+        };
+        assert_eq!(decoded.operation.wait_seconds(), expected_wait, "{args:?}");
+        let program = format!(
+            "{}\nprint(wait_seconds(json.loads({text:?})['operation']))",
+            include_str!("../../remote_work/shim.py")
+                .replace("if __name__ == \"__main__\":", "if False:")
+        );
+        let shim = Command::new("python3")
+            .args(["-I", "-c", &program])
+            .output()
+            .unwrap();
+        assert!(shim.status.success());
         assert_eq!(
-            decoded.operation.wait_seconds() > 0,
-            args.contains(&"--yes"),
-            "{args:?}"
+            String::from_utf8(shim.stdout).unwrap().trim(),
+            expected_wait.max(30).to_string()
         );
     }
+    let text = request(&[
+        "worktree",
+        "create",
+        "--yes",
+        "--cwd=/src/other",
+        "--base",
+        "origin/main",
+    ])
+    .unwrap();
+    assert_eq!(
+        remote::Request::decode(&text).unwrap().operation,
+        WorkOp::KeptCreate {
+            agent: None,
+            prompt: None,
+            branch: None,
+            backend: None,
+            base: Some("origin/main".into()),
+            cwd: Some("/src/other".into()),
+            yes: true,
+        }
+    );
     for args in [
-        &["worktree", "create", "--backend", "screen"][..],
+        &["worktree", "create", "--cwd"][..],
+        &["worktree", "create", "--backend", "screen"],
         &["worktree", "create", "--backend"],
         &["worktree", "create", "--force"],
         &["worktree", "create", "a", "b"],

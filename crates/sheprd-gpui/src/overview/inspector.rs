@@ -268,7 +268,11 @@ impl SheprdWindow {
             .overflow_y_scroll()
             .opacity(shown)
             .children(self.inspector_asks(look, row))
-            .child(self.inspector_doing(frame, row, shelf))
+            // A failed row's reason is what it asks; saying it again under
+            // it only repeats it.
+            .when(row.state != State::Failed, |body| {
+                body.child(self.inspector_doing(frame, row, shelf))
+            })
             .children(self.inspector_output(look, row))
             .children(self.inspector_replies(look, row, cx));
 

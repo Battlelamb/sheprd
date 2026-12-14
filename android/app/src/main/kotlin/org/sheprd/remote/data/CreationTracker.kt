@@ -17,7 +17,7 @@ import org.sheprd.remote.net.RemoteStatusException
 /**
  * A new workspace its computer is making in the background
  * (`POST /api/v2/creations`): the form closes as soon as the computer
- * accepts it, and a toast follows each step until it opens.
+ * accepts it, and a toast follows each step until it is ready.
  */
 data class PendingCreation(
     val id: Long,
@@ -28,18 +28,25 @@ data class PendingCreation(
     /** What the toast calls it: its title, else its branch or folder. */
     val name: String,
     val startedAtMs: Long,
-    /** Where the person stood when the form closed: it opens by itself only if they still do. */
-    val origin: String,
+    /** Where it may open automatically. Null for an explicit background creation. */
+    val origin: String?,
     val step: String,
     /** The computer has not answered the last few checks. */
     val waiting: Boolean = false,
     val outcome: CreationOutcome? = null,
     /** The screen chose not to open it at once, so it is offered instead. */
     val offered: Boolean = false,
-)
+    /** Hide progress without abandoning an issue launch or its first prompt. */
+    val hidden: Boolean = false,
+    /** Also kept locally for hosts that cannot accept a task in the request. */
+    val issue: NewWorkspaceRequest.IssueTask? = request.task,
+) {
+    fun shouldOpen(place: String, sheetShown: Boolean): Boolean =
+        !hidden && !offered && origin == place && !sheetShown
+}
 
 sealed interface CreationOutcome {
-    /** Made, but the person moved on meanwhile: it waits for a tap. */
+    /** Made and available to open. */
     data class Ready(val created: Created) : CreationOutcome
 
     /**
@@ -65,6 +72,21 @@ class CreationTracker(
 ) {
     private val _items = MutableStateFlow<List<PendingCreation>>(emptyList())
     val items: StateFlow<List<PendingCreation>> = _items.asStateFlow()
+    internal data class UnsentPrompt(val id: Long, val device: String, val name: String, val text: String)
+    private val _unsent = MutableStateFlow<List<UnsentPrompt>>(emptyList())
+    internal val unsent = _unsent.asStateFlow()
+
+    // No composer exists to hold this draft. Keep it beyond the lifetime of the toast.
+    private fun recoverPrompt(item: PendingCreation, created: Created) {
+        if (item.issue == null || item.request.opens == "shell" || created.prompted ||
+            created.pane != null || item.request.prompt.isBlank()) return
+        _unsent.update { it + UnsentPrompt(item.id, item.device, item.name, item.request.prompt) }
+    }
+
+    internal fun dismissPrompt(id: Long) {
+        _unsent.update { list -> list.filterNot { it.id == id } }
+    }
+
     private var nextId = 0L
     /** What each running creation does once it is made, by id. */
     private val whenMade = java.util.concurrent.ConcurrentHashMap<Long, () -> Unit>()
@@ -76,14 +98,24 @@ class CreationTracker(
     suspend fun start(
         device: String,
         request: NewWorkspaceRequest,
-        origin: String,
+        origin: String?,
+        issue: NewWorkspaceRequest.IssueTask? = request.task,
         onMade: () -> Unit = {},
     ): Boolean {
+        var acknowledged = false
         val accepted = try {
-            begin(device, request)
+            begin(device, request).also { acknowledged = true }
         } catch (e: RemoteStatusException) {
-            if (e.statusCode == 404) return false
+            if (e.statusCode == 404 && request.task == null) return false
+            val task = request.task ?: throw e
+            if (e.statusCode < 500) throw e
+            CreationAccepted(task.creationId, "working")
+        } catch (e: CancellationException) {
             throw e
+        } catch (e: Exception) {
+            // A lost acknowledgement can be reconciled with a GET, never replay the POST.
+            val task = request.task ?: throw e
+            CreationAccepted(task.creationId, "working")
         }
         val item = synchronized(this) {
             PendingCreation(
@@ -95,16 +127,23 @@ class CreationTracker(
                 startedAtMs = now(),
                 origin = origin,
                 step = accepted.step,
+                issue = issue,
             )
         }
         whenMade[item.id] = onMade
         _items.update { it + item }
-        scope.launch { follow(item.id) }
+        scope.launch { follow(item.id, acknowledged) }
         return true
     }
 
     /** Adds one its computer made while the caller waited, to open or be offered as a followed one is. */
-    fun made(device: String, request: NewWorkspaceRequest, origin: String, created: Created) {
+    fun made(
+        device: String,
+        request: NewWorkspaceRequest,
+        origin: String?,
+        created: Created,
+        issue: NewWorkspaceRequest.IssueTask? = request.task,
+    ) {
         val item = synchronized(this) {
             PendingCreation(
                 id = nextId++,
@@ -115,9 +154,11 @@ class CreationTracker(
                 startedAtMs = now(),
                 origin = origin,
                 step = "done",
+                issue = issue,
                 outcome = CreationOutcome.Ready(created),
             )
         }
+        recoverPrompt(item, created)
         _items.update { it + item }
     }
 
@@ -129,7 +170,7 @@ class CreationTracker(
         dismiss(id)
         scope.launch {
             val failure = try {
-                if (start(item.device, item.request, origin, onMade)) {
+                if (start(item.device, item.request, item.origin?.let { origin }, onMade = onMade)) {
                     null
                 } else {
                     "This computer's Sheprd is too old to create workspaces in the background. Update it, or create the workspace again."
@@ -148,7 +189,17 @@ class CreationTracker(
 
     /** Stops following every creation on a forgotten computer. */
     fun forget(device: String) {
+        _unsent.update { list -> list.filterNot { it.device == device } }
         _items.value.filter { it.device == device }.forEach { dismiss(it.id) }
+    }
+
+    fun closeNotice(id: Long) {
+        val item = _items.value.firstOrNull { it.id == id } ?: return
+        if (item.issue != null && item.outcome == null) {
+            update(id) { it.copy(hidden = true) }
+        } else {
+            dismiss(id)
+        }
     }
 
     fun dismiss(id: Long) {
@@ -165,7 +216,10 @@ class CreationTracker(
         }
     }
 
-    private suspend fun follow(id: Long) {
+    private suspend fun follow(id: Long, acknowledged: Boolean) {
+        // After a lost POST answer the host may still be checking the folder.
+        // Give registration one minute of half-second polls, only until seen.
+        var registrationPolls = if (acknowledged) 0 else 120
         var misses = 0
         while (true) {
             val item = _items.value.firstOrNull { it.id == id } ?: return
@@ -176,10 +230,19 @@ class CreationTracker(
             // Dismissed or forgotten while it waited.
             if (_items.value.none { it.id == id }) return
             val status = try {
-                poll(item.device, item.remote).also { misses = 0 }
+                poll(item.device, item.remote).also {
+                    registrationPolls = 0
+                    misses = 0
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RemoteStatusException) {
+                if (e.statusCode == 404 && registrationPolls > 0) {
+                    registrationPolls--
+                    misses = 0
+                    update(id) { it.copy(waiting = true) }
+                    continue
+                }
                 if (e.statusCode == 404) {
                     fail(
                         id,
@@ -200,13 +263,15 @@ class CreationTracker(
             val created = status.created
             when {
                 status.step == "done" && created != null -> {
+                    if (_items.value.none { it.id == id }) return
+                    recoverPrompt(item, created)
                     // Ready with no auto-dismiss yet: the screen decides whether it opens now.
                     whenMade.remove(id)?.invoke()
                     update(id) { it.copy(step = status.step, waiting = false, outcome = CreationOutcome.Ready(created)) }
                     return
                 }
                 status.step == "done" || status.step == "failed" -> {
-                    fail(id, status.error ?: "The workspace could not be created.")
+                    fail(id, status.error ?: "The workspace could not be created.", retryable = item.issue == null)
                     return
                 }
                 else -> update(id) { it.copy(step = status.step, waiting = false) }
@@ -214,8 +279,13 @@ class CreationTracker(
         }
     }
 
-    private fun fail(id: Long, message: String, retryable: Boolean = true) =
-        update(id) { it.copy(outcome = CreationOutcome.Failed(message, retryable)) }
+    private fun fail(id: Long, message: String, retryable: Boolean = true) {
+        if (_items.value.any { it.id == id && it.hidden }) {
+            dismiss(id)
+        } else {
+            update(id) { it.copy(outcome = CreationOutcome.Failed(message, retryable)) }
+        }
+    }
 
     private fun update(id: Long, change: (PendingCreation) -> PendingCreation) {
         _items.update { list -> list.map { if (it.id == id) change(it) else it } }
@@ -234,7 +304,11 @@ class CreationTracker(
                 "fetching" -> "Fetching the pull request"
                 "checking_out" -> "Git is checking out files"
                 "opening" -> "Opening the workspace"
-                "starting_chat" -> if (item.request.opens == "shell") "Opening the terminal" else "Starting the chat"
+                "starting_chat" -> when {
+                    item.request.terminal != null -> "Waiting for the agent"
+                    item.request.opens == "shell" -> "Opening the terminal"
+                    else -> "Starting the chat"
+                }
                 else -> "Creating the workspace"
             }
         }

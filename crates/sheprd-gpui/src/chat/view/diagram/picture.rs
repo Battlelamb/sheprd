@@ -138,14 +138,6 @@ pub(crate) struct Picture {
     most_height: f32,
 }
 
-impl IntoElement for Picture {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Picture {
     type RequestLayoutState = Option<Arc<Layout>>;
     type PrepaintState = Option<AnyElement>;

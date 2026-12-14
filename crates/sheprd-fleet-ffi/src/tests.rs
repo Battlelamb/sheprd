@@ -11,8 +11,11 @@ use sheprd_remote_control::control::fleet::{
 
 mod abi;
 mod announcements;
+mod changelog;
+mod diagram;
 mod drafting;
 mod replica;
+mod usage_cards;
 mod vectors;
 
 /// A fixed "now": 2027-01-15.
@@ -241,4 +244,16 @@ fn sign_drafts(drafted: &Value, key: &SigningKey) -> Vec<String> {
             sync::text(&[signed.as_slice(), &signature].concat())
         })
         .collect()
+}
+
+#[test]
+fn recording_index_uses_only_lengths_and_ticks() {
+    let reply = respond(br#"{"call":"recording_index","width":180,"height":320,"end":120,"samples":[[0,50],[60,30]]}"#);
+    let value: Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!(value["ok"]["header"].as_str().unwrap().len(), 54);
+    assert!(!value["ok"]["index"].as_str().unwrap().is_empty());
+    let bad =
+        respond(br#"{"call":"recording_index","width":0,"height":320,"end":120,"samples":[]}"#);
+    let value: Value = serde_json::from_slice(&bad).unwrap();
+    assert_eq!(value["error"]["kind"], "bounds");
 }

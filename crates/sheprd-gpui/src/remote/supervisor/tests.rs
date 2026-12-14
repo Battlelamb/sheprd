@@ -272,6 +272,7 @@ mod host_push;
 mod indicators;
 mod push_status;
 mod restart;
+mod secrets;
 
 #[test]
 fn the_daemons_status_says_which_panes_are_shared_and_how_many_watch() {

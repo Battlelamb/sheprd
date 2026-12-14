@@ -108,6 +108,7 @@ fn ended_after(entries: Vec<EntryKind>, privacy: Privacy) -> Notification {
         entry: Entry {
             id: EntryId(100),
             kind: EntryKind::Turn(TurnSummary {
+                patch: None,
                 ended_ms: None,
                 duration_ms: 1_000,
                 end: TurnEnd::Done,
@@ -298,11 +299,13 @@ fn the_web_app_draws_rows_of_openable_buttons() {
             Segment::Buttons(vec![
                 ActionButton {
                     label: "A",
-                    url: "https://a.test"
+                    url: "https://a.test",
+                    expires: None,
                 },
                 ActionButton {
                     label: "B",
-                    url: "https://b.test"
+                    url: "https://b.test",
+                    expires: None,
                 },
             ]),
             Segment::Markdown(

@@ -13,6 +13,7 @@ reviews-rail-triggering = Queuing…
 reviews-rail-refresh = Refresh
 reviews-rail-more = +{ $count } more
 reviews-rail-sources = Reported by { $services }
+reviews-rail-resolved = { $count } resolved
 reviews-trigger-queuing = Queuing review for PR #{ $number }…
 reviews-trigger-queued = Queued { $service } review for PR #{ $number }.
 reviews-trigger-no-pr = No GitHub or GitLab pull request found for this chat.

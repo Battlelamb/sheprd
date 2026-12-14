@@ -47,8 +47,14 @@ struct SettingsView: View {
                 SettingsLink("Fleet", symbol: "point.3.connected.trianglepath.dotted", color: .indigo, value: fleetSummary, page: .fleet)
                 SettingsLink("Relays", symbol: "antenna.radiowaves.left.and.right", color: .teal,
                              value: "\(model.savedRelays.relays.count)", page: .relays)
+                NavigationLink { BotsView(device: nil) } label: { Label("Shared Bots", systemImage: "person.2") }
                 GitHubSettingsRow()
                 ProvidersSettingsRow()
+                NavigationLink {
+                    MCPSettings().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    Label { Text("MCP") } icon: { SettingsIcon(symbol: "link", color: .teal) }
+                }
             }
             Section {
                 SettingsLink("Notifications", symbol: "bell.badge.fill", color: .red, page: .notifications)
@@ -101,7 +107,12 @@ struct SettingsView: View {
             DeveloperSettingsSection()
             FeedbackSection()
             Section {
-                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+                NavigationLink {
+                    ChangelogView().makesRoomForConnectionToast().raisesSheet()
+                } label: {
+                    LabeledContent("Version", value: MobileRelease.versionName)
+                }
+                .accessibilityHint("Show changelog")
             }
         }
         .navigationBarTitleDisplayMode(.inline)

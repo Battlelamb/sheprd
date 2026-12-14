@@ -1,44 +1,8 @@
 import Observation
+import SheprdFleetLog
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
-
-/// Chrome state published by `ChatTableController` to the SwiftUI overlays
-/// (`PinnedPrompt`, jump-to-bottom button) only when a value actually flips,
-/// so scrolling never triggers SwiftUI layout passes.
-@MainActor
-@Observable
-final class ChatChromeState {
-    private(set) var away = false
-    private(set) var promptAbove = false
-    private(set) var topBarsHidden = false
-    private(set) var latestPrompt: String?
-    private(set) var latestTurnId: EntryId?
-    @ObservationIgnored weak var controller: ChatTableController?
-
-    func update(away: Bool, promptAbove: Bool, topBarsHidden: Bool) {
-        if self.away != away { self.away = away }
-        if self.promptAbove != promptAbove { self.promptAbove = promptAbove }
-        if self.topBarsHidden != topBarsHidden { self.topBarsHidden = topBarsHidden }
-    }
-
-    func showTopBars() {
-        controller?.showTopBars()
-    }
-
-    func updateLatest(prompt: String?, turnId: EntryId?) {
-        if latestPrompt != prompt { latestPrompt = prompt }
-        if latestTurnId != turnId { latestTurnId = turnId }
-    }
-
-    func scrollToBottom(animated: Bool) {
-        controller?.scrollToBottom(animated: animated)
-    }
-
-    func scrollToPrompt(_ turnId: EntryId, animated: Bool = true) {
-        controller?.scrollToPrompt(turnId, animated: animated)
-    }
-}
 
 /// UIKit table controller for a chat transcript (`ChatDocument`), replacing
 /// SwiftUI `ScrollView` + `LazyVStack`. Uses true `UITableView` cell
@@ -47,11 +11,14 @@ final class ChatChromeState {
 @MainActor
 final class ChatTableController: UIViewController, UITableViewDelegate {
     struct Actions {
+        var fork: (ResponsePoint) -> Void = { _ in }
+        var review: (EntryId) -> Void = { _ in }
         var openURL: (URL) -> Void = { _ in }
         var togglePeek: (EntryId) -> Void = { _ in }
         var showFullHere: (EntryId, [ArraySlice<Entry>]) -> Void = { _, _ in }
         var loadEarlier: () -> Void = {}
         var sendNow: (Queued) -> Void = { _ in }
+        var editQueued: (Queued) -> Void = { _ in }
         var unqueue: (Queued) -> Void = { _ in }
         var sendChatReply: (@MainActor (String) async -> String?)?
     }
@@ -75,6 +42,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         case entry(Entry)
         case agentMessage(id: EntryId, text: String, message: AgentMessage)
         case showFullHere(turnId: EntryId)
+        case secret(Home.Secret, asked: Bool)
         case queued(Queued)
         case outgoing(Outgoing, computer: String, agent: String)
         case problem(String)
@@ -106,6 +74,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var interactionStates: [EntryId: InteractionReply] = [:]
     private var chatPictures: [GalleryPicture] = []
     private var latestPromptRowID: String?
+    /// Secrets commands asked for, kept once seen so an answered card shows
+    /// its receipt until the chat is left.
+    private var askedSecrets: [Home.Secret] = []
 
     private var expandedSteps: Set<EntryId> = []
     private var expandedChanges: Set<EntryId> = []
@@ -262,6 +233,24 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         table.scrollToRow(at: ip, at: .top, animated: animated)
     }
 
+    func scrollToResponse(_ id: EntryId) -> Bool {
+        guard table.window != nil, didInitialScroll, let dataSource else { return false }
+        let targets: [ChatTurnRow.ID] = [.entry(id), .prompt(id), .markdownBlock(id, 0)]
+        guard let index = targets.lazy.compactMap({ dataSource.indexPath(for: Self.idString($0)) }).first
+        else { return false }
+        table.scrollToRow(at: index, at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
+        return true
+    }
+
+    private func responseAction(_ id: String) -> UIAction? {
+        guard let entry = Self.markdownEntry(id), let transcript = store.transcript, !transcript.readOnly,
+              let agent = transcript.entries.first(where: { String(describing: $0.id) == entry }),
+              let point = ResponsePoint.points(transcript.entries)[agent.id] else { return nil }
+        return UIAction(title: "Fork from this response", image: UIImage(systemName: "arrow.triangle.branch")) { [weak self] _ in
+            self?.actions.fork(point)
+        }
+    }
+
     // MARK: Model observation
 
     private var style: ChatRowStyle {
@@ -287,16 +276,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         interactionStates = snapshot.interactionStates(queued: transcript.queued)
         chatPictures = transcript.pictures.map(GalleryPicture.init)
 
-        let latestPromptText: String? = if case let .user(text, _) = snapshot.turns.last?.first?.kind {
-            if let id = snapshot.latestTurnId, transcript.brief(id) != nil {
-                String(InlineMarkdown.plainSized(BriefOutline(text).goal).characters)
-            } else {
-                String(InlineMarkdown.plainSized(PastedEnvelope.unwrap(text)).characters)
-            }
+        let latest: (pinned: String, full: String)? = if case let .user(text, _) = snapshot.turns.last?.first?.kind {
+            ChatChromeState.prompt(text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil)
         } else {
             nil
         }
-        chrome?.updateLatest(prompt: latestPromptText, turnId: snapshot.latestTurnId)
+        chrome?.updateLatest(prompt: latest?.pinned, full: latest?.full, turnId: snapshot.latestTurnId)
 
         var nextIDs: [String] = []
         var nextRows: [String: RowModel] = [:]
@@ -315,9 +300,11 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             append("banner/truncated", .truncated, signature: 1)
         }
 
+        var hasReview = false
         for row in snapshot.rows {
             switch row.kind {
             case .divider:
+                hasReview = false
                 let id = Self.idString(row.id)
                 append(id, .divider, signature: config.filter.promptsOnly ? 1 : 0)
             case let .prompt(turnId, text, isLatest, collapsedMeta, spoken):
@@ -349,6 +336,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = Self.idString(row.id)
                 append(id, .markdownBlock(block), signature: block.hashValue)
             case let .changes(files):
+                if hasReview { continue }
                 let turnId = Self.entryID(from: row.id)
                 let expanded = expandedChanges.contains(turnId)
                 let id = "changes/\(turnId)"
@@ -365,7 +353,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 case let .agent(t): h.combine(2); h.combine(t)
                 case let .thought(t): h.combine(3); h.combine(t)
                 case let .tool(t): h.combine(4); h.combine(t.callId); h.combine(t.status); h.combine(t.title)
-                case let .turn(s): h.combine(5); h.combine(ChatTurns.footerLine(s))
+                case let .turn(s):
+                    hasReview = s.end == .done && !transcript.readOnly
+                    h.combine(5); h.combine(s.end); h.combine(s.durationMs); h.combine(s.endedMs); h.combine(s.tokens)
                 case let .notice(n): h.combine(6); h.combine(n.text); h.combine(n.details)
                 case .image: h.combine(7)
                 }
@@ -374,6 +364,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = Self.idString(row.id)
                 var h = Hasher()
                 h.combine(text)
+                h.combine(store.cursor?.epoch)
                 switch interactionStates[entryId] {
                 case nil:
                     h.combine(0)
@@ -391,9 +382,19 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
         }
 
+        let home = model.fleet.machines.first { $0.id == key.device }?.home
+        let asked = home?.secrets(forPane: key.pane) ?? []
+        for secret in asked where !askedSecrets.contains(where: { $0.id == secret.id }) {
+            askedSecrets.append(secret)
+        }
+        for secret in askedSecrets {
+            // Still listed or not: a card whose request closed checks again.
+            let open = asked.contains { $0.id == secret.id }
+            append("secret/\(secret.id)", .secret(secret, asked: open), signature: open ? 1 : 2)
+        }
         for queued in transcript.queued {
             var h = Hasher()
-            h.combine(queued.id); h.combine(queued.text)
+            h.combine(queued)
             append("queued/\(queued.id)", .queued(queued), signature: h.finalize())
         }
         for out in outgoing {
@@ -519,14 +520,15 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             brief == nil ? ChatPromptCell.reuseID : Self.hostedID
         case .steps:
             ChatStepsCell.reuseID
-        case .tool, .agentMessage, .showFullHere, .loadMore, .truncated, .queued, .outgoing:
+        case .tool, .agentMessage, .showFullHere, .loadMore, .truncated, .secret, .queued, .outgoing:
             Self.hostedID
         case let .markdownBlock(block):
             switch block {
             case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
             case .quote: ChatQuoteCell.reuseID
             case let .code(language, text, closed):
-                HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed) ? Self.hostedID : ChatCodeCell.reuseID
+                HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed)
+                    || FenceDiagram.draws(language: language, source: text, closed: closed) ? Self.hostedID : ChatCodeCell.reuseID
             case .rule: ChatDividerCell.reuseID
             case .table: Self.hostedID
             }
@@ -534,7 +536,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             expanded ? Self.hostedID : ChatChangesCollapsedCell.reuseID
         case let .entry(entry):
             switch entry.kind {
-            case .turn, .thought: ChatLabelCell.reuseID
+            case .thought: ChatLabelCell.reuseID
             default: Self.hostedID
             }
         case .problem:
@@ -590,28 +592,36 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .paragraph(text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatTextBlockCell.reuseID, for: indexPath)
                 let attr = style.attributedMarkdown(text)
+                (cell as? ChatTextBlockCell)?.fork = { [weak self] in self?.responseAction(id) }
                 (cell as? ChatTextBlockCell)?.show(attributed: attr, topPadding: 0, bottomPadding: gap, copySource: text, onOpenURL: openURL)
                 return cell
             case let .heading(level, text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatTextBlockCell.reuseID, for: indexPath)
                 let h = style.headingStyle(level)
                 let attr = style.attributedMarkdown(text, textStyle: h.textStyle, weight: h.weight, color: .label)
+                (cell as? ChatTextBlockCell)?.fork = { [weak self] in self?.responseAction(id) }
                 (cell as? ChatTextBlockCell)?.show(attributed: attr, topPadding: h.topPadding, bottomPadding: gap, isHeader: true, copySource: text, onOpenURL: openURL)
                 return cell
             case let .list(ordered, start, items):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatTextBlockCell.reuseID, for: indexPath)
                 let attr = style.attributedList(ordered: ordered, start: start, items: items)
                 let copy = items.map(\.text).joined(separator: "\n")
+                (cell as? ChatTextBlockCell)?.fork = { [weak self] in self?.responseAction(id) }
                 (cell as? ChatTextBlockCell)?.show(attributed: attr, topPadding: 0, bottomPadding: gap, copySource: copy, onOpenURL: openURL)
                 return cell
             case let .quote(text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatQuoteCell.reuseID, for: indexPath)
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
+                (cell as? ChatQuoteCell)?.fork = { [weak self] in self?.responseAction(id) }
                 (cell as? ChatQuoteCell)?.show(attributed: attr, bottomPadding: gap, onOpenURL: openURL)
                 return cell
             case let .code(language, text, _) where HTMLFence.isHTML(language):
                 return hostedCell(table, indexPath, id: id) {
                     HTMLFenceCard(code: text)
+                }
+            case let .code(language?, text, closed) where FenceDiagram.draws(language: language, source: text, closed: closed):
+                return hostedCell(table, indexPath, id: id) {
+                    DiagramFenceCard(language: language, text: text)
                 }
             case let .code(language, text, closed) where ComponentFence.runs(language, text, closed: closed):
                 let component = store.components.component(id, source: text)
@@ -660,11 +670,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         case let .entry(entry):
             switch entry.kind {
             case let .turn(summary):
-                let cell = table.dequeueReusableCell(withIdentifier: ChatLabelCell.reuseID, for: indexPath)
-                let font = UIFont.monospacedDigitSystemFont(ofSize: style.subheadlineFont.pointSize, weight: .regular)
-                let attr = NSAttributedString(string: ChatTurns.footerLine(summary), attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel])
-                (cell as? ChatLabelCell)?.show(attributed: attr, topPadding: 0, bottomPadding: gap)
-                return cell
+                return hostedCell(table, indexPath, id: id) {
+                    ReviewFooter(entry: entry.id, summary: summary, store: store, open: actions.review,
+                                 point: ResponsePoint.points([entry])[entry.id], fork: actions.fork) { [weak self] in
+                        guard let self, !self.userScrolling, let path = self.dataSource?.indexPath(for: id),
+                              self.table.cellForRow(at: path) != nil else { return }
+                        self.table.scrollToRow(at: path, at: .none, animated: !UIAccessibility.isReduceMotionEnabled)
+                    }.id(entry.id)
+                }
             case let .thought(text):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatLabelCell.reuseID, for: indexPath)
                 let attr = NSAttributedString(string: text, attributes: [.font: style.thoughtFont, .foregroundColor: UIColor.secondaryLabel])
@@ -677,8 +690,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
 
         case let .agentMessage(entryId, text, message):
+            let epoch = store.cursor?.epoch
             return hostedCell(table, indexPath, id: id) {
-                AgentMessageView(id: entryId, text: text, parsed: message)
+                AgentMessageView(id: entryId, text: text, parsed: message, epoch: epoch)
             }
 
         case let .showFullHere(turnId):
@@ -705,11 +719,18 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                     .font(.footnote).foregroundStyle(.secondary)
             }
 
+        case let .secret(secret, asked):
+            return hostedCell(table, indexPath, id: id) {
+                AgentInteractionCard(interaction: secret.interaction, secretRequest: secret.id, secretAsked: asked)
+                    .id(secret.id)
+            }
+
         case let .queued(queued):
             let sendNow = actions.sendNow
+            let edit = actions.editQueued
             let unqueue = actions.unqueue
             return hostedCell(table, indexPath, id: id) {
-                QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) })
+                QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) }, edit: { edit(queued) })
             }
 
         case let .outgoing(out, computer, agent):
@@ -810,7 +831,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .quote(text):
                 let attr = style.attributedMarkdown(text, color: .secondaryLabel)
                 computed = style.measureTextView(attr, width: max(width - 13, 20)) + gap
-            case let .code(language, text, closed) where HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed):
+            case let .code(language, text, closed) where HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed)
+                || FenceDiagram.draws(language: language, source: text, closed: closed):
                 computed = nil
             case let .code(_, text, _):
                 computed = ChatCodeCell.height(text: text, bottomPadding: gap, style: style)
@@ -821,10 +843,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
         case let .entry(entry):
             switch entry.kind {
-            case let .turn(summary):
-                let font = UIFont.monospacedDigitSystemFont(ofSize: style.subheadlineFont.pointSize, weight: .regular)
-                let attr = NSAttributedString(string: ChatTurns.footerLine(summary), attributes: [.font: font])
-                computed = style.measureTextView(attr, width: width) + gap
             case let .thought(text):
                 let attr = NSAttributedString(string: text, attributes: [.font: style.thoughtFont])
                 computed = min(ceil(style.thoughtFont.lineHeight) * 4, style.measureTextView(attr, width: width)) + gap

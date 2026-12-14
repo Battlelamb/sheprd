@@ -98,6 +98,11 @@ impl Write for Writer {
 pub struct Closer(Arc<UnixStream>);
 
 impl Closer {
+    /// Signal EOF while allowing replies to already written requests to drain.
+    pub fn finish_writing(&self) {
+        let _ = self.0.shutdown(Shutdown::Write);
+    }
+
     /// Ends the connection both ways: the reader sees the end of the stream
     /// and further writes fail.
     pub fn close(&self) {

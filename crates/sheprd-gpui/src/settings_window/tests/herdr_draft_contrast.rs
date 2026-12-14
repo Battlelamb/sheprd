@@ -14,7 +14,7 @@ fn contrast_change_refreshes_explicit_app_theme_while_herdr_draft_is_pending(
         panic!("parse shared settings");
     };
 
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let Ok(weak) = source.update(cx, |view, _, cx| {
             view.config.theme = "Nord".into();
             view.config.contrast = Contrast::Standard;
@@ -24,6 +24,9 @@ fn contrast_change_refreshes_explicit_app_theme_while_herdr_draft_is_pending(
             panic!("source window");
         };
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let Some(settings) = cx.global::<SettingsWindowHandle>().window else {
             panic!("settings window");
         };
@@ -109,7 +112,7 @@ fn contrast_change_refreshes_uncached_file_theme_while_herdr_draft_is_pending(
     };
 
     let source = cx.add_window(crate::sidebar::layout_tests::fixture_window);
-    let settings = cx.update(|cx| {
+    cx.update(|cx| {
         let Ok(weak) = source.update(cx, |view, _, cx| {
             view.config.theme = path_str.clone();
             view.config.contrast = Contrast::Standard;
@@ -119,6 +122,9 @@ fn contrast_change_refreshes_uncached_file_theme_while_herdr_draft_is_pending(
             panic!("source window");
         };
         open_fixture(weak, cx);
+    });
+    cx.run_until_parked();
+    let settings = cx.update(|cx| {
         let Some(settings) = cx.global::<SettingsWindowHandle>().window else {
             panic!("settings window");
         };

@@ -1,6 +1,6 @@
 use super::*;
 use crate::control::fleet::{
-    Method,
+    Method, exchange,
     sync::{Answer, Apply, Ask},
 };
 
@@ -25,16 +25,19 @@ fn fleet_requests_keep_their_wire_names() {
         serde_json::to_value(Request::Fleet(Box::new(Ask::RemovedMemberHosts))).unwrap(),
         json!({"request": "fleet", "ask": "removed_member_hosts"})
     );
-    assert_eq!(
-        serde_json::to_value(Request::Fleet(Box::new(Ask::Admit {
+    // Admission carries the joining peer's level, including older peers
+    // with large-fleet support but no MCP session or conditional refresh.
+    for level in [exchange::LARGE_FLEET_LEVEL, 2, exchange::LEVEL] {
+        let request = Request::Fleet(Box::new(Ask::Admit {
             bundle: "b".into(),
             signature: "s".into(),
             method: Method::Bluetooth,
-            level: crate::control::fleet::exchange::LEVEL,
-        })))
-        .unwrap(),
-        json!({"request": "fleet", "ask": "admit", "bundle": "b", "signature": "s", "method": "bluetooth", "level": 1})
-    );
+            level,
+        }));
+        let wire = json!({"request": "fleet", "ask": "admit", "bundle": "b", "signature": "s", "method": "bluetooth", "level": level});
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Request>(wire).unwrap(), request);
+    }
     // From a Sheprd before levels, the joiner is taken to run none.
     let older: Request = serde_json::from_value(
         json!({"request": "fleet", "ask": "admit", "bundle": "b", "signature": "s", "method": "ssh"}),

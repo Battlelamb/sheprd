@@ -86,7 +86,7 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn menu_key_down(
+    pub(in crate::menu) fn menu_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
@@ -124,6 +124,11 @@ impl SheprdWindow {
         {
             return;
         }
+        // The prompt edits itself; Enter creates and Shift-Enter breaks the
+        // line there, so only Escape is left for the dialog.
+        if self.worktree_prompt_focused(window, cx) && self.worktree_prompt_key(event, window, cx) {
+            return;
+        }
         // The name field edits itself; only Escape and Enter are left
         // for the dialog, and neither may reach the branch draft.
         let naming = self.worktree_name_focused(window, cx);
@@ -137,7 +142,13 @@ impl SheprdWindow {
         {
             return;
         }
-        if let Some(input) = self.menu.input.as_mut().filter(|_| !listing && !naming) {
+        let prompting = self.worktree_prompt_focused(window, cx);
+        if let Some(input) = self
+            .menu
+            .input
+            .as_mut()
+            .filter(|_| !listing && !naming && !prompting)
+        {
             if input.key(&event.keystroke, cx) {
                 cx.stop_propagation();
                 window.prevent_default();
@@ -203,6 +214,10 @@ impl SheprdWindow {
         }
         if self.menu.page == Some(Page::ShareSession) {
             self.share_session_key(event, window, cx);
+            return;
+        }
+        if self.menu.page == Some(Page::ContinueShare) {
+            self.continue_share_key(event, window, cx);
             return;
         }
         if self.menu.page == Some(Page::DeviceRoute) {
@@ -456,7 +471,7 @@ impl SheprdWindow {
                 self.act_on_version_mismatch(window, cx);
             }
             "enter" if self.menu.page == Some(Page::Install) => {
-                cx.open_url(crate::about::WEBSITE);
+                cx.open_url(crate::constants::HERDR_WEBSITE);
             }
             "enter"
                 if self.menu.page == Some(Page::Keybinds)
@@ -479,7 +494,6 @@ impl SheprdWindow {
             {
                 self.dismiss_menu(window, cx);
             }
-            "enter" if self.menu.page == Some(Page::AppUpdate) => self.app_update_enter(window, cx),
             "enter"
                 if matches!(
                     self.menu.page,

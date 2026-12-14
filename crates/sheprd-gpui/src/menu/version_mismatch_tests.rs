@@ -123,10 +123,12 @@ fn a_newer_daemon_offers_the_app_update(cx: &mut gpui::TestAppContext) {
     cx.simulate_keystrokes("f6");
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     press_enter(cx);
+    let main = cx;
+    let cx = crate::update_panel::test_window(&view, main);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            assert_eq!(view.menu.page, Some(Page::AppUpdate));
-            view.update_preview = Some(crate::updater::State::Ready {
+            assert!(view.menu.page.is_none());
+            view.update_window.preview = Some(crate::updater::State::Ready {
                 version: "2.0.0".into(),
             });
             cx.notify();
@@ -134,9 +136,9 @@ fn a_newer_daemon_offers_the_app_update(cx: &mut gpui::TestAppContext) {
         full_draw(window, cx).clear(cx);
     });
     press_enter(cx);
-    cx.update(|_, cx| assert_eq!(view.read(cx).menu.page, Some(Page::AppUpdate)));
+    main.update(|_, cx| assert!(view.read(cx).update_window.is_open()));
     cx.simulate_keystrokes("f6");
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     press_enter(cx);
-    cx.update(|_, cx| assert_eq!(view.read(cx).menu.page, None));
+    main.update(|_, cx| assert!(!view.read(cx).update_window.is_open()));
 }

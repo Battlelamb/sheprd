@@ -3,6 +3,32 @@ import Testing
 @testable import SheprdRemoteCore
 
 struct BrowserTabTests {
+    @Test func aPinchOrCancelledDragCannotPoisonTheNextTouch() {
+        var touch = LiveFrameTouch()
+        touch.begin(7)
+        touch.begin(8)
+        #expect(touch.frame == 7)
+        touch.magnify()
+        touch.begin(9) // one finger still down
+        #expect(touch.frame == nil)
+        touch.reset() // both recognizers inactive, including cancellation
+        touch.begin(10)
+        #expect(touch.frame == 10)
+        touch.reset()
+        touch.magnify() // no drag update or drag end
+        touch.reset()
+        touch.begin(11)
+        #expect(touch.frame == 11)
+    }
+
+    @Test func browserInputRequiresTheFrameAtTouchDownAndAnIdlePoller() {
+        #expect(BrowserInput.accepts(7, current: 7, inFlight: false, queued: false))
+        #expect(!BrowserInput.accepts(7, current: 7, inFlight: true, queued: false))
+        #expect(!BrowserInput.accepts(7, current: 8, inFlight: false, queued: false))
+        #expect(!BrowserInput.accepts(7, current: 7, inFlight: false, queued: true))
+        #expect(!BrowserInput.accepts(0, current: 0, inFlight: false, queued: false))
+    }
+
     private func workspace(_ extra: String) throws -> Home.Workspace {
         let json = #"{"id":"w1","label":"api","cwd":"/src","chats":[],"terminals":[]"# + extra + "}"
         return try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
@@ -12,6 +38,18 @@ struct BrowserTabTests {
         let workspace = try workspace("")
         #expect(workspace.browsers == nil)
         #expect(workspace.browserTabs.isEmpty)
+    }
+
+    @Test func liveRequiresTheDesktopCapability() throws {
+        let items = try workspace(#"""
+        ,"browsers":[
+          {"tab":"1","title":"Legacy","kind":"web","start":"/"},
+          {"tab":"2","title":"Live","kind":"web","live":true,"start":"/"}
+        ]
+        """#).browserTabs
+        #expect(items.first?.live == nil)
+        #expect(items.last?.live == true)
+        #expect(items.last?.served == true)
     }
 
     @Test func decodesBrowserTabsInDesktopOrder() throws {

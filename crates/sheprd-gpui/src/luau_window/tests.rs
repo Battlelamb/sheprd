@@ -150,6 +150,12 @@ fn a_plain_launch_opens_the_luau_window_and_commands_stay_the_apps() {
     assert!(super::wanted(&args(&[]), kept));
     assert!(super::wanted(&args(&["--check"]), kept));
     assert!(!super::wanted(&args(&["--classic"]), kept));
+    assert!(super::wanted(&args(&["--new-instance"]), kept));
+    assert!(!super::wanted(&args(&["--new-instance"]), || false));
+    assert!(!super::wanted(
+        &args(&["--classic", "--new-instance"]),
+        kept
+    ));
     assert!(!super::wanted(&args(&["browser", "open", "x.html"]), kept));
     assert!(!super::wanted(&args(&["--socket", "/tmp/c.sock"]), kept));
     assert!(!super::wanted(&args(&["--session", "work"]), kept));
@@ -254,12 +260,14 @@ fn anchored_overlay_hugs_the_inset_frame_from_inside_a_nested_region(
     assert_eq!(cx.debug_bounds("visible-frame"), Some(expected));
     assert_eq!(cx.debug_bounds("edge-light-overlay"), Some(expected));
 }
+mod agent_cards;
 mod details;
 mod devices;
 mod fleet_table;
 mod focus;
 mod keys;
 mod layouts;
+mod new_worktree;
 mod pages;
 mod stock_chrome;
 mod three_pane;

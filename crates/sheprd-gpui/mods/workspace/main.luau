@@ -2,11 +2,11 @@
 -- The focused workspace at a glance, in the mod panel beside its terminals:
 -- where it is, its agents and what they are doing, and its tabs. Nothing
 -- shows while no workspace is focused.
-local ui = require("@herdr/ui")
+local ui = require("@sheprd/ui")
 
 local TONES = { blocked = "attention", working = "warning", done = "success", idle = "muted" }
 
-return herdr.mod({
+return sheprd.mod({
 	watch = { "focus", "agents", "workspaces" },
 
 	view = function(_, app)

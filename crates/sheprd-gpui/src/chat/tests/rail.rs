@@ -161,8 +161,8 @@ fn a_custom_luau_chat_rail_mod_replaces_the_rail(cx: &mut TestAppContext) {
     .unwrap();
     std::fs::write(
         custom.join("main.luau"),
-        "local ui = require(\"@herdr/ui\")\n\
-         return herdr.mod {\n\
+        "local ui = require(\"@sheprd/ui\")\n\
+         return sheprd.mod {\n\
            watch = { \"chat\" },\n\
            view = function(_, app)\n\
              if not app.chat then return nil end\n\
@@ -204,7 +204,7 @@ fn a_custom_rail_returning_nil_keeps_the_running_table_accessible(cx: &mut TestA
     .unwrap();
     std::fs::write(
         custom.join("main.luau"),
-        "return herdr.mod { watch = { \"chat\" }, view = function() return nil end }\n",
+        "return sheprd.mod { watch = { \"chat\" }, view = function() return nil end }\n",
     )
     .unwrap();
 
@@ -317,6 +317,8 @@ fn both_luau_and_classic_rails_order_pr_plan_work_changed(cx: &mut TestAppContex
             cx,
         );
 
+        assert!(cx.debug_bounds("chat-pull-requests").is_some());
+        assert!(cx.debug_bounds("chat-changed").is_some());
         let pr = cx.debug_bounds("chat-rail-section-5").unwrap();
         let plan = cx.debug_bounds("chat-rail-section-3").unwrap();
         let shells = cx.debug_bounds("chat-rail-section-1").unwrap();
@@ -624,6 +626,7 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
         unreachable!("snapshot returns a Snapshot");
     };
     transcript.session = Some(SessionInfo {
+        restored_entries: Default::default(),
         can_steer: false,
         continued: None,
         cwd: Some("/work/sheprd".into()),

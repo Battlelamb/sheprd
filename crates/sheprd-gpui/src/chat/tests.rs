@@ -55,6 +55,7 @@ mod glide;
 mod guests;
 mod handoffs;
 mod history_pagination;
+mod html_writing;
 mod ia;
 mod imessage;
 mod jump;
@@ -64,7 +65,9 @@ mod lazy_media;
 mod link;
 mod list;
 mod loading;
+mod long_form;
 mod luau;
+mod machine_viewer;
 mod menus;
 mod next_steps;
 mod notices;
@@ -78,6 +81,7 @@ mod overlay;
 mod pane_menu;
 mod pane_name;
 mod pasted;
+mod pending_drafts;
 mod phases;
 mod pinned;
 mod prepared;
@@ -100,6 +104,7 @@ mod session;
 mod shared_drafts;
 mod shortcut_marks;
 mod shortcuts;
+mod sign_in;
 mod space_title;
 mod start;
 mod start_background;
@@ -108,6 +113,7 @@ mod start_resume;
 mod stop;
 mod streaming;
 mod subagents;
+mod suggestions;
 mod terminal_input;
 mod timeline;
 mod tool_glance;
@@ -144,6 +150,7 @@ const TYPED_HERE: sheprd_chat_protocol::Origin = sheprd_chat_protocol::Origin {
     guest: None,
     spoken: false,
     suggests: true,
+    shortcuts: Vec::new(),
 };
 
 fn epoch(n: u128) -> uuid::Uuid {

@@ -5,7 +5,7 @@
 //! Each visible chat pane gets its own sandboxed Luau [`Mod`] instance inside
 //! this worker (strictly bounded to [`MAX_PANES`]) so split panes keep
 //! independent fold/toggle state while mod authors write a plain
-//! `herdr.mod { watch = { "chat" }, ... }`.
+//! `sheprd.mod { watch = { "chat" }, ... }`.
 
 use sheprd_mods::{
     Chat, Data, Effect, Error, Limits, LogLine, Mod, Node, Place, Sources, Stamp, State,
@@ -748,7 +748,7 @@ impl RailWorker {
                         }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
-                            text: "herdr.run ignored: only a click or a palette command may run app commands".to_owned(),
+                            text: "sheprd.run ignored: only a click or a palette command may run app commands".to_owned(),
                         }),
                         Effect::ChatInspect(_)
                         | Effect::ChatStop(_)
@@ -767,11 +767,11 @@ impl RailWorker {
                         }
                         Effect::Timer { .. } => log.push(LogLine {
                             at: SystemTime::now(),
-                            text: format!("herdr.timer ignored: more than {MAX_TIMERS} pending"),
+                            text: format!("sheprd.timer ignored: more than {MAX_TIMERS} pending"),
                         }),
                         Effect::Send { .. } => log.push(LogLine {
                             at: SystemTime::now(),
-                            text: "herdr.send ignored: only a component in a chat message has a chat to send to".to_owned(),
+                            text: "sheprd.send ignored: only a component in a chat message has a chat to send to".to_owned(),
                         }),
                     }
                 }

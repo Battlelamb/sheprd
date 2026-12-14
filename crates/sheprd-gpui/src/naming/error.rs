@@ -13,6 +13,12 @@ pub enum Error {
     Core(#[source] sheprd_core_client::Error),
     #[error("Nothing has been said or shown here yet")]
     Empty,
+    #[error("{agent} gave no name, and Claude after it: {source}")]
+    Fallback {
+        agent: String,
+        #[source]
+        source: sheprd_client::one_shot::Error,
+    },
     #[error("The agent left before it answered")]
     Gone,
     #[error(transparent)]

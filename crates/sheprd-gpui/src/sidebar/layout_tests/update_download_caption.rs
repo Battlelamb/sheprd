@@ -53,13 +53,7 @@ fn verification_and_other_states_show_no_sizes() {
 // draws no caption goes first.
 #[gpui::test]
 fn the_download_caption_sits_under_the_bar(cx: &mut gpui::TestAppContext) {
-    let (fixture, cx) = cx.add_window_view(|window, cx| {
-        crate::bind_keys(cx);
-        let view = cx.new(|cx| fixture_window(window, cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
-        SidebarFixture(view)
-    });
-    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    let (view, cx) = crate::update_panel::update_fixture(cx);
     cx.simulate_resize(size(px(320.), px(480.)));
 
     draw_update_state(

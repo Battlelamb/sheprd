@@ -168,12 +168,24 @@ show_network_quality = false
 # and momentum; false scrolls by whole rows. Applications reading the mouse
 # always get whole rows. Also under Settings > General.
 smooth_scroll = true
+# Resting width of vertical scrollbar thumbs in logical pixels (2–12).
+# Hovering or dragging doubles the width up to 12. Config only.
+scrollbar_width = 6
+# Hover and grab area for vertical scrollbars in logical pixels (8–48).
+# Always fits the hover thumb plus its 2 px inset. Excludes terminal panes.
+scrollbar_grab_width = 16
 # Linux only: draw minimize, maximize, and close buttons at the right end of the
 # menu bar. When true the window needs no title bar from the window manager;
 # disable server-side decorations in your compositor or window manager settings.
 # On Wayland without server-side decorations (GNOME), buttons are always shown
 # regardless of this setting.
 # show_window_controls = true
+
+# Linux: run Sheprd through XWayland on a Wayland desktop to embed browser
+# tabs. Restart Sheprd to apply. Other apps on the same X11 display may
+# see all Sheprd windows and record keystrokes, including terminal passwords.
+use_xwayland = false
+
 # Linux and Windows: the row of menus at the top of the window, also under
 # Settings > General. false opens windows without it; Terminal > Toggle Menu
 # Bar, or a `toggle_menu_bar` binding, hides or shows it for the session. While
@@ -444,16 +456,20 @@ project_roots = []
 # Whether other open folders group themselves once two Git projects (or two
 # `<folder>_` names) are open beneath them. Default: true.
 # auto_workspace_groups = false
-# Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
+# Font family. Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
 # missing), "DejaVu Sans Mono" on Linux (or an installed monospace family such
 # as JetBrains Mono when DejaVu is missing).
 # family = "DejaVu Sans Mono"
+# Sidebar font size in logical pixels (8 to 48).
 size = 12
+# Sidebar fallback fonts, in order of preference. An empty list disables fallback.
 # fallback = ["Symbols Nerd Font Mono"]
 # Spacing written over the layout chosen above, in logical pixels. Each key
 # left out keeps the layout's own value. The indent is how far each nesting
 # level steps in: workspaces under their host, worktrees under their
-# repository. Bands: indent 0..=48, row_padding 0..=16, gap 0..=32,
+# repository. Left out, it narrows with the sidebar below 440 pixels wide,
+# so a narrow sidebar keeps room for names; set, it holds at every width.
+# Bands: indent 0..=48, row_padding 0..=16, gap 0..=32,
 # host_gap 0..=48. The superset and orca layouts copy another app's rows,
 # so row_padding does not reach them: superset spaces its rows by gap, and
 # orca keeps its own gap and padding. Both take indent and host_gap.
@@ -539,19 +555,23 @@ agent_title = false
 backend = false
 
 [tabs]
-# Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
+# Font family. Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
 # missing), "DejaVu Sans Mono" on Linux (or an installed monospace family such
 # as JetBrains Mono when DejaVu is missing).
 # family = "DejaVu Sans Mono"
+# Tab font size in logical pixels (8 to 48).
 size = 12
+# Tab fallback fonts, in order of preference. An empty list disables fallback.
 # fallback = ["Symbols Nerd Font Mono"]
 
 [terminal]
-# Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
+# Font family. Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
 # missing), "DejaVu Sans Mono" on Linux (or an installed monospace family such
 # as JetBrains Mono when DejaVu is missing).
 # family = "DejaVu Sans Mono"
+# Terminal font size in logical pixels (8 to 48).
 size = 14
+# Terminal fallback fonts, in order of preference. An empty list disables fallback.
 # fallback = ["Symbols Nerd Font Mono"]
 # Row height as a multiple of size, 1 to 2. Default 20/14 (about 1.43), which
 # is 20 logical pixels at size 14. Lower it for tighter rows. Only [terminal]
@@ -573,10 +593,12 @@ size = 14
 # padding_y = [4, 8]
 
 [ui]
-# Default: ".SystemUIFont" on macOS and Windows, "DejaVu Sans" on Linux (or an installed
+# Font family. Default: ".SystemUIFont" on macOS and Windows, "DejaVu Sans" on Linux (or an installed
 # sans family such as Noto Sans when DejaVu is missing).
 # family = "DejaVu Sans"
+# Interface font size in logical pixels (8 to 48).
 size = 12
+# Interface fallback fonts, in order of preference. An empty list disables fallback.
 # fallback = ["Symbols Nerd Font Mono"]
 
 # VS Code as a tab of a space's editor groups (macOS and Windows only),
@@ -620,6 +642,13 @@ size = 12
 # "opencode" (tinted blocks, finished tools on one line, like OpenCode).
 # The button in a chat's header steps through them.
 [chat]
+# layout = "timeline"
+# Wrap long lines in code blocks.
+# wrap_code = false
+# Number the lines in code blocks.
+# code_line_numbers = false
+# Alternate the background color of lines in code blocks.
+# code_stripes = false
 # Play bubble and screen effects in agent replies. Settings > Chat edits this.
 message_effects = true
 # How far a chat shakes when an agent's reply asks for attention with
@@ -633,7 +662,6 @@ message_effects = true
 # there is enough context (retrying up to 3 round trips if the agent replies NONE).
 # Customize the prompt in ~/.config/sheprd/chat-prompts/space-name.md. Settings > Chat edits this.
 # auto_rename_spaces = false
-# layout = "timeline"
 # Maximum reading-column width in logical pixels: 320–4000, or 0 for full width.
 # Settings > General offers a width slider and Full-width chat switch.
 # Command line: sheprd config set chat.max_width 0
@@ -827,6 +855,7 @@ message_effects = true
 # The image new containers start from, pinned to its digest when created. It
 # needs curl to install Herdr and git for checkouts.
 # image = "buildpack-deps:bookworm"
+# Limits on CPU cores, memory and process count for each new container.
 # cpus = 4
 # memory = "8g"
 # pids_limit = 4096
@@ -883,6 +912,7 @@ message_effects = true
 # setup = """
 # git config --global pull.rebase true
 # """
+# Override the list of agents installed on new Coder workspaces.
 # [cloud.coder]
 # agents = []
 
@@ -1016,7 +1046,7 @@ message_effects = true
 # (read over SSH for a remote host, and never copied off it), or a key or
 # cookie set below on this machine.
 # [usage]
-# Also under Settings > Status bar.
+# Show plan usage in the status bar. Also under Settings > Status bar.
 # show = true
 # Daemon toolbar segments, including plugin usage percentages; independent of show.
 # topbar = true

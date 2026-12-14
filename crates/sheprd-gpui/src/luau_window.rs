@@ -26,6 +26,7 @@ mod budget;
 mod details;
 mod layouts;
 mod native_region;
+mod new_worktree;
 mod theme;
 
 /// Moonframe's name for the app, which names its folders: `~/.config/sheprd`
@@ -136,6 +137,7 @@ struct Feeds {
     device_load: Feed,
     load: Feed,
     main: Feed,
+    new_worktree: Feed,
     theme: Feed,
 }
 
@@ -145,6 +147,7 @@ struct Published {
     device_load: Option<Value>,
     load: Option<Value>,
     main: Option<Value>,
+    new_worktree: Option<Value>,
     theme: Option<Value>,
 }
 
@@ -167,8 +170,11 @@ impl Feeds {
             .offer(&mut last.device_load, state.device_load);
         let load = self.load.offer(&mut last.load, state.load);
         let main = self.main.offer(&mut last.main, state.main);
+        let new_worktree = self
+            .new_worktree
+            .offer(&mut last.new_worktree, state.new_worktree);
         let theme = self.theme.offer(&mut last.theme, state.theme);
-        device_load && load && main && theme
+        device_load && load && main && new_worktree && theme
     }
 }
 
@@ -275,6 +281,7 @@ fn action(message: &Data) -> Option<Action> {
         })
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
         .or_else(|| main_ci(message))
+        .or_else(|| new_worktree::action(message))
         .or_else(|| text("usage").map(Action::Usage))
         .or_else(|| flag("usage_refresh").map(|_| Action::UsageRefresh))
 }
@@ -349,6 +356,9 @@ struct Shared {
     host_region: bool,
     /// Ensures `take_actions` and `publish_state` are spawned once per window.
     services_started: bool,
+    /// Whether the layout draws the new worktree dialog's form, read before
+    /// the event loop; see `new_worktree::layout_draws`.
+    new_worktree: bool,
     startup: Option<Startup>,
     /// Told the window changed, or a provider started.
     wake: Sender<()>,
@@ -362,6 +372,8 @@ struct Shared {
 pub(crate) fn wanted(args: &[std::ffi::OsString], chosen: impl FnOnce() -> bool) -> bool {
     match args {
         [] => chosen(),
+        // A second app beside the running one opens the same window.
+        [only] if only == crate::instance::NEW_INSTANCE => chosen(),
         [first, ..] => first == "--check",
     }
 }
@@ -430,15 +442,17 @@ pub(crate) fn run() -> ExitCode {
         device_load: Feed::new(wake.clone()),
         load: Feed::new(wake.clone()),
         main: Feed::new(wake.clone()),
+        new_worktree: Feed::new(wake.clone()),
         theme: Feed::new(wake.clone()),
     };
     let bridge = Bridge {
         actions,
         feed: feeds.main.clone(),
     };
-    let (device_load, load, theme) = (
+    let (device_load, load, new_worktree, theme) = (
         feeds.device_load.clone(),
         feeds.load.clone(),
+        feeds.new_worktree.clone(),
         feeds.theme.clone(),
     );
     let shared = Rc::new(RefCell::new(Shared {
@@ -447,6 +461,7 @@ pub(crate) fn run() -> ExitCode {
         host: None,
         host_region: false,
         services_started: false,
+        new_worktree: new_worktree::layout_draws(),
         startup: Some(startup),
         wake,
         woken,
@@ -483,7 +498,11 @@ pub(crate) fn run() -> ExitCode {
         .native("sheprd_device_load", move || device_load.clone())
         .native("sheprd_layouts", move || layouts.clone())
         .native("sheprd_load", move || load.clone())
+        .native("sheprd_new_worktree", move || new_worktree.clone())
         .native("sheprd_theme", move || theme.clone())
+        .view("worktree_window", |init, _, _| {
+            new_worktree::Lifecycle::new(init)
+        })
         .view("sheprd", move |init: &ViewInit, window, cx| {
             SheprdRegion::new(init, &shared, window, cx)
         })
@@ -517,6 +536,7 @@ impl SheprdRegion {
         let region = match name {
             Some("activity") => Some(Region::ActivityBar),
             Some("activity_editor") => Some(Region::ActivityBarWithEditor),
+            Some("worktree_listing") => Some(Region::WorktreeListing),
             Some("worktrees") => Some(Region::Worktrees),
             Some("agents") => Some(Region::Agents),
             Some("sidebar_actions") => Some(Region::SidebarActions),
@@ -525,6 +545,7 @@ impl SheprdRegion {
             Some("full_header") => Some(Region::FullHeader),
             Some("header") => Some(Region::Header),
             Some("menu_bar") => Some(Region::MenuBar),
+            Some("panel") => Some(Region::Panel),
             Some("sidebar") => Some(Region::Sidebar),
             Some("sidebar_title") => Some(Region::SidebarTitle),
             Some("status") => Some(Region::StatusBar),
@@ -584,6 +605,7 @@ impl SheprdRegion {
                         ("height", f64::from(sizes.height).into()),
                         ("left", f64::from(sizes.left).into()),
                         ("menu_bar", f64::from(sizes.menu_bar).into()),
+                        ("panel", f64::from(sizes.panel).into()),
                         ("sidebar_region", sizes.sidebar_region.into()),
                         ("zen", sizes.zen.into()),
                         ("sidebar_title", f64::from(sizes.sidebar_title).into()),
@@ -748,7 +770,9 @@ fn host(shared: &RefCell<Shared>, window: &mut Window, cx: &mut App) -> Host {
             // its menus (a layout picked, the language) rebuild Moonframe's bar.
             crate::embed::keep_menus(moonframe::refresh_menus, cx);
             cx.bind_keys(terminal_keys());
-            Host::new(startup.take(), window, cx)
+            let host = Host::new(startup.take(), window, cx);
+            host.draw_new_worktree(shared.new_worktree, cx);
+            host
         })
         .clone()
 }

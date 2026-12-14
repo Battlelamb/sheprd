@@ -107,10 +107,11 @@ impl SheprdWindow {
         let theme = &self.theme;
         let small = self.chat_small_text();
         let active = theme.active;
-        let open = chat.rail_state.is_panel_open(state_id);
+        let starts_open = !self.chat_rail_folded.contains(&drag_key);
+        let open = chat.rail_state.is_panel_open(state_id, starts_open);
         let pane_id = chat.target.pane_id.clone();
         let title = safe_text(&panel.title, 160);
-        let drag = RailSectionDrag::new(&pane_id, drag_key, title.clone(), theme);
+        let drag = RailSectionDrag::new(&pane_id, drag_key.clone(), title.clone(), theme);
 
         let toggle_pane = pane_id.clone();
         let toggle_id = state_id.to_owned();
@@ -161,7 +162,8 @@ impl SheprdWindow {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 if let Some(chat) = this.chats.pane_mut(&toggle_pane) {
-                    chat.rail_state.toggle_panel(&toggle_id);
+                    let open = chat.rail_state.toggle_panel(&toggle_id);
+                    this.remember_rail_fold(&drag_key, open);
                 }
                 cx.notify();
             }));
@@ -227,10 +229,16 @@ impl SheprdWindow {
 
     /// A `send` button's confirmed prompt, which showed in full above the
     /// confirmation, goes to the agent as the user's next turn, queued while
-    /// it works. It says so only once the chat took it.
-    pub(super) fn send_rail_prompt(&mut self, pane_id: &str, prompt: &str, cx: &mut Context<Self>) {
-        let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin()) else {
-            return;
+    /// it works. It says so only once the chat took it, and returns whether
+    /// it did.
+    pub(crate) fn send_rail_prompt(
+        &mut self,
+        pane_id: &str,
+        prompt: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin(cx)) else {
+            return false;
         };
         self.chat_send(
             pane_id,
@@ -242,10 +250,12 @@ impl SheprdWindow {
             cx,
         );
         let refused = self.chats.pane(pane_id).and_then(|chat| chat.error.clone());
+        let taken = refused.is_none();
         let flash = match refused {
             None => Flash::success(fl!("chat-rail-sent")),
             Some(error) => Flash::warning(fl!("chat-rail-send-failed", error = error.to_string())),
         };
         self.show_flash(flash, cx);
+        taken
     }
 }

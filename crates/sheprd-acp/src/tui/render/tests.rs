@@ -58,6 +58,7 @@ fn busy() -> View {
         title: "Run cargo test -p parser".to_owned(),
     }];
     transcript.queued = vec![Queued {
+        edit_token: None,
         guest: None,
         attachments: Vec::new(),
         id: sheprd_chat_protocol::CommandId::random(),
@@ -117,6 +118,7 @@ fn empty(clients: u32) -> View {
     transcript.status = Status::Idle;
     transcript.clients = clients;
     transcript.session = Some(sheprd_chat_protocol::SessionInfo {
+        restored_entries: Default::default(),
         can_steer: false,
         continued: None,
         cwd: Some("/srv/projects/parser".to_owned()),

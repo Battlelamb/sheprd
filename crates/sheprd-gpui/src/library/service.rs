@@ -3,11 +3,16 @@
 //! machine, and every window learns of a change by its sequence. Copies stay
 //! on the machine they were made on until someone opens one.
 use super::Error;
-use crate::{teleport::Host, traces::replication::Wanted};
+use crate::{
+    chat::visual::{self, Drawn},
+    teleport::Host,
+    traces::replication::Wanted,
+};
 use sheprd_client::ScriptLimits;
 use sheprd_library::{Item, Library, MAX_COPY, Purged, sync};
 use std::{
     collections::BTreeMap,
+    io::Read as _,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock, PoisonError,
@@ -25,6 +30,8 @@ const RETRY: Duration = Duration::from_secs(300);
 const IDLE: Duration = Duration::from_secs(30);
 /// Pages read by one job.
 const ROUNDS: usize = 8;
+/// The largest picture file read to be shown in a chat.
+const MAX_PICTURE: u64 = 128 * 1024 * 1024;
 const TICK: Duration = Duration::from_secs(1);
 
 struct Peer {
@@ -343,8 +350,43 @@ fn pull(path: &Path, host: &Host, route: &str, cancelled: &AtomicBool) -> Result
 /// own machine when it is not here. Blocks.
 pub(super) fn file(path: &Path, remotes: &[Remote], item: &Item) -> Result<PathBuf, Error> {
     let mut library = Library::open(path)?;
+    held(&mut library, remotes, item, &AtomicBool::new(false))?;
+    Ok(library.named_file(item.id)?)
+}
+
+/// The picture `item` at its full size, fetched as [`file`] is, unless
+/// `cancelled` is set before it is decoded. Blocks.
+pub(super) fn picture(
+    path: &Path,
+    remotes: &[Remote],
+    item: &Item,
+    cancelled: &AtomicBool,
+) -> Result<Drawn, Error> {
+    let file = held(&mut Library::open(path)?, remotes, item, cancelled)?;
+    let file = std::fs::File::open(file).map_err(Error::Read)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PICTURE + 1)
+        .read_to_end(&mut bytes)
+        .map_err(Error::Read)?;
+    if bytes.len() as u64 > MAX_PICTURE {
+        return Err(Error::Read(std::io::ErrorKind::FileTooLarge.into()));
+    }
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    Ok(visual::decode_file(bytes)?)
+}
+
+/// The library's own file for `item`, fetched from its own machine when it
+/// is not here.
+fn held(
+    library: &mut Library,
+    remotes: &[Remote],
+    item: &Item,
+    cancelled: &AtomicBool,
+) -> Result<PathBuf, Error> {
     match library.file(item.id) {
-        Ok(_) => {}
+        Ok((_, path)) => Ok(path),
         Err(sheprd_library::Error::OnHost { host }) => {
             let remote = library
                 .routes_to(&item.host.id)?
@@ -361,13 +403,12 @@ pub(super) fn file(path: &Path, remotes: &[Remote], item: &Item) -> Result<PathB
                 &remote.host,
                 &format!("fetch {}", item.id),
                 MAX_COPY,
-                &AtomicBool::new(false),
+                cancelled,
             )?;
-            library.add_copy(item.id, &bytes)?;
+            Ok(library.add_copy(item.id, &bytes)?)
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => Err(error.into()),
     }
-    Ok(library.named_file(item.id)?)
 }
 
 /// What one machine's purge removed, or would; `None` names this computer.

@@ -55,6 +55,8 @@ mod dormant_rows;
 #[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
+mod elastic_indent;
+#[cfg(test)]
 mod favorite_agents;
 #[cfg(test)]
 mod fixture_window;
@@ -98,6 +100,8 @@ mod nested_agent_tab_names;
 mod nested_agents;
 #[cfg(test)]
 mod nested_tab_reorder;
+#[cfg(test)]
+mod older_rows;
 #[cfg(test)]
 mod other_device_prs;
 #[cfg(test)]
@@ -197,6 +201,11 @@ struct TextColors(std::collections::BTreeMap<String, gpui::Hsla>);
 #[cfg(test)]
 impl Global for TextColors {}
 
+/// The native driver has no VisualTestContext to look up the icon button.
+#[derive(Default)]
+pub(crate) struct AccountClose(pub Option<Bounds<Pixels>>);
+impl Global for AccountClose {}
+
 #[derive(Default)]
 pub(crate) struct PaintedProbes(
     pub std::collections::BTreeMap<String, PaintedText>,
@@ -244,13 +253,6 @@ pub(crate) struct PaintedText {
 // Delegate every phase to the production SharedString element. Native checks
 // inspect the glyph stream used by paint, not just the cached backing string.
 pub(crate) struct ProbeText(pub SharedString);
-
-impl IntoElement for ProbeText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 
 impl Element for ProbeText {
     type RequestLayoutState = TextLayout;
@@ -456,7 +458,7 @@ impl PaintedText {
         scale: f32,
     ) -> Result<()> {
         let near = |actual, expected| within_device_pixel(actual, expected, scale);
-        let look = super::layout::for_mode(mode);
+        let look = super::layout::for_mode(mode).fit(super::SIDEBAR_WIDTH);
         let layout = look.density;
         // Menu labels share text keys, and retained paint probes can still
         // describe the previous layout. Compute the sidebar column directly.
@@ -657,8 +659,7 @@ pub(crate) fn draw_update_state(
 ) -> (Bounds<Pixels>, Option<Bounds<Pixels>>) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.open_app_update(false, window, cx);
-            view.update_preview = Some(state.clone());
+            view.update_window.present(Some(state.clone()));
             cx.notify();
         });
         full_draw(window, cx).clear(cx);

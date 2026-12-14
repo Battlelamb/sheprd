@@ -363,6 +363,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     let mut browser_tabs = state.browser_tabs.subscribe();
     let mut machines = state.machines.subscribe();
     let mut displays = state.displays.subscribe();
+    let mut secrets = state.vault.commands.watch();
     let mut load = state.load.clone();
     let mut tags = state.tags.subscribe();
     let mut shortcuts = state.shortcuts.subscribe();
@@ -396,6 +397,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
                 changed = browser_tabs.changed() => if changed.is_err() { return } else { break },
                 changed = machines.changed() => if changed.is_err() { return } else { break },
                 changed = displays.changed() => if changed.is_err() { return } else { break },
+                changed = secrets.changed() => if changed.is_err() { return } else { break },
                 changed = tags.changed() => if changed.is_err() { return } else { break },
                 changed = shortcuts.changed() => if changed.is_err() { return } else { break },
                 changed = recent_workspace.changed() => if changed.is_err() { return } else { break },
@@ -421,7 +423,8 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
 fn for_phone(event: Event, drafts: bool, auth: bool, link: &Chat) -> Event {
     match event {
         Event::Change { change, cursor }
-            if (!drafts && matches!(*change, Change::Draft { .. }))
+            if matches!(*change, Change::Inbox { .. })
+                || (!drafts && matches!(*change, Change::Draft { .. }))
                 || (!auth && matches!(*change, Change::Auth { .. })) =>
         {
             let count = link.read(|transcript| transcript.clients);

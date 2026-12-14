@@ -126,6 +126,7 @@ impl Supervisor {
         supervisor.display_frames.running += 1;
 
         let route = match ask.host.as_deref() {
+            None if crate::display::simulator::attached(&ask.target, cx) => None,
             None => Some(crate::chat::Route::Local),
             Some(key) => live::route_for_key(key, cx),
         };

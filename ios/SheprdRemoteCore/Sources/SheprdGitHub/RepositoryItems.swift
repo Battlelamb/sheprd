@@ -47,21 +47,8 @@ public struct RepositoryItem: Hashable, Sendable, Identifiable {
 
     /// Lowercase ASCII letters and digits, every other run one dash, at
     /// most `limit` long, as the desktop's `slug`.
-    static func slug(_ text: String, limit: Int) -> String {
-        var slug = ""
-        var lastWasDash = false
-        for scalar in text.unicodeScalars {
-            if slug.count >= limit { break }
-            if scalar.isASCII, CharacterSet.alphanumerics.contains(scalar) {
-                slug.append(Character(scalar).lowercased())
-                lastWasDash = false
-            } else if !lastWasDash, !slug.isEmpty {
-                slug.append("-")
-                lastWasDash = true
-            }
-        }
-        while slug.hasSuffix("-") { slug.removeLast() }
-        return slug
+    public static func slug(_ text: String, limit: Int) -> String {
+        NewWorkspaceRequest.branchSlug(text, limit: limit)
     }
 }
 

@@ -6,6 +6,7 @@ import SwiftUI
 /// to merge with before it does.
 struct PullRequestMergeSection: View {
     let detail: PullRequestDetail
+    let login: String?
     let merging: Bool
     let error: String?
     /// Merges, with the chosen method, the detail as it read when the dialog opened.
@@ -62,6 +63,9 @@ struct PullRequestMergeSection: View {
             }
             // A push read while the dialog is open closes it, so what was
             // confirmed is always what was shown.
+            .onChange(of: login) { confirmed = nil }
+            .onChange(of: detail.baseRef) { confirmed = nil }
+            .onChange(of: detail.merge?.baseOid) { confirmed = nil }
             .onChange(of: detail.merge?.headOid) { _, head in
                 if head != confirmed?.merge?.headOid { confirmed = nil }
             }
@@ -69,7 +73,9 @@ struct PullRequestMergeSection: View {
     }
 
     private var confirmTitle: String {
-        detail.baseRef.isEmpty ? "Merge #\(detail.number)?" : "Merge #\(detail.number) into \(detail.baseRef)?"
+        let account = login.map { "@\($0) · " } ?? ""
+        let revision = String(detail.merge?.headOid.prefix(10) ?? "")
+        return account + detail.repository + " · " + revision + "\n" + (detail.baseRef.isEmpty ? "Merge #\(detail.number)?" : "Merge #\(detail.number) into \(detail.baseRef)?")
     }
 
     @ViewBuilder private var status: some View {

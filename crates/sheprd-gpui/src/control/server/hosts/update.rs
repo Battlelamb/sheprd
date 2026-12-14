@@ -42,7 +42,7 @@ pub(super) fn ask(
     let Some(machine) = machine else {
         return Response::error(
             ErrorCode::Unsupported,
-            "This computer's Sheprd updates from its own update dialog; \
+            "Update this computer from the App Updates window. \
              `sheprd update` checks it",
         );
     };

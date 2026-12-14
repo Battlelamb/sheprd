@@ -3,15 +3,19 @@ sheprd-automate: scheduled and manual scripts for Sheprd
 
 Writing scripts:
   check FILE                 Load a script and print its plan, or what is wrong
+  check-draft NAME           Plan Luau from stdin without saving or running it
   steps                      List the steps a script can call
+                             chat_task targets one checkout or native chat.
+                             Disable its script to stop a linked PR watch.
   samples                    List built-in sample automations
-  install-sample ID --repo PATH
-                             Copy a sample script into PATH/.herdr/automations and register it
+  install-sample ID [--repo PATH]
+                             Copy a sample into PATH/.herdr/automations and register PATH,
+                             or into the personal folder to run on every registered repository
 
 Running them on this host:
   approve FILE [--hash H]    Approve a script's exact text after reading its plan
   status | list              Scripts, their state and next firing, recent runs
-  run-now SCRIPT [--trigger NAME|N] [--space ID|PATH... | --pane ID... | --pr [REPO#]N... | --issue [REPO#]N... | --repo PATH... | --file PATH...]
+  run-now SCRIPT [--trigger NAME|N] [--space ID|PATH... | --confirmed-space JSON | --pane ID... | --pr [REPO#]N... | --issue [REPO#]N... | --repo PATH... | --file PATH...]
                              Start a trigger or action by hand on 1..N items
   pause|resume SCRIPT|--all  Stop or restart scheduling
   disable|enable SCRIPT      Turn a script off or back on
@@ -24,8 +28,10 @@ Running them on this host:
                              Tokens, CPU and memory
   personal put|remove NAME [--sha256 H]
                              Write (from stdin) or remove a synced personal script
+  caps tokens-per-day N       Cap the tokens all scripts on this host use per day
   repo add|remove|list [PATH]
-                             Repositories whose .herdr/automations are loaded
+                             Repositories automations run on: their .herdr/automations
+                             are loaded, and personal scripts go through them
   watch                      A live dashboard; Ctrl-C to leave
 
 The daemon:

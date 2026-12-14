@@ -65,6 +65,8 @@ pub(super) struct Settings {
     pub(super) remove_merged_worktrees: Option<bool>,
     #[cfg(feature = "reviews")]
     pub(super) reviews: Option<ReviewsConfig>,
+    pub(super) scrollbar_grab_width: ScrollbarGrabWidth,
+    pub(super) scrollbar_width: ScrollbarWidth,
     pub(super) show_agents: Option<bool>,
     pub(super) show_agents_header: Option<bool>,
     pub(super) show_changes_panel: Option<bool>,
@@ -99,6 +101,7 @@ pub(super) struct Settings {
     pub(super) undo_close_tab: undo_close::UndoCloseTabSettings,
     pub(super) updates: UpdatesConfig,
     pub(super) usage: crate::usage::UsageConfig,
+    pub(super) use_xwayland: bool,
     pub(super) worktrees: worktrees::WorktreeSettings,
     pub(super) zen: zen::ZenSettings,
     // keep-sorted end

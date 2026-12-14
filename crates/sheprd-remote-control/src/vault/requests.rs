@@ -1,16 +1,17 @@
 //! The secret requests waiting in this computer's chats: each `:::secret`
-//! block (`docs/rich-chat.md`) with no receipt after it.
+//! block (`docs/rich-chat.md`) with no receipt after it, and each `sheprd
+//! modal secret` card Sheprd has open for one.
 
-use super::now_secs;
+use super::{now_secs, receipts::Note};
 use crate::{
-    control::vault::{Request, Source},
+    control::vault::{CommandRequest, Request, Source},
     push::directives::prose,
     web::State,
 };
 use sha2::{Digest as _, Sha256};
 use sheprd_chat_protocol::{EntryKind, Transcript};
 use sheprd_credentials::writer::{self, Destination};
-use std::fmt::Write as _;
+use std::{fmt::Write as _, time::Instant};
 
 /// The most requests listed; the rest wait until some are answered.
 const MAX_PENDING: usize = 64;
@@ -48,6 +49,7 @@ pub(crate) fn pending(state: &State) -> Vec<Pending> {
     checkouts.want();
     let repositories = checkouts.current();
     let layout = state.hub.layout();
+    let commands = state.vault.commands.open(Instant::now());
     let mut pending = Vec::new();
     for workspace in &layout.workspaces {
         // A folder inside WSL is not this computer's to write.
@@ -68,8 +70,17 @@ pub(crate) fn pending(state: &State) -> Vec<Pending> {
                 continue;
             }
             let endpoint = row.endpoint.to_string();
-            for open in chat.read(open) {
+            let blocks = chat.read(open).into_iter().map(|open| {
                 let id = id(&[&row.pane, &endpoint], open.entry, open.index);
+                (id, open.block, Source::Chat)
+            });
+            // A viewer's transcript takes no receipt.
+            let writable = !chat.read(|transcript| transcript.read_only);
+            let commands = commands
+                .iter()
+                .filter(|command| writable && command.endpoint == row.endpoint)
+                .filter_map(|command| Some((command.id.clone(), run(command)?, Source::Command)));
+            for (id, block, source) in blocks.chain(commands) {
                 if state.vault.is_answered(&id) {
                     continue;
                 }
@@ -79,7 +90,7 @@ pub(crate) fn pending(state: &State) -> Vec<Pending> {
                     dest,
                     destination,
                     reason,
-                } = open.block;
+                } = block;
                 pending.push(Pending {
                     wire: Request {
                         id,
@@ -92,7 +103,7 @@ pub(crate) fn pending(state: &State) -> Vec<Pending> {
                         dest,
                         title,
                         reason,
-                        source: Source::Chat,
+                        source,
                         created: 0,
                     },
                     destination,
@@ -132,8 +143,9 @@ impl Standing {
     }
 }
 
-/// How request `request` of the chat in `pane` stands.
-pub(super) fn standing(state: &State, pane: &str, request: &str) -> Standing {
+/// How the request `note` answers stands in its chat.
+pub(super) fn standing(state: &State, note: &Note) -> Standing {
+    let pane = note.pane.as_str();
     let layout = state.hub.layout();
     let Some((_, row)) = layout.chat(pane) else {
         // Nothing is listed while Herdr itself is away.
@@ -147,10 +159,14 @@ pub(super) fn standing(state: &State, pane: &str, request: &str) -> Standing {
         return Standing::Away;
     };
     let endpoint = row.endpoint.to_string();
-    let waits = chat
-        .read(open)
-        .iter()
-        .any(|open| id(&[pane, &endpoint], open.entry, open.index) == request);
+    let waits = match &note.command {
+        None => chat
+            .read(open)
+            .iter()
+            .any(|open| id(&[pane, &endpoint], open.entry, open.index) == note.request),
+        Some(command) if command.endpoint != endpoint => return Standing::Gone,
+        Some(command) => !chat.read(|transcript| command.told(transcript)),
+    };
     if waits {
         Standing::Open
     } else {
@@ -192,6 +208,18 @@ fn open(transcript: &Transcript) -> Vec<Open> {
         answer(&mut open, &queued.text);
     }
     open
+}
+
+/// What `sheprd modal secret` asked, if its key and destination are valid.
+fn run(command: &CommandRequest) -> Option<Block> {
+    writer::validate_key(&command.key).ok()?;
+    Some(Block {
+        title: clip(&command.title, MAX_TITLE),
+        key: command.key.clone(),
+        dest: command.dest.clone(),
+        destination: writer::parse_destination(&command.dest).ok()?,
+        reason: clip(command.reason.trim(), MAX_REASON),
+    })
 }
 
 /// The closed `:::secret` blocks of `text`, outside code, that name a valid

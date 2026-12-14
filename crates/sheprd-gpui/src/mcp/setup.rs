@@ -64,7 +64,7 @@ impl Shell {
 
 /// The configuration `client` reads, starting `executable mcp`, with any
 /// command quoted for this platform's shell.
-pub(super) fn snippet(client: McpClient, executable: &Path) -> String {
+pub(crate) fn snippet(client: McpClient, executable: &Path) -> String {
     snippet_for(client, executable, Shell::CURRENT)
 }
 
@@ -95,4 +95,24 @@ fn posix_quote(text: &str) -> String {
         return text.to_owned();
     }
     format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// The gateway is independent from the app-control server.
+pub(crate) fn gateway(client: McpClient) -> Option<String> {
+    let executable = crate::agent_skill::executable()?;
+    let command = executable.to_string_lossy();
+    Some(match client {
+        McpClient::ClaudeCode => format!(
+            "claude mcp add sheprd-gateway -- {} mcp gateway",
+            Shell::CURRENT.quote(&command)
+        ),
+        McpClient::Codex => format!(
+            "[mcp_servers.sheprd-gateway]\ncommand = {}\nargs = [\"mcp\", \"gateway\"]",
+            json!(command)
+        ),
+        McpClient::ClaudeDesktop | McpClient::Cursor => {
+            json!({"mcpServers":{"sheprd-gateway":{"command":command,"args":["mcp","gateway"]}}})
+                .to_string()
+        }
+    })
 }

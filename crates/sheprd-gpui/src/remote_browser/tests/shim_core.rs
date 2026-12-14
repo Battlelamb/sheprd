@@ -32,7 +32,12 @@ fn run_in(args: &[&str], cwd: Option<&std::path::Path>) -> (tempfile::TempDir, O
         .arg(home.path().join("herdr-gpui"))
         .args(args)
         .env_clear()
-        .env("PATH", "/usr/bin:/bin")
+        // Never an installed herdr-core, which would answer for the
+        // fixture in `~/.local/bin`.
+        .env(
+            "PATH",
+            crate::test_system_path::without_installed(home.path()).unwrap(),
+        )
         .env("HOME", home.path())
         .env("HC_TERMINAL_ID", "t3")
         .output()

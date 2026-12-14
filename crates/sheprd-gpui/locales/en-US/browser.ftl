@@ -2,6 +2,7 @@
 # workspace's terminals.
 
 browser-unsupported = Browser tabs need macOS, Windows, or Linux on X11
+browser-xwayland-hint = For browser tabs, enable “Browser tabs on Wayland” in Settings → General and restart Sheprd.
 browser-no-pages = Embedded pages need macOS, Windows, or Linux on X11
 browser-open-workspace-first = Open a workspace first
 browser-too-many-tabs = Too many browser tabs are open
@@ -32,7 +33,7 @@ browser-tab-terminal = Terminal
 browser-tab-machine = { $name }
 
 # Confirmation card when a local page opened in the system browser calls
-# `herdr.send(...)`. The page cannot confirm or send on its own.
+# `sheprd.send(...)`. The page cannot confirm or send on its own.
 # $summary is the one-line summary the page sent.
 browser-loopback-result-title = The page sent a result: { $summary }
 browser-loopback-result-title-empty = The page sent a result
@@ -46,3 +47,19 @@ browser-loopback-result-kept = Kept result for agent
 browser-loopback-result-copied = Result copied
 # Shown when more than one page result is waiting for confirmation.
 browser-loopback-result-queued = 1 of { $count }
+
+browser-phone-request = { $device } wants to see this signed-in tab
+browser-phone-watching = { $device } is watching this tab
+browser-phone-claim = Allow { $device } to control this tab?
+browser-phone-control = { $device } is controlling this tab
+browser-phone-allow = Allow once
+browser-phone-stop = Stop
+browser-phone-in-use = Stop phone control to use this page here.
+browser-phone-pending-label = Phone request · { $title }
+browser-phone-watch-label = Sharing · { $title }
+browser-phone-label = Phone control · { $title }
+
+browser-simulator-view-request = { $phone } wants to watch { $target } including everything on its screen.
+browser-simulator-claim-request = Allow { $phone } to control { $target } and pause agent input?
+browser-simulator-watching = { $phone } is watching { $target }
+browser-simulator-control = { $phone } controls { $target } · Agent input paused

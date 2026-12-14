@@ -1,4 +1,5 @@
 use super::*;
+use crate::path_extent::path_extent;
 
 #[test]
 fn separator_shapes_reach_the_cell_edges_at_fractional_sizes() -> anyhow::Result<()> {
@@ -16,13 +17,9 @@ fn separator_shapes_reach_the_cell_edges_at_fractional_sizes() -> anyhow::Result
             (point(px(0.5), px(20.5)), point(px(10.5), px(40.5))),
         ] {
             let path = shape.path(top_left, bottom_right)?;
-            assert_eq!(path.bounds.origin, top_left, "{symbol}");
-            assert_eq!(
-                path.bounds.origin + point(path.bounds.size.width, path.bounds.size.height),
-                bottom_right,
-                "{symbol}"
-            );
-            assert!(!path.vertices.is_empty());
+            let extent = path_extent(&path);
+            assert_eq!(extent.origin, top_left, "{symbol}");
+            assert_eq!(extent.bottom_right(), bottom_right, "{symbol}");
         }
     }
     for symbol in [
@@ -60,8 +57,9 @@ fn separator_paths_match_gpui_backgrounds_at_half_device_pixels(cx: &mut gpui::T
                     let Ok(path) = CellSeparator::LeftRound.path(near, far) else {
                         panic!("simple cap path must tessellate");
                     };
-                    assert_eq!(path.bounds.left(), px(offset.trunc() / scale));
-                    painted.borrow_mut().push(path.bounds.scale(scale));
+                    let extent = path_extent(&path);
+                    assert_eq!(extent.left(), px(offset.trunc() / scale));
+                    painted.borrow_mut().push(extent.scale(scale));
                 }
             },
         )

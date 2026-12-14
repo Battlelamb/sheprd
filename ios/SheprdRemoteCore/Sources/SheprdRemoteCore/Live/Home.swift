@@ -47,6 +47,15 @@ public struct Home: Codable, Hashable, Sendable {
     public var machines: [Machine]?
     /// Active remote host displays and ADB-connected Android devices; older computers leave it out.
     public var displays: [Display]?
+    public var simulators: [LiveDevice]?
+    /// Secrets that commands run in chats there ask for, which no transcript
+    /// shows; older computers leave them out.
+    public var secrets: [Secret]?
+
+    /// The secrets commands ask for in the chat in `pane`.
+    public func secrets(forPane pane: String) -> [Secret] {
+        (secrets ?? []).filter { $0.pane == pane }
+    }
 
     /// Active virtual machines, empty from older computers.
     public var activeMachines: [Machine] { machines ?? [] }
@@ -86,7 +95,7 @@ public struct Home: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, signatures
+        case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays, secrets, signatures
         case shortcutsMs = "shortcuts_ms"
         case recentWorkspace = "recent_workspace"
         case githubHosts = "github_hosts"
@@ -243,6 +252,36 @@ public struct Home: Codable, Hashable, Sendable {
         }
     }
 
+    /// A secret `sheprd modal secret` asks for in the chat in `pane`.
+    public struct Secret: Codable, Hashable, Sendable, Identifiable {
+        public var id: String
+        public var pane: String
+        public var key: String
+        public var dest: String
+        public var title: String
+
+        public init(id: String, pane: String, key: String, dest: String, title: String) {
+            self.id = id
+            self.pane = pane
+            self.key = key
+            self.dest = dest
+            self.title = title
+        }
+
+        /// What its card shows, as a `:::secret` block's does.
+        public var interaction: AgentInteraction {
+            AgentInteraction(
+                directive: .secret,
+                scope: .window,
+                title: title,
+                body: "",
+                cue: nil,
+                autoClear: true,
+                payload: .secret(key: key, dest: dest, saveKeychain: false)
+            )
+        }
+    }
+
     /// A computer's tags and when they were last edited, also the body and
     /// answer of `PUT /api/v2/tags`.
     public struct Tags: Codable, Hashable, Sendable {
@@ -274,9 +313,27 @@ public struct Home: Codable, Hashable, Sendable {
         public var memory: Int
         /// Total memory in bytes.
         public var memoryBytes: Int64? = nil
+        /// The volume holding the computer's home folder, when reported.
+        public var disk: Disk? = nil
+
+        public struct Disk: Codable, Hashable, Sendable {
+            public var available: Int64
+            public var total: Int64
+
+            /// Reserve 100% for a disk with no space left.
+            public var usedPercent: Int? {
+                guard total > 0, (0...total).contains(available) else { return nil }
+                if available == 0 { return 100 }
+                return min(99, Int(Double(total - available) * 100 / Double(total)))
+            }
+
+            public var freeSpace: String {
+                ByteCountFormatter.string(fromByteCount: available, countStyle: .file)
+            }
+        }
 
         enum CodingKeys: String, CodingKey {
-            case cores, cpu, memory
+            case cores, cpu, memory, disk
             case load5Tenths = "load5_tenths"
             case memoryBytes = "memory_bytes"
         }
@@ -374,6 +431,7 @@ public struct Home: Codable, Hashable, Sendable {
 
     public struct ChatRow: Codable, Hashable, Sendable, Identifiable {
         public var labels: [String]? = nil
+        public var labelTarget: String? = nil
         public var pane: String
         public var tab: String
         public var title: String
@@ -394,6 +452,11 @@ public struct Home: Codable, Hashable, Sendable {
 
         public var id: String { pane }
 
+        enum CodingKeys: String, CodingKey {
+            case labels, pane, tab, title, agent, status, favorite, unread, backend, summary
+            case labelTarget = "label_target"
+        }
+
         /// The backend as the desktop names it, such as `Herdr 2`; a
         /// backend this app does not know shows as sent.
         public var backendName: String? {
@@ -410,6 +473,9 @@ public struct Home: Codable, Hashable, Sendable {
 
     /// A chat as a row shows it, from the daemon's live transcript.
     public struct Summary: Codable, Hashable, Sendable {
+        public var epoch: String? = nil
+        public var threadID: String? = nil
+        public var inbox: ChatInbox? = nil
         public var connected: Bool
         public var status: Status
         /// Where the chat stands, which says what `status` cannot: that it
@@ -440,7 +506,8 @@ public struct Home: Codable, Hashable, Sendable {
         public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, standing, question, questions, running
+            case connected, status, standing, question, questions, running, inbox, epoch
+            case threadID = "thread_id"
             case lastText = "last_text"
             case firstPrompt = "first_prompt"
             case rowSummary = "row_summary"
@@ -554,6 +621,7 @@ public struct Home: Codable, Hashable, Sendable {
 
         public struct DetectedAgent: Codable, Hashable, Sendable {
             public var labels: [String]? = nil
+            public var labelTarget: String? = nil
             public var name: String?
             public var status: AgentStatus
             /// The pane it runs in; older computers leave it out.
@@ -579,6 +647,7 @@ public struct Home: Codable, Hashable, Sendable {
 
             enum CodingKeys: String, CodingKey {
                 case name, status, pane, title, labels, preview, transcript, favorite, unread
+                case labelTarget = "label_target"
                 case changedMs = "changed_ms"
             }
 

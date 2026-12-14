@@ -227,10 +227,11 @@ final class RemoteClient: Sendable {
     }
 
     /// Sends a chat command; answers why the chat refused it, if it did.
-    func command(_ command: ChatCommand, pane: String, bearer: String) async throws -> String? {
+    func command(_ command: ChatCommand, pane: String, bearer: String, contextEpoch: String? = nil) async throws -> String? {
+        let guardQuery = contextEpoch.map { "?context_epoch=" + Self.segment($0) } ?? ""
         struct Answer: Decodable { let rejected: String? }
         let answer: Answer = try await send(
-            "POST", "/api/chat/\(Self.segment(pane))/command", body: command, bearer: bearer
+            "POST", "/api/chat/\(Self.segment(pane))/command" + guardQuery, body: command, bearer: bearer
         )
         return answer.rejected
     }
@@ -253,6 +254,22 @@ final class RemoteClient: Sendable {
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.upload(for: Self.tagged(request), from: image, delegate: UploadWatcher(report: progress))
         let answer: Answer = try decode(data, response)
+        return answer.id
+    }
+
+    func uploadAnswerFile(_ data: Data, name: String, pane: String, permission: PermissionId,
+                          token: UUID, bearer: String) async throws -> String {
+        struct Answer: Decodable { let id: String }
+        let path = "/api/chat/\(Self.segment(pane))/questions/\(permission.value)/\(token.uuidString)/file"
+        guard let safe = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: origin + path + "?name=" + safe) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 60
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (body, response) = try await session.upload(for: Self.tagged(request), from: data)
+        let answer: Answer = try decode(body, response)
         return answer.id
     }
 
@@ -406,31 +423,6 @@ final class RemoteClient: Sendable {
         try await send("POST", "/api/v2/usage/refresh", body: NoBody(), bearer: bearer, timeout: 30)
     }
 
-    /// Token use and its estimated cost over `range`, in days that start at
-    /// the phone's midnight, of one machine or all of them. An older
-    /// computer answers 404.
-    func usageSummary(_ range: UsageSummary.Range, offsetMinutes: Int, host: String?, bearer: String) async throws -> UsageSummary {
-        var items = ["range": range.rawValue, "tz": String(offsetMinutes)]
-        if let host { items["host"] = host }
-        return try await send("GET", "/api/v2/usage/activity?\(Self.query(items))", bearer: bearer, timeout: 30)
-    }
-
-    /// The person's own prompts, hours, and app counts over `range`, in
-    /// days that start at the phone's midnight. An older computer answers
-    /// 404.
-    func youSummary(_ range: YouSummary.Range, offsetMinutes: Int, bearer: String) async throws -> YouSummary {
-        let items = ["range": range.rawValue, "tz": String(offsetMinutes)]
-        return try await send("GET", "/api/v2/usage/you?\(Self.query(items))", bearer: bearer, timeout: 30)
-    }
-
-    /// The You page's share card for `range`, a 1200×675 PNG the computer
-    /// draws, so every platform shares the same one. An older computer
-    /// answers 404.
-    func youCard(_ range: YouSummary.Range, offsetMinutes: Int, bearer: String) async throws -> Data {
-        let items = ["range": range.rawValue, "tz": String(offsetMinutes)]
-        return try await fleetCall("GET", "/api/v2/usage/you/card?\(Self.query(items))", body: nil, bearer: bearer)
-    }
-
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.
@@ -458,6 +450,13 @@ final class RemoteClient: Sendable {
 
     /// A fleet call (`FleetClient`): JSON in, the answer's bytes out.
     func fleetCall(_ method: String, _ path: String, body: Data?, bearer: String) async throws -> Data {
+        try await fleetResponse(method, path, body: body, bearer: bearer).0
+    }
+
+    /// `fleetCall` with the response, for a caller that reads its headers.
+    func fleetResponse(
+        _ method: String, _ path: String, body: Data?, bearer: String
+    ) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: origin + path) else { throw RemoteError.unreachable }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -469,7 +468,7 @@ final class RemoteClient: Sendable {
         guard (200..<300).contains(http.statusCode) else {
             throw RemoteError.status(http.statusCode, Refusal.text(status: http.statusCode, body: data))
         }
-        return data
+        return (data, http)
     }
 
     // MARK: Browser tabs
@@ -768,8 +767,9 @@ final class RemoteClient: Sendable {
     }
 
     /// The relay a new share of `pane` would use and its active shares.
-    func shareOverview(pane: String, bearer: String) async throws -> SessionShare.Overview {
-        try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share", bearer: bearer)
+    func shareOverview(pane: String, relay: String?, bearer: String) async throws -> SessionShare.Overview {
+        let query = relay.map { "?" + Self.query(["relay": $0]) } ?? ""
+        return try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share\(query)", bearer: bearer)
     }
 
     /// Exactly what a guest of `pane` would see under `choice`, with its card
@@ -910,7 +910,7 @@ final class RemoteClient: Sendable {
         }
     }
 
-    private struct EmptyAnswer: Decodable {}
+    struct EmptyAnswer: Decodable {}
     private struct NoBody: Encodable {}
 
     func send<Answer: Decodable>(

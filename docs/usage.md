@@ -1,14 +1,29 @@
 # Usage
 
 Open **Usage** in the activity bar, or **Settings > Usage** on the phone apps,
-to see what agents used and what it would cost. The section has four pages:
+to see what agents used and what it would cost. The section includes the following views.
 
 - **Cost** and **Tokens**: token usage over the last 24 hours, 7, 30, or 90
   days, from the agents' own session files. Both pages show the same cards.
   Cost leads with the estimated cost and Tokens with processed tokens.
 - **Limits**: each signed-in service's plan limits on the selected computer,
   read by `sheprd-usage` (see [Usage providers](usage-providers.md)).
-- **Machines**: each device's CPU and memory history (desktop only).
+- **You** shows your prompts, hours, streaks and agent activity.
+- **Machines** shows CPU and memory history for each computer. On phones,
+  tap the computer icon in the Usage toolbar.
+
+## Machine history on phones
+
+Choose **Heatmap**, **Bars** or **Lines** for 24 hours, 7 days, 30 days or
+90 days. Each step shows its busiest half hour, oldest first. Amber starts
+at 65%, red at 85%. A gap means no samples were recorded. Pull to refresh.
+A computer needs to support `GET /api/v2/load/history` to show its history.
+
+Hardware advice always uses daily peaks from the 30-day history. It needs
+at least three days with both readings in the last 14 days. An average
+memory peak of 85% or more suggests more RAM. Otherwise, an average CPU
+peak of 80% or more suggests more CPU capacity. The 30-day count shows how
+often that resource reached 90%. Phones do not project future usage.
 
 ## What the Cost and Tokens pages show
 
@@ -26,7 +41,11 @@ to see what agents used and what it would cost. The section has four pages:
 - The shares by model, machine, and project, and the heaviest sessions.
   On the desktop, clicking a session opens its trace.
 
-Pick **All machines** or one machine to filter everything. A project is the
+Pick **All machines** or one machine to filter everything. On the phones
+this is the only picker on Cost and Tokens: **All machines** adds up every
+paired computer, each machine counted once, and one machine is read from the
+computer that counts it, since computers sync each other's traces. The You
+page reads one computer's history, so it keeps a computer picker instead. A project is the
 repository of a `worktrees/<repo>/…` directory, else the last component of
 the session's working directory.
 
@@ -64,6 +83,93 @@ would cost on the API. A model the table doesn't know is **unpriced**. Its
 tokens count everywhere except in cost, and the Unpriced tile shows their
 share. Update the table when providers change prices or ship models.
 
+## Credit ledger
+
+Plans report only how full each limit window is, never a price per token. To
+learn what each model and thinking level costs in plan credit, Sheprd keeps a
+ledger on each computer: `traces/credit.sqlite3` in the state directory, beside
+the index and never replicated. It holds two kinds of rows, kept for 60 days:
+
+- **Plan reads:** every limit window's percentage each time the status bar
+  reads plan usage (provider, account, window, reset time). When a chat's turn
+  ends or its model or thinking level changes, the app also reads this
+  computer's plans, at most once every 5 minutes per host. It reads in the
+  background too, and never while a service is rate limiting it. Demo
+  numbers are never recorded.
+- **Prompt settings:** the model and thinking level each chat prompt was sent
+  with, keyed by the agent's session id (the index's `native_id`). Agents'
+  own session files don't record the thinking level, so this is the only
+  record of it.
+
+```sh
+sheprd-acp traces credit --days 7
+sheprd-acp traces credit --days 1 --json
+sheprd-acp traces credit --factors
+sheprd-acp traces credit --factors --json
+```
+
+`--days` is 1 to 60 (default 30). `--json` prints `{"reads": [...], "turns": [...]}`,
+oldest first, at most 10,000 of each. Times are Unix milliseconds.
+
+## Plan credit estimates
+
+`sheprd_traces::credit::learn` lines the ledger up with this computer's
+per-reply token usage from the last 14 days. Replies from other machines are
+left out, because they may use another account. Between two reads of a
+provider's 5-hour window, the window moved by some percent and the replies cost
+some API dollars. Across those stretches the fit solves
+
+`moved% ≈ Σ weight(model) × dollars(model) + idle × hours`
+
+with every weight non-negative. A weight is the percent of the window one API
+dollar of that model uses. `idle` absorbs use the index can't see, such as
+the web app or another computer. A model counts as measured after $2 of its
+replies over 4 stretches. Until then it uses its provider's average, and the
+provider's average needs 5 stretches with work in them. Stretches across a
+reset or longer than 6 hours are left out.
+
+A thinking level changes how much a model writes, not its price. Its scale is
+the average output per reply at that level over the provider's average,
+measured once 30 replies ran at it. Before that it uses a default (low 0.6×,
+high 1.6×, xhigh 2.4×, max 3.2×). A prompt's estimate is the provider's
+average reply, with output scaled by the level, priced for the model, times
+replies per prompt, times the model's weight. A factor divides two such
+estimates within one provider. Providers' credits differ, so factors across
+providers aren't shown.
+
+In a chat, a line under the composer shows, in every layout:
+
+- the estimated cost of one prompt at the chosen model and thinking level;
+- what this chat has used;
+- what the last hour used, from the plan's own reads.
+
+Amounts are a percent of the 5-hour window once the provider is fitted, and
+API dollars before that. The tooltip says which, and whether the model and
+level are measured. The line has its own row, so it never crowds the model
+and thinking buttons; a narrow chat truncates it. The model and thinking menus show each other choice's
+factor against the current one: `0.3×`, or `~0.3×` while estimated.
+
+Above the composer, a draft that reads as light work (short, or a
+mechanical verb such as rename, commit, typo) suggests the smallest step down
+that saves about half the credit. One that reads as deep work (investigate,
+design, refactor, a very long draft) suggests the smallest step up. **Use**
+switches the model. Nothing switches on its own. The app learns the estimate
+again every 2 minutes on a background thread.
+
+The phones read the same numbers with `POST /api/v2/chat/{pane}/credit`. The
+body is `{"draft": "…"}`, at most 16 KB; it goes in the body rather than the
+URL because it is the person's unsent words. The answer is `null` until the
+chat's model is known, otherwise
+`sheprd_traces::credit::chat::ChatCredit` as JSON:
+
+- `prompt`, `chat` (`amount` and `dollars`), and `hour`: strings ready to show;
+- `basis`: `measured`, `partly`, or `estimated`;
+- `factors`: each other choice's label, by setting id, then choice id;
+- `suggestion`: the setting and choice to send, the choice's name, and its
+  factor.
+
+The daemon keeps one learned estimate for 2 minutes and shares it across phones.
+
 ## Command line and phone API
 
 ```sh
@@ -77,6 +183,57 @@ midnight. `--json` prints the same summary the phones read from
 the phone's offset from UTC. The daemon reads its computer's index read-only;
 without an index the summary is empty. Times are Unix milliseconds and costs
 are US dollars.
+
+The computer groups replies by session, chart interval, model, and speed
+before sending the summary. The phone never downloads the session history
+for Cost or Tokens. On iPhone and iPad, if the connection changes during
+a read, the screen requests the summary on the new connection and ignores
+late answers from the old one.
+
+### Sharing the cost
+
+The phones' **Cost** and **Tokens** pages share a cost card of exactly what
+the page shows, one machine or every machine added up. Open **Share on X**,
+tap a thumbnail and choose **Copy Image**, **Save Image** or **Share**.
+The phone draws the card from the selected summary, even if the computers
+disconnect after it loads.
+Refreshing the numbers requires a connection.
+
+Clients that need a computer to render the card can post that same summary
+to the activity endpoint.
+
+```sh
+POST /api/v2/usage/activity/card
+{"design": "receipt", "summary": { ...the activity summary... }}
+```
+
+The answer is a PNG whose `X-Sheprd-Card-Design` header names the design
+drawn. `design` is `classic` (the default), `receipt`, `story` or `grid`. Every summary field
+defaults when missing. A body over 1 MiB, a series over 400 points, or an
+unknown design is refused with 400. Lists are cut to 24 entries and names to
+64 characters before drawing.
+
+| Design | Size | What it shows |
+|---|---|---|
+| Classic | 1200 × 675 | The estimated cost large, tiles (tokens processed, sessions, top model, agents, machines, cost a day), a bar per point stacked by agent, and a persona |
+| Receipt | 1080 × 1350 | A token receipt itemizing models (tokens, cost), input, output and cache subtotals, the total, and a barcode of the series |
+| Story | 1080 × 1920 | A portrait recap with estimated cost, a spending chart, tokens, sessions and top model |
+| Grid | 1200 × 675 | Token total, estimated cost and sessions beside a heatmap of token volume. Squares run left to right from the oldest hour (24h) or day (7d, 30d and 90d). |
+
+The persona is read from the numbers (*Token Tycoon*, *Speed Runner*,
+*Polyglot*, *Cache Whisperer*, *The Builder*). Cost cards name models and
+agents, never a project or session. One renderer
+(`sheprd_traces::usage::card`) draws them, sharing the You cards' fonts.
+
+```sh
+sheprd-acp traces usage --range 30d --card cost.png --design receipt
+sheprd-acp traces usage --range 7d --card story.png --design story
+sheprd-acp traces usage --range 24h --card grid.png --design grid
+```
+
+`--card` writes the card and prints the X link, whose text reads like "My
+last 30 days with Sheprd: $1,234 of tokens (182M) across 412 sessions,
+mostly Claude Opus 4.5. https://sheprd.org".
 
 ## Your own use
 
@@ -103,27 +260,68 @@ sheprd-acp traces habits --range 30d --host HOST_ID --json
 
 ### Sharing on X
 
-**Share on X** on the You page shares a card: a 1200 × 675 image of the
-span with leverage, your hours and your agents', six totals, a bar per day,
-and a persona read from the numbers (*The Conductor*, *Night Owl*, *Early
-Bird*, *Couch Commander*, *On a Streak*, *The Builder*). The card and its
-text hold only totals, never a project, model, or prompt. One renderer
-(`sheprd_traces::habits::card`) draws it everywhere, so desktop and phones
-share the same card.
+On desktop, **Share on X** in the Usage header shares the selected You
+range. On phones, You and Limits share this range, while Cost and Tokens
+share the cost card above. The picker previews each design and marks the
+last one shared.
+
+| Design | Size | What it shows |
+|---|---|---|
+| Classic | 1200 × 675 | Leverage, six tiles, a bar per day, and a persona |
+| Receipt | 1080 × 1350 | A till receipt itemizing the span, totalling its leverage, with a barcode of its days |
+| Story | 1080 × 1920 | A portrait card for phone stories: the persona and leverage, large; snow when the span ends in December |
+| Grid | 1200 × 675 | A square per day, like a contribution graph, over the main totals |
+| Square (mobile) | 1080 × 1080 | Me vs. my agents, with a cumulative chart and the final multiplier as a PNG |
+| Replay (mobile) | 720 × 1280 | A six-second vertical H.264 MP4 that draws the chart and holds the result for three seconds |
+
+**Square** and **Replay** use your selected period. The multiplier divides
+estimated agent hours by your active hours. It measures time spent, and
+doesn't estimate time saved. If either total is missing, the card shows
+your prompt count instead. Both designs open the system share sheet,
+including when X is installed.
+
+Selecting **Replay** plays a small preview once unless reduced motion is
+on. **Copy Cover** copies the final PNG. **Save Video** and **Share Video**
+encode the MP4 on the phone. Save writes to Photos or Movies/Sheprd.
+You can use both designs offline after the summary has loaded.
+
+The persona is read from the numbers (*The Conductor*, *Night Owl*, *Early
+Bird*, *Couch Commander*, *On a Streak*, *The Builder*). Cards and their
+text hold only totals and daily counts, never a project, model, or prompt.
+The renderer in `sheprd_traces::habits::card` draws the four shared designs
+and the mobile cards, including the frames of Replay.
+
+The four shared designs include **a day with Sheprd**, your estimated hours per day,
+averaged over the days since your history began (`daily` in the summary).
+Days before your first prompt the index holds, such as before you installed
+Sheprd, never pull the average down.
 
 - **Desktop:** X's post link can't carry an image, so the card is copied
-  to the clipboard and saved to Downloads as `Sheprd-You-30d-DATE.png`. X
-  then opens with the text filled in, and a toast says to paste the card.
-- **iPhone and Android:** the phone fetches the card from its computer
-  (`GET /api/v2/usage/you/card?range=30d&tz=MINUTES`, a PNG) and opens the
-  share sheet with the image and text, so X gets both. Android goes
-  straight to X when it is installed. Demo mode shares a bundled sample
-  card.
-- **Command line:** `sheprd-acp traces habits --card FILE` writes the card
-  and prints the X link.
+  to the clipboard and saved to Downloads as
+  `Sheprd-You-30d-receipt-DATE.png`. X then opens with the text filled in,
+  and a toast says to paste the card.
+- **iPhone and Android** draw the You card from the loaded summary on the
+  phone, including combined usage across computers. **Copy Image** puts the
+  selected PNG on the clipboard. **Save Image** saves it to Photos on iOS
+  or Pictures/Sheprd on Android. Both keep the full resolution and also
+  work on Cost and Tokens. Android opens X directly for the four shared
+  designs when installed. Demo mode uses bundled samples for those designs
+  and renders Square and Replay from the demo summary.
+- **Remote rendering** remains available with
+  `POST /api/v2/usage/you/card` and
+  `{"design": "receipt", "summary": { ...the You summary... }}`, or
+  `GET /api/v2/usage/you/card?range=30d&tz=MINUTES&design=receipt` for
+  one computer’s own summary. The PNG response names its design in
+  `X-Sheprd-Card-Design`. Older computers without this header draw Classic.
+  Every summary field defaults. A body over 1 MiB or over 366 days is
+  refused with 400, lists are cut to 24 entries, names to 64 characters,
+  and `hours` to 24.
+- **Command line:** `sheprd-acp traces habits --card FILE --design receipt`
+  writes the card and prints the X link.
 
 The text reads like "My last 30 days with Sheprd: 2,876 prompts, 2.4×
-leverage (387 agent hours to my 164), a 30-day streak. https://sheprd.org".
+leverage (387 agent hours to my 164), 5.5 h a day, a 30-day streak.
+https://sheprd.org".
 
 On the command line, `--range` is `7d`, `30d` (the default), `90d`, or
 `365d`. Days start at local midnight. The command counts only prompts a person typed. It skips
@@ -135,11 +333,16 @@ files. These count once, and the note says whether the prompt came from the
 desktop, the phone, or a terminal.
 
 `--json` prints the same summary the phones' You pages read from
-`GET /api/v2/usage/you?range=30d&tz=MINUTES`, where `tz` is the phone's
-offset from UTC in minutes. The daemon reads its computer's index
-read-only, and the app's counts from the same state directory. Without
-either the summary is empty. Times are Unix milliseconds, and project
-counts are agent milliseconds.
+`GET /api/v2/usage/you?range=30d&tz=MINUTES&host=HOST_ID`, where `tz` is the
+phone's offset from UTC in minutes and `host`, optional, keeps one machine's
+sessions. The summary's `host` echoes the machine it was filtered to, or is
+null. `hosts` lists every machine with prompts in the span whatever `host`
+chose, most first, as `{"id", "label", "prompts"}`, labelled as the Cost
+page labels machines. Phones use both to add up several computers' histories
+counting each machine once; a computer from before the filter sends neither.
+The daemon reads its computer's index read-only, and the app's counts from
+the same state directory. Without either the summary is empty. Times are
+Unix milliseconds, and project counts are agent milliseconds.
 
 The hours are estimates. Your time is the time since your previous prompt,
 at most 10 minutes per prompt. An agent's time is the sum of pauses between

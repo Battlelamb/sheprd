@@ -24,10 +24,17 @@ automations-missing-here = sheprd-automate is not installed here, and this app d
 automations-missing-host = sheprd-automate is not installed on this host.
 automations-no-scripts = No scripts yet. Put one in .herdr/automations/ of a repository, check it with `sheprd-automate check`, then approve it here.
 automations-browse-samples = Browse samples
-automations-samples-intro = Ready-to-use scripts showing what Sheprd automations can do. Adding a sample copies it into the repository's .herdr/automations folder for you to review and approve before it runs.
-automations-samples-repo = Target repository
-automations-samples-no-repo = Open a Git repository workspace or register one with `sheprd-automate repo add` to add a sample.
-automations-sample-add = Add to repository
+automations-samples-intro = Ready-to-use scripts showing what Sheprd automations can do. Adding a sample makes it one of your personal scripts, which runs on every repository chosen under Runs on once you review and approve it.
+automations-samples-no-repo = Automations run on no repository yet. Choose the repositories with Runs on, above, before adding a sample.
+# The header button naming the repositories automations run on, and its list.
+automations-repos-runs-on = Runs on
+automations-repos-none = no repository
+# $names are the first repositories' names, joined with ", "; $more is how many
+# others there are.
+automations-repos-more = { $names } +{ $more }
+automations-repos-hint = Automations run only on the ticked repositories: their own scripts load, and your personal scripts and samples go through them.
+automations-repos-empty = No Git repository is open or known on a connected host.
+automations-sample-add = Add
 automations-sample-added = Added
 automations-sample-show-script = Show script
 automations-sample-hide-script = Hide script
@@ -36,6 +43,10 @@ automations-sample-pr-gate-name = PR gate
 automations-sample-pr-gate-category = Pull requests
 automations-sample-pr-gate-schedule = every 30m, or from a chat
 automations-sample-pr-gate-description = Goes through every open pull request that has an opened agent, or only the chat's own when started from a chat's automations button. Checks for merge conflicts, waits for CI to finish and for Greptile's review, and prompts that PR's agent with what failed. A green pull request costs no agent turn.
+automations-sample-approve-and-merge-name = Approve & merge
+automations-sample-approve-and-merge-category = Pull requests
+automations-sample-approve-and-merge-schedule = from a chat
+automations-sample-approve-and-merge-description = Run it from a chat's automations button to approve that chat's pull request as it is now. It watches CI, Greptile and merge conflicts itself, runs jobs that failed on their network again, asks Greptile for reviews, resolves settled conversations, and merges once everything passed on the same commit. The PR's agent is prompted only when there is something to fix, with the failing logs and findings already in the prompt. It stops and tells you when a person's review is open, someone else pushes, or the agent needs you.
 automations-sample-review-spaces-name = Review selected spaces
 automations-sample-review-spaces-category = Review
 automations-sample-review-spaces-schedule = from the sidebar

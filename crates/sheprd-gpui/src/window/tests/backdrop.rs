@@ -16,6 +16,9 @@ fn layers(cx: &mut VisualTestContext, region: Bounds<Pixels>) -> Vec<f32> {
                     && quad.bounds.origin.y <= region.origin.y
                     && quad.bounds.bottom_right().x >= region.bottom_right().x
                     && quad.bounds.bottom_right().y >= region.bottom_right().y
+                    // GPUI paints a large rounded quad as tiles, and an
+                    // outline as its sides; count what covers the middle.
+                    && quad.content_mask.bounds.contains(&region.center())
             })
             .filter_map(|quad| quad.background.as_solid())
             .map(|color| color.a)

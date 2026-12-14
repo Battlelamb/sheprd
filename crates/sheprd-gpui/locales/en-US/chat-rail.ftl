@@ -35,6 +35,8 @@ chat-rail-copied-text = Copied: { $text }
 chat-rail-merge-clean = ✓ Clean
 chat-rail-merge-conflicts = ✕ Conflicts
 chat-rail-merge-blocked = Blocked
+chat-rail-merge-cli = Merge with GitHub CLI
+chat-rail-merge-cli-confirm = Confirm #{ $number } with local gh
 chat-rail-merge-behind = Behind
 chat-rail-checks-passed = { $passed } of { $total } checks passed
 chat-rail-checks-all-passed = { $total ->
@@ -55,6 +57,35 @@ chat-rail-send-failed = Could not send: { $error }
 chat-rail-send-confirm = Send this to the agent as your message?
 chat-rail-send-go = Send
 chat-rail-send-cancel = Cancel
+# The Pull requests section's button on the branch's own pull request once
+# it is ready: it merges, or adds it to its base's merge queue.
+chat-rail-merge-now = Merge now
+chat-rail-merge-queue = Add to merge queue
+# Why Merge now is disabled. $base is the base branch, such as main.
+chat-rail-merge-why-draft = Draft
+chat-rail-merge-why-conflicts = Conflicts with { $base }
+chat-rail-merge-why-behind = Behind { $base }
+chat-rail-merge-why-failed = { $count ->
+    [one] 1 check failed
+   *[other] { $count } checks failed
+}
+chat-rail-merge-why-pending = { $count ->
+    [one] Waiting for 1 check
+   *[other] Waiting for { $count } checks
+}
+chat-rail-merge-why-blocked = Blocked by the branch's rules
+chat-rail-merge-why-unknown = Waiting for GitHub to check it merges
+# Merge when ready: the app merges the pull request once it can, asking the
+# chat's agent to fix failed checks and conflicts on the way.
+chat-rail-auto-merge = Merge when ready
+chat-rail-auto-merge-on = Merges when ready ✕
+chat-rail-auto-merge-stopped = Auto-merge stopped ✕
+chat-rail-auto-merge-fix-checks = Sent the failed checks to the agent
+chat-rail-auto-merge-fix-conflicts = Asked the agent to resolve the conflicts
+chat-rail-auto-merge-fix-behind = Asked the agent to bring in the base branch
+chat-rail-auto-merge-merging = Ready: merging
+chat-rail-auto-merge-refused = GitHub refused the merge: { $error }
+chat-rail-auto-merge-gave-up = Stopped after { $count } fixes: it still needs one
 chat-rail-merge-confirm = Confirm merge #{ $number }
 chat-rail-merge-running = Merging…
 chat-rail-merge-not-ready = Not ready to merge: it needs passing checks and no conflicts

@@ -23,6 +23,7 @@ use self::images::{ImageCache, ImageGeometry, below_text};
 pub(crate) use self::images::{ImageTarget, PlacedImages};
 pub(crate) use self::images::{fit_bgra, texture};
 use crate::config::Theme;
+use crate::scrollbar;
 use crate::terminal::*;
 use gpui::*;
 use sheprd_client::protocol::{CellData, FrameData, PaneSurfacePane, SurfaceRect};
@@ -43,7 +44,6 @@ const CURRENT_MATCH_ALPHA: u32 = 0xa6;
 const REPORT_INTERVAL: Duration = Duration::from_secs(5);
 const SLOW_PAINT: Duration = Duration::from_millis(16);
 const SCROLLBAR_INSET: f32 = 1.;
-const SCROLLBAR_ALPHA: u32 = 0xc0;
 
 /// Why a span of cells is tinted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +136,9 @@ pub(crate) struct TerminalPainter {
     cell_width: Option<f32>,
     diagnostics: PaintDiagnostics,
     images: ImageCache,
+    /// The track of the pane scrollbar the pointer is over or holds, whose
+    /// thumb draws wide, as every scrollbar's does near the pointer.
+    pub(crate) hot_scrollbar: Option<SurfaceRect>,
     /// Each image painted, with its z, in paint order.
     #[cfg(test)]
     painted_images: Vec<(i32, Bounds<Pixels>)>,
@@ -156,6 +159,7 @@ impl Default for TerminalPainter {
             cell_width: None,
             diagnostics: PaintDiagnostics::new(Instant::now()),
             images: ImageCache::default(),
+            hot_scrollbar: None,
             #[cfg(test)]
             painted_images: Vec::new(),
             #[cfg(test)]
@@ -164,32 +168,6 @@ impl Default for TerminalPainter {
             uncached: false,
         }
     }
-}
-
-/// The cell rectangle covering every in-frame cell of `rows`, if any.
-fn link_bounds(frame: &FrameData, rows: &[(u16, std::ops::Range<u16>)]) -> Option<SurfaceRect> {
-    let mut cells = rows.iter().filter_map(|(row, columns)| {
-        let end = columns.end.min(frame.width);
-        (*row < frame.height && columns.start < end).then_some((*row, columns.start, end))
-    });
-    let (row, start, end) = cells.next()?;
-    let (top, bottom, left, right) = cells.fold(
-        (row, row, start, end),
-        |(top, bottom, left, right), (row, start, end)| {
-            (
-                top.min(row),
-                bottom.max(row),
-                left.min(start),
-                right.max(end),
-            )
-        },
-    );
-    Some(SurfaceRect {
-        x: left,
-        y: top,
-        width: right - left,
-        height: bottom - top + 1,
-    })
 }
 
 /// `ShapedLine::paint` without its per-call layer, whose BoundsTree insert
@@ -380,21 +358,7 @@ impl TerminalPainter {
         rows: &[(u16, std::ops::Range<u16>)],
         window: &mut Window,
     ) {
-        let Some(bounds) = link_bounds(frame, rows) else {
-            return;
-        };
-        let layer = Bounds::new(
-            origin
-                + point(
-                    px(f32::from(bounds.x) * cell_width),
-                    px(f32::from(bounds.y) * self.cell_height),
-                ),
-            size(
-                px(f32::from(bounds.width) * cell_width),
-                px(f32::from(bounds.height) * self.cell_height),
-            ),
-        );
-        window.paint_layer(layer, |window| {
+        window.paint_layer(|window| {
             for (row, columns) in rows {
                 if *row >= frame.height {
                     continue;
@@ -518,7 +482,7 @@ impl TerminalPainter {
         // layer quads draw before glyphs, so decorations and the cursor take a
         // second layer above the text.
         if draws(Layer::Backgrounds) {
-            window.paint_layer(Bounds::new(origin, background), |window| {
+            window.paint_layer(|window| {
                 // Backgrounds precede all glyphs, including wide graphemes' skip cells.
                 let width = usize::from(frame.width);
                 for range in cell_ranges(frame, area) {
@@ -618,7 +582,7 @@ impl TerminalPainter {
         }
         if !text_with_backgrounds && draws(Layer::Text) {
             paint_errors += self.paint_images(&below, window);
-            window.paint_layer(grid, |window| {
+            window.paint_layer(|window| {
                 paint_errors += self.paint_text(
                     frame,
                     area,
@@ -635,7 +599,7 @@ impl TerminalPainter {
             });
         }
         if draws(Layer::Decorations) {
-            window.paint_layer(grid, |window| {
+            window.paint_layer(|window| {
                 // Box and block graphics are quads, so they share this layer to stay
                 // above the backgrounds. Decorations cover the grid, including spaces
                 // and wide-glyph continuation cells.
@@ -722,17 +686,25 @@ impl TerminalPainter {
                         counts.decorations += 1;
                     }
                 }
+                let scrollbar_width = scrollbar::width(cx);
                 // A scrollbar paints with the cells at its top, so one paint owns it.
-                for bar in panes
-                    .iter()
-                    .filter(|pane| {
-                        pane.scrollbar_rect
-                            .is_some_and(|rect| covers(area, rect.x, rect.y))
-                    })
-                    .filter_map(|pane| Scrollbar::new(pane, cell_width, self.cell_height))
-                {
-                    let width =
-                        (f32::from(bar.track.size.width) - 2. * SCROLLBAR_INSET).clamp(2., 4.);
+                for pane in panes {
+                    let Some(rect) = pane.scrollbar_rect.filter(|r| covers(area, r.x, r.y)) else {
+                        continue;
+                    };
+                    let Some(bar) = Scrollbar::new(pane, cell_width, self.cell_height) else {
+                        continue;
+                    };
+                    // At rest it keeps to the scrollbar's column; near the
+                    // pointer it widens over the text beside it.
+                    let (width, alpha) = match self.hot_scrollbar == Some(rect) {
+                        true => (scrollbar_width.hover(), scrollbar::HOVER_ALPHA),
+                        false => (
+                            (f32::from(bar.track.size.width) - 2. * SCROLLBAR_INSET)
+                                .clamp(2., scrollbar_width.rest()),
+                            scrollbar::ALPHA,
+                        ),
+                    };
                     window.paint_quad(
                         fill(
                             Bounds::new(
@@ -743,7 +715,7 @@ impl TerminalPainter {
                                     ),
                                 size(px(width), bar.thumb.size.height),
                             ),
-                            rgba((self.theme.muted << 8) | SCROLLBAR_ALPHA),
+                            rgba((self.theme.muted << 8) | alpha),
                         )
                         .corner_radii(px(width / 2.)),
                     );
@@ -873,7 +845,8 @@ impl TerminalPainter {
                         if let Ok(path) = shape.path(near, far, window) {
                             let color = rgb(cell_colors(cell, &self.theme).0);
                             #[cfg(test)]
-                            self.painted_separators.push((path.bounds, color));
+                            self.painted_separators
+                                .push((crate::path_extent::path_extent(&path), color));
                             window.paint_path(path, color);
                             #[cfg(feature = "integration-test")]
                             {

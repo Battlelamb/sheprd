@@ -45,8 +45,6 @@ workspace-dialog-name = Name
 workspace-dialog-branch = Branch
 # Caption of the dropdown choosing the commit the new branch starts from.
 workspace-dialog-base = Base
-# Caption of the row choosing what the new worktree's first pane shows.
-workspace-dialog-lands-in = Opens in
 workspace-dialog-creates-on = Creates a worktree from { $base } on { $host }, without granting repository trust:
 workspace-dialog-creates-on-clone = Creates a worktree from { $base } on { $host }, cloning the repository there first, without granting repository trust:
 workspace-dialog-creates-in = Makes { $machine } and creates a worktree from { $base } there, cloning the repository first, without granting repository trust:
@@ -81,5 +79,9 @@ workspace-dialog-removing = Removing the checkout…
 workspace-dialog-removing-elapsed = { $seconds }s
 workspace-dialog-removing-note = Other workspace actions wait until Git finishes. Dismissing does not cancel it.
 workspace-dialog-backend = Backend
+workspace-dialog-backend-herdr = Herdr
 workspace-dialog-backend-t3 = T3 Code
+workspace-dialog-backend-checking = Checking available backends…
+workspace-dialog-herdr-fallback = Using Herdr 1 because Herdr 2 is unavailable on this computer.
+workspace-dialog-no-backend = No backend is available on the selected host.
 workspace-dialog-t3-pair = T3 Code opens a thread in this checkout. Pair on the selected host with sheprd-t3 pair --token-file ~/.sheprd-t3-token.

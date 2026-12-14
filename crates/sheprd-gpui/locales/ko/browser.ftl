@@ -1,5 +1,6 @@
 # 브라우저 탭: 워크스페이스의 터미널 옆에 보이는 웹 페이지와 에이전트가 쓴 파일입니다.
 browser-unsupported = 브라우저 탭에는 macOS, Windows, 또는 X11을 쓰는 Linux가 필요합니다
+browser-xwayland-hint = 설정 → 일반에서 ‘Wayland에서 브라우저 탭 사용’을 켜고 Sheprd를 다시 시작하세요.
 browser-no-pages = 내장 페이지에는 macOS, Windows, 또는 X11을 쓰는 Linux가 필요합니다
 browser-open-workspace-first = 먼저 워크스페이스를 여세요
 browser-too-many-tabs = 열린 브라우저 탭이 너무 많습니다

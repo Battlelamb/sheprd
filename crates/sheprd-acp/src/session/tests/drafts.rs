@@ -65,3 +65,42 @@ fn too_long_a_draft_is_refused() {
     );
     assert_eq!(harness.transcript().draft, Some(Draft::default()));
 }
+
+#[test]
+fn turn_patch_reaches_the_phone_and_a_review_prompt_keeps_the_draft() {
+    let mut harness = ready();
+    let phone = harness.subscribe(1, false, None);
+    let turn = prompt(&mut harness, 1, "Update retries");
+    let patch = "--- a/retry.ts\n+++ b/retry.ts\n@@ -1 +1 @@\n-old\n+new\n";
+    harness.respond(
+        turn,
+        json!({"stopReason": "end_turn", "sheprdTurnPatch": patch}),
+    );
+    let mut mirror = Transcript::default();
+    for message in drain(&phone) {
+        match message {
+            ServerMessage::Snapshot { transcript, .. } => mirror = *transcript,
+            ServerMessage::Change { change, .. } => mirror.apply(&change).unwrap(),
+            _ => {}
+        }
+    }
+    assert!(mirror.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Turn(summary) if summary.patch.as_deref() == Some(patch)
+    )));
+    let editor = EditorId::random();
+    set_draft(&mut harness, 1, "Update the docs too.", editor);
+    let review = prompt(
+        &mut harness,
+        1,
+        "retry.ts · Line 1\n    + new\n\nCheck the limit.",
+    );
+    harness.respond(review, json!({"stopReason": "end_turn"}));
+    assert_eq!(
+        harness.transcript().draft,
+        Some(Draft {
+            text: "Update the docs too.".to_owned(),
+            editor,
+        })
+    );
+}

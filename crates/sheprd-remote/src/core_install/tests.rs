@@ -200,7 +200,10 @@ fn a_machine_without_curl_says_so() {
     let machine = Machine::new();
     std::fs::remove_file(machine.root.join("tools/curl")).unwrap();
     let pinned = machine.pinned(&machine.checksum());
-    let script = render(&pinned, Dir::UserBin).unwrap();
+    // A folder of the machine's own: the user install would find a core
+    // already on this computer, such as Sheprd.app's, and stop before curl.
+    let dir = machine.root.join("bin");
+    let script = render(&pinned, Dir::At(dir.to_str().unwrap())).unwrap();
     let mut command = Command::new("/bin/sh");
     // No folder with a curl on PATH, and the tools the check needs by path.
     command

@@ -46,6 +46,7 @@ const STREAM_LEASE_RENEW: Duration = Duration::from_millis(1200);
 const PENDING_TRIGGER_TTL: Duration = Duration::from_secs(30);
 
 struct DisplayWatch {
+    recorder: crate::display::recording::Recorder,
     route: Route,
     target_id: String,
     /// True when the user or CLI explicitly chose `(route, target_id)` (e.g.
@@ -53,6 +54,8 @@ struct DisplayWatch {
     /// Explicit selections never silently fall back to a different device or route.
     explicit: bool,
     open: bool,
+    /// The person closed it: only they open it again, whichever device the
+    /// agent turns to.
     dismissed: bool,
     tall: bool,
     /// The entry the viewer draws under: the latest tool call that used the
@@ -75,6 +78,7 @@ struct DisplayWatch {
 impl DisplayWatch {
     fn new(route: Route, target_id: String, explicit: bool) -> Self {
         Self {
+            recorder: Default::default(),
             route,
             target_id,
             explicit,
@@ -106,9 +110,9 @@ impl DisplayWatch {
     ) -> Option<Arc<RenderImage>> {
         let mut released = None;
         if self.route != route || self.target_id != target_id {
+            self.recorder.bind(None);
             self.route = route;
             self.target_id = target_id;
-            self.dismissed = false;
             released = self.picture.clear();
             self.frame_size = (0, 0);
             self.frame_bytes = 0;
@@ -247,6 +251,15 @@ fn take_trigger(pane_id: &str, online: bool, cx: &mut App) -> bool {
 }
 
 impl SheprdWindow {
+    pub(crate) fn display_recorder(
+        &self,
+        pane_id: &str,
+        cx: &App,
+    ) -> Option<crate::display::recording::Recorder> {
+        self.chats.pane(pane_id)?;
+        watch(pane_id, cx).map(|w| w.recorder.clone())
+    }
+
     /// Translates a desktop chat pane key (`pane-1`, `core:t1`, `core@…`) into
     /// the phone-facing pane ID advertised by `sheprd-remote-control`.
     fn display_remote_pane_id(&self, pane_id: &str) -> Option<String> {
@@ -313,6 +326,7 @@ impl SheprdWindow {
     pub(crate) fn close_chat_display_panel(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         let closed = watch_mut(pane_id, cx).map(|w| {
             let anchor = w.open.then_some(w.anchor).flatten();
+            w.recorder.bind(None);
             w.open = false;
             w.dismissed = true;
             w.explicit = false;
@@ -353,17 +367,18 @@ impl SheprdWindow {
                         (
                             w.open,
                             w.mode,
-                            w.tall,
+                            w.recorder.spec(stream_spec(w.mode, w.tall)),
                             w.route.clone(),
                             w.target_id.clone(),
                             w.drawn.is_some_and(|drawn| drawn >= asked),
                         )
                     });
-                    let Some((open, mode, tall, route, target_id, drawn)) = state else {
+                    let Some((open, mode, spec, route, target_id, drawn)) = state else {
                         return false;
                     };
                     if !open || mode == StreamMode::Paused || !visible || !drawn {
                         if let Some(w) = watch_mut(&pane_key, cx) {
+                            w.recorder.bind(None);
                             w.lease_task_running = false;
                         }
                         stream::unsubscribe(&viewer_id(&pane_key), &route, &target_id, cx);
@@ -373,7 +388,7 @@ impl SheprdWindow {
                         &viewer_id(&pane_key),
                         &route,
                         &target_id,
-                        stream_spec(mode, tall),
+                        spec,
                         STREAM_LEASE_TTL,
                         cx,
                     );
@@ -423,6 +438,9 @@ impl SheprdWindow {
             }
             Some((false, _, old_route, old_target)) => {
                 if available.is_empty() {
+                    if let Some(watch) = watch(pane_id, cx) {
+                        watch.recorder.bind(None);
+                    }
                     stream::unsubscribe(&viewer_id(pane_id), &old_route, &old_target, cx);
                     live::unbind_pane(pane_id, cx);
                     return None;

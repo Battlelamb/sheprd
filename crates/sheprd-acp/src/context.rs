@@ -104,11 +104,16 @@ pub(crate) fn memory_guide(sheprd: &Path) -> String {
 
 /// How the agent lists a pull request the chat could not see it work on.
 pub(crate) fn pull_requests_guide(sheprd: &Path) -> String {
+    let sheprd = quoted(sheprd);
     format!(
         "Pull requests you create, push to, comment on, review, merge, or close show in \
          this chat's side rail, and so do those you only read. `gh pr` commands are picked \
-         up on their own; for one you changed another way, run `{} chat pr add URL`.\n",
-        quoted(sheprd)
+         up on their own; for one you changed another way, run `{sheprd} chat pr add URL`.\n\
+         When asked to merge a GitHub pull request, use Sheprd's `request_pull_request_merge` \
+         tool with its exact URL. Without that tool, run `{sheprd} chat rail add merge-N \
+         --title 'OWNER/REPO#N' --button 'Merge=merge:URL'`. Use Sheprd's GitHub sign-in \
+         unless the person explicitly requests another route. Tell them where to confirm \
+         (desktop sidebar or phone Pull requests). A request is not a completed merge.\n"
     )
 }
 

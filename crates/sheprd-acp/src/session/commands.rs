@@ -729,6 +729,7 @@ impl<R: FnMut(Update)> Session<R> {
         if !exists && self.transcript.rail_panels.len() >= sheprd_chat_protocol::MAX_RAIL_PANELS {
             return Err(Rejection::TooManyRailPanels);
         }
+        self.list_merge_targets(&panel)?;
         self.emit(Change::RailPanelUpsert {
             panel: Box::new(panel),
         });

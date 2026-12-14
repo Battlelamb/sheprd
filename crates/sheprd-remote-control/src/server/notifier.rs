@@ -476,7 +476,11 @@ async fn send_alert(state: &Arc<State>, device: &DeviceId, notification: &Notifi
     // The phone may have opted out or the PR merged during a desk hold.
     if notification.kind == Kind::PrReady
         && (!registration.pr_ready
-            || !crate::push::ReadyPulls::current(&state.pull_requests.borrow(), notification))
+            || !crate::push::ReadyPulls::current(
+                &state.pull_requests.borrow(),
+                &state.hub.layout(),
+                notification,
+            ))
     {
         return false;
     }

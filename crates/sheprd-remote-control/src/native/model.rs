@@ -452,11 +452,10 @@ pub(super) fn pull_request<'a>(
     workspace: &hub::Workspace,
 ) -> Option<&'a WorkspacePullRequest> {
     (pull_requests.boot_id == boot).then_some(())?;
-    pull_requests.entries.iter().find(|entry| {
-        entry.workspace_id == workspace.id
-            && entry.cwd == workspace.cwd
-            && Some(entry.branch.as_str()) == workspace.branch.as_deref()
-    })
+    pull_requests
+        .entries
+        .iter()
+        .find(|entry| workspace.matches_pull(entry))
 }
 
 /// The commits Sheprd found waiting for a pull request on `workspace` in the

@@ -3,6 +3,7 @@
 
 use crate::{
     control::pull_requests::{PullRequests, State, Tone, WorkspacePullRequest},
+    hub::Layout,
     push::{Kind, Notification, Privacy, Urgency, excerpt},
 };
 use sheprd_chat_protocol::PullRequest;
@@ -59,11 +60,25 @@ impl ReadyPulls {
         alerts
     }
 
-    pub(crate) fn current(pulls: &PullRequests, notification: &Notification) -> bool {
-        notification
-            .pr
-            .as_deref()
-            .is_some_and(|url| ready(pulls, url))
+    /// A desk hold can outlast the checkout. The badge cache refreshes
+    /// incrementally and may not refresh at all once no branches remain.
+    pub(crate) fn current(
+        pulls: &PullRequests,
+        layout: &Layout,
+        notification: &Notification,
+    ) -> bool {
+        let Some(url) = notification.pr.as_deref() else {
+            return false;
+        };
+        layout.connected
+            && pulls.boot_id == layout.boot
+            && ready(pulls, url)
+            && pulls.entries.iter().any(|entry| {
+                entry.url == url
+                    && layout
+                        .workspace(&entry.workspace_id)
+                        .is_some_and(|workspace| workspace.matches_pull(entry))
+            })
     }
 }
 
@@ -106,6 +121,7 @@ fn alert(entry: &WorkspacePullRequest, pane: &str, privacy: Privacy) -> Option<N
 mod tests {
     use crate::{
         control::pull_requests::{PullRequests, State, Tone, WorkspacePullRequest},
+        hub::{Layout, Workspace},
         push::{Kind, Privacy, ReadyPulls},
     };
 
@@ -128,6 +144,52 @@ mod tests {
         }
     }
 
+    fn layout() -> Layout {
+        Layout {
+            connected: true,
+            boot: "boot".into(),
+            working: 0,
+            workspaces: vec![Workspace {
+                id: "w1".into(),
+                label: "API".into(),
+                cwd: "/src/api".into(),
+                branch: Some("fix".into()),
+                worktree: None,
+                session: None,
+                chats: Vec::new(),
+                terminals: Vec::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn held_alert_requires_a_live_checkout_even_when_the_badge_stays_ready() {
+        let mut tracker = ReadyPulls::default();
+        tracker.update(&snapshot(Tone::Waiting), Privacy::Excerpt);
+        let pulls = snapshot(Tone::Ready);
+        let held = tracker.update(&pulls, Privacy::Excerpt);
+        let current = |layout: &Layout| ReadyPulls::current(&pulls, layout, &held[0]);
+        let mut live = layout();
+        assert!(current(&live));
+        assert!(!current(&Layout {
+            connected: false,
+            ..layout()
+        }));
+        assert!(!current(&Layout {
+            boot: "new".into(),
+            ..layout()
+        }));
+        live.workspaces[0].branch = None;
+        assert!(!current(&live));
+        live.workspaces[0].branch = Some("other".into());
+        assert!(!current(&live));
+        live.workspaces[0].branch = Some("fix".into());
+        live.workspaces[0].cwd = "/elsewhere".into();
+        assert!(!current(&live));
+        live.workspaces.clear();
+        assert!(!current(&live));
+    }
+
     #[test]
     fn silent_baseline_and_one_alert_per_ready_head() {
         let mut tracker = ReadyPulls::default();
@@ -143,10 +205,10 @@ mod tests {
         assert_eq!(alerts[0].kind, Kind::PrReady);
         assert_eq!(alerts[0].subtitle, "acme/api #7");
         assert_eq!(alerts[0].body, "Fix it");
-        assert!(ReadyPulls::current(&pulls, &alerts[0]));
+        assert!(ReadyPulls::current(&pulls, &layout(), &alerts[0]));
         assert!(tracker.update(&pulls, Privacy::Excerpt).is_empty());
         pulls.entries[0].state = State::Merged;
-        assert!(!ReadyPulls::current(&pulls, &alerts[0]));
+        assert!(!ReadyPulls::current(&pulls, &layout(), &alerts[0]));
         assert!(tracker.update(&pulls, Privacy::Excerpt).is_empty());
     }
 
@@ -165,7 +227,10 @@ mod tests {
         let alerts = tracker.update(&pulls, Privacy::Generic);
         assert_eq!(alerts.len(), 1);
         assert!(alerts[0].body.is_empty());
+        let mut remaining = layout();
+        remaining.workspaces[0].id = "w2".into();
+        assert!(ReadyPulls::current(&pulls, &remaining, &alerts[0]));
         pulls.entries.clear();
-        assert!(!ReadyPulls::current(&pulls, &alerts[0]));
+        assert!(!ReadyPulls::current(&pulls, &layout(), &alerts[0]));
     }
 }

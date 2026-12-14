@@ -1258,9 +1258,11 @@ workspace and terminals, once its GitHub pull request is merged. It is off by
 default because it deletes a checkout without asking. It acts only on this
 machine's daemon, only on linked worktrees, and only when the checkout has no
 uncommitted or untracked files, sits exactly at the pull request's merged head
-commit, and has no agent working or waiting on a prompt. A repository with an
-archive script is left for the delete dialog. The focused workspace opens that
-dialog instead of being removed. The branch is not deleted, and a checkout
+commit, and has no agent working or waiting in any space sharing the checkout.
+Queued prompts and background work such as monitors count as active. A repository
+with an archive script is left for the delete dialog. The focused workspace
+asks first. The suggestion closes if Sheprd detects new work or changes.
+The branch is not deleted, and a checkout
 the daemon finds dirty is never force removed.
 Set `auto_pull = true` (**Settings > General > Automatically pull remote Git
 changes**) to periodically fetch configured remotes and fast-forward the main

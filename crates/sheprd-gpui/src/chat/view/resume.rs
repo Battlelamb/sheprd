@@ -33,6 +33,8 @@ impl SheprdWindow {
     pub(super) fn render_chat_picker(
         &self,
         chat: &ChatPane,
+        below: bool,
+        height: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (name, suggestions) = match chat.menu.as_ref()? {
@@ -75,10 +77,12 @@ impl SheprdWindow {
                 .child(note)
                 .into_any_element()
         }));
+        let max = super::composer::popover_max_height(chat, height, px(380.));
         Some(
             div()
                 .absolute()
-                .bottom(relative(1.))
+                .when(below, |frame| frame.top_0())
+                .when(!below, |frame| frame.bottom(relative(1.)))
                 .left(px(12.))
                 .right(px(12.))
                 .max_w(px(WIDTH))
@@ -91,6 +95,7 @@ impl SheprdWindow {
                         .flex()
                         .flex_col()
                         .p(px(4.))
+                        .max_h(max)
                         .rounded(px(corners::CONTROL))
                         .border_1()
                         .border_color(rgb(theme.active))
@@ -100,9 +105,9 @@ impl SheprdWindow {
                         .child(
                             div()
                                 .id(format!("chat-{name}-rows"))
+                                .min_h_0()
                                 .flex()
                                 .flex_col()
-                                .max_h(px(340.))
                                 .overflow_y_scroll()
                                 .children(rows),
                         ),

@@ -322,6 +322,7 @@ impl SheprdWindow {
     pub(super) fn render_chat_palette(
         &self,
         chat: &ChatPane,
+        below: bool,
         height: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -524,16 +525,17 @@ impl SheprdWindow {
                 )
             });
         let moving = !inline && !cfg!(test) && chat.shortcuts.moving(now);
-        let max = if chat.shows_home() {
-            height * 0.36
-        } else {
-            height * 0.58
-        };
+        let shift = if below { -RISE } else { RISE };
+        let max =
+            super::composer::popover_max_height(chat, height, px(if inline { 300. } else { 420. }));
         Some(
             div()
                 .absolute()
-                .when(chat.long_form.open, |frame| frame.bottom(px(66.)))
-                .when(!chat.long_form.open, |frame| frame.bottom(relative(1.)))
+                .when(below, |frame| frame.top_0())
+                .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
+                .when(!below && !chat.long_form.open, |frame| {
+                    frame.bottom(relative(1.))
+                })
                 .left(px(12.))
                 .right(px(12.))
                 .max_w(px(WIDTH))
@@ -550,12 +552,12 @@ impl SheprdWindow {
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .relative()
-                        .top(px((1. - shown) * RISE))
+                        .top(px((1. - shown) * shift))
                         .opacity(shown)
                         .flex()
                         .flex_col()
                         .p(px(4.))
-                        .max_h(max.min(px(if inline { 300. } else { 420. })))
+                        .max_h(max)
                         .rounded(px(corners::CONTROL))
                         .border_1()
                         .border_color(rgb(theme.active))

@@ -46,16 +46,13 @@ fn composer_action_icons_follow_font_size(cx: &mut TestAppContext) {
     for font_size in [14., 24., 48.] {
         view.update(cx, |view, _| view.config.terminal.size = font_size);
         poll(&view, &program, cx);
-        for (id, mark) in [
-            ("chat-attach", "chat-attach-icon"),
-            ("chat-shortcuts", "chat-shortcuts-icon"),
-        ] {
-            let button = cx.debug_bounds(id).unwrap();
-            let icon = cx.debug_bounds(mark).unwrap();
-            let side = gpui::px(font_size - 1.);
-            assert_eq!(icon.size, gpui::size(side, side));
-            assert!(button.contains(&icon.origin) && button.contains(&icon.bottom_right()));
-        }
+        assert!(cx.debug_bounds("chat-shortcuts").is_none());
+        assert!(cx.debug_bounds("chat-automations").is_none());
+        let button = cx.debug_bounds("chat-attach").unwrap();
+        let icon = cx.debug_bounds("chat-attach-icon").unwrap();
+        let side = gpui::px(font_size - 1.);
+        assert_eq!(icon.size, gpui::size(side, side));
+        assert!(button.contains(&icon.origin) && button.contains(&icon.bottom_right()));
     }
 }
 

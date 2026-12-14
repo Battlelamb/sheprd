@@ -437,8 +437,8 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 ### Approving a pull request (`pr_land`)
 
 `pr_land` takes a pull request you approve until it is merged. Running it is
-the approval, so it merges only a pull request a person picked: from its
-chat's automations button (**This chat's PR**) or with `run-now --pr N`. A
+the approval. Pick a pull request from **+ → Automations → This chat's PR**
+in its chat or with `run-now --pr N`. A
 script that calls it on a schedule, from `sheprd.on_pr`, or without
 `for_each = "pr"` does not load, and a run started for **All open PRs** merges
 nothing. Install the built-in `approve-and-merge` sample to use it:
@@ -639,7 +639,7 @@ Every command takes `--json`; errors are then `{"ok": false, "message": ...}`.
   "worktree"`) or `sheprd chat rail add --worktree`.
 - Each ACP chat right sidebar also includes an **Automations** section
   showing runs attached to that tab/agent (such as runs started from the
-  composer's automations button or targeted at that pane, with live step
+  composer’s **+** > **Automations** menu or targeted at that pane, with live step
   progress and Stop/Dismiss controls) alongside upcoming scheduled
   automations that apply to the worktree or agent (sorted soonest first with
   countdowns like `in 5 min` and a quick Run button).

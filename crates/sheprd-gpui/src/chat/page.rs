@@ -340,14 +340,39 @@ fn read_page(path: &Path) -> Result<Vec<u8>, Error> {
 /// Writes a page to `index.html` in a folder of its own, named by what it
 /// holds, and returns the file. Blocks, so it runs off the UI thread.
 fn write_page(html: &[u8]) -> Result<PathBuf, Error> {
+    write_preview(html, "index.html")
+}
+
+/// Give an attachment the same isolation as an inline page. Its original
+/// directory can contain unrelated files, including other agents’ output.
+pub(crate) fn attachment_preview(path: &Path, len: u64) -> Result<PathBuf, Error> {
+    use std::io::Read as _;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(Error::NotFile)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(len.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != len {
+        return Err(Error::TooLarge);
+    }
+    write_preview(&bytes, name)
+}
+
+pub(super) fn write_preview(bytes: &[u8], name: &str) -> Result<PathBuf, Error> {
     let root = private_folder("pages").ok_or(Error::Folder)?;
     let mut hasher = DefaultHasher::new();
-    html.hash(&mut hasher);
+    if name != "index.html" {
+        name.hash(&mut hasher);
+    }
+    bytes.hash(&mut hasher);
     let folder = root.join(format!("{:016x}", hasher.finish()));
     private_dir(&root)?;
     private_dir(&folder)?;
-    let file = folder.join("index.html");
-    std::fs::write(&file, html)?;
+    let file = folder.join(name);
+    std::fs::write(&file, bytes)?;
     Ok(file)
 }
 

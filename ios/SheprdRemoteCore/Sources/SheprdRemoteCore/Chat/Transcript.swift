@@ -305,6 +305,12 @@ public struct SlashCommand: Codable, Hashable, Sendable {
     public var hint: String?
     public var name: String
 
+    public init(name: String, description: String, hint: String? = nil) {
+        self.name = name
+        self.description = description
+        self.hint = hint
+    }
+
     enum CodingKeys: String, CodingKey { case description, hint, name }
 
     public init(from decoder: Decoder) throws {

@@ -24,7 +24,7 @@ mod double_shift;
 mod edge_light;
 pub(crate) mod file_drop;
 mod file_links;
-pub(crate) use file_links::FileLink;
+pub(crate) use file_links::{FileLink, hold_editor_quit};
 mod find;
 mod flash;
 pub(crate) use commands::run_window_command;

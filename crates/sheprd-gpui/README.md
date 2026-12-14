@@ -1033,7 +1033,7 @@ fallbacks and unrelated settings in `config-gpui.local.toml`. General retains
 browser-skill installation/removal and configuration paths.
 
 Settings groups its pages: Appearance (Theme, Sidebar, Fonts, Status bar),
-Behaviour (General, Tabs & panes, Code, Notifications), Connect (Integrations,
+Behaviour (General, Tabs & panes, Code, Notifications, Sound), Connect (Integrations,
 Plugins, Cloud devices) and Advanced (Configuration), with a search box above
 them that finds any row. Every row shows whether it is shared with Herdr or
 local to this app. General has **Show listening ports**, **Checkpoint agent
@@ -1042,9 +1042,10 @@ worktrees of merged PRs**, the browser skill and **Install beta releases**.
 Tabs & panes has the tab bar, **Confirm before closing** a tab, pane or
 workspace, **Focus follows mouse** and session restore. Notifications has
 delivery, **Finished notifications**, the in-app toast overrides (a 0-3600
-second delay field), agent sounds with a 0-100% **Volume**, and the status
-indicator style and icon set. An override dropdown's first entry follows
-Herdr's value and removes only the local override. Sidebar has the layout
+second delay field) and Herdr's shared agent sound switch. Sound has a local
+mute switch, **Volume** and a theme picker with previews. An override
+dropdown's first entry follows Herdr's value and removes only the local
+override. Sidebar has the layout
 preset, selection marks, **Device footer**, **Show agents**, **Show search**,
 **Show repository icons**, **Show device icons**, spacing sliders and host
 colours. Theme ends with the window backdrop and terminal padding. Custom sound
@@ -1884,15 +1885,22 @@ Sound is enabled by default; Droid alone defaults to off. Agent values are
 override `path`, and relative paths resolve beside the local TUI config.
 `HERDR_DISABLE_SOUND` or `NEXTEST`, when present, disables playback entirely.
 
-Volume is this app's own, since Herdr's `[ui.sound]` has none: `[sound] volume`
-in `config-gpui.local.toml`, a percentage of each sound's own level from 0 to 100
-(default 50), also under **Settings > Notifications > Volume**. It follows loudness rather than
-raw amplitude, so 50 plays at a quarter of the amplitude, about 12 dB quieter;
-0 plays nothing. It applies to every sound, previews and `sound play` included,
-and not to the system alert `[bell]` plays, which follows the OS alert volume.
+**Settings > Sound** saves Sheprd's own preferences in `config-gpui.local.toml`.
+Turning off **Play sounds in Sheprd** mutes automatic agent notifications and
+chat cues, keeping the selected theme and volume. Herdr's shared switch under
+**Notifications** and per-agent rules still apply to notifications.
+**Classic** uses custom paths when present. **Orc Foreman**, **Rubber Duck**
+and **Arcade** use their own bundled sounds. Preview Done and Needs you on any
+row without selecting it, even while muted.
+
+Volume runs from 0 to 100. The default of 50 plays at a quarter of the
+file's amplitude, about 12 dB quieter. Zero silences previews and `sound play`
+too. The terminal bell follows the OS alert volume.
 
 ```toml
 [sound]
+enabled = true
+theme = "orc" # classic (default), orc, duck, arcade
 volume = 30
 ```
 
@@ -4663,7 +4671,7 @@ Ctrl+Shift+U is left unbound for
   type `close` to consent explicitly. Unverifiable status, including remote
   endpoints and missing Git metadata, also requires this consent. Cancel keeps
   the workspaces open. New
-  worktree proposes the branch name the daemon would generate, previews the
+  worktree proposes a random `worktree/adjective-noun-xxxx` branch, previews the
   checkout path derived from it, rejects invalid Git branch names before submission,
   reports failures in the active dialog tab rather than the connection status, and selects
   and reveals the created checkout once the daemon reports it. Rename and branch

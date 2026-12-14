@@ -105,7 +105,7 @@ with an unguarded prompt. Check the full plan again and leave approval to the pe
 For work per pull request (keep a PR green, nudge its agent), declare the
 trigger with `for_each = "pr"` instead of looping: the handler runs once
 per open PR that has an opened agent, or only for a chat's own PR when the
-user starts it from the chat's automations button (`run-now --pane PANE`).
+user starts it from the chat’s **+** > **Automations** menu (`run-now --pane PANE`).
 `fire.pr` holds tokens (`number`, `title`, `url`, `branch`, `agent`,
 `failed_checks`, `greptile_score`; `{pr_number}` and so on in text), and
 `prompt_agent { target = fire.pr.agent, ... }` prompts that PR's agent. Prefer

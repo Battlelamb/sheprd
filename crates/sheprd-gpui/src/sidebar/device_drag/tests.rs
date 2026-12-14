@@ -198,7 +198,15 @@ fn a_header_pressed_in_a_scrolled_list_stays_under_the_pointer(cx: &mut gpui::Te
         cx.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
         draw(cx);
     }
-    assert_eq!(cx.debug_bounds("host-ssh:c").unwrap().top(), local.top());
+    // Centering in an odd-height viewport can leave a fractional scroll
+    // offset. The painted header snaps to the device pixel grid.
+    let carried = cx.debug_bounds("host-ssh:c").unwrap().top();
+    let scale = cx.update(|window, _| window.scale_factor());
+    assert!(
+        (carried - local.top()).abs() <= px(1. / scale),
+        "dragged header at {carried:?}, expected {:?} at scale {scale}",
+        local.top()
+    );
     view.read_with(cx, |view, _| {
         assert_eq!(
             view.device_drag.as_ref().unwrap().target,

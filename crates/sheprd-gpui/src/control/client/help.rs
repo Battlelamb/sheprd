@@ -303,7 +303,7 @@ sheprd space closed forget ID... | --gone | --merged | --repo PATH | --all [--dr
             "sheprd caffeine [status]\nsheprd caffeine on|off|toggle [--for 90s|30m|2h]\n    Keep the display and the machine awake. With --for (at most 24h),\n    caffeine turns off then, unless it was changed in the meantime."
         }
         "sound" => {
-            "sheprd sound [list]\n    The notification sounds.\nsheprd sound play [done|request]\n    Play one now, from the file Herdr's sound settings name or the\n    built-in one."
+            "sheprd sound [list]\n    The notification sounds.\nsheprd sound play [done|request]\n    Preview the selected theme even when agent sounds are muted.\nsheprd ui settings sound\nsheprd config set sound.enabled false\n    Mute automatic agent sounds and chat cues in Sheprd.\nsheprd config set sound.theme classic|orc|duck|arcade\n    Classic uses custom Herdr MP3s when available.\nsheprd config set sound.volume 0..100\n    Zero silences previews too."
         }
         "bell" => "sheprd bell\n    Ring the system bell, as a terminal bell does.",
         "events" => {

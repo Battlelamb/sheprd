@@ -578,6 +578,7 @@ struct ChatDocument: View {
                         reviewDraft: reviewDraft,
                         destination: terminal == nil ? .chat : .terminal,
                         credit: observer.credit,
+                        recommendations: observer.recommendations,
                         problem: $problem, history: { continueChat(nil) }
                     )
                     .frame(maxWidth: Self.readableWidth + 40)

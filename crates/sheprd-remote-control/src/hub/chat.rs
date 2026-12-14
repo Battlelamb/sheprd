@@ -75,6 +75,7 @@ pub(crate) struct View {
 /// A chat as a list row shows it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Summary {
+    pub(crate) failed_tests: Option<u64>,
     /// Only the writer that confirmed a cursor can accept a targeted prompt.
     pub(crate) epoch: Option<uuid::Uuid>,
     pub(crate) inbox: Option<sheprd_chat_protocol::inbox::State>,
@@ -360,6 +361,7 @@ impl Chat {
         let state = lock(&self.state);
         let transcript = &state.transcript;
         Summary {
+            failed_tests: crate::control::recommendations::failed_tests(transcript),
             epoch: state.connected_cursor().map(|cursor| cursor.epoch),
             connected: state.connected,
             inbox: transcript.inbox,

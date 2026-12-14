@@ -185,6 +185,8 @@ pub(crate) struct PullRequest {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Chat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recommendations: Option<crate::control::recommendations::Recommendations>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) label_target: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -510,6 +512,43 @@ impl From<Summary> for ChatSummary {
     }
 }
 
+fn recommendations(
+    report: &PullRequests,
+    boot: &str,
+    workspace: &hub::Workspace,
+    row: &ChatRow,
+    tests: Option<u64>,
+) -> Option<crate::control::recommendations::Recommendations> {
+    use crate::control::recommendations::{rail_key, revision};
+    let mut rail = report
+        .rail
+        .get(&rail_key(&row.endpoint))
+        .filter(|_| report.boot_id == boot)
+        .cloned()
+        .unwrap_or_default();
+    rail.tests = tests;
+    let pr = pull_request(report, boot, workspace);
+    let dirty = uncommitted(report, boot, workspace);
+    let absent = report.boot_id == boot
+        && report.absent.iter().any(|entry| {
+            entry.workspace_id == workspace.id
+                && entry.cwd == workspace.cwd
+                && Some(&entry.branch) == workspace.branch.as_ref()
+        });
+    let checkout = crate::control::recommendations::Checkout {
+        pr: pr.and_then(|entry| entry.facts.clone()),
+        cleanup: pr
+            .filter(|entry| entry.state == crate::control::pull_requests::State::Merged)
+            .map(|entry| revision((&entry.url, &entry.head_oid)))
+            .filter(|rev| Some(*rev) == rail.clean_merged),
+        unpublished: pr.is_none()
+            && (dirty && absent || unopened_commits(report, boot, workspace).is_some()),
+        dirty,
+    };
+    let result = checkout.suggest(&rail);
+    (result.passed || !result.hints.is_empty()).then_some(result)
+}
+
 fn chat(
     row: &ChatRow,
     summaries: &mut HashMap<String, Summary>,
@@ -534,6 +573,7 @@ fn chat(
         .unwrap_or_else(|| row.title.clone());
     let key = labels::chat_key(row.endpoint.as_str());
     Chat {
+        recommendations: None,
         label_target: labels::target_id(&key),
         labels: labels.get(&key).cloned().unwrap_or_default(),
         pane: row.pane.clone(),
@@ -692,7 +732,15 @@ impl Home {
                 chats: workspace
                     .chats
                     .iter()
-                    .map(|row| chat(row, &mut summaries, favorites, labels, unread))
+                    .map(|row| {
+                        let tests = summaries
+                            .get(&row.pane)
+                            .and_then(|summary| summary.failed_tests);
+                        let mut item = chat(row, &mut summaries, favorites, labels, unread);
+                        item.recommendations =
+                            recommendations(pull_requests, &layout.boot, workspace, row, tests);
+                        item
+                    })
                     .collect(),
                 terminals: workspace
                     .terminals

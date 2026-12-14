@@ -20,10 +20,12 @@ fn badge() -> PullRequests {
             title: String::new(),
             state: Default::default(),
             details: None,
+            facts: None,
             head_oid: String::new(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        rail: Default::default(),
         absent: Vec::new(),
     }
 }

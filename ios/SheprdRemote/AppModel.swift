@@ -187,6 +187,7 @@ final class AppModel {
     /// chat's composer no longer offers: dismissed, edited, or sent. Kept
     /// for as long as the app runs.
     var spentNextSteps: [PaneKey: EntryId] = [:]
+    var hiddenHints: [PaneKey: Set<String>] = [:]
 
     private static func savedStartChoices() -> [String: StartChoice] {
         UserDefaults.standard.data(forKey: "startChoices")

@@ -31,10 +31,12 @@ fn pull_requests(boot: &str, branch: &str) -> PullRequests {
             title: String::new(),
             state: Default::default(),
             details: None,
+            facts: None,
             head_oid: String::new(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        rail: Default::default(),
         absent: Vec::new(),
     }
 }
@@ -120,6 +122,7 @@ fn commits_without_a_pull_request_show_only_for_the_same_boot_and_branch() {
             commits: 4,
         }],
         uncommitted: Vec::new(),
+        rail: Default::default(),
         absent: Vec::new(),
     };
     let commits =
@@ -241,4 +244,52 @@ fn browser_tabs_are_listed_in_their_workspace_for_the_same_boot() {
             {"tab": "5", "title": "docs.rs", "kind": "web", "url": "https://docs.rs/"},
         ])
     );
+}
+
+#[test]
+fn live_recommendations_require_a_matching_lookup_and_checkout() {
+    let boot = layout(EndpointId::random()).boot;
+    let mut report = PullRequests {
+        boot_id: boot.clone(),
+        uncommitted: vec![UncommittedCheckout {
+            workspace_id: "w1".into(),
+            cwd: "/work".into(),
+            branch: "main".into(),
+        }],
+        ..Default::default()
+    };
+    let next = |update: &PullRequests| {
+        project(HashMap::new(), update).workspaces[0].chats[0]
+            .recommendations
+            .clone()
+    };
+    assert!(next(&report).is_none());
+    report
+        .absent
+        .push(crate::control::pull_requests::AbsentPullRequest {
+            workspace_id: "w1".into(),
+            cwd: "/work".into(),
+            branch: "main".into(),
+        });
+    assert_eq!(
+        next(&report).unwrap().hints[0].label,
+        "Commit and open a PR"
+    );
+    report.absent[0].branch = "other".into();
+    assert!(next(&report).is_none());
+    report.absent[0].branch = "main".into();
+    report.boot_id = "old".into();
+    assert!(next(&report).is_none());
+}
+
+#[test]
+fn live_recommendations_include_chat_tests_without_a_desktop_report() {
+    let mut chat = summary(0);
+    chat.failed_tests = Some(7);
+    let home = project([("p1".to_owned(), chat)].into(), &PullRequests::default());
+    let next = home.workspaces[0].chats[0]
+        .recommendations
+        .as_ref()
+        .unwrap();
+    assert_eq!(next.hints[0].label, "Fix failing tests");
 }

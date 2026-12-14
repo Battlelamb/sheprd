@@ -430,6 +430,7 @@ public struct Home: Codable, Hashable, Sendable {
     }
 
     public struct ChatRow: Codable, Hashable, Sendable, Identifiable {
+        public var recommendations: NextStep.Recommendations? = nil
         public var labels: [String]? = nil
         public var labelTarget: String? = nil
         public var pane: String
@@ -453,7 +454,7 @@ public struct Home: Codable, Hashable, Sendable {
         public var id: String { pane }
 
         enum CodingKeys: String, CodingKey {
-            case labels, pane, tab, title, agent, status, favorite, unread, backend, summary
+            case labels, pane, tab, title, agent, status, favorite, unread, backend, summary, recommendations
             case labelTarget = "label_target"
         }
 

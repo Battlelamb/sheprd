@@ -38,7 +38,15 @@ impl SheprdWindow {
     /// The pull request of the branch the chat's workspace has out, as its
     /// sidebar row knows it, whether or not the agent touched it.
     pub(crate) fn chat_own_pull_request(&self, chat: &ChatPane) -> Option<PullRequest> {
-        let (index, id) = match &chat.target.surface {
+        let (index, id) = self.chat_workspace_id(chat)?;
+        let view = self.endpoint_pr_view(index)?;
+        let sessions = self.sessions(index);
+        let workspace = sessions.each().find_map(|session| session.workspace(&id))?;
+        PullRequest::parse(&self.cached_workspace_pr(&view, workspace)?.url)
+    }
+
+    pub(crate) fn chat_workspace_id(&self, chat: &ChatPane) -> Option<(usize, String)> {
+        Some(match &chat.target.surface {
             Surface::Herdr => {
                 let snapshot = self.live.snapshot.as_deref()?;
                 let pane = snapshot
@@ -62,11 +70,7 @@ impl SheprdWindow {
                     .position(|endpoint| crate::browser::scope(endpoint) == *scope)?;
                 (index, id.clone())
             }
-        };
-        let view = self.endpoint_pr_view(index)?;
-        let sessions = self.sessions(index);
-        let workspace = sessions.each().find_map(|session| session.workspace(&id))?;
-        PullRequest::parse(&self.cached_workspace_pr(&view, workspace)?.url)
+        })
     }
 
     /// Records `pr` as what a lookup found for the branch of the Herdr 1

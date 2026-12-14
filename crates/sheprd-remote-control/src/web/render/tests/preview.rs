@@ -220,12 +220,14 @@ fn write_preview_pages() {
                     title: String::new(),
                     state: Default::default(),
                     details: None,
+                    facts: None,
                     head_oid: String::new(),
                 }
             })
             .collect(),
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        rail: Default::default(),
         absent: Vec::new(),
     };
     let lists = Lists {

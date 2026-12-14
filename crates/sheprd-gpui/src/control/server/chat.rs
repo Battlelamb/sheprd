@@ -87,15 +87,18 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 return not_found(format!("Pane {pane_id} has no available chat"));
             };
             let shortcuts = crate::text_shortcuts::Store::current(cx);
-            let suggestions =
-                crate::chat::next_steps::history(chat.session.transcript(), &shortcuts)
-                    .into_iter()
-                    .map(|row| crate::control::protocol::chat::SuggestionInfo {
-                        label: row.chip.label,
-                        shortcut: row.chip.shortcut,
-                        sent: row.sent,
-                    })
-                    .collect();
+            let suggestions = crate::chat::next_steps::with_history(
+                chat.session.transcript(),
+                &shortcuts,
+                &view.chat_recommendations(chat),
+            )
+            .into_iter()
+            .map(|row| crate::control::protocol::chat::SuggestionInfo {
+                label: row.chip.label,
+                shortcut: row.chip.shortcut,
+                sent: row.sent,
+            })
+            .collect();
             Response::Chat {
                 reply: Reply::Suggestions {
                     pane_id,

@@ -28,6 +28,7 @@ struct Composer: View {
     /// The chat's plan credit: the line under the field and a model
     /// suggested for the draft.
     var credit: ChatCreditFeed?
+    var recommendations: NextStep.Recommendations?
     @Binding var problem: String?
     var history: (() -> Void)?
     private var draft: String {
@@ -147,11 +148,19 @@ struct Composer: View {
     /// typed goes to the agent's terminal.
     private var readOnly: Bool { transcript.readOnly && destination == .chat }
 
-    /// The agent's suggested next messages, offered while the composer is
-    /// empty and the person neither dictates nor put them away.
+    private var liveSteps: NextStep.Recommendations? { online ? recommendations : nil }
+
+    private func dismissNext(_ offer: NextStep.Offer) {
+        model.spentNextSteps[key] = offer.entry
+        model.hiddenHints[key] = Set(liveSteps?.hints.map(\.key) ?? [])
+    }
+
     private var nextStep: NextStep.Offer? {
         guard destination == .chat, draft.isEmpty, pictures.isEmpty, contexts.isEmpty, !dictation.active else { return nil }
-        return NextStep.offer(in: transcript, dismissed: model.spentNextSteps[key])
+        return NextStep.offer(
+            in: transcript, dismissed: model.spentNextSteps[key], live: liveSteps,
+            hidden: model.hiddenHints[key] ?? [], shortcuts: model.shortcuts.offered
+        )
     }
 
     /// The chat's credit, shown under the field of a chat's composer.
@@ -182,7 +191,7 @@ struct Composer: View {
                     suggestions: suggestions,
                     send: { sendNext($0) },
                     edit: { editNext($0, of: nextStep) },
-                    dismiss: { model.spentNextSteps[key] = nextStep.entry }
+                    dismiss: { dismissNext(nextStep) }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -607,6 +616,8 @@ struct Composer: View {
     /// would; one naming a shortcut counts as a use of it, as picking it
     /// from the menu does.
     private func sendNext(_ suggestion: NextStep.Suggestion) {
+        guard let offer = nextStep, offer.suggestions(shortcuts: model.shortcuts.offered).contains(suggestion) else { return }
+        dismissNext(offer)
         if let shortcut = suggestion.shortcut { model.shortcuts.recordUse(shortcut) }
         draft = suggestion.text
         sendPrompt()
@@ -614,7 +625,7 @@ struct Composer: View {
 
     /// Puts one of `offer`'s suggested next messages in the field to change first.
     private func editNext(_ suggestion: NextStep.Suggestion, of offer: NextStep.Offer) {
-        model.spentNextSteps[key] = offer.entry
+        dismissNext(offer)
         draft = suggestion.text
         focused = true
     }

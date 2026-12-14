@@ -387,6 +387,7 @@ pub(crate) async fn badges(state: crate::web::Shared) {
                     .collect(),
                 state: pr.state,
                 details: Details::of(&pr),
+                facts: crate::control::recommendations::PrFacts::of(&pr),
                 head_oid: reported_oid(&pr.head_ref_oid),
                 url: pr.url,
             };

@@ -4,13 +4,14 @@
 //! chat waits for a prompt to receive the conversation, or after the person
 //! stopped a turn, perhaps by a stray click, a chip offers to continue.
 
-use super::rich::Fence;
+use crate::chat::rich::Fence;
 use crate::i18n::fl;
 use sheprd_chat_protocol::{
     Author, EntryId, EntryKind, Status, Transcript, TurnEnd,
     directive::{self, Directive},
     next_step::{collect, next_line},
 };
+use sheprd_remote_control::control::recommendations::Recommendations;
 use sheprd_remote_control::control::shortcuts::TextShortcuts;
 
 /// The suggestions a chat offers, main first, and the agent message they
@@ -99,7 +100,12 @@ pub(crate) fn steps(text: &str) -> Vec<String> {
 /// handed the conversation only with a prompt, and so does a turn the
 /// person stopped, in case they did not mean to. The composer offers them
 /// only while empty.
+#[cfg(test)]
 pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Option<Offer> {
+    eligible(transcript, dismissed, false)
+}
+
+fn eligible(transcript: &Transcript, dismissed: Option<EntryId>, live: bool) -> Option<Offer> {
     if transcript.status != Status::Idle
         || transcript.turn.is_some()
         || transcript.read_only
@@ -116,11 +122,12 @@ pub(crate) fn offer(transcript: &Transcript, dismissed: Option<EntryId>) -> Opti
                 ..
             } => return None,
             EntryKind::Agent { text } => {
-                if Some(entry.id) == dismissed {
-                    return None;
-                }
-                let steps = steps(text);
-                return (!steps.is_empty()).then_some(Offer {
+                let steps = if Some(entry.id) == dismissed {
+                    Vec::new()
+                } else {
+                    steps(text)
+                };
+                return (live || !steps.is_empty()).then_some(Offer {
                     continues: false,
                     entry: entry.id,
                     steps,
@@ -205,6 +212,77 @@ pub(super) fn matching<'a>(
     let query = query.trim().to_lowercase();
     rows.iter()
         .filter(move |row| query.is_empty() || row.chip.label.to_lowercase().contains(&query))
+}
+
+/// Keep dismissal of a live condition independent of the reply. A new
+/// attempt or commit can offer the same action again.
+pub(crate) fn current(
+    transcript: &Transcript,
+    dismissed: Option<EntryId>,
+    hidden: &[String],
+    live: &Recommendations,
+    shortcuts: &TextShortcuts,
+) -> Option<(Offer, Vec<Chip>)> {
+    let offer = eligible(transcript, dismissed, !live.hints.is_empty())?;
+    let agent = chips(offer.steps.clone(), shortcuts);
+    if offer.continues {
+        return Some((offer, agent));
+    }
+    let mut result = live_chips(live, hidden, shortcuts);
+    for chip in agent {
+        if result.len() == sheprd_chat_protocol::next_step::MAX_NEXT_STEPS {
+            break;
+        }
+        if live.passed && chip.label.eq_ignore_ascii_case("Fix CI") {
+            continue;
+        }
+        if live.hints.iter().any(|hint| {
+            hint.label.eq_ignore_ascii_case(&chip.label)
+                || hint
+                    .shortcut
+                    .as_ref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&chip.label))
+        }) {
+            continue;
+        }
+        if !result.iter().any(|item| item.text == chip.text) {
+            result.push(chip);
+        }
+    }
+    (!result.is_empty()).then_some((offer, result))
+}
+
+fn live_chips(live: &Recommendations, hidden: &[String], shortcuts: &TextShortcuts) -> Vec<Chip> {
+    live.hints
+        .iter()
+        .filter(|hint| !hidden.contains(&hint.key))
+        .map(|hint| {
+            let shortcut = hint.shortcut.as_ref().and_then(|name| {
+                shortcuts
+                    .visible()
+                    .find(|item| item.title.eq_ignore_ascii_case(name))
+            });
+            Chip {
+                label: shortcut.map_or_else(|| hint.label.clone(), |item| item.label()),
+                text: shortcut.map_or_else(|| hint.label.clone(), |item| item.text.clone()),
+                shortcut: shortcut.map(|item| item.id.clone()),
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn with_history(
+    transcript: &Transcript,
+    shortcuts: &TextShortcuts,
+    live: &Recommendations,
+) -> Vec<Suggestion> {
+    let mut rows = history(transcript, shortcuts);
+    for chip in live_chips(live, &[], shortcuts).into_iter().rev() {
+        rows.retain(|row| row.chip != chip);
+        rows.insert(0, Suggestion { chip, sent: false });
+    }
+    rows.truncate(100);
+    rows
 }
 
 #[cfg(test)]

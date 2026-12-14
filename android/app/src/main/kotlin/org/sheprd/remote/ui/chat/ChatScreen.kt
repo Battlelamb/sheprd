@@ -384,8 +384,12 @@ fun ChatScreen(
     val composerEmpty = draft.isBlank() && pickedImages.isEmpty() && contexts.isEmpty()
     val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
     val composerIdle = composerEmpty && !dictation.active
-    val nextStep = remember(transcript, composerIdle, dismissedNext) {
-        NextStep.shown(transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext)
+    val liveSteps = item?.chat?.recommendations.takeIf { online }
+    val nextStep = remember(transcript, composerIdle, dismissedNext, liveSteps, settings.shortcuts) {
+        NextStep.shown(
+            transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext?.entry,
+            live = liveSteps, hidden = dismissedNext?.hints.orEmpty(), shortcuts = settings.shortcuts,
+        )
     }
     // Plan credit: the line under the composer, the factors in the settings, and a model for the draft.
     val creditFeed = remember(key) { ChatCreditFeed { words -> fleet.loadChatCredit(key, words) } }
@@ -873,6 +877,9 @@ fun ChatScreen(
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
                     val shownNext = nextStep?.takeUnless { sending }
                     if (shownNext != null && nextSuggestions.isNotEmpty()) {
+                        val dismiss = {
+                            NextStepDismissals.dismiss(key, shownNext.entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
+                        }
                         NextStepSuggestions(
                             suggestions = nextSuggestions,
                             onSend = { step ->
@@ -890,14 +897,14 @@ fun ChatScreen(
                                         }
                                     }
                                 }
-                                submit(step.text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
+                                submit(step.text, emptyList()) { dismiss() }
                             },
                             onEdit = { step ->
                                 draft = step.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
-                            onDismiss = { NextStepDismissals.dismiss(key, shownNext.entry) },
+                            onDismiss = dismiss,
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }

@@ -6,7 +6,7 @@
 
 use super::super::{
     chats::{ChatPane, Menu},
-    next_steps::{Chip, chips, offer},
+    next_steps::{Chip, current},
 };
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::corners, notifications::safe_text};
@@ -31,8 +31,15 @@ impl SheprdWindow {
         if !empty || !chat.attachments.is_empty() || chat.uploading > 0 {
             return None;
         }
-        let offer = offer(chat.session.transcript(), chat.next_dismissed)?;
-        let chips = chips(offer.steps, &crate::text_shortcuts::Store::current(cx));
+        let live = self.chat_recommendations(chat);
+        let (offer, chips) = current(
+            chat.session.transcript(),
+            chat.next_dismissed,
+            &chat.hidden_hints,
+            &live,
+            &crate::text_shortcuts::Store::current(cx),
+        )?;
+        let keys: Vec<_> = live.hints.into_iter().map(|hint| hint.key).collect();
         if chips.is_empty() {
             return None;
         }
@@ -106,7 +113,7 @@ impl SheprdWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.dismiss_chat_next_steps(&dismissed_in, entry, cx);
+                this.dismiss_chat_next_steps(&dismissed_in, entry, &keys, cx);
             }));
         let row = div()
             .debug_selector(|| "chat-next-steps".into())
@@ -149,11 +156,34 @@ impl SheprdWindow {
         chip: &Chip,
         cx: &mut Context<Self>,
     ) {
+        let Some(chat) = self.chats.pane(pane_id) else {
+            return;
+        };
+        let live = self.chat_recommendations(chat);
+        let Some((offer, chips)) = current(
+            chat.session.transcript(),
+            chat.next_dismissed,
+            &chat.hidden_hints,
+            &live,
+            &crate::text_shortcuts::Store::current(cx),
+        ) else {
+            return;
+        };
+        if offer.entry != entry
+            || !chips.contains(chip)
+            || !chat.attachments.is_empty()
+            || chat
+                .composer
+                .as_ref()
+                .is_some_and(|input| !input.read(cx).text().is_empty())
+        {
+            return;
+        }
         let text = chip.text.as_str();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
-        if pane.next_dismissed == Some(entry) || pane.uploading > 0 {
+        if pane.uploading > 0 {
             return;
         }
         pane.history.push(text, pane.session.transcript());
@@ -171,6 +201,7 @@ impl SheprdWindow {
         }) {
             Ok(_) => {
                 pane.next_dismissed = Some(entry);
+                pane.hidden_hints = live.hints.into_iter().map(|hint| hint.key).collect();
                 if let Some(id) = &chip.shortcut {
                     crate::text_shortcuts::Store::record_use(cx, id);
                 }
@@ -206,9 +237,16 @@ impl SheprdWindow {
     }
 
     /// Hides `entry`'s suggestions in `pane_id` until another reply.
-    fn dismiss_chat_next_steps(&mut self, pane_id: &str, entry: EntryId, cx: &mut Context<Self>) {
+    fn dismiss_chat_next_steps(
+        &mut self,
+        pane_id: &str,
+        entry: EntryId,
+        keys: &[String],
+        cx: &mut Context<Self>,
+    ) {
         if let Some(pane) = self.chats.pane_mut(pane_id) {
             pane.next_dismissed = Some(entry);
+            pane.hidden_hints = keys.to_vec();
             cx.notify();
         }
     }

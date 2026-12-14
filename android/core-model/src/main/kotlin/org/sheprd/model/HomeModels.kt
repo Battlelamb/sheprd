@@ -264,6 +264,7 @@ data class Home(
         /** The terminal backend its pane runs on (`herdr`, `herdr-core`, `tmux`); absent from older computers. */
         val backend: String? = null,
         val summary: Summary? = null,
+        val recommendations: Recommendations? = null,
         @SerialName("label_target") val labelTarget: String? = null,
     ) {
         /** The backend as the desktop names it, such as `Herdr 2`; one this app does not know shows as sent. */

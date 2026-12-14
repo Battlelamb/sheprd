@@ -31,6 +31,7 @@ pub mod pull_requests;
 pub mod push;
 pub mod read;
 pub mod recent_workspace;
+pub mod recommendations;
 pub mod relays;
 pub mod sharing;
 pub mod shortcuts;

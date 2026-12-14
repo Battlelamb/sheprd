@@ -61,6 +61,179 @@ final class HomeListTests: XCTestCase {
         )
     }
 
+    func testLuauAgentsMatchesNativeAndOnlyRedrawsChangedRows() throws {
+        let builder = HomeListBuilder()
+        let luau = LuauAgents()
+        var items = rows()
+        builder.luau = luau
+        let original = state(HomeListBuilder(), items)
+        let first = state(builder, items)
+        XCTAssertFalse(first.contents.isEmpty)
+        XCTAssertEqual(first.arrangement, original.arrangement)
+        XCTAssertEqual(luau.rowsDrawn, original.contents.count)
+        for (id, content) in original.contents {
+            let drawn = try XCTUnwrap(first.contents[id])
+            XCTAssertTrue(content.looks(like: drawn), id)
+            XCTAssertEqual(content.summarize, drawn.summarize)
+        }
+        let again = state(builder, items)
+        XCTAssertEqual(luau.rowsDrawn, original.contents.count)
+        for (id, content) in first.contents { XCTAssertTrue(again.contents[id] === content) }
+
+        let index = try XCTUnwrap(items.firstIndex { if case .chat = $0 { true } else { false } })
+        guard case let .chat(item) = items[index] else { return XCTFail("expected chat") }
+        var chat = item.chat
+        chat.unread = !(chat.unread ?? false)
+        chat.labels = ["Release", "Widgets"]
+        items[index] = .chat(ChatItem(computer: item.computer, workspace: item.workspace, chat: chat))
+        let changed = state(HomeListBuilder(), items)
+        let updated = state(builder, items)
+        XCTAssertEqual(luau.rowsDrawn, original.contents.count + 1)
+        for (id, content) in changed.contents {
+            let drawn = try XCTUnwrap(updated.contents[id])
+            XCTAssertTrue(content.looks(like: drawn), id)
+            if id != items[index].id { XCTAssertTrue(drawn === first.contents[id]) }
+        }
+        let keys = Set(changed.sections.map(\.key))
+        let folded = state(builder, items, folded: keys)
+        XCTAssertEqual(folded.arrangement, state(HomeListBuilder(), items, folded: keys).arrangement)
+        XCTAssertTrue(state(builder, []).sections.isEmpty)
+        XCTAssertEqual(luau.failures, 0)
+    }
+
+    func testCompiledTemplatesSurviveRelaunchAndRecoverFromCorruption() throws {
+        let name = "TemplateTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let cold = LuauAgents(defaults: defaults)
+        XCTAssertFalse(cold.cacheHit)
+        XCTAssertEqual(cold.failures, 0)
+        let warm = LuauAgents(defaults: defaults)
+        XCTAssertTrue(warm.cacheHit)
+        let builder = HomeListBuilder()
+        builder.luau = warm
+        let sample = rows()
+        let native = state(HomeListBuilder(), sample)
+        let cached = state(builder, sample)
+        XCTAssertEqual(native.arrangement, cached.arrangement)
+        for (id, item) in native.contents {
+            let row = try XCTUnwrap(cached.contents[id])
+            XCTAssertTrue(row.looks(like: item))
+        }
+        let key = "moonTemplate.agents"
+        let stored = try XCTUnwrap(defaults.data(forKey: key))
+        for item in native.contents.values where !item.face.title.isEmpty {
+            XCTAssertNil(stored.range(of: Data(item.face.title.utf8)))
+        }
+        defaults.set(Data([0, 1, 2]), forKey: key)
+        let recovered = LuauAgents(defaults: defaults)
+        XCTAssertFalse(recovered.cacheHit)
+        XCTAssertEqual(recovered.failures, 0)
+        XCTAssertTrue(LuauAgents(defaults: defaults).cacheHit)
+    }
+
+    func testPrefetchAndImmediateOpenUseTheSameLayout() async throws {
+        let cold = LuauAgents()
+        XCTAssertEqual(cold.failures, 0)
+        let loading = LuauAgents.Preparation(prefetch: true)
+        let immediate = LuauAgents(preparation: loading)
+        XCTAssertTrue(immediate.cacheHit)
+        XCTAssertTrue(loading.ready)
+
+        let background = LuauAgents.Preparation(prefetch: true)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !background.ready && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(background.ready)
+        let ready = LuauAgents(preparation: background)
+        XCTAssertTrue(ready.cacheHit)
+        let first = HomeListBuilder(), second = HomeListBuilder()
+        first.luau = immediate
+        second.luau = ready
+        let sample = rows()
+        let expected = state(first, sample)
+        let actual = state(second, sample)
+        XCTAssertEqual(actual.arrangement, expected.arrangement)
+        for (id, content) in expected.contents {
+            let bound = try XCTUnwrap(actual.contents[id])
+            XCTAssertTrue(bound.looks(like: content))
+        }
+    }
+
+    func testBindingsPreserveLiteralAgentTextAndStatus() throws {
+        let luau = LuauAgents()
+        let source = state(HomeListBuilder(), rows())
+        var face = try XCTUnwrap(source.contents.values.first?.face)
+        face.title = "{title} 🐑 {detail}"
+        face.detail = "{symbol} / {title}"
+        face.trailing = .time("37m", unread: false)
+        for terminal in [true, false] {
+            for unread in [true, false] {
+                face.unread = unread
+                face.detailPrimary = unread
+                face.symbol = terminal ? "apple.terminal" : "text.bubble"
+                let expected = face
+                luau.bind(&face, terminal: terminal)
+                XCTAssertEqual(face, expected)
+            }
+        }
+        XCTAssertEqual(luau.rowsDrawn, 4)
+        XCTAssertEqual(luau.failures, 0)
+    }
+
+    #if DEBUG
+    func testLiveAgentsReloadInvalidatesCachedRowsAndFallsBackSafely() throws {
+        let screen = "agents"
+        let folder = try XCTUnwrap(LuauLive.bundled(screen))
+        let script = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
+        let luau = LuauAgents()
+        defer { _ = LuauLive.shared.apply(screen: screen, files: [:]) }
+        let builder = HomeListBuilder()
+        builder.luau = luau
+        luau.onReload = { [weak builder, weak luau] in builder?.luau = luau }
+        let sample = rows()
+        let first = state(builder, sample)
+        let item = try XCTUnwrap(first.contents.values.first)
+        let changed = script.replacingOccurrences(of: #""{title}", key"#, with: #""Edited {title}", key"#)
+        let report = LuauLive.shared.apply(screen: screen, files: ["main.luau": changed])
+        XCTAssertTrue(report.shown)
+        XCTAssertEqual(report.problems, [])
+        let edited = state(builder, sample)
+        XCTAssertEqual(edited.contents[item.id]?.face.title, "Edited " + item.face.title)
+        XCTAssertEqual(edited.contents[item.id]?.route, item.route)
+
+        let broken = LuauLive.shared.apply(screen: screen, files: ["main.luau": "return mod {"])
+        XCTAssertFalse(broken.problems.isEmpty)
+        XCTAssertEqual(state(builder, sample).contents[item.id]?.face, item.face)
+        XCTAssertEqual(luau.failures, 1)
+        _ = LuauLive.shared.apply(screen: screen, files: [:])
+        XCTAssertEqual(state(builder, sample).contents[item.id]?.face, item.face)
+        XCTAssertEqual(luau.failures, 0)
+    }
+    #endif
+
+    func testAgentsEngineSwitchesOnTheSameTable() throws {
+        let controller = HomeListController(model: AppModel(), window: nil)
+        controller.loadViewIfNeeded()
+        let groups = sections(rows())
+        let feed = HomeListFeed(sort: .recent) { (groups, []) }
+        func show(_ engine: ScreenEngine) {
+            controller.show(feed, titleLines: 1, detailLines: 2, engine: engine)
+            controller.refresh()
+        }
+        show(.swift)
+        let native = controller.state
+        XCTAssertNil(controller.luau)
+        show(.luau)
+        XCTAssertEqual(controller.luau?.rowsDrawn, native.contents.count)
+        XCTAssertEqual(controller.luau?.failures, 0)
+        XCTAssertEqual(controller.state.arrangement, native.arrangement)
+        show(.swift)
+        XCTAssertNil(controller.luau)
+        XCTAssertEqual(controller.state.arrangement, native.arrangement)
+    }
+
     func testUnchangedRowsKeepTheirContent() throws {
         let builder = HomeListBuilder()
         let rows = rows()

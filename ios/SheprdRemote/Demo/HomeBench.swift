@@ -18,14 +18,25 @@ enum HomeBench {
         guard let list = list() else { return report(["error": "no list"]) }
         let passes = max(UserDefaults.standard.integer(forKey: "homeBenchPasses"), 4)
         let scroll = await FrameClock().scroll(list, passes: passes, pointsPerSecond: 3000)
-        report([
+        var metrics: [String: Any] = [
             "list": String(describing: type(of: list)),
             "contentHeight": Double(list.contentSize.height),
             "maxFramesPerSecond": Double(list.window?.windowScene?.screen.maximumFramesPerSecond ?? 0),
             "frames": Double(scroll.frames), "hitches": Double(scroll.hitches),
             "hitchMsPerS": scroll.hitchRatio, "worstFrameMs": scroll.worst * 1000,
             "medianFrameMs": scroll.median * 1000, "seconds": scroll.seconds,
-        ])
+        ]
+        if let home = (list as? UITableView)?.delegate as? HomeListController {
+            metrics["engine"] = home.luau == nil ? "swift" : "luau"
+            metrics["layoutPrefetched"] = home.layoutPrefetched
+            metrics["layoutCacheHit"] = home.luau?.cacheHit ?? false
+            metrics["engineSetupMs"] = home.engineSetupMs
+            metrics["luauRows"] = home.luau?.rowsDrawn ?? 0
+            metrics["fallbacks"] = home.luau?.failures ?? 0
+            metrics["firstPopulationMs"] = home.firstPopulationMs
+            metrics["agents"] = home.state.contents.count
+        }
+        report(metrics)
     }
 
     /// Home's list: the tallest scroll view on screen.

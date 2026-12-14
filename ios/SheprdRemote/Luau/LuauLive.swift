@@ -15,7 +15,11 @@ final class LuauLive {
 
     private final class Weak {
         weak var workspace: Workspace?
-        init(_ workspace: Workspace) { self.workspace = workspace }
+        let didReload: () -> Void
+        init(_ workspace: Workspace, didReload: @escaping () -> Void) {
+            self.workspace = workspace
+            self.didReload = didReload
+        }
     }
 
     /// The screens open now, by name.
@@ -38,8 +42,8 @@ final class LuauLive {
     }
 
     /// `workspace` draws `screen`: a push reloads it.
-    func register(_ workspace: Workspace, screen: String) {
-        open[screen] = Weak(workspace)
+    func register(_ workspace: Workspace, screen: String, didReload: @escaping () -> Void = {}) {
+        open[screen] = Weak(workspace, didReload: didReload)
     }
 
     /// Lays `files` over `screen`'s bundled ones (no files: back to the
@@ -56,6 +60,7 @@ final class LuauLive {
         }
         if let workspace = open[screen]?.workspace {
             workspace.reload()
+            open[screen]?.didReload()
             return Self.report(workspace, shown: true)
         }
         let workspace = Workspace(folders: Self.folders(screen, bundled: bundled))

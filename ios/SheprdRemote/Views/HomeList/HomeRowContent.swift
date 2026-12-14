@@ -16,6 +16,7 @@ final class HomeRowContent {
     struct Face: Equatable {
         var title: String
         var unread: Bool
+        var boldTitle: Bool? = nil
         /// The leading status rail's status, none while idle or unknown.
         var rail: Home.AgentStatus?
         /// The rail is dashed: only background work goes on.
@@ -134,13 +135,13 @@ final class HomeRowContent {
     /// `row` as Home lists it: `grouped` under its workspace's section,
     /// which names it, with `pullRequest` the badge GitHub gave its
     /// workspace, at `now`.
-    static func make(_ row: HomeRow, grouped: Bool, showsComputer: Bool, pullRequest: Home.PullRequest?, now: Date) -> HomeRowContent {
+    static func make(_ row: HomeRow, grouped: Bool, showsComputer: Bool, pullRequest: Home.PullRequest?, now: Date, luau: LuauAgents? = nil) -> HomeRowContent {
         let pill: Pill? = pullRequest.map { .pullRequest($0.number, $0.tone) } ?? unopened(row.workspace)
         switch row {
         case let .chat(item):
-            return chat(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now)
+            return chat(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now, luau: luau)
         case let .agent(item):
-            return agent(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now)
+            return agent(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now, luau: luau)
         }
     }
 
@@ -148,7 +149,7 @@ final class HomeRowContent {
         workspace.unopenedCommits != nil ? .unopened : nil
     }
 
-    private static func chat(_ item: ChatItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date) -> HomeRowContent {
+    private static func chat(_ item: ChatItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
         let title = RowText.title(of: item)
         let (symbol, said) = RowText.detail(of: item)
         let detail = said ?? RowText.emptyLine(item)
@@ -159,7 +160,7 @@ final class HomeRowContent {
             trailing = .time(LastAnswer.label(date, now: now), unread: item.unread)
         }
         let tags = item.workspace.rowLabels(agent: item.chat.labels)
-        let face = Face(
+        var face = Face(
             title: title, unread: item.unread, rail: line.rail, dashedRail: line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags,
@@ -170,6 +171,7 @@ final class HomeRowContent {
             ),
             markdown: true
         )
+        luau?.bind(&face, terminal: false)
         let close = CloseTarget.chat(item.key, title: item.chat.title)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: .chat(item.key, title: item.chat.title), read: row.readTarget,
@@ -177,7 +179,7 @@ final class HomeRowContent {
         )
     }
 
-    private static func agent(_ item: TerminalItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date) -> HomeRowContent {
+    private static func agent(_ item: TerminalItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
         let detail = RowText.terminalPreview(of: item, showsWorkspace: !grouped)
         let place = Self.place(item.computer, item.workspace, shows: !grouped, showsComputer: showsComputer)
         let rail = Self.rail(item.agent?.status ?? .unknown)
@@ -186,7 +188,7 @@ final class HomeRowContent {
             trailing = .time(LastAnswer.label(date, now: now), unread: item.unread)
         }
         let tags = item.workspace.rowLabels(agent: item.agent?.labels)
-        let face = Face(
+        var face = Face(
             title: item.title, unread: item.unread, rail: rail,
             trailing: trailing, symbol: "apple.terminal", detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags,
@@ -196,6 +198,7 @@ final class HomeRowContent {
                 detail: String(localized: "Terminal: \(detail)"), place: place, pill: pill, tags: tags
             )
         )
+        luau?.bind(&face, terminal: true)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: item.route, read: row.readTarget, favorite: row.favoriteTarget,
             close: item.closeTarget, summarize: nil, card: nil
@@ -245,7 +248,7 @@ final class HomeRowContent {
     /// The title, preview, and footer place as the row's labels draw them in `style`.
     func text(_ style: HomeRowStyle) -> (title: NSAttributedString, detail: NSAttributedString, place: NSAttributedString) {
         if let strings, strings.style == ObjectIdentifier(style) { return (strings.title, strings.detail, strings.place) }
-        let titleFont = face.unread ? style.titleBold : style.title
+        let titleFont = (face.boldTitle ?? face.unread) ? style.titleBold : style.title
         let title = face.markdown
             ? RowMarkdownText.attributed(face.title, font: titleFont, color: .label)
             : NSAttributedString(string: face.title, attributes: [.font: titleFont, .foregroundColor: UIColor.label])

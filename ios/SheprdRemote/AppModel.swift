@@ -80,6 +80,8 @@ enum Route: Codable, Hashable {
 @MainActor
 @Observable
 final class AppModel {
+    let agentsLayout = UserDefaults.standard.string(forKey: ScreenEngine.agentsKey) == ScreenEngine.luau.rawValue
+        ? LuauAgents.Preparation(prefetch: true) : nil
     var responseJump: (PaneKey, EntryId)?
     private(set) var computers: [Computer] = [] {
         didSet {

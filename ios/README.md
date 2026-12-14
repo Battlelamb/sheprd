@@ -269,8 +269,27 @@ MoonKit from the same model: `PullRequestsProvider` publishes the lists,
 searched and sorted by the same Swift, as `app.pulls`, and opens what a
 row asks for. Luau has no network and opens nothing itself. Settings ›
 Developer › PRs Tab switches between SwiftUI (the default) and Luau at once.
-Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
-`Luau/`, so dropping it is one revert.
+
+Settings › Developer › Agents List independently switches the Home list
+between UIKit (default) and Luau (`Luau/agents`). MoonKit composes the
+section headers, titles, previews and footers. The table keeps its measured
+heights, cached artwork, question cards, accessibility and gestures. Fleet
+changes wait until scrolling stops. The iPad sidebar is unchanged.
+
+**Caching a Luau layout.** For a single-file, pure view, `MoonTemplate`
+runs the script once and compiles its nodes to a typed Swift layout.
+Agents has four row variants (chat or terminal, read or unread).
+`HomeListBuilder` binds fresh values like `{title}` only when building a
+row. No per-agent data crosses into Luau. The saved property list contains
+only layout data. A SHA-256 digest of the source and host schema invalidates
+it on edits. With Luau selected, the app preloads this layout on a background
+queue during startup. A list that opens sooner can read it independently.
+Bump the schema when changing how a node is interpreted.
+Debug overlays bypass the saved layout. A missing or undecodable cache
+rebuilds from the bundle, and an invalid layout falls back to native rows.
+Use a normal workspace for views that read providers, state or app context.
+
+In a debug build, edit this screen with `sheprd phone luau ios/Luau/agents --watch`.
 
 - **Live from the computer:** in a debug build, `sheprd phone luau
   ios/Luau/pull-requests --watch` lays the folder's files over the bundled
@@ -304,11 +323,18 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   `PRS_BENCH` log line.
 - **Scroll benchmarks:** `tools/home_bench.sh SIMULATOR_UDID [RUNS] [SCALE]`
   builds optimized, repeats the demo SCALE times (`-demoScale`, 20 lists
-  about 180 agents) with its computers reporting every 0.3 s
+  80 agents in the default demo) with its computers reporting every 0.3 s
   (`-demoChurn`; `CHURN=NO` turns that off), then scrolls end to end
   timing every frame (`HomeBench.swift`, `Documents/home-bench.json`).
   Set `SCREEN=home|workspaces|prs|issues|chat` (default `home`) to measure
   any of those screens (`SKIP_BUILD=1` reuses the installed build).
+  For Agents compare the default run with
+  `ENGINE=luau SKIP_BUILD=1 tools/home_bench.sh SIMULATOR_UDID 3 20` at
+  the same scale. `firstPopulationMs` includes engine setup and the first
+  nonempty model, excluding table layout and painting. Compare
+  `engineSetupMs`, `layoutPrefetched` and `layoutCacheHit` across launches to separate first
+  compilation from reuse. The benchmark fails
+  if Luau falls back to native rows or never draws a row.
 
 ## Files shared in chat
 

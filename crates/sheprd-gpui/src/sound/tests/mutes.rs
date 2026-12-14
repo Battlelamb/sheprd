@@ -8,7 +8,7 @@ fn service() -> (Service, mpsc::Receiver<Job>) {
         settings: Arc::new(Mutex::new(Some(Arc::new(Settings::default())))),
         reload: Default::default(),
         stop: Default::default(),
-        volume: Default::default(),
+        preferences: Default::default(),
     };
     (service, receiver)
 }

@@ -17,7 +17,10 @@ fn window_ticks_leave_a_newer_volume_alone(cx: &mut gpui::TestAppContext) {
     assert_eq!(volumes.recv_timeout(Duration::from_secs(3)).unwrap(), 30);
 
     // Another window's load lands while this one's reloads are held back.
-    sound.set_volume(80);
+    sound.configure(crate::config::SoundConfig {
+        volume: 80,
+        ..Default::default()
+    });
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             for _ in 0..3 {

@@ -764,6 +764,9 @@ fn worker(
         } else {
             // Display text never carries remote diagnostics, so it is safe to log.
             result.unwrap_or_else(|error| {
+                if matches!(error, Error::PacmanManaged) {
+                    return State::Disabled(Disabled::Unsupported(error.into()));
+                }
                 tracing::warn!(category = "updater", %error, "update operation failed");
                 State::Error(error.into())
             })

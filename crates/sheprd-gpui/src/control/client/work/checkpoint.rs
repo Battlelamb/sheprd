@@ -24,11 +24,25 @@ pub(super) struct CheckpointInfo {
     pub files: u64,
     pub additions: u64,
     pub deletions: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn: Option<TurnInfo>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct TurnInfo {
+    chat: String,
+    entry: u64,
+    before: String,
 }
 
 impl From<Checkpoint> for CheckpointInfo {
     fn from(checkpoint: Checkpoint) -> Self {
         Self {
+            turn: checkpoint.turn.map(|link| TurnInfo {
+                chat: format!("{:032x}", link.key.chat),
+                entry: link.key.entry,
+                before: link.before,
+            }),
             id: checkpoint.id,
             created: checkpoint.created,
             label: checkpoint.label,

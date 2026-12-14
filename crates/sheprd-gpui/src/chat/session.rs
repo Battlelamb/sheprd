@@ -103,6 +103,8 @@ pub(crate) struct Session {
     /// held, until the view takes it.
     tail_changed: bool,
     transcript: Transcript,
+    /// The prompt that opened the live turn, stable across steering and paging.
+    pub(super) turn_prompt: Option<EntryId>,
     /// Whether the current connection has greeted.
     welcomed: bool,
 }
@@ -488,8 +490,26 @@ impl Session {
     /// Applies one message, returning whether anything shown changed. An
     /// error ends the connection; the session keeps what it had.
     pub(crate) fn receive(&mut self, message: ServerMessage) -> Result<bool> {
+        let previous = self.transcript.turn;
+        let epoch = self.cursor.map(|cursor| cursor.epoch);
         let changed = self.apply(message)?;
         if changed {
+            // A live turn starts just after its prompt. Reading this once
+            // avoids attributing changes to later steering or imported history.
+            if self.cursor.map(|cursor| cursor.epoch) != epoch {
+                self.turn_prompt = None;
+            } else if self.transcript.turn != previous {
+                use sheprd_chat_protocol::EntryKind;
+                self.turn_prompt = self.transcript.turn.and_then(|_| {
+                    self.transcript
+                        .entries
+                        .iter()
+                        .rev()
+                        .take_while(|entry| !matches!(entry.kind, EntryKind::Turn(_)))
+                        .find(|entry| matches!(entry.kind, EntryKind::User { .. }))
+                        .map(|entry| entry.id)
+                });
+            }
             self.observe_conversation();
             let _ = self.credit.observe(&self.transcript);
         }

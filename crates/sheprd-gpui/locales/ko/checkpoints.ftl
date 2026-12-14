@@ -1,5 +1,5 @@
 # 워크스페이스 행의 체크포인트 대화상자: 체크아웃의 스냅숏과 되돌리기입니다.
-checkpoints-title = 체크포인트
+checkpoints-title = 작업 트리 기록
 checkpoints-subtitle = { $workspace } · { $branch }
 # $age는 "3분 전"처럼 얼마나 전인지입니다.
 checkpoints-restore-title = { $age }의 “{ $label }”(으)로 되돌릴까요?
@@ -15,3 +15,13 @@ checkpoints-restore = 되돌리기
 checkpoints-restoring = 되돌리는 중…
 checkpoints-files = { $count }f
 checkpoints-yesterday = 어제, { $date }
+checkpoints-jump = 턴으로 이동
+checkpoints-before = 턴 이전으로 되돌리기…
+checkpoints-changes = 파일 { $count }개
+checkpoints-diff = 변경 내용 보기
+checkpoints-hide = 변경 내용 숨기기
+checkpoints-reading = 변경 내용을 읽는 중…
+checkpoints-truncated = 변경 내용의 일부만 표시합니다.
+checkpoints-unavailable = 변경 내용을 불러올 수 없습니다. 작업 트리 기록을 확인하세요.
+checkpoints-scope = 다른 에이전트의 변경 사항을 포함한 전체 작업 트리에 적용됩니다. 대화는 유지됩니다.
+checkpoints-restore-before = “{ $prompt }” 이전으로 작업 트리를 되돌릴까요?

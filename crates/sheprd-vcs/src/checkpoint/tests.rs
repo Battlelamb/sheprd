@@ -245,19 +245,20 @@ fn queues_are_bounded() {
     let mut checkpoints = Checkpoints::default();
     for index in 0..QUEUE_LIMIT + 5 {
         let checkout = Checkout::new(Host::Local, &format!("/r{index}/.git"), Some("main"));
-        checkpoints.capture(checkout.unwrap(), "turn".into());
+        checkpoints.capture(checkout.unwrap(), "turn".into(), Default::default());
     }
     assert_eq!(queued(&checkpoints).len(), QUEUE_LIMIT);
     for index in 0..HOST_LIMIT + 5 {
         let host = Host::Ssh(format!("box{index}"));
         let checkout = Checkout::new(host, "/r/.git", Some("main")).unwrap();
-        checkpoints.capture(checkout, "turn".into());
+        checkpoints.capture(checkout, "turn".into(), Default::default());
     }
     assert_eq!(checkpoints.lanes.len(), HOST_LIMIT);
 }
 
 fn checkpoint(id: &str, branch: &str) -> Checkpoint {
     Checkpoint {
+        turn: None,
         id: id.into(),
         created: 0,
         label: "turn".into(),
@@ -270,6 +271,7 @@ fn checkpoint(id: &str, branch: &str) -> Checkpoint {
 fn answer(checkpoints: &mut Checkpoints, request: Request, answer: Answer) -> Vec<Restored> {
     let mut restored = Vec::new();
     let job = Job {
+        boundary: Default::default(),
         checkout: feature(),
         request,
     };
@@ -280,7 +282,7 @@ fn answer(checkpoints: &mut Checkpoints, request: Request, answer: Answer) -> Ve
 #[test]
 fn the_dialog_lists_first_and_restores_only_after_confirming() {
     let mut checkpoints = Checkpoints::default();
-    checkpoints.capture(feature(), "turn".into());
+    checkpoints.capture(feature(), "turn".into(), Default::default());
     checkpoints.open(feature(), "repo".into(), "w4".into());
     assert_eq!(
         queued(&checkpoints)[0],
@@ -435,4 +437,129 @@ fn git_runs_only_on_ssh_hosts_and_the_users_own_daemon() {
         );
     }
     assert_eq!(host_for(&socket, local_daemon_peer), None);
+}
+
+#[test]
+fn chat_turns_require_the_same_pane_checkout_and_unambiguous_prompt() {
+    use AgentStatus::*;
+    let key = TurnKey {
+        chat: 123,
+        entry: 41,
+    };
+    for (other, linked) in [(false, true), (true, false)] {
+        let mut checkpoints = Checkpoints::default();
+        observe(&mut checkpoints, "local", &Host::Local, &with([Idle, Idle]));
+        observe(
+            &mut checkpoints,
+            "local",
+            &Host::Local,
+            &with([Working, Idle]),
+        );
+        let start = checkpoints
+            .lanes
+            .get_mut(&Host::Local)
+            .unwrap()
+            .queue
+            .pop_front()
+            .unwrap();
+        let turns::Boundary::Start(before) = start.boundary else {
+            panic!("missing start")
+        };
+        before.set("10".to_owned()).unwrap();
+        checkpoints.bind_prompt("local", "p0", key);
+        checkpoints.bind_prompt("local", "p1", TurnKey { chat: 456, ..key });
+        checkpoints.bind_prompt("remote", "p0", TurnKey { chat: 789, ..key });
+        if other {
+            checkpoints.bind_prompt("local", "p0", TurnKey { entry: 42, ..key });
+        }
+        observe(
+            &mut checkpoints,
+            "local",
+            &Host::Local,
+            &with([Blocked, Idle]),
+        );
+        observe(
+            &mut checkpoints,
+            "local",
+            &Host::Local,
+            &with([Working, Idle]),
+        );
+        observe(&mut checkpoints, "local", &Host::Local, &with([Done, Idle]));
+        let end = &checkpoints.lanes[&Host::Local].queue[0];
+        let expected = if linked {
+            turns::Boundary::End(TurnLink {
+                key,
+                before: "10".into(),
+            })
+        } else {
+            turns::Boundary::Other
+        };
+        assert_eq!(end.boundary, expected);
+    }
+}
+
+#[test]
+fn chat_turns_hide_pruned_interleaved_and_foreign_checkpoints() {
+    let mut checkpoints = Checkpoints::default();
+    checkpoints.track(Some(feature()));
+    let mut after = checkpoint("30", "feature");
+    after.diff.files = 1;
+    after.turn = Some(TurnLink {
+        key: TurnKey {
+            chat: 123,
+            entry: 41,
+        },
+        before: "10".into(),
+    });
+    let before = checkpoint("10", "feature");
+    for (older, count) in [
+        (vec![], 0),
+        (vec![checkpoint("20", "feature"), before.clone()], 0),
+        (vec![checkpoint("10", "other")], 0),
+        (vec![before], 1),
+    ] {
+        let list = std::iter::once(after.clone()).chain(older).collect();
+        answer(&mut checkpoints, Request::List, Answer::Listed(Ok(list)));
+        assert_eq!(checkpoints.linked_turns(&feature(), 123).count(), count);
+        assert_eq!(checkpoints.linked_turns(&feature(), 456).count(), 0);
+    }
+    checkpoints.track(None);
+    assert_eq!(checkpoints.linked_turns(&feature(), 123).count(), 0);
+}
+
+#[test]
+fn chat_turns_that_overlap_in_one_checkout_are_not_attributed_to_either_agent() {
+    use AgentStatus::*;
+    let mut checkpoints = Checkpoints::default();
+    for statuses in [
+        [Idle, Idle],
+        [Working, Idle],
+        [Working, Working],
+        [Done, Working],
+        [Done, Done],
+    ] {
+        let mut snapshot = with(statuses);
+        Arc::make_mut(&mut snapshot).agents[1].workspace_id = "w4".into();
+        observe(&mut checkpoints, "local", &Host::Local, &snapshot);
+        let Some(lane) = checkpoints.lanes.get_mut(&Host::Local) else {
+            continue;
+        };
+        let job = lane.queue.pop_front().unwrap();
+        match job.boundary {
+            turns::Boundary::Start(before) => {
+                before.set("10".into()).unwrap();
+                let pane = if statuses[1] == Working { "p1" } else { "p0" };
+                checkpoints.bind_prompt(
+                    "local",
+                    pane,
+                    TurnKey {
+                        chat: 123,
+                        entry: 41,
+                    },
+                );
+            }
+            turns::Boundary::End(_) => panic!("overlapping work is ambiguous"),
+            turns::Boundary::Other => {}
+        }
+    }
 }

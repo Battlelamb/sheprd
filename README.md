@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="assets/icons/sheprd-icon-badge.png" alt="Sheprd app icon with a notification badge" width="176" height="176">
+  <img src="assets/icons/sheprd-icon-badge.png" alt="" width="96" height="96">
 </p>
 
 <h1 align="center">Sheprd</h1>
+
+<p align="center"><strong>Start on one device. Pick up on another.</strong></p>
 
 <p align="center">
   <a href="https://github.com/sheprd-labs/sheprd/actions/workflows/ci.yml"><img src="https://github.com/sheprd-labs/sheprd/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -10,136 +12,126 @@
 </p>
 
 <p align="center">
-  <a href="https://sheprd.org"><b>sheprd.org</b></a> ·
+  <a href="https://sheprd.org"><b>Website</b></a> ·
+  <a href="#install">Install</a> ·
+  <a href="https://sheprd.org/docs/">Docs</a> ·
   <a href="https://github.com/sheprd-labs/sheprd/releases">Releases</a> ·
-  <a href="docs/updating.md">App updates</a> ·
-  <a href="docs/cli.md">Command line</a> ·
-  <a href="crates/sheprd-gpui/README.md">GUI scope &amp; configuration</a> ·
-  <a href="crates/sheprd-gpui/PERFORMANCE.md">Performance report</a> ·
+  <a href="docs/cli.md">CLI</a> ·
   <a href="AGENTS.md">Contributing</a> ·
   <a href="#star-history">Star history</a>
 </p>
 
-A native Rust/GPUI workspace for terminals and AI agents on macOS, Linux, and
-Windows. Organize repositories, worktrees, tabs and splits; chat with agents,
-review their changes, track pull requests and usage, and work across local,
-SSH and cloud machines. Browser previews, automations, mods and phone remote
-control connect those workflows in one app. MCP clients such as Claude Desktop,
-Cursor, and Codex can use it too, through [`sheprd mcp`](docs/cli.md#mcp), once
-turned on in Settings. The iPhone and iPad app is in a
-[TestFlight beta](https://sheprd.org/testflight/).
+Sheprd is an open-source workspace for coding agents and terminals. Run Claude
+Code, Codex, Gemini CLI and other agents side by side, each in its own Git
+worktree. Review the diff at your desk. When an agent needs an answer, open
+the same conversation on your phone.
 
-Choose **Herdr 1**, **Herdr 2** (herdr-core), or **tmux** under **Settings → Tabs → Terminal backend**. With tmux installed, the desktop can run persistent local terminals without either Herdr daemon. Each pane keeps its original backend across app restarts. Releases bundle herdr-core. See the [terminal guide](website/docs/terminals.md) for setup and feature coverage.
+[![Sheprd desktop showing Claude adding login rate limits, agents on three computers, and a side panel with tests, a plan and a pull request](website/site/assets/shots/chat-context.webp)](website/site/assets/shots/chat-context-large.webp)
 
-> **Unaffiliated project.** Not affiliated with, endorsed by, or supported by
-> Herdr or [herdr.dev](https://herdr.dev/).
+The desktop app uses Rust and GPUI on macOS, Linux and Windows. Native iPhone,
+iPad and Android apps connect to a computer running Sheprd. Your checkout
+and agent processes stay on the computer where you started the work.
+
+## Install
+
+| Platform | Get Sheprd |
+| --- | --- |
+| macOS | `brew install sheprd-labs/tap/sheprd` |
+| Linux (APT, DNF, zypper or pacman) | `curl -fsSL https://sheprd.org/install.sh \| sh` |
+| Windows (PowerShell) | `irm https://sheprd.org/install.ps1 \| iex` |
+| iPhone and iPad | [App Store](https://apps.apple.com/app/id6828536568) · [TestFlight beta](https://sheprd.org/testflight/) |
+| Android | [Join the Google Play closed beta](https://sheprd.org/android/) |
+
+**First run.** Open a repository, choose **New Chat** from the tab group’s
+**…** menu and pick an agent installed on that computer. Or open a terminal
+and run your usual CLI. To connect your phone, enable **Settings → Remote
+control** on the computer and [pair your device](website/docs/remote-control.md).
+
+[Quick start](website/docs/quick-start.md) · [Other install options](#installation-details) ·
+[Build from source](#from-source) · [Updates](docs/updating.md) ·
+[Performance](crates/sheprd-gpui/PERFORMANCE.md) ·
+[Instructions for agents](https://sheprd.org/llms.txt)
 
 ## Gallery
 
-These existing captures predate the Sheprd rename and may show earlier names
-and artwork; they are not refreshed screenshots of the rebrand.
+### From issue to pull request
+
+1. **Give each task a branch.** Pick a [GitHub issue or Beads task](website/docs/orchestrator.md)
+   and create a [worktree](website/docs/worktrees.md). Choose Herdr, tmux
+   or a paired T3 Code server where available. Start a second task in a
+   separate checkout while the first agent runs its tests.
+2. **Follow the work.** In [native chat](website/docs/chat.md), inspect tool
+   calls, sub-agents and background shells. Queue a follow-up or steer a
+   supported agent mid-turn. Switch agents in the same conversation when
+   you want a second opinion.
+3. **Review before you push.** Leave line comments on a local diff and send
+   the notes back to the agent. [Checkpoints](website/docs/review.md#checkpoints)
+   let you restore the checkout to an earlier turn.
+4. **Open the PR.** Commit, push and open a pull request from the Git menu.
+   Follow checks and review requests across repositories in **Pull requests**.
+
+| [![Local diff with an inline note on a rate limiter](website/site/assets/shots/review.webp)](website/site/assets/shots/review-large.webp) | [![Pull requests across repositories with checks and review status](website/site/assets/shots/pull-requests.webp)](website/site/assets/shots/pull-requests-large.webp) |
+| --- | --- |
+| [Review a change line by line](website/docs/review.md) | [Track pull requests across projects](website/docs/orchestrator.md) |
+
+### Pick up on your phone or tablet
 
 <p align="center">
-  <img src="docs/screenshots/workspaces.png" alt="Sheprd before the rename: a sidebar with the local host's CPU and memory, a repository with two linked worktrees, and every agent with its status dot; tabs in the title bar; three split panes running Neovim, git log, and cargo test" width="900">
-  <br>
-  <sub><b>Workspaces, worktrees, and agents in one sidebar.</b> Each agent carries the daemon's status dot (idle, working, or waiting on you), and tabs and splits are painted natively from the daemon's cells.</sub>
+  <img src="website/site/assets/shots/iphone-question.webp" width="26%" alt="iPhone asking whether the agent may push a branch">
+  <img src="website/site/assets/shots/ipad-chat.webp" width="43%" alt="iPad showing a chat inbox beside an agent’s response and tests">
+  <img src="website/site/assets/shots/android-github.webp" width="25%" alt="Android showing pull requests filtered by review status">
 </p>
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/worktree-popover.png" alt="Right-click popover on a worktree with tiles for New worktree, Fan out, Rename, Teleport, Teleport back, and Close, plus Checkpoints and a red Delete worktree checkout row">
-      <br>
-      <sub><b>Worktree popover.</b> Right-click a workspace or worktree for a new worktree, fan out, rename, Teleport, checkpoints, close, or delete the checkout. Double-click one to rename it.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/teleport.png" alt="Teleport dialog listing two saved SSH hosts as destinations for the feat-multi-currency worktree">
-      <br>
-      <sub><b><a href="crates/sheprd-gpui/README.md#teleport">Teleport</a>.</b> Move a worktree to another host with its commits, uncommitted changes, tabs, splits, running programs, and agent sessions.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2">
-      <img src="docs/screenshots/review.png" alt="Review tab showing a unified diff of uncommitted changes with syntax colouring, a changed-files list, and two numbered review notes ready to send to Claude">
-      <br>
-      <sub><b><a href="crates/sheprd-gpui/README.md#reviewing-an-agents-changes">Review an agent's changes</a>.</b> Open <b>Review Changes</b> from a tab strip's <b>+</b> menu, click any line to leave a note like a pull request comment, then <b>Send to agent</b>.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2">
-      <img src="docs/screenshots/review-split-collapsed.png" alt="The same review side by side with the sidebar collapsed to a narrow rail of workspace and agent icons">
-      <br>
-      <sub><b>Side-by-side diffs and a collapsed sidebar.</b> Switch the review to side by side, and fold the sidebar to a rail that keeps every workspace and agent one click away.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2">
-      <img src="docs/screenshots/browser-annotate.png" alt="Browser tab showing a local page with two numbered annotations, a hovered element outline, and a notes panel with element screenshots and Send to agent">
-      <br>
-      <sub><b><a href="crates/sheprd-gpui/README.md#annotating-a-page">Browser tabs with annotations</a>.</b> An agent opens its page with <code>sheprd browser open</code>; you pick elements or regions, write notes, and send them back to that agent. Listening ports such as <code>:4173</code> appear under their workspace.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2">
-      <img src="docs/screenshots/layouts.png" alt="The same sidebar in five layouts side by side: comfortable-rounded, compact, superset, orca, and minimal">
-      <br>
-      <sub><b>Sidebar layouts.</b> Pick a density or a design of its own from <b>View &gt; Layout</b> or Settings; the choice applies live.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/usage.png" alt="Codex usage panel opened from the status bar, showing the weekly limit left, reserve, reset credits, and balance">
-      <br>
-      <sub><b><a href="docs/usage-providers.md">Plan usage</a>.</b> The status bar shows the signed-in AI services closest to their limits; click one for the details.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/system-load.png" alt="A sidebar host card and the status bar, each with a CPU sparkline and a memory meter">
-      <br>
-      <sub><b>CPU and memory per host.</b> The status bar follows the selected host, and with several hosts each sidebar host row shows its own, read over SSH for remote machines, Windows ones through PowerShell. NVIDIA, AMD, and Apple GPUs and their video memory can be turned on for the status bar and, on a line of their own, the sidebar.</sub>
-      <br><br>
-      <img src="docs/screenshots/settings-themes.png" alt="Settings window on the Theme page with grouped navigation and a grid of theme cards">
-      <br>
-      <sub><b>Native settings.</b> Grouped, searchable pages for themes, sidebar, fonts, tabs, notifications, and integrations; every change applies live to the open windows, and hovering a theme previews it in the app.</sub>
-      <br><br>
-      <img src="docs/screenshots/settings-sidebar.png" alt="Settings window on the Sidebar page with spacing sliders and per-host colour swatches">
-      <br>
-      <sub><b>Sidebar page.</b> Pick the layout and selection marks, tune spacing with sliders, and give each host its own colour.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2">
-      <img src="docs/screenshots/light-theme.png" alt="The review tab in the Catppuccin Latte light theme">
-      <br>
-      <sub><b>Light or dark, or both.</b> Any theme, or a light and dark pair that follows the system appearance; status colours keep their contrast on either.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/theme-favorites.png" alt="Color Scheme picker with three starred themes pinned above a rule, and an outline star on the selected row whose light theme is previewed">
-      <br>
-      <sub><b>Star your favorites.</b> Pin the themes you keep coming back to at the top of the Color Scheme picker; one click stars or unstars a theme, and the stars are saved with your settings.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/screenshots/theme-search.png" alt="Color Scheme picker filtered by a search, with the starred Catppuccin Mocha first among the results">
-      <br>
-      <sub><b>Hundreds of themes, one search away.</b> Built-ins and Ghostty themes in one list: arrow or hover through them to preview each live, and your starred themes lead every search.</sub>
-    </td>
-  </tr>
-</table>
+- **Answer the agent that needs you.** Follow chats across paired computers,
+  approve a command or send a prompt. [Snooze a busy chat](docs/mobile-inbox.md)
+  until later. A question brings it back early.
+- **Start from a bug report.** Share text, a link or screenshots to Sheprd
+  and choose a project. Start a new worktree or continue an existing chat.
+- **Make a small fix yourself.** On a supported macOS or Linux host,
+  [open a file](docs/mobile-worktree-files.md), send selected lines to an agent
+  or edit them directly. [Review, stage and commit](docs/mobile-git.md) from
+  your phone. Pushing and opening PRs require the host to opt in.
+- **Watch a device test.** With approval on the computer, [view a running
+  iOS Simulator or Android Emulator](docs/mobile-devices.md) while an agent
+  works. Managed devices can grant you temporary control.
 
-Also included: saved SSH hosts with [file copies](crates/sheprd-gpui/README.md#ssh-file-copies),
-[inline images](crates/sheprd-gpui/README.md#images),
-[clickable links](crates/sheprd-gpui/README.md#terminal-links),
-[code navigation](crates/sheprd-gpui/README.md#code-navigation) that jumps to a
-symbol, file, or printed `path:line` in your terminal editor,
-[file drops](crates/sheprd-gpui/README.md#file-drops),
-[editor groups](crates/sheprd-gpui/README.md#editor-groups), and
-[system notifications](crates/sheprd-gpui/README.md#system-notifications),
-[sounds](crates/sheprd-gpui/README.md#notification-sounds), and a
-[Dock badge](crates/sheprd-gpui/README.md#macos-dock-badge) (on Windows, a
-[taskbar badge](crates/sheprd-gpui/README.md#windows-shell)) when an agent needs you.
+### Work across machines
 
-## Install
+Connect [SSH hosts](website/docs/ssh-hosts.md) and run a build remotely while
+you work locally. On macOS and Linux you can also create [cloud workspaces](website/docs/cloud.md),
+use [Smart Dispatch](website/docs/teleport.md#smart-dispatch) to find a host
+with capacity, or [Teleport](website/docs/teleport.md#teleport) a worktree
+to another computer. Preview the unpushed commits and local changes before
+you move them.
+
+[![Three worktrees in the sidebar with a terminal showing a rate limit test run](website/site/assets/shots/worktrees.webp)](website/site/assets/shots/worktrees-large.webp)
+
+## More to explore
+
+These guides track the source tree. Some features need a recent build on both
+devices. See [platform support](website/docs/platforms.md) for differences.
+
+| When you want to… | Try |
+| --- | --- |
+| Find the session behind a change | Search [Traces](docs/traces.md) by branch, model or computer, then read the prompts, tool calls and results. Resume earlier Claude or Codex sessions from [chat](website/docs/chat.md#resuming-an-earlier-session). |
+| Leave context for the next agent | Save a build command or decision with `sheprd memory add`. [Repository memory](docs/cli.md#worktrees-and-agents) is shared across worktrees. |
+| Show a teammate what happened | Preview the conversation, then share a read-only live link or a snapshot that stays fixed while you keep working. |
+| See where your budget went | Check [plan limits and reset times](website/docs/usage.md), compare token counts and estimated costs, or export a Replay from **Usage → You** on mobile. |
+| Point out a UI bug | [Annotate a browser tab](website/docs/browser.md#annotating-a-page) and send the selected elements and notes to the agent. |
+| Give an agent a separate Mac | Run commands, capture screenshots and interact with a [virtual Mac](docs/cli.md#working-inside-a-virtual-mac) on a supported Mac host. |
+| Keep a build in sight | Run `sheprd chat rail run --name Tests -- cargo test` inside a chat to show [live results beside the conversation](docs/cli.md#panels-in-a-chats-right-sidebar). |
+| Extend Sheprd | Schedule [automations](docs/automations.md), add UI with [Luau mods](docs/mods.md), or enable [MCP](docs/cli.md#mcp) for external clients. |
+
+## Installation details
+
+Choose **Herdr 1**, **Herdr 2** (herdr-core) or **tmux** in **Settings → Tabs →
+Terminal backend**. With tmux installed you can run persistent local terminals
+without either Herdr daemon. Each pane keeps its original backend across app
+restarts. See the [terminal guide](website/docs/terminals.md) and
+[desktop configuration](crates/sheprd-gpui/README.md).
+
+> Sheprd is independent of [Herdr](https://herdr.dev/). It is not affiliated
+> with, endorsed by or supported by Herdr.
 
 Release builds include a pinned herdr-core for local terminals. If Herdr 1 is
 not installed, Sheprd opens a herdr-core shell; no separate daemon installation
@@ -157,18 +149,6 @@ It does not upgrade or migrate your personal daemon or move existing Herdr 1
 sessions to Herdr 2. Explicitly confirming session deletion stops that named
 session first; closing or removing the GUI leaves daemon sessions and saved
 configuration intact.
-
-Then install the latest stable release:
-
-| Platform | Command |
-| --- | --- |
-| macOS | `brew install sheprd-labs/tap/sheprd` |
-| Linux (APT, DNF, zypper or pacman) | `curl -fsSL https://sheprd.org/install.sh \| sh` |
-| Windows (PowerShell) | `irm https://sheprd.org/install.ps1 \| iex` |
-| iPhone and iPad (beta) | Join on TestFlight: [sheprd.org/testflight](https://sheprd.org/testflight/) |
-
-Details, manual downloads, and other methods follow. Coding agents can read
-[sheprd.org/llms.txt](https://sheprd.org/llms.txt) for the same steps.
 
 The rename retains existing settings, sign-ins and install identities. See
 [rebranding and rollout](docs/rebranding.md) for the compatibility inventory and

@@ -6,7 +6,6 @@ import org.sheprd.fleetlog.HostLink
 import org.sheprd.github.ComputerWorkspaces
 import org.sheprd.github.IssueLists
 import org.sheprd.github.PullRequestLists
-import org.sheprd.model.ChangeException
 import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatSnapshot
 import org.sheprd.model.Computer
@@ -19,7 +18,6 @@ import org.sheprd.model.TermScreen
 import org.sheprd.model.TermSize
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Transcript
-import org.sheprd.model.applyChange
 import org.sheprd.voice.VoiceCatalog
 
 enum class MachineLinkState {
@@ -49,6 +47,7 @@ data class ChatViewState(
     val cursor: Cursor? = null,
     val connected: Boolean = false,
     val problem: String? = null,
+    internal val complete: Boolean = true,
     val stale: Boolean = transcript == null,
     internal val generation: Long = 0,
 ) {
@@ -56,9 +55,9 @@ data class ChatViewState(
 
     internal fun disconnected() = copy(connected = false, problem = null, stale = true, generation = generation + 1)
 
-    internal fun withPreview(snapshot: ChatSnapshot): ChatViewState =
+    internal fun withPreview(snapshot: ChatSnapshot, complete: Boolean = false): ChatViewState =
         if (transcript != null || !stale || snapshot.pane != key.pane) this
-        else copy(transcript = snapshot.transcript, cursor = snapshot.cursor)
+        else copy(transcript = snapshot.transcript, cursor = snapshot.cursor, complete = complete)
 
     internal fun withSnapshot(snapshot: ChatSnapshot, fallbackFor: Long? = null): ChatViewState {
         if (snapshot.pane != key.pane) return this
@@ -66,21 +65,15 @@ data class ChatViewState(
         return ChatViewState(key, snapshot.transcript, snapshot.cursor, snapshot.connected, generation = generation + 1)
     }
 
-    // Never persist a cursor that claims a rejected or missing change was applied.
-    internal fun applying(batch: List<CursorChange>): ChatViewState {
+    internal fun resumed(at: Cursor, connected: Boolean): ChatViewState =
+        if (resumeCursor != at || !stale) this
+        else copy(connected = connected, stale = false, generation = generation + 1)
+
+    // Keep the last good preview while we request a fresh snapshot after a gap.
+    internal fun applyingCompleteBatch(batch: List<CursorChange>): ChatViewState {
         if (stale) return this
-        var next = transcript ?: return disconnected()
-        var position = cursor
-        try {
-            for (step in batch) {
-                if (position?.isFollowedBy(step.cursor) == false) return disconnected()
-                next = next.applyChange(step.change)
-                position = step.cursor
-            }
-        } catch (_: ChangeException) {
-            return disconnected()
-        }
-        return copy(transcript = next, cursor = position)
+        val next = applying(batch)
+        return if (next.complete) next else disconnected().copy(complete = false)
     }
 }
 

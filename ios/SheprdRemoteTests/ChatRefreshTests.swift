@@ -10,12 +10,12 @@ final class ChatRefreshTests: XCTestCase {
 
     func testRefreshBelowEitherTitleOnlyWhileWaitingForDetails() {
         let online = LinkStatus.online(origin: "relay")
-        for status: LinkStatus? in [nil, .connecting, online] {
+        for status: LinkStatus? in [nil, online] {
             XCTAssertTrue(ChatLinkBanner.showsRefresh(stale: true, problem: nil, status: status))
             XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: false, problem: nil, status: status))
             XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: true, problem: "Unavailable", status: status))
         }
-        for status: LinkStatus in [.offline(reason: "Lost link"), .revoked, .outdated] {
+        for status: LinkStatus in [.connecting, .offline(reason: "Lost link"), .revoked, .outdated] {
             XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: true, problem: nil, status: status))
         }
     }

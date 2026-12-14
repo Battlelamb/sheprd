@@ -35,8 +35,9 @@ class ChatRefreshTests {
         var status by mutableStateOf(MachineLinkState.ONLINE)
         compose.setContent {
             Column {
-                ChatLinkBanner(status, "Studio", null, refreshing, problem)
-                LazyColumn(state = list) { items(100) { Text("Message $it") } }
+                ChatRefreshIndicator(status, refreshing, problem)
+                LazyColumn(modifier = androidx.compose.ui.Modifier.weight(1f), state = list) { items(100) { Text("Message $it") } }
+                ChatLinkBanner(status, "Studio") {}
             }
         }
         compose.onNodeWithContentDescription("Updating chat").assertIsDisplayed()
@@ -50,7 +51,7 @@ class ChatRefreshTests {
         }
         compose.onNodeWithText("Couldn't refresh chat").assertIsDisplayed()
         compose.onNodeWithTag("chat-refresh").assertDoesNotExist()
-        compose.runOnIdle { status = MachineLinkState.OFFLINE }
+        compose.runOnIdle { status = MachineLinkState.REVOKED }
         compose.onNodeWithTag("chat-link-banner").assertIsDisplayed()
         compose.onNodeWithText("Couldn't refresh chat").assertDoesNotExist()
         compose.onNodeWithText("Message 50").assertIsDisplayed()

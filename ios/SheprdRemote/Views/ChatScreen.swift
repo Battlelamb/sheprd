@@ -454,6 +454,7 @@ struct ChatScreen: View {
 }
 
 struct ChatDocument: View {
+    @Environment(ChatJumps.self) private var jumps: ChatJumps?
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let key: PaneKey
@@ -474,6 +475,7 @@ struct ChatDocument: View {
     @State private var retained: QueueEdit?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
+    @State private var missingMessage = false
     @State private var review: ReviewSession?
     @State private var reviewDraft = TurnReviewDraft()
     /// Scroll chrome published by `ChatTableController` only when a flag flips.
@@ -492,7 +494,7 @@ struct ChatDocument: View {
         let terminal = observer.terminal
         let refreshing = ChatLinkBanner.showsRefresh(
             stale: observer.stale, problem: observer.problem,
-            status: model.fleet.signals.connections.first { $0.id == key.device }?.presentedStatus
+            status: model.fleet.signals.connections.first { $0.id == key.device }?.status
         )
         ChatTable(
             key: key,
@@ -506,11 +508,22 @@ struct ChatDocument: View {
         .equatable()
         // Leave room above a short thread without scrolling a long one to its start.
         .padding(.top, refreshing ? ChatLinkBanner.refreshHeight : 0)
-        .task(id: model.responseJump?.1) {
-            guard let (target, id) = model.responseJump, target == key else { return }
+        .task(id: jumps?.request(for: key)?.id) {
+            guard let jumps, let request = jumps.request(for: key) else { return }
             filter.clear()
-            await chrome.reveal(id) { shownTurns = max(shownTurns, store.transcript?.entries.count ?? 0) }
-            if !Task.isCancelled && model.responseJump?.0 == key { model.responseJump = nil }
+            let found = await chrome.reveal(request.target, in: store, shownTurns: $shownTurns)
+            guard !Task.isCancelled, jumps.finish(request) else { return }
+            missingMessage = !found
+        }
+        .overlay {
+            if chrome.findingMessage {
+                ProgressView("Finding the message…").padding().background(.regularMaterial, in: .rect(cornerRadius: Tokens.Radius.md))
+            }
+        }
+        .alert("Couldn’t find the message", isPresented: $missingMessage) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The message isn’t in the chat history available on this device.")
         }
         .sheet(isPresented: Binding(get: { review?.presented == true }, set: { review?.presented = $0 }), onDismiss: {
             review?.turns = []
@@ -560,7 +573,6 @@ struct ChatDocument: View {
                 title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
                 subtitle: observer.subtitle,
                 refreshing: refreshing,
-                refreshProblem: observer.problem,
                 favorite: observer.favoriteTarget,
                 canOpenSession: canOpenSession,
                 promptsOnly: filter.promptsOnly,
@@ -596,6 +608,9 @@ struct ChatDocument: View {
                 }
                 if terminal == nil { InboxRecovery(key: key) }
                 authOverlay
+                ChatLinkBanner(device: key.device, problem: observer.problem)
+                    .frame(maxWidth: Self.readableWidth + 40)
+                    .padding(.horizontal, Tokens.Space.xl)
                 if composerTranscript.readOnly && terminal == nil && key.pane.hasPrefix("core:") {
                     MoveNotice(key: key, store: store)
                 } else {
@@ -606,7 +621,7 @@ struct ChatDocument: View {
                         reviewDraft: reviewDraft,
                         destination: terminal == nil ? .chat : .terminal,
                         credit: observer.credit,
-                        problem: $problem, history: { continueChat(nil) }
+                        problem: $problem, history: { continueChat(nil) }, openSession: openSession
                     )
                     .frame(maxWidth: Self.readableWidth + 40)
                     .frame(maxWidth: .infinity)
@@ -786,7 +801,6 @@ private struct ChatTopChromeOverlay: View {
     let title: String
     let subtitle: String
     let refreshing: Bool
-    let refreshProblem: String?
     let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let promptsOnly: Bool
@@ -843,9 +857,7 @@ private struct ChatTopChromeOverlay: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            ChatLinkBanner(device: device, refreshing: refreshing, problem: refreshProblem)
-                .frame(maxWidth: ChatDocument.readableWidth + 40)
-                .padding(.horizontal, 14)
+            if refreshing { ChatLinkBanner.refreshIndicator }
 
             if showingMachine, !expandedMachine, let machine = activeMachine {
                 LiveMachineBanner(
@@ -865,6 +877,12 @@ private struct ChatTopChromeOverlay: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
+        }
+        // At the latest turn the table can extend under the floating title.
+        // Give the spinner a clear strip without intercepting scroll gestures.
+        .frame(maxWidth: .infinity)
+        .background {
+            if refreshing { Color(uiColor: .systemBackground).allowsHitTesting(false) }
         }
         .animation(.snappy(duration: 0.25), value: barsVisible)
         .animation(.snappy(duration: 0.25), value: promptVisible)

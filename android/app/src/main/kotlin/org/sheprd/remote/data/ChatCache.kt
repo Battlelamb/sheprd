@@ -36,7 +36,7 @@ internal class ChatCache(private val root: File, private val scope: CoroutineSco
         if (state.stale) return
         val key = state.key
         // Sign-in prompts can contain one-time codes. Never restore them or a live connection.
-        val snapshot = ChatSnapshot(key.pane, state.cursor, false, transcript.copy(auth = null))
+        val snapshot = ChatSnapshot(key.pane, state.cursor.takeIf { transcript.auth == null }, false, transcript.copy(auth = null))
         recent.remove(key)
         recent[key] = snapshot
         if (recent.size > 4) recent.remove(recent.keys.first())

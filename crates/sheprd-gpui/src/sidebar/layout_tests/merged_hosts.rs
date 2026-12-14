@@ -76,18 +76,37 @@ fn merged_hosts_groups_multiple_hosts_under_one_project_and_toggles_cleanly(
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
 
-    // One unified project header replaces separate per-host headers, with both hosts' chips.
+    // One unified project header replaces separate per-host headers, grouping
+    // worktrees under compact host sub-headers instead of per-row chip lines.
     assert!(
         cx.debug_bounds("merged-project-name:sheprd").is_some(),
         "expected unified project header for `sheprd`"
     );
     assert!(
-        cx.debug_bounds("merged-chip-local-w0").is_some(),
-        "expected Local host chip when project spans >1 host"
+        cx.debug_bounds("merged-subgroup-name:sheprd-local")
+            .is_some(),
+        "expected Local host sub-header under `sheprd`"
     );
     assert!(
-        cx.debug_bounds("merged-chip-ssh:studio-w-remote").is_some(),
-        "expected studio host chip for remote worktree"
+        cx.debug_bounds("merged-subgroup-name:sheprd-ssh:studio")
+            .is_some(),
+        "expected studio host sub-header under `sheprd`"
+    );
+    assert!(
+        cx.debug_bounds("merged-ws-local-w0").is_some(),
+        "expected Local worktree row under its host sub-header"
+    );
+    assert!(
+        cx.debug_bounds("merged-ws-ssh:studio-w-remote").is_some(),
+        "expected studio worktree row under its host sub-header"
+    );
+    assert!(
+        cx.debug_bounds("merged-chip-local-w0").is_none(),
+        "must not emit extra per-row host chip lines"
+    );
+    assert!(
+        cx.debug_bounds("merged-chip-ssh:studio-w-remote").is_none(),
+        "must not emit extra per-row host chip lines"
     );
     assert!(
         cx.debug_bounds("host-ssh:studio").is_none(),
@@ -109,6 +128,183 @@ fn merged_hosts_groups_multiple_hosts_under_one_project_and_toggles_cleanly(
         cx.debug_bounds("host-ssh:studio").is_some(),
         "expected per-host header after disabling merge_hosts"
     );
+}
+
+#[gpui::test]
+fn merged_hosts_compact_mode_keeps_worktrees_single_line_and_groups_by_host(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.features.moonframe_layouts = true;
+        view.config.sidebar_style.merge_hosts = true;
+        view.config.layout.mode = crate::config::LayoutMode::new(
+            crate::config::Density::Compact,
+            crate::config::Style::Flat,
+        );
+
+        // Local Herdr 1: two worktrees of `ms-hub`.
+        let local_snap = Arc::make_mut(
+            view.live
+                .snapshot
+                .as_mut()
+                .unwrap_or_else(|| panic!("missing local snapshot")),
+        );
+        local_snap.workspaces.truncate(2);
+        local_snap.workspaces[0].workspace_id = "w-local-1".into();
+        local_snap.workspaces[0].label = "ms-hub".into();
+        local_snap.workspaces[0].branch = Some("main".into());
+        local_snap.workspaces[0].worktree = serde_json::from_value(serde_json::json!({
+            "key": "/Users/me/ms-hub/.git",
+            "label": "ms-hub",
+            "is_linked_worktree": false,
+        }))
+        .unwrap_or_else(|e| panic!("worktree json failed: {e}"));
+        local_snap.workspaces[1].workspace_id = "w-local-2".into();
+        local_snap.workspaces[1].label = "write tools".into();
+        local_snap.workspaces[1].branch = Some("write-tools".into());
+        local_snap.workspaces[1].worktree = serde_json::from_value(serde_json::json!({
+            "key": "/Users/me/ms-hub/.git",
+            "label": "ms-hub",
+            "is_linked_worktree": true,
+        }))
+        .unwrap_or_else(|e| panic!("worktree json failed: {e}"));
+        let mut remote_snap = local_snap.clone();
+
+        // Local Herdr 2 (kept session): one linked worktree of `ms-hub`.
+        let h2_session = sheprd_session::Session {
+            agents: Vec::new(),
+            focused: None,
+            workspaces: vec![sheprd_session::Workspace {
+                ahead_behind: None,
+                branch: Some("h2-worktree".into()),
+                cwd: "/Users/me/ms-hub/h2-worktree".into(),
+                custom_label: false,
+                id: "w-local-h2".into(),
+                keeper: sheprd_session::Keeper::App,
+                label: "h2 worktree".into(),
+                status: AgentStatus::Idle,
+                tabs: Vec::new(),
+                tokens: Vec::new(),
+                worktree: Some(sheprd_session::Worktree {
+                    key: "/Users/me/ms-hub/.git".into(),
+                    label: "ms-hub".into(),
+                    linked: true,
+                }),
+            }],
+        };
+        view.set_core_session_for_test(h2_session);
+
+        // Remote host `herdr-2`: one `ms-hub` worktree + one standalone folder.
+        let mut remote = crate::endpoint::Endpoint::new(
+            "ssh:herdr-2".into(),
+            "herdr-2".into(),
+            ConnectTarget::Ssh {
+                target: "herdr-2.invalid".into(),
+                session: "default".into(),
+            },
+            true,
+        );
+        remote_snap.workspaces[0].workspace_id = "w-remote-hub".into();
+        remote_snap.workspaces[0].label = "02 Calendar API".into();
+        remote_snap.workspaces[0].branch = Some("calendar-api".into());
+        remote_snap.workspaces[0].worktree = serde_json::from_value(serde_json::json!({
+            "key": "/home/me/ms-hub/.git",
+            "label": "ms-hub",
+            "is_linked_worktree": true,
+        }))
+        .unwrap_or_else(|e| panic!("remote worktree json failed: {e}"));
+        remote_snap.workspaces[1].workspace_id = "w-remote-solo".into();
+        remote_snap.workspaces[1].label = "notes".into();
+        remote_snap.workspaces[1].branch = None;
+        remote_snap.workspaces[1].worktree = None;
+        remote.live.snapshot = Some(Arc::new(remote_snap));
+        view.endpoints.push(remote);
+        view
+    });
+
+    cx.simulate_resize(size(px(800.), px(600.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+
+    let single_line_h = view.read_with(cx, |view, _| {
+        let look = super::super::layout::for_config(&view.config, view.fill());
+        px(look.row_height(super::super::line_height(&view.config.sidebar)))
+    });
+
+    let proj = cx
+        .debug_bounds("merged-project-name:ms-hub")
+        .unwrap_or_else(|| panic!("expected project header for ms-hub"));
+    let sub_local_h1 = cx
+        .debug_bounds("merged-subgroup-name:ms-hub-local:herdr")
+        .unwrap_or_else(|| panic!("expected Local · H1 sub-header"));
+    let sub_local_h2 = cx
+        .debug_bounds("merged-subgroup-name:ms-hub-local:herdr-core")
+        .unwrap_or_else(|| panic!("expected Local · H2 sub-header"));
+    let sub_remote_h1 = cx
+        .debug_bounds("merged-subgroup-name:ms-hub-ssh:herdr-2:herdr")
+        .unwrap_or_else(|| panic!("expected herdr-2 · H1 sub-header"));
+
+    let ws_local_1 = cx
+        .debug_bounds("merged-ws-local-w-local-1")
+        .unwrap_or_else(|| panic!("expected w-local-1 row"));
+    let ws_local_2 = cx
+        .debug_bounds("merged-ws-local-w-local-2")
+        .unwrap_or_else(|| panic!("expected w-local-2 row"));
+    let ws_local_h2 = cx
+        .debug_bounds("merged-ws-local-w-local-h2")
+        .unwrap_or_else(|| panic!("expected w-local-h2 row"));
+    let ws_remote_hub = cx
+        .debug_bounds("merged-ws-ssh:herdr-2-w-remote-hub")
+        .unwrap_or_else(|| panic!("expected w-remote-hub row"));
+    let ws_remote_solo = cx
+        .debug_bounds("merged-ws-ssh:herdr-2-w-remote-solo")
+        .unwrap_or_else(|| panic!("expected standalone remote row"));
+
+    // Every worktree row in compact mode must stay strictly one line tall.
+    for (name, bounds) in [
+        ("w-local-1", ws_local_1),
+        ("w-local-2", ws_local_2),
+        ("w-local-h2", ws_local_h2),
+        ("w-remote-hub", ws_remote_hub),
+        ("w-remote-solo", ws_remote_solo),
+    ] {
+        assert_eq!(
+            bounds.size.height, single_line_h,
+            "{name} should stay one line tall in compact mode"
+        );
+    }
+
+    // Order: project -> Local · H1 -> its worktrees -> Local · H2 -> its worktree -> herdr-2 · H1 -> its worktree.
+    assert!(proj.bottom() <= sub_local_h1.top());
+    assert!(sub_local_h1.bottom() <= ws_local_1.top());
+    assert!(ws_local_1.bottom() <= ws_local_2.top());
+    assert!(ws_local_2.bottom() <= sub_local_h2.top());
+    assert!(sub_local_h2.bottom() <= ws_local_h2.top());
+    assert!(ws_local_h2.bottom() <= sub_remote_h1.top());
+    assert!(sub_remote_h1.bottom() <= ws_remote_hub.top());
+
+    // Clicking a host sub-header collapses only its worktrees.
+    cx.simulate_click(sub_local_h1.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("merged-ws-local-w-local-1").is_none());
+    assert!(cx.debug_bounds("merged-ws-local-w-local-2").is_none());
+    assert!(cx.debug_bounds("merged-ws-local-w-local-h2").is_some());
+    assert!(
+        cx.debug_bounds("merged-ws-ssh:herdr-2-w-remote-hub")
+            .is_some()
+    );
+
+    // Clicking again restores the folded sub-group.
+    let sub_local_h1 = cx
+        .debug_bounds("merged-subgroup-name:ms-hub-local:herdr")
+        .unwrap_or_else(|| panic!("sub-header must remain visible while folded"));
+    cx.simulate_click(sub_local_h1.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(cx.debug_bounds("merged-ws-local-w-local-1").is_some());
+    assert!(cx.debug_bounds("merged-ws-local-w-local-2").is_some());
 }
 
 #[gpui::test]

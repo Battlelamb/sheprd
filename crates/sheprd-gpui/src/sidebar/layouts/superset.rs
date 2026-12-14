@@ -255,6 +255,7 @@ impl RowLayout for Superset {
         let (status, upstream) = (row.status(), row.upstream());
         let WorkspaceRow {
             label,
+            inline_host,
             tree,
             icon,
             fold,
@@ -372,6 +373,14 @@ impl RowLayout for Superset {
                     ))),
                 label,
             )
+            .when_some(inline_host, |line, host| {
+                line.label(
+                    div().text_size(px(m.small)).text_color(rgb(theme.muted)),
+                    host,
+                    m.glyph,
+                    0.3,
+                )
+            })
             // Configured rows show the counts only through `git_status`.
             .when_some(upstream, |line, upstream| {
                 let glyph = glyph_at(cx.font, cx.font.size);

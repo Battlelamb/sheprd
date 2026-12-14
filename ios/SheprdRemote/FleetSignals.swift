@@ -18,7 +18,8 @@ final class FleetSignals {
         let id: String
         let computer: Computer
         let presentedStatus: LinkStatus
-        let isOnline: Bool
+        let status: LinkStatus
+        var isOnline: Bool { if case .online = status { true } else { false } }
         /// A fresh `home` says the computer's Sheprd is too old for this app.
         let needsUpdate: Bool
         /// Set only when offline, so online heartbeat timestamps never invalidate.
@@ -28,7 +29,7 @@ final class FleetSignals {
             lhs.id == rhs.id
                 && lhs.computer.name == rhs.computer.name
                 && lhs.presentedStatus == rhs.presentedStatus
-                && lhs.isOnline == rhs.isOnline
+                && lhs.status == rhs.status
                 && lhs.needsUpdate == rhs.needsUpdate
                 && lhs.offlineSince == rhs.offlineSince
         }
@@ -58,14 +59,13 @@ final class FleetSignals {
         if waiting != nextWaiting { waiting = nextWaiting }
 
         let nextConnections: [MachineConnection] = machines.map { machine in
-            let isOnline: Bool = if case .online = machine.status { true } else { false }
             let presented = machine.presentedStatus
             let offlineSince: Date? = if case .offline = presented { machine.updated } else { nil }
             return MachineConnection(
                 id: machine.id,
                 computer: machine.computer,
                 presentedStatus: presented,
-                isOnline: isOnline,
+                status: machine.status,
                 needsUpdate: machine.needsUpdate,
                 offlineSince: offlineSince
             )

@@ -550,7 +550,6 @@ struct ChatDocument: View {
         .overlay(alignment: .bottomTrailing) {
             ChatJumpButtonOverlay(chrome: chrome)
         }
-        .opacity(observer.stale ? 0.6 : 1)
         // A bar, not an inset: what scrolls under it fades as under the
         // system's own toolbars.
         .safeAreaBar(edge: .bottom) {
@@ -568,6 +567,9 @@ struct ChatDocument: View {
                 }
                 if terminal == nil { InboxRecovery(key: key) }
                 authOverlay
+                ChatLinkBanner(device: key.device)
+                    .frame(maxWidth: Self.readableWidth + 40)
+                    .padding(.horizontal, Tokens.Space.xl)
                 if composerTranscript.readOnly && terminal == nil && key.pane.hasPrefix("core:") {
                     MoveNotice(key: key, store: store)
                 } else {
@@ -891,10 +893,6 @@ private struct ChatTopChromeOverlay: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
-
-            ChatLinkBanner(device: device)
-                .frame(maxWidth: ChatDocument.readableWidth + 40)
-                .padding(.horizontal, 14)
 
             if showingMachine, !expandedMachine, let machine = activeMachine {
                 LiveMachineBanner(

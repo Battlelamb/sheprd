@@ -142,8 +142,9 @@ pub(crate) struct RelaySharing {
     /// reports its own machines, so one is never taken for all of them.
     windows: HashMap<EntityId, Reached>,
     /// The fleet hosts this computer may reach, by the id Devices gives
-    /// them, as the fleet last said.
-    fleet: BTreeMap<String, ConnectTarget>,
+    /// them, as the fleet last said; `None` for one withheld
+    /// ([`fleet_hosts`]), which hears nothing even when a window reaches it.
+    fleet: BTreeMap<String, Option<ConnectTarget>>,
     links: HashMap<String, Link>,
 }
 
@@ -301,7 +302,7 @@ impl RelaySharing {
 
     /// The fleet hosts this computer may reach, as [`fleet_hosts`] reads
     /// them: each hears the relays, opened in a window or not.
-    pub(crate) fn fleet(cx: &mut App, hosts: BTreeMap<String, ConnectTarget>) {
+    pub(crate) fn fleet(cx: &mut App, hosts: BTreeMap<String, Option<ConnectTarget>>) {
         if !cx.has_global::<Self>() {
             return;
         }
@@ -319,16 +320,22 @@ impl RelaySharing {
     }
 
     /// Every machine some window reaches now, and every fleet host this
-    /// computer may reach. A window that stopped saying, such as one that
-    /// closed, counts no longer.
+    /// computer may reach, but none the fleet withholds. A window that
+    /// stopped saying, such as one that closed, counts no longer.
     fn machines(&self, now: Instant) -> BTreeMap<String, ConnectTarget> {
         let windows = self
             .windows
             .values()
             .filter(|reached| now.duration_since(reached.at) < WINDOW_SILENCE)
             .flat_map(|reached| reached.machines.clone());
+        let fleet = self
+            .fleet
+            .iter()
+            .filter_map(|(id, target)| Some((id.clone(), target.clone()?)));
         // A window's own target for a host wins over the fleet's.
-        self.fleet.clone().into_iter().chain(windows).collect()
+        let mut machines: BTreeMap<_, _> = fleet.chain(windows).collect();
+        machines.retain(|id, _| !matches!(self.fleet.get(id), Some(None)));
+        machines
     }
 
     /// Drops windows that went quiet, and resets the links of machines no
@@ -410,9 +417,9 @@ impl RelaySharing {
 /// The fleet hosts `view` lets this computer reach, by the id Devices
 /// gives the device the fleet saves for each (`fleet::saved`), so a host
 /// also open in a window is offered once. Listen tokens are secrets: a host
-/// held or flagged, or one a suspended or equivocating member added, hears
-/// nothing.
-pub(crate) fn fleet_hosts(view: Option<&View>) -> BTreeMap<String, ConnectTarget> {
+/// held or flagged, or one a suspended or equivocating member added, is
+/// withheld (`None`) and hears nothing, even through a window.
+pub(crate) fn fleet_hosts(view: Option<&View>) -> BTreeMap<String, Option<ConnectTarget>> {
     let Some(view) = view else {
         return BTreeMap::new();
     };
@@ -420,16 +427,18 @@ pub(crate) fn fleet_hosts(view: Option<&View>) -> BTreeMap<String, ConnectTarget
         |member: &String| view.suspended.contains(member) || view.equivocating.contains(member);
     view.hosts
         .iter()
-        .filter(|host| !host.held && !host.flagged && !distrusted(&host.added_by))
         .filter_map(|host| {
-            let id = crate::fleet::saved::device_id(&host.id)?;
+            let id = crate::endpoint::saved_endpoint_id(&crate::fleet::saved::device_id(&host.id)?);
+            if host.held || host.flagged || distrusted(&host.added_by) {
+                return Some((id, None));
+            }
             let target = host.target.clone()?;
             Some((
-                crate::endpoint::saved_endpoint_id(&id),
-                ConnectTarget::Ssh {
+                id,
+                Some(ConnectTarget::Ssh {
                     target,
                     session: crate::fleet::saved::SESSION.to_owned(),
-                },
+                }),
             ))
         })
         .collect()

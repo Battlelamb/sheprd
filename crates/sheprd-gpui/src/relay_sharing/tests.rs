@@ -262,7 +262,7 @@ fn every_fleet_host_this_computer_may_reach_is_a_machine_to_offer() {
         ),
         // Not allowed here: the fleet gave no target.
         fleet_host(&"c".repeat(64), None, false),
-        // Held: not to be dialed.
+        // Held: withheld.
         fleet_host(
             &"d".repeat(64),
             Some("penso@r-fedcba9876543210.sheprd.invalid"),
@@ -270,12 +270,17 @@ fn every_fleet_host_this_computer_may_reach_is_a_machine_to_offer() {
         ),
     ]);
     let hosts = fleet_hosts(Some(&view));
-    let id = format!("ssh:{}", "b".repeat(32));
-    assert_eq!(hosts.keys().collect::<Vec<_>>(), [&id]);
+    let id = |c: &str| format!("ssh:{}", c.repeat(32));
     assert_eq!(
-        hosts[&id],
-        target("penso@r-0123456789abcdef.sheprd.invalid")
+        hosts.keys().cloned().collect::<Vec<_>>(),
+        [id("b"), id("d")]
     );
+    assert_eq!(
+        hosts[&id("b")],
+        Some(target("penso@r-0123456789abcdef.sheprd.invalid"))
+    );
+    // Held: withheld, so no window offers it either.
+    assert_eq!(hosts[&id("d")], None);
     assert!(fleet_hosts(None).is_empty());
 }
 
@@ -291,14 +296,30 @@ fn a_flagged_host_or_one_a_distrusted_member_added_hears_no_token() {
     let mut view = fleet_view(vec![flagged, by_suspended, by_equivocating]);
     view.suspended = vec!["s".into()];
     view.equivocating = vec!["e".into()];
-    assert!(fleet_hosts(Some(&view)).is_empty());
+    let hosts = fleet_hosts(Some(&view));
+    assert_eq!(hosts.len(), 3);
+    assert!(hosts.values().all(Option::is_none));
+}
+
+#[test]
+fn a_withheld_fleet_host_hears_nothing_even_open_in_a_window() {
+    let now = Instant::now();
+    let mut sharing = RelaySharing {
+        fleet: [("ssh:b".to_owned(), None)].into(),
+        ..RelaySharing::default()
+    };
+    sharing
+        .windows
+        .insert(EntityId::from(1_u64), reached(&["ssh:a", "ssh:b"], now));
+    let machines: Vec<String> = sharing.machines(now).into_keys().collect();
+    assert_eq!(machines, ["ssh:a"]);
 }
 
 #[test]
 fn a_fleet_host_no_window_opened_is_offered_the_relays() {
     let now = Instant::now();
     let mut sharing = RelaySharing {
-        fleet: [("ssh:b".to_owned(), target("penso@r-b.sheprd.invalid"))].into(),
+        fleet: [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))].into(),
         ..RelaySharing::default()
     };
     sharing
@@ -318,7 +339,7 @@ fn a_fleet_host_no_window_opened_is_offered_the_relays() {
 fn a_window_s_target_for_a_fleet_host_wins() {
     let now = Instant::now();
     let mut sharing = RelaySharing {
-        fleet: [("ssh:b".to_owned(), target("penso@r-b.sheprd.invalid"))].into(),
+        fleet: [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))].into(),
         ..RelaySharing::default()
     };
     sharing
@@ -331,8 +352,8 @@ fn a_window_s_target_for_a_fleet_host_wins() {
 fn a_host_that_joins_the_fleet_is_offered_at_once(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         cx.set_global(RelaySharing::default());
-        let hosts: BTreeMap<String, ConnectTarget> =
-            [("ssh:b".to_owned(), target("penso@r-b.sheprd.invalid"))].into();
+        let hosts: BTreeMap<String, Option<ConnectTarget>> =
+            [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))].into();
         RelaySharing::fleet(cx, hosts.clone());
         assert_eq!(cx.global::<RelaySharing>().fleet, hosts);
         // Leaving the fleet forgets its hosts and their links.
@@ -353,9 +374,9 @@ fn progress_counts_who_took_the_current_list_and_who_is_being_offered() {
     let mut sharing = RelaySharing {
         relays: Some(list.clone()),
         fleet: [
-            ("ssh:a".to_owned(), target("a")),
-            ("ssh:b".to_owned(), target("b")),
-            ("ssh:c".to_owned(), target("c")),
+            ("ssh:a".to_owned(), Some(target("a"))),
+            ("ssh:b".to_owned(), Some(target("b"))),
+            ("ssh:c".to_owned(), Some(target("c"))),
         ]
         .into(),
         ..RelaySharing::default()
@@ -392,7 +413,7 @@ fn share_now_offers_every_machine_again_even_one_that_took_them() {
     let list = relays(&["https://relay.example.org"]);
     let mut sharing = RelaySharing {
         relays: Some(list.clone()),
-        fleet: [("ssh:a".to_owned(), target("a"))].into(),
+        fleet: [("ssh:a".to_owned(), Some(target("a")))].into(),
         ..RelaySharing::default()
     };
     sharing

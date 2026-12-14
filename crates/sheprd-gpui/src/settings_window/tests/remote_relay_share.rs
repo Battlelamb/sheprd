@@ -38,10 +38,10 @@ fn share_now_offers_every_fleet_host_again(cx: &mut TestAppContext) {
             cx,
             [(
                 "ssh:home".to_owned(),
-                ConnectTarget::Ssh {
+                Some(ConnectTarget::Ssh {
                     target: "penso@r-0123456789abcdef.sheprd.invalid".into(),
                     session: "default".into(),
-                },
+                }),
             )]
             .into(),
         );

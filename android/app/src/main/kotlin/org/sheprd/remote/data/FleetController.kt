@@ -29,6 +29,10 @@ import org.sheprd.fleetlog.FleetApiHost
 import org.sheprd.fleetlog.FleetStatus
 import org.sheprd.fleetlog.HostLink
 import org.sheprd.github.ComputerWorkspaces
+import org.sheprd.github.ConfirmedMerges
+import org.sheprd.github.HostedReview
+import org.sheprd.github.MergeMethod
+import org.sheprd.github.methodKey
 import org.sheprd.github.GitHubClient
 import org.sheprd.github.IssueDemoData
 import org.sheprd.github.IssueDetail
@@ -168,7 +172,10 @@ class FleetController(
 
     internal val reviewArchive = ReviewArchive(context)
     val githubAuth: GitHubCoordinator = GitHubCoordinator(
-        onReviewSignOut = { epoch -> scope.launch { runCatching { reviewArchive.clear(epoch) } } },
+        onReviewSignOut = { epoch ->
+            _state.update { it.copy(merges = ConfirmedMerges()) }
+            scope.launch { runCatching { reviewArchive.clear(epoch) } }
+        },
         scope = scope,
         repository = repository,
         settings = settings,
@@ -1152,6 +1159,21 @@ class FleetController(
         withGitHubRetry("github.com") { token -> github.worktreeItems(token, repo, pulls) }
             .getOrElse { if (it.message == "NO_GITHUB_TOKEN") null else throw it }
 
+    internal fun recordMerge(review: HostedReview, method: MergeMethod) {
+        _state.update { state ->
+            val merges = state.merges.recording(review.target)
+            state.copy(
+                merges = merges,
+                pullRequests = state.pullRequests?.let(merges::apply),
+                machines = state.machines.map { it.copy(home = it.home?.let(merges::apply)) },
+            )
+        }
+        scope.launch {
+            try { repository.saveMergeMethod(review.methodKey, method.name) }
+            catch (_: java.io.IOException) { android.util.Log.w("SheprdGitHub", "Could not save merge preference") }
+        }
+    }
+
     fun refreshPullRequests(force: Boolean = true) {
         if (_state.value.demoMode) {
             _state.update { it.copy(pullRequests = GitHubClient.demoLists, pullRequestsError = null) }
@@ -1166,7 +1188,7 @@ class FleetController(
             res
                 .onSuccess { lists ->
                     android.util.Log.d("SheprdGitHub", "Loaded PRs: mine=${lists.mine.size}, reviewRequested=${lists.reviewRequested.size}")
-                    _state.update { it.copy(pullRequests = lists, pullRequestsLoading = false, pullRequestsError = null) }
+                    _state.update { it.copy(pullRequests = it.merges.apply(lists), pullRequestsLoading = false, pullRequestsError = null) }
                 }
                 .onFailure { err ->
                     if (err is CancellationException) throw err
@@ -1377,7 +1399,7 @@ class FleetController(
                 _state.update { st ->
                     st.copy(
                         machines = st.machines.map { m ->
-                            if (m.computer.device == device) m.copy(home = event.home, status = MachineLinkState.ONLINE, diagnostic = null) else m
+                            if (m.computer.device == device) m.copy(home = st.merges.apply(event.home), status = MachineLinkState.ONLINE, diagnostic = null) else m
                         },
                         pendingFavorites = st.pendingFavorites.settle({ it.device == device }) { event.home.favoriteState(it.pane) },
                     )

@@ -45,6 +45,9 @@ struct CatalogControls: View {
                     IconCircleButton(systemImage: "stop.fill", label: "Stop", prominent: true, tint: Home.AgentStatus.blocked.color) {}
                 }
             }
+            CatalogSection(title: "MergeMethodPicker", note: "Selection and confirmation are separate.") {
+                MergeMethodPicker(methods: PullRequestMergeMethod.allCases, last: .squash, count: 4, base: "main") { _ in }
+            }
             CatalogSection(title: "GitHub Projects", note: "An issue opens its conversation. Draft items have no repository.") {
                 ProjectItemLabel(title: "Remember the offline map", metadata: "luma/atlas #42 · Open · @sky · mobile")
                 ProjectItemLabel(title: "Explore route sharing", metadata: "Draft · No repository")

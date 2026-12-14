@@ -396,6 +396,12 @@ internal fun ControlsPage() {
             IconCircleButton(Icons.Rounded.Stop, "Stop", onClick = {}, role = ButtonRole.DESTRUCTIVE)
         }
     }
+    CatalogSection("MergeMethodPicker") {
+        org.sheprd.remote.ui.design.MergeMethodPicker(
+            org.sheprd.github.MergeMethod.entries, org.sheprd.github.MergeMethod.SQUASH,
+            count = 4, base = "main", enabled = true,
+        ) {}
+    }
     CatalogSection("GitHub Projects") {
         org.sheprd.remote.ui.github.ProjectItemLabel("Remember the offline map", "luma/atlas #42 · Open · @sky · mobile")
         org.sheprd.remote.ui.github.ProjectItemLabel("Explore route sharing", "Draft · No repository")

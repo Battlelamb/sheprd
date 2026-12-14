@@ -182,6 +182,8 @@ impl Action {
 /// What an action achieved. `url` is offered as a link, never opened here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
+    /// Only true for a completed merge, never for an accepted queue request.
+    pub merged: bool,
     pub message: String,
     pub url: Option<String>,
 }
@@ -611,6 +613,7 @@ pub(super) fn perform(
                 serde_json::json!({"id": target.id}),
             )?;
             Ok(Outcome {
+                merged: false,
                 message: format!("Removed #{} from the merge queue", target.number),
                 url: Some(target.url.clone()),
             })
@@ -631,6 +634,7 @@ pub(super) fn commented(response: &Value, target: &Target) -> Outcome {
         })
         .map(str::to_owned);
     Outcome {
+        merged: false,
         message: format!("Commented on pull request #{}", target.number),
         url,
     }
@@ -642,6 +646,7 @@ pub(super) fn merged(response: &Value, target: &Target) -> crate::Result<Outcome
         return Err(pull_request::Error::Identity.into());
     }
     Ok(Outcome {
+        merged: pr["state"] == "MERGED",
         message: if pr["state"] == "MERGED" {
             format!("Merged pull request #{}", target.number)
         } else {

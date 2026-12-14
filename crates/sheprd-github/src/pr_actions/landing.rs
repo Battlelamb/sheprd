@@ -86,6 +86,7 @@ pub(super) fn land(
                     "an accepted landing's result could not be read"
                 );
                 return Ok(Outcome {
+                    merged: false,
                     message: format!(
                         "GitHub accepted landing #{}, but its result could not be read; check it on GitHub",
                         target.number
@@ -124,6 +125,7 @@ pub(super) fn outcome(answer: &Value, target: &Target, landing: Landing) -> crat
         _ => return Err(pull_request::Error::Identity.into()),
     };
     Ok(Outcome {
+        merged: answer["status"] == "merged",
         message,
         url: Some(target.url.clone()),
     })

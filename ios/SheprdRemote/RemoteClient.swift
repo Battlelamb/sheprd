@@ -877,9 +877,10 @@ final class RemoteClient: Sendable {
         )
     }
 
-    func registerAPNs(_ registration: API.APNsRegistration, singleActivity: Bool, epoch: UUID?, bearer: String) async throws -> API.APNsAnswer {
+    func registerAPNs(_ registration: API.APNsRegistration, singleActivity: Bool, epoch: UUID?, prReady: Bool, bearer: String) async throws -> API.APNsAnswer {
         // Older computers ignore the query and continue accepting all the tokens.
         var query = singleActivity ? ["single=true"] : []
+        if prReady { query.append("pr_ready=true") }
         if let epoch { query.append("epoch=" + epoch.uuidString) }
         let path = query.isEmpty ? "/api/apns" : "/api/apns?" + query.joined(separator: "&")
         return try await send("POST", path, body: registration, bearer: bearer)

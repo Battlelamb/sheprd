@@ -114,11 +114,19 @@ fn edge_light_preferences_and_cli_round_trip_individual_keys() -> anyhow::Result
 #[test]
 fn edge_light_enabled_switches_the_light_on() -> anyhow::Result<()> {
     assert!(!Config::parse("")?.edge_light.enabled);
-    assert!(!Config::parse("[edge_light]\nwidth = 3\n")?.edge_light.enabled);
+    assert!(
+        !Config::parse("[edge_light]\nwidth = 3\n")?
+            .edge_light
+            .enabled
+    );
     let config = Config::parse("[edge_light]\nenabled = true\n")?;
     assert!(config.unknown_keys.is_empty());
     assert!(config.edge_light.enabled);
-    assert!(!Config::parse("[edge_light]\nenabled = false\n")?.edge_light.enabled);
+    assert!(
+        !Config::parse("[edge_light]\nenabled = false\n")?
+            .edge_light
+            .enabled
+    );
     assert!(Config::parse("[edge_light]\nenabled = 'no'\n").is_err());
     Ok(())
 }

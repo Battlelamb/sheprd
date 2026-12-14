@@ -255,7 +255,7 @@ herdr_2_scrollback = 10000
 # Settings > Indicators: the focused agent's perimeter light in Moonframe.
 [edge_light]
 # Draw the perimeter light, interaction cues included.
-enabled = true
+enabled = false
 # Follow the agent status, or use a fixed sRGB color such as "#32D5FF".
 color = "auto"
 # Stroke width in logical pixels (1–12) and trail length in percent of the perimeter (5–50).

@@ -262,7 +262,24 @@ mod tests {
     fn verify_commit_from_the_tool_against_the_real_head_and_changed_paths() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let run = |args: &[&str]| git(root, args).unwrap();
+        // Creating the fixture can take longer on busy Windows runners than
+        // the idle limit for background observation. Only read_commit below
+        // should exercise that bounded reader.
+        let run = |args: &[&str]| {
+            let output = sheprd_client::new_command("git")
+                .current_dir(root)
+                .env("GIT_CONFIG_GLOBAL", root.join("empty"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
         run(&["init", "-q", "-b", "main"]);
         std::fs::write(root.join("limits.rs"), "const CAP: u32 = 20;").unwrap();
         run(&["add", "limits.rs"]);

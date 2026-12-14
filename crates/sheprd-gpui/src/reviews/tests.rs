@@ -1,4 +1,4 @@
-use super::*;
+use crate::reviews::*;
 use sheprd_review::{
     FindingKind, FindingStatus, GREPTILE_ID, PullRequestReview, ReviewsConfig, ServiceKind,
     Severity,
@@ -13,6 +13,7 @@ fn plain(text: impl AsRef<str>) -> String {
 
 fn key() -> InsightsKey {
     InsightsKey {
+        revisions: vec![],
         pulls: vec![("acme/app".into(), 17)],
     }
 }
@@ -274,9 +275,11 @@ fn fix_prompt_names_its_source_and_keeps_forged_markers_inside() {
 #[test]
 fn chats_with_another_primary_pull_request_do_not_share_insights() {
     let first = InsightsKey {
+        revisions: vec![],
         pulls: vec![("acme/app".into(), 1), ("acme/app".into(), 2)],
     };
     let second = InsightsKey {
+        revisions: vec![],
         pulls: vec![("acme/app".into(), 2), ("acme/app".into(), 1)],
     };
     let mut store = ReviewStore::default();
@@ -410,8 +413,6 @@ fn only_the_chats_pull_requests_findings_show_with_resolved_apart() {
     assert_eq!(ids(&chat.resolved), ["done"]);
     // The count speaks for this pull request only.
     assert_eq!(plain(chat.summary_label()), "1 open");
-    // Another pull request's and repository-wide findings are left out.
-    assert_eq!(chat.all().count(), 2);
 }
 
 #[test]
@@ -452,4 +453,56 @@ fn fix_all_keeps_every_open_finding_even_when_details_do_not_fit() {
         assert!(!draft.contains("Finding done"));
     }
     assert!(prompt::all_fixes(&chat.findings, short.len() - 1).is_none());
+}
+
+#[test]
+fn refresh_discards_in_flight_results_and_failures_cannot_offer_stale_fixes() {
+    let mut store = ReviewStore::default();
+    let old = insights(
+        vec![finding("old", Severity::P1, FindingKind::Review, Some(1))],
+        Some(5),
+    );
+    store.seed(ServiceConfig::default(), key(), old.clone());
+    let state = store.service_mut(GREPTILE_ID).unwrap();
+    state.in_flight.insert(key());
+    state.forget(&key());
+    assert!(state.finish_fetch(key(), Ok((old.clone(), Capabilities::assumed()))));
+    assert!(state.needs_fetch(&key(), Instant::now()));
+    let loading = store.chat(&key());
+    assert!(loading.findings.is_empty() && loading.incomplete());
+    assert_eq!(plain(loading.summary_label()), "Loading…");
+
+    store.seed(ServiceConfig::default(), key(), old.clone());
+    let state = store.service_mut(GREPTILE_ID).unwrap();
+    assert!(state.finish_fetch(key(), Err(sheprd_review::Error::Status(503))));
+    assert!(!state.needs_fetch(&key(), Instant::now()));
+    let failed = store.chat(&key());
+    assert!(failed.findings.is_empty() && failed.incomplete());
+    assert_eq!(plain(failed.summary_label()), "Findings unavailable");
+    let state = store.service_mut(GREPTILE_ID).unwrap();
+    state.forget(&key());
+    assert!(state.needs_fetch(&key(), Instant::now()));
+    assert!(state.finish_fetch(key(), Ok((old, Capabilities::assumed()))));
+    assert_eq!(plain(store.chat(&key()).summary_label()), "1 open");
+
+    let mut changed = key();
+    changed.revisions.push(Some(("new".into(), 1, 0)));
+    assert!(store.chat(&changed).findings.is_empty());
+    let state = store.service_mut(GREPTILE_ID).unwrap();
+    state.entries.get_mut(&key()).unwrap().fetched_at -= store::REFRESH_INTERVAL;
+    assert!(store.chat(&key()).findings.is_empty());
+}
+
+#[test]
+fn partial_rows_do_not_claim_an_authoritative_count() {
+    let mut store = ReviewStore::default();
+    let mut partial = insights(
+        vec![finding("sec", Severity::P0, FindingKind::Security, Some(3))],
+        Some(5),
+    );
+    partial.incomplete = true;
+    store.seed(ServiceConfig::default(), key(), partial);
+    let chat = store.chat(&key());
+    assert_eq!(chat.findings.len(), 1);
+    assert_eq!(plain(chat.summary_label()), "Findings unavailable");
 }

@@ -6,6 +6,7 @@ reviews-rail-compact = Reviews
 reviews-rail-open-count = { $count } open
 reviews-rail-confidence = Confidence { $score }/5
 reviews-rail-confidence-from = { $service } { $score }/5
+reviews-rail-loading = Loading…
 reviews-rail-incomplete = Findings unavailable
 reviews-rail-sign-in-again = Sign in again
 reviews-rail-pr = PR #{ $number }

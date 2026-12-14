@@ -95,7 +95,8 @@ impl SheprdWindow {
             rgb(theme.muted)
         };
         // Leave room for the action and badge as the rail narrows or text grows.
-        let compact = !findings.is_empty()
+        let compact = !incomplete
+            && !findings.is_empty()
             && self.chat_rail_width.width(self.viewport_width) < 48. + 15. * f32::from(small);
         let (title, summary) = if compact {
             (fl!("reviews-rail-compact"), findings.len().to_string())
@@ -140,7 +141,7 @@ impl SheprdWindow {
             0.
         };
         let folds = usize::from(!reviews.resolved.is_empty()) as f32 + resolved_rows;
-        let fix_all = (!findings.is_empty()).then(|| {
+        let fix_all = (!incomplete && !findings.is_empty()).then(|| {
             let pane = pane_id.clone();
             let label = fl!("reviews-rail-fix-all");
             div()

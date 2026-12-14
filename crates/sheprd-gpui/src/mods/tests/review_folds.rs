@@ -130,6 +130,10 @@ fn resolved_findings_fold_under_the_open_ones() {
     assert!(has_fix_all(&collapsed));
 
     let reviews = state.chat.as_mut().unwrap().reviews.as_mut().unwrap();
+    reviews.incomplete = true;
+    assert!(!has_fix_all(&section(&mut module, &state, now)));
+    let reviews = state.chat.as_mut().unwrap().reviews.as_mut().unwrap();
+    reviews.incomplete = false;
     reviews.findings.clear();
     assert!(!has_fix_all(&section(&mut module, &state, now)));
 }

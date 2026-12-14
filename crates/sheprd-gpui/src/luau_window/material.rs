@@ -168,10 +168,7 @@ fn cache_icon(icon: &Path, cache: &Path) -> bool {
     let dest = cache.join(file_name);
     let unchanged = fs::metadata(&dest)
         .is_ok_and(|dest_meta| dest_meta.is_file() && dest_meta.len() == src_meta.len());
-    if !unchanged && fs::copy(icon, &dest).is_err() {
-        return false;
-    }
-    true
+    unchanged || fs::copy(icon, &dest).is_ok()
 }
 
 fn sync_pngs(pack: &Path, cache: &Path) -> BTreeSet<String> {

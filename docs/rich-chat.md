@@ -727,6 +727,14 @@ when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
+When you ask an agent to merge a GitHub pull request, Sheprd directs it
+to the shared `sheprd-rail` tool `request_pull_request_merge`. The agent gives
+the exact PR URL. On desktop, confirm with **Merge** in the sidebar. On iOS
+or Android, open that PR under the chat's **Pull requests** and confirm in
+the native PR view. The client uses its own GitHub sign-in. Requesting the
+merge leaves the PR open until you confirm. Agents without MCP can offer
+the same action with [the CLI](cli.md#pull-requests-in-a-chats-rail).
+
 **Review issues** shows findings from your connected review services for the
 worktree's pull request, even in a new chat. Click an open finding to draft a
 fix for it. Click **Fix all** beside the open count to append a single

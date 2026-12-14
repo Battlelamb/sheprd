@@ -175,8 +175,8 @@ scrollbar_width = 6
 # Always fits the hover thumb plus its 2 px inset. Excludes terminal panes.
 scrollbar_grab_width = 16
 # Linux only: draw minimize, maximize, and close buttons at the right end of the
-# menu bar. When true the window needs no title bar from the window manager;
-# disable server-side decorations in your compositor or window manager settings.
+# menu bar. Defaults to false on Omarchy, which adds its own controls to
+# floating windows, and true elsewhere on Linux.
 # On Wayland without server-side decorations (GNOME), buttons are always shown
 # regardless of this setting.
 # show_window_controls = true

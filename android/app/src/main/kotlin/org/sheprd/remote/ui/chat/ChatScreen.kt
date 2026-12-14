@@ -42,7 +42,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -111,6 +110,7 @@ import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.ChatCreditFeed
 import org.sheprd.model.displayName
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.loadChatCredit
 import org.sheprd.remote.ui.chat.component.ChatComponents
@@ -140,6 +140,27 @@ private data class ChatScreenMeta(
     val devices: List<org.sheprd.model.Simulator> = emptyList(),
 )
 
+private fun chatMeta(st: FleetUiState, key: PaneKey, fallbackTitle: String): ChatScreenMeta {
+    val foundItem = st.chatItems.firstOrNull { it.key == key }
+    val foundTerm = st.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
+    val ws = foundItem?.workspace ?: foundTerm?.workspace
+    val computer = st.machines.firstOrNull { it.computer.device == key.device }
+    val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)
+    val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
+    return ChatScreenMeta(
+        foundItem, foundTerm, ws, machine, resolvedTitle,
+        // The raw link, not presentedStatus: a stale "needs update" must
+        // never hide that the computer went offline or unpaired.
+        link = computer?.status.takeUnless { st.demoMode },
+        pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
+        computerName = computer?.computer?.name.orEmpty(),
+        hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
+        linkDiagnostic = computer?.diagnostic,
+        devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
+        secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
@@ -159,28 +180,10 @@ fun ChatScreen(
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
     // the fleet never recompose an open conversation.
     val metaFlow = remember(key, fallbackTitle) {
-        fleet.state.map { st ->
-            val foundItem = st.chatItems.firstOrNull { it.key == key }
-            val foundTerm = st.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
-            val ws = foundItem?.workspace ?: foundTerm?.workspace
-            val computer = st.machines.firstOrNull { it.computer.device == key.device }
-            val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)
-            val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
-            ChatScreenMeta(
-                foundItem, foundTerm, ws, machine, resolvedTitle,
-                // The raw link, not presentedStatus: a stale "needs update" must
-                // never hide that the computer went offline or unpaired.
-                link = computer?.status.takeUnless { st.demoMode },
-                pin = computer?.computer?.fingerprint?.hex.takeUnless { st.demoMode },
-                computerName = computer?.computer?.name.orEmpty(),
-                hostName = st.machines.map { it.computer }.displayName(forDevice = key.device),
-                linkDiagnostic = computer?.diagnostic,
-                devices = computer?.home?.simulators.orEmpty().filter { it.pane == key.pane },
-                secrets = computer?.home?.secrets.orEmpty().filter { it.pane == key.pane },
-            )
-        }.distinctUntilChanged()
+        fleet.state.map { chatMeta(it, key, fallbackTitle) }.distinctUntilChanged()
     }
-    val meta by metaFlow.collectAsState(initial = ChatScreenMeta(title = fallbackTitle))
+    val initialMeta = remember(metaFlow) { chatMeta(fleet.state.value, key, fallbackTitle) }
+    val meta by metaFlow.collectAsState(initial = initialMeta)
     val settings by fleet.settings.collectAsState()
     val chatFlow = remember(key) { fleet.observeChat(key) }
     val chatState by chatFlow.collectAsState()
@@ -329,6 +332,8 @@ fun ChatScreen(
                 "Reconnect to this chat before sending context."
             } else if (includeContext) {
                 sendWithContext(context, picker, contextScope, text, uris, contexts)
+            } else if (transcript?.readOnly == true && chatState.stale) {
+                "Wait for the terminal to reconnect."
             } else if (transcript?.readOnly == true) {
                 fleet.sendTermPaste(key, text)
                 fleet.sendTermKeys(key, listOf("Enter"))
@@ -625,7 +630,10 @@ fun ChatScreen(
                 }
             }
 
-            ChatLinkBanner(meta.link, meta.computerName.ifBlank { "this computer" }, meta.linkDiagnostic)
+            ChatLinkBanner(
+                meta.link, meta.computerName.ifBlank { "this computer" }, meta.linkDiagnostic,
+                refreshing = chatState.refreshing, problem = chatState.problem.takeIf { transcript != null },
+            )
 
             // Live VM session preview card (zero frames fetched while collapsed)
             if (showLiveMachine && !showDevices && activeMachine != null) {
@@ -672,7 +680,12 @@ fun ChatScreen(
                     }
 
                     transcript == null -> {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        val summary = item?.chat?.summary
+                        val preview = listOfNotNull(summary?.firstPrompt, summary?.lastText)
+                            .filter { it.isNotBlank() && it != title }.distinct()
+                        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(preview) { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                        }
                     }
 
                     else -> {
@@ -765,7 +778,7 @@ fun ChatScreen(
                             }
 
                             // Waiting permissions at bottom of document
-                            if (transcript.permissions.isNotEmpty() && item != null) {
+                            if (!chatState.stale && transcript.permissions.isNotEmpty() && item != null) {
                                 items(transcript.permissions, key = { "perm:${it.id}" }, contentType = { "perm" }) { perm ->
                                     AnswerCard(
                                         item = item,
@@ -792,6 +805,7 @@ fun ChatScreen(
                             items(transcript.queued, key = { "queued:${it.id}" }, contentType = { "queued" }) { q ->
                                 QueuedPromptRow(
                                     queued = q,
+                                    showActions = !chatState.stale,
                                     onEdit = if (online && !transcript.readOnly && queuedEdit == null && meta.pin != null) {
                                         { queuedEdit = MessageEdit(q.text, emptyList(), q, meta.pin) }
                                     } else null,
@@ -843,7 +857,7 @@ fun ChatScreen(
                 Text(sendError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
 
-            transcript?.auth?.let { authPrompt ->
+            transcript?.auth?.takeUnless { chatState.stale }?.let { authPrompt ->
                 AgentAuthCard(
                     auth = authPrompt,
                     onCommand = { cmd ->
@@ -937,7 +951,7 @@ fun ChatScreen(
                         },
                         images = pickedImages,
                         pasting = pasting,
-                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty, dictation = dictation.phase),
+                        action = composerAction(answering = !chatState.stale && transcript?.answering == true, empty = composerEmpty, dictation = dictation.phase),
                         canSend = !sending && !pasting && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onPaste = ::pastePhotos,
@@ -965,7 +979,7 @@ fun ChatScreen(
                             if (!sending) ClipboardPictures.discard(context, listOf(uri))
                         },
                         onAction = {
-                            when (composerAction(transcript?.answering == true, composerEmpty, dictation.phase)) {
+                            when (composerAction(!chatState.stale && transcript?.answering == true, composerEmpty, dictation.phase)) {
                                 ComposerAction.DICTATE -> {
                                     sendError = null
                                     dictate()

@@ -6,9 +6,12 @@ import org.sheprd.fleetlog.HostLink
 import org.sheprd.github.ComputerWorkspaces
 import org.sheprd.github.IssueLists
 import org.sheprd.github.PullRequestLists
+import org.sheprd.model.ChangeException
 import org.sheprd.model.ChatItem
+import org.sheprd.model.ChatSnapshot
 import org.sheprd.model.Computer
 import org.sheprd.model.Cursor
+import org.sheprd.model.CursorChange
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PendingFavorites
@@ -16,6 +19,7 @@ import org.sheprd.model.TermScreen
 import org.sheprd.model.TermSize
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Transcript
+import org.sheprd.model.applyChange
 import org.sheprd.voice.VoiceCatalog
 
 enum class MachineLinkState {
@@ -45,7 +49,40 @@ data class ChatViewState(
     val cursor: Cursor? = null,
     val connected: Boolean = false,
     val problem: String? = null,
-)
+    val stale: Boolean = transcript == null,
+    internal val generation: Long = 0,
+) {
+    val refreshing: Boolean get() = stale && problem == null
+
+    internal fun disconnected() = copy(connected = false, problem = null, stale = true, generation = generation + 1)
+
+    internal fun withPreview(snapshot: ChatSnapshot): ChatViewState =
+        if (transcript != null || !stale || snapshot.pane != key.pane) this
+        else copy(transcript = snapshot.transcript, cursor = snapshot.cursor)
+
+    internal fun withSnapshot(snapshot: ChatSnapshot, fallbackFor: Long? = null): ChatViewState {
+        if (snapshot.pane != key.pane) return this
+        if (fallbackFor != null && (!refreshing || generation != fallbackFor)) return this
+        return ChatViewState(key, snapshot.transcript, snapshot.cursor, snapshot.connected, generation = generation + 1)
+    }
+
+    // Never persist a cursor that claims a rejected or missing change was applied.
+    internal fun applying(batch: List<CursorChange>): ChatViewState {
+        if (stale) return this
+        var next = transcript ?: return disconnected()
+        var position = cursor
+        try {
+            for (step in batch) {
+                if (position?.isFollowedBy(step.cursor) == false) return disconnected()
+                next = next.applyChange(step.change)
+                position = step.cursor
+            }
+        } catch (_: ChangeException) {
+            return disconnected()
+        }
+        return copy(transcript = next, cursor = position)
+    }
+}
 
 @Immutable
 data class TermViewState(

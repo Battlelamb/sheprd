@@ -490,6 +490,10 @@ struct ChatDocument: View {
 
     var body: some View {
         let terminal = observer.terminal
+        let refreshing = ChatLinkBanner.showsRefresh(
+            stale: observer.stale, problem: observer.problem,
+            status: model.fleet.signals.connections.first { $0.id == key.device }?.presentedStatus
+        )
         ChatTable(
             key: key,
             store: store,
@@ -500,6 +504,8 @@ struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
+        // Leave room above a short thread without scrolling a long one to its start.
+        .padding(.top, refreshing ? ChatLinkBanner.refreshHeight : 0)
         .task(id: model.responseJump?.1) {
             guard let (target, id) = model.responseJump, target == key else { return }
             filter.clear()
@@ -553,9 +559,7 @@ struct ChatDocument: View {
                 chrome: chrome,
                 title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
                 subtitle: observer.subtitle,
-                refreshing: observer.stale && observer.problem == nil && model.fleet.signals.connections.contains {
-                    $0.id == key.device && Fleet.isOnline($0.presentedStatus)
-                },
+                refreshing: refreshing,
                 refreshProblem: observer.problem,
                 favorite: observer.favoriteTarget,
                 canOpenSession: canOpenSession,
@@ -811,7 +815,6 @@ private struct ChatTopChromeOverlay: View {
                         PromptTitleRibbon(
                             title: title,
                             subtitle: subtitle,
-                            refreshing: refreshing,
                             prompt: titlePrompt,
                             open: panelOpen,
                             favorite: favorite?.favorite,
@@ -830,7 +833,6 @@ private struct ChatTopChromeOverlay: View {
                         ChatTitleRibbon(
                             title: title,
                             subtitle: subtitle,
-                            refreshing: refreshing,
                             favorite: favorite,
                             canOpenSession: canOpenSession,
                             openSession: openSession,
@@ -841,7 +843,7 @@ private struct ChatTopChromeOverlay: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            ChatLinkBanner(device: device, problem: refreshProblem)
+            ChatLinkBanner(device: device, refreshing: refreshing, problem: refreshProblem)
                 .frame(maxWidth: ChatDocument.readableWidth + 40)
                 .padding(.horizontal, 14)
 

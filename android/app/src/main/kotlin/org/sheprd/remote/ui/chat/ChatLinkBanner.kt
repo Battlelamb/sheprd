@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,10 +16,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -64,8 +69,11 @@ internal data class ChatLinkNotice(val kind: Kind, val title: String, val detail
 }
 
 /** A strip under the session ribbon while the chat's computer can't be reached. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChatLinkBanner(status: MachineLinkState?, computer: String, diagnostic: String?) {
+internal fun ChatLinkBanner(
+    status: MachineLinkState?, computer: String, diagnostic: String?, refreshing: Boolean, problem: String?,
+) {
     var patient by remember { mutableStateOf(false) }
     LaunchedEffect(status) {
         patient = false
@@ -75,6 +83,19 @@ internal fun ChatLinkBanner(status: MachineLinkState?, computer: String, diagnos
         }
     }
     val notice = ChatLinkNotice.of(status, computer, diagnostic, patient)
+    if (notice == null && problem != null) {
+        Text(problem, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
+    } else if (notice == null && refreshing && status != MachineLinkState.OUTDATED) {
+        // Use the native fully pulled indicator without installing a gesture on the transcript.
+        val refresh = rememberPullToRefreshState()
+        LaunchedEffect(refresh) { refresh.snapTo(1f) }
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+            PullToRefreshDefaults.Indicator(
+                state = refresh, isRefreshing = true, threshold = 40.dp,
+                modifier = Modifier.testTag("chat-refresh").semantics { contentDescription = "Updating chat" },
+            )
+        }
+    }
     var shown by remember { mutableStateOf(notice) }
     if (notice != null) shown = notice
     AnimatedVisibility(

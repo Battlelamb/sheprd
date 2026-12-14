@@ -32,10 +32,13 @@ struct ChatLinkBanner: View {
                     .padding(8)
                     .chatBarGlass(.rect(cornerRadius: 14))
             } else if refreshing, status != .outdated {
-                Self.refreshIndicator
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .chatBarGlass(.capsule)
+                ProgressView()
+                    .controlSize(.regular)
+                    .frame(width: Self.refreshHeight, height: Self.refreshHeight)
+                    .background(.regularMaterial, in: Circle())
+                    .allowsHitTesting(false)
+                    .accessibilityLabel("Updating chat")
+                    .accessibilityIdentifier("chat-refresh")
             }
         }
         .animation(.snappy(duration: 0.25), value: notice)
@@ -47,14 +50,14 @@ struct ChatLinkBanner: View {
         }
     }
 
-    static var refreshIndicator: some View {
-        HStack(spacing: 5) {
-            ProgressView().controlSize(.small)
-            Text("Updating…").font(.caption).lineLimit(1)
+    static let refreshHeight: CGFloat = 44
+
+    static func showsRefresh(stale: Bool, problem: String?, status: LinkStatus?) -> Bool {
+        guard stale, problem == nil else { return false }
+        switch status {
+        case .online, .connecting, nil: return true
+        case .offline, .revoked, .relayBanned, .outdated: return false
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Updating chat")
-        .accessibilityIdentifier("chat-refresh")
     }
 
     private func strip(_ notice: ChatLinkNotice) -> some View {

@@ -103,6 +103,12 @@ class MainActivity : FragmentActivity() {
         }
         app.serverDeploy.onActivityResumed()
     }
+
+    override fun onStop() {
+        SheprdApp.from(this).fleet.saveOpenChats()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)

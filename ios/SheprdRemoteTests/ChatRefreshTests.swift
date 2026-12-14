@@ -8,11 +8,16 @@ final class ChatRefreshTests: XCTestCase {
     private let key = PaneKey(device: "computer", pane: "chat")
     private let cursor = Cursor(epoch: UUID(), seq: 10)
 
-    func testPromptButtonReportsRefreshAlongsideExpansionToVoiceOver() {
-        XCTAssertEqual(PromptTitleRibbon.headerValue(open: false, refreshing: true), "Collapsed, updating chat")
-        XCTAssertEqual(PromptTitleRibbon.headerValue(open: true, refreshing: true), "Expanded, updating chat")
-        XCTAssertEqual(PromptTitleRibbon.headerValue(open: false, refreshing: false), "Collapsed")
-        XCTAssertEqual(PromptTitleRibbon.headerValue(open: true, refreshing: false), "Expanded")
+    func testRefreshBelowEitherTitleOnlyWhileWaitingForDetails() {
+        let online = LinkStatus.online(origin: "relay")
+        for status: LinkStatus? in [nil, .connecting, online] {
+            XCTAssertTrue(ChatLinkBanner.showsRefresh(stale: true, problem: nil, status: status))
+            XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: false, problem: nil, status: status))
+            XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: true, problem: "Unavailable", status: status))
+        }
+        for status: LinkStatus in [.offline(reason: "Lost link"), .revoked, .outdated] {
+            XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: true, problem: nil, status: status))
+        }
     }
 
     func testReopenBeforeDiskWriteFinishesAndAfterRelaunch() async throws {

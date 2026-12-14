@@ -11,6 +11,13 @@ fn plain(text: impl AsRef<str>) -> String {
     text.as_ref().replace(['\u{2068}', '\u{2069}'], "")
 }
 
+fn seeded_greptile(store: &mut ReviewStore) -> &mut store::ServiceState {
+    let Some(state) = store.service_mut(GREPTILE_ID) else {
+        panic!("expected a seeded Greptile service");
+    };
+    state
+}
+
 fn key() -> InsightsKey {
     InsightsKey {
         revisions: vec![],
@@ -228,9 +235,7 @@ fn incomplete_insights_retry_on_the_error_cadence() {
     let mut partial = insights(Vec::new(), None);
     partial.incomplete = true;
     store.seed(ServiceConfig::default(), key(), partial);
-    let Some(state) = store.service_mut(GREPTILE_ID) else {
-        panic!("seeded service");
-    };
+    let state = seeded_greptile(&mut store);
     let now = Instant::now();
     assert!(!state.needs_fetch(&key(), now));
     assert!(state.needs_fetch(&key(), now + ERROR_BACKOFF));
@@ -361,9 +366,7 @@ fn missing_scope_asks_for_a_new_sign_in_until_one_works() {
     let mut store = ReviewStore::default();
     store.seed(ServiceConfig::default(), key(), ChatInsights::default());
     let refused = || Err(sheprd_review::Error::InsufficientScope);
-    let Some(state) = store.service_mut(GREPTILE_ID) else {
-        panic!("seeded service");
-    };
+    let state = seeded_greptile(&mut store);
     state.forget(&key());
     assert!(state.finish_fetch(key(), refused()));
     assert!(state.needs_sign_in);
@@ -373,9 +376,7 @@ fn missing_scope_asks_for_a_new_sign_in_until_one_works() {
     assert_eq!(plain(store.chat(&key()).summary_label()), "Sign in again");
 
     // A read that works clears it, and so does signing in again.
-    let Some(state) = store.service_mut(GREPTILE_ID) else {
-        panic!("seeded service");
-    };
+    let state = seeded_greptile(&mut store);
     assert!(state.finish_fetch(
         key(),
         Ok((ChatInsights::default(), Capabilities::assumed()))
@@ -463,7 +464,7 @@ fn refresh_discards_in_flight_results_and_failures_cannot_offer_stale_fixes() {
         Some(5),
     );
     store.seed(ServiceConfig::default(), key(), old.clone());
-    let state = store.service_mut(GREPTILE_ID).unwrap();
+    let state = seeded_greptile(&mut store);
     state.in_flight.insert(key());
     state.forget(&key());
     assert!(state.finish_fetch(key(), Ok((old.clone(), Capabilities::assumed()))));
@@ -473,13 +474,13 @@ fn refresh_discards_in_flight_results_and_failures_cannot_offer_stale_fixes() {
     assert_eq!(plain(loading.summary_label()), "Loading…");
 
     store.seed(ServiceConfig::default(), key(), old.clone());
-    let state = store.service_mut(GREPTILE_ID).unwrap();
+    let state = seeded_greptile(&mut store);
     assert!(state.finish_fetch(key(), Err(sheprd_review::Error::Status(503))));
     assert!(!state.needs_fetch(&key(), Instant::now()));
     let failed = store.chat(&key());
     assert!(failed.findings.is_empty() && failed.incomplete());
     assert_eq!(plain(failed.summary_label()), "Findings unavailable");
-    let state = store.service_mut(GREPTILE_ID).unwrap();
+    let state = seeded_greptile(&mut store);
     state.forget(&key());
     assert!(state.needs_fetch(&key(), Instant::now()));
     assert!(state.finish_fetch(key(), Ok((old, Capabilities::assumed()))));
@@ -488,8 +489,11 @@ fn refresh_discards_in_flight_results_and_failures_cannot_offer_stale_fixes() {
     let mut changed = key();
     changed.revisions.push(Some(("new".into(), 1, 0)));
     assert!(store.chat(&changed).findings.is_empty());
-    let state = store.service_mut(GREPTILE_ID).unwrap();
-    state.entries.get_mut(&key()).unwrap().fetched_at -= store::REFRESH_INTERVAL;
+    let state = seeded_greptile(&mut store);
+    let Some(entry) = state.entries.get_mut(&key()) else {
+        panic!("successful refresh should have cached the findings");
+    };
+    entry.fetched_at -= store::REFRESH_INTERVAL;
     assert!(store.chat(&key()).findings.is_empty());
 }
 

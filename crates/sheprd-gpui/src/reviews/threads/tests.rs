@@ -5,7 +5,8 @@ use sheprd_review::{
 };
 
 fn target() -> PullRequestTarget {
-    PullRequestTarget::from_url("https://github.com/o/r/pull/1391", None).unwrap()
+    PullRequestTarget::from_url("https://github.com/o/r/pull/1391", None)
+        .unwrap_or_else(|error| panic!("invalid pull request fixture: {error}"))
 }
 
 fn pair(path: &str, title: &str, start: u32, end: u32) -> (Finding, Thread) {
@@ -35,7 +36,7 @@ fn pair(path: &str, title: &str, start: u32, end: u32) -> (Finding, Thread) {
             "body":format!("<a href=\"\"><img alt=\"P2\"></a> **{title}**\n\nDetails")
         }]}
     }))
-    .unwrap();
+    .unwrap_or_else(|error| panic!("invalid GitHub thread fixture: {error}"));
     (row, thread)
 }
 

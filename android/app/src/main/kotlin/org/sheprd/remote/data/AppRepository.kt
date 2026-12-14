@@ -20,6 +20,7 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -125,6 +126,12 @@ class AppRepository(private val context: Context) {
 
     /** The Library's first pages, previews, and opened files; cleared with the rest of the cache. */
     internal val libraryCacheDir: File get() = cache.library
+
+    internal suspend fun mergeMethod(key: String) = context.dataStore.data.first()[stringPreferencesKey(key)]
+
+    internal suspend fun saveMergeMethod(key: String, method: String) {
+        context.dataStore.edit { it[stringPreferencesKey(key)] = method }
+    }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
         UserSettings(

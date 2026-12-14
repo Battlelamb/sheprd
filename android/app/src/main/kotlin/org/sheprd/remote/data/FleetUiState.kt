@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import org.sheprd.fleetlog.FleetStatus
 import org.sheprd.fleetlog.HostLink
 import org.sheprd.github.ComputerWorkspaces
+import org.sheprd.github.ConfirmedMerges
 import org.sheprd.github.IssueLists
 import org.sheprd.github.PullRequestLists
 import org.sheprd.model.ChatItem
@@ -73,6 +74,7 @@ data class FleetUiState(
     val fleetStatus: FleetStatus = FleetStatus(),
     val hostLinksByDevice: Map<String, List<HostLink>> = emptyMap(),
     val postingHosts: Set<String> = emptySet(),
+    val merges: ConfirmedMerges = ConfirmedMerges(),
     val pullRequests: PullRequestLists? = null,
     val pullRequestsLoading: Boolean = false,
     val pullRequestsError: String? = null,

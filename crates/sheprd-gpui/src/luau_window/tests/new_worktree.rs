@@ -143,7 +143,7 @@ fn one_window_per_session_closes_with_its_form() {
 }
 
 #[test]
-fn tabs_and_footer_buttons_share_the_dialogs_control_scale() {
+fn tabs_and_footer_buttons_grow_with_ui_font_and_share_control_scale() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
     let mut form = state();
@@ -167,13 +167,18 @@ fn tabs_and_footer_buttons_share_the_dialogs_control_scale() {
             let Node::Stack(segment) = tab else {
                 panic!("expected segmented tab row, got {tab:?}");
             };
-            assert_eq!(segment.frame.height, Some(28.));
+            // Padding-driven height so larger supported UI fonts never clip.
+            assert_eq!(segment.frame.height, None);
+            assert_eq!(segment.look.style.padding.top, Some(4.));
+            assert_eq!(segment.look.style.padding.bottom, Some(4.));
         }
         let [_, Node::Stack(cancel), Node::Stack(submit)] = footer.children.as_slice() else {
             panic!("missing footer actions");
         };
-        assert_eq!(cancel.frame.height, Some(30.));
-        assert_eq!(submit.frame.height, Some(30.));
+        assert_eq!(cancel.frame.height, None);
+        assert_eq!(submit.frame.height, None);
+        assert_eq!(cancel.look.style.padding.top, Some(5.));
+        assert_eq!(submit.look.style.padding.top, Some(5.));
         assert!(cancel.action.is_some());
         assert_eq!(submit.action.is_some(), armed);
     }

@@ -501,13 +501,13 @@ struct ChatDocument: View {
             store: store,
             model: model,
             chrome: chrome,
-            config: ChatTableController.Config(shownTurns: shownTurns, filter: filter, problem: problem),
+            config: ChatTableController.Config(
+                shownTurns: shownTurns, filter: filter, problem: problem, refreshing: refreshing
+            ),
             active: scenePhase == .active,
             actions: tableActions
         )
         .equatable()
-        // Leave room above a short thread without scrolling a long one to its start.
-        .padding(.top, refreshing ? ChatLinkBanner.refreshHeight : 0)
         .task(id: jumps?.request(for: key)?.id) {
             guard let jumps, let request = jumps.request(for: key) else { return }
             filter.clear()

@@ -127,7 +127,7 @@ struct AgentGrid: View {
                     selection = agent.id
                 } label: {
                     VStack(spacing: 6) {
-                        AgentIcon(agent: agent.id, size: 32)
+                        AgentIcon(agent: agent.id, size: 32).accessibilityHidden(true)
                         Text(agent.name).font(.caption.weight(.medium)).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 10)

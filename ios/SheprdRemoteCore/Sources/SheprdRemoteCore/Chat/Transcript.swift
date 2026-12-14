@@ -285,6 +285,19 @@ public struct SessionInfo: Codable, Hashable, Sendable {
     public var cwd: String?
     public var id: String
     public var title: String?
+    public var restoredEntries: [String: EntryId]?
+
+    enum CodingKeys: String, CodingKey {
+        case cwd, id, title
+        case restoredEntries = "restored_entries"
+    }
+}
+
+extension Transcript {
+    /// The host reports only entries whose IDs changed when it replayed the thread.
+    public func displayID(forSaved id: EntryId) -> EntryId {
+        session?.restoredEntries?[String(id.value)] ?? id
+    }
 }
 
 public struct SlashCommand: Codable, Hashable, Sendable {

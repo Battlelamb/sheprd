@@ -29,14 +29,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
@@ -48,9 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -81,7 +77,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.repeatOnLifecycle
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -180,15 +178,11 @@ fun ChatScreen(
     }
     val meta by metaFlow.collectAsState(initial = ChatScreenMeta(title = fallbackTitle))
     val settings by fleet.settings.collectAsState()
-    val chatFlow = remember(key) { fleet.observeChat(key) }
+    val chatFlow = remember(key) { fleet.chatState(key) }
     val chatState by chatFlow.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-
-    DisposableEffect(key) {
-        onDispose { fleet.closeChat(key) }
-    }
 
     val item = meta.item
     val terminal = meta.terminal
@@ -388,7 +382,9 @@ fun ChatScreen(
     // Plan credit: the line under the composer, the factors in the settings, and a model for the draft.
     val creditFeed = remember(key) { ChatCreditFeed { words -> fleet.loadChatCredit(key, words) } }
     val credit by creditFeed.credit.collectAsState()
-    LaunchedEffect(creditFeed) { creditFeed.run() }
+    LaunchedEffect(creditFeed, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { creditFeed.run() }
+    }
     val creditTrigger = remember(transcript?.options, transcript?.status, transcript?.answering, transcript?.readOnly) {
         transcript?.takeUnless { it.readOnly }?.let(ChatCreditTrigger::of)
     }
@@ -460,10 +456,14 @@ fun ChatScreen(
     LaunchedEffect(flatItems, transcript?.entries?.isEmpty()) {
         heldComponents(transcript?.entries, flatItems, promptsOnly)?.let { ChatComponents.store.retain(key, it) }
     }
-    // Their timers only run while the chat shows.
-    LifecycleStartEffect(key) {
+    // Keep the home feed for notifications, but stream the transcript only while visible.
+    LifecycleStartEffect(key, fleet) {
+        fleet.observeChat(key)
         ChatComponents.store.enter(key)
-        onStopOrDispose { ChatComponents.store.leave(key) }
+        onStopOrDispose {
+            fleet.closeChat(key)
+            ChatComponents.store.leave(key)
+        }
     }
     // A result a component put in the message box is the person's to send.
     LaunchedEffect(key) {
@@ -500,45 +500,19 @@ fun ChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
-            TopAppBar(
+            ChatTopBar(
+                title = title,
+                promptOpen = showPromptPanel.takeIf { titlePrompt != null },
+                onTogglePrompt = {
+                    keyboard?.hide()
+                    showPromptPanel = !showPromptPanel
+                },
+                answering = transcript?.answering == true,
+                running = transcript?.runningActivities ?: 0,
+                workspace = workspace,
+                onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(key.device, it.id)) },
+                onBack = onBack.takeIf { showBack },
                 modifier = Modifier.onSizeChanged { topBarHeight = it.height },
-                title = {
-                    Column {
-                        if (titlePrompt != null) {
-                            PromptTitle(title, open = showPromptPanel, onToggle = {
-                                keyboard?.hide()
-                                showPromptPanel = !showPromptPanel
-                            })
-                        } else {
-                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            // The ribbon's signs of work, while the panel stands in for it.
-                            if (titlePrompt != null && transcript?.answering == true) WorkingOrbit(size = 11.dp)
-                            if (workspace != null) {
-                                Text(
-                                    workspace.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .clickable { onOpenWorkspace(WorkspaceKey(key.device, workspace.id)) },
-                                )
-                            }
-                            val running = transcript?.runningActivities ?: 0
-                            if (titlePrompt != null && running > 0) {
-                                Text("$running running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                            }
-                        }
-                    }
-                },
-                navigationIcon = {
-                    if (showBack) {
-                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                    }
-                },
                 actions = {
                     if (terminal != null) {
                         IconButton(onClick = { onOpenTerm(key, terminal.title) }) {
@@ -571,15 +545,11 @@ fun ChatScreen(
                             Icon(Icons.Default.Layers, contentDescription = "Agent activity panel")
                         }
                     }
-                    transcript?.usage?.let { usage ->
-                        ContextRing(percent = usage.percent, onClick = { showSessionSheet = true })
-                    } ?: run {
-                        if (terminal == null) {
-                            IconButton(onClick = { showSessionSheet = true }) {
-                                Icon(Icons.Default.Tune, contentDescription = "Session settings")
-                            }
-                        }
-                    }
+                    ContextRing(
+                        percent = transcript?.usage?.percent,
+                        enabled = transcript != null,
+                        onClick = { showSessionSheet = true },
+                    )
                 },
             )
 
@@ -712,7 +682,13 @@ fun ChatScreen(
 
                                     is ChatListItem.MarkdownRow -> ResponseActions(
                                         row.point, key, transcript, false, ::fork,
-                                    ) { MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering) }
+                                    ) {
+                                        if (row.video != null) {
+                                            PlayChatVideo(row.video, row.entry, fleet, key, chatState.cursor?.epoch)
+                                        } else {
+                                            MarkdownBlockItem(row.block, openChatLink, ComponentKey(key, row.id), settling = transcript.answering)
+                                        }
+                                    }
 
                                     is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
 

@@ -13,6 +13,8 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+pub(super) const TEXT_SHORTCUT_ICON: &str = "icons/note.svg";
+
 /// How far the popover rises into place as it opens.
 const RISE: f32 = 6.;
 /// Maximum width in a wide split.

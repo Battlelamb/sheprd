@@ -433,6 +433,7 @@ struct ChatScreen: View {
 }
 
 struct ChatDocument: View {
+    @Environment(ChatJumps.self) private var jumps: ChatJumps?
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let key: PaneKey
@@ -453,6 +454,7 @@ struct ChatDocument: View {
     @State private var retained: QueueEdit?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
+    @State private var missingMessage = false
     @State private var review: ReviewSession?
     @State private var reviewDraft = TurnReviewDraft()
     /// Scroll chrome published by `ChatTableController` only when a flag flips.
@@ -479,11 +481,22 @@ struct ChatDocument: View {
             actions: tableActions
         )
         .equatable()
-        .task(id: model.responseJump?.1) {
-            guard let (target, id) = model.responseJump, target == key else { return }
+        .task(id: jumps?.request(for: key)?.id) {
+            guard let jumps, let request = jumps.request(for: key) else { return }
             filter.clear()
-            await chrome.reveal(id) { shownTurns = max(shownTurns, store.transcript?.entries.count ?? 0) }
-            if !Task.isCancelled && model.responseJump?.0 == key { model.responseJump = nil }
+            let found = await chrome.reveal(request.target, in: store, shownTurns: $shownTurns)
+            guard !Task.isCancelled, jumps.finish(request) else { return }
+            missingMessage = !found
+        }
+        .overlay {
+            if chrome.findingMessage {
+                ProgressView("Finding the message…").padding().background(.regularMaterial, in: .rect(cornerRadius: Tokens.Radius.md))
+            }
+        }
+        .alert("Couldn’t find the message", isPresented: $missingMessage) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The message isn’t in the chat history available on this device.")
         }
         .sheet(isPresented: Binding(get: { review?.presented == true }, set: { review?.presented = $0 }), onDismiss: {
             review?.turns = []

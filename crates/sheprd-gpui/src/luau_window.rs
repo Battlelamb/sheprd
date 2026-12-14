@@ -500,6 +500,9 @@ pub(crate) fn run() -> ExitCode {
         .native("sheprd_load", move || load.clone())
         .native("sheprd_new_worktree", move || new_worktree.clone())
         .native("sheprd_theme", move || theme.clone())
+        .view("worktree_window", |init, _, _| {
+            new_worktree::Lifecycle::new(init)
+        })
         .view("sheprd", move |init: &ViewInit, window, cx| {
             SheprdRegion::new(init, &shared, window, cx)
         })

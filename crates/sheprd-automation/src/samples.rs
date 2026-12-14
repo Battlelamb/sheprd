@@ -52,6 +52,33 @@ end)
 "#,
     },
     Sample {
+        id: "approve-and-merge",
+        name: "Approve & merge",
+        filename: "approve-and-merge.luau",
+        category: "Pull requests",
+        schedule: "from a chat",
+        summary: "Take the PR you approved until it is merged; prompt its agent only with what there is to fix.",
+        description: "Run it from Automations under + in a chat to approve that chat's pull request as it is now. It watches CI, Greptile and merge conflicts itself, runs jobs that failed on their network again, asks Greptile for reviews, resolves settled conversations, and merges once everything passed on the same commit. The PR's agent is prompted only when there is something to fix, with the failing logs and findings already in the prompt. It stops and tells you when a person's review is open, someone else pushes, or the agent needs you.",
+        source: r#"-- Cached input counts as tokens, so one long fix can use millions.
+sheprd.caps { agents_per_run = 6, tokens_per_day = 50_000_000, wall_time = "12h" }
+
+sheprd.manual({ name = "approve-and-merge", title = "Approve & merge", for_each = "pr" }, function()
+  local landed = pr_land {
+    -- "merge", "squash" or "rebase".
+    method = "merge",
+    -- true merges as an admin, past the merge queue and branch rules.
+    bypass_queue = false,
+    -- How often the PR's agent may be prompted before it is yours again.
+    rounds = 6,
+    -- false for a repository without Greptile.
+    greptile = true,
+    check = false,
+  }
+  notify("PR " .. landed.log_tail)
+end)
+"#,
+    },
+    Sample {
         id: "review-spaces",
         name: "Review selected spaces",
         filename: "review-spaces.luau",

@@ -123,6 +123,18 @@ pub(super) fn seed(cx: &mut App) {
         }
     }
     reads.push(read(start + 18 * 10 * 60_000, used, now));
+    // Halfway through the 7-day week with 75% used: 1.5× weekly pace, runs out in 1d 4h.
+    let week_s = 7 * 86_400;
+    reads.push(PlanRead {
+        at: now,
+        host: "local".into(),
+        provider: "claude".into(),
+        account: None,
+        window: "weekly".into(),
+        used: 75.,
+        resets_at: Some(now + week_s * 500),
+        length_s: Some(week_s),
+    });
     replies.sort_by_key(|reply| reply.at);
     crate::usage::credit::set(estimate(&reads, &[], &replies, now), cx);
 }

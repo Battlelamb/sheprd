@@ -756,8 +756,8 @@ final class RemoteClient: Sendable {
                                             body: Body(automatic: automatic), bearer: bearer, timeout: 15)
     }
 
-    /// A short title for the chat `pane` runs, from Claude run once on its
-    /// own; the chat is not renamed. The agent may take up to 90
+    /// A short title for the chat `pane` runs, from a separate session
+    /// of its agent; the chat is not renamed. The agent may take up to 90
     /// seconds, so this waits longer than that for the computer to say why.
     func suggestTitle(pane: String, bearer: String) async throws -> String {
         struct Answer: Decodable { let title: String }

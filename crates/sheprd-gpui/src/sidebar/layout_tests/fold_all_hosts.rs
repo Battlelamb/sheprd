@@ -49,7 +49,11 @@ fn click(cx: &mut VisualTestContext, selector: &'static str, modifiers: Modifier
 
 #[gpui::test]
 fn workspaces_title_takes_the_actions_when_they_fit(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open(cx, &["ssh:a"]);
+    let (view, cx) = open(cx, &["ssh:0123456789abcdef0123456789abcdef"]);
+    // Only saved profiles on a local connection have a pause action.
+    view.update(cx, |view, _| {
+        view.endpoints[0].connection.target = ConnectTarget::Local
+    });
     for width in [385., 160.] {
         view.update(cx, |view, cx| {
             view.config.sidebar_style.activity_bar = true;
@@ -166,9 +170,9 @@ fn the_button_is_a_keyboard_stop_in_the_sidebar(cx: &mut gpui::TestAppContext) {
         });
         full_draw(window, cx).clear(cx);
     });
-    // The heading's field, then its button, which Enter presses.
+    // Shift-Tab from search reaches the fold button above it. Enter activates it.
     cx.update(|window, cx| {
-        window.focus_next(cx);
+        window.focus_prev(cx);
         full_draw(window, cx).clear(cx);
     });
     let enter = gpui::Keystroke::parse("enter").unwrap();

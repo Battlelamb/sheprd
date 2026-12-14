@@ -194,7 +194,7 @@ impl SheprdWindow {
             .when(!leading, |field| field.child(magnifier()));
         let (field, inset, gap) = match (style, appearance) {
             (Some(style), Some(appearance)) => (
-                style.frame(field, &appearance, focused),
+                style.frame(field, &appearance, focused, look.mark),
                 look.inset().max(8.),
                 4.,
             ),

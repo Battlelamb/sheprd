@@ -74,12 +74,19 @@ impl SearchStyle {
         let (fill, accent) = self.colors(theme, focused);
         let mut input = theme.clone();
         input.background = fill;
+        input.foreground = contrast::ink_on_chrome(theme.foreground, [fill; 3], 4.5);
         input.muted = contrast::ink_on_chrome(theme.muted, [fill; 3], 4.5);
         input.cursor = accent;
         input
     }
 
-    pub(super) fn frame(self, field: Stateful<Div>, input: &Theme, focused: bool) -> Stateful<Div> {
+    pub(super) fn frame(
+        self,
+        field: Stateful<Div>,
+        input: &Theme,
+        focused: bool,
+        mark: f32,
+    ) -> Stateful<Div> {
         let radius = match self {
             Self::Mac => 8.,
             Self::Adwaita => 9.,
@@ -94,7 +101,7 @@ impl SearchStyle {
             .relative()
             .rounded(px(radius))
             .border_1()
-            .bg(rgb(input.background))
+            .bg(rgb(input.background).opacity(mark))
             .border_color(rgb(stroke));
         if self == Self::Windows {
             // An overlay keeps the baseline fixed as the focus line thickens.
@@ -147,20 +154,22 @@ mod tests {
             SearchStyle::Adwaita,
             SearchStyle::Breeze,
         ] {
-            for panel in [0x302e2d, 0xe8e3de] {
+            for (panel, foreground) in [
+                (0x302e2d, 0xeee9e4),
+                (0xe8e3de, 0x39312b),
+                // The original foreground passes on the sidebar but fails on a lighter field.
+                (0x3c3c3c, 0xaaaaaa),
+            ] {
                 let theme = Theme {
                     sidebar: Some(panel),
-                    foreground: if panel == 0x302e2d {
-                        0xeee9e4
-                    } else {
-                        0x39312b
-                    },
+                    foreground,
                     ..Theme::default()
                 };
                 for focused in [false, true] {
                     let input = style.appearance(&theme, focused);
                     assert_ne!(input.background, panel);
-                    assert!(contrast::ratio(input.muted, input.background) >= 4.49);
+                    assert!(contrast::ratio(input.foreground, input.background) >= 4.5);
+                    assert!(contrast::ratio(input.muted, input.background) >= 4.5);
                     assert!(contrast::ratio(input.cursor, input.background) >= 2.99);
                 }
             }

@@ -120,17 +120,26 @@ impl SheprdWindow {
         if let Some(checkpoint) = confirming {
             body = body
                 .child(
-                    line(fl!(
-                        "checkpoints-restore-title",
-                        label = checkpoint.label.as_str(),
-                        age = crate::ago::text(crate::ago::since(checkpoint.created, now)),
-                    ))
+                    line(
+                        if let Some(prompt) =
+                            self.checkpoint_prompt(&view.checkout, &checkpoint.id, true)
+                        {
+                            fl!("checkpoints-restore-before", prompt = prompt)
+                        } else {
+                            fl!(
+                                "checkpoints-restore-title",
+                                label = checkpoint.label.as_str(),
+                                age = crate::ago::text(crate::ago::since(checkpoint.created, now)),
+                            )
+                        },
+                    )
                     .font_weight(FontWeight::SEMIBOLD),
                 )
                 .child(line(fl!(
                     "checkpoints-restore-note",
                     branch = view.checkout.branch.as_str()
                 )))
+                .child(line(fl!("checkpoints-scope")))
                 .child(line(fl!("checkpoints-undo-note")).text_color(muted));
             if self.checkpoint_agent_working() {
                 body = body.child(

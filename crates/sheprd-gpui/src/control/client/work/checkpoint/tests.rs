@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn listings_print_one_line_per_checkpoint_newest_first() {
     let checkpoint = |id: &str, created, files| CheckpointInfo {
+        turn: None,
         id: id.into(),
         created,
         label: format!("label {id}"),
@@ -31,6 +32,31 @@ fn listings_print_one_line_per_checkpoint_newest_first() {
         serde_json::json!({
             "id": "1", "created": 5, "label": "label 1", "branch": "main",
             "files": 0, "additions": 3, "deletions": 1
+        })
+    );
+}
+
+#[test]
+fn linked_checkpoint_json_names_the_chat_entry_and_baseline() {
+    use crate::checkpoint::{TurnKey, TurnLink};
+    let info = CheckpointInfo::from(Checkpoint {
+        id: "20".into(),
+        created: 123,
+        label: "done".into(),
+        branch: Some("feature".into()),
+        diff: Default::default(),
+        turn: Some(TurnLink {
+            key: TurnKey {
+                chat: 255,
+                entry: 41,
+            },
+            before: "10".into(),
+        }),
+    });
+    assert_eq!(
+        serde_json::json!(info)["turn"],
+        serde_json::json!({
+            "chat": "000000000000000000000000000000ff", "entry": 41, "before":"10"
         })
     );
 }

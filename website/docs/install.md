@@ -123,7 +123,7 @@ A Nix install never updates itself. Update it through Nix.
 
 ## From source
 
-Install Rust with rustup and, on macOS, the Xcode command-line tools. Then:
+Install Rust with rustup, `just`, and the [build prerequisites for your platform](https://github.com/sheprd-labs/sheprd/blob/main/CONTRIBUTING.md#setup). Then run the following commands.
 
 ```sh
 git clone https://github.com/sheprd-labs/sheprd.git
@@ -131,7 +131,7 @@ cd sheprd
 just install
 ```
 
-This installs the optimized `sheprd` executable into Cargo's bin directory. On macOS it installs the standalone executable only; use Homebrew for the full app bundle. Linux and Windows build dependencies are listed in the [README](https://github.com/sheprd-labs/sheprd#from-source). Sheprd is not published on crates.io, so `cargo install sheprd` does not work. Source builds need their own herdr-core binary for Herdr 2 terminals.
+This installs the optimized `sheprd` executable and its helpers into Cargo's bin directory. On macOS, use Homebrew for the full app bundle. Sheprd is not published on crates.io, so `cargo install sheprd` does not work. Source builds need their own herdr-core binary for Herdr 2 terminals.
 
 ## iPhone and iPad
 

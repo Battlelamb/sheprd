@@ -1,10 +1,8 @@
 <p align="center">
-  <img src="assets/icons/sheprd-icon-badge.png" alt="" width="96" height="96">
+  <img src="assets/icons/sheprd-icon-badge.png" alt="Sheprd app icon with a notification badge" width="96" height="96">
 </p>
 
 <h1 align="center">Sheprd</h1>
-
-<p align="center"><strong>Start on one device. Pick up on another.</strong></p>
 
 <p align="center">
   <a href="https://github.com/sheprd-labs/sheprd/actions/workflows/ci.yml"><img src="https://github.com/sheprd-labs/sheprd/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -12,69 +10,62 @@
 </p>
 
 <p align="center">
-  <a href="https://sheprd.org"><b>Website</b></a> ·
+  <a href="https://sheprd.org">Website</a> ·
   <a href="#install">Install</a> ·
   <a href="https://sheprd.org/docs/">Docs</a> ·
   <a href="https://github.com/sheprd-labs/sheprd/releases">Releases</a> ·
-  <a href="docs/cli.md">CLI</a> ·
-  <a href="AGENTS.md">Contributing</a> ·
-  <a href="#star-history">Star history</a>
+  <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-Sheprd is an open-source workspace for coding agents and terminals. Run Claude
-Code, Codex, Gemini CLI and other agents side by side, each in its own Git
-worktree. Review the diff at your desk. When an agent needs an answer, open
-the same conversation on your phone.
+Sheprd is a native desktop app for running coding agents side by side, locally
+or on remote machines. Give Claude Code and Codex separate Git worktrees, see
+who needs an answer, and review their changes without leaving the app. Pick up
+the same chats and terminals on your phone.
 
-[![Sheprd desktop showing Claude adding login rate limits, agents on three computers, and a side panel with tests, a plan and a pull request](website/site/assets/shots/chat-context.webp)](website/site/assets/shots/chat-context-large.webp)
+![Sheprd’s Warrior demo showing Claude adding login rate limits beside a terminal with nine passing tests, with projects across eight hosts in the sidebar](docs/screenshots/readme/warrior.webp)
 
-The desktop app uses Rust and GPUI on macOS, Linux and Windows. Native iPhone,
-iPad and Android apps connect to a computer running Sheprd. Your checkout
-and agent processes stay on the computer where you started the work.
+**Try it without connecting an account.** Choose **Help → Try the Demo** or run
+`sheprd --demo --preset warrior` for the eight-host setup above.
+[Demo mode](docs/cli.md#demo) uses simulated projects, agents, and terminals
+in a separate profile. **Exit Demo** closes it and leaves your sessions alone.
 
 ## Install
 
 | Platform | Get Sheprd |
 | --- | --- |
 | macOS | `brew install sheprd-labs/tap/sheprd` |
-| Linux (APT, DNF, zypper or pacman) | `curl -fsSL https://sheprd.org/install.sh \| sh` |
+| Linux | `curl -fsSL https://sheprd.org/install.sh \| sh` |
 | Windows (PowerShell) | `irm https://sheprd.org/install.ps1 \| iex` |
-| iPhone and iPad | [App Store](https://apps.apple.com/app/id6828536568) · [TestFlight beta](https://sheprd.org/testflight/) |
-| Android | [Join the Google Play closed beta](https://sheprd.org/android/) |
+| Nix | `nix run github:sheprd-labs/sheprd` |
+| iPhone and iPad | [TestFlight](https://sheprd.org/testflight/) · [App Store](https://sheprd.org/ios/) |
+| Android | [Google Play closed beta](https://sheprd.org/android/) |
 
-**First run.** Open a repository, choose **New Chat** from the tab group’s
-**…** menu and pick an agent installed on that computer. Or open a terminal
-and run your usual CLI. To connect your phone, enable **Settings → Remote
-control** on the computer and [pair your device](website/docs/remote-control.md).
+Desktop releases include herdr-core for local terminals. Closing Sheprd leaves
+those terminals running. You can also use existing Herdr 1 sessions or
+[choose tmux](website/docs/terminals.md#choosing-a-terminal-backend).
+See the [install guide](website/docs/install.md) for requirements and manual downloads.
 
-[Quick start](website/docs/quick-start.md) · [Other install options](#installation-details) ·
-[Build from source](#from-source) · [Updates](docs/updating.md) ·
-[Performance](crates/sheprd-gpui/PERFORMANCE.md) ·
-[Instructions for agents](https://sheprd.org/llms.txt)
+## From a task to a pull request
 
-## Gallery
+- **Start in a worktree.** Open a repository with `sheprd open .` and choose
+  **File → New Worktree**. Each [worktree](website/docs/worktrees.md) has its own
+  files, so one agent can fix a bug while another builds a feature.
+- **Follow the work.** Run an installed agent in a terminal or open a
+  [native chat](website/docs/chat.md). Watch tool calls, queue a follow-up or
+  steer a supported agent mid-turn. Switch agents in the same conversation
+  for a second opinion.
+- **Review the result.** Open **Review Changes**, click beside a line to leave
+  a note, then send all your notes to the agent at once. Use [checkpoints](website/docs/review.md#checkpoints)
+  to restore an earlier turn. Track checks and review requests across
+  repositories in **Pull Requests**.
 
-### From issue to pull request
+![Eight linked worktrees under acme-api, with the rate-limits branch selected and two numbered review notes beside the login and test diffs](docs/screenshots/readme/worktrees.webp)
 
-1. **Give each task a branch.** Pick a [GitHub issue or Beads task](website/docs/orchestrator.md)
-   and create a [worktree](website/docs/worktrees.md). Choose Herdr, tmux
-   or a paired T3 Code server where available. Start a second task in a
-   separate checkout while the first agent runs its tests.
-2. **Follow the work.** In [native chat](website/docs/chat.md), inspect tool
-   calls, sub-agents and background shells. Queue a follow-up or steer a
-   supported agent mid-turn. Switch agents in the same conversation when
-   you want a second opinion.
-3. **Review before you push.** Leave line comments on a local diff and send
-   the notes back to the agent. [Checkpoints](website/docs/review.md#checkpoints)
-   let you restore the checkout to an earlier turn.
-4. **Open the PR.** Commit, push and open a pull request from the Git menu.
-   Follow checks and review requests across repositories in **Pull requests**.
+[Quick start](website/docs/quick-start.md) · [Review and Git](website/docs/review.md) ·
+[SSH hosts](website/docs/ssh-hosts.md) · [Virtual machines](docs/cli.md#working-inside-a-virtual-mac) ·
+[CLI and MCP](docs/cli.md) · [App updates](docs/updating.md)
 
-| [![Local diff with an inline note on a rate limiter](website/site/assets/shots/review.webp)](website/site/assets/shots/review-large.webp) | [![Pull requests across repositories with checks and review status](website/site/assets/shots/pull-requests.webp)](website/site/assets/shots/pull-requests-large.webp) |
-| --- | --- |
-| [Review a change line by line](website/docs/review.md) | [Track pull requests across projects](website/docs/orchestrator.md) |
-
-### Pick up on your phone or tablet
+## Pick up on your phone or tablet
 
 <p align="center">
   <img src="website/site/assets/shots/iphone-question.webp" width="26%" alt="iPhone asking whether the agent may push a branch">
@@ -82,37 +73,25 @@ control** on the computer and [pair your device](website/docs/remote-control.md)
   <img src="website/site/assets/shots/android-github.webp" width="25%" alt="Android showing pull requests filtered by review status">
 </p>
 
-- **Answer the agent that needs you.** Follow chats across paired computers,
-  approve a command or send a prompt. [Snooze a busy chat](docs/mobile-inbox.md)
-  until later. A question brings it back early.
-- **Start from a bug report.** Share text, a link or screenshots to Sheprd
-  and choose a project. Start a new worktree or continue an existing chat.
-- **Make a small fix yourself.** On a supported macOS or Linux host,
-  [open a file](docs/mobile-worktree-files.md), send selected lines to an agent
-  or edit them directly. [Review, stage and commit](docs/mobile-git.md) from
-  your phone. Pushing and opening PRs require the host to opt in.
-- **Watch a device test.** With approval on the computer, [view a running
-  iOS Simulator or Android Emulator](docs/mobile-devices.md) while an agent
-  works. Managed devices can grant you temporary control.
+Enable **Settings → Remote control** on your computer and [pair your device](website/docs/remote-control.md).
+The agent and checkout stay on the computer.
 
-### Work across machines
+- **Keep up with agents.** Share a bug report or screenshot to start a task.
+  [Snooze a busy chat](docs/mobile-inbox.md) until later. A question brings it back early.
+- **Edit and review.** On supported macOS and Linux hosts, [edit a file or ask
+  about selected lines](docs/mobile-worktree-files.md). [Stage and commit](docs/mobile-git.md)
+  from your phone. Pushing and opening PRs require the host to opt in.
+- **Watch a device test.** With desktop approval, [watch an iOS Simulator or
+  Android Emulator](docs/mobile-devices.md) while an agent works.
 
-Connect [SSH hosts](website/docs/ssh-hosts.md) and run a build remotely while
-you work locally. On macOS and Linux you can also create [cloud workspaces](website/docs/cloud.md),
-use [Smart Dispatch](website/docs/teleport.md#smart-dispatch) to find a host
-with capacity, or [Teleport](website/docs/teleport.md#teleport) a worktree
-to another computer. Preview the unpushed commits and local changes before
-you move them.
+<details>
+<summary>More workflows across agents and machines</summary>
 
-[![Three worktrees in the sidebar with a terminal showing a rate limit test run](website/site/assets/shots/worktrees.webp)](website/site/assets/shots/worktrees-large.webp)
-
-## More to explore
-
-These guides track the source tree. Some features need a recent build on both
-devices. See [platform support](website/docs/platforms.md) for differences.
+Some features require recent builds. See [platform support](website/docs/platforms.md).
 
 | When you want to… | Try |
 | --- | --- |
+| Move a task to another computer | On macOS and Linux, use [Smart Dispatch](website/docs/teleport.md#smart-dispatch) to find capacity or [Teleport](website/docs/teleport.md#teleport) a worktree with its unpushed commits and local changes. |
 | Find the session behind a change | Search [Traces](docs/traces.md) by branch, model or computer, then read the prompts, tool calls and results. Resume earlier Claude or Codex sessions from [chat](website/docs/chat.md#resuming-an-earlier-session). |
 | Leave context for the next agent | Save a build command or decision with `sheprd memory add`. [Repository memory](docs/cli.md#worktrees-and-agents) is shared across worktrees. |
 | Show a teammate what happened | Preview the conversation, then share a read-only live link or a snapshot that stays fixed while you keep working. |
@@ -122,427 +101,20 @@ devices. See [platform support](website/docs/platforms.md) for differences.
 | Keep a build in sight | Run `sheprd chat rail run --name Tests -- cargo test` inside a chat to show [live results beside the conversation](docs/cli.md#panels-in-a-chats-right-sidebar). |
 | Extend Sheprd | Schedule [automations](docs/automations.md), add UI with [Luau mods](docs/mods.md), or enable [MCP](docs/cli.md#mcp) for external clients. |
 
-## Installation details
+</details>
 
-Choose **Herdr 1**, **Herdr 2** (herdr-core) or **tmux** in **Settings → Tabs →
-Terminal backend**. With tmux installed you can run persistent local terminals
-without either Herdr daemon. Each pane keeps its original backend across app
-restarts. See the [terminal guide](website/docs/terminals.md) and
-[desktop configuration](crates/sheprd-gpui/README.md).
+## From source
 
-> Sheprd is independent of [Herdr](https://herdr.dev/). It is not affiliated
-> with, endorsed by or supported by Herdr.
+Follow the [setup instructions](CONTRIBUTING.md#setup) for your platform,
+then run `just run` from the repository root. See
+[the crate map](docs/crate-map.md) for the Rust and GPUI architecture.
 
-Release builds include a pinned herdr-core for local terminals. If Herdr 1 is
-not installed, Sheprd opens a herdr-core shell; no separate daemon installation
-is required. It joins an existing core first, otherwise starts your own
-`herdr-core` or the bundled companion. Source builds need a usable herdr-core
-binary for this path.
+### Linux builds
 
-Once Sheprd finds that Herdr 1 is not installed, it keeps using herdr-core
-without retrying Herdr 1 in the background. If you install Herdr 1 later,
-use Reconnect to check for it.
-
-If you already use [Herdr 1](https://herdr.dev/), Sheprd connects to its sessions
-and may start your installed `herdr server` when the target session is absent.
-It does not upgrade or migrate your personal daemon or move existing Herdr 1
-sessions to Herdr 2. Explicitly confirming session deletion stops that named
-session first; closing or removing the GUI leaves daemon sessions and saved
-configuration intact.
-
-The rename retains existing settings, sign-ins and install identities. See
-[rebranding and rollout](docs/rebranding.md) for the compatibility inventory and
-external rollout tasks; changing these source links does not deploy the site or
-transfer the repository.
-
-### macOS with Homebrew
-
-Requires [Homebrew](https://brew.sh/) and macOS 14.2 Sonoma or newer, on Apple
-Silicon or Intel. The cask installs the signed, notarized universal app.
-
-```sh
-brew install sheprd-labs/tap/sheprd
-open /Applications/Sheprd.app
-```
-
-`brew install` resolves casks directly, so `--cask` is not required. Use the full
-name: it taps `sheprd-labs/tap` and trusts the cask for you, which Homebrew requires
-for any non-official tap. `brew install sheprd` alone needs `brew trust --cask
-sheprd-labs/tap/sheprd` first.
-
-The cask is published to the [tap](https://github.com/sheprd-labs/homebrew-tap) by
-the release workflow. Installs from the older `penso/tap` keep upgrading as
-`herdr-gpui` at `Herdr.app`, because every release publishes there too. A cask
-install updates itself through Homebrew: the in-app updater detects that Homebrew
-owns the bundle and runs `brew upgrade --cask` on its cask for you, so Homebrew's
-records stay correct. If its metadata is stale,
-the updater runs `brew update` and retries once. The update panel shows progress
-throughout. macOS `.dmg`, Linux packages, and Windows installers
-and `.zip`s are also published on [Releases](https://github.com/sheprd-labs/sheprd/releases).
-
-Betas are published as GitHub prereleases before being promoted to stable. To try
-them, turn on **Settings > General > Install beta releases**
-(`[updates] channel = "beta"`); turning it off never downgrades. Betas never reach
-the Homebrew tap, so a Homebrew install updates in place while the setting is on,
-and Homebrew takes it back at its next upgrade.
-
-### Linux packages
-
-Each release publishes x86_64 and ARM64 builds as a `.deb`, an `.rpm`, an Arch
-Linux package, and a plain tarball, all containing the same executable. They need
-glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40, current Arch, openSUSE
-Tumbleweed or Leap 16, or later).
-The install script picks the package for your architecture and package manager,
-checks it against the release's published SHA-256, and installs it with `sudo`:
-
-```sh
-curl -fsSL https://sheprd.org/install.sh | sh
-```
-
-Read it first at [`site/install.sh`](site/install.sh). To install by hand instead,
-download the file for your architecture from
-[Releases](https://github.com/sheprd-labs/sheprd/releases), then:
-
-```sh
-sudo apt install ./Sheprd-VERSION-x86_64-unknown-linux-gnu.deb      # Debian, Ubuntu
-sudo dnf install ./Sheprd-VERSION-x86_64-unknown-linux-gnu.rpm      # Fedora
-sudo pacman -U Sheprd-VERSION-x86_64-unknown-linux-gnu.pkg.tar.zst  # Arch Linux
-# openSUSE: the release RPM is unsigned, which zypper stops on without the flag
-sudo zypper install --allow-unsigned-rpm ./Sheprd-VERSION-x86_64-unknown-linux-gnu.rpm
-```
-
-The internal package name remains `herdr-gpui`; packages provide the canonical
-`sheprd` command and a real `/usr/bin/herdr-gpui` compatibility executable.
-The package manager pulls in the runtime libraries, including the Vulkan loader;
-a Vulkan driver for your GPU must also be present. On laptops with two GPUs,
-install the driver for the GPU your display uses, not only the discrete one.
-Without it, Sheprd renders on the discrete GPU, which can go to sleep while the
-window is hidden, so the window stays blank for a second or more each time you
-return to its workspace. On Arch Linux, install `vulkan-radeon` for AMD or
-`vulkan-intel` for Intel. **App Updates** detects which
-package manager owns the installed executable, downloads the matching `.deb`,
-`.rpm`, or Arch package, verifies its signed release metadata and checksum, then
-installs it through APT, DNF, zypper, or pacman with a PolicyKit authentication
-prompt. An `.rpm` goes to DNF where the host has it and to zypper on openSUSE.
-The authorized helper verifies and installs a protected root-owned copy.
-Choose **Restart** after installation; daemon and terminal sessions stay running.
-This requires `pkexec` and your desktop's PolicyKit authentication agent. Older
-builds that report “Package-managed installations cannot self-update” need one
-manual package upgrade to gain this support. Before a release, CI installs each package on Ubuntu 24.04,
-Debian 13 and Fedora 42, and the x86_64 Arch package on Arch Linux, then checks that
-the executable finds every library. The ARM64 Arch package targets Arch Linux ARM
-and is not install-tested.
-
-On NixOS, or anywhere with Nix, build from source with the repository's flake:
-
-```sh
-nix run github:sheprd-labs/sheprd
-# or add it to a configuration: inputs.sheprd.url = "github:sheprd-labs/sheprd";
-# then environment.systemPackages = [ inputs.sheprd.packages.${system}.default ];
-```
-
-The flake builds with the toolchain pinned in `rust-toolchain.toml` on x86_64 and
-ARM64 Linux, and Apple Silicon macOS (14.2 or newer). On macOS, `nix build`
-also creates `result/Applications/Sheprd.app`, including the pinned herdr-core
-and the native Bluetooth helper; launch it with `open result/Applications/Sheprd.app`.
-Linux users supply their own Herdr or herdr-core daemon. Nix builds never update
-themselves; upgrade through Nix.
-
-### Windows installers
-
-In PowerShell, on x86_64 or ARM64:
-
-```powershell
-irm https://sheprd.org/install.ps1 | iex
-```
-
-The script ([`site/install.ps1`](site/install.ps1)) downloads the zip for your
-architecture, checks its published SHA-256, installs `sheprd.exe` and
-`sheprd-launcher.exe` alongside the legacy `herdr-gpui.exe` and
-`herdr-gpui-launcher.exe` entry points under `%LOCALAPPDATA%\Programs\Herdr UI`,
-adds that directory to your user `PATH`, and creates a **Sheprd** Start menu shortcut
-that opens the launcher. Prefer a regular installer? Each
-[release](https://github.com/sheprd-labs/sheprd/releases/latest) also has
-`Sheprd-VERSION-x86_64-pc-windows-msvc-setup.exe` and
-`Sheprd-VERSION-aarch64-pc-windows-msvc-setup.exe`, which install the same files
-to the same place for the current user, without administrator rights, and add
-an uninstaller under **Settings > Apps**. Either way, the app updates itself
-from **Check for Updates**: it downloads the new installer, checks it against
-the release's signed manifest and its Authenticode publisher, runs it silently,
-and reopens. See [Windows](#windows) for what works on the platform.
-
-Both add **Open in Sheprd** to folders in File Explorer, and to the empty
-space inside one, for your user only. It runs `sheprd open` on the folder
-through the launcher, so no console window appears: the running app focuses
-the folder's workspace or starts one there, and the app is started first when
-it is not running. On Windows 11 the entry is under **Show more options**,
-because the compact menu only lists commands of packaged apps. To remove
-everything `install.ps1` added, run it with `-Uninstall`:
-
-```powershell
-& ([scriptblock]::Create((irm https://sheprd.org/install.ps1))) -Uninstall
-```
-
-Uninstalling the regular installer from **Settings > Apps** removes the entry
-too.
-
-### From source
-
-Install Rust/rustup and, on macOS, the Xcode command-line tools. The repository
-pins Rust 1.100.1 and GPUI 0.3.0; the Rust version
-is declared in `rust-toolchain.toml` and mirrored in `mise.toml`, so `mise install`
-also provisions it.
-
-```sh
-git clone https://github.com/sheprd-labs/sheprd.git
-cd sheprd
-just run
-```
-
-`just run` uses the optimized release build;
-`just run-debug` is notably slower with a dense terminal on screen.
-On macOS both build a local bundle identified as `so.pen.herdr-gpui.dev`, so
-it never shares a Dock tile or icon cache with an installed release.
-Without `just`: `cargo run --locked --release -p sheprd-gpui --bin sheprd`.
-
-To compile and install the optimized executable on macOS, Linux, or Windows:
-
-```sh
-just install
-```
-
-This installs `sheprd` (`sheprd.exe` on Windows, with
-`sheprd-launcher.exe` beside it to open the app without a console window)
-into Cargo's bin directory, normally `~/.cargo/bin` or
-`%USERPROFILE%\.cargo\bin`, and replaces an earlier installation. Keep that directory on `PATH`; set `CARGO_INSTALL_ROOT`
-to use a different installation root (the executable goes in its `bin` directory).
-The build uses the pinned lockfile and default features.
-On macOS this installs the standalone executable; use Homebrew above for the
-full app bundle. Linux needs the build dependencies below; Windows needs the
-Visual Studio C++ build tools and Windows SDK for the MSVC Rust toolchain.
-Without `just`: `cargo install --locked --force --path crates/sheprd-gpui --bin sheprd`.
-
-Running `cargo test` or `just ci` on Unix also requires `python3` and `jq` on
-PATH: the usage-provider tests exercise each JSON parser explicitly. The Linux
-dependency helper below installs both; on macOS, use `brew install python jq`.
-
-### Linux Builds
-
-Application shortcuts use **Ctrl+Shift** on Linux, including Ctrl+Shift+T for a
-new tab and Ctrl+Shift+C/V for copy/paste, and Windows uses the same profile.
-Customize them from **Sheprd > Keyboard Shortcuts**; see
-[keyboard shortcuts](crates/sheprd-gpui/README.md#keyboard-shortcuts).
-
-On Ubuntu 24.04 (x86_64 or ARM64) or openSUSE Tumbleweed, run
-`bash scripts/install-linux-deps.sh` before building. It installs the packages
-of the distribution's own manager, `apt-get` on Ubuntu and `zypper` on openSUSE.
-This installs GPUI's X11/Wayland/font development dependencies, GTK3 and
-WebKitGTK 4.1 for the browser panes, and the ALSA development package
-(`libasound2-dev`, `alsa-devel` on openSUSE) for Rodio/CPAL native audio. CI and
-release builds use the same script. Linux binaries require the system ALSA shared
-library (`libasound2t64` on Ubuntu 24.04, `libasound2` on openSUSE), a
-configured default audio device, and Vulkan for rendering.
-Audio normally routes through the desktop's ALSA plugin configuration; no CLI
-audio player is required. Terminal clipboard paste needs `wl-paste` (the
-`wl-clipboard` package) on Wayland or `xclip` on X11; the distribution packages
-and Nix build include these dependencies. Custom notification sounds are MP3 only. See
-[notification sounds](crates/sheprd-gpui/README.md#notification-sounds).
-
-### Windows
-
-Windows is tested natively. Before a release, and on `main`, CI
-lints every target and feature, and runs workspace tests with default
-and all features on `windows-2025` (x86_64) and `windows-11-arm` (ARM64). On the
-same two runners it also opens real windows in a desktop session for the native
-sidebar, notification, and paint-probe fixtures. On x86_64 it runs the live GUI
-test against a pinned, checksummed Herdr `herdr.exe` in an isolated sandbox,
-which creates tabs, splits and workspaces with the keyboard, types into a
-PowerShell pane and reads its output back, resizes the window, reconnects,
-follows a workspace another client pushes, and opens a second window. Herdr
-publishes no ARM64 Windows build, and under x64 emulation its panes do not act
-on Enter, so the live test is not run on ARM64. A release-mode run then holds the dense
-terminal's hover, scroll, and redraw frames to a p95 budget with real Win32 mouse
-and wheel messages. The release workflow installs and uninstalls both signed
-installers. Hosted runners have no GPU, so CI proves rendering on Direct3D's
-software rasterizer; IME composition, the clipboard, and taskbar pinning are
-still checked by hand ([Windows QA](docs/windows-qa.md)).
-
-Local connections use the named pipe the Windows daemon binds, and configuration and
-state follow its `%APPDATA%` / `%LOCALAPPDATA%` layout. `sheprd COMMAND`
-reaches the running app over a named pipe that only
-your Windows user can open and that rejects remote clients; see
-[the command line](docs/cli.md#windows). A Herdr daemon inside a
-WSL distribution can be added as a device from **Add Device…**; see
-[WSL distributions](crates/sheprd-gpui/README.md#wsl-distributions). GitHub
-sign-ins are saved in Windows Credential Manager and avatars are cached under
-`%LOCALAPPDATA%\herdr`; see
-[saved sign-ins and the avatar cache](crates/sheprd-gpui/README.md#saved-sign-ins-and-the-avatar-cache).
-Saved SSH hosts are unavailable and report that plainly; see
-[the GUI README](crates/sheprd-gpui/README.md#windows). Shortcuts use Ctrl, not
-the Win key, with the Linux defaults (Ctrl+Shift+T, Ctrl+Shift+P,
-Ctrl+Shift+Q); see
-[keyboard shortcuts](crates/sheprd-gpui/README.md#keyboard-shortcuts). The
-taskbar button shows a badge while agents need you and progress for long
-operations, the jump list offers recent workspaces and devices, clicking a
-notification brings its pane forward, and both installers register
-`herdr-gpui://` links that open a checkout or a device in the running app; see
-[Windows shell](crates/sheprd-gpui/README.md#windows-shell).
-
-Windows keep the system title bar, so Snap Layouts, drag-to-snap, and the
-window menu are the system's own; the title bar follows the app's light or dark
-theme. On Windows 11 a translucent window can blur with acrylic or Mica, and
-`accent = "system"` takes the accent from Windows. Narrator and other screen
-readers get the terminal's text and the title bar and tab strip controls by
-name; [what is not exposed yet](crates/sheprd-gpui/README.md#screen-readers-on-windows)
-is listed there.
-
-Each release publishes `Sheprd-VERSION-x86_64-pc-windows-msvc.zip` and
-`Sheprd-VERSION-aarch64-pc-windows-msvc.zip` (native ARM64), each containing
-`sheprd.exe`, `sheprd-launcher.exe`, the legacy executable entry points, and
-their license notices, beside
-the matching `-setup.exe` installers. They carry the same checksums, Sigstore
-signatures, and build provenance as the other assets. Once Windows signing is
-set up, both executables, the installers, and their uninstaller are
-Authenticode-signed, and a release publishes only after Windows accepts those
-signatures; until then they ship unsigned, are not submitted to winget, and do
-not update themselves (see
-[`scripts/release/README.md`](scripts/release/README.md#windows-signing)). A
-signed copy installed by the installer, winget, or the
-[install script](#windows-installers) updates itself in the app: the
-installer it downloads must match the release's
-Ed25519-signed `windows-manifest.json` and carry a valid signature from Sheprd's
-existing publisher, or it never runs (see
-[App Updates](docs/updating.md#windows-installers)). The app registers with
-Restart Manager, so an update, or a restart with **Restart apps** turned on,
-reopens it. **Settings > General > Launch at login** (off by default) opens it
-when you sign in; see [launch at login](crates/sheprd-gpui/README.md#launch-at-login).
-A crash leaves a minidump and a text report beside the log, never uploaded; see
-[crash reports](crates/sheprd-gpui/README.md#crash-reports). A copy run from anywhere else does not update itself; download each
-new release manually. `sheprd.exe` is a console program, because it is also the
-command line agents and scripts run. Open the app with
-`sheprd-launcher.exe` (the Start menu shortcut's target), which starts
-`sheprd.exe` without a console window.
-
-## How it connects
-
-```mermaid
-flowchart LR
-    subgraph app["Sheprd (this repo)"]
-        ui["sheprd<br/>window, painting, input"]
-        client["sheprd-client<br/>discovery, socket worker, sessions"]
-        proto["sheprd-protocol<br/>framing, surface patches"]
-        ui --> client --> proto
-        core_client["sheprd-core-client<br/>JSON-RPC, terminal streams"]
-        terminal["sheprd-terminal<br/>raw output to terminal cells"]
-        ui --> core_client
-        core_client --> terminal --> ui
-    end
-
-    proto <-->|"bincode frames over<br/>herdr-client.sock"| daemon
-
-    subgraph host["Your machine or a saved SSH host"]
-        daemon["herdr daemon"]
-        daemon --> terms["terminal processes,<br/>workspaces, agents"]
-    end
-
-    core_client <-->|"framed JSON-RPC<br/>and raw output"| core
-    subgraph local["Local herdr-core: existing, user-installed or bundled"]
-        core["herdr-core / hc"] --> core_terms["persistent terminal processes"]
-    end
-```
-
-For Herdr 1, the GUI attaches to the binary **client** socket, renders the
-surfaces it is sent, and sends semantic input back. For herdr-core, it uses
-`sheprd-core-client` and `sheprd-terminal` to turn raw streams into the same
-native cell presentation. Each daemon owns its terminal processes; the app
-keeps its own views and preferences. Closing or detaching the GUI leaves the
-daemons and their terminals running. Existing Herdr 1 sessions stay on Herdr 1.
-
-See the [Herdr 2 acceptance matrix](docs/herdr2-acceptance.md) for the audited
-feature scope, remaining gaps, implementation owners, and pending runtime QA.
-
-### macOS Git permission errors
-
-If Git in a Sheprd terminal reports `Operation not permitted`, restarting the
-GUI alone does not restart an already-running daemon. For a recovery option and
-its risks, see the [macOS Git permission troubleshooting
-section](crates/sheprd-gpui/README.md#macos-git-permission-troubleshooting).
-
-[Browser tabs](crates/sheprd-gpui/README.md#browser-tabs) belong to the GUI:
-web pages shown beside a workspace's terminals are app-owned views rather than
-daemon terminals. Agents in your panes open them with
-`sheprd browser open URL`, which reaches the running app over a local
-socket of its own. The same [command line](docs/cli.md) reaches the rest of
-what only the GUI keeps: its windows and tabs, worktree notes, checkpoints,
-forwarded ports, and its settings.
-
-## Audio Test
-
-The QA menu is off by default in every build, including published releases;
-turn on **Settings > General > QA menu** (`qa_menu = true` under `[features]`)
-to show it. To manually test native audio, choose **QA > Play Sound**. It plays the built-in
-Done sound on the background Rodio worker, even without a daemon or active pane
-and even with notifications muted. `HERDR_DISABLE_SOUND` and `NEXTEST` still
-suppress playback. See [notification sounds](crates/sheprd-gpui/README.md#notification-sounds)
-for queue limits and playback details.
-
-## Performance
-
-`just test-perf` opens a daemon-free native fixture with a dense 160x50 terminal,
-40 workspaces, and 40 agents. It dispatches real window-local mouse/scroll events
-and measures cold frames, warm hover, and both sidebar lists' scrolling. It also
-asserts that unchanged terminal cells need zero new text-shaping calls, validates
-batched background counts, and compares cached glyphs with freshly shaped ones.
-
-On the development M4 Max, caching and background batching reduced release hover
-p95 from about 51 ms to 12 ms, and scrolling from 56 ms to 14 ms. The benchmark
-measures CPU event-to-scene construction, not GPU completion or pointer-to-screen
-latency. Use `just test-perf 50` to set a different calibrated budget; native tests
-remain opt-in rather than imposing machine-dependent timings on hosted CI.
-
-See [PERFORMANCE.md](crates/sheprd-gpui/PERFORMANCE.md) for the before/after results,
-reference mode, workload, deterministic checks, and remaining limitations.
-
-## Pull request reviews
-
-An hourly [workflow](.github/workflows/close-low-confidence-prs.yml) closes open
-PRs, including drafts, when their head commit's **committer timestamp is more
-than 48 hours old** and either:
-
-- Greptile's latest summary scores that exact commit below **5/5**.
-- The latest pull-request run of the repository's **CI** workflow (`ci.yml`) for
-  that commit has completed with `failure`, `timed_out`, or `startup_failure`.
-
-Comments and label changes do not reset the clock. A missing, malformed, or
-outdated review does not count as a low score. CI failure can close a PR even
-with a 5/5 score or no Greptile review. Missing, pending, cancelled, skipped, and
-successful CI runs do not count as failures; newer runs supersede older failures.
-
-The workflow posts an explanation and keeps the branch. Address the feedback or
-CI failures, push changes, and reopen the PR for another review. Scheduled checks
-start once the workflow is on `main`; GitHub may delay scheduled runs. Maintainers
-can also run it manually from Actions on `main`.
-
-Preview the policy locally without changing any PRs using an authenticated
-GitHub CLI:
-
-```sh
-python3 scripts/close-low-confidence-prs.py --repo sheprd-labs/sheprd
-just test-pr-closure
-```
+On Ubuntu 24.04 or openSUSE Tumbleweed, run `bash scripts/install-linux-deps.sh`
+before building. At runtime you need a [Vulkan driver](website/docs/install.md#vulkan-driver),
+ALSA for audio, and `wl-paste` (Wayland) or `xclip` (X11) for terminal paste.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE), plus the
-[upstream protocol attribution](crates/sheprd-protocol/NOTICE.md) for the
-vendored parts of `sheprd-protocol`.
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=sheprd-labs%2Fsheprd&type=date&legend=top-left">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=sheprd-labs/sheprd&type=date&theme=dark&legend=top-left">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=sheprd-labs/sheprd&type=date&legend=top-left">
-    <img alt="Star history chart for sheprd-labs/sheprd" src="https://api.star-history.com/svg?repos=sheprd-labs/sheprd&type=date&legend=top-left">
-  </picture>
-</a>
+[Apache-2.0](LICENSE) · [Notices](NOTICE) · [Protocol attribution](crates/sheprd-protocol/NOTICE.md)

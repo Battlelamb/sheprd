@@ -63,6 +63,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        let file = if offline { file.into_offline() } else { file };
         let tab = Tab {
             id,
             scope: super::scope(&self.endpoints[self.selected_endpoint]),
@@ -74,11 +75,7 @@ impl SheprdWindow {
             space: None,
             zoom: Zoom::default(),
         };
-        if offline {
-            self.browser.pages.ensure_offline(&tab, window, cx)
-        } else {
-            self.browser.pages.ensure(&tab, window, cx)
-        }
+        self.browser.pages.ensure(&tab, window, cx)
     }
 
     /// The element page `id` lays out in, once the window has the page; on

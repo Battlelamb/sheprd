@@ -1611,8 +1611,28 @@ replacement history is not replayed.
 
 Embedded raster attachments use the transcript's image data and retain their
 captions. The observer never fetches image paths or URLs from message text.
-Local Markdown file links open only on an explicit click. Remote file paths stay
-readable without opening a same-named local file.
+On desktop, clicking a local file card’s name, thumbnail, or **Open** button
+opens the file. Pictures stay in the chat viewer. Video cards keep their
+thumbnails and open in the system player. MP3 and 16-bit PCM WAV cards have
+Play and Pause controls. Starting another track or leaving the chat stops
+playback. **Open externally** sends the file to the system’s default app.
+For pictures sent directly in the transcript, Sheprd writes a private copy.
+
+HTML, Markdown, PDF and XML files up to 32 MiB open in a Sheprd browser tab
+when available. The external arrow opens the original file. The tab gets
+a private, offline copy of just that file. It cannot open popups or navigate to
+the web. For a page that needs network access or nearby stylesheets,
+scripts or images, use `sheprd browser open PATH` from a dedicated site folder.
+
+Small UTF-8 text attachments (up to 128 KiB) open in Sheprd’s text editor.
+Use **Save** or Cmd-S (Ctrl-S on Windows and Linux) to write changes to the
+original file. If another program has changed it, the editor keeps your edits
+open and warns you. Edits that exceed the limit leave your text and undo
+history intact. Quitting asks about each unsaved file. **Keep editing** cancels
+the quit and leaves that draft open. Other attachments keep their system
+opener. Inline links to source files and links with a line number keep your
+configured opener.
+Remote paths stay readable without opening a same-named local file.
 
 ## Implementation and bounds
 

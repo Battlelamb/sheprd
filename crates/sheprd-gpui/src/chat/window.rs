@@ -192,6 +192,7 @@ impl SheprdWindow {
             crate::text_shortcuts::Store::record_uses(cx, &flushed_uses);
         }
         changed |= self.name_generated_core_spaces(cx);
+        changed |= self.poll_chat_audio(shown, cx);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
         self.poll_chat_components(window, cx);

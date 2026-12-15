@@ -644,3 +644,43 @@ fn unix_update_script_resolves_mise_ownership_and_respects_pins() {
     let logged = std::fs::read_to_string(&log_file).unwrap();
     assert_eq!(logged.trim(), "MISE_UPGRADE:codex");
 }
+
+#[test]
+fn uv_tool_update_replaces_pinned_requirement_with_latest() {
+    let plan = UpdatePlan {
+        agent: Agent::Kimi,
+        binary: PathBuf::from("/home/alice/.local/bin/kimi"),
+        method: UpdateMethod::UvTool {
+            package: "kimi-cli".to_owned(),
+        },
+    };
+    let cmd = build_update_command(&plan, OsStr::new(""));
+    let args: Vec<&str> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
+    assert_eq!(args, ["tool", "install", "kimi-cli@latest"]);
+
+    let script = unix_update_script(Agent::Kimi).unwrap();
+    assert!(script.contains("uv tool install kimi-cli@latest"));
+    assert!(script.contains("exec uv tool install \"${PKG}@latest\""));
+    assert!(!script.contains("uv tool upgrade"));
+}
+
+#[cfg(unix)]
+#[test]
+fn run_bounded_command_enforces_deadline_when_grandchild_holds_pipe_open() {
+    let mut cmd = crate::new_command("/bin/sh");
+    cmd.arg("-c").arg("sleep 30 & exit 0");
+
+    let started = Instant::now();
+    let result =
+        install::run_bounded_command(cmd, "test-wrapper", Duration::from_millis(200), |_| {});
+    let elapsed = started.elapsed();
+
+    assert!(
+        matches!(result, Err(Error::InstallTimedOut(_))),
+        "expected timeout when grandchild holds pipes open, got: {result:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "run_bounded_command should not wait for grandchild exit; elapsed={elapsed:?}"
+    );
+}

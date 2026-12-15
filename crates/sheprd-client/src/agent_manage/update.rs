@@ -9,7 +9,7 @@
 //! - `mise` tools (when unpinned / `latest`) via `mise upgrade`, resolving
 //!   shims through `mise which` and never falling back to a self-updater when
 //!   mise ownership cannot be resolved
-//! - `uv` tools via `uv tool upgrade`
+//! - `uv` tools via `uv tool install <package>@latest`
 //! - Standalone binaries via their built-in `update` / `upgrade` subcommand
 //!   (`agy update`, `claude update`, `codex update`, `opencode upgrade`,
 //!   `pi update --self`, `copilot update`, `muse update`).
@@ -345,7 +345,7 @@ pub fn unix_update_script(agent: Agent) -> Option<String> {
         }
         Agent::Opencode => "\"$BIN\" upgrade".to_owned(),
         Agent::Pi => "\"$BIN\" update --self".to_owned(),
-        Agent::Kimi => "uv tool upgrade kimi-cli".to_owned(),
+        Agent::Kimi => "uv tool install kimi-cli@latest".to_owned(),
         Agent::Gemini => String::new(),
     };
 
@@ -413,7 +413,7 @@ case "$REAL" in
   *"/uv/tools/"*)
     REST="${{REAL#*/uv/tools/}}"
     PKG="${{REST%%/*}}"
-    exec uv tool upgrade "$PKG"
+    exec uv tool install "${{PKG}}@latest"
     ;;
 esac
 if [ -n '{self_cmd}' ]; then
@@ -518,8 +518,11 @@ pub(super) fn build_update_command(plan: &UpdatePlan, path: &OsStr) -> Command {
             c
         }
         UpdateMethod::UvTool { package } => {
+            // `uv tool upgrade` preserves pinned requirements from `uv-receipt.toml`
+            // (such as Sheprd's initial `kimi-cli==1.52.0` install). Reinstalling
+            // `<package>@latest` replaces the saved pin and advances to latest.
             let mut c = manager("uv");
-            c.args(["tool", "upgrade", package]);
+            c.args(["tool", "install", &format!("{package}@latest")]);
             c
         }
     };

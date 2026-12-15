@@ -192,12 +192,12 @@ fn a_made_checkout_lands_in_a_kept_workspace(cx: &mut TestAppContext) {
                 cx,
             );
             view.menu.creation = Some("kept-1".into());
+            let landing =
+                KeptLanding::shell(Some("lane"), view.endpoints[0].connection.target.clone())
+                    .in_repo("/src/app/.git", "app");
             view.kept_worktree_done.push(KeptDone::Checkout {
                 request: "kept-1".into(),
-                landing: Box::new(KeptLanding::shell(
-                    Some("lane"),
-                    view.endpoints[0].connection.target.clone(),
-                )),
+                landing: Box::new(landing),
                 result: Ok((
                     Ask::Create {
                         branch: "lane".into(),
@@ -216,7 +216,17 @@ fn a_made_checkout_lands_in_a_kept_workspace(cx: &mut TestAppContext) {
         let kept = view.kept_workspace_at(Path::new(NEW)).unwrap();
         assert_eq!(view.kept_in_front(), Some(kept.as_str()));
         let sessions = view.sessions(0);
-        assert_eq!(sessions.workspace(&kept).unwrap().label, "lane");
+        let workspace = sessions.workspace(&kept).unwrap();
+        assert_eq!(workspace.label, "lane");
+        assert_eq!(workspace.branch.as_deref(), Some("lane"));
+        assert_eq!(
+            workspace.worktree,
+            Some(sheprd_session::Worktree {
+                key: "/src/app/.git".into(),
+                label: "app".into(),
+                linked: true,
+            })
+        );
     });
 }
 

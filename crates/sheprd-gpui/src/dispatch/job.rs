@@ -150,6 +150,9 @@ pub(crate) struct Job {
     pub(crate) host: String,
     /// The repository's name, recorded in the history once the job succeeds.
     pub(crate) repo: String,
+    /// The branch being created for a kept worktree, to seed checkout metadata
+    /// on the first frame.
+    pub(crate) branch: Option<String>,
     step: Option<Step>,
     #[cfg(feature = "cloud")]
     provision: Option<crate::cloud::Step>,
@@ -194,6 +197,7 @@ impl Job {
             arrival_deadline: None,
             host,
             repo,
+            branch: None,
             step: None,
             #[cfg(feature = "cloud")]
             provision: None,
@@ -211,7 +215,11 @@ impl Job {
         } else {
             then
         };
-        Self::spawn(
+        let branch = match &then {
+            Then::KeptWorktree { branch, .. } => Some(branch.clone()),
+            _ => None,
+        };
+        let mut job = Self::spawn(
             destination.place.label.clone(),
             origin.repo_label.clone(),
             move |events, cancelled| {
@@ -220,7 +228,9 @@ impl Job {
                 };
                 then.run(&origin, &destination, &mut report, cancelled)
             },
-        )
+        );
+        job.branch = branch;
+        job
     }
 
     /// Resolve HEAD on the dispatch worker, in the source pane's own Git
@@ -230,7 +240,9 @@ impl Job {
         destination: HostRepositories,
         folder: std::path::PathBuf,
     ) -> Self {
-        Self::spawn(
+        let branch = crate::worktree::proposed_branch();
+        let job_branch = branch.clone();
+        let mut job = Self::spawn(
             destination.place.label.clone(),
             origin.repo_label.clone(),
             move |events, cancelled| {
@@ -247,7 +259,7 @@ impl Job {
                     teleport::resolve_commit(&origin.place.host, git_dir, "HEAD", cancelled)?;
                 Then::KeptWorktree {
                     base,
-                    branch: crate::worktree::proposed_branch(),
+                    branch,
                     label: None,
                 }
                 .run(
@@ -259,7 +271,9 @@ impl Job {
                     cancelled,
                 )
             },
-        )
+        );
+        job.branch = Some(job_branch);
+        job
     }
 
     /// Have `provider` make a new machine, then make `then` there. The
@@ -276,69 +290,69 @@ impl Job {
             crate::cloud::Error::Unavailable("This provider cannot make a machine for a dispatch."),
         )?;
         let host = super::sandbox_words(provider);
-        Ok(Self::spawn(
-            host,
-            origin.repo_label.clone(),
-            move |events, cancelled| {
-                let stopped = || cancelled.load(Ordering::Acquire);
-                let requirement =
-                    if matches!(then, Then::KeptWorktree { .. } | Then::KeptWorkspace { .. }) {
-                        crate::cloud::Requirement::Core
-                    } else {
-                        crate::cloud::Requirement::Either
-                    };
-                // The project's own image, when it has a recipe and the
-                // provider holds images, built first if it is not there.
-                let image = match crate::cloud::image::checkout_of(&origin.repo_key) {
-                    Some(path) => crate::cloud::image::for_new_machine_with(
-                        provider,
-                        &crate::cloud::image::Checkout {
-                            host: &origin.place.host,
-                            endpoint_id: &origin.place.endpoint_id,
-                            path,
-                            label: &origin.repo_label,
-                        },
-                        requirement,
-                        cancelled,
-                        &|progress| {
-                            let step = crate::cloud::Step::Image(progress.clone());
-                            let _ = events.send(Event::Provision(step));
-                        },
-                    )?,
-                    None => None,
+        let branch = match &then {
+            Then::KeptWorktree { branch, .. } => Some(branch.clone()),
+            _ => None,
+        };
+        let mut job = Self::spawn(host, origin.repo_label.clone(), move |events, cancelled| {
+            let stopped = || cancelled.load(Ordering::Acquire);
+            let requirement =
+                if matches!(then, Then::KeptWorktree { .. } | Then::KeptWorkspace { .. }) {
+                    crate::cloud::Requirement::Core
+                } else {
+                    crate::cloud::Requirement::Either
                 };
-                let spec = crate::cloud::Spec {
-                    image,
+            // The project's own image, when it has a recipe and the
+            // provider holds images, built first if it is not there.
+            let image = match crate::cloud::image::checkout_of(&origin.repo_key) {
+                Some(path) => crate::cloud::image::for_new_machine_with(
+                    provider,
+                    &crate::cloud::image::Checkout {
+                        host: &origin.place.host,
+                        endpoint_id: &origin.place.endpoint_id,
+                        path,
+                        label: &origin.repo_label,
+                    },
                     requirement,
-                    ..crate::cloud::Spec::new()
-                };
-                let saved = provision(&spec, &stopped, &|step| {
-                    let _ = events.send(Event::Provision(step));
-                })?;
-                let _ = events.send(Event::Provisioned(saved.clone()));
-                let destination = HostRepositories {
-                    place: teleport::Place {
-                        endpoint_id: saved.endpoint_id(),
-                        label: saved.label.clone(),
-                        host: teleport::host_for(&saved.target())?,
+                    cancelled,
+                    &|progress| {
+                        let step = crate::cloud::Step::Image(progress.clone());
+                        let _ = events.send(Event::Provision(step));
                     },
-                    repositories: None,
-                    retired: Vec::new(),
-                    lands_in: if matches!(
-                        then,
-                        Then::KeptWorktree { .. } | Then::KeptWorkspace { .. }
-                    ) {
-                        sheprd_session::Keeper::App
-                    } else {
-                        sheprd_session::Keeper::Herdr1
-                    },
-                };
-                let mut report = |step| {
-                    let _ = events.send(Event::Step(step));
-                };
-                then.run(&origin, &destination, &mut report, cancelled)
-            },
-        ))
+                )?,
+                None => None,
+            };
+            let spec = crate::cloud::Spec {
+                image,
+                requirement,
+                ..crate::cloud::Spec::new()
+            };
+            let saved = provision(&spec, &stopped, &|step| {
+                let _ = events.send(Event::Provision(step));
+            })?;
+            let _ = events.send(Event::Provisioned(saved.clone()));
+            let destination = HostRepositories {
+                place: teleport::Place {
+                    endpoint_id: saved.endpoint_id(),
+                    label: saved.label.clone(),
+                    host: teleport::host_for(&saved.target())?,
+                },
+                repositories: None,
+                retired: Vec::new(),
+                lands_in: if matches!(then, Then::KeptWorktree { .. } | Then::KeptWorkspace { .. })
+                {
+                    sheprd_session::Keeper::App
+                } else {
+                    sheprd_session::Keeper::Herdr1
+                },
+            };
+            let mut report = |step| {
+                let _ = events.send(Event::Step(step));
+            };
+            then.run(&origin, &destination, &mut report, cancelled)
+        });
+        job.branch = branch;
+        Ok(job)
     }
 
     /// A job already done with `result`, for tests that land a dispatch
@@ -355,6 +369,7 @@ impl Job {
             arrival_deadline: None,
             host: host.to_owned(),
             repo: repo.to_owned(),
+            branch: None,
             step: None,
             #[cfg(feature = "cloud")]
             provision: None,

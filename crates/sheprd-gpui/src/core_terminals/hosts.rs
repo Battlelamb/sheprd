@@ -788,6 +788,26 @@ impl SheprdWindow {
         );
     }
 
+    /// Seeds a newly created or opened checkout's Git identity on `scope`'s
+    /// host so the first frame groups it under its repository before the
+    /// background checkout probe answers.
+    pub(crate) fn remember_checkout(
+        &mut self,
+        scope: &Scope,
+        cwd: String,
+        identity: sheprd_vcs::git::Identity,
+    ) {
+        let now = Instant::now();
+        if scope.is_local() {
+            self.core_terminals.checkouts.remember(cwd, identity, now);
+            return;
+        }
+        self.core_hub(&Host::Remote(scope.clone()));
+        if let Some(remote) = self.core_terminals.remote.get_mut(scope) {
+            remote.checkouts.remember(cwd, identity, now);
+        }
+    }
+
     /// The hub of `host`'s core, made the first time a remote host is asked
     /// for; `None` for a host that is no longer a saved device.
     pub(super) fn core_hub(&mut self, host: &Host) -> Option<&mut Hub> {

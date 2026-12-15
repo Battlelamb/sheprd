@@ -2715,10 +2715,10 @@ in the window and leaves the shell running in the new checkout.
 
 When more than one host is connected, the New worktree dialog (its branch form)
 and the New workspace dialog for a Git checkout offer a host for the new
-checkout. **New worktree** pins **Local** first and selects it when available.
-Otherwise it starts on the current host, as **New workspace** always does.
-The remaining rows show the highest-ranked hosts. Choosing a worktree
-destination from the overflow list keeps it visible alongside Local.
+checkout. **New worktree** pins **Local** first and starts on the selected
+workspace's host, as **New workspace** does. The remaining rows show the
+highest-ranked hosts, keeping the selected destination visible alongside Local
+even when it ranks in the overflow list.
 
 Hosts rank by spare cores: cores less the 5 minute load average (or the CPU
 share where there is none), from the same samples as the CPU and memory

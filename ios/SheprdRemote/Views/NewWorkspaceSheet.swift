@@ -151,8 +151,9 @@ struct NewWorkspaceSheet: View {
                 if let creatingSince {
                     CreatingBar(since: creatingSince, kind: start, uploading: uploading, background: createInBackground)
                 } else if landing == .chat {
+                    let agentName = options?.agents.first(where: { $0.id == agent })?.name ?? agent
                     FirstPromptComposer(
-                        prompt: $prompt, pictures: $pictures, ready: ready, create: create
+                        device: device, agent: agentName, prompt: $prompt, pictures: $pictures, ready: ready, create: create
                     )
                 }
             }

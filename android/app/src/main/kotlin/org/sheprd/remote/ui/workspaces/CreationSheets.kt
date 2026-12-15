@@ -80,6 +80,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentChoice
+import org.sheprd.model.AgentMark
 import org.sheprd.github.GitHubTextSanitizer
 import org.sheprd.github.WorktreeItem
 import org.sheprd.model.NewOptions
@@ -755,6 +756,9 @@ fun NewWorkspaceSheet(
                         // Pinned at the bottom, as the chat's composer is below the chat.
                         if (!shell) FirstPromptComposer(
                             modifier = Modifier.align(Alignment.BottomCenter),
+                            fleet = fleet,
+                            device = selectedDevice,
+                            agent = chatAgent?.name ?: AgentMark.displayName(selectedAgent),
                             prompt = prompt,
                             onPromptChange = { prompt = it },
                             pictures = pictures,

@@ -1,11 +1,14 @@
 package org.sheprd.model
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.EOFException
 import java.io.IOException
@@ -131,5 +134,120 @@ class AddressAttemptTests {
             }
         }
         assertEquals(AddressAttempt.Trying, store.state.value.getValue("pc")["https://a:1"])
+    }
+
+    @Test
+    fun dialRaceAdvancesPastAHangingAddressAndCancelsLosers() = runBlocking {
+        val store = LinkAttempts()
+        val firstCancelled = CompletableDeferred<Boolean>()
+        val opened = dialRace(
+            candidates = listOf("https://lan:1" to "https://lan:1", AddressAttempts.RELAY to "https://127.0.0.1:9"),
+            update = { store.update("pc", it) },
+            staggerMs = 20L,
+        ) { origin ->
+            if (origin == "https://lan:1") {
+                try {
+                    awaitCancellation()
+                } finally {
+                    firstCancelled.complete(true)
+                }
+            }
+            origin
+        }
+        assertEquals("https://127.0.0.1:9", opened)
+        assertTrue(firstCancelled.await())
+        assertEquals(AddressAttempt.Answered, store.state.value.getValue("pc")[AddressAttempts.RELAY])
+        assertEquals(AddressAttempt.Trying, store.state.value.getValue("pc")["https://lan:1"])
+    }
+
+    @Test
+    fun dialRaceStartsNextImmediatelyAfterFastFailure() = runBlocking {
+        val store = LinkAttempts()
+        val startedAt = System.nanoTime()
+        val opened = dialRace(
+            candidates = listOf("https://a:1" to "https://a:1", "https://b:1" to "https://b:1"),
+            update = { store.update("pc", it) },
+            staggerMs = 5_000L,
+        ) { origin ->
+            if (origin == "https://a:1") throw ConnectException("refused")
+            origin
+        }
+        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000L
+        assertEquals("https://b:1", opened)
+        assertTrue("Expected immediate fallback after fast failure, took ${elapsedMs}ms", elapsedMs < 1_000L)
+        assertEquals(AddressAttempt.Failed("Refused"), store.state.value.getValue("pc")["https://a:1"])
+        assertEquals(AddressAttempt.Answered, store.state.value.getValue("pc")["https://b:1"])
+    }
+
+    @Test
+    fun dialRaceStopsOnFinalFailureAndKeepsSharedRelayTrying() = runBlocking {
+        val store = LinkAttempts()
+        val relay = AddressAttempts.RELAY
+        val secondStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val opened = dialRace(
+            candidates = listOf(relay to "https://127.0.0.1:1", relay to "https://127.0.0.1:2"),
+            update = { store.update("pc", it) },
+            staggerMs = 15L,
+        ) { origin ->
+            if (origin.endsWith(":1")) {
+                secondStarted.await()
+                releaseFirst.await()
+                throw SocketTimeoutException("timeout")
+            }
+            secondStarted.complete(Unit)
+            releaseFirst.complete(Unit)
+            origin
+        }
+        assertEquals("https://127.0.0.1:2", opened)
+        assertEquals(AddressAttempt.Answered, store.state.value.getValue("pc")[relay])
+
+        val error = assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                dialRace(
+                    candidates = listOf("https://a:1" to "https://a:1", "https://b:1" to "https://b:1"),
+                    update = { store.update("pc", it) },
+                    staggerMs = 5_000L,
+                    isFinal = { it is IllegalStateException },
+                ) {
+                    throw IllegalStateException("revoked")
+                }
+            }
+        }
+        assertEquals("revoked", error.message)
+        assertEquals(AddressAttempt.Failed("revoked"), store.state.value.getValue("pc")["https://a:1"])
+    }
+
+    @Test
+    fun dialRaceCancelledReportsNothingMore() = runBlocking {
+        val store = LinkAttempts()
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                dialRace(listOf("https://a:1" to "https://a:1"), { store.update("pc", it) }) {
+                    throw CancellationException("caller stopped")
+                }
+            }
+        }
+        assertEquals(AddressAttempt.Trying, store.state.value.getValue("pc")["https://a:1"])
+    }
+
+    @Test
+    fun reconnectDelayIsImmediateAfterSettledConnectionAndBacksOffOnFailures() {
+        assertEquals(0L, reconnectDelayMs(attempt = 0, hadOpen = true, openDurationMs = 2_000L))
+        assertEquals(500L, reconnectDelayMs(attempt = 0, hadOpen = true, openDurationMs = 500L))
+        assertEquals(500L, reconnectDelayMs(attempt = 0, hadOpen = false, openDurationMs = 0L))
+        assertEquals(1_000L, reconnectDelayMs(attempt = 1, hadOpen = false, openDurationMs = 0L))
+        assertEquals(1_500L, reconnectDelayMs(attempt = 2, hadOpen = false, openDurationMs = 0L))
+        assertEquals(30_000L, reconnectDelayMs(attempt = 20, hadOpen = false, openDurationMs = 0L))
+    }
+
+    @Test
+    fun sessionOriginsKeepsLastGoodRelayFirstWhenProvidedAsFallback() {
+        val pc = Computer("pc", "Framework", listOf("https://192.168.1.5:8443"), Fingerprint("a".repeat(64)))
+        val relays = listOf("https://127.0.0.1:41001", "https://127.0.0.1:41002")
+        assertEquals(
+            listOf("https://127.0.0.1:41002", "https://192.168.1.5:8443", "https://127.0.0.1:41001"),
+            pc.sessionOrigins(last = "https://127.0.0.1:41002", fallback = relays),
+        )
     }
 }

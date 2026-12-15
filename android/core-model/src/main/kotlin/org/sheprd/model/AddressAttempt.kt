@@ -1,10 +1,15 @@
 package org.sheprd.model
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.io.EOFException
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -137,3 +142,134 @@ suspend fun <T> dialInOrder(
     }
     throw lastError
 }
+
+private sealed interface RaceEvent<out T> {
+    data class Opened<T>(val key: String, val value: T) : RaceEvent<T>
+    data class Failed(val key: String, val error: Exception, val final: Boolean) : RaceEvent<Nothing>
+    data class Cancelled(val error: CancellationException) : RaceEvent<Nothing>
+    data class Waited(val gen: Int) : RaceEvent<Nothing>
+}
+
+/**
+ * Opens [candidates] (report key to origin) in order without waiting on a silent
+ * address: the next starts as soon as the one before fails, or after [staggerMs]
+ * if it has done neither. The first to answer wins and the rest are cancelled.
+ * A failure [isFinal] accepts stops the race immediately; a cancelled race
+ * reports nothing more.
+ */
+suspend fun <T> dialRace(
+    candidates: List<Pair<String, String>>,
+    update: ((AddressAttempts) -> AddressAttempts) -> Unit,
+    staggerMs: Long = 200L,
+    isFinal: (Exception) -> Boolean = { false },
+    open: suspend (origin: String) -> T,
+): T {
+    update { it.race(candidates.map { (key, _) -> key }) }
+    if (candidates.isEmpty()) throw IllegalStateException("Computer is offline")
+    return coroutineScope {
+        val events = Channel<RaceEvent<T>>(Channel.UNLIMITED)
+        val workers = mutableListOf<Job>()
+        val activeByKey = mutableMapOf<String, Int>()
+        var nextIndex = 0
+        var running = 0
+        var timerJob: Job? = null
+        var timerGen = 0
+        var lastError: Exception = IllegalStateException("Computer is offline")
+
+        fun cancelPending() {
+            timerJob?.cancel()
+            timerJob = null
+            workers.forEach { it.cancel() }
+            workers.clear()
+        }
+
+        fun startNext(): Boolean {
+            if (nextIndex >= candidates.size) return false
+            val (key, origin) = candidates[nextIndex++]
+            running += 1
+            activeByKey[key] = (activeByKey[key] ?: 0) + 1
+            update { it.record(key, AddressAttempt.Trying) }
+            workers += launch {
+                try {
+                    val opened = open(origin)
+                    events.trySend(RaceEvent.Opened(key, opened))
+                } catch (e: CancellationException) {
+                    events.trySend(RaceEvent.Cancelled(e))
+                    throw e
+                } catch (e: Exception) {
+                    events.trySend(RaceEvent.Failed(key, e, isFinal(e)))
+                }
+            }
+            timerJob?.cancel()
+            timerJob = null
+            if (nextIndex < candidates.size) {
+                val gen = ++timerGen
+                timerJob = launch {
+                    delay(staggerMs)
+                    events.trySend(RaceEvent.Waited(gen))
+                }
+            }
+            return true
+        }
+
+        try {
+            startNext()
+            while (running > 0) {
+                when (val event = events.receive()) {
+                    is RaceEvent.Opened -> {
+                        update { it.record(event.key, AddressAttempt.Answered) }
+                        cancelPending()
+                        return@coroutineScope event.value
+                    }
+                    is RaceEvent.Cancelled -> {
+                        cancelPending()
+                        throw event.error
+                    }
+                    is RaceEvent.Failed -> {
+                        running -= 1
+                        val remaining = (activeByKey[event.key] ?: 1) - 1
+                        if (remaining <= 0) activeByKey.remove(event.key) else activeByKey[event.key] = remaining
+                        if (event.final) {
+                            update { it.record(event.key, AddressAttempt.Failed(AddressAttempt.reason(event.error))) }
+                            cancelPending()
+                            throw event.error
+                        }
+                        if (remaining <= 0) {
+                            update { it.record(event.key, AddressAttempt.Failed(AddressAttempt.reason(event.error))) }
+                        }
+                        lastError = event.error
+                        if (running == 0) {
+                            timerJob?.cancel()
+                            timerJob = null
+                            startNext()
+                        }
+                    }
+                    is RaceEvent.Waited -> {
+                        if (event.gen == timerGen) startNext()
+                    }
+                }
+            }
+            cancelPending()
+            throw lastError
+        } finally {
+            cancelPending()
+            events.close()
+        }
+    }
+}
+
+/**
+ * Wait before the next reconnect attempt. A link that stayed open for at least
+ * [SETTLED_OPEN_MS] reconnects immediately on its first drop; repeated failures
+ * back off from 500 ms up to 30 s.
+ */
+fun reconnectDelayMs(attempt: Int, hadOpen: Boolean, openDurationMs: Long): Long {
+    if (hadOpen && openDurationMs >= SETTLED_OPEN_MS) return 0L
+    val step = attempt.coerceAtLeast(0).coerceAtMost(RECONNECT_BACKOFF_MS.lastIndex)
+    return RECONNECT_BACKOFF_MS[step]
+}
+
+private const val SETTLED_OPEN_MS = 2_000L
+private val RECONNECT_BACKOFF_MS = longArrayOf(
+    500L, 1_000L, 1_500L, 2_250L, 3_500L, 5_000L, 8_000L, 12_000L, 20_000L, 30_000L,
+)

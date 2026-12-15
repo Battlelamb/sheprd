@@ -111,4 +111,36 @@ extension Fleet {
         /// cached `home` may predate an update, so only a fresh one counts.
         var needsUpdate: Bool { !stale && home?.needsUpdate == true }
     }
+
+    private static func agentCommandKey(_ agent: String) -> String {
+        let mark = AgentMark.named(agent)
+        return mark == "generic" ? agent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() : mark
+    }
+
+    /// Last known commands and skills for `agent` on `device`, from open or cached chats.
+    func knownCommands(device: String, agent: String) -> [SlashCommand] {
+        let key = Self.agentCommandKey(agent)
+        guard !device.isEmpty, !key.isEmpty else { return [] }
+        if let live = chats.values.first(where: {
+            $0.key.device == device && !$0.transcript.commands.isEmpty && Self.agentCommandKey($0.transcript.agent) == key
+        }) {
+            return live.transcript.commands
+        }
+        guard let workspaces = machines.first(where: { $0.id == device })?.home?.workspaces else { return [] }
+        for workspace in workspaces {
+            for chat in workspace.chats where Self.agentCommandKey(chat.agent) == key {
+                if DemoFleet.owns(device) {
+                    if let sample = DemoFleet.transcript(PaneKey(device: device, pane: chat.pane)),
+                       !sample.commands.isEmpty {
+                        return sample.commands
+                    }
+                    continue
+                }
+                if let cached = cache.chat(device, pane: chat.pane), !cached.transcript.commands.isEmpty {
+                    return cached.transcript.commands
+                }
+            }
+        }
+        return []
+    }
 }

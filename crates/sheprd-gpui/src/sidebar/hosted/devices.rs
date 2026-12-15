@@ -517,12 +517,8 @@ impl SheprdWindow {
             map.insert("backend_label".into(), json!(meta.backend.short_label()));
             map.insert("project_id".into(), json!(meta.project_id));
             map.insert("project_name".into(), json!(meta.project_name));
-            if meta.show_host {
-                map.insert("show_host".into(), json!(true));
-            }
-            if meta.show_backend {
-                map.insert("show_backend".into(), json!(true));
-            }
+            map.insert("show_host".into(), json!(meta.show_host));
+            map.insert("show_backend".into(), json!(meta.show_backend));
             if meta.host_count > 1 {
                 map.insert("host_count".into(), json!(meta.host_count));
             }

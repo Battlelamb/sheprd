@@ -291,6 +291,7 @@ struct AgentRowMeta<'a> {
     preview: Option<&'a crate::chat::RowPreview>,
     endpoint: &'a str,
     host: Option<&'a str>,
+    hide_host: bool,
     project: Option<&'a MergedProjectMeta>,
 }
 
@@ -328,8 +329,16 @@ fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
         "pane_name": agent.pane(),
         "project_id": meta.project.map(|p| p.project_id.as_str()),
         "project_name": meta.project.map(|p| p.project_name.as_str()),
-        "show_backend": meta.project.and_then(|p| p.show_backend.then_some(true)),
-        "show_host": meta.project.and_then(|p| p.show_host.then_some(true)),
+        "show_backend": if meta.hide_host {
+            Some(false)
+        } else {
+            meta.project.map(|p| p.show_backend)
+        },
+        "show_host": if meta.hide_host {
+            Some(false)
+        } else {
+            meta.project.map(|p| p.show_host)
+        },
         "state": meta.show_state.then(|| agent.state_label(&status_label)),
         "status": status_name(meta.status),
         "tab": place.and_then(|(_, tab)| tab),
@@ -598,6 +607,7 @@ impl SheprdWindow {
                         preview: preview.as_ref(),
                         endpoint: &endpoint.id,
                         host,
+                        hide_host: self.merge_hosts_hides_host(),
                         project,
                     },
                 ))
@@ -718,6 +728,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let mut main = json!({
                 "agents": agents,
+                "hide_host": self.merge_hosts_hides_host(),
                 "merge_hosts": self.merge_hosts_active(),
                 "moonframe_layouts": self.config.features.moonframe_layouts,
                 "sidebar_title_height": self.activity_title_height(),

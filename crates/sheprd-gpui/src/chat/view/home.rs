@@ -234,12 +234,9 @@ impl SheprdWindow {
     pub(super) fn chat_home_footer(
         &self,
         chat: &ChatPane,
+        height: Pixels,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        // Let the normal composer menus use the space above the composer.
-        if !matches!(chat.menu, None | Some(Menu::HomeModes | Menu::HomeHosts)) {
-            return div().id("chat-home-footer");
-        }
+    ) -> Div {
         let project = self.home_project(chat);
         let mut content = div()
             .flex()
@@ -278,12 +275,33 @@ impl SheprdWindow {
                 }
             }
         }
+        let popovers = (!chat.long_form.open)
+            .then(|| self.render_chat_composer_popovers(chat, true, height, cx))
+            .filter(|list| !list.is_empty());
         div()
-            .id("chat-home-footer")
+            .relative()
             .min_h_0()
             .flex_1()
-            .overflow_y_scroll()
-            .child(self.chat_column(content))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("chat-home-footer")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(self.chat_column(content)),
+            )
+            .when_some(popovers, |frame, popovers| {
+                frame.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .child(self.chat_column(div().relative().w_full().children(popovers))),
+                )
+            })
     }
 
     fn home_place(&self, chat: &ChatPane, branch: Option<&str>, cx: &mut Context<Self>) -> Div {

@@ -951,17 +951,20 @@ on. Pinned shortcuts always stay at the top; the rest are ordered automatically
 with the most used first by default, or manually in your own order, across
 desktop and mobile.
 
-On desktop, click **+** to attach files or browse commands, text shortcuts and
-skills. **See All** opens a searchable category. Use the back arrow to return.
-Type `/` at the start of a draft for the same grouped suggestions. Use **↑**
+On desktop, click **+** to attach files, open automations when offered, or open
+the **Commands**, **Text shortcuts**, and **Skills** submenus beside the menu,
+like macOS menus. Hover or click a category (or use **↑**, **↓**, and **→**) to
+open its searchable submenu, **←** on an empty search to return, and **Escape**
+to dismiss. Type `/` at the start of a draft for grouped suggestions; use **↑**
 and **↓** to select, **Tab**, **Enter** or a click to choose, and **Escape**
-to dismiss. In long form, **Enter** still inserts a newline. Commands and
-skills go before the draft, shortcuts go at the end, and a choice from slash
-completion replaces the query. Review the result before sending. Next chips
-still send in one click. Cmd-click (Ctrl-click elsewhere) stages shortcuts
-on separate lines and keeps the **+** menu open. Cmd/Ctrl-Enter does the
-same in its search field. When the agent offers a model picker and no
-`/model` command, that row opens the native picker while idle.
+to dismiss. In long form, **Enter** still inserts a newline. A text shortcut
+sends immediately when nothing else is drafted and no files are attached, and
+otherwise joins the draft. Commands and skills go before the draft for editing,
+and a choice from slash completion replaces the query. Next chips send in one
+click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
+keeps the **+** menu open; Cmd/Ctrl-Enter does the same in the submenu's search
+field. When the agent offers a model picker and no `/model` command, that row
+opens the native picker while idle.
 
 Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
 delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of

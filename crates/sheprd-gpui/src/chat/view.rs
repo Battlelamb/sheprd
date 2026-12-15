@@ -555,7 +555,13 @@ impl SheprdWindow {
                                 );
                                 view.pb(self.backend_label_height())
                                     .child(self.chat_column_filling(composer, long_form))
-                                    .when(home, |view| view.child(self.chat_home_footer(chat, cx)))
+                                    .when(home, |view| {
+                                        view.child(self.chat_home_footer(
+                                            chat,
+                                            bounds.size.height,
+                                            cx,
+                                        ))
+                                    })
                                     .when_some(docking, |view, progress| {
                                         view.child(home::spacer(progress))
                                     })

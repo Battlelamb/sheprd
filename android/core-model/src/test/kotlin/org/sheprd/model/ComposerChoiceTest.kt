@@ -43,16 +43,16 @@ class ComposerChoiceTest {
     @Test fun projectCommandScopeExcludesCrossProjectSkills() {
         val alphaMain = Home.Workspace(
             id = "a-main", label = "alpha", cwd = "/code/alpha",
-            worktree = Home.Workspace.Worktree(key = "repo-a", label = "alpha", linked = false),
+            worktree = Home.Worktree(key = "repo-a", label = "alpha", linked = false),
             github = Home.GitHubRepository(host = "github.com", owner = "org", name = "alpha"),
         )
         val alphaLinked = Home.Workspace(
             id = "a-wt", label = "alpha-wt", cwd = "/wt/alpha-1",
-            worktree = Home.Workspace.Worktree(key = "repo-a", label = "alpha", linked = true),
+            worktree = Home.Worktree(key = "repo-a", label = "alpha", linked = true),
         )
         val beta = Home.Workspace(
             id = "b-main", label = "beta", cwd = "/code/beta",
-            worktree = Home.Workspace.Worktree(key = "repo-b", label = "beta", linked = false),
+            worktree = Home.Worktree(key = "repo-b", label = "beta", linked = false),
             github = Home.GitHubRepository(host = "github.com", owner = "org", name = "beta"),
         )
         val all = listOf(alphaMain, alphaLinked, beta)

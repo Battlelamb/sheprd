@@ -285,13 +285,25 @@ impl CliUpdater {
             };
 
             for agent in targets {
-                // Recheck live session activity immediately before each automatic
-                // update so an agent that started working during an earlier CLI's
-                // update is never replaced while active.
+                // Recheck the setting and live session activity immediately
+                // before each automatic update so disabling `auto_update_clis`
+                // stops remaining queued updates and any agent that started
+                // working during an earlier CLI's update is deferred.
                 if is_auto {
-                    let busy_now = cx.update_global::<Self, bool>(|service, _| {
-                        service.is_agent_busy(agent, Instant::now())
+                    let (still_enabled, busy_now) = cx.update_global::<Self, _>(|service, _| {
+                        (
+                            service.auto_update,
+                            service.is_agent_busy(agent, Instant::now()),
+                        )
                     });
+                    if !still_enabled {
+                        tracing::debug!(
+                            category = "cli_updater",
+                            agent = agent.name(),
+                            "Stopping background CLI update pass after auto_update_clis was disabled"
+                        );
+                        break;
+                    }
                     if busy_now {
                         tracing::debug!(
                             category = "cli_updater",
@@ -466,20 +478,39 @@ fn skip_reason_text(reason: &SkipReason) -> String {
     }
 }
 
-/// Maps a Herdr agent name or identity string to a built-in [`Agent`].
+/// Maps a Herdr agent name or display label to a built-in [`Agent`].
 pub(crate) fn agent_from_identity(identity: &str) -> Option<Agent> {
     let lower = identity.trim().to_ascii_lowercase();
     if let Ok(agent) = lower.parse::<Agent>() {
         return Some(agent);
     }
+    if let Some(&agent) = Agent::ALL
+        .iter()
+        .find(|agent| agent.display_name().eq_ignore_ascii_case(&lower))
+    {
+        return Some(agent);
+    }
     match lower.as_str() {
         "agy" | "antigravity_cli" | "antigravity-cli" => Some(Agent::Antigravity),
-        "claude-code" | "claude_code" => Some(Agent::Claude),
+        // i18n: data
+        "claude-code" | "claude_code" | "claude code" => Some(Agent::Claude),
         "codex-cli" | "codex_cli" => Some(Agent::Codex),
         "gemini-cli" | "gemini_cli" => Some(Agent::Gemini),
         "kimi-cli" | "kimi_cli" => Some(Agent::Kimi),
         _ => None,
     }
+}
+
+/// Resolves a built-in [`Agent`] from a Herdr snapshot's `agent` and
+/// `display_agent` fields, falling back to `display_agent` when `agent` is a
+/// generic wrapper such as `"acp"`.
+pub(crate) fn resolve_busy_agent(
+    agent: Option<&str>,
+    display_agent: Option<&str>,
+) -> Option<Agent> {
+    agent
+        .and_then(agent_from_identity)
+        .or_else(|| display_agent.and_then(agent_from_identity))
 }
 
 fn updated_notice_text(notices: &[UpdatedCliNotice]) -> Option<String> {
@@ -541,8 +572,8 @@ impl SheprdWindow {
                 if matches!(
                     agent.agent_status,
                     AgentStatus::Working | AgentStatus::Blocked
-                ) && let Some(name) = agent.agent.as_deref().or(agent.display_agent.as_deref())
-                    && let Some(parsed) = agent_from_identity(name)
+                ) && let Some(parsed) =
+                    resolve_busy_agent(agent.agent.as_deref(), agent.display_agent.as_deref())
                 {
                     busy.insert(parsed);
                 }

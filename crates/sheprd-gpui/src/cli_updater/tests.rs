@@ -224,10 +224,75 @@ fn auto_pass_rechecks_busy_state_before_each_subsequent_agent(cx: &mut gpui::Tes
     });
 }
 
+#[gpui::test]
+fn auto_pass_stops_remaining_agents_when_disabled_mid_pass(cx: &mut gpui::TestAppContext) {
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let ran_bg = Arc::clone(&ran);
+    let started = Instant::now();
+
+    cx.update(|cx| {
+        let window_id = test_window_id(cx);
+        let mut service = CliUpdater::new(true, started - STARTUP_DELAY);
+        service.discover = Arc::new(|| vec![Agent::Claude, Agent::Codex]);
+        service.runner = Arc::new(move |agent, mode| {
+            ran_bg.lock().unwrap().push((agent, mode));
+            Ok(UpdateOutcome::UpToDate {
+                agent,
+                version: Some("1.0.0".into()),
+                method: UpdateMethod::SelfUpdate {
+                    program: "/usr/local/bin/agent".into(),
+                    args: vec!["update".into()],
+                },
+            })
+        });
+        cx.set_global(service);
+
+        assert!(
+            CliUpdater::poll_from_window(window_id, true, HashSet::new(), started, cx).is_empty()
+        );
+        assert!(CliUpdater::is_running(cx));
+
+        // Disable `auto_update_clis` while Claude is updating; Codex must not start.
+        cx.spawn(async move |cx| {
+            for _ in 0..32 {
+                let claude_updating = cx.update(|cx| {
+                    CliUpdater::entry(Agent::Claude, cx)
+                        .is_some_and(|e| matches!(e.stage, CliUpdateStage::Updating { .. }))
+                });
+                if claude_updating {
+                    cx.update(|cx| {
+                        let _ = CliUpdater::poll_from_window(
+                            window_id,
+                            false,
+                            HashSet::new(),
+                            Instant::now(),
+                            cx,
+                        );
+                    });
+                    break;
+                }
+                cx.background_executor().spawn(async {}).await;
+            }
+        })
+        .detach();
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(!CliUpdater::is_running(cx));
+        assert_eq!(
+            *ran.lock().unwrap(),
+            vec![(Agent::Claude, UpdateMode::Background)]
+        );
+    });
+}
+
 #[test]
-fn maps_herdr_agent_identities() {
+fn maps_herdr_agent_identities_and_acp_display_names() {
     assert_eq!(agent_from_identity("claude"), Some(Agent::Claude));
     assert_eq!(agent_from_identity("claude-code"), Some(Agent::Claude));
+    assert_eq!(agent_from_identity("Claude Code"), Some(Agent::Claude));
     assert_eq!(agent_from_identity("codex"), Some(Agent::Codex));
     assert_eq!(agent_from_identity("agy"), Some(Agent::Antigravity));
     assert_eq!(
@@ -235,6 +300,23 @@ fn maps_herdr_agent_identities() {
         Some(Agent::Antigravity)
     );
     assert_eq!(agent_from_identity("opencode"), Some(Agent::Opencode));
+    assert_eq!(agent_from_identity("Kimi Code"), Some(Agent::Kimi));
+    assert_eq!(agent_from_identity("Muse Code"), Some(Agent::Muse));
     assert_eq!(agent_from_identity("pi"), Some(Agent::Pi));
     assert_eq!(agent_from_identity("unknown-tool"), None);
+
+    // ACP chats report `agent = "acp"` and `display_agent = "<CLI display name>"`.
+    assert_eq!(
+        resolve_busy_agent(Some("acp"), Some("Codex")),
+        Some(Agent::Codex)
+    );
+    assert_eq!(
+        resolve_busy_agent(Some("acp"), Some("Antigravity")),
+        Some(Agent::Antigravity)
+    );
+    assert_eq!(
+        resolve_busy_agent(Some("acp"), Some("Kimi Code")),
+        Some(Agent::Kimi)
+    );
+    assert_eq!(resolve_busy_agent(Some("acp"), None), None);
 }

@@ -350,10 +350,7 @@ fn new_worktree_from_remote_host_preselects_that_host(cx: &mut gpui::TestAppCont
             assert_eq!(rows[0]["id"], crate::endpoint::LOCAL);
             assert_eq!(rows[0]["picked"], false);
             assert!(rows[0]["fixed"].is_null());
-            let chosen = rows
-                .iter()
-                .find(|row| row["id"] == "ssh:m4max")
-                .expect("selected remote host stays visible in Where");
+            let chosen = rows.iter().find(|row| row["id"] == "ssh:m4max").unwrap();
             assert_eq!(chosen["picked"], true);
             assert_eq!(view.dispatch_choice(WorkspaceAction::NewWorktree), None);
         });

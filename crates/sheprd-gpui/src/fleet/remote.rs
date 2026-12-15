@@ -3,7 +3,7 @@
 //! `fleet bundle`, `fleet intro`, `fleet status`, and `fleet admit`.
 //! Everything here blocks: run it on the background executor.
 
-use super::Error;
+use crate::fleet::Error;
 use crate::teleport::Host;
 use sheprd_client::{ConnectTarget, ScriptLimits};
 use sheprd_remote_control::control::fleet::{
@@ -21,7 +21,7 @@ const IDLE: Duration = Duration::from_secs(30);
 /// host without one, or with a build older than the fleet, prints
 /// nothing. `ARGS` is replaced with the subcommand's fixed arguments.
 const SCRIPT: &str = concat!(
-    crate::remote::program::find_program!(),
+    crate::remote::program::find_program!("fleet apply"),
     "\
 if [ -x \"$program\" ]; then \"$program\" fleet ARGS 2>/dev/null || true; fi
 cat >/dev/null

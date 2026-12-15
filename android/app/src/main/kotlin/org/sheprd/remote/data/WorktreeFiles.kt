@@ -35,6 +35,7 @@ internal class FileIssue(val code: String) : IOException(
         "readonly" -> "Cannot preserve this file’s format or permissions."
         "exists" -> "Choose a different name. That file already exists."
         "busy" -> "Computer busy. Try again."
+        "upgrade" -> "Update Sheprd on this computer to open file links."
         else -> "Couldn’t complete the operation. Check the file before retrying."
     },
 )

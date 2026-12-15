@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-use super::*;
 use crate::protocol::{BrowserOpen, Caller, FeedbackRequest, MAX_WAIT_SECONDS, OpenedIn, Page};
+use crate::socket::*;
 use test_support::{Address, address};
 
 mod cancellation;
@@ -187,4 +187,75 @@ fn a_missing_server_is_reported_as_unavailable() {
         call(&address.path, &open("https://a.test/")),
         Err(crate::Error::Unavailable { .. })
     ));
+}
+
+#[test]
+fn large_fleet_status_survives_a_slow_reader_across_socket_buffers() {
+    use crate::protocol::{
+        Call,
+        fleet::{FleetOp, Reply},
+    };
+    use sheprd_remote_control::control::fleet::{HostKind, HostView, View};
+
+    let (_address, server, client) = pair();
+    let (sender, events) = mpsc::sync_channel(QUEUE);
+    let worker = thread::spawn(move || serve(&server, &sender));
+    let request = Request::Fleet(Call {
+        caller: Caller::default(),
+        op: FleetOp::Status,
+    });
+    write_line(&client, &request).unwrap();
+    let Event::Request(incoming) = events.recv_timeout(IO_TIMEOUT).unwrap() else {
+        panic!("expected fleet request");
+    };
+    assert_eq!(incoming.request, request);
+    let hosts = (0..64)
+        .map(|i| HostView {
+            id: format!("{i:064x}"),
+            name: format!("développeur-{i}"),
+            kind: HostKind::Member,
+            user: "dev".into(),
+            added_by: format!("{i:064x}"),
+            grants: (0..10).map(|j| format!("{j:064x}")).collect(),
+            relays: vec!["https://relay.example".into()],
+            target: None,
+            ssh_host_keys: Vec::new(),
+            rev: 1,
+            held: false,
+            flagged: false,
+        })
+        .collect();
+    let view = View {
+        fleet: "f".repeat(64),
+        me: "0".repeat(64),
+        members: Vec::new(),
+        hosts,
+        removed: 0,
+        pending: 0,
+        heads: Vec::new(),
+        equivocating: Vec::new(),
+        suspended: Vec::new(),
+        locators: Vec::new(),
+        hosted: None,
+        tunneled: Vec::new(),
+        online: Vec::new(),
+    };
+    let expected = Response::Fleet {
+        reply: Reply::Status {
+            view: Some(Box::new(view)),
+            error: None,
+        },
+    };
+    let bytes = serde_json::to_vec(&expected).unwrap();
+    assert!(bytes.len() > 3 * 8192 && fits(&expected));
+    incoming.respond(expected);
+    // Let the writer fill the socket before draining it in small reads.
+    thread::sleep(Duration::from_millis(25));
+    let mut reader = BufReader::with_capacity(1024, &client);
+    let mut received = Vec::new();
+    reader.read_until(b'\n', &mut received).unwrap();
+    assert_eq!(received.pop(), Some(b'\n'));
+    assert_eq!(received.len(), bytes.len());
+    assert_eq!(received, bytes);
+    worker.join().unwrap();
 }

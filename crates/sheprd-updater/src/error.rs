@@ -183,6 +183,8 @@ pub enum Error {
         "No supported package manager owns this executable. Install a release .deb, .rpm, or Arch package, or use a standalone copy under HOME"
     )]
     UnknownPackage,
+    #[error("Update Sheprd through your package manager. On Omarchy, run omarchy update.")]
+    PacmanManaged,
     #[error(
         "The installed package changed while the update was being prepared. Check for updates again"
     )]

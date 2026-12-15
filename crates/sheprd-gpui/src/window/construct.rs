@@ -277,6 +277,7 @@ impl SheprdWindow {
             input_probe: smoke::InputProbe::default(),
             install_warning_shown: false,
             integrations: Default::default(),
+            kept_removals: Vec::new(),
             kept_scripts: Default::default(),
             kept_worktree_done: Vec::new(),
             key_layout: prefix::current_layout,

@@ -1,4 +1,4 @@
-use super::*;
+use crate::ssh::route::*;
 use std::net::TcpListener;
 
 #[test]
@@ -67,6 +67,19 @@ fn reads_relay_region_from_last_path_or_host_record() {
     fs::create_dir_all(&paths_dir).unwrap();
     fs::write(paths_dir.join(id), "https://fra1.relay.sheprd.org\n").unwrap();
     assert_eq!(relay_region_in(dir.path(), id), Some("fra1".into()));
+}
+
+#[test]
+fn relay_probe_sends_ssh_identification_and_requires_a_server_banner() {
+    let mut sent = Vec::new();
+    assert!(relay_ssh_greeting(
+        &mut sent,
+        &b"SSH-2.0-OpenSSH_9.9\r\n"[..]
+    ));
+    assert_eq!(sent, b"SSH-2.0-SheprdProbe\r\n");
+    assert!(!relay_ssh_greeting(std::io::sink(), &b"SSH"[..]));
+    assert!(!relay_ssh_greeting(std::io::sink(), &b"HTTP"[..]));
+    assert!(!relay_ssh_greeting(&mut [0u8; 2][..], &b"SSH-"[..]));
 }
 
 #[test]
@@ -162,17 +175,17 @@ fn write_verified_route_known_hosts_rejects_unquotable_paths() {
 fn parse_known_host_name_honors_host_key_alias_and_non_standard_port() {
     let aliased = b"hostname 192.168.1.50\nhostkeyalias prod-box\nport 22\n";
     assert_eq!(
-        super::super::host_key::parse_known_host_name(aliased),
+        crate::ssh::host_key::parse_known_host_name(aliased),
         Some("prod-box".into())
     );
     let aliased_port = b"hostname 192.168.1.50\nhostkeyalias prod-box\nport 2222\n";
     assert_eq!(
-        super::super::host_key::parse_known_host_name(aliased_port),
+        crate::ssh::host_key::parse_known_host_name(aliased_port),
         Some("[prod-box]:2222".into())
     );
     let plain_port = b"hostname M4-Pro.local\nhostkeyalias none\nport 2200\n";
     assert_eq!(
-        super::super::host_key::parse_known_host_name(plain_port),
+        crate::ssh::host_key::parse_known_host_name(plain_port),
         Some("[m4-pro.local]:2200".into())
     );
 }

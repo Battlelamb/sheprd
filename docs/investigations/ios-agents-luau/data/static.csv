@@ -1,0 +1,3 @@
+trial,agents,contentHeight,engine,engineSetupMs,fallbacks,firstPopulationMs,firstPopulationUsedLuau,frames,hitchMsPerS,hitches,layoutCacheHit,layoutPrefetched,layoutReady,layoutRevision,list,luauRows,maxFramesPerSecond,medianFrameMs,seconds,worstFrameMs
+minute-change,80,10659.00000254313,luau,0.003750086762011051,0,7.533166790381074,False,1614,2.4721878900200527,4,True,False,True,0,UITableView,80,60,16.666666720993817,26.966666666674428,33.33333332557231
+same-minute,80,10659.00000254313,luau,0.0020416919142007828,0,7.033541798591614,False,1615,1.8541409121187793,3,True,False,True,0,UITableView,0,60,16.666666720993817,26.966666666674428,33.33333332557231

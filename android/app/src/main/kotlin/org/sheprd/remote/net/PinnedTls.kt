@@ -76,7 +76,7 @@ class PinnedTrustManager(private val fingerprint: Fingerprint) : X509TrustManage
                 }
                 .followRedirects(false)
                 .followSslRedirects(false)
-                .connectTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(6, TimeUnit.SECONDS)
                 .readTimeout(callTimeoutSec, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .pingInterval(25, TimeUnit.SECONDS)

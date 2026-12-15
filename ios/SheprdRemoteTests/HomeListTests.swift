@@ -1,3 +1,4 @@
+import Observation
 import SheprdRemoteCore
 import UIKit
 import XCTest
@@ -59,6 +60,301 @@ final class HomeListTests: XCTestCase {
             sections(rows), sort: .recent, folded: { folded.contains($0) }, showsComputer: true, unpaired: [], now: now ?? self.now,
             pullRequest: { _ in nil }
         )
+    }
+
+    func testLuauAgentsMatchesNativeAndOnlyRedrawsChangedRows() async throws {
+        let builder = HomeListBuilder()
+        let luau = LuauAgents()
+        await luau.preparation.prepare()
+        var items = rows()
+        builder.luau = luau
+        let original = state(HomeListBuilder(), items)
+        let first = state(builder, items)
+        XCTAssertFalse(first.contents.isEmpty)
+        XCTAssertEqual(first.arrangement, original.arrangement)
+        XCTAssertEqual(luau.rowsDrawn, original.contents.count)
+        for (id, content) in original.contents {
+            let drawn = try XCTUnwrap(first.contents[id])
+            XCTAssertTrue(content.looks(like: drawn), id)
+            XCTAssertEqual(content.summarize, drawn.summarize)
+        }
+        let again = state(builder, items)
+        XCTAssertEqual(luau.rowsDrawn, original.contents.count)
+        for (id, content) in first.contents { XCTAssertTrue(again.contents[id] === content) }
+
+        let index = try XCTUnwrap(items.firstIndex { if case .chat = $0 { true } else { false } })
+        guard case let .chat(item) = items[index] else { return XCTFail("expected chat") }
+        var chat = item.chat
+        chat.unread = !(chat.unread ?? false)
+        chat.labels = ["Release", "Widgets"]
+        items[index] = .chat(ChatItem(computer: item.computer, workspace: item.workspace, chat: chat))
+        let changed = state(HomeListBuilder(), items)
+        let updated = state(builder, items)
+        XCTAssertEqual(luau.rowsDrawn, original.contents.count + 1)
+        for (id, content) in changed.contents {
+            let drawn = try XCTUnwrap(updated.contents[id])
+            XCTAssertTrue(content.looks(like: drawn), id)
+            if id != items[index].id { XCTAssertTrue(drawn === first.contents[id]) }
+        }
+        let keys = Set(changed.sections.map(\.key))
+        let folded = state(builder, items, folded: keys)
+        XCTAssertEqual(folded.arrangement, state(HomeListBuilder(), items, folded: keys).arrangement)
+        XCTAssertTrue(state(builder, []).sections.isEmpty)
+        XCTAssertEqual(luau.failures, 0)
+    }
+
+    func testCompiledTemplatesSurviveRelaunchAndRecoverFromCorruption() async throws {
+        let cache = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        func launch() async -> LuauAgents {
+            let luau = LuauAgents(preparation: .init(cache: cache))
+            await luau.preparation.prepare()
+            return luau
+        }
+        let cold = await launch()
+        XCTAssertFalse(cold.cacheHit)
+        XCTAssertEqual(cold.failures, 0)
+        let warm = await launch()
+        XCTAssertTrue(warm.cacheHit)
+        let builder = HomeListBuilder()
+        builder.luau = warm
+        let sample = rows()
+        let native = state(HomeListBuilder(), sample)
+        let cached = state(builder, sample)
+        XCTAssertEqual(native.arrangement, cached.arrangement)
+        for (id, item) in native.contents {
+            let row = try XCTUnwrap(cached.contents[id])
+            XCTAssertTrue(row.looks(like: item))
+        }
+        let stored = try Data(contentsOf: cache)
+        for item in native.contents.values where !item.face.title.isEmpty {
+            XCTAssertNil(stored.range(of: Data(item.face.title.utf8)))
+        }
+        try Data([0, 1, 2]).write(to: cache)
+        let recovered = await launch()
+        XCTAssertFalse(recovered.cacheHit)
+        XCTAssertEqual(recovered.failures, 0)
+        let next = await launch()
+        XCTAssertTrue(next.cacheHit)
+    }
+
+    func testImmediateOpenKeepsNativeRowsWithoutWakingEitherWindow() async throws {
+        let cache = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let sample = rows()
+        for cached in [false, true] {
+            let loading = LuauAgents.Preparation(cache: cache)
+            let windows = [HomeListBuilder(), HomeListBuilder()].map { builder in
+                builder.luau = LuauAgents(preparation: loading)
+                let initial = withObservationTracking {
+                    state(builder, sample)
+                } onChange: {
+                    XCTFail("An equivalent template scheduled another list pass")
+                }
+                XCTAssertFalse(initial.contents.isEmpty)
+                XCTAssertEqual(builder.luau?.rowsDrawn, 0)
+                return (builder, initial)
+            }
+            await loading.prepare()
+            XCTAssertTrue(loading.ready)
+            for (builder, initial) in windows {
+                XCTAssertEqual(builder.luau?.cacheHit, cached)
+                let next = state(builder, sample)
+                XCTAssertEqual(next.arrangement, initial.arrangement)
+                XCTAssertEqual(builder.luau?.rowsDrawn, 0)
+                for (id, item) in initial.contents { XCTAssertTrue(next.contents[id] === item) }
+
+                // A later cache miss uses the published layout.
+                _ = state(builder, sample, at: now.addingTimeInterval(60))
+                XCTAssertEqual(builder.luau?.rowsDrawn, sample.count)
+            }
+        }
+    }
+
+    func testBindingsPreserveLiteralAgentTextAndStatus() async throws {
+        let luau = LuauAgents()
+        await luau.preparation.prepare()
+        let source = state(HomeListBuilder(), rows())
+        var face = try XCTUnwrap(source.contents.values.first?.face)
+        face.title = "{title} 🐑 {detail}"
+        face.detail = "{symbol} / {title}"
+        face.trailing = .time("37m", unread: false)
+        for terminal in [true, false] {
+            for unread in [true, false] {
+                face.unread = unread
+                face.detailPrimary = unread
+                face.symbol = terminal ? "apple.terminal" : "text.bubble"
+                let expected = face
+                luau.bind(&face, terminal: terminal)
+                XCTAssertEqual(face, expected)
+            }
+        }
+        XCTAssertEqual(luau.rowsDrawn, 4)
+        XCTAssertEqual(luau.failures, 0)
+    }
+
+    #if DEBUG
+    func testLuauWorkspaceAndHostSlotsAreIndependent() async throws {
+        let folder = try XCTUnwrap(LuauLive.bundled("agents"))
+        let source = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
+        let luau = LuauAgents(preparation: .init(cache: nil))
+        var workspace = try terminalWorkspace()
+        workspace.label = "WorktreeName"
+        var computer = DemoData.studio
+        computer.name = "ComputerName"
+        let terminal = try XCTUnwrap(workspace.terminals.first)
+        let row = HomeRow.agent(TerminalItem(computer: computer, workspace: workspace, terminal: terminal))
+        for showWorkspace in [true, false] {
+            for showHost in [true, false] {
+                var script = source
+                if !showWorkspace { script = script.replacingOccurrences(of: "{workspace}", with: "") }
+                if !showHost { script = script.replacingOccurrences(of: "{host}", with: "") }
+                let problem = await luau.preparation.reload(overlay: script)
+                XCTAssertNil(problem)
+                for multiple in [true, false] {
+                    let face = HomeRowContent.make(
+                        row, grouped: false, showsComputer: multiple, pullRequest: nil, now: now, luau: luau
+                    ).face
+                    let hostVisible = multiple && showHost
+                    let expected = (showWorkspace ? [workspace.label] : []) + (hostVisible ? [computer.name] : [])
+                    XCTAssertEqual(face.place.map(\.text), expected)
+                    XCTAssertEqual(face.host, showWorkspace && hostVisible ? " · ComputerName" : nil)
+                    XCTAssertEqual(face.accessibility.contains(workspace.label), showWorkspace)
+                    XCTAssertEqual(face.accessibility.contains(computer.name), hostVisible)
+                }
+            }
+        }
+    }
+
+    func testVoiceOverUsesBoundChatAndTerminalTextAndOmitsHiddenFooter() async throws {
+        let folder = try XCTUnwrap(LuauLive.bundled("agents"))
+        var source = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
+            .replacingOccurrences(of: "{title}", with: "Edited {title}")
+            .replacingOccurrences(of: "{detail}", with: "Preview {detail}")
+        for slot in ["workspace", "host", "pull", "label"] {
+            source = source.replacingOccurrences(of: "{\(slot)}", with: "")
+        }
+        let luau = LuauAgents(preparation: .init(cache: nil))
+        let problem = await luau.preparation.reload(overlay: source)
+        XCTAssertNil(problem)
+
+        var workspace = try terminalWorkspace()
+        workspace.label = "HiddenWorkspace"
+        workspace.labels = ["HiddenTag"]
+        workspace.unopenedCommits = 1
+        var computer = DemoData.studio
+        computer.name = "HiddenComputer"
+        let chat = try XCTUnwrap(rows().compactMap { row -> Home.ChatRow? in
+            if case let .chat(item) = row, item.question == nil { item.chat } else { nil }
+        }.first)
+        let terminal = try XCTUnwrap(workspace.terminals.first)
+        let sample: [HomeRow] = [
+            .chat(ChatItem(computer: computer, workspace: workspace, chat: chat)),
+            .agent(TerminalItem(computer: computer, workspace: workspace, terminal: terminal)),
+        ]
+        for row in sample {
+            func label(_ engine: LuauAgents?) -> String {
+                HomeRowContent.make(row, grouped: false, showsComputer: true, pullRequest: nil, now: now, luau: engine).face.accessibility
+            }
+            let native = label(nil)
+            let edited = label(luau)
+            XCTAssertTrue(edited.contains("Edited "))
+            XCTAssertTrue(edited.contains("Preview "))
+            for hidden in [workspace.label, computer.name, "HiddenTag", String(localized: "No pull request")] {
+                XCTAssertTrue(native.contains(hidden), hidden)
+                XCTAssertFalse(edited.contains(hidden), hidden)
+            }
+        }
+    }
+
+    func testChangesToAnyTemplateVariantInvalidateNativeRows() async throws {
+        let folder = try XCTUnwrap(LuauLive.bundled("agents"))
+        let source = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
+        let plan = LuauAgents.Preparation(cache: nil)
+        await plan.prepare()
+        XCTAssertTrue(plan.ready)
+        let edits = [
+            ("{title}", "New {title}"), ("{count}", "Total {count}"),
+            ("{detail}", "More {detail}"), ("{symbol}", "star"),
+            ("apple.terminal", "folder"), ("bold", "regular"), ("primary", "secondary"),
+            ("{workspace}", "none"), ("{host}", "none"), ("{label}", "none"), ("{pull}", "none"),
+        ]
+        for (from, to) in edits {
+            let changed = source.replacingOccurrences(of: from, with: to)
+            let problem = await plan.reload(overlay: changed)
+            XCTAssertNil(problem, from)
+            XCTAssertNotEqual(plan.layoutRevision, 0, from)
+        }
+        let reset = await plan.reload(overlay: nil)
+        XCTAssertNil(reset)
+        XCTAssertEqual(plan.layoutRevision, 0)
+    }
+
+    func testLiveAgentsReloadInvalidatesCachedRowsAndFallsBackSafely() async throws {
+        let screen = "agents"
+        let folder = try XCTUnwrap(LuauLive.bundled(screen))
+        let script = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
+        let luau = LuauAgents()
+        await luau.preparation.prepare()
+        defer { try? FileManager.default.removeItem(at: LuauLive.overlay(screen)) }
+        let builder = HomeListBuilder()
+        builder.luau = luau
+        let sample = rows()
+        let first = state(builder, sample)
+        let item = try XCTUnwrap(first.contents.values.first)
+        let changed = script.replacingOccurrences(of: #""{title}", key"#, with: #""Edited {title}", key"#)
+        let report = await LuauLive.shared.apply(screen: screen, files: ["main.luau": changed])
+        XCTAssertTrue(report.shown)
+        XCTAssertEqual(report.problems, [])
+        let edited = state(builder, sample)
+        XCTAssertEqual(edited.contents[item.id]?.face.title, "Edited " + item.face.title)
+        XCTAssertEqual(edited.contents[item.id]?.route, item.route)
+        let reopened = LuauAgents.Preparation()
+        await reopened.prepare()
+        let second = HomeListBuilder()
+        second.luau = LuauAgents(preparation: reopened)
+        XCTAssertEqual(state(second, sample).contents[item.id]?.face.title, "Edited " + item.face.title)
+        XCTAssertFalse(second.luau?.cacheHit ?? true)
+        second.luau = nil
+        LuauLive.shared.agents = luau
+
+        let missingFooter = script.replacingOccurrences(of: #"key = "footer""#, with: #"key = "other""#)
+        let rejected = await LuauLive.shared.apply(screen: screen, files: ["main.luau": missingFooter])
+        XCTAssertTrue(rejected.shown)
+        XCTAssertTrue(rejected.problems.contains { $0.contains("org.sheprd.agents.v1") })
+        XCTAssertEqual(state(builder, sample).contents[item.id]?.face, item.face)
+
+        let broken = await LuauLive.shared.apply(screen: screen, files: ["main.luau": "return mod {"])
+        XCTAssertFalse(broken.problems.isEmpty)
+        XCTAssertEqual(state(builder, sample).contents[item.id]?.face, item.face)
+        XCTAssertEqual(luau.failures, 1)
+        _ = await LuauLive.shared.apply(screen: screen, files: [:])
+        XCTAssertEqual(state(builder, sample).contents[item.id]?.face, item.face)
+        XCTAssertEqual(luau.failures, 0)
+    }
+    #endif
+
+    func testAgentsEngineSwitchesOnTheSameTable() async throws {
+        let controller = HomeListController(model: AppModel(), window: nil)
+        controller.loadViewIfNeeded()
+        let groups = sections(rows())
+        let feed = HomeListFeed(sort: .recent) { (groups, []) }
+        func show(_ engine: ScreenEngine) {
+            controller.show(feed, titleLines: 1, detailLines: 2, engine: engine)
+            controller.refresh()
+        }
+        show(.swift)
+        let native = controller.state
+        XCTAssertNil(controller.luau)
+        show(.luau)
+        await controller.luau?.preparation.prepare()
+        XCTAssertTrue(controller.luau?.preparation.ready == true)
+        XCTAssertEqual(controller.luau?.rowsDrawn, 0)
+        XCTAssertEqual(controller.luau?.failures, 0)
+        XCTAssertEqual(controller.state.arrangement, native.arrangement)
+        show(.swift)
+        XCTAssertNil(controller.luau)
+        XCTAssertEqual(controller.state.arrangement, native.arrangement)
     }
 
     func testUnchangedRowsKeepTheirContent() throws {
@@ -330,7 +626,7 @@ final class HomeListTests: XCTestCase {
         XCTAssertEqual(listed(), source.rows.count)
     }
 
-    func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {
+    private func terminalWorkspace() throws -> Home.Workspace {
         // The demo can contain only plain shells. Supply the detected agent this test needs.
         let json = """
         {"id":"w1","label":"app","cwd":"/tmp/app","chats":[],"terminals":[
@@ -338,7 +634,11 @@ final class HomeListTests: XCTestCase {
              "agent":{"name":"claude","status":"working","pane":"p1","title":"Run suite","preview":"14 passed"}}
         ]}
         """
-        let workspace = try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+        return try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+    }
+
+    func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {
+        let workspace = try terminalWorkspace()
         let named = try XCTUnwrap(workspace.terminals.first)
 
         // Custom tab name stays visible alongside screen preview when grouped under workspace.

@@ -100,6 +100,12 @@ class LinuxDistroTests(unittest.TestCase):
                 self.assertEqual({entry["dst"] for entry in config["contents"]},
                                  {f"/usr/{relative}" for relative in expected})
                 modes = {entry["dst"]: entry["file_info"]["mode"] for entry in config["contents"]}
+                # Omarchy drops this daemon and its notices, then renames the
+                # license directory. The system herdr-core owns both commands.
+                self.assertEqual(set(modes) & {"/usr/bin/hc", "/usr/bin/herdr-core"},
+                                 {"/usr/bin/herdr-core"})
+                self.assertIn("/usr/share/licenses/herdr-gpui/HERDR-CORE-LICENSES.txt", modes)
+                self.assertIn("/usr/share/licenses/herdr-gpui/LICENSE", modes)
                 for path in [path for path in modes if path.startswith("/usr/bin/")]:
                     self.assertEqual(modes.pop(path), 0o755, path)
                 for entry in config["contents"]:

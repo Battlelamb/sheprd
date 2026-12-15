@@ -33,13 +33,12 @@ impl SheprdWindow {
             self.removal = None;
             return;
         }
-        let Some((id, Some(result))) = &self.live.dialog_response else {
+        let Some(pending) = removal.pending.clone() else {
             return;
         };
-        if removal.pending.as_deref() != Some(id.as_str()) {
+        let Some(result) = self.take_answer(crate::state::Answer::Removal, &pending) else {
             return;
-        }
-        let result = result.clone();
+        };
         let Some(removal) = self.removal.take() else {
             return;
         };
@@ -498,7 +497,7 @@ impl SheprdWindow {
                 }
                 self.queue_worktree_removal(&boot, &workspace, force, cx)?;
                 self.menu.error = None;
-                return Ok(Submission::Awaiting {
+                return Ok(Submission::Queued {
                     focus_changed: true,
                 });
             }

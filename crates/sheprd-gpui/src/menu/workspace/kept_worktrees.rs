@@ -553,10 +553,17 @@ impl SheprdWindow {
                 result,
             } => {
                 self.finish_merged_kept_removal(&request, result.is_ok());
+                let tracked = self.take_kept_removal(&request);
                 if self.endpoints.iter().any(|endpoint| {
                     crate::browser::scope(endpoint) == scope && endpoint.connection.target == target
                 }) {
-                    self.finish_kept_removal(&request, &scope, &workspace, result, window, cx);
+                    self.finish_kept_removal(
+                        (&request, &scope, &workspace),
+                        tracked,
+                        result,
+                        window,
+                        cx,
+                    );
                 }
             }
         }

@@ -50,6 +50,7 @@ fn every_variant_without_fields_has_a_message() {
         Error::MissingSignedMetadata,
         Error::MissingPackageMetadata,
         Error::UnknownPackage,
+        Error::PacmanManaged,
         Error::PackageChanged,
         Error::MissingPolicyKit,
         Error::PackageAuthorization,

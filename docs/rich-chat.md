@@ -1245,6 +1245,26 @@ ChatGPT services such as account history, voice/video chat or hosted tools.
 
 ### Suggested next message
 
+Desktop, iOS and Android also update **Next** when the checkout or chat rail
+changes, even if the last reply had no suggestions. The current branch's
+conflicts, failed CI, failing local checks, open review issues, requested
+changes and updates from the base branch come first. A clean, ready PR can
+offer a merge. A branch without a PR can offer to publish changes, and a
+clean linked worktree after a merge can offer cleanup. A PR mentioned in a
+reply does not become the checkout's PR.
+
+These suggestions use the existing live feeds. The computer computes them
+without an agent call. The phones receive them with chat rows from an
+updated computer. Review-service findings and clean-worktree confirmation
+come from the desktop. A click sends a prompt through the usual composer
+path. Nothing runs on a status change alone.
+
+A matching **Fix CI**, **Merge main** or **Commit** shortcut supplies its
+usual prompt. Up to three suggestions appear, with agent suggestions filling
+the remaining space. Dismissing a failure hides that occurrence. A changed
+job or PR revision can bring it back. The desktop `/suggestions` picker and
+`sheprd chat suggestions` include current rail actions before reply history.
+
 When a reply ends a turn and the person's next message is obvious, such as
 committing finished work, the agent may end it with a hidden line suggesting
 that message. When two or three are each likely, it gives each on its own

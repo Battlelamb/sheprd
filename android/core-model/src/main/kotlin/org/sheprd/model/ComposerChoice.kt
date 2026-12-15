@@ -52,5 +52,49 @@ data class ComposerChoice(
             }
             shortcuts.forEach { add(ComposerChoice(Tab.Shortcuts, it.label, it.expansion, it.expansion, it)) }
         }
+
+        /** Normalized agent key used to match cached chat commands across display names and ids. */
+        fun agentCommandKey(agent: String?): String {
+            val mark = AgentMark.named(agent)
+            return if (mark == "generic") agent.orEmpty().trim().lowercase() else mark
+        }
+
+        /** Drops workspace-scoped skills (`skill:*`) when reusing commands outside the same project. */
+        fun withoutSkills(commands: List<SlashCommand>): List<SlashCommand> =
+            commands.filterNot { it.name.startsWith("skill:") }
+
+        private fun normalizedPath(path: String?): String {
+            val trimmed = path.orEmpty().trim()
+            return if (trimmed.length > 1) trimmed.trimEnd('/').ifEmpty { "/" } else trimmed
+        }
+
+        /**
+         * Splits [workspaces] into `(sameProject, otherProjects)` for [folder] and optional [repository].
+         * When no project is known yet, all workspaces stay in `otherProjects` so project-only skills
+         * are never offered blindly.
+         */
+        fun projectWorkspaces(
+            workspaces: List<Home.Workspace>,
+            folder: String?,
+            repository: NewSources.Repository? = null,
+        ): Pair<List<Home.Workspace>, List<Home.Workspace>> {
+            val target = normalizedPath(folder)
+            if (target.isEmpty() && repository == null) return emptyList<Home.Workspace>() to workspaces
+            val direct = if (target.isEmpty()) emptyList() else workspaces.filter { normalizedPath(it.cwd) == target }
+            val worktreeKeys = direct.mapNotNull { it.worktree?.key }.toSet()
+            val repoKeys = buildSet {
+                repository?.let { add("${it.host.lowercase()}/${it.owner.lowercase()}/${it.repo.lowercase()}") }
+                direct.mapNotNull { it.github }.forEach {
+                    add("${it.host.lowercase()}/${it.owner.lowercase()}/${it.name.lowercase()}")
+                }
+            }
+            val same = workspaces.filter { ws ->
+                (target.isNotEmpty() && normalizedPath(ws.cwd) == target) ||
+                    (ws.worktree?.key != null && ws.worktree.key in worktreeKeys) ||
+                    (ws.github != null && "${ws.github.host.lowercase()}/${ws.github.owner.lowercase()}/${ws.github.name.lowercase()}" in repoKeys)
+            }
+            val sameIds = same.mapTo(HashSet()) { it.id }
+            return same to workspaces.filterNot { it.id in sameIds }
+        }
     }
 }

@@ -153,6 +153,8 @@ features! {
         "features-rex-description";
     sidebar_hover_menu: SidebarHoverMenu = false, "features-sidebar-hover-menu",
         "features-sidebar-hover-menu-description";
+    virtual_pods: VirtualPods = false, "features-virtual-pods",
+        "features-virtual-pods-description";
     // keep-sorted end
 }
 

@@ -299,7 +299,17 @@ impl Context {
     /// memory unless it heard that, the entries of memory that bear on
     /// `prompt` and were not offered yet, and the current device on every
     /// identified prompt. Only the new turn changes; cached history stays put.
+    #[cfg(test)]
     pub(crate) fn before_prompt(&mut self, origin: Option<Origin>, prompt: &str) -> Option<String> {
+        self.with_pod(origin, prompt, None)
+    }
+
+    pub(crate) fn with_pod(
+        &mut self,
+        origin: Option<Origin>,
+        prompt: &str,
+        pod: Option<&str>,
+    ) -> Option<String> {
         if self.direct {
             // A finder needs its guide, and clients showing `::next` buttons
             // need the suggestion prompt on every ACP agent, including
@@ -399,7 +409,8 @@ impl Context {
         let moved = origin
             .as_ref()
             .filter(|origin| self.told.place != Some(Place::from((*origin).clone())));
-        if instructions.is_none()
+        if pod.is_none()
+            && instructions.is_none()
             && chat.is_none()
             && memory.is_none()
             && recalled.is_none()
@@ -428,6 +439,11 @@ impl Context {
                 body.push('\n');
                 body.push_str(guide);
             }
+        }
+        if let Some(pod) = pod.filter(|_| guest.is_none()) {
+            body.push('\n');
+            body.push_str(&note::escape(pod));
+            body.push('\n');
         }
         if let Some(recalled) = recalled {
             body.push('\n');

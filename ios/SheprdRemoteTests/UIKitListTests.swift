@@ -178,6 +178,109 @@ final class UIKitListTests: XCTestCase {
         XCTAssertEqual(typed.full, typed.pinned)
     }
 
+    func testStickyPromptTracksActiveTurnAndClearsWhenPromptVisible() {
+        let rows: [StickyPrompt.Row] = [
+            StickyPrompt.Row(turnId: 1, text: "First prompt", minY: 40, maxY: 100),
+            StickyPrompt.Row(turnId: 3, text: "Second prompt", minY: 400, maxY: 460),
+            StickyPrompt.Row(turnId: 4, text: "Steering prompt", minY: 460, maxY: 520),
+        ]
+        let resolve: (CGFloat) -> StickyPrompt? = { top in
+            StickyPrompt.resolve(count: rows.count, viewportTop: top) { rows[$0] }
+        }
+
+        XCTAssertNil(StickyPrompt.resolve(count: 0, viewportTop: 100) { _ in nil })
+        // Above or intersecting the first prompt -> nothing sticks.
+        XCTAssertNil(resolve(0))
+        XCTAssertNil(resolve(40))
+        XCTAssertNil(resolve(99))
+        // Inside turn 1's response -> turn 1 sticks.
+        XCTAssertEqual(resolve(100), StickyPrompt(turnId: 1, text: "First prompt"))
+        XCTAssertEqual(resolve(350), StickyPrompt(turnId: 1, text: "First prompt"))
+        // Once turn 2's prompt reaches the top edge, turn 1 clears immediately.
+        XCTAssertNil(resolve(400))
+        XCTAssertNil(resolve(459))
+        // Back-to-back steering prompt visible -> earlier prompt does not stick over it.
+        XCTAssertNil(resolve(460))
+        XCTAssertNil(resolve(519))
+        // Inside turn 2's response -> steering prompt sticks.
+        XCTAssertEqual(resolve(520), StickyPrompt(turnId: 4, text: "Steering prompt"))
+        XCTAssertEqual(resolve(900), StickyPrompt(turnId: 4, text: "Steering prompt"))
+        // Unlaid-out rows (zero height) never trigger a false pin.
+        let zeroRow = StickyPrompt.Row(turnId: 9, text: "Empty", minY: 0, maxY: 0)
+        XCTAssertNil(StickyPrompt.resolve(count: 1, viewportTop: 50) { _ in zeroRow })
+        XCTAssertEqual(PinnedPrompt.oneLine("  First line\n\nsecond\tline  "), "First line second line")
+
+        // PromptTextCache reuses cached values and prunes dropped prompts.
+        var cache = PromptTextCache()
+        let first = cache.resolve("Fix **bugs**", brief: false)
+        XCTAssertEqual(first.pinned, "Fix bugs")
+        XCTAssertEqual(cache.resolve("Fix **bugs**", brief: false).pinned, first.pinned)
+        _ = cache.resolve("Old prompt", brief: false)
+        XCTAssertEqual(cache.count, 2)
+        cache.retain([PromptTextCache.Key(text: "Fix **bugs**", isBrief: false)])
+        XCTAssertEqual(cache.count, 1)
+    }
+
+    func testStickyPromptFollowsActiveTurnAcrossScrollAndPromptsOnly() {
+        let longBody = Array(repeating: "Detailed explanation paragraph covering layout, caching, scroll behavior, and accessibility details for this turn.", count: 16).joined(separator: "\n\n")
+        var transcript = Transcript(agent: "Codex")
+        transcript.entries = [
+            Entry(id: 1, kind: .user(text: "First turn prompt", files: 0)),
+            Entry(id: 2, kind: .agent(text: longBody)),
+            Entry(id: 3, kind: .user(text: "Second turn prompt", files: 0)),
+            Entry(id: 4, kind: .agent(text: longBody)),
+        ]
+        let model = AppModel()
+        let store = ChatStore(key: .sample, sample: transcript)
+        let controller = ChatTableController(key: .sample, store: store, model: model)
+        let chrome = ChatChromeState()
+        controller.chrome = chrome
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 393, height: 640)
+        controller.viewWillAppear(false)
+        controller.view.layoutIfNeeded()
+        controller.table.layoutIfNeeded()
+
+        // Initially scrolled to the bottom of turn 2 -> turn 2's prompt sticks.
+        XCTAssertEqual(chrome.stickyPrompt, StickyPrompt(turnId: 3, text: "Second turn prompt"))
+
+        // Scrolling slightly upward inside turn 2 keeps turn 2's prompt pinned.
+        let bottomOffset = controller.table.contentOffset.y
+        controller.scrollViewWillBeginDragging(controller.table)
+        controller.table.contentOffset.y = max(0, bottomOffset - 60)
+        controller.scrollViewDidScroll(controller.table)
+        controller.scrollViewDidEndDragging(controller.table, willDecelerate: false)
+        XCTAssertEqual(chrome.stickyPrompt, StickyPrompt(turnId: 3, text: "Second turn prompt"))
+
+        // Jumping to turn 2's prompt brings it to the top and clears the sticky bar.
+        chrome.scrollToPrompt(3, animated: false)
+        controller.scrollViewDidScroll(controller.table)
+        XCTAssertNil(chrome.stickyPrompt)
+
+        // Scrolling into turn 1's response switches the sticky bar to turn 1's prompt.
+        let turn2Top = controller.table.contentOffset.y
+        controller.table.contentOffset.y = max(0, turn2Top - 250)
+        controller.scrollViewDidScroll(controller.table)
+        XCTAssertEqual(chrome.stickyPrompt, StickyPrompt(turnId: 1, text: "First turn prompt"))
+
+        // Jumping to turn 1's prompt clears the sticky bar again.
+        chrome.scrollToPrompt(1, animated: false)
+        controller.scrollViewDidScroll(controller.table)
+        XCTAssertNil(chrome.stickyPrompt)
+
+        // Enabling prompts-only mode clears the sticky bar even while scrolled.
+        controller.table.contentOffset.y = bottomOffset
+        controller.scrollViewDidScroll(controller.table)
+        XCTAssertEqual(chrome.stickyPrompt, StickyPrompt(turnId: 3, text: "Second turn prompt"))
+        var filter = TurnFilterState()
+        filter.promptsOnly = true
+        controller.configure(.init(shownTurns: 5, filter: filter, problem: nil))
+        controller.view.layoutIfNeeded()
+        controller.table.layoutIfNeeded()
+        controller.scrollViewDidScroll(controller.table)
+        XCTAssertNil(chrome.stickyPrompt)
+    }
+
     func testModelFollowerPauseSuppressesUpdatesUntilResumed() {
         let follower = ModelFollower()
         var reads = 0

@@ -16,6 +16,15 @@ sheprd-acp restore ENDPOINT  # recover the chat in its kept Herdr 2 shell
 
 `sheprd-acp --help` lists every option and key.
 
+## Virtual pods
+
+Virtual pods are off by default. Enable **Settings → Labs → Virtual pods**
+on desktop to group attached chats in a checkout and detect matching work
+in other worktrees and clones, including on connected hosts. Send `/pod` for a summary, `/pod off` to withdraw or `/pod on` to resume. The host exposes
+`sheprd-acp pod status`, `pod groups`, `pod plan PATH [SYMBOL]` and `pod staged`.
+See [virtual pods](../../docs/cli.md#virtual-pods) for scope,
+privacy and the limits of attribution.
+
 ## Scripted chats for recordings
 
 From the repository root, start a scripted chat in a terminal pane:

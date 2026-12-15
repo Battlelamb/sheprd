@@ -126,6 +126,19 @@ class NextStepTests {
         assertEquals("Use `::next` lines", AgentMessage.rowLine("Use `::next` lines"))
     }
 
+    @Test
+    fun liveHintsChangeWithoutAnotherReply() {
+        val chat = idle(agent(2, "Done."))
+        val failed = Recommendations(listOf(Recommendations.Hint("job", "Fix CI", "Fix CI")), false)
+        val shortcuts = TextShortcuts(listOf(TextShortcut("ci", "Fix CI", "Repair checks")))
+        assertEquals("shortcut:ci", NextStep.shown(chat, true, live = failed, shortcuts = shortcuts)?.text)
+        assertNull(NextStep.shown(chat, true, live = failed, hidden = setOf("job")))
+        assertEquals("Fix CI", NextStep.shown(chat, true, dismissedEntry = 2, live = failed, hidden = setOf("old"))?.text)
+        val reply = idle(agent(2, "Done.\n::next Fix CI\n::next A\n::next B"))
+        assertEquals(listOf("Fix CI", "A", "B"), NextStep.shown(reply, true, live = failed)?.suggestions)
+        assertEquals(listOf("A", "B"), NextStep.shown(reply, true, live = Recommendations(emptyList(), true))?.suggestions)
+    }
+
     private fun agent(id: Long, text: String) = Entry(id, EntryKind.Agent(text))
     private fun user(id: Long, text: String) = Entry(id, EntryKind.User(text))
     private fun tool(id: Long) = Entry(id, EntryKind.ToolEntry(callId = "c$id", title = "Run tests"))

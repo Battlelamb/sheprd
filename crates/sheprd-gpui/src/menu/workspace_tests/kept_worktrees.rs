@@ -488,3 +488,63 @@ fn a_chat_checkout_is_kept_in_the_background_without_a_shell(cx: &mut TestAppCon
         })
     });
 }
+
+#[gpui::test]
+fn approving_kept_deletion_hides_modal_shows_loading_and_arms_force_when_dirty(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx, id) = window(cx, LINKED, Some(true));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_workspace_dialog_for(
+                &id,
+                WorkspaceAction::DeleteWorktree,
+                gpui::Point::default(),
+                window,
+                cx,
+            );
+            view.menu.deletion = Some(Deletion {
+                path: Some(LINKED.into()),
+                archive: ArchiveCheck::Read(None),
+                ..Deletion::new(None, false)
+            });
+            view.submit_workspace_dialog(window, cx);
+            assert_eq!(view.menu.page, None, "modal hides immediately on approval");
+            assert_eq!(view.kept_removals.len(), 1);
+            assert!(view.kept_removals[0].pending.is_some());
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-panel").is_none());
+    assert!(cx.debug_bounds("worktree-removing").is_some());
+
+    // Simulate Git refusing the checkout as dirty after the dialog closed.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let request = view.kept_removals[0].pending.clone().unwrap();
+            view.kept_worktree_done.clear();
+            view.kept_worktree_done.push(KeptDone::Removed {
+                target: view.endpoints[0].connection.target.clone(),
+                scope: crate::browser::scope(&view.endpoints[0]),
+                request,
+                workspace: id.clone(),
+                result: Err(sheprd_remote::work::Error::Dirty.into()),
+            });
+            view.poll_kept_worktree(window, cx);
+            assert!(view.menu.page.is_none());
+            assert!(view.local_error.is_some());
+            assert!(view.is_kept_workspace(&id));
+            // Reopening the delete modal arms force so the user can discard changes.
+            view.open_workspace_dialog_for(
+                &id,
+                WorkspaceAction::DeleteWorktree,
+                gpui::Point::default(),
+                window,
+                cx,
+            );
+            assert!(view.menu.deletion.as_ref().unwrap().force);
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("worktree-removing").is_none());
+}

@@ -121,6 +121,56 @@ async function check(browser, [width, userAgent, platform, panel]) {
     await find("#tab-teleport").click();
     assert(await find("#panel-teleport").isVisible());
   }
+  // Unlike the home page, the relay page references root-relative assets.
+  // Serve those from the checkout as well when running without an HTTP server.
+  const relay = new URL("/relay/index.html", home.startsWith("file:") ? "https://site.test" : home);
+  if (home.startsWith("file:")) {
+    await page.route("https://site.test/**", route => {
+      const file = new URL(route.request().url()).pathname;
+      return route.fulfill({ path: path.join(__dirname, "../site", file) });
+    });
+  }
+  await page.goto(relay.href);
+  async function followRelayLink(target) {
+    await find(`.tf-hero a[href="#${target}"]`).click();
+    assert.equal(new URL(page.url()).hash, "#" + target);
+    const heading = await find(`#${target} h2, h3#${target}`).first().boundingBox();
+    const header = await find(".masthead").boundingBox();
+    assert(heading.y >= Math.max(0, header.y + header.height) && heading.y < page.viewportSize().height, target);
+  }
+  await followRelayLink("security");
+  await capture("relay-design", "#security");
+  const [desktop, relayNode, phone] = await find(".rd-path .rd-peer").evaluateAll(peers =>
+    peers.map(peer => peer.getBoundingClientRect().toJSON()));
+  if (width <= 816) {
+    assert(desktop.bottom < relayNode.top && relayNode.bottom < phone.top, `stacked relay path at ${width}`);
+  } else {
+    assert(desktop.right < relayNode.left && relayNode.right < phone.left, `horizontal relay path at ${width}`);
+  }
+  if (screenshots) await find(".rd-tunnel").first().screenshot({ path: path.join(screenshots, `tunnel-${width}.png`) });
+  await followRelayLink("sessions");
+  await capture("relay-sessions", "#sessions");
+  const streams = find(".rd-quic li");
+  const sockets = find(".rd-sockets li");
+  assert.deepEqual(await streams.allTextContents(), ["Terminal", "File transfer", "Chat"]);
+  assert.deepEqual(await sockets.allTextContents(), await streams.allTextContents());
+  // Each stream should line up with its matching socket, even when stacked.
+  const axis = width <= 816 ? "x" : "y";
+  for (const [i, stream] of (await streams.all()).entries()) {
+    const start = await stream.boundingBox();
+    const end = await sockets.nth(i).boundingBox();
+    assert(Math.abs(start[axis] - end[axis]) < 1, `session ${i} at ${width}`);
+  }
+  if (screenshots) await find(".rd-multiplex").screenshot({ path: path.join(screenshots, `sessions-${width}.png`) });
+  await followRelayLink("settings");
+  for (const summary of await find("#security summary").all()) {
+    await summary.press("Enter");
+    assert(await summary.evaluate(el => el.parentElement.open));
+  }
+  await capture("relay-settings", "#settings");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await followRelayLink("deploy");
+  await followRelayLink("clients");
   assert.deepEqual(errors, []);
   await page.close();
   console.log(width, platform, "passed");

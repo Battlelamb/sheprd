@@ -7,7 +7,7 @@ platforms: macOS, Linux, Windows
 
 # Relays
 
-A relay joins your phone, or another Sheprd, to your computer when they have no direct path: different networks, no Tailscale, a hotel Wi-Fi in between. Everything that crosses it is end-to-end encrypted, so a relay sees only ciphertext, timing, and sizes; it can never read your chats or terminals, and it keeps nothing on disk.
+A relay joins your phone, or another Sheprd, to your computer when they have no direct path: different networks, no Tailscale, a hotel Wi-Fi in between. Sheprd encrypts paired sessions end to end. The relay sees network addresses, public keys, timing and sizes, but cannot read your chats or terminals.
 
 Phones also keep reaching your computer [directly or over Tailscale](remote-control.md); a relay is only the path they take when that fails.
 
@@ -112,9 +112,15 @@ doctl compute ssh sheprd-relay-fra1 --ssh-command 'cat /root/sheprd-relay-login.
 
 Without an SSH key, open the droplet in DigitalOcean and choose **Access > Launch Droplet Console**. `https://ADDRESS/healthz` answers `ok`, for an uptime check.
 
+## Sessions and shared links
+
+One app can have several [sessions](https://sheprd.org/relay/#sessions) on one relay. A desktop can keep one QUIC connection open while a phone uses a separate WebSocket for each session. The dashboard counts sessions, not just devices.
+
+The relay does not record live sessions. With the optional browser viewer enabled, a live invitation lasts only while its publisher is connected and the invitation is valid. An **encrypted snapshot** can still be read after the computer goes offline. It stays in relay memory until expiry, early deletion or a relay restart. Any preview image is public. See [storage and limits](https://sheprd.org/relay/#settings) to configure these features.
+
 ## Update or remove a relay
 
-To move a droplet to the newest signed relay, run its start script again; it verifies the image before changing anything. Open sessions drop, and computers and phones reconnect within seconds:
+To move a droplet to the newest signed relay, run its start script again; it verifies the image before changing anything. Restarting ends open sessions and removes snapshots. Computers and phones reconnect, but snapshot links must be shared again:
 
 ```sh
 doctl compute ssh sheprd-relay-fra1 --ssh-command /opt/sheprd-relay/start.sh

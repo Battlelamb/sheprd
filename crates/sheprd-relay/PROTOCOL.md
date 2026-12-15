@@ -296,10 +296,13 @@ idle timeout unless a peer sends bytes in it.
 
 ## Static snapshots
 
-When `--share-viewer on` and `--max-static-share-duration` is not `off`, the
-relay holds end-to-end encrypted static session snapshots in memory so shared
-links remain readable after the owner's computer disconnects. Nothing is written
-to disk and restarting the relay drops all snapshots.
+With the viewer active (`--share-viewer on`, a public host and QUIC), the
+relay can hold explicitly published, end-to-end encrypted session snapshots in
+memory. Unlike live invitations, snapshots remain readable after the owner
+disconnects. No snapshot is written to disk and a restart removes them all.
+`--max-static-share-duration off` or `--max-static-share-bytes 0` disables
+snapshots without disabling the viewer. Check `static_share_max_secs` before
+publishing.
 
 - **Publishing (`0x03` over QUIC):** The client sends the 16-byte snapshot id,
   `SHA-256("sheprd-relay/static-delete/v1\0" ‖ delete_token)` (32 bytes), a
@@ -462,14 +465,19 @@ Defaults; an operator may change them. A test relay may use shorter ones.
 | Listener silence | 60 s | listener dropped (4408) |
 | Relay pings a listener | every 25 s, or a third of the silence limit if shorter | — |
 | Accept timeout | 10 s | the dial hears `timeout` |
-| Sessions per dial key | 4 | `busy` |
+| Sessions per dial key across routes | 4 (16 for named keys on a private relay) | `busy` |
 | Sessions per route | 32 | `busy` |
-| Browsers' sessions per listener | 64 | the browser is closed |
+| Browsers' web share sessions per listener | 16 | the browser is closed |
 | Browsers' connections per address | 240 a minute, 60 at once | the browser is closed |
 | DNS-01 value lifetime | 10 min | no longer served |
 | Bandwidth per session | 4 MiB/s each way | throttled, not closed |
 | QUIC idle timeout | 60 s | connection closed |
 | QUIC streams per connection | 64 open | the next stream waits until one closes |
+
+Pending dials count against session limits. On a relay requiring a listen
+token, the per-key limit for a key named in `dial_keys` is the larger of
+`max-sessions-per-key` and half `max-sessions-per-route` rounded down.
+Pairing keys use `max-sessions-per-key` on all relays.
 
 Per-address limits on connections, dials, and listens also apply; a client
 that hits one gets `limited`, 429, or 503, and should back off and retry.
@@ -499,7 +507,10 @@ timing of every chunk it carries.
 It does not see: session content, if the peers encrypt end to end (which
 they must: the relay, and anyone who takes it over, can read and change
 whatever is not); the peers' end-to-end identities; or anything a peer does
-not send it. It stores nothing on disk and keeps nothing across a restart.
+not send it. Registrations, live sessions and snapshots never survive a
+restart. Operators can keep the relay's QUIC certificate and private key on
+disk to preserve its pin. Optional link-preview PNGs are public, unlike the
+sealed invitation or snapshot they accompany.
 
 Route and session ids travel in URL paths (`/v1/dial/{route}`,
 `/v1/accept/{session}`), so a proxy in front of a relay may log them.

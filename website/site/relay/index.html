@@ -41,7 +41,183 @@
     <h1 id="rd-h">Connect two peers.</h1>
     <p class="dek">Let a phone reach a desktop or a dashboard reach a device behind NAT. Run your own relay without a database, user accounts or the Sheprd app.</p>
     <p class="cta"><a class="btn" href="#deploy">Deploy a relay</a> <a class="btn btn-ghost" href="#clients">Build an application</a></p>
-    <p class="tf-phone"><a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/PROTOCOL.md">Read the protocol</a> · <a href="/docs/relays/">Use a relay with Sheprd</a></p>
+    <p class="tf-phone"><a href="#security">Security and design</a> · <a href="#sessions">Sessions</a> · <a href="#settings">Storage and limits</a> · <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/PROTOCOL.md">Protocol</a> · <a href="/docs/relays/">Use with Sheprd</a></p>
+  </section>
+
+  <section id="security" class="rd-design" aria-labelledby="rd-security-title">
+    <p class="kicker">Security comes first</p>
+    <h2 id="rd-security-title">What if the relay is compromised?</h2>
+    <p>We built Sheprd Relay so you could reach your desktop from your phone without opening an inbound port or giving a server access to your terminal.</p>
+    <p><strong>Paired devices authenticate each other and encrypt the session end to end.</strong> A compromised relay can interrupt the connection, but it can’t read your terminal or forge commands your desktop will accept. The operator can still see network addresses, public keys, traffic sizes and timing.</p>
+    <figure class="rd-tunnel" aria-labelledby="rd-tunnel-title">
+      <div class="rd-tunnel-title" id="rd-tunnel-title">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>
+        </svg>
+        End-to-end encrypted session
+      </div>
+      <div class="rd-path">
+        <div class="rd-peer">
+          <svg id="rd-desktop" aria-hidden="true" viewBox="0 0 64 52">
+            <rect x="5" y="4" width="54" height="35" rx="4"/><path d="M32 39v8m-12 0h24"/>
+            <path class="signal" d="M17 15l7 6-7 6m13 0h12"/>
+          </svg>
+          <strong>Desktop</strong>Listener
+        </div>
+        <div class="rd-hop">QUIC</div>
+        <div class="rd-peer">
+          <svg id="rd-server" aria-hidden="true" viewBox="0 0 64 52">
+            <rect x="8" y="7" width="48" height="16" rx="4"/><rect x="8" y="29" width="48" height="16" rx="4"/>
+            <path d="M17 15h2m6 0h2M17 37h2m6 0h2"/><path class="signal" d="M41 15h6m-6 22h6"/>
+          </svg>
+          <strong>Relay</strong>Forwards ciphertext
+        </div>
+        <div class="rd-hop">WebSocket over TLS</div>
+        <div class="rd-peer">
+          <svg id="rd-phone" aria-hidden="true" viewBox="0 0 64 52">
+            <rect x="19" y="2" width="26" height="48" rx="5"/><path d="M29 7h6m-5 37h4"/>
+            <path class="signal" d="M25 26l5 5 9-11"/>
+          </svg>
+          <strong>Phone</strong>Dialer
+        </div>
+      </div>
+      <figcaption>Both connections end at the relay. Only the desktop and phone hold the end-to-end session keys.</figcaption>
+    </figure>
+
+    <p class="rd-boundary"><strong>Building your own app?</strong> TLS ends at the relay. You must authenticate the other peer and encrypt the stream end to end. The operator can read or change any plaintext you send.</p>
+
+    <h3 id="primitives">The four primitives</h3>
+    <ol class="rd-primitives" aria-labelledby="primitives">
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 80 48">
+          <rect x="5" y="6" width="44" height="30" rx="4"/><path d="M27 36v6m-9 0h18"/>
+          <path class="signal" d="M16 16l5 5-5 5m10 0h8m23-11a9 9 0 0 1 0 12m6-18a17 17 0 0 1 0 24"/>
+        </svg>
+        <h4>Listener</h4>
+        <p>The desktop opens an outbound connection and proves it holds a P-256 private key. It lists the public keys allowed to dial. The list starts empty.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 80 48">
+          <circle cx="12" cy="24" r="7"/><path d="M19 24h15v5m-6-5v4"/>
+          <path class="signal" d="M40 24h9m-4-4 4 4-4 4m14-14-4 20m15-20-4 20M54 20h19m-21 8h19"/>
+        </svg>
+        <h4>Route</h4>
+        <p>The SHA-256 hash of the desktop’s public key is its address. The phone can find it after an IP change. Knowing the address alone grants no access.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 80 48">
+          <rect x="9" y="4" width="22" height="40" rx="4"/><path d="M17 9h6m-5 30h4"/>
+          <path class="signal" d="M39 24h9l4-7 5 14 4-7h12m-5-5 5 5-5 5"/>
+        </svg>
+        <h4>Dialer</h4>
+        <p>The phone proves it holds an allowed key. An unknown key gets the same <code>offline</code> answer as an absent desktop, so a stranger can’t tell whether it’s online.</p>
+      </li>
+      <li>
+        <svg aria-hidden="true" viewBox="0 0 80 48">
+          <circle cx="8" cy="25" r="4"/><circle cx="72" cy="25" r="4"/><path d="M12 25h15m26 0h15"/>
+          <g class="signal"><rect x="27" y="18" width="26" height="20" rx="3"/><path d="M33 18v-4a7 7 0 0 1 14 0v4m-7 8v5"/></g>
+        </svg>
+        <h4>Session</h4>
+        <p>Once the desktop accepts, the relay joins two byte streams. Sheprd runs a separate encrypted tunnel inside that stream. Its keys stay on the devices.</p>
+      </li>
+    </ol>
+
+    <h3 id="sessions">One app, three sessions</h3>
+    <p>Imagine opening a terminal, a file transfer and a chat from the same phone. The desktop registers once. The phone dials the same route three times with the same key. Each dial gets its own stream of bytes, so closing the transfer leaves the terminal and chat running.</p>
+    <p>A <strong>connection</strong> links one device to the relay. A <strong>session</strong> links two devices through it. Here the desktop uses QUIC and the phone uses WebSockets.</p>
+    <figure class="rd-tunnel rd-multiplex" aria-labelledby="sessions">
+      <div class="rd-mux-path">
+        <div class="rd-peer">
+          <svg aria-hidden="true" viewBox="0 0 64 52"><use href="#rd-desktop"/></svg>
+          <strong>Desktop</strong>Listener
+        </div>
+        <div class="rd-links rd-quic">
+          <strong>1 QUIC connection</strong>
+          <ul aria-label="Session streams">
+            <li>Terminal</li>
+            <li>File transfer</li>
+            <li>Chat</li>
+          </ul>
+        </div>
+        <div class="rd-peer">
+          <svg aria-hidden="true" viewBox="0 0 64 52"><use href="#rd-server"/></svg>
+          <strong>Relay</strong>Forwards ciphertext
+        </div>
+        <div class="rd-links rd-sockets">
+          <strong>3 WebSockets</strong>
+          <ul aria-label="Separate connections">
+            <li>Terminal</li>
+            <li>File transfer</li>
+            <li>Chat</li>
+          </ul>
+        </div>
+        <div class="rd-peer">
+          <svg aria-hidden="true" viewBox="0 0 64 52"><use href="#rd-phone"/></svg>
+          <strong>Phone</strong>Dialer
+        </div>
+      </div>
+      <figcaption>Each session has its own stream. The desktop also keeps a control stream open on the same QUIC connection.</figcaption>
+    </figure>
+    <details>
+      <summary>How does each session open?</summary>
+      <p><strong>QUIC:</strong> The desktop keeps a control stream open. The phone can reuse its own connection to open a new stream for each dial. After checking the dial key, the relay opens a matching stream on the desktop’s connection. Losing a QUIC connection ends all streams on it.</p>
+      <p><strong>WebSockets:</strong> The desktop keeps one socket open for incoming calls. Each dial opens a new socket on the phone. The relay sends a one-time session ID to the desktop, which opens a separate socket to accept. With both ends on WebSockets, three sessions use four desktop sockets and three phone sockets.</p>
+      <p>Either way, the peers authenticate each other and establish fresh encryption keys inside each session.</p>
+    </details>
+    <details>
+      <summary>Can one app listen on several routes or relays?</summary>
+      <p>Yes. Give each independently reachable instance its own listener key. Reusing the same key on the same relay replaces the old listener. You can also register the same route on several relays for redundancy. Each relay is independent: both peers must meet on the same one.</p>
+    </details>
+    <details>
+      <summary>What survives a disconnect or restart?</summary>
+      <p>The route address stays the same if the desktop keeps its private key. Losing the control channel removes the registration and its permissions, so new dials stop. Existing device sessions can continue if their data connections stay open.</p>
+      <p>A relay restart ends every session. The desktop registers again and resends its list of allowed keys. The phone must redial and establish a new encrypted session. The relay has no backlog to replay. The Docker setup keeps the relay’s own QUIC certificate on disk so its pin stays stable.</p>
+    </details>
+
+    <h3>Why we built it this way</h3>
+    <details>
+      <summary>Why separate access from encryption?</summary>
+      <p>A private relay’s listen token controls who can register a listener. The listener decides who can dial. Neither check can protect messages from a dishonest relay, so Sheprd verifies the paired device again inside the stream.</p>
+      <p>For paired sessions, Sheprd combines X25519 and ML-KEM-768 in a Noise handshake, so the session key doesn’t depend on either algorithm alone. The <a href="https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-tunnel">tunnel implementation</a> is separate from the relay, so other apps can use their own end-to-end protocol.</p>
+    </details>
+    <details>
+      <summary>Why use public keys instead of accounts?</summary>
+      <p>A device can prove it owns a key without sending the private key to the relay. We chose P-256 because browsers, Apple devices and Android support it. Each WebSocket proof covers a fresh challenge and the relay’s name, so a recorded signature won’t work on a new connection or at a different relay.</p>
+    </details>
+    <details>
+      <summary>Why keep permissions in memory?</summary>
+      <p>The listener is the source of truth. Removing a phone’s key ends its active sessions, and there’s no central device directory to keep in sync.</p>
+      <p>The relay’s own logs omit peer addresses, routes and payloads. A reverse proxy can still log request paths. See <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/PROTOCOL.md#what-the-relay-sees">what the relay sees</a>, including the exceptions for optional install links.</p>
+    </details>
+    <details>
+      <summary>Why support both QUIC and WebSockets?</summary>
+      <p>QUIC carries several independent sessions on one connection. A lost packet on one stream needn’t stall the others. WebSockets over HTTPS work on networks that block UDP. A phone can use WebSockets while the desktop uses QUIC, without changing the encryption between them.</p>
+    </details>
+    <details>
+      <summary>How do we limit the impact of abuse?</summary>
+      <p>The <a href="https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-relay/src">Rust server</a> caps connections, sessions, frame sizes and bandwidth so one peer can’t consume unbounded resources. The container runs as a non-root user. The DigitalOcean installer checks the image signature and runs the exact digest it verified.</p>
+      <p>These limits protect the relay process. They can’t stop a flood from saturating the host’s network link. See the <a href="https://github.com/sheprd-labs/sheprd/tree/main/deploy/relay#limits">operator limits</a>.</p>
+    </details>
+
+    <h3 id="settings">Storage and limits</h3>
+    <p><strong>Live sessions aren’t recorded.</strong> If you want a shared link to work while the desktop sleeps, your app can explicitly publish an encrypted snapshot. The relay holds it in memory until it expires, the publisher deletes it or the relay restarts. It’s a read-only copy, not a session you can resume.</p>
+    <details>
+      <summary>Enable live links or static snapshots</summary>
+      <p>The browser viewer is off by default. With QUIC and a public hostname configured, set <code>RELAY_SHARE_VIEWER=on</code> to enable it. Live invitations disappear when the listener disconnects. For live links only, set <code>RELAY_MAX_STATIC_SHARE_DURATION</code> to <code>off</code>.</p>
+      <p>For snapshots, the maximum lifetime defaults to one hour on an open relay and 24 hours on a private one. Set a duration such as <code>2h</code> or <code>3d</code>, up to seven days. Each encrypted upload is limited to 1 MiB. Optional PNG previews are public, so keep sensitive data out of them.</p>
+      <p><code>RELAY_MAX_STATIC_SHARE_BYTES</code> sets the total memory budget for snapshots and previews, 64 MiB by default. Check <code>/v1/info</code> for <code>static_share_max_secs</code> before uploading. If the field is missing, the relay doesn’t accept snapshots.</p>
+    </details>
+    <details>
+      <summary>Control access and simultaneous sessions</summary>
+      <p><code>RELAY_LISTEN_TOKEN</code> makes the relay private. Use <code>RELAY_LISTEN_TOKEN_FILE</code> instead to revoke individual listeners. Neither setting replaces the list of allowed dial keys.</p>
+      <p>By default, each route has 32 slots. One dial key can use four slots across the whole relay, or 16 for a paired device on a private relay. Waiting dials count. Once a limit is reached, new dials return <code>busy</code>. On private relays, the higher of <code>RELAY_MAX_SESSIONS_PER_KEY</code> and half of <code>RELAY_MAX_SESSIONS_PER_ROUTE</code> applies to paired devices.</p>
+    </details>
+    <details>
+      <summary>Set timeouts and bandwidth</summary>
+      <p><code>RELAY_IDLE_TIMEOUT</code> closes a silent session after five minutes by default. WebSocket pings count as activity. QUIC keepalives only keep the connection alive. <code>RELAY_MAX_SESSION_DURATION</code> ends even busy sessions after 24 hours by default.</p>
+      <p>By default, <code>RELAY_SESSION_BANDWIDTH</code> allows 4 MiB/s per session and <code>RELAY_TOTAL_BANDWIDTH</code> allows 64 MiB/s across all sessions, in each direction. Set either to <code>0</code> to remove that throttle.</p>
+    </details>
+    <p>Set these variables in the relay’s <code>.env</code> file when using Docker Compose. See the <a href="https://github.com/sheprd-labs/sheprd/tree/main/deploy/relay#limits">operator guide</a> for defaults and examples.</p>
   </section>
 
   <section class="rd-manual" id="deploy">
@@ -122,8 +298,7 @@
 
   <section class="rd-manual" id="clients">
     <h2>Build an application</h2>
-    <p>The listener registers a route and names the public keys allowed to dial it. A dialer connects to that route. The relay forwards a stream of bytes, not a network interface, public HTTP endpoint or TURN allocation.</p>
-    <p><strong>Encrypt the stream inside your app.</strong> TLS ends at the relay. The operator sees addresses, routing keys, sizes and timing, and can read or change any plaintext you send.</p>
+    <p>Pair your devices over a trusted channel. Exchange the route, the dialer’s public key and separate keys for <a href="#security">end-to-end encryption</a>. Only the listener needs a private relay’s listen token.</p>
     <p>Start with the <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/CLIENTS.md#rust-encrypted-round-trip">Rust encrypted echo</a>. It runs both peers and a local relay, with no cloud account.</p>
     <p>Dial a Rust listener from <a href="https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-relay/swift">Swift</a>, <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/CLIENTS.md#typescript-browser-or-node-24">TypeScript</a> or <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/CLIENTS.md#kotlin-jvm-or-android">Kotlin</a>. For another language, check your implementation against the <a href="https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-relay/vectors">protocol vectors</a>.</p>
   </section>

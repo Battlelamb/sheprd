@@ -2,6 +2,8 @@ name: Relay distribution
 
 on:
   pull_request:
+    # ready_for_review starts the run a draft skipped.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/relay-release.yml'
       - 'crates/sheprd-relay/**'
@@ -28,6 +30,7 @@ concurrency:
 
 jobs:
   clients:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -68,6 +71,7 @@ jobs:
         run: cargo publish --dry-run --locked --no-verify -p sheprd-relay --registry crates-io
 
   swift:
+    if: github.event.pull_request.draft != true
     runs-on: macos-15
     timeout-minutes: 10
     permissions:

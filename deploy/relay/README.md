@@ -276,30 +276,79 @@ UDP, needs the relay's public name, which proofs are checked against:
 
 ## Limits
 
-Defaults suit a 1 GB droplet. Change them in `.env`; `sheprd-relay --help`
-lists every one.
+Defaults suit a 1 GB droplet. Change them in `.env` and recreate the relay
+container with `docker compose up -d` (on a droplet, run `start.sh` instead).
+Recreating it disconnects clients and clears snapshots. `sheprd-relay --help`
+lists every option. Flags override environment variables.
 
 | Variable | Default |
 | --- | --- |
 | `RELAY_MAX_CONNECTIONS` | 10000 |
 | `RELAY_MAX_CONNECTIONS_PER_IP` | 64 |
 | `RELAY_MAX_LISTENERS` | 5000 |
-| `RELAY_MAX_SESSIONS` | 5000 |
-| `RELAY_MAX_SESSIONS_PER_ROUTE` | 32 |
-| `RELAY_SESSION_BANDWIDTH` | 4MiB (per second, each way) |
-| `RELAY_TOTAL_BANDWIDTH` | 0 (unlimited) |
-| `RELAY_IDLE_TIMEOUT` | 5m |
-| `RELAY_MAX_SESSION_DURATION` | 24h |
+| `RELAY_MAX_LISTENERS_PER_IP` | 16 |
+| `RELAY_MAX_SESSIONS` | 5000 (includes waiting dials) |
+| `RELAY_MAX_SESSIONS_PER_IP` | 64 per dialing IPv4 address or IPv6 /64 |
+| `RELAY_MAX_SESSIONS_PER_ROUTE` | 32 shared by all devices dialing one listener |
+| `RELAY_MAX_SESSIONS_PER_KEY` | 4 across the relay; 16 for a paired key on a private relay with default limits (see below) |
+| `RELAY_SESSION_BANDWIDTH` | `4MiB` per second, each way; `0` disables this throttle |
+| `RELAY_TOTAL_BANDWIDTH` | `64MiB` per second, each way; `0` disables this throttle |
+| `RELAY_ACCEPT_TIMEOUT` | `10s` for a listener to accept a dial |
+| `RELAY_IDLE_TIMEOUT` | `5m` without session activity |
+| `RELAY_MAX_SESSION_DURATION` | `24h` even with activity; pairing sessions have a separate 10-minute ceiling |
+| `RELAY_SHARE_VIEWER` | `off`; requires `RELAY_PUBLIC_HOST` and QUIC |
 | `RELAY_MAX_STATIC_SHARE_DURATION` | `1h` on public relays (no listen token), `24h` on private relays (listen token set); `off` disables static snapshots; ceiling `7d` |
 | `RELAY_MAX_STATIC_SHARE_BYTES` | `64MiB` (total in-memory budget for encrypted static snapshots; ceiling `1GiB`) |
 | `RELAY_LISTEN_TOKEN` | unset: any computer may listen; droplets from `create-droplet.sh` or sheprd.org/relay get their own |
 
+### Sizing for multiple sessions
+
+Count sessions separately from connections. A single QUIC connection can
+carry several streams. On WebSockets each dial uses a new socket and the
+listener opens a matching socket in addition to its control channel.
+
+The relay counts a dial key's open sessions and pending dials **across all
+routes**. For example, two sessions to one desktop and two to another use up
+one key's default allowance on an open relay. A fifth dial returns `busy`
+even if the destination has spare slots. On a token-protected relay, an
+explicitly allowed key gets the larger of `RELAY_MAX_SESSIONS_PER_KEY` and
+half `RELAY_MAX_SESSIONS_PER_ROUTE`, rounded down. Pairing keys use the base
+limit. The route, IP and relay-wide limits still apply independently.
+
+## Live links and static snapshots
+
+The relay never automatically records a session. The browser viewer is opt-in
+and separate from [web shares](#web-shares). To allow live invitations and
+let publishers upload **encrypted, read-only snapshots** for up to two hours,
+add these settings to `.env` on a QUIC-enabled relay with a public hostname:
+
+```dotenv
+RELAY_SHARE_VIEWER=on
+RELAY_MAX_STATIC_SHARE_DURATION=2h
+RELAY_MAX_STATIC_SHARE_BYTES=64MiB
+```
+
+Set the duration to `off` or the byte budget to `0` to keep live links but
+disable snapshots. Check `https://HOST/v1/info`: `share_viewer` indicates
+whether the viewer is active, and `static_share_max_secs` gives the ceiling
+in seconds (`7200` above). The field is absent when snapshots are disabled.
+
+- A live invitation is tied to a listener. Disconnecting or replacing the
+  listener removes the invitation and its preview.
+- A snapshot survives the publisher going offline, but only in this relay's
+  memory. The publisher chooses an expiry within the limit and can delete it
+  sooner. Restarting the relay removes all snapshots. Nothing is replicated
+  to another relay. This is not a backup service.
+- The budget covers all snapshots and their preview cards. Each encrypted
+  payload is at most 1 MiB. A separate optional PNG card (up to 384 KiB) is
+  **public**. Per-address quotas also apply. A browser trusts the relay
+  origin to deliver the viewer code; only enable it on an origin you trust.
+
 ## Who may use it
 
-There is nothing to authorize. Each computer tells the relay which of its
-paired devices may dial it, and only while it is connected; everyone else
-hears "offline". When a computer disconnects, its keys go with it, and the
-relay keeps nothing on disk.
+Each listener names the devices allowed to dial it. Other devices hear
+"offline". Registration and the allowed keys live in memory only while the
+listener is connected. Clients keep their own private keys.
 
 To keep a relay to your own computers, set `RELAY_LISTEN_TOKEN` (16+
 characters) and give it to them; dialers never need it. The relay itself
@@ -474,5 +523,6 @@ Older bootstraps already accept the monorepo signer. No migration is needed.
 If the login script also trusts the former proposed second signer, narrow the
 identity expression in `/opt/sheprd-relay/start.sh` to the one above.
 
-Restarting drops open sessions. Computers listen again within seconds and
-clients reconnect; nothing is lost because nothing is stored.
+Restarting drops open sessions, live invitations and any static snapshots.
+Sheprd reconnects and registers its keys again. Keep the `quic/` directory
+so the relay presents the same certificate pin after the restart.

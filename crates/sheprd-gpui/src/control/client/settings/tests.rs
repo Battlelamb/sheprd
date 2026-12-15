@@ -82,6 +82,23 @@ fn update_states_say_what_to_do() {
         text::update("error", None, Some("offline")),
         "The last update check failed: offline"
     );
+    let clis = text::cli_updates(
+        true,
+        false,
+        &[crate::control::protocol::settings::CliUpdateAgentInfo {
+            agent: "codex".into(),
+            name: "Codex".into(),
+            state: "updated".into(),
+            version: Some("0.178.0".into()),
+            previous: Some("0.174.0".into()),
+            method: Some("mise".into()),
+            detail: None,
+        }],
+    );
+    assert!(clis.contains("Agent CLI auto-update: on"));
+    assert!(clis.contains("Codex"));
+    assert!(clis.contains("0.178.0"));
+    assert!(clis.contains("[mise]"));
 }
 
 #[test]

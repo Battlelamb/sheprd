@@ -8,6 +8,7 @@
 pub mod auth;
 mod error;
 pub mod install;
+pub mod update;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

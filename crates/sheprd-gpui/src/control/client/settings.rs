@@ -164,6 +164,8 @@ pub(super) fn update(command: UpdateCommand, context: &Context) -> crate::Result
         UpdateCommand::Status => SettingsOp::Update,
         UpdateCommand::Check => SettingsOp::CheckUpdate,
         UpdateCommand::Install { confirmed } => SettingsOp::InstallUpdate { confirmed },
+        UpdateCommand::Clis { run: false, .. } => SettingsOp::CliUpdates,
+        UpdateCommand::Clis { run: true, agent } => SettingsOp::RunCliUpdates { agent },
     };
     match settings(context, op)? {
         Reply::Update {
@@ -174,6 +176,20 @@ pub(super) fn update(command: UpdateCommand, context: &Context) -> crate::Result
         } => Output::data(
             text::update(&state, latest.as_deref(), detail.as_deref()),
             &json!({ "state": state, "latest": latest, "current": current, "detail": detail }),
+        ),
+        Reply::CliUpdates {
+            auto_update,
+            running,
+            last_check_secs_ago,
+            agents,
+        } => Output::data(
+            text::cli_updates(auto_update, running, &agents),
+            &json!({
+                "auto_update": auto_update,
+                "running": running,
+                "last_check_secs_ago": last_check_secs_ago,
+                "agents": agents,
+            }),
         ),
         reply => Err(unexpected(Response::Settings { reply })),
     }

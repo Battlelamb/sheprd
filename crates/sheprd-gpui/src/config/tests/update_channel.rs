@@ -90,3 +90,43 @@ fn auto_update_defaults_to_on_and_saves_in_place() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn auto_update_clis_defaults_to_on_and_saves_in_place() -> anyhow::Result<()> {
+    for config in [Config::parse("")?, Config::parse(DEFAULT_CONFIG)?] {
+        assert!(config.updates.auto_update_clis);
+    }
+    assert!(
+        !Config::parse("[updates]\nauto_update_clis = false\n")?
+            .updates
+            .auto_update_clis
+    );
+    assert!(
+        Config::parse("[updates]\nauto_update_clis = true\n")?
+            .updates
+            .auto_update_clis
+    );
+    assert!(Config::parse("[updates]\nauto_update_clis = 'yes'\n").is_err());
+
+    let temp = TempDirectory::new()?;
+    let path = temp.0.join("config.toml");
+    let original = "theme = 'Nord' # keep\n[updates]\nauto_update_clis = true # clis\n";
+    fs::write(&path, original)?;
+    Config::save_preference_path(Preference::AutoUpdateClis(false), &path)?;
+    assert_eq!(
+        fs::read_to_string(&path)?,
+        original.replace("true", "false")
+    );
+    assert!(
+        !Config::parse(&fs::read_to_string(&path)?)?
+            .updates
+            .auto_update_clis
+    );
+    Config::save_preference_path(Preference::AutoUpdateClis(true), &path)?;
+    assert!(
+        Config::parse(&fs::read_to_string(&path)?)?
+            .updates
+            .auto_update_clis
+    );
+    Ok(())
+}

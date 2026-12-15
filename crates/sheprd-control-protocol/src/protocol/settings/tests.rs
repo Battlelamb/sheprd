@@ -37,6 +37,11 @@ fn requests_round_trip_with_a_stable_form() {
         SettingsOp::Bell,
         SettingsOp::CheckUpdate,
         SettingsOp::Update,
+        SettingsOp::CliUpdates,
+        SettingsOp::RunCliUpdates { agent: None },
+        SettingsOp::RunCliUpdates {
+            agent: Some("codex".into()),
+        },
         SettingsOp::InstallUpdate { confirmed: true },
         SettingsOp::InstallUpdate { confirmed: false },
         SettingsOp::Integrations,
@@ -113,6 +118,20 @@ fn replies_round_trip() {
                 id: "claude".into(),
                 label: "Claude Code".into(),
                 status: "current".into(),
+            }],
+        },
+        Reply::CliUpdates {
+            auto_update: true,
+            running: false,
+            last_check_secs_ago: Some(42),
+            agents: vec![CliUpdateAgentInfo {
+                agent: "codex".into(),
+                name: "Codex".into(),
+                state: "updated".into(),
+                version: Some("0.178.0".into()),
+                previous: Some("0.174.0".into()),
+                method: Some("mise".into()),
+                detail: None,
             }],
         },
     ] {

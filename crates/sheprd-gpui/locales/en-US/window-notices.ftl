@@ -75,3 +75,12 @@ window-notices-auto-pulled-branches =
         [one] Pulled { $count } branch from remote
        *[other] Pulled { $count } branches from remote
     }
+
+# Background or manual CLI auto-updater upgraded one or more coding agent CLIs.
+window-notices-cli-updated = Updated { $agent } CLI
+window-notices-cli-updated-version = Updated { $agent } CLI ({ $version })
+window-notices-clis-updated =
+    { $count ->
+        [one] Updated { $count } agent CLI
+       *[other] Updated { $count } agent CLIs
+    }

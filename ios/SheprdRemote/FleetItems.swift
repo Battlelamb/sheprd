@@ -111,4 +111,103 @@ extension Fleet {
         /// cached `home` may predate an update, so only a fresh one counts.
         var needsUpdate: Bool { !stale && home?.needsUpdate == true }
     }
+
+    /// Last known commands and skills for `agent` on `device` in `folder`/`repository`.
+    /// Workspace skills (`skill:*`) are only returned from chats in the same project;
+    /// chats from other projects contribute non-skill built-in commands only.
+    func knownCommands(
+        device: String,
+        agent: String,
+        folder: String? = nil,
+        repository: NewSources.Repository? = nil
+    ) async -> [SlashCommand] {
+        let key = ComposerChoice.agentCommandKey(agent)
+        guard !device.isEmpty, !key.isEmpty else { return [] }
+        let workspaces = machines.first(where: { $0.id == device })?.home?.workspaces ?? []
+        let split = ComposerChoice.projectWorkspaces(workspaces, folder: folder, repository: repository)
+
+        func panes(in list: [Home.Workspace]) -> [String] {
+            list.flatMap { workspace in
+                workspace.chats.compactMap { chat in
+                    ComposerChoice.agentCommandKey(chat.agent) == key ? chat.pane : nil
+                }
+            }
+        }
+
+        let samePanes = panes(in: split.same)
+        let otherPanes = panes(in: split.other)
+
+        for pane in samePanes {
+            if let transcript = chats[PaneKey(device: device, pane: pane)]?.transcript,
+               ComposerChoice.agentCommandKey(transcript.agent) == key,
+               !transcript.commands.isEmpty {
+                return transcript.commands
+            }
+        }
+
+        if DemoFleet.owns(device) {
+            for pane in samePanes {
+                if let sample = DemoFleet.transcript(PaneKey(device: device, pane: pane)),
+                   !sample.commands.isEmpty {
+                    return sample.commands
+                }
+            }
+            for pane in otherPanes {
+                if let sample = DemoFleet.transcript(PaneKey(device: device, pane: pane)) {
+                    let nonSkill = ComposerChoice.withoutSkills(sample.commands)
+                    if !nonSkill.isEmpty { return nonSkill }
+                }
+            }
+            return []
+        }
+
+        var liveFallback: [SlashCommand]?
+        for pane in otherPanes {
+            if let transcript = chats[PaneKey(device: device, pane: pane)]?.transcript,
+               ComposerChoice.agentCommandKey(transcript.agent) == key {
+                let nonSkill = ComposerChoice.withoutSkills(transcript.commands)
+                if !nonSkill.isEmpty {
+                    liveFallback = nonSkill
+                    break
+                }
+            }
+        }
+        if liveFallback == nil {
+            for store in chats.values where store.key.device == device {
+                if let transcript = store.transcript,
+                   ComposerChoice.agentCommandKey(transcript.agent) == key {
+                    let nonSkill = ComposerChoice.withoutSkills(transcript.commands)
+                    if !nonSkill.isEmpty {
+                        liveFallback = nonSkill
+                        break
+                    }
+                }
+            }
+        }
+
+        let cache = self.cache
+        let fallback = liveFallback
+        let task = Task.detached(priority: .utility) { () -> [SlashCommand] in
+            for pane in samePanes {
+                if Task.isCancelled { return [] }
+                if let cached = cache.chat(device, pane: pane), !cached.transcript.commands.isEmpty {
+                    return cached.transcript.commands
+                }
+            }
+            if let fallback { return fallback }
+            for pane in otherPanes {
+                if Task.isCancelled { return [] }
+                if let cached = cache.chat(device, pane: pane) {
+                    let nonSkill = ComposerChoice.withoutSkills(cached.transcript.commands)
+                    if !nonSkill.isEmpty { return nonSkill }
+                }
+            }
+            return []
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
 }

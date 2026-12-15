@@ -192,7 +192,7 @@ class RelayProxy(
         return try {
             withTimeout(15_000L) { tunnelReady.await() }
         } catch (e: Exception) {
-            ws.close(1000, "failed")
+            ws.cancel()
             throw e
         }
     }
@@ -270,9 +270,9 @@ class RelayProxy(
 
         private val sharedRelayHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
+                .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.SECONDS)
-                .pingInterval(25, TimeUnit.SECONDS)
+                .pingInterval(15, TimeUnit.SECONDS)
                 .build()
         }
     }

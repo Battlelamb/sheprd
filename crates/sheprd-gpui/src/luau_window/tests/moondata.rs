@@ -180,3 +180,128 @@ fn moondata_dashboard_pages_waiting_agents_and_follows_their_panes() {
     let short = dashboard(&ws);
     assert!(short.contains("Review the changes") && !short.contains("Next page"));
 }
+
+// Exercise the same line protocol as the process provider. A missing publication
+// must fail the test promptly, even when the Python process is still running.
+#[test]
+fn moondata_dashboard_accepts_real_grant_and_revoke_while_open() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Child, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct Provider(Child);
+    impl Drop for Provider {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let runtime = sheprd_client::new_command(python)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["-I", "-B", "moonframe/moonframe_root.py", "--offline"])
+        .output()
+        .unwrap();
+    assert!(
+        runtime.status.success(),
+        "{}",
+        String::from_utf8_lossy(&runtime.stderr)
+    );
+
+    let profile = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("OUT_DIR")).join("moondata-app");
+    let mut provider = Provider(
+        sheprd_client::new_command(python)
+            .current_dir(root.join("providers/sheprd_data"))
+            .args(["-I", "-B", "data.py"])
+            .env(
+                "MOONFRAME_ROOT",
+                String::from_utf8(runtime.stdout).unwrap().trim(),
+            )
+            .env("HOME", profile.path())
+            .env("XDG_CONFIG_HOME", profile.path())
+            .env("XDG_STATE_HOME", profile.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let output = provider.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let receive = |ws: &mut Workspace| {
+        let line = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        ws.set_host("sheprd_data", data(&reply));
+        reply
+    };
+    let mut exchange = |ws: &mut Workspace, actual: Data, message: Value| {
+        // Send only an exact match for the actual button message. A changed
+        // selection must never accidentally turn this test into a network read.
+        assert_eq!(actual, data(&message));
+        let envelope = json!({"from":"dashboard", "message":message});
+        writeln!(provider.0.stdin.as_mut().unwrap(), "{envelope}").unwrap();
+        receive(ws)
+    };
+
+    let mut ws = Workspace::open_with_capabilities(
+        Roots::new([root]),
+        true,
+        None,
+        [("moondata".to_owned(), true)].into(),
+    );
+    receive(&mut ws);
+    click(&mut ws, "shell", "Dashboard");
+    let catalog = request(&mut ws);
+    let window = catalog.get("window").unwrap().as_str().unwrap().to_owned();
+    assert!(!window.is_empty());
+    let reply = exchange(
+        &mut ws,
+        catalog,
+        json!({"window":window,"sources":{},"refresh":false}),
+    );
+    assert_eq!(reply["window"], window);
+    let fingerprint = &reply["packages"]["github"]["fingerprint"];
+    let mut permission = |ws: &mut Workspace, allow: bool| {
+        click(
+            ws,
+            "dashboard",
+            if allow { "Allow read" } else { "Revoke read" },
+        );
+        let command = request(ws);
+        exchange(
+            ws,
+            command,
+            json!({"grant":"github","allow":allow,"fingerprint":fingerprint}),
+        )
+    };
+    let granted = permission(&mut ws, true);
+    assert_eq!(granted["window"], window);
+    assert_eq!(granted["packages"]["github"]["allowed"], true);
+
+    // Leave the automatic HTTPS read in flight at the router boundary.
+    assert_eq!(
+        request(&mut ws),
+        data(&json!({"window":window,"sources":["github"],"refresh":false}))
+    );
+    assert!(dashboard(&ws).contains("Checking GitHub"));
+    click(&mut ws, "dashboard", "Manage access");
+    let revoked = permission(&mut ws, false);
+    assert_eq!(revoked["window"], window);
+    assert_eq!(revoked["packages"]["github"]["allowed"], false);
+    let view = dashboard(&ws);
+    assert!(
+        view.contains("Allow read")
+            && !view.contains("Checking GitHub")
+            && !view.contains("Manage access")
+    );
+    assert!(ws.take_outbox().is_empty());
+}

@@ -15,14 +15,7 @@ run-moonframe *args:
 run-moondata *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ -z "${MOONFRAME_ROOT:-}" ]]; then
-        host=$(rustc -vV | awk '/^host:/ {print $2}')
-        MOONFRAME_ROOT=$(cargo metadata --locked --format-version 1 --filter-platform "$host" --features sheprd-gpui/moondata | python3 -c '
-    import json, pathlib, sys
-    package = next(p for p in json.load(sys.stdin)["packages"] if p["name"] == "moonframe")
-    print(pathlib.Path(package["manifest_path"]).parents[2])')
-    fi
-    test -f "$MOONFRAME_ROOT/runtimes/moondata/provider.py" || { echo "Set MOONFRAME_ROOT to a Moonframe checkout with Moondata" >&2; exit 1; }
+    MOONFRAME_ROOT=$(python3 -I -B crates/sheprd-gpui/moonframe/moonframe_root.py)
     export MOONFRAME_ROOT SHEPRD_MOONFRAME=1
     cargo build --locked -p sheprd-acp -p sheprd-automate
     exec cargo run --locked -p sheprd-gpui --features moondata -- {{args}}

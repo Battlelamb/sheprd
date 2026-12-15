@@ -120,7 +120,10 @@ after editing the source files. Normal builds omit the mod and process
 provider. To test the offline permission flow, set `MOONFRAME_ROOT` and run
 `python3 -B crates/sheprd-gpui/moonframe/test_moondata.py`. Run
 `cargo test --locked -p sheprd-gpui --features moondata --lib moondata_dashboard`
-to check routing, refresh and visibility.
+to check routing, refresh and visibility. This includes an offline test with
+the staged Python provider. It uses a temporary profile, grants and revokes
+access without closing the dashboard, and intercepts the outgoing read before
+it can contact GitHub.
 
 ## Project groups and Details
 

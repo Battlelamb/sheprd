@@ -5,11 +5,12 @@ mod disk;
 #[allow(clippy::unwrap_used)]
 mod tests;
 
-use super::changes::local;
+use crate::native::changes::local;
 use crate::web::{Device, Shared};
 use axum::{
     Json,
     extract::{Path as Param, State},
+    response::{IntoResponse as _, Response},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -36,6 +37,7 @@ enum Action {
     Name,
     Content,
     Read,
+    Video,
     Save,
     Copy,
 }
@@ -72,6 +74,10 @@ pub(crate) struct Request {
 #[derive(Serialize, Default)]
 pub(crate) struct Reply {
     checkout: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     entries: Vec<Entry>,
     more: bool,
     partial: bool,
@@ -141,28 +147,28 @@ pub(crate) async fn request(
     _: Device,
     Param(workspace): Param<String>,
     Json(req): Json<Request>,
-) -> Json<Reply> {
+) -> Response {
     let slots = if matches!(req.action, Action::Copy | Action::Save) {
         &WRITER
     } else {
         &READERS
     };
     let Ok(permit) = slots.try_acquire() else {
-        return Json(Error::Busy.reply());
+        return Json(Error::Busy.reply()).into_response();
     };
-    let answer = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        serve(&state, &workspace, &req)
-    })
-    .await;
-    Json(match answer {
-        Ok(Ok(value)) => value,
-        Ok(Err(e)) => e.reply(),
-        Err(_) => Error::Busy.reply(),
-    })
+    match tokio::task::spawn_blocking(move || serve(&state, &workspace, &req, permit)).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(e)) => Json(e.reply()).into_response(),
+        Err(_) => Json(Error::Busy.reply()).into_response(),
+    }
 }
 
-fn serve(state: &Shared, workspace: &str, req: &Request) -> Result<Reply> {
+fn serve(
+    state: &Shared,
+    workspace: &str,
+    req: &Request,
+    permit: tokio::sync::SemaphorePermit<'static>,
+) -> Result<Response> {
     if state.demo || req.branch.is_empty() || req.branch.len() > MAX_PATH {
         return Err(Error::Denied);
     }
@@ -181,7 +187,8 @@ fn serve(state: &Shared, workspace: &str, req: &Request) -> Result<Reply> {
         return Err(Error::Denied);
     }
     let root = local::root(cwd).map_err(|_| Error::Moved)?;
-    if !root.is_absolute() || root.parent().is_none() || !cwd.canonicalize()?.starts_with(&root) {
+    let canonical_cwd = cwd.canonicalize()?;
+    if !root.is_absolute() || root.parent().is_none() || !canonical_cwd.starts_with(&root) {
         return Err(Error::Moved);
     }
     let dir = disk::root(&root)?;
@@ -201,14 +208,26 @@ fn serve(state: &Shared, workspace: &str, req: &Request) -> Result<Reply> {
     validate()?;
     let mut reply = Reply::default();
     match req.action {
-        Action::Probe => {}
+        Action::Probe => {
+            reply.root = root.to_str().map(str::to_owned);
+            reply.cwd = canonical_cwd.to_str().map(str::to_owned);
+        }
         Action::List | Action::Name | Action::Content => browse(&root, &dir, req, &mut reply)?,
+        Action::Video => {
+            let (file, size) = disk::video(&dir, &req.path)?;
+            validate()?;
+            return Ok(crate::web::attachment(
+                tokio::fs::File::from_std(file),
+                size,
+                permit,
+            ));
+        }
         Action::Read => reply.document = Some(disk::read(&dir, &req.path, READ)?),
         Action::Save | Action::Copy => reply.document = Some(disk::write(&dir, req, validate)?),
     }
     validate()?;
     reply.checkout = key;
-    Ok(reply)
+    Ok(Json(reply).into_response())
 }
 
 /// A single policy for reads, discovery, search, writes and both ends of copies.

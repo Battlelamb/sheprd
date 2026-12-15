@@ -86,6 +86,9 @@ pub(crate) struct Session {
     /// The prompts before the first entry held.
     outline: super::outline::Outline,
     pending: Vec<Pending>,
+    // Connection preferences must never enter the reconnect resend queue.
+    pods: bool,
+    pod_updates: Vec<CommandId>,
     /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
     received_media: VecDeque<(String, Option<Image>)>,
     /// The last command the program refused, shown until the next one.
@@ -103,6 +106,8 @@ pub(crate) struct Session {
     /// held, until the view takes it.
     tail_changed: bool,
     transcript: Transcript,
+    /// The prompt that opened the live turn, stable across steering and paging.
+    pub(super) turn_prompt: Option<EntryId>,
     /// Whether the current connection has greeted.
     welcomed: bool,
 }
@@ -111,6 +116,23 @@ impl Session {
     /// A new connection: it must greet before anything else counts.
     pub(crate) fn begin(&mut self) {
         self.welcomed = false;
+        self.pods = false;
+        self.pod_updates.clear();
+    }
+
+    pub(super) fn sync_pods(&mut self, on: bool, send: impl FnOnce(ClientMessage) -> Result<()>) {
+        if on == self.pods || !self.live() || self.transcript.read_only {
+            return;
+        }
+        let id = CommandId::random();
+        let command = Command::SetVirtualPods { on };
+        if send(ClientMessage::Command { command, id }).is_ok() {
+            self.pods = on;
+            if self.pod_updates.len() >= MAX_PENDING {
+                self.pod_updates.remove(0);
+            }
+            self.pod_updates.push(id);
+        }
     }
 
     /// Seeds the session with a cached transcript loaded from disk before the
@@ -201,6 +223,20 @@ impl Session {
         self.pending
             .iter()
             .any(|pending| matches!(pending.command, Command::Prompt { .. }))
+    }
+
+    /// A prompt can be in flight before either daemon reports work, and a
+    /// shell or monitor can outlive the turn that started it.
+    pub(crate) fn blocks_cleanup(&self) -> bool {
+        let transcript = self.transcript();
+        self.sending_prompt()
+            || !transcript.queued.is_empty()
+            || transcript.turn.is_some()
+            || !matches!(
+                transcript.standing(),
+                sheprd_chat_protocol::Standing::Idle | sheprd_chat_protocol::Standing::Exited
+            )
+            || transcript.still_running() > 0
     }
 
     pub(crate) fn transcript(&self) -> &Transcript {
@@ -488,8 +524,26 @@ impl Session {
     /// Applies one message, returning whether anything shown changed. An
     /// error ends the connection; the session keeps what it had.
     pub(crate) fn receive(&mut self, message: ServerMessage) -> Result<bool> {
+        let previous = self.transcript.turn;
+        let epoch = self.cursor.map(|cursor| cursor.epoch);
         let changed = self.apply(message)?;
         if changed {
+            // A live turn starts just after its prompt. Reading this once
+            // avoids attributing changes to later steering or imported history.
+            if self.cursor.map(|cursor| cursor.epoch) != epoch {
+                self.turn_prompt = None;
+            } else if self.transcript.turn != previous {
+                use sheprd_chat_protocol::EntryKind;
+                self.turn_prompt = self.transcript.turn.and_then(|_| {
+                    self.transcript
+                        .entries
+                        .iter()
+                        .rev()
+                        .take_while(|entry| !matches!(entry.kind, EntryKind::Turn(_)))
+                        .find(|entry| matches!(entry.kind, EntryKind::User { .. }))
+                        .map(|entry| entry.id)
+                });
+            }
             self.observe_conversation();
             let _ = self.credit.observe(&self.transcript);
         }
@@ -682,6 +736,12 @@ impl Session {
             }
             ServerMessage::Outline { id, turns, gap } => Ok(self.outline.receive(id, turns, gap)),
             ServerMessage::Ack { id, rejected } => {
+                // A previous-version host can decline the optional feature
+                // without showing a rejection for the user's last prompt.
+                if let Some(index) = self.pod_updates.iter().position(|pending| *pending == id) {
+                    self.pod_updates.swap_remove(index);
+                    return Ok(false);
+                }
                 if self.outline.refused(id) {
                     return Ok(false);
                 }

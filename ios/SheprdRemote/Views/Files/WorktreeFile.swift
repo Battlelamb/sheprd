@@ -3,7 +3,7 @@ import Foundation
 import SheprdRemoteCore
 
 struct FileQuery: Encodable, Sendable {
-    enum Action: String, Encodable { case probe, list, name, content, read, save, copy }
+    enum Action: String, Encodable { case probe, list, name, content, read, video, save, copy }
     let action: Action
     let branch: String
     var checkout = ""
@@ -27,6 +27,8 @@ struct FileAnswer: Decodable, Sendable {
         let snippet: String?
     }
     let checkout: String
+    let root: String?
+    let cwd: String?
     let entries: [Entry]
     let more: Bool
     let partial: Bool
@@ -50,7 +52,7 @@ struct WorktreeDocument: Codable, Sendable {
 }
 
 enum FileIssue: String, LocalizedError {
-    case conflict, deleted, denied, binary, large, moved, readonly, exists, busy, io
+    case conflict, deleted, denied, binary, large, moved, readonly, exists, busy, upgrade, io
     var errorDescription: String? {
         switch self {
         case .conflict: "The file changed on the computer. Your draft is safe."
@@ -62,6 +64,7 @@ enum FileIssue: String, LocalizedError {
         case .readonly: "Cannot preserve this file’s format or permissions."
         case .exists: "That name is already taken."
         case .busy: "The computer is busy. Try again."
+        case .upgrade: "Update Sheprd on this computer to open file links."
         case .io: "Couldn’t complete the file operation. Check the current file before retrying."
         }
     }
@@ -168,5 +171,30 @@ actor FileDraftStore {
     func forget(_ device: String) {
         try? Keychain.delete("workspace-files-" + hash(device), group: nil)
         try? FileManager.default.removeItem(at: directory(device))
+    }
+}
+
+extension RemoteClient {
+    func workspaceVideo(_ workspace: String, query: FileQuery, bearer: String) async throws -> URL {
+        let path = "/api/v2/workspaces/\(Self.segment(workspace))/files"
+        guard let url = URL(string: origin + path) else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(query)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (temporary, response) = try await session.download(for: Self.tagged(request))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200, response.mimeType == "application/octet-stream" else {
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            if status == 200, response.expectedContentLength >= 0, response.expectedContentLength < 8192,
+               let reply = try? JSONDecoder().decode(FileAnswer.self, from: Data(contentsOf: temporary)),
+               let error = reply.error, let issue = FileIssue(rawValue: error) {
+                if issue == .large { throw RemoteError.status(413, "Video preview is limited to 512 MiB.") }
+                throw issue
+            }
+            throw RemoteError.status(status, "Couldn’t download video. Check that the computer is up to date.")
+        }
+        return temporary
     }
 }

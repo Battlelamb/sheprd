@@ -199,7 +199,9 @@ impl SheprdWindow {
         }
         self.checkpoints
             .retain_endpoints(|endpoint| watched.iter().any(|watched| watched == endpoint));
+        self.bind_chat_checkpoints();
         let (changed, restored) = self.checkpoints.poll();
+        let changed = self.refresh_chat_history() || changed;
         for restored in restored {
             let flash = match restored.result {
                 Ok(()) => Flash::success(fl!(

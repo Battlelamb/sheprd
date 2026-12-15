@@ -23,6 +23,32 @@ pub(crate) fn start(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
 }
 
 async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()> {
+    if std::env::var_os("HERDR_TEST_PODS_ONLY").is_some() {
+        for (theme, label, width) in [
+            ("Catppuccin Mocha", "dark", 1000.), // i18n: data
+            ("Catppuccin Latte", "light", 560.), // i18n: data
+        ] {
+            handle.update(cx, |view, window, cx| -> Result<()> {
+                view.config.theme = theme.into();
+                view.theme = view.config.theme(label == "light")?;
+                view.config.sidebar_style.activity_bar = true;
+                view.config.features.virtual_pods = true;
+                view.activity.panel = ActivityPanel::Traces;
+                view.ensure_traces_page(cx);
+                view.traces
+                    .page
+                    .as_mut()
+                    .context("missing traces page")?
+                    .pods
+                    .fixture();
+                window.resize(size(px(width), px(940.)));
+                cx.notify();
+                Ok(())
+            })??;
+            capture(handle, &format!("pods-{label}"), cx).await?;
+        }
+        return Ok(());
+    }
     let snapshot = Arc::new(snapshot());
     // i18n: data
     for (theme, label) in [("Catppuccin Mocha", "dark"), ("Catppuccin Latte", "light")] {

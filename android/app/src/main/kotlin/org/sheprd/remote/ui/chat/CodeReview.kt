@@ -253,17 +253,26 @@ internal fun rememberReview(
 }
 
 @Composable
-internal fun TurnReviewCard(row: ChatListItem.TurnFooter, entries: List<Entry>, open: () -> Unit) {
+internal fun TurnReviewCard(
+    row: ChatListItem.TurnFooter,
+    entries: List<Entry>,
+    open: () -> Unit,
+    wrapCompletion: @Composable (@Composable () -> Unit) -> Unit = { it() },
+) {
     val id = row.turnId
     val changes by produceState<ChangeList?>(null, id) {
         value = withContext(Dispatchers.Default) { ReviewTurn.history(entries, only = id).firstOrNull()?.changes }
     }
     val list = changes
     val hasFiles = list != null && list.total > 0
-    if (hasFiles) {
-        ReviewChangesCard(list.total, list.files.sumOf { it.added ?: 0 }, list.files.sumOf { it.removed ?: 0 }, open)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+        if (hasFiles) {
+            ReviewChangesCard(list.total, list.files.sumOf { it.added ?: 0 }, list.files.sumOf { it.removed ?: 0 }, open)
+        }
+        wrapCompletion {
+            TurnCompletion(row.summary, row.steps, review = if (hasFiles) null else open)
+        }
     }
-    TurnCompletion(row.summary, row.steps, review = if (hasFiles) null else open)
 }
 
 @Composable

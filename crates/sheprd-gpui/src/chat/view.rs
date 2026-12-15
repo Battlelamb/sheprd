@@ -510,7 +510,8 @@ impl SheprdWindow {
                                     .child(entries)
                                     .children(self.chat_turns_probe(chat, cx))
                                     .children(self.render_chat_pinned(chat, cx))
-                                    .children(self.render_chat_jump(chat, cx)),
+                                    .children(self.render_chat_jump(chat, cx))
+                                    .children(self.render_turn_ruler(chat, cx)),
                             )
                             .child(chat.glide.watch(
                                 &chat.list,
@@ -545,12 +546,13 @@ impl SheprdWindow {
                                     .into_iter()
                                     .map(|content| self.chat_column(content)),
                             )
-                            .children(
-                                self.render_chat_completions(chat, cx)
-                                    .map(|content| self.chat_column(content)),
-                            )
                             .when(chat.input() != ChatInput::Terminal, |view| {
-                                let composer = self.render_chat_composer(chat, docking, cx);
+                                let composer = self.render_chat_composer(
+                                    chat,
+                                    docking,
+                                    bounds.size.height,
+                                    cx,
+                                );
                                 view.pb(self.backend_label_height())
                                     .child(self.chat_column_filling(composer, long_form))
                                     .when(home, |view| view.child(self.chat_home_footer(chat, cx)))
@@ -919,6 +921,24 @@ impl SheprdWindow {
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)
+                    .when(self.has_turn_history(chat), |row| {
+                        let pane = pane_id.clone();
+                        row.child(
+                            button("chat-worktree-history")
+                                .aria_label(fl!("checkpoints-title"))
+                                .child(
+                                    svg()
+                                        .path("icons/refresh.svg")
+                                        .size(px(13.))
+                                        .text_color(rgb(theme.subtext())),
+                                )
+                                .tooltip(self.chat_hint(fl!("checkpoints-title")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_chat_history(&pane, window, cx);
+                                })),
+                        )
+                    })
                     .children(rail)
                     .child(terminal),
             )

@@ -23,6 +23,7 @@ mod library;
 pub(crate) mod media;
 mod picks;
 mod pictures;
+mod pod;
 mod pull_requests;
 mod repositories;
 mod reset;
@@ -248,6 +249,7 @@ struct Subscriber {
     floor: Option<sheprd_chat_protocol::EntryId>,
     local: bool,
     media_budget: media::MediaBudget,
+    virtual_pods: bool,
     outbox: Sender<ServerMessage>,
 }
 
@@ -317,6 +319,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     log_bytes: usize,
     media: media::MediaIndex,
     next_permission: u64,
+    next_pod: Option<std::time::Instant>,
     next_request: i64,
     outbox: rpc::Outbox,
     pending: HashMap<i64, Pending>,
@@ -324,6 +327,9 @@ pub(crate) struct Session<R: FnMut(Update)> {
     pending_switch: Option<harness::PendingSwitch>,
     picks: picks::Picks,
     pictures: pictures::Pictures,
+    pod: Option<crate::pod::Pod>,
+    pod_chat: Option<sheprd_chat_protocol::EndpointId>,
+    pod_opted_out: bool,
     projector: Projector,
     /// Where each queued prompt was typed, by its command; the transcript's
     /// queue does not carry it, as no client needs it.
@@ -503,6 +509,7 @@ impl<R: FnMut(Update)> Session<R> {
             log_bytes: 0,
             media: media::MediaIndex::default(),
             next_permission: 0,
+            next_pod: None,
             next_request: 0,
             outbox,
             pending: HashMap::new(),
@@ -510,6 +517,9 @@ impl<R: FnMut(Update)> Session<R> {
             pending_switch: None,
             picks: picks::Picks::default(),
             pictures: pictures::Pictures::default(),
+            pod: None,
+            pod_chat: None,
+            pod_opted_out: false,
             projector,
             queued_origins: HashMap::new(),
             ready: false,
@@ -640,6 +650,8 @@ impl<R: FnMut(Update)> Session<R> {
                 return Flow::Exit;
             }
         }
+        // Detach and a full subscriber outbox can both revoke the last opt-in.
+        self.release_unused_pod();
         self.save_history(turning != self.turn.is_some());
         self.take_launch().unwrap_or(Flow::Continue)
     }
@@ -654,6 +666,7 @@ impl<R: FnMut(Update)> Session<R> {
             .chain(self.idle.deadline())
             .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
+            .chain(self.next_pod)
             .chain(self.worktree_rail.next_tick())
             .chain(self.inbox.next)
             .chain(self.temporary.deadline())
@@ -663,6 +676,8 @@ impl<R: FnMut(Update)> Session<R> {
     /// Runs periodic session checks (such as the Antigravity silent-turn
     /// watchdog and worktree rail panel sync) as of `now`.
     pub(crate) fn tick(&mut self, now: std::time::Instant) {
+        self.release_unused_pod();
+        self.poll_pod(now, false);
         self.poll_inbox(now);
         self.poll_auth_runner();
         self.explain_sign_in(now);
@@ -709,43 +724,6 @@ impl<R: FnMut(Update)> Session<R> {
             }
             None => {}
         }
-    }
-
-    /// Whether an Antigravity turn has already streamed a reply and has no
-    /// pending permission or in-progress foreground tool call.
-    fn antigravity_quiet_after_reply(&self) -> bool {
-        if self.config.harness != Some(Agent::Antigravity)
-            || self.turn.is_none()
-            || !self.asked.is_empty()
-        {
-            return false;
-        }
-        let mut last_reply = false;
-        for entry in self.transcript.entries.iter().rev() {
-            match &entry.kind {
-                sheprd_chat_protocol::EntryKind::User { .. }
-                | sheprd_chat_protocol::EntryKind::Turn(_) => break,
-                sheprd_chat_protocol::EntryKind::Notice { .. } => continue,
-                sheprd_chat_protocol::EntryKind::Tool(tool)
-                    if matches!(
-                        tool.status,
-                        sheprd_chat_protocol::ToolStatus::Pending
-                            | sheprd_chat_protocol::ToolStatus::InProgress
-                    ) =>
-                {
-                    return false;
-                }
-                sheprd_chat_protocol::EntryKind::Agent { .. } if !last_reply => {
-                    last_reply = true;
-                }
-                _ => {
-                    if !last_reply {
-                        return false;
-                    }
-                }
-            }
-        }
-        last_reply
     }
 
     pub(crate) fn cursor(&self) -> Cursor {
@@ -814,7 +792,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.share(&change);
         // Clipping an old call is no new work: it announces no pull request.
         if !self.compacting {
-            self.find_pull_requests(&change);
+            self.observe_tool(&change);
         }
         self.keep_after(&change);
         self.find_brief(&change);

@@ -765,7 +765,7 @@ return mod {
 			grow = true,
 			gap = "none",
 			region "body",
-			if sheprd.moonframe_tools and sheprd.chat_turns then ui.row {
+			if sheprd.moonframe_tools and sheprd.chat_turns and not sheprd.chat_turns.interactive then ui.row {
 				float = { top = sheprd.chat_turns.top, left = sheprd.chat_turns.left },
 				width = sheprd.chat_turns.width,
 				height = sheprd.chat_turns.height,
@@ -990,8 +990,6 @@ return mod {
 			switcher_btn,
 			if layouts_enabled and not state.zen then ui.mount "move_cue" else false,
 			if not state.zen then ui.mount "build" else false,
-			-- The new worktree dialog, over the whole window while open.
-			ui.mount "new_worktree",
 		}
 	end,
 }

@@ -34,6 +34,7 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
         Preference::AutoUpdate(false),
         Preference::UpdateChannel(UpdateChannel::Beta),
         Preference::Feature(Feature::SidebarHoverMenu, true),
+        Preference::Feature(Feature::VirtualPods, true),
     ] {
         Config::save_preference_path(edit, &path)?;
     }
@@ -67,6 +68,7 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
         table["features"]["sidebar_hover_menu"].as_bool(),
         Some(true)
     );
+    assert_eq!(table["features"]["virtual_pods"].as_bool(), Some(true));
     assert_eq!(table["terminal"]["padding_x"].as_float(), Some(7.5));
     assert_eq!(
         table["terminal"]["padding_y"],

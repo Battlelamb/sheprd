@@ -3,6 +3,7 @@ package org.sheprd.remote.data
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -10,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -20,15 +20,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.Response
 import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import org.sheprd.fleetlog.FleetApiHost
 import org.sheprd.fleetlog.FleetStatus
 import org.sheprd.fleetlog.HostLink
 import org.sheprd.github.ComputerWorkspaces
+import org.sheprd.github.ConfirmedMerges
+import org.sheprd.github.HostedReview
+import org.sheprd.github.MergeMethod
+import org.sheprd.github.methodKey
 import org.sheprd.github.GitHubClient
 import org.sheprd.github.IssueDemoData
 import org.sheprd.github.IssueDetail
@@ -47,10 +52,8 @@ import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
-import org.sheprd.model.ChatSnapshot
 import org.sheprd.model.Computer
 import org.sheprd.model.Created
-import org.sheprd.model.Cursor
 import org.sheprd.model.CursorChange
 import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
@@ -83,9 +86,10 @@ import org.sheprd.model.TermScreen
 import org.sheprd.model.TermSize
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Transcript
-import org.sheprd.model.applyChange
 import org.sheprd.nearby.NearbyComputer
 import org.sheprd.remote.net.DeviceKey
+import org.sheprd.remote.net.LiveSocketListener
+import org.sheprd.remote.net.TransferLog
 import org.sheprd.remote.net.NearbyDiscovery
 import org.sheprd.remote.net.RelayManager
 import org.sheprd.remote.net.RemoteClient
@@ -108,6 +112,7 @@ class FleetController(
     val repository: AppRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val traffic = TransferLog(context, scope)
     internal val outbox = PhoneOutbox(context, scope)
     val nearby = NearbyDiscovery(context)
     val github = GitHubClient()
@@ -168,7 +173,10 @@ class FleetController(
 
     internal val reviewArchive = ReviewArchive(context)
     val githubAuth: GitHubCoordinator = GitHubCoordinator(
-        onReviewSignOut = { epoch -> scope.launch { runCatching { reviewArchive.clear(epoch) } } },
+        onReviewSignOut = { epoch ->
+            _state.update { it.copy(merges = ConfirmedMerges()) }
+            scope.launch { runCatching { reviewArchive.clear(epoch) } }
+        },
         scope = scope,
         repository = repository,
         settings = settings,
@@ -196,7 +204,9 @@ class FleetController(
         var job: Job? = null
     }
 
+    private val chatCache = ChatCache(java.io.File(repository.cache.lists, "chats"), scope)
     private val chats = ConcurrentHashMap<PaneKey, MutableStateFlow<ChatViewState>>()
+    private val chatFallbacks = ConcurrentHashMap<PaneKey, Job>()
     private val chatFlushes = ConcurrentHashMap<PaneKey, ChatFlushState>()
     private val terms = ConcurrentHashMap<PaneKey, MutableStateFlow<TermViewState>>()
     private val activeLinks = ConcurrentHashMap<String, LinkRunner>()
@@ -248,7 +258,16 @@ class FleetController(
             _networkUnavailable.value = cm.activeNetwork == null
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                        traffic.network = when {
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> TransferLog.Transport.WIFI
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> TransferLog.Transport.CELL
+                            else -> TransferLog.Transport.OTHER
+                        }
+                    }
+
                     override fun onLost(network: Network) {
+                        traffic.network = TransferLog.Transport.OTHER
                         _networkUnavailable.value = cm.activeNetwork == null
                     }
 
@@ -263,6 +282,7 @@ class FleetController(
 
     /** Called when the activity returns to the foreground; wakes stalled/offline links immediately. */
     fun onForeground() {
+        traffic.report()
         reconnectOffline(includeStalledConnecting = true)
     }
 
@@ -362,6 +382,7 @@ class FleetController(
             it.device == computer.device || (it.fingerprint == computer.fingerprint && it.via != null)
         }
         replaced.forEach { old ->
+            if (old.device != computer.device || old.fingerprint != computer.fingerprint) forgetChats(old.device)
             if (old.device != computer.device) {
                 activeLinks.remove(old.device)?.stop()
                 cachedSessions.remove(old.device)
@@ -387,6 +408,7 @@ class FleetController(
         }
         activeLinks.remove(computer.device)?.stop()
         cachedSessions.remove(computer.device)
+        forgetChats(computer.device)
         outbox.forget(computer.device)
         attempts.forget(computer.device)
         driver.forget(computer.device)
@@ -469,9 +491,18 @@ class FleetController(
         activeLinks[device]?.send(LiveRequest.AgentControl(allowed))
     }
 
+    private fun chatPreview(key: PaneKey): MutableStateFlow<ChatViewState> {
+        val empty = ChatViewState(key)
+        val cached = chatCache.peek(key)
+        return MutableStateFlow(if (cached == null) empty else empty.withPreview(cached, complete = true))
+    }
+
+    fun chatState(key: PaneKey) = (chats[key] ?: chatPreview(key)).asStateFlow()
+
     fun observeChat(key: PaneKey): StateFlow<ChatViewState> {
-        paneViewOwners.acquire(LiveView.Chat(key.pane) to key.device)
-        val flow = chats.getOrPut(key) { MutableStateFlow(ChatViewState(key)) }
+        val view = LiveView.Chat(key.pane)
+        val flow = chats.getOrPut(key) { chatPreview(key) }
+        if (!paneViewOwners.acquire(view to key.device)) return flow.asStateFlow()
         if (DemoData.owns(key.device)) {
             val transcript = sampleChat?.takeIf { it.first == key }?.second ?: DemoData.transcript(key.pane)
             flow.value = ChatViewState(
@@ -482,35 +513,55 @@ class FleetController(
             )
             return flow.asStateFlow()
         }
-        subscribe(key.device, LiveView.Chat(key.pane))
-        val wsOpen = activeLinks[key.device]?.isOpen == true
-        scope.launch {
-            // When the live WebSocket is already open, it pushes ChatSnapshotEvent immediately.
-            // Wait briefly before falling back to HTTP to avoid fetching and decoding a multi-MB
-            // snapshot twice on every chat open.
-            if (wsOpen) {
-                delay(1_200L)
-                if (flow.value.transcript != null) return@launch
-            }
-            runCatching {
-                val (client, bearer) = sessionFor(key.device)
-                val snap: ChatSnapshot = client.getChat(key.pane, bearer)
-                flow.update { cur ->
-                    if (cur.transcript != null) cur
-                    else cur.copy(transcript = snap.transcript, cursor = snap.cursor, connected = snap.connected, problem = null)
-                }
-            }.onFailure { err ->
-                flow.update { if (it.transcript == null) it.copy(problem = err.message) else it }
+        if (flow.value.transcript == null) scope.launch {
+            // Disk previews can be truncated. Only the complete in-memory version can resume.
+            chatCache.read(key)?.let { snapshot ->
+                flow.update { if (chats[key] === flow) it.withPreview(snapshot) else it }
             }
         }
+        subscribe(key.device, view)
+        val fallback = scope.launch {
+            delay(1_200L)
+            val waiting = flow.value
+            if (chats[key] !== flow || !waiting.refreshing) return@launch
+            val attempt = waiting.generation
+            try {
+                val (client, bearer) = sessionFor(key.device)
+                if (chats[key] !== flow || !flow.value.refreshing || flow.value.generation != attempt) return@launch
+                val snap = client.getChat(key.pane, bearer)
+                flow.update { if (chats[key] === flow) it.withSnapshot(snap, fallbackFor = attempt) else it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Exception) {
+                flow.update {
+                    if (it.refreshing && it.generation == attempt) it.copy(problem = err.message ?: "Couldn't refresh chat") else it
+                }
+            }
+        }
+        chatFallbacks[key] = fallback
+        fallback.invokeOnCompletion { chatFallbacks.remove(key, fallback) }
         return flow.asStateFlow()
     }
 
     /** Closes one screen's hold on [key]'s chat; the subscription ends with the last one. */
     fun closeChat(key: PaneKey) {
         if (!paneViewOwners.release(LiveView.Chat(key.pane) to key.device)) return
+        chatFallbacks.remove(key)?.cancel()
         resetChatFlush(key)
-        if (!DemoData.owns(key.device)) unsubscribe(key.device, LiveView.Chat(key.pane))
+        val closed = chats.remove(key)?.getAndUpdate { it.disconnected() }
+        if (!DemoData.owns(key.device)) {
+            if (closed != null) chatCache.save(closed)
+            unsubscribe(key.device, LiveView.Chat(key.pane))
+        }
+    }
+
+    private fun forgetChats(device: String) {
+        chats.keys.filter { it.device == device }.forEach { key ->
+            resetChatFlush(key)
+            chatFallbacks.remove(key)?.cancel()
+            chats.remove(key)?.value = ChatViewState(key)
+        }
+        chatCache.forget(device)
     }
 
     fun observeTerm(key: PaneKey, size: TermSize? = null): StateFlow<TermViewState> {
@@ -898,11 +949,12 @@ class FleetController(
         req: NewWorkspaceRequest,
         origin: String?,
         issue: NewWorkspaceRequest.IssueTask? = req.task,
+        pictures: CreationPictures? = null,
         onMade: () -> Unit = {},
     ): Result<Boolean> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
-            creations.start(device, req, origin, issue, onMade).also { started ->
+            creations.start(device, req, origin, issue, pictures, onMade).also { started ->
                 if (started && req.opens != "shell") recordRecentAgent(req.agent)
             }
         }.onFailure { if (it is CancellationException) throw it }
@@ -1152,6 +1204,21 @@ class FleetController(
         withGitHubRetry("github.com") { token -> github.worktreeItems(token, repo, pulls) }
             .getOrElse { if (it.message == "NO_GITHUB_TOKEN") null else throw it }
 
+    internal fun recordMerge(review: HostedReview, method: MergeMethod) {
+        _state.update { state ->
+            val merges = state.merges.recording(review.target)
+            state.copy(
+                merges = merges,
+                pullRequests = state.pullRequests?.let(merges::apply),
+                machines = state.machines.map { it.copy(home = it.home?.let(merges::apply)) },
+            )
+        }
+        scope.launch {
+            try { repository.saveMergeMethod(review.methodKey, method.name) }
+            catch (_: java.io.IOException) { android.util.Log.w("SheprdGitHub", "Could not save merge preference") }
+        }
+    }
+
     fun refreshPullRequests(force: Boolean = true) {
         if (_state.value.demoMode) {
             _state.update { it.copy(pullRequests = GitHubClient.demoLists, pullRequestsError = null) }
@@ -1166,7 +1233,7 @@ class FleetController(
             res
                 .onSuccess { lists ->
                     android.util.Log.d("SheprdGitHub", "Loaded PRs: mine=${lists.mine.size}, reviewRequested=${lists.reviewRequested.size}")
-                    _state.update { it.copy(pullRequests = lists, pullRequestsLoading = false, pullRequestsError = null) }
+                    _state.update { it.copy(pullRequests = it.merges.apply(lists), pullRequestsLoading = false, pullRequestsError = null) }
                 }
                 .onFailure { err ->
                     if (err is CancellationException) throw err
@@ -1296,6 +1363,7 @@ class FleetController(
         return runCatching { github.setReaction(token, host, subjectId, content, add) }
     }
     fun clearCache() {
+        chatCache.clear()
         repository.clearCache()
         library.clear()
         _state.update { it.copy(notice = "Cache cleared") }
@@ -1308,7 +1376,7 @@ class FleetController(
         val machine = _state.value.machines.firstOrNull { it.computer.device == device }
             ?: error("Unknown computer")
         return try {
-            dialSession(machine.computer, machine.activeOrigin, relayManager, attempts)
+            dialSession(machine.computer, machine.activeOrigin, relayManager, attempts, traffic)
                 .also { cachedSessions[device] = it }
         } catch (e: UnauthorizedDeviceException) {
             updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
@@ -1333,9 +1401,14 @@ class FleetController(
     // Screens holding each chat or terminal view, keyed by view and device.
     private val paneViewOwners = ViewOwners<Pair<LiveView, String>>()
 
+    private fun subscription(device: String, view: LiveView, size: TermSize? = null): LiveRequest.Subscribe {
+        val cached = if (view is LiveView.Chat) chats[PaneKey(device, view.pane)]?.value else null
+        return LiveRequest.Subscribe(view, since = cached?.resumeCursor, size = size)
+    }
+
     private fun subscribe(device: String, view: LiveView, size: TermSize? = null) {
         subscribedViews.getOrPut(device) { ConcurrentHashMap.newKeySet() }.add(view)
-        activeLinks[device]?.send(LiveRequest.Subscribe(view, size = size))
+        activeLinks[device]?.send(subscription(device, view, size))
     }
 
     private fun unsubscribe(device: String, view: LiveView) {
@@ -1344,9 +1417,18 @@ class FleetController(
     }
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
-        if (status == MachineLinkState.REVOKED) outbox.forget(device)
+        if (status == MachineLinkState.REVOKED) {
+            outbox.forget(device)
+            forgetChats(device)
+        }
         if (status != MachineLinkState.ONLINE) {
-            chats.forEach { (key, flow) -> if (key.device == device) flow.update { it.copy(connected = false) } }
+            chats.forEach { (key, flow) ->
+                if (key.device == device) {
+                    resetChatFlush(key)
+                    chatCache.save(flow.value)
+                    flow.update { it.disconnected() }
+                }
+            }
         }
         val before = _state.value.machines.firstOrNull { it.computer.device == device }
         if (before != null && before.status != status && status == MachineLinkState.OFFLINE) {
@@ -1377,7 +1459,7 @@ class FleetController(
                 _state.update { st ->
                     st.copy(
                         machines = st.machines.map { m ->
-                            if (m.computer.device == device) m.copy(home = event.home, status = MachineLinkState.ONLINE, diagnostic = null) else m
+                            if (m.computer.device == device) m.copy(home = st.merges.apply(event.home), status = MachineLinkState.ONLINE, diagnostic = null) else m
                         },
                         pendingFavorites = st.pendingFavorites.settle({ it.device == device }) { event.home.favoriteState(it.pane) },
                     )
@@ -1398,18 +1480,23 @@ class FleetController(
 
             is LiveEvent.ChatSnapshotEvent -> {
                 val key = PaneKey(device, event.pane)
+                chatFallbacks.remove(key)?.cancel()
                 resetChatFlush(key)
-                chats.getOrPut(key) { MutableStateFlow(ChatViewState(key)) }.value =
-                    ChatViewState(key, event.transcript, event.cursor, event.connected, null)
+                val flow = chats[key] ?: return
+                val live = flow.updateAndGet { it.withSnapshot(event.toSnapshot()) }
+                if (chats[key] === flow) chatCache.save(live)
             }
 
             is LiveEvent.ChatResumed -> {
                 val key = PaneKey(device, event.pane)
-                chats[key]?.update { it.copy(cursor = event.cursor, connected = event.connected, problem = null) }
+                val state = chats[key]?.updateAndGet { it.resumed(event.cursor, event.connected) } ?: return
+                if (!state.stale) chatFallbacks.remove(key)?.cancel()
+                else activeLinks[device]?.send(LiveRequest.Subscribe(LiveView.Chat(key.pane)))
             }
 
             is LiveEvent.ChatChanges -> {
                 val key = PaneKey(device, event.pane)
+                if (chats[key]?.value?.stale != false) return
                 val flush = chatFlushes.getOrPut(key) { ChatFlushState() }
                 synchronized(flush) {
                     flush.queue.addAll(event.changes)
@@ -1423,7 +1510,7 @@ class FleetController(
             }
 
             is LiveEvent.ChatConnection -> {
-                chats[PaneKey(device, event.pane)]?.update { it.copy(connected = event.connected) }
+                chats[PaneKey(device, event.pane)]?.update { if (it.stale) it else it.copy(connected = event.connected) }
             }
 
             is LiveEvent.TermScreenEvent -> {
@@ -1435,7 +1522,7 @@ class FleetController(
 
             is LiveEvent.ErrorEvent -> {
                 when (val refused = event.refusedView()) {
-                    is LiveView.Chat -> chats[PaneKey(device, refused.pane)]?.update { it.copy(problem = event.message) }
+                    is LiveView.Chat -> chats[PaneKey(device, refused.pane)]?.update { it.disconnected().copy(problem = event.message) }
                     is LiveView.Term -> terms[PaneKey(device, refused.pane)]?.update { it.copy(problem = event.message) }
                     else -> _state.update { it.copy(notice = event.message) }
                 }
@@ -1450,7 +1537,9 @@ class FleetController(
 
             is LiveEvent.Reload -> {
                 val view = event.liveView()
-                activeLinks[device]?.send(LiveRequest.Subscribe(view))
+                if (view == LiveView.Home || view in subscribedViews[device].orEmpty()) {
+                    activeLinks[device]?.send(subscription(device, view))
+                }
             }
 
             is LiveEvent.Drive -> {
@@ -1463,7 +1552,7 @@ class FleetController(
     }
 
     private fun resetChatFlush(key: PaneKey) {
-        val flush = chatFlushes[key] ?: return
+        val flush = chatFlushes.remove(key) ?: return
         synchronized(flush) {
             flush.queue.clear()
             flush.job?.cancel()
@@ -1490,14 +1579,12 @@ class FleetController(
                     flush.queue.clear()
                     copy
                 }
-                chats[key]?.update { st ->
-                    var transcript = st.transcript ?: return@update st
-                    var cursor = st.cursor
-                    for (cc in batch) {
-                        transcript = runCatching { transcript.applyChange(cc.change) }.getOrDefault(transcript)
-                        cursor = cc.cursor
-                    }
-                    st.copy(transcript = transcript, cursor = cursor)
+                val next = chats[key]?.updateAndGet { state ->
+                    if (chatFlushes[key] === flush) state.applyingCompleteBatch(batch) else state
+                }
+                if (next?.stale == true && chatFlushes.remove(key, flush)) {
+                    activeLinks[key.device]?.send(LiveRequest.Subscribe(LiveView.Chat(key.pane)))
+                    return
                 }
                 // Re-check atomically so deltas arriving during apply always trigger another pass.
                 val hasMore = synchronized(flush) {
@@ -1623,8 +1710,6 @@ class FleetController(
         @Volatile private var ws: WebSocket? = null
         @Volatile private var attemptStartedMs: Long = 0L
 
-        val isOpen: Boolean get() = ws != null
-
         fun isStalled(nowMs: Long): Boolean = ws == null && nowMs - attemptStartedMs > 3_000L
 
         fun start() {
@@ -1637,12 +1722,17 @@ class FleetController(
                     try {
                         val (client, bearer) = sessionFor(computer.device)
                         val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        fun current() = isActive && done.isActive
                         // This socket's home, which each `home_changes` builds on.
                         val liveHome = LiveHome()
                         val socket = client.openLiveSocket(
                             bearer,
-                            object : WebSocketListener() {
+                            object : LiveSocketListener() {
                                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                                    if (!current()) {
+                                        webSocket.cancel()
+                                        return
+                                    }
                                     ws = webSocket
                                     backoffMs = 1500L
                                     android.util.Log.d("SheprdLive", "WS open origin=${client.origin} device=${computer.device}")
@@ -1653,7 +1743,7 @@ class FleetController(
                                         webSocket.send(LiveRequest.AgentControl(true).toJsonObject().toString())
                                     }
                                     subscribedViews[computer.device]?.forEach { v ->
-                                        webSocket.send(LiveRequest.Subscribe(v).toJsonObject().toString())
+                                        webSocket.send(subscription(computer.device, v).toJsonObject().toString())
                                     }
                                     scope.launch {
                                         val currentComputer = _state.value.machines
@@ -1675,15 +1765,16 @@ class FleetController(
                                     }
                                 }
 
-                                override fun onMessage(webSocket: WebSocket, text: String) {
+                                override fun onFrame(webSocket: WebSocket, text: String, bytes: Long) {
                                     // A home change that cannot be applied ends the socket.
                                     runCatching { liveHome.event(text) }
                                         .onSuccess { event ->
+                                            traffic.received(event, bytes)
+                                            if (!current() || ws !== webSocket) return
                                             if (event != null) {
-                                                android.util.Log.d("SheprdLive", "WS event=${event::class.simpleName} (${text.length} chars)")
                                                 handleLiveEvent(computer.device, event)
                                             } else {
-                                                android.util.Log.w("SheprdLive", "Unrecognized/undecodable live event (${text.length} chars, prefix=${text.take(160)})")
+                                                android.util.Log.w("SheprdLive", "Unrecognized/undecodable live event ($bytes bytes)")
                                             }
                                         }
                                         .onFailure { err ->
@@ -1693,6 +1784,7 @@ class FleetController(
                                 }
 
                                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                                    if (!current()) return
                                     android.util.Log.w("SheprdLive", "WS failure: ${t::class.simpleName}: ${t.message} code=${response?.code}")
                                     ws = null
                                     cachedSessions.remove(computer.device)
@@ -1701,14 +1793,22 @@ class FleetController(
                                 }
 
                                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                                    if (!current()) return
                                     android.util.Log.d("SheprdLive", "WS closed code=$code reason=$reason")
                                     ws = null
+                                    updateMachineStatus(computer.device, MachineLinkState.CONNECTING)
                                     done.complete(Unit)
                                 }
                             },
                         )
-                        ws = socket
-                        done.await()
+                        try {
+                            done.await()
+                        } finally {
+                            if (ws === socket) ws = null
+                            if (!isActive) socket.cancel()
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: UnauthorizedDeviceException) {
                         updateMachineStatus(computer.device, MachineLinkState.REVOKED, diagnostic = e.message)
                         return@launch

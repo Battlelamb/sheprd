@@ -27,6 +27,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         var shownTurns: Int
         var filter: TurnFilterState
         var problem: String?
+        var refreshing = false
     }
 
     /// One flattened row rendered in the chat table.
@@ -73,7 +74,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var allTurns: [ArraySlice<Entry>] = []
     private var interactionStates: [EntryId: InteractionReply] = [:]
     private var chatPictures: [GalleryPicture] = []
-    private var latestPromptRowID: String?
+    private var promptAnchors: [(rowID: String, turnId: EntryId, text: String)] = []
+    private var promptTextCache = PromptTextCache()
     /// Secrets commands asked for, kept once seen so an answered card shows
     /// its receipt until the chat is left.
     private var askedSecrets: [Home.Secret] = []
@@ -99,8 +101,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var userScrolling = false
     private var topBars = ChatScroll.TopBars()
 
-    private static let hostedID = "ChatHosted"
-
     init(key: PaneKey, store: ChatStore, model: AppModel) {
         self.key = key
         self.store = store
@@ -124,8 +124,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         table.separatorStyle = .none
         table.backgroundColor = .clear
         table.keyboardDismissMode = .interactive
-        // Leaves room for the floating title ribbon at the top of a short thread.
-        table.contentInset = UIEdgeInsets(top: 64, left: 0, bottom: 24, right: 0)
+        table.contentInset = UIEdgeInsets(top: headerInset, left: 0, bottom: 24, right: 0)
         table.register(ChatDividerCell.self, forCellReuseIdentifier: ChatDividerCell.reuseID)
         table.register(ChatLabelCell.self, forCellReuseIdentifier: ChatLabelCell.reuseID)
         table.register(ChatTextBlockCell.self, forCellReuseIdentifier: ChatTextBlockCell.reuseID)
@@ -197,10 +196,26 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         claimBars(for: table)
     }
 
+    private var headerInset: CGFloat {
+        64 + (config.refreshing ? ChatLinkBanner.refreshHeight : 0)
+    }
+
     func configure(_ next: Config) {
         guard next != config else { return }
         let promptsChanged = next.filter.promptsOnly != config.filter.promptsOnly
+        let refreshChanged = next.refreshing != config.refreshing
         config = next
+        if refreshChanged, isViewLoaded {
+            // Only the start of the document needs room for the spinner. The viewport
+            // and the positions of rows further down stay fixed during a resume.
+            let offset = table.contentOffset.y
+            let atStart = offset <= -table.adjustedContentInset.top
+            table.contentInset.top = headerInset
+            if !userScrolling {
+                let start = -table.adjustedContentInset.top
+                table.contentOffset.y = atStart ? start : max(start, offset)
+            }
+        }
         if promptsChanged {
             cachedHeights.removeAll()
         }
@@ -213,7 +228,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
     func showTopBars() {
         topBars.show()
-        chrome?.update(away: chrome?.away ?? false, promptAbove: chrome?.promptAbove ?? false, topBarsHidden: false)
+        chrome?.update(away: chrome?.away ?? false, stickyPrompt: chrome?.stickyPrompt, topBarsHidden: false)
     }
 
     func scrollToBottom(animated: Bool) {
@@ -234,8 +249,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     }
 
     func scrollToResponse(_ id: EntryId) -> Bool {
-        guard table.window != nil, didInitialScroll,
-              let index = dataSource?.indexPath(for: "entry/\(id)") else { return false }
+        guard table.window != nil, didInitialScroll, let dataSource else { return false }
+        let targets: [ChatTurnRow.ID] = [.entry(id), .prompt(id), .markdownBlock(id, 0)]
+        guard let index = targets.lazy.compactMap({ dataSource.indexPath(for: Self.idString($0)) }).first
+        else { return false }
         table.scrollToRow(at: index, at: .middle, animated: !UIAccessibility.isReduceMotionEnabled)
         return true
     }
@@ -264,7 +281,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
     private func readModel() {
         guard isViewLoaded else { return }
-        guard let raw = store.transcript else { return }
+        guard let raw = store.displayedTranscript else { return }
         let transcript = model.fleet.chat(raw, for: key)
         let outgoing = store.outgoing
         let computerName = model.shownComputers.first { $0.device == key.device }?.name ?? "your computer"
@@ -274,8 +291,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         interactionStates = snapshot.interactionStates(queued: transcript.queued)
         chatPictures = transcript.pictures.map(GalleryPicture.init)
 
+        var activePromptKeys: Set<PromptTextCache.Key> = []
+        func cachedPrompt(_ text: String, brief: Bool) -> (pinned: String, full: String) {
+            activePromptKeys.insert(PromptTextCache.Key(text: text, isBrief: brief))
+            return promptTextCache.resolve(text, brief: brief)
+        }
+
         let latest: (pinned: String, full: String)? = if case let .user(text, _) = snapshot.turns.last?.first?.kind {
-            ChatChromeState.prompt(text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil)
+            cachedPrompt(text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil)
         } else {
             nil
         }
@@ -283,7 +306,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
         var nextIDs: [String] = []
         var nextRows: [String: RowModel] = [:]
-        var nextLatestPromptID: String?
+        var nextPromptAnchors: [(rowID: String, turnId: EntryId, text: String)] = []
 
         func append(_ id: String, _ kind: ItemKind, signature: Int) {
             nextIDs.append(id)
@@ -294,8 +317,13 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             var h = Hasher()
             h.combine(snapshot.hidden)
             append("banner/loadMore", .loadMore(nextCount: min(snapshot.hidden, 10), hidden: snapshot.hidden), signature: h.finalize())
-        } else if transcript.truncated {
-            append("banner/truncated", .truncated, signature: 1)
+        } else if transcript.truncated, !transcript.entries.isEmpty, store.history.state != .complete {
+            var h = Hasher()
+            h.combine(store.history.state)
+            h.combine(store.history.entries.count)
+            h.combine(config.filter.promptsOnly)
+            h.combine(store.cursor != nil)
+            append("banner/truncated", .truncated, signature: h.finalize())
         }
 
         var hasReview = false
@@ -307,8 +335,11 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 append(id, .divider, signature: config.filter.promptsOnly ? 1 : 0)
             case let .prompt(turnId, text, isLatest, collapsedMeta, spoken):
                 let id = "prompt/\(turnId)"
-                if isLatest { nextLatestPromptID = id }
                 let brief = transcript.brief(turnId)
+                if !config.filter.promptsOnly {
+                    let pinned = cachedPrompt(text, brief: brief != nil).pinned
+                    nextPromptAnchors.append((rowID: id, turnId: turnId, text: pinned))
+                }
                 let peeked = config.filter.isPeeked(turnId)
                 var h = Hasher()
                 h.combine(text); h.combine(isLatest); h.combine(collapsedMeta); h.combine(spoken)
@@ -362,6 +393,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 let id = Self.idString(row.id)
                 var h = Hasher()
                 h.combine(text)
+                h.combine(store.cursor?.epoch)
                 switch interactionStates[entryId] {
                 case nil:
                     h.combine(0)
@@ -432,13 +464,22 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
         }
         let rearranged = nextIDs != oldIDs
-        latestPromptRowID = nextLatestPromptID
+        promptAnchors = nextPromptAnchors
+        if !config.filter.promptsOnly {
+            promptTextCache.retain(activePromptKeys)
+        }
 
         // Fast path: churn tick with identical transcript rows does ZERO table work!
         guard rearranged || !reconfigureIDs.isEmpty || !reloadIDs.isEmpty || (dataSource?.snapshot().numberOfItems ?? 0) == 0 else {
             return
         }
 
+        // When a page arrives in a short chat, following the bottom would
+        // hide the messages just requested. Keep the old first row in view.
+        let anchor = oldIDs.first { !$0.hasPrefix("banner/") }
+        let prepended = rearranged && oldIDs.first?.hasPrefix("banner/") == true
+            && table.indexPathsForVisibleRows?.contains(where: { $0.row == 0 }) == true
+            && anchor != nextIDs.first(where: { !$0.hasPrefix("banner/") })
         let wasAtLatest = atLatest
         orderedIDs = nextIDs
         rowsByID = nextRows
@@ -454,7 +495,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             if !toReload.isEmpty { ds.reloadItems(toReload) }
             if !toReconfigure.isEmpty { ds.reconfigureItems(toReconfigure) }
             let animate = didInitialScroll && table.window != nil && !UIAccessibility.isReduceMotionEnabled
-            dataSource.apply(ds, animatingDifferences: animate)
+            dataSource.apply(ds, animatingDifferences: animate && !prepended)
         } else if !reconfigureIDs.isEmpty || !reloadIDs.isEmpty {
             var ds = dataSource.snapshot()
             if !reloadIDs.isEmpty { ds.reloadItems(reloadIDs) }
@@ -466,6 +507,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         if !didInitialScroll, !orderedIDs.isEmpty, table.bounds.height > 0 {
             didInitialScroll = true
             scrollToBottom(animated: false)
+        } else if prepended, !userScrolling, let anchor, let path = dataSource.indexPath(for: anchor) {
+            table.scrollToRow(at: path, at: .bottom, animated: false)
+            updateScrollChrome()
         } else if wasAtLatest, !userScrolling {
             scrollToBottom(animated: false)
         } else {
@@ -481,64 +525,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         var ds = dataSource.snapshot()
         ds.reloadItems(ds.itemIdentifiers)
         dataSource.applySnapshotUsingReloadData(ds)
-    }
-
-    /// The message a Markdown block's row is part of.
-    private static func markdownEntry(_ id: String) -> String? {
-        let parts = id.split(separator: "/")
-        return parts.count == 3 && parts[0] == "md" ? String(parts[1]) : nil
-    }
-
-    private static func idString(_ id: ChatTurnRow.ID) -> String {
-        switch id {
-        case let .divider(e): "div/\(e)"
-        case let .prompt(e): "prompt/\(e)"
-        case let .steps(e): "steps/\(e)"
-        case let .entry(e): "entry/\(e)"
-        case let .markdownBlock(e, i): "md/\(e)/\(i)"
-        case let .changes(e): "changes/\(e)"
-        case let .showFullHere(e): "showFull/\(e)"
-        }
-    }
-
-    private static func entryID(from id: ChatTurnRow.ID) -> EntryId {
-        switch id {
-        case let .divider(e), let .prompt(e), let .steps(e), let .entry(e),
-             let .markdownBlock(e, _), let .changes(e), let .showFullHere(e):
-            return e
-        }
-    }
-
-    private static func reuseID(for kind: ItemKind) -> String {
-        switch kind {
-        case .divider:
-            ChatDividerCell.reuseID
-        case let .prompt(_, _, _, _, _, brief, _):
-            brief == nil ? ChatPromptCell.reuseID : Self.hostedID
-        case .steps:
-            ChatStepsCell.reuseID
-        case .tool, .agentMessage, .showFullHere, .loadMore, .truncated, .secret, .queued, .outgoing:
-            Self.hostedID
-        case let .markdownBlock(block):
-            switch block {
-            case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
-            case .quote: ChatQuoteCell.reuseID
-            case let .code(language, text, closed):
-                HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed)
-                    || FenceDiagram.draws(language: language, source: text, closed: closed) ? Self.hostedID : ChatCodeCell.reuseID
-            case .rule: ChatDividerCell.reuseID
-            case .table: Self.hostedID
-            }
-        case let .changes(_, _, expanded):
-            expanded ? Self.hostedID : ChatChangesCollapsedCell.reuseID
-        case let .entry(entry):
-            switch entry.kind {
-            case .thought: ChatLabelCell.reuseID
-            default: Self.hostedID
-            }
-        case .problem:
-            ChatTextBlockCell.reuseID
-        }
     }
 
     // MARK: Cells
@@ -687,8 +673,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
 
         case let .agentMessage(entryId, text, message):
+            let epoch = store.cursor?.epoch
             return hostedCell(table, indexPath, id: id) {
-                AgentMessageView(id: entryId, text: text, parsed: message)
+                AgentMessageView(id: entryId, text: text, parsed: message, epoch: epoch)
             }
 
         case let .showFullHere(turnId):
@@ -710,10 +697,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             }
 
         case .truncated:
-            return hostedCell(table, indexPath, id: id) {
-                Label("Older messages stay on the computer", systemImage: "clock.arrow.circlepath")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+            return hostedCell(table, indexPath, id: id) { historyButton(promptsOnly: config.filter.promptsOnly) }
 
         case let .secret(secret, asked):
             return hostedCell(table, indexPath, id: id) {
@@ -762,14 +746,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             content()
                 .frame(maxWidth: ChatColumn.maxReadableWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
-                .environment(model)
                 .environment(\.chatEffects, effects)
                 .environment(\.interactionReplies, replies)
                 .environment(\.sendChatReply, replyAction)
                 .environment(\.chatPane, pane)
                 .environment(\.chatPictures, pictures)
-                .opensScreenLinks(on: device)
+                .opensScreenLinks(on: device, pane: pane.pane)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
+                .environment(model)
         }
         .margins(.horizontal, ChatColumn.minPadding)
         .margins(.top, 0)
@@ -929,10 +913,15 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             scrollToBottom(animated: false)
         }
 
-        var promptAboveNow = false
-        if !config.filter.promptsOnly, let pid = latestPromptRowID, let ip = dataSource?.indexPath(for: pid) {
-            let rect = table.rectForRow(at: ip)
-            promptAboveNow = rect.maxY < offsetY + inset.top
+        let stickyPromptNow: StickyPrompt? = if !config.filter.promptsOnly {
+            StickyPrompt.resolve(count: promptAnchors.count, viewportTop: offsetY + inset.top) { index in
+                let anchor = promptAnchors[index]
+                guard let ip = dataSource?.indexPath(for: anchor.rowID) else { return nil }
+                let rect = table.rectForRow(at: ip)
+                return StickyPrompt.Row(turnId: anchor.turnId, text: anchor.text, minY: rect.minY, maxY: rect.maxY)
+            }
+        } else {
+            nil
         }
         topBars.update(
             offset: offsetY,
@@ -942,7 +931,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             insetBottom: inset.bottom,
             userScrolling: userScrolling
         )
-        chrome?.update(away: awayNow, promptAbove: promptAboveNow, topBarsHidden: topBars.hidden)
+        chrome?.update(away: awayNow, stickyPrompt: stickyPromptNow, topBarsHidden: topBars.hidden)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

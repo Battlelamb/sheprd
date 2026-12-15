@@ -73,6 +73,8 @@ pub(crate) struct Home {
     /// Older servers leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) shortcuts_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recap_seen: Option<u64>,
     /// What the last workspace a phone made here was made with, which the
     /// New Workspace form opens with; absent until one is made, and from
     /// older servers.
@@ -215,6 +217,8 @@ pub(crate) struct Chat {
 pub(crate) struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) epoch: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) thread_id: Option<sheprd_chat_protocol::thread::ThreadId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) inbox: Option<sheprd_chat_protocol::inbox::State>,
     pub(crate) connected: bool,
@@ -454,11 +458,10 @@ pub(super) fn pull_request<'a>(
     workspace: &hub::Workspace,
 ) -> Option<&'a WorkspacePullRequest> {
     (pull_requests.boot_id == boot).then_some(())?;
-    pull_requests.entries.iter().find(|entry| {
-        entry.workspace_id == workspace.id
-            && entry.cwd == workspace.cwd
-            && Some(entry.branch.as_str()) == workspace.branch.as_deref()
-    })
+    pull_requests
+        .entries
+        .iter()
+        .find(|entry| workspace.matches_pull(entry))
 }
 
 /// The commits Sheprd found waiting for a pull request on `workspace` in the
@@ -496,6 +499,7 @@ impl From<Summary> for ChatSummary {
         Self {
             connected: summary.connected,
             epoch: summary.epoch,
+            thread_id: summary.thread_id,
             inbox: summary.inbox,
             standing: Some(summary.standing),
             status: summary.status,
@@ -763,6 +767,9 @@ impl Home {
             working: Some(layout.working),
             tags: Some(tags),
             shortcuts_ms: Some(shortcuts_ms),
+            recap_seen: pull_requests
+                .recap_seen
+                .filter(|_| pull_requests.boot_id == layout.boot),
             recent_workspace: None,
             machines: Vec::new(),
             displays: Vec::new(),

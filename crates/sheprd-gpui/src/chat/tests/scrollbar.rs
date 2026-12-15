@@ -116,6 +116,8 @@ fn dragging_the_thumb_up_scrolls_and_stops_following(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
+    // Check settled geometry without waiting for the hover animation.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let (view, _peer, cx) = setup(cx);
     let _chat = opened(&view, 40, cx);
     let pill = |cx: &mut VisualTestContext| cx.debug_bounds("chat-scroll-w1:p1-pill").unwrap();
@@ -154,6 +156,7 @@ fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
 fn configure(view: &Entity<SheprdWindow>, width: i64, grab: i64, cx: &mut VisualTestContext) {
     view.update(cx, |view, cx| {
         let mut config = view.config.clone();
+        config.power.still_motion = crate::config::StillMotion::Always;
         config.scrollbar_width = toml::Value::Integer(width).try_into().unwrap();
         config.scrollbar_grab_width = toml::Value::Integer(grab).try_into().unwrap();
         let theme = view.theme.clone();

@@ -359,7 +359,7 @@ impl SheprdWindow {
 
     /// Puts `session` in place of the herdr-core session of this computer's
     /// host, as a core reporting its agents would.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "integration-test"))]
     pub(crate) fn set_core_session_for_test(&mut self, session: Session) {
         let Some(index) = self.core_host() else {
             return;

@@ -156,8 +156,8 @@ pub struct Stamp {
     device_picker: Value,
     /// Every device's snapshot and folds; see `hosted_devices_stamp`.
     devices: u64,
-    /// Whether `[sidebar] merge_hosts` unifies projects across hosts.
-    merge_hosts: bool,
+    /// Active `[sidebar] merge_hosts` mode (`ByHost`, `Merged`, or `HideHost`).
+    merge_hosts: crate::config::MergeHosts,
     /// How many merged worktrees the sidebar's broom would remove.
     merged: usize,
     metrics: SidebarMetrics,
@@ -291,6 +291,7 @@ struct AgentRowMeta<'a> {
     preview: Option<&'a crate::chat::RowPreview>,
     endpoint: &'a str,
     host: Option<&'a str>,
+    hide_host: bool,
     project: Option<&'a MergedProjectMeta>,
 }
 
@@ -328,8 +329,16 @@ fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
         "pane_name": agent.pane(),
         "project_id": meta.project.map(|p| p.project_id.as_str()),
         "project_name": meta.project.map(|p| p.project_name.as_str()),
-        "show_backend": meta.project.and_then(|p| p.show_backend.then_some(true)),
-        "show_host": meta.project.and_then(|p| p.show_host.then_some(true)),
+        "show_backend": if meta.hide_host {
+            Some(false)
+        } else {
+            meta.project.map(|p| p.show_backend)
+        },
+        "show_host": if meta.hide_host {
+            Some(false)
+        } else {
+            meta.project.map(|p| p.show_host)
+        },
         "state": meta.show_state.then(|| agent.state_label(&status_label)),
         "status": status_name(meta.status),
         "tab": place.and_then(|(_, tab)| tab),
@@ -461,7 +470,11 @@ impl SheprdWindow {
             details_position: self.details_position,
             device_picker: self.hosted_device_picker(),
             devices: self.hosted_devices_stamp(),
-            merge_hosts: self.merge_hosts_active(),
+            merge_hosts: if self.config.features.moonframe_layouts {
+                self.config.sidebar_style.merge_hosts
+            } else {
+                crate::config::MergeHosts::ByHost
+            },
             merged: self.merged_worktrees().len(),
             panel: self.activity_panel(),
             project_activity: self.project_activity.revision(),
@@ -594,6 +607,7 @@ impl SheprdWindow {
                         preview: preview.as_ref(),
                         endpoint: &endpoint.id,
                         host,
+                        hide_host: self.merge_hosts_hides_host(),
                         project,
                     },
                 ))
@@ -714,6 +728,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let mut main = json!({
                 "agents": agents,
+                "hide_host": self.merge_hosts_hides_host(),
                 "merge_hosts": self.merge_hosts_active(),
                 "moonframe_layouts": self.config.features.moonframe_layouts,
                 "sidebar_title_height": self.activity_title_height(),

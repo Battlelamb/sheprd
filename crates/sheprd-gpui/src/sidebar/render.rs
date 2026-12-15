@@ -633,6 +633,7 @@ impl SheprdWindow {
                     RowData::Workspace(Box::new(WorkspaceRow {
                         workspace,
                         label,
+                        inline_host: None,
                         tree,
                         repository: self
                             .config

@@ -133,11 +133,12 @@ return mod {
 		end
 		local active_proj = if state.project and by_proj[state.project] then state.project else (focused_proj or order[1])
 
+		local hide_host = sheprd.hide_host == true
 		local function render_proj_row(i)
 			local id = order[i]
 			local p = by_proj[id]
 			local sel = id == active_proj
-			local backends_tag = if #p.backend_list > 1 then table.concat(p.backend_list, "·") else nil
+			local backends_tag = if not hide_host and #p.backend_list > 1 then table.concat(p.backend_list, "·") else nil
 			return ui.column {
 				key = `proj_{i}`,
 				grow = true,
@@ -163,7 +164,7 @@ return mod {
 						gap = "small",
 						style = { padding = { top = 4 } },
 						ui.text { `{#p.items} wt`, size = "small", tone = "muted" },
-						if #p.host_list > 1 then ui.text { `{#p.host_list}h`, size = "small", tone = "muted" } else false,
+						if not hide_host and #p.host_list > 1 then ui.text { `{#p.host_list}h`, size = "small", tone = "muted" } else false,
 						if backends_tag then ui.text { backends_tag, size = "small", tone = "muted" } else false,
 						if p.blocked > 0 then ui.text { `{p.blocked} blocked`, size = "small", weight = "bold", style = { color = theme.danger } } else false,
 						if p.working > 0 then ui.text { `{p.working} live`, size = "small", weight = "semibold", style = { color = theme.warning } } else false,
@@ -176,7 +177,7 @@ return mod {
 		local agents_by_ws = index_agents(sheprd)
 		local wt_items = {}
 		local chosen = active_proj and by_proj[active_proj]
-		local active_host = if chosen and state.host ~= "all" and chosen.host_set[state.host] then state.host else "all"
+		local active_host = if not hide_host and chosen and state.host ~= "all" and chosen.host_set[state.host] then state.host else "all"
 		if chosen then
 			for _, ws in ipairs(chosen.items) do
 				local ws_host = ws.host or ws.endpoint or "Local"
@@ -232,6 +233,7 @@ return mod {
 							ws = ws,
 							agent = primary_agent,
 							multi = sheprd.multi == true,
+							hide_host = hide_host,
 							theme = theme,
 							show_pr = false,
 							skip_note = used_note,
@@ -303,7 +305,7 @@ return mod {
 						mode_btn("worktrees", "Worktrees"),
 						mode_btn("local", "Local"),
 					},
-					if chosen and #chosen.host_list > 1 then (function()
+					if not hide_host and chosen and #chosen.host_list > 1 then (function()
 						local host_chips = {
 							ui.row {
 								shrink = false,

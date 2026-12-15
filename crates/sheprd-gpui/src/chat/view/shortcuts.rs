@@ -494,7 +494,7 @@ impl SheprdWindow {
         let mut seen_category = false;
         for item in items {
             let is_category = matches!(item, RootItem::Category(_));
-            if (is_category && !seen_category) || item == RootItem::EditShortcuts {
+            if item.has_separator_before(seen_category) {
                 rows.push(
                     div()
                         .flex_none()

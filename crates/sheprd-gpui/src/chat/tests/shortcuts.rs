@@ -889,13 +889,22 @@ fn hover_closing_submenu_restores_root_keys_end_and_scroll_bounds(cx: &mut TestA
     });
     assert_eq!(end_selected, Some(RootItem::EditShortcuts));
 
-    // On a short viewport, root rows stay clipped inside the capped popover card.
+    // On a short viewport, root rows stay clipped inside the capped popover card
+    // and keyboard navigation scrolls the selected row into view.
     cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(340.)));
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("home");
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("end");
     poll(&view, &program, cx);
     let popover = cx.debug_bounds("chat-shortcuts-popover").unwrap();
     let rows = cx.debug_bounds("chat-shortcuts-root-rows").unwrap();
     assert!(
         rows.bottom() <= popover.bottom(),
         "root rows ({rows:?}) must stay within capped popover ({popover:?})"
+    );
+    assert!(
+        rows.contains(&cx.debug_bounds("chat-shortcuts-edit").unwrap().center()),
+        "End must scroll Edit Shortcuts into view inside the root scroll container"
     );
 }

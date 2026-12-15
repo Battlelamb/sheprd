@@ -30,6 +30,33 @@ pub(super) enum RootItem {
     EditShortcuts,
 }
 
+impl RootItem {
+    /// Whether a divider sits above this item in the root menu.
+    pub(super) fn has_separator_before(self, seen_category: bool) -> bool {
+        (matches!(self, Self::Category(_)) && !seen_category) || self == Self::EditShortcuts
+    }
+}
+
+/// Child index of `items[index]` inside the root rows container, counting
+/// dividers before the first category and before Edit Shortcuts.
+fn root_row_index(items: &[RootItem], index: usize) -> usize {
+    let mut row = 0;
+    let mut seen_category = false;
+    for (i, &item) in items.iter().enumerate() {
+        if item.has_separator_before(seen_category) {
+            row += 1;
+        }
+        if matches!(item, RootItem::Category(_)) {
+            seen_category = true;
+        }
+        if i == index {
+            return row;
+        }
+        row += 1;
+    }
+    row
+}
+
 #[derive(Default)]
 pub(super) struct Palette {
     pub(super) category: Option<Category>,
@@ -548,6 +575,7 @@ impl SheprdWindow {
                     _ => 0,
                 };
                 let item = items[next];
+                let row = root_row_index(&items, next);
                 if let Some(pane) = self.chats.pane_mut(pane_id) {
                     pane.palette.pending = None;
                     pane.palette.pointer = Some(window.mouse_position());
@@ -555,6 +583,7 @@ impl SheprdWindow {
                     pane.palette.category = None;
                     pane.palette.submenu_active = false;
                     pane.palette.submenu_bounds.set(Bounds::default());
+                    pane.palette.root_scroll.scroll_to_item(row);
                 }
                 cx.notify();
             }

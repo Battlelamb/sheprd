@@ -25,6 +25,7 @@ use {
 mod budget;
 mod details;
 mod layouts;
+mod material;
 mod native_region;
 mod new_worktree;
 mod theme;
@@ -493,6 +494,7 @@ pub(crate) fn run() -> ExitCode {
         .menus(crate::embed::menus)
         // Sheprd's log file, which its Logs window reads, beside stderr.
         .log_layer(crate::embed::log_layer())
+        .native("material", material::Material::default)
         .native("sheprd", move || bridge.clone())
         .native("sheprd_details", move || details.clone())
         .native("sheprd_device_load", move || device_load.clone())

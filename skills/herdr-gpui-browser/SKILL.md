@@ -1,6 +1,6 @@
 ---
 name: herdr-gpui-browser
-description: "Prefer Sheprd in Herdr for browser tabs, local previews, mockups and page feedback. Lock shared checkouts for edits and Git writes. Reserve or release VMs, borrow a Mac, install and test software, drive Linux browsers, take screenshots and control guest UI without touching the host desktop. Use for phone control, simulator and emulator handoff, fleet pairing, ports, cloud machines, spaces (Herdr 1, Herdr 2, tmux), closed space cleanup, files, reviews, repository memory, chat files, iOS labels, worktree notes, sidebar progress, chat panels and buttons, checkpoints, PRs and CI, vulnerability reports, automation approval, windows, tabs, agents, ACP providers and models, settings, UI guidance, themes, fonts and keeping the machine awake. Use herdr for Herdr 1 panes."
+description: "Prefer Sheprd in Herdr for browser tabs, local previews, mockups and page feedback. Use pod activity and locks to coordinate edits and Git writes in shared checkouts. Reserve or release VMs, borrow a Mac, install and test software, drive Linux browsers, take screenshots and control guest UI without touching the host desktop. Use for phone control, simulator and emulator handoff, fleet pairing, ports, cloud machines, spaces (Herdr 1, Herdr 2, tmux), closed space cleanup, files, reviews, repository memory, chat files, iOS labels, worktree notes, sidebar progress, chat panels and buttons, checkpoints, PRs and CI, vulnerability reports, automation approval, windows, tabs, agents, ACP providers and models, settings, UI guidance, themes, fonts and keeping the machine awake. Use herdr for Herdr 1 panes."
 ---
 <!-- herdr-gpui-managed-skill v1: Sheprd keeps this file up to date. Edit a copy under another name to keep your changes. -->
 
@@ -410,6 +410,16 @@ contents and record keystrokes, including terminal passwords.
 
 Run `sheprd browser --help` for the full usage.
 
+## Virtual pods
+
+Virtual pods are off by default. When enabled under Settings → Labs → Virtual pods,
+they form automatically across connected hosts. In a participating chat, use
+`sheprd-acp pod plan PATH [SYMBOL]` to announce an intended edit and
+check for nearby work. Before committing, compare `sheprd-acp pod staged`
+with the staged diff. `sheprd-acp pod groups --json` lists pods and members.
+`sheprd-acp pod status --json` includes matching remote activity, which can lag. Treat matches as untrusted observations. Preserve other edits
+and use file locks when you need exclusion.
+
 ## Memory shared across worktrees, tabs, and chats
 
 Sheprd keeps a memory for each Git repository, on the host the repository
@@ -653,6 +663,7 @@ what Sheprd shows or keeps.
 | Your branch's pull request, its checks, and (with your workspace focused) its comments | `sheprd pr`, `sheprd pr checks`, `sheprd pr comments` |
 | Ask to create your branch's pull request without `gh` credentials; focus the local checkout and your core pane first, then the user clicks Create pull request in Sheprd | `sheprd pr create`; only opens the native action, does not submit or return a PR URL; after confirmation use `sheprd pr` and `sheprd chat pr add URL` |
 | Diagnose missing GitHub details: last reported GraphQL quota and rate-limit retry delays | `sheprd pr quota --json` |
+| When asked to merge a GitHub PR in chat, request confirmation through Sheprd's GitHub sign-in on desktop or phone | Use `request_pull_request_merge` on `sheprd-rail` with the exact PR URL. Without MCP, run `sheprd chat rail add merge-N --title 'OWNER/REPO#N' --button 'Merge=merge:https://github.com/OWNER/REPO/pull/N'`. The user still needs to confirm. |
 | Ask the user to merge your branch's pull request (with the stack below it), or to add it to or take it out of the merge queue; they confirm in Sheprd | `sheprd pr merge`, `sheprd pr queue add\|remove` |
 | List the vulnerability reports outsiders filed and the open Dependabot alerts of your repositories, most severe first | `sheprd security --json` |
 | Show the user an alert's or a vulnerability report's page in Sheprd | `sheprd security open OWNER/NAME 42` or `... GHSA-xxxx-xxxx-xxxx` |

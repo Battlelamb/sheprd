@@ -29,8 +29,8 @@ packages:
   # MoonKit draws screens written in Luau (SheprdRemote/Luau, Luau/). The
   # app links MoonKit and MoonUI only, never MoonLive: tools/luau_store_audit.sh.
   MoonKit:
-    url: https://github.com/moonframehq/moonswift
-    revision: bf66613644a384229b3574ae96afa04b45ddb58b
+    url: https://github.com/moonframehq/moonframe
+    revision: 8977dba15bd58753c8c38de5b33b2e4dad861027
   SheprdRemoteCore:
     path: SheprdRemoteCore
 

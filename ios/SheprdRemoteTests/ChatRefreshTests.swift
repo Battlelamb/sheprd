@@ -8,11 +8,49 @@ final class ChatRefreshTests: XCTestCase {
     private let key = PaneKey(device: "computer", pane: "chat")
     private let cursor = Cursor(epoch: UUID(), seq: 10)
 
-    func testPromptButtonReportsRefreshAlongsideExpansionToVoiceOver() {
-        XCTAssertEqual(PromptTitleRibbon.headerValue(open: false, refreshing: true), "Collapsed, updating chat")
-        XCTAssertEqual(PromptTitleRibbon.headerValue(open: true, refreshing: true), "Expanded, updating chat")
-        XCTAssertEqual(PromptTitleRibbon.headerValue(open: false, refreshing: false), "Collapsed")
-        XCTAssertEqual(PromptTitleRibbon.headerValue(open: true, refreshing: false), "Expanded")
+    func testRefreshKeepsAnOlderMessageAtTheSameScreenPosition() {
+        let store = ChatStore(key: key, cached: .init(cursor: cursor, transcript: .sample))
+        let controller = ChatTableController(key: key, store: store, model: AppModel())
+        var config = ChatTableController.Config(shownTurns: 5, filter: TurnFilterState(), problem: nil, refreshing: true)
+        controller.configure(config)
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 375, height: 280)
+        controller.viewWillAppear(false)
+        defer { controller.viewDidDisappear(false) }
+        controller.view.layoutIfNeeded()
+
+        let table = controller.table
+        let frame = table.frame
+        let inset = table.contentInset.top
+        XCTAssertGreaterThan(table.contentSize.height, frame.height + 300)
+        table.contentOffset.y = 96
+        let row = IndexPath(row: 2, section: 0)
+        let before = table.convert(table.rectForRow(at: row), to: controller.view).minY
+        store.apply(.chatResumed(pane: key.pane, cursor: cursor, connected: true))
+        config.refreshing = store.stale
+        controller.configure(config)
+        controller.handleActiveOrFresh()
+        controller.view.layoutIfNeeded()
+        XCTAssertEqual(table.contentInset.top, inset - ChatLinkBanner.refreshHeight)
+        XCTAssertEqual(table.frame, frame)
+        XCTAssertEqual(table.convert(table.rectForRow(at: row), to: controller.view).minY, before, accuracy: 0.5)
+
+        table.contentOffset.y = -table.adjustedContentInset.top
+        config.refreshing = true
+        controller.configure(config)
+        XCTAssertEqual(table.contentOffset.y, -table.adjustedContentInset.top, accuracy: 0.5)
+    }
+
+    func testRefreshBelowEitherTitleOnlyWhileWaitingForDetails() {
+        let online = LinkStatus.online(origin: "relay")
+        for status: LinkStatus? in [nil, online] {
+            XCTAssertTrue(ChatLinkBanner.showsRefresh(stale: true, problem: nil, status: status))
+            XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: false, problem: nil, status: status))
+            XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: true, problem: "Unavailable", status: status))
+        }
+        for status: LinkStatus in [.connecting, .offline(reason: "Lost link"), .revoked, .outdated] {
+            XCTAssertFalse(ChatLinkBanner.showsRefresh(stale: true, problem: nil, status: status))
+        }
     }
 
     func testReopenBeforeDiskWriteFinishesAndAfterRelaunch() async throws {

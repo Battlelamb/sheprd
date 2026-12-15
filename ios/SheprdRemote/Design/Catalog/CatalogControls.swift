@@ -53,6 +53,9 @@ struct CatalogControls: View {
                     IconCircleButton(systemImage: "stop.fill", label: "Stop", prominent: true, tint: Home.AgentStatus.blocked.color) {}
                 }
             }
+            CatalogSection(title: "MergeMethodPicker", note: "Selection and confirmation are separate.") {
+                MergeMethodPicker(methods: PullRequestMergeMethod.allCases, last: .squash, count: 4, base: "main") { _ in }
+            }
             CatalogSection(title: "GitHub Projects", note: "An issue opens its conversation. Draft items have no repository.") {
                 ProjectItemLabel(title: "Remember the offline map", metadata: "luma/atlas #42 · Open · @sky · mobile")
                 ProjectItemLabel(title: "Explore route sharing", metadata: "Draft · No repository")
@@ -208,7 +211,8 @@ private struct CatalogPromptTitle: View {
     @State private var favorite = false
 
     var body: some View {
-        CatalogSection(title: "Prompt title", note: "For a chat named after its latest prompt. One line that stays put; a tap opens the whole prompt.") {
+        CatalogSection(title: "Prompt title", note: "Sticky one-line bar for the current response, plus the expandable title ribbon for a chat named after its latest prompt.") {
+            PinnedPrompt(text: "Fix the widget refresh and open a pull request once the tests pass.\nKeep the timeline when the app is in the background.", reveal: {})
             ribbon(open: false, toggle: {})
             ribbon(open: open) { withAnimation(.timingCurve(Tokens.Easing.standard, duration: Tokens.Motion.quick)) { open.toggle() } }
         }

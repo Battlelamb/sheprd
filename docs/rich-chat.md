@@ -66,6 +66,26 @@ The Terminal layout still renders chat. The terminal button and
 `sheprd chat show` restores the chat view. These commands change presentation
 without starting or stopping the agent. See the [CLI guide](cli.md#existing-agent-rendering).
 
+## Chat timeline and worktree history
+
+With Moonframe tools on, click a tick to the left of the conversation to jump
+to its prompt. The accent marks your reading position. A green dot marks a turn
+with a linked worktree change. Hover to preview the prompt and reply, then use
+**View diff** to compare the snapshots or **Restore before turn** to open
+confirmation. The preview shows up to 256 lines. For the full patch, use
+[`sheprd checkpoint diff`](cli.md).
+
+Restoring affects the entire checkout, including changes from other agents.
+It moves the branch and restores files without rewinding the conversation.
+Sheprd saves the current state first. Open **Worktree history** from the
+workspace menu to find that snapshot, manual checkpoints and other agents’ work.
+
+The desktop links a live chat prompt to its agent’s observed start and finish
+in the same pane. The checkpoint records identifiers only. The card requires
+both snapshots to survive next to each other on the same branch. Older
+checkpoints without a link, overlapping captures and expired baselines can
+leave a turn without a dot. A missing dot does not prove that no files changed.
+
 ## Choosing the agent
 
 The tab strip's **Agent** button (`[chat] launcher = "agent"`, the default)
@@ -726,6 +746,14 @@ in this chat, newest first; a click opens it in Sheprd's Pull requests section
 when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
+
+When you ask an agent to merge a GitHub pull request, Sheprd directs it
+to the shared `sheprd-rail` tool `request_pull_request_merge`. The agent gives
+the exact PR URL. On desktop, confirm with **Merge** in the sidebar. On iOS
+or Android, open that PR under the chat's **Pull requests** and confirm in
+the native PR view. The client uses its own GitHub sign-in. Requesting the
+merge leaves the PR open until you confirm. Agents without MCP can offer
+the same action with [the CLI](cli.md#pull-requests-in-a-chats-rail).
 
 **Review issues** shows findings from your connected review services for the
 worktree's pull request, even in a new chat. Click an open finding to draft a

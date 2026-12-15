@@ -112,7 +112,9 @@ struct WorkspaceScreen: View {
                     } label: {
                         WorkspaceRowLabel { PullRequestRow(pullRequest: pullRequest) }
                     }
-                } else if let pullRequest = workspace.pullRequest, let target = PullRequestTarget.badge(workspace) {
+                } else if let badge = workspace.pullRequest, let target = PullRequestTarget.badge(workspace) {
+                    let pullRequest = GitHubDirect.shared.merges.contains(target)
+                        ? Home.PullRequest(number: badge.number, url: badge.url, tone: .merged) : badge
                     let route = PullRequestRoute(
                         host: target.host, owner: target.owner, repo: target.repo, number: target.number,
                         url: PullRequestLink.https(pullRequest.url)

@@ -16,6 +16,7 @@ struct SourceTarget: Hashable, Identifiable {
     let path: String
     var line: Int?
     var expected: String?
+    var endLine: Int? = nil
 }
 
 extension Fleet {

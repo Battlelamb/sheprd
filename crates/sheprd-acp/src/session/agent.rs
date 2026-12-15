@@ -383,6 +383,11 @@ impl<R: FnMut(Update)> Session<R> {
             }
         }
         self.ready = true;
+        if self.pod.is_some() && !self.transcript.commands.iter().any(|cmd| cmd.name == "pod") {
+            let mut commands = self.transcript.commands.clone();
+            self.add_pod_command(&mut commands);
+            self.emit(Change::Commands { commands });
+        }
         (self.report)(Update::Opened(id.0.to_string()));
         self.keep_opened(id.0.as_ref());
         let continued = self.continued(loaded);
@@ -557,6 +562,9 @@ impl<R: FnMut(Update)> Session<R> {
         // The note goes with the words that follow it, and with nothing
         // after something else began.
         for change in &mut changes {
+            if let Change::Commands { commands } = change {
+                self.add_pod_command(commands);
+            }
             if let Change::Push { entry } = change {
                 let note = self.replayed_note.take();
                 if let sheprd_chat_protocol::EntryKind::User {

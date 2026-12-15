@@ -22,6 +22,35 @@ fn claude_runs_with_no_tools_mcp_servers_project_settings_or_session() {
 }
 
 #[test]
+fn claude_returns_only_the_answer_or_a_safe_status() {
+    let candidate = summary_candidates(Agent::Claude).pop().unwrap();
+    assert!(
+        candidate
+            .args
+            .windows(2)
+            .any(|pair| pair[0] == "--output-format" && pair[1] == "json")
+    );
+    assert_eq!(
+        claude_result(br#"{"is_error":false,"result":"Fixed CI"}"#, true).unwrap(),
+        "Fixed CI"
+    );
+    let failure =
+        br#"{"is_error":true,"subtype":"success","result":"private","api_error_status":429}"#;
+    for success in [false, true] {
+        assert!(matches!(
+            claude_result(failure, success),
+            Err(Error::Api(429))
+        ));
+    }
+    for bytes in [
+        b"private".as_slice(),
+        br#"{"is_error":false,"result":"private"}"#,
+    ] {
+        assert!(matches!(claude_result(bytes, false), Err(Error::Failed)));
+    }
+}
+
+#[test]
 fn codex_runs_with_no_shell_files_user_config_or_session() {
     let codex = codex_stdin_args();
     for flag in [
@@ -74,6 +103,29 @@ fn codex_events_give_its_message_and_tell_when_it_acts() {
 }
 
 #[test]
+fn claude_answers_for_agents_that_cannot_run_alone_and_backs_codex() {
+    let programs = |agent| {
+        summary_candidates(agent)
+            .into_iter()
+            .map(|candidate| (candidate.output.agent(), candidate.program))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(programs(Agent::Claude), [(Agent::Claude, "claude".into())]);
+    assert_eq!(
+        programs(Agent::Codex),
+        [
+            (Agent::Codex, "codex".into()),
+            (Agent::Claude, "claude".into())
+        ]
+    );
+    for agent in Agent::ALL.iter().copied() {
+        if agent != Agent::Codex {
+            assert_eq!(programs(agent), [(Agent::Claude, "claude".into())]);
+        }
+    }
+}
+
+#[test]
 fn naming_uses_a_small_model_of_the_same_agent_only() {
     for (agent, model) in [
         (Agent::Claude, "haiku"),
@@ -84,7 +136,7 @@ fn naming_uses_a_small_model_of_the_same_agent_only() {
         assert_eq!(naming_agent(agent.display_name()), Some(agent));
         let candidate = naming_candidate(agent).unwrap();
         assert_eq!(candidate.program, agent.name());
-        assert_eq!(candidate.agent, agent);
+        assert_eq!(candidate.output.agent(), agent);
         assert!(
             candidate
                 .args
@@ -252,7 +304,7 @@ fn a_cancelled_run_stops_at_once_with_what_it_started() {
 fn codex_sh(script: &str) -> Candidate {
     let (program, args) = sh(script);
     Candidate {
-        agent: Agent::Codex,
+        output: Output::CodexEvents,
         program,
         args,
     }
@@ -289,7 +341,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"secret"}}'
     assert!(started.elapsed() < Duration::from_secs(10));
     let (program, args) = sh("cat > /dev/null; echo Claude name");
     let claude = Candidate {
-        agent: Agent::Claude,
+        output: Output::Text(Agent::Claude),
         program,
         args,
     };
@@ -306,7 +358,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"secret"}}'
 #[test]
 fn a_failed_fallback_names_the_agent_that_failed_last() {
     let missing = Candidate {
-        agent: Agent::Claude,
+        output: Output::Text(Agent::Claude),
         program: "sheprd-no-such-agent".into(),
         args: Vec::new(),
     };

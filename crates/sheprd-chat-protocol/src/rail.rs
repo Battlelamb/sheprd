@@ -9,6 +9,11 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Built-in live coordination panel. Each group uses its pod UUID and
+/// lists the reporting chat first. Consumers resolve navigation only from
+/// the attached pane, never from a rail item or an action supplied by a peer.
+pub const POD_PANEL: &str = "sheprd-pod-activity";
+
 /// Maximum agent-authored panels kept per chat transcript.
 pub const MAX_RAIL_PANELS: usize = 8;
 /// Maximum worktree-scoped panels shared across chats in one worktree.

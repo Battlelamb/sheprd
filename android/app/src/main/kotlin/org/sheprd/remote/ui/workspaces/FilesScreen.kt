@@ -94,15 +94,16 @@ internal fun FilesScreen(fleet: FleetController, route: DetailRoute.Files, back:
     val machine = state.machines.firstOrNull { it.computer.device == route.key.device }
     val workspace = machine?.home?.workspaces?.firstOrNull { it.id == route.key.workspace }
     val id = route.key.workspace + "\u0000" + route.checkout
+    val shownPath = route.path ?: route.absolutePath
     Column(Modifier.fillMaxSize().imePadding()) {
         TopAppBar(
-            title = { Text(route.path?.substringAfterLast('/') ?: "Files", maxLines = 1) },
+            title = { Text(shownPath?.substringAfterLast('/') ?: "Files", maxLines = 1) },
             navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
         )
         Text(listOfNotNull(workspace?.label, route.branch, machine?.computer?.name).joinToString(" · "),
             Modifier.padding(horizontal = Tokens.Space.xl), style = MaterialTheme.typography.bodySmall)
-        if (route.path != null) {
-            SourceScreen(fleet, route, store, id, workspace?.chats.orEmpty(), attach)
+        if (shownPath != null) {
+            SourceScreen(fleet, route, store, id, workspace?.chats.orEmpty(), attach, workspaceCwd = workspace?.cwd)
         } else {
             Browser(fleet, route, store, id, open)
         }

@@ -309,13 +309,6 @@ impl SheprdWindow {
             return ReviewLabels::default();
         };
         let footer = reviews.footer_label(targets.first().map(|t| t.pr_number));
-        let needs_sign_in = reviews.services.iter().any(|s| s.needs_sign_in);
-        if !reviews.has_content() && !needs_sign_in {
-            return ReviewLabels {
-                footer,
-                ..ReviewLabels::default()
-            };
-        }
         ReviewLabels {
             summary: reviews.summary_label(),
             footer,

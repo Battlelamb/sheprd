@@ -64,6 +64,7 @@ mod dialog {
 
     fn checkpoint(id: &str, branch: &str) -> Checkpoint {
         Checkpoint {
+            turn: None,
             id: id.into(),
             created: 0,
             label: format!("turn {id}"),

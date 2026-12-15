@@ -58,5 +58,11 @@ return style {
 		[".mf-chip:hover"] = { opacity = 0.88 },
 		[".mf-agent-card:hover"] = { background = "secondary" },
 		[".mf-settled-row:hover"] = { background = "secondary" },
+		-- New worktree dialog controls (mods/new_worktree).
+		[".nw-host:hover"] = { background = "secondary" },
+		[".nw-control:hover"] = { background = "secondary" },
+		[".nw-seg:hover"] = { background = "muted", color = "foreground" },
+		[".nw-btn-cancel:hover"] = { background = "secondary" },
+		[".nw-btn-primary:hover"] = { border_color = "foreground/35" },
 	},
 }

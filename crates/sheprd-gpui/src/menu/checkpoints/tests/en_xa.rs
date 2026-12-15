@@ -11,6 +11,7 @@ use gpui::{px, size};
 
 fn checkpoint(id: &str) -> Checkpoint {
     Checkpoint {
+        turn: None,
         id: id.into(),
         created: 0,
         label: format!("turn {id}"),

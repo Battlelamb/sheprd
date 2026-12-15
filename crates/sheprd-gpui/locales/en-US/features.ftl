@@ -42,3 +42,6 @@ features-rex = Rex backend (experimental)
 features-rex-description = Connect to a local or remote Rex server and project its sessions, windows, and split layouts into Sheprd. Tracks Rex's unofficial client-server protocol.
 features-sidebar-hover-menu = Open space menus on hover
 features-sidebar-hover-menu-description = Open a space's menu when the pointer rests on its sidebar row, without a right click. Moving the pointer anywhere but into that menu closes it again.
+
+features-virtual-pods = Virtual pods
+features-virtual-pods-description = Group chats working on the same files and show overlaps in Traces and the chat rail. Connected hosts share activity fingerprints and short commit IDs, without source code or prompts.

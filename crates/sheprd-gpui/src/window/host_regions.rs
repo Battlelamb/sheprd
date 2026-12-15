@@ -289,7 +289,7 @@ impl SheprdWindow {
             Region::Sidebar => self.render_sidebar_region(window, cx),
             Region::SidebarTitle if self.activity_bar_leads() => self
                 .region_root()
-                .child(self.panel_title(ActivityPanel::Workspaces, cx))
+                .child(self.panel_title(ActivityPanel::Workspaces, window, cx))
                 .into_any_element(),
             Region::StatusBar if self.status_bar_visible => self
                 .region_root()
@@ -347,7 +347,7 @@ impl SheprdWindow {
             .flex()
             .flex_col()
             .when(self.activity_bar_leads(), |panel| {
-                panel.child(self.panel_title(ActivityPanel::Workspaces, cx))
+                panel.child(self.panel_title(ActivityPanel::Workspaces, window, cx))
             })
             .child(div().flex().flex_1().min_h_0().child(sidebar))
             .into_any_element()

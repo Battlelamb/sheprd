@@ -54,6 +54,42 @@ final class PhoneTabsTests: XCTestCase {
     }
 
     @MainActor
+    func testWorkspaceAgentDefaults() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Opens New Workspace from the iPhone tab bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let create = app.buttons["newWorkspace"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        XCTAssertTrue(app.segmentedControls.buttons["Herdr"].waitForExistence(timeout: 8))
+        app.swipeUp()
+        app.buttons["Claude"].firstMatch.tap()
+        let toggle = app.switches["workspaceAutoAccept"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        let original = toggle.value as? String
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertNotEqual(toggle.value as? String, original)
+        let summary = app.buttons["workspaceAgentDefaults"].firstMatch
+        summary.tap()
+        XCTAssertTrue(app.navigationBars["Claude defaults"].waitForExistence(timeout: 4))
+        attach(app, "Agent defaults")
+        let nextModel = summary.label.contains("Opus") ? "Sonnet" : "Opus"
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Model,")).firstMatch.tap()
+        app.buttons[nextModel].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(summary.waitForExistence(timeout: 4))
+        XCTAssertTrue(summary.label.contains(nextModel))
+        attach(app, "New Workspace")
+        app.buttons["Gemini"].firstMatch.tap()
+        XCTAssertFalse(summary.exists)
+        app.buttons["Claude"].firstMatch.tap()
+        XCTAssertTrue(summary.label.contains(nextModel))
+        XCTAssertNotEqual(toggle.value as? String, original)
+    }
+
+    @MainActor
     func testSearchReopensWithKeyboard() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
         continueAfterFailure = false

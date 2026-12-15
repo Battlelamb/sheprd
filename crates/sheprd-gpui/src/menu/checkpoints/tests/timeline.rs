@@ -65,6 +65,7 @@ fn a_day_break_starts_each_earlier_day(cx: &mut gpui::TestAppContext) {
         .try_into()
         .unwrap();
     let checkpoint = |id: &str, created: i64, files: u64| Checkpoint {
+        turn: None,
         id: id.into(),
         created,
         label: format!("turn {id}"),

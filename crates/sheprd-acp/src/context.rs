@@ -104,11 +104,16 @@ pub(crate) fn memory_guide(sheprd: &Path) -> String {
 
 /// How the agent lists a pull request the chat could not see it work on.
 pub(crate) fn pull_requests_guide(sheprd: &Path) -> String {
+    let sheprd = quoted(sheprd);
     format!(
         "Pull requests you create, push to, comment on, review, merge, or close show in \
          this chat's side rail, and so do those you only read. `gh pr` commands are picked \
-         up on their own; for one you changed another way, run `{} chat pr add URL`.\n",
-        quoted(sheprd)
+         up on their own; for one you changed another way, run `{sheprd} chat pr add URL`.\n\
+         When asked to merge a GitHub pull request, use Sheprd's `request_pull_request_merge` \
+         tool with its exact URL. Without that tool, run `{sheprd} chat rail add merge-N \
+         --title 'OWNER/REPO#N' --button 'Merge=merge:URL'`. Use Sheprd's GitHub sign-in \
+         unless the person explicitly requests another route. Tell them where to confirm \
+         (desktop sidebar or phone Pull requests). A request is not a completed merge.\n"
     )
 }
 
@@ -294,7 +299,17 @@ impl Context {
     /// memory unless it heard that, the entries of memory that bear on
     /// `prompt` and were not offered yet, and the current device on every
     /// identified prompt. Only the new turn changes; cached history stays put.
+    #[cfg(test)]
     pub(crate) fn before_prompt(&mut self, origin: Option<Origin>, prompt: &str) -> Option<String> {
+        self.with_pod(origin, prompt, None)
+    }
+
+    pub(crate) fn with_pod(
+        &mut self,
+        origin: Option<Origin>,
+        prompt: &str,
+        pod: Option<&str>,
+    ) -> Option<String> {
         if self.direct {
             // A finder needs its guide, and clients showing `::next` buttons
             // need the suggestion prompt on every ACP agent, including
@@ -394,7 +409,8 @@ impl Context {
         let moved = origin
             .as_ref()
             .filter(|origin| self.told.place != Some(Place::from((*origin).clone())));
-        if instructions.is_none()
+        if pod.is_none()
+            && instructions.is_none()
             && chat.is_none()
             && memory.is_none()
             && recalled.is_none()
@@ -423,6 +439,11 @@ impl Context {
                 body.push('\n');
                 body.push_str(guide);
             }
+        }
+        if let Some(pod) = pod.filter(|_| guest.is_none()) {
+            body.push('\n');
+            body.push_str(&note::escape(pod));
+            body.push('\n');
         }
         if let Some(recalled) = recalled {
             body.push('\n');

@@ -74,6 +74,9 @@ pub enum LockOp {
         all: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         root: Option<String>,
+        /// Also return recently released locks in the same scope for attribution.
+        #[serde(default, skip_serializing_if = "is_false")]
+        include_recent: bool,
     },
     /// Non-mutating conflict check for one or more paths.
     Check { paths: Vec<String> },
@@ -235,6 +238,43 @@ pub struct LockConflict {
     pub remaining_seconds: u64,
 }
 
+/// Why a previously held file lock ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LockReleaseKind {
+    Released,
+    TurnEnded,
+    Expired,
+    ForceUnlocked,
+    PaneClosed,
+}
+
+impl LockReleaseKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Released => "released",
+            Self::TurnEnded => "turn_ended",
+            Self::Expired => "expired",
+            Self::ForceUnlocked => "force_unlocked",
+            Self::PaneClosed => "pane_closed",
+        }
+    }
+}
+
+/// One recently released lock, kept briefly so sibling agents can see who
+/// edited a file after its turn-scoped or manual lease ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentLockEntry {
+    pub endpoint: String,
+    pub path: String,
+    pub owner: LockOwnerInfo,
+    pub provenance: LockProvenance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub outcome: LockReleaseKind,
+    pub released_seconds_ago: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
@@ -250,11 +290,15 @@ pub enum Reply {
         locks: Vec<LockEntry>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         waiters: Vec<LockWaiterInfo>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recent: Vec<RecentLockEntry>,
     },
     Checked {
         available: bool,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         conflicts: Vec<LockConflict>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recent: Vec<RecentLockEntry>,
     },
     Unlocked {
         paths: Vec<String>,

@@ -4,13 +4,21 @@
 //! queries accept closures so every invariant can be exhaustively tested without
 //! timers, sockets, or GPUI windows.
 
-use super::path::{NormalizedPath, collapse_paths};
-use crate::control::protocol::{
-    Caller,
-    locks::{
-        DEFAULT_TTL_SECONDS, LockConflict, LockEntry, LockOwnerInfo, LockProvenance,
-        LockWaiterInfo, MAX_ACTIVE_LOCKS,
-    },
+mod types;
+
+pub(crate) use types::{
+    ClaimOutcome, ClaimRequest, DeadlockReport, LockEvent, OwnerKey, OwnerMeta, ReleaseError,
+    WaiterGuard,
+};
+pub(super) use types::{LockRecord, WaitEntry};
+
+use super::{
+    history::LockHistory,
+    path::{NormalizedPath, collapse_paths},
+};
+use crate::control::protocol::locks::{
+    LockConflict, LockEntry, LockOwnerInfo, LockProvenance, LockReleaseKind, LockWaiterInfo,
+    MAX_ACTIVE_LOCKS, RecentLockEntry,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -27,173 +35,6 @@ const WAIT_SEQUENCE_GRACE: Duration = Duration::from_secs(2);
 /// Maximum buffered lock events waiting for `events.rs` to drain.
 const MAX_BUFFERED_EVENTS: usize = 128;
 
-/// Identity of a pane or terminal owning/waiting on locks.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct OwnerKey {
-    pub daemon: Option<String>,
-    pub pane: Option<String>,
-    pub terminal: Option<String>,
-}
-
-impl OwnerKey {
-    /// Extracts the owner identity from a control socket caller, matching
-    /// `machine_claims::owner` (requires a Herdr pane or herdr-core terminal).
-    pub(crate) fn from_caller(caller: &Caller) -> Option<Self> {
-        if caller.pane_id.is_none() && caller.terminal_id.is_none() {
-            return None;
-        }
-        Some(Self {
-            daemon: caller.daemon_socket.clone(),
-            pane: caller.pane_id.clone(),
-            terminal: caller.terminal_id.clone(),
-        })
-    }
-
-    pub(crate) fn to_info(&self, meta: &OwnerMeta) -> LockOwnerInfo {
-        LockOwnerInfo {
-            pane_id: self.pane.clone(),
-            terminal_id: self.terminal.clone(),
-            label: meta.label.clone(),
-            agent_status: meta.agent_status.clone(),
-            blocked: meta.blocked,
-        }
-    }
-}
-
-/// Live UI/agent metadata associated with a lock owner.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct OwnerMeta {
-    pub label: Option<String>,
-    pub agent_status: Option<String>,
-    pub blocked: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct LockRecord {
-    pub(super) endpoint: String,
-    pub(super) path: NormalizedPath,
-    pub(super) owner: OwnerKey,
-    pub(super) owner_meta: OwnerMeta,
-    pub(super) provenance: LockProvenance,
-    pub(super) reason: Option<String>,
-    pub(super) expires_at: Instant,
-}
-
-impl LockRecord {
-    pub(super) fn to_entry(&self, now: Instant) -> LockEntry {
-        LockEntry {
-            endpoint: self.endpoint.clone(),
-            path: self.path.as_str().to_owned(),
-            owner: self.owner.to_info(&self.owner_meta),
-            provenance: self.provenance,
-            reason: self.reason.clone(),
-            remaining_seconds: self.expires_at.saturating_duration_since(now).as_secs(),
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct WaitEntry {
-    pub(super) id: u64,
-    pub(super) sequence: u64,
-    pub(super) endpoint: String,
-    pub(super) owner: OwnerKey,
-    pub(super) owner_meta: OwnerMeta,
-    pub(super) paths: Vec<NormalizedPath>,
-    pub(super) blocked_by: Vec<OwnerKey>,
-    pub(super) since: Instant,
-    pub(super) alive: Arc<AtomicBool>,
-}
-
-/// RAII guard held by a parked `Watch`; dropping it immediately marks the
-/// waiter inactive so the Wait-For Graph never retains stale edges.
-pub(crate) struct WaiterGuard {
-    alive: Arc<AtomicBool>,
-}
-
-impl Drop for WaiterGuard {
-    fn drop(&mut self) {
-        self.alive.store(false, Ordering::Release);
-    }
-}
-
-/// Event emitted for `events.rs` (`EventKind::Lock`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LockEvent {
-    pub subject: String,
-    pub detail: String,
-}
-
-/// Inputs for a single atomic claim attempt.
-pub(crate) struct ClaimRequest {
-    pub endpoint: String,
-    pub owner: OwnerKey,
-    pub owner_meta: OwnerMeta,
-    pub paths: Vec<NormalizedPath>,
-    pub provenance: LockProvenance,
-    pub reason: Option<String>,
-    pub ttl: Duration,
-    /// Present when this attempt is a parked waiter checking whether it can now proceed.
-    pub waiter_sequence: Option<u64>,
-}
-
-impl ClaimRequest {
-    pub(crate) fn default_ttl() -> Duration {
-        Duration::from_secs(DEFAULT_TTL_SECONDS)
-    }
-}
-
-/// Result of a single atomic claim attempt.
-#[derive(Debug)]
-pub(crate) enum ClaimOutcome {
-    Granted(Vec<LockEntry>),
-    CapacityFull,
-    Conflict {
-        conflicts: Vec<LockConflict>,
-        /// Earlier FIFO waiters blocking this requester (for starvation prevention).
-        queued_behind: Vec<LockOwnerInfo>,
-        any_holder_blocked: bool,
-    },
-}
-
-/// Describes one cycle detected in the Wait-For Graph.
-#[derive(Clone, Debug)]
-pub(crate) struct DeadlockReport {
-    pub requester: LockOwnerInfo,
-    pub requester_holds: Vec<String>,
-    pub requester_wants: Vec<String>,
-    pub cycle: Vec<(LockOwnerInfo, Vec<String>)>,
-}
-
-impl DeadlockReport {
-    pub(crate) fn format_message(&self) -> String {
-        let chain = self
-            .cycle
-            .iter()
-            .map(|(owner, wants)| format!("{} (wants {})", owner.display_name(), wants.join(", ")))
-            .collect::<Vec<_>>()
-            .join(" -> ");
-        let holds = if self.requester_holds.is_empty() {
-            "none".to_owned()
-        } else {
-            self.requester_holds.join(", ")
-        };
-        format!(
-            "Deadlock detected: {} holds [{}] and requested [{}]; cycle: {chain} -> {}",
-            self.requester.display_name(),
-            holds,
-            self.requester_wants.join(", "),
-            self.requester.display_name(),
-        )
-    }
-}
-
-/// Error returned when releasing locks.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum ReleaseError {
-    OwnedByOther(String),
-}
-
 /// Centralized app-thread lock table and Wait-For Graph.
 #[derive(Default)]
 pub(crate) struct LockTable {
@@ -204,6 +45,7 @@ pub(crate) struct LockTable {
     recent_sequences: BTreeMap<(String, OwnerKey, Vec<NormalizedPath>), (u64, Instant)>,
     last_statuses: BTreeMap<OwnerKey, String>,
     events: VecDeque<LockEvent>,
+    history: LockHistory,
     pub(super) revision: u64,
     last_notified_revision: u64,
 }
@@ -254,21 +96,21 @@ impl LockTable {
     /// Removes locks whose idle TTL has elapsed.
     pub(crate) fn prune_expired(&mut self, now: Instant) -> usize {
         self.prune_cancelled_waiters(now);
+        self.history.prune(now);
         let before = self.locks.len();
         let mut expired = Vec::new();
         self.locks.retain(|lock| {
             if lock.expires_at > now {
                 true
             } else {
-                expired.push((
-                    lock.path.as_str().to_owned(),
-                    lock.owner.to_info(&lock.owner_meta).display_name(),
-                ));
+                expired.push(lock.clone());
                 false
             }
         });
-        for (path, owner) in &expired {
-            self.push_event(path.clone(), format!("expired ({owner})"));
+        for lock in &expired {
+            self.history.record(lock, LockReleaseKind::Expired, now);
+            let owner = lock.owner.to_info(&lock.owner_meta).display_name();
+            self.push_event(lock.path.as_str().to_owned(), format!("expired ({owner})"));
         }
         if !expired.is_empty() {
             self.refresh_waiter_edges(now);
@@ -288,17 +130,19 @@ impl LockTable {
             if is_live(&lock.owner) {
                 true
             } else {
-                released.push((
-                    lock.path.as_str().to_owned(),
-                    lock.owner.to_info(&lock.owner_meta).display_name(),
-                ));
+                released.push(lock.clone());
                 false
             }
         });
         self.waiters.retain(|waiter| is_live(&waiter.owner));
         self.last_statuses.retain(|owner, _| is_live(owner));
-        for (path, owner) in &released {
-            self.push_event(path.clone(), format!("released (pane closed: {owner})"));
+        for lock in &released {
+            self.history.record(lock, LockReleaseKind::PaneClosed, now);
+            let owner = lock.owner.to_info(&lock.owner_meta).display_name();
+            self.push_event(
+                lock.path.as_str().to_owned(),
+                format!("released (pane closed: {owner})"),
+            );
         }
         if !released.is_empty() {
             self.refresh_waiter_edges(now);
@@ -762,6 +606,7 @@ impl LockTable {
         }
 
         let mut removed = Vec::new();
+        let mut ended = Vec::new();
         self.locks.retain(|lock| {
             let matches_owner =
                 endpoint.is_none_or(|ep| lock.endpoint == ep) && lock.owner == *owner;
@@ -769,24 +614,50 @@ impl LockTable {
             let matches_path = all || paths.iter().any(|req| req.is_prefix_of(&lock.path));
             if matches_owner && matches_provenance && matches_path {
                 removed.push(lock.path.as_str().to_owned());
+                ended.push(lock.clone());
                 false
             } else {
                 true
             }
         });
 
-        for path in &removed {
-            let reason = if hook_only {
-                "released (turn ended)"
-            } else {
-                "released"
-            };
-            self.push_event(path.clone(), reason);
+        let (outcome, reason) = if hook_only {
+            (LockReleaseKind::TurnEnded, "released (turn ended)")
+        } else {
+            (LockReleaseKind::Released, "released")
+        };
+        for lock in &ended {
+            self.history.record(lock, outcome, now);
+            self.push_event(lock.path.as_str().to_owned(), reason);
         }
         if !removed.is_empty() {
             self.refresh_waiter_edges(now);
         }
         Ok(removed)
+    }
+
+    /// Recently released locks in the same scope (or all checkouts when `all`).
+    pub(crate) fn recent(
+        &mut self,
+        endpoint: &str,
+        root: Option<&NormalizedPath>,
+        all: bool,
+        now: Instant,
+    ) -> Vec<RecentLockEntry> {
+        self.prune_expired(now);
+        self.history.list(endpoint, root, all, now)
+    }
+
+    /// Recently released locks by other owners overlapping `paths`.
+    pub(crate) fn recent_for(
+        &mut self,
+        endpoint: &str,
+        owner: Option<&OwnerKey>,
+        paths: &[NormalizedPath],
+        now: Instant,
+    ) -> Vec<RecentLockEntry> {
+        self.prune_expired(now);
+        self.history.matching(endpoint, owner, paths, now)
     }
 
     /// Non-mutating check for conflicts against other owners.
@@ -913,18 +784,22 @@ impl LockTable {
     ) -> Vec<String> {
         self.prune_expired(now);
         let mut removed = Vec::new();
+        let mut ended = Vec::new();
         self.locks.retain(|lock| {
             let matches =
                 lock.endpoint == endpoint && paths.iter().any(|p| lock.path.conflicts_with(p));
             if matches {
                 removed.push(lock.path.as_str().to_owned());
+                ended.push(lock.clone());
                 false
             } else {
                 true
             }
         });
-        for path in &removed {
-            self.push_event(path.clone(), "force-unlocked");
+        for lock in &ended {
+            self.history
+                .record(lock, LockReleaseKind::ForceUnlocked, now);
+            self.push_event(lock.path.as_str().to_owned(), "force-unlocked");
         }
         if !removed.is_empty() {
             self.refresh_waiter_edges(now);

@@ -126,12 +126,15 @@ fn family(name: &str) -> &'static str {
 sheprd lock release [PATH... | --all] [--hook-only]
     Release this pane's locks (or only turn-scoped hook locks with --hook-only).
     Attempting to release another pane's lock exits 6.
-sheprd lock [list] [--all]
+sheprd lock [list] [--all] [--recent]
     List active locks and waiters in the caller's checkout (or across all
-    checkouts with --all). Exits 4 when there are none.
+    checkouts with --all). With --recent, also list locks released in the
+    last 60 minutes so sibling agents can see who recently edited files.
+    Exits 4 when there are none.
 sheprd lock check PATH...
     Non-mutating conflict check; exits 0 when available or owned by this pane,
-    6 when held by another pane.
+    6 when held by another pane. Also reports recent lock releases by other
+    panes on overlapping paths.
 sheprd lock unlock --force PATH...
     Ask in Sheprd to break another pane's lock on PATH...; the user confirms
     in the window.
@@ -161,6 +164,20 @@ sheprd library path ITEM
         }
         "memory" => {
             "sheprd memory [list] [--all] [--limit N]\n    What agents learned about the current directory's repository: pinned\n    entries first, then the most recently used, of the repository and this\n    branch (--all: every branch's too).\nsheprd memory search WORDS... [--all] [--limit N]\n    Entries holding every word (as prefixes), else any, best first.\n    Search before starting a task.\nsheprd memory index [--chars N]\n    What an agent should see first, within N characters (default 3000):\n    pinned entries, this branch's, then the most recently used.\nsheprd memory get ID\n    One entry with its details.\nsheprd memory add [--branch] [--kind KIND] [--name NAME] [--pin]\n                  [--details TEXT] TEXT...\n    Keep TEXT (at most 500 bytes; more goes in --details, up to 16 KiB) for\n    the next agent in any worktree, tab, or chat of this repository, or with\n    --branch only for this branch's work. KIND is fact (default), gotcha,\n    command, decision, preference, or handoff. With --name, a later add of\n    that name updates the entry instead of adding another. Secrets, tokens,\n    and prompt markup are refused.\nsheprd memory pin|unpin ID\n    Pinned entries come first and are never dropped; at most 50.\nsheprd memory forget ID\n    Remove an entry that is wrong or no longer true.\nsheprd memory recent [--hours N] [--limit N]\n    The chats the person started on this computer in the last N hours\n    (default 6, at most 24), newest first, with their repository, branch,\n    and first prompt. Chats started close together are often one piece of\n    work; a new chat's first note lists them too.\n    These run here, on the host the repository is on; Sheprd need not run.\n    `list`, `search`, `index`, and `recent` exit 4 when they find nothing."
+        }
+        "traces" => {
+            "sheprd traces [files] [PATH...] [--cwd DIR] [--hours N] [--limit N]
+    Show which recent agent sessions in this worktree/checkout edited files
+    (all edited files, or filtered to PATH...), newest first, with session
+    title, branch, agent, active status, and edit counts. Default window is
+    6 hours (1-720). Use with `sheprd lock list --recent` to see who changed
+    files in a shared worktree.
+sheprd traces list [--cwd DIR | --all] [--agent AGENT] [--limit N]
+    List recent indexed sessions in this checkout (or every checkout with --all).
+sheprd traces overlap [--days N] [--agent AGENT] [--host ID] [--at MS]
+    Concurrent active session counts per UTC day, or active sessions at MS.
+    These run here against the local traces index; Sheprd need not run.
+    `files` and `list` exit 4 when nothing matches."
         }
         "demo" => {
             "sheprd demo [status]\n    Every demo profile, newest first, and whether a demo runs in it.\nsheprd demo start [--preset starter|team|warrior|stress] [--scenario NAME|PATH] [--seed N] [--hosts N] [--agents N] [--tps N] [--clock auto|manual] [--bare] [--profile DIR] [--phone [--lan]]\n    Open a demo: a second Sheprd with made-up projects, terminals, chats,\n    PRs, issues, security alerts, Beads tasks, traces, memory, automations,\n    and a sample mod in a profile of its own. starter shows one computer,\n    two projects, and a chat beside a terminal agent; team (the default)\n    three hosts; warrior eight hosts and dozens of agents; stress twelve\n    hosts and ~300 agents. --scenario accepts a built-in name (tour,\n    pr-failing-checks) or a TOML scenario file. --clock manual holds the\n    clock until `sheprd demo tick`. --bare hides the demo banner for\n    screenshots. --profile reuses an explicit directory. --phone also serves\n    the demo to Sheprd mobile apps.\nsheprd demo stop\n    Ask every running demo to quit. Exits 4 when none runs.\nsheprd demo reset [--preset NAME] [start options...]\n    Stop running demos and open a fresh one, inheriting the newest demo's\n    options unless overridden.\nsheprd demo pair [--simulator|--emulator|--device]\n    Print a pairing link for the newest demo started with --phone and\n    approve the phone that claims it.\nsheprd demo journal [--lines N] [--follow] [--kind EFFECT]\n    What the newest demo's requests would have done instead of doing it:\n    commands run, prompts sent, keys typed, PR/Beads/automation actions\n    (default 50 entries). --follow streams new entries as they arrive.\nsheprd demo tick [N]\n    Advance the newest running demo's simulation clock by N ticks (default 1).\nsheprd demo set AGENT working|blocked|done|idle|failed\n    Force agents matching AGENT (terminal address, app name, or `all`) into\n    a deterministic state.\nsheprd demo stats [--json]\n    Print runtime metrics for the newest running demo (hosts, terminals,\n    agents, chats, streams in flight, ticks, events sent/missed, journal).\n    These run here; your own Sheprd need not run."

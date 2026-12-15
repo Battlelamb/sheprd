@@ -57,9 +57,20 @@ impl Starts {
     }
 
     /// One line per start within the window, newest first, or `None`.
+    /// Chats started in the same worktree folder are marked `[same worktree]`.
     pub(crate) fn lines(&self, now: i64) -> Option<String> {
         let found = self.recent.since(now - WINDOW, LISTED).ok()?;
-        let lines: Vec<String> = found.iter().map(|start| start.line(now)).collect();
+        let my_root = worktree_root(&self.folder);
+        let lines: Vec<String> = found
+            .iter()
+            .map(|start| {
+                let mut line = start.line(now);
+                if same_worktree(&my_root, &start.folder) {
+                    line.push_str(" [same worktree]");
+                }
+                line
+            })
+            .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
@@ -91,4 +102,33 @@ pub(crate) fn now() -> i64 {
         .map_or(0, |elapsed| {
             i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
         })
+}
+
+fn normalize_folder(raw: &str) -> String {
+    let replaced = raw.replace('\\', "/");
+    if replaced == "/" {
+        replaced
+    } else {
+        replaced.trim_end_matches('/').to_owned()
+    }
+}
+
+fn worktree_root(folder: &str) -> String {
+    let path = Path::new(folder);
+    let mut cursor = Some(path);
+    while let Some(current) = cursor {
+        if current.join(".git").exists() {
+            return normalize_folder(&current.display().to_string());
+        }
+        cursor = current.parent();
+    }
+    normalize_folder(folder)
+}
+
+fn same_worktree(my_root: &str, other_folder: &str) -> bool {
+    if my_root.is_empty() {
+        return false;
+    }
+    let other_root = worktree_root(other_folder);
+    !other_root.is_empty() && other_root == my_root
 }

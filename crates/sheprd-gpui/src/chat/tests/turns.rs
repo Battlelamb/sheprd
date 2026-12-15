@@ -236,3 +236,98 @@ fn a_chat_reports_its_timeline_once_a_prompt_is_sent(cx: &mut TestAppContext) {
     assert_eq!(reported["entries"][0]["label"], "First prompt");
     assert_eq!(reported["entries"][0]["summary"], Value::Null);
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui::test]
+fn linked_ticks_open_the_correct_baseline_for_confirmation(cx: &mut TestAppContext) {
+    use crate::checkpoint::Checkout;
+    use gpui::Modifiers;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let workspace = snapshot
+            .workspaces
+            .iter_mut()
+            .find(|w| w.workspace_id == snapshot.agents[0].workspace_id)
+            .unwrap();
+        workspace.branch = Some("feature".into());
+        workspace.worktree = Some(sheprd_client::protocol::ClientShellWorktree {
+            key: "/repo/.git".into(),
+            label: "repo".into(),
+            is_linked_worktree: true,
+        });
+        let checkout =
+            Checkout::new(sheprd_usage::Host::Local, "/repo/.git", Some("feature")).unwrap();
+        let records = concat!(
+            "\x1e10\n0 0 0\n100\nBefore\n\nHerdr-Branch: feature\n",
+            "\x1e20\n2 14 3\n120\nAfter\n\nHerdr-Branch: feature\n",
+            "Sheprd-Turn: 0123456789abcdef0123456789abcdef 21 10\n"
+        );
+        view.checkpoints
+            .load_timeline_fixture(checkout, records)
+            .unwrap();
+    });
+    let program = Program::new();
+    let _stream = opened(&view, &program, true, cx);
+    view.update(cx, |view, cx| {
+        assert!(view.refresh_chat_history());
+        cx.notify();
+    });
+    redraw(&view, cx);
+    assert_eq!(turns(&view, cx)["interactive"], true);
+    let tick = cx.debug_bounds("turn-tick-21").unwrap();
+    cx.simulate_mouse_move(tick.center(), None, Modifiers::default());
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("turn-diff").is_some());
+    let restore = cx.debug_bounds("turn-restore").unwrap();
+    cx.simulate_click(restore.center(), Modifiers::default());
+    view.read_with(cx, |view, _| {
+        let dialog = view.checkpoints.view.as_ref().unwrap();
+        assert_eq!(dialog.confirming.as_deref(), Some("10"));
+        assert!(!dialog.restoring);
+        assert!(
+            view.checkpoints
+                .queued()
+                .iter()
+                .all(|(_, request)| matches!(request, crate::checkpoint::Request::List))
+        );
+    });
+}
+
+#[test]
+fn a_live_turn_keeps_its_prompt_across_steering_and_forgets_it_on_replacement() {
+    use crate::chat::session::Session;
+    use sheprd_chat_protocol::Turn;
+    let mut session = Session::default();
+    session.begin();
+    session.receive(welcome()).unwrap();
+    session
+        .receive(snapshot(
+            cursor(1, 0),
+            vec![user(1, "imported"), user(2, "current")],
+        ))
+        .unwrap();
+    assert_eq!(session.turn_prompt, None);
+    session
+        .receive(change(
+            Change::Turn {
+                turn: Some(Turn { started_ms: 1 }),
+            },
+            cursor(1, 1),
+        ))
+        .unwrap();
+    session
+        .receive(change(
+            Change::Push {
+                entry: user(3, "steering"),
+            },
+            cursor(1, 2),
+        ))
+        .unwrap();
+    assert_eq!(session.turn_prompt, Some(EntryId(2)));
+    session
+        .receive(snapshot(cursor(2, 0), vec![user(1, "another chat")]))
+        .unwrap();
+    assert_eq!(session.turn_prompt, None);
+}

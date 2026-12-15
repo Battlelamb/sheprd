@@ -102,8 +102,8 @@ workspace or an unknown status clears it. This is native
 (`crates/sheprd-gpui/src/window/edge_light.rs`), not a Luau mod: it follows
 both sides of each macOS window corner and uses square corners in fullscreen.
 
-**Settings > Indicators > Edge Lighting** offers **Show Edge Lighting** to
-switch the perimeter light off entirely. **Auto (status)**, a preset, or a
+It is off by default. **Settings > Indicators > Edge Lighting** offers
+**Show Edge Lighting** to switch the perimeter light on. **Auto (status)**, a preset, or a
 custom `#RRGGBB` color picks its tint; the stroke width (1–12 logical pixels)
 and trail length (5–50% of the perimeter) shape it. Off darkens the edge for
 agent interaction cues too. The same values are available as
@@ -183,7 +183,7 @@ terminals or chats.
 | `device_picker` | The device picker: `footer` (`label`, `initials` beside the activity bar, `hosts`, `connected`, `adding`, `settings` (its tooltip, without the bar), `aria`, `shown`, `width`), `online` and `wash` (the connected dot's and the current line's colors), `open`, and while open `sheet`: `activity` (`heading`, `overview`, `working`, `blocked`, `bars` of `working` and `blocked`, or `false` before a step was seen, and their `peak`), `heading`, `hint`, `selected` (the line the keys are on), `lines` (each `kind`: `all`, `device`, `session`, `add`, `note` or `error`; the lines the keys reach have `ordinal`, `key`, `label`, `detail`, `checked`, `enabled`, and `online`, a device its session `chip` (`word`, `session`, `open`, `hint`), a session `delete` (whether it can be deleted now); a note or error its `text`), and `adding` (cloud machines still being added) |
 | `moonframe_tools` | Whether the stock layout shows the editor, worktree details control and chat turn timeline |
 | `build` | The worktree a build came from: `worktree`, `branch`, `pr` |
-| `chat_turns` | The turns of the chat on screen (Herdr's focused pane when several are), or `null` while Moonframe tools are off, none shows, or no prompt has been sent yet. Its gutter is the room its reading column (`[chat] max_width`) leaves on the left, never under 32 pixels: the column narrows to leave that much, and the mod draws smaller ticks, without a card, in a gutter that narrow: `pane`; `left`, `top`, `width`, `height`, where the ticks go in the `main` region's coordinates: the gutter's width, and a stack only as tall as the ticks need at `spacing` points apart, in the gutter's middle (the whole gutter once they fill it), since the timeline spreads its ticks over the height it gets; `entries`, each prompt's `id` (its entry), `label`, which starts with its number among all the prompts (`3/340 · `) once their total is known, and the start of its reply as `summary`, once there is one. Prompts too old to be loaded are listed too, as the chat program names them; past 1,000 prompts, the first and the newest. A marker follows the first when prompts are left out or were deleted to bound the saved conversation: an entry with a `day`, which draws its tick longer, saying how many; a click on it goes to the newest left out, or past the deleted ones. `total` is how many prompts there are in all, when known, and `deleted` whether some are gone. And `selected`, the turn being read, or the one the chat is paging back to |
+| `chat_turns` | The turns of the chat on screen (Herdr's focused pane when several are), or `null` while Moonframe tools are off, none shows, or no prompt has been sent yet. Its gutter is the room its reading column (`[chat] max_width`) leaves on the left, never under 32 pixels: the column narrows to leave that much, and the mod draws smaller ticks, without a card, in a gutter that narrow: `pane`; `left`, `top`, `width`, `height`, where the ticks go in the `main` region's coordinates: the gutter's width, and a stack only as tall as the ticks need at `spacing` points apart, in the gutter's middle (the whole gutter once they fill it), since the timeline spreads its ticks over the height it gets; `entries`, each prompt's `id` (its entry), `label`, which starts with its number among all the prompts (`3/340 · `) once their total is known, and the start of its reply as `summary`, once there is one. Prompts too old to be loaded are listed too, as the chat program names them; past 1,000 prompts, the first and the newest. A marker follows the first when prompts are left out or were deleted to bound the saved conversation: an entry with a `day`, which draws its tick longer, saying how many; a click on it goes to the newest left out, or past the deleted ones. `total` is how many prompts there are in all, when known, and `deleted` whether some are gone. And `selected`, the turn being read, or the one the chat is paging back to. When `interactive` is true, the desktop draws the [interactive ruler](rich-chat.md#chat-timeline-and-worktree-history) in the gutter and the layout skips the turns mod |
 | `workspaces` | The selected device's, folded or not, in the sidebar's order: `id`, `number`, `label`, `branch`, `repo`, `repo_key`, `repo_tile` (initials and colors when repository icons are enabled), `linked`, `child` (shown under its checkout), `focused`, `agent_status`, `ahead`, `behind`, `added`, `removed`, `dirty`, `pr`, `pr_color` (the number's color for its state) |
 | `agents` | In Sheprd's sort: `name`, `kind` (`claude`, `codex`, ...), `status`, `state` (the status's word, when the agent's integration shows one), `title`, `pane`, `pane_name`, `workspace`, `workspace_label`, `tab`, `focused`, `unread` (a reply no one read), `drafted` (its chat holds a draft not sent) |
 | `agent_sort` | `grouped` or `priority` |
@@ -212,11 +212,11 @@ Moonframe's own widgets follow Sheprd's theme and UI font without reading these.
 
 ## Menus
 
-The menu bar is Sheprd's own, as its window has it (Sheprd, File, Edit, View,
-Terminal, Window), with Moonframe's Developer menu before
-Window: Developer Mode and, while it is on, Components, Reload Modules, Undo
-and Redo, Inspect Element, Developer Tools and Slow Animations. A menu item reaches Sheprd
-wherever the focus is, in the Luau layout or a terminal.
+Moonframe uses Sheprd’s menus (Sheprd, File, Edit, View, Terminal, Workspace,
+Tab, Pane, Agent, Tools, Window, Help) and adds **Developer** before **Window**.
+Turn on **Developer Mode** there to access Components, Reload Modules, Undo
+and Redo, Inspect Element, Developer Tools and Slow Animations. Menu actions
+reach Sheprd whether focus is in the Luau layout or a terminal.
 
 ## Asking Sheprd for something
 

@@ -90,6 +90,7 @@ final class AppModel {
         return layout
     }
 
+    let installVerification = InstallVerification()
     private(set) var computers: [Computer] = [] {
         didSet {
             tokens.computers = computers

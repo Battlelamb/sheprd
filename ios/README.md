@@ -394,6 +394,53 @@ then install; subsequent OTA builds replace each other in place. A
 development build gets push alerts through the sandbox and needs Developer
 Mode on the phone; delete it and reinstall from TestFlight to go back.
 
+### Checking an installed IPA
+
+Share any signed IPA with `sheprd phone share path/to/App.ipa` and open its
+`sheprd://file/…` link in the paired chat. **Install requested** means iOS
+opened the link. Confirm in the system alert, then watch the Home Screen.
+iOS gives Sheprd no download progress, cancellation or completion signal.
+**Retry Install** requests a fresh link. Safari and Share Install Page still
+work without verification. Only share that page with trusted recipients.
+
+The daemon adds optional `ios` details to its existing install response.
+The app name, bundle ID, marketing version and build come from the main
+`Payload/*.app/Info.plist`, independent of the IPA filename. A small loose
+app icon PNG can accompany them (up to 96 KiB and 512 pixels square).
+Catalog-only icons and unreadable images use a generic tile. Older daemons
+supply the bundle ID through the relay page and omit the build. If either
+version field is missing, or the app doesn't participate, open it manually
+and compare its About screen. For a Sheprd update, reopen the original
+link after relaunch to compare with the running copy.
+
+#### Opting another app into verification
+
+1. Add the top-level **string** `SheprdInstallVerification` with value `1`
+   to Info.plist. Register the app's own bundle ID as a custom URL scheme
+   under `CFBundleURLTypes` → `CFBundleURLSchemes`. Use a dotted ASCII ID
+   starting with a letter, with only letters, digits and hyphens in each
+   component. Sheprd never launches a URL supplied in the plist.
+2. After the user taps **Open App**, accept only the exact URL
+   `org.example.Reader://verify-install/UUID` for your scheme. Parse a
+   single UUID, reject extra fields, paths, queries and fragments. No
+   expected version, relay credentials or return URL travel with it.
+3. Offer **Verify in Sheprd**. On approval read your running
+   `Bundle.main.bundleIdentifier`, `CFBundleShortVersionString` and
+   `CFBundleVersion`. Open the fixed callback
+   `sheprd://install-check/UUID/org.example.Reader/1.2/42` with the original
+   uppercase UUID and those three values. Use one to three dotted decimal
+   components (32 bytes maximum per version or build). A build may end in
+   `d`, `a`, `b` or `fc` followed by digits. Preserve case and leading zeros.
+
+Only the latest request survives relaunch. A new check or install request
+supersedes the previous one. The first well-formed reply with the expected
+UUID and bundle within five minutes consumes the check, even for a mismatch.
+Reopen the link to see the result for up to an hour. Existing unmarked
+`so.pen.tempo` builds use their original `sheprd://tempo-install/UUID/version/build`
+reply exclusively. Custom schemes can be claimed by another app. A match
+reports the running app's claim, cannot authenticate its binary or signer,
+and cannot prove that a particular download completed.
+
 ## Speaking voices and dictation
 
 In Settings > Voice, tap Change to open the provider sheet. The active provider is marked In use. Choose Apple on-device speech or connect a personal ElevenLabs, OpenAI, Gemini, Deepgram or OpenRouter account. Preview uses a sample sentence and the provider bills your account. Cloud voices stream: playback starts with the first audio to arrive. Each provider uses its quickest model, and OpenAI, Deepgram and Gemini send bare 16-bit samples, which start sooner than MP3. Stop preview cancels the download and clears queued audio. OpenRouter sign-in opens the browser, then asks for the authorization code using PKCE. ElevenLabs can load the first 100 account voices, or accept a voice ID. Gemini offers its 30 prebuilt voices, with a key from Google AI Studio. Use This Voice saves the active account.
@@ -700,6 +747,11 @@ the phone: Apple sees only "Sheprd", "New activity", and ciphertext.
      first.
    - **Finished turns:** Reply, whose text becomes the next prompt. Reply
      asks for Face ID or the passcode on a locked phone.
+   - **Ready to Merge** in Settings > Notifications is off by default.
+     Turn it on to hear when an open workspace pull request on a paired
+     computer becomes ready. A tap opens the pull request. Each computer
+     needs a version that supports these alerts and refreshes PR badges.
+     The setting syncs when the phone reaches each computer.
    - **Where they run:** an action runs in the app without opening it,
      and signs in with the device key.
 4. **Clears and badges.** An answer given elsewhere sends a background

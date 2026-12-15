@@ -532,7 +532,7 @@ local function review_issues_section(state, chat)
 			badge_tone,
 			nil,
 			folded,
-			if total > 0 then ui.button({
+			if total > 0 and not g.incomplete then ui.button({
 				id = "chat-rail-review-fix-all",
 				label = label_or(labels.review_fix_all, "Fix all"),
 				tone = "accent",

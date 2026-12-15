@@ -195,6 +195,43 @@ mod live {
     }
 
     #[test]
+    fn chat_turn_reuses_an_identical_baseline_and_records_the_exact_pair() {
+        use crate::checkpoint::{TurnKey, TurnLink, turns::Boundary};
+        let repo = repo();
+        repo.capture("previous", "01");
+        let start = script::capture_at(
+            &repo.target,
+            "start",
+            "02",
+            KEEP,
+            &Boundary::Start(Default::default()),
+        );
+        assert_eq!(sh(&start).unwrap().trim(), "baseline 01");
+        write(&repo.checkout.join("timeline.txt"), "added\n");
+        let link = TurnLink {
+            key: TurnKey {
+                chat: u128::MAX,
+                entry: 4,
+            },
+            before: "01".into(),
+        };
+        let end = script::capture_at(
+            &repo.target,
+            "done",
+            "03",
+            KEEP,
+            &Boundary::End(link.clone()),
+        );
+        assert_eq!(sh(&end).unwrap().trim(), "created 03");
+        let list = repo.list();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].turn.as_ref(), Some(&link));
+        assert_eq!(list[0].label, "done");
+        assert_eq!(list[0].diff.additions, 1);
+        assert!(list[1].turn.is_none());
+    }
+
+    #[test]
     fn capturing_keeps_the_index_and_files_and_includes_untracked_work() {
         let repo = repo();
         let index = git(&repo.checkout, &["rev-parse", "--git-path", "index"]);

@@ -31,6 +31,11 @@ struct SharedFileViewer: View {
         case workspace(CheckoutFiles, String)
         case web(URL)
 
+        var title: Text {
+            if case let .shared(file, _) = self, file.isApp { return Text("Install App") }
+            return Text(verbatim: filename)
+        }
+
         var filename: String {
             switch self {
             case let .shared(file, _): file.filename
@@ -75,7 +80,7 @@ struct SharedFileViewer: View {
                     ProgressView("Downloading file…")
                 }
             }
-            .navigationTitle(Text(verbatim: source.filename))
+            .navigationTitle(source.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }

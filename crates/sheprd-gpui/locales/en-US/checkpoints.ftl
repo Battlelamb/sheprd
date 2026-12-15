@@ -1,7 +1,7 @@
 # The checkpoints dialog of a workspace row: the checkout's snapshots, and
 # restoring one.
 
-checkpoints-title = Checkpoints
+checkpoints-title = Worktree history
 # The workspace and the checkout's branch, under the title.
 checkpoints-subtitle = { $workspace } · { $branch }
 # $label is the checkpoint's name; $age says how long ago it was taken, such
@@ -22,3 +22,17 @@ checkpoints-restoring = Restoring...
 checkpoints-files = { $count }f
 # The day heading over yesterday's checkpoints; $date is the month and day.
 checkpoints-yesterday = Yesterday, { $date }
+checkpoints-jump = Jump to turn
+checkpoints-before = Restore before turn…
+checkpoints-changes =
+    { $count ->
+        [one] 1 file
+       *[other] { $count } files
+    }
+checkpoints-diff = View diff
+checkpoints-hide = Hide diff
+checkpoints-reading = Reading changes…
+checkpoints-truncated = Showing the first part of the diff.
+checkpoints-unavailable = Couldn’t load this diff. Check Worktree history.
+checkpoints-scope = This affects the entire worktree, including changes by other agents. Your chat stays intact.
+checkpoints-restore-before = Restore the worktree to before “{ $prompt }”?

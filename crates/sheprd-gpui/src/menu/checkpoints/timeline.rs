@@ -186,7 +186,10 @@ impl SheprdWindow {
                         .min_w_0()
                         .truncate()
                         .text_color(rgb(text))
-                        .child(crate::sidebar::label_text(&checkpoint.label)),
+                        .child(crate::sidebar::label_text(
+                            self.checkpoint_prompt(&view.checkout, &checkpoint.id, false)
+                                .unwrap_or(&checkpoint.label),
+                        )),
                 );
             if changed {
                 let diff = checkpoint.diff;

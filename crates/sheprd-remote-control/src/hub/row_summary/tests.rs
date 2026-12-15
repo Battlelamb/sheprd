@@ -27,6 +27,30 @@ fn failures_answer_with_their_own_status() {
 }
 
 #[test]
+fn summary_failures_name_the_right_agent_and_explain_recovery() {
+    let reason = |requested, agent, error| {
+        Error::unanswered(requested, one_shot::Unanswered { agent, error }).reason()
+    };
+    let codex = one_shot::summary_agent("Codex");
+    let claude = one_shot::summary_agent("Claude");
+    assert_eq!(
+        reason(codex, codex, one_shot::Error::TimedOut),
+        "Codex took too long to answer"
+    );
+    assert_eq!(
+        reason(codex, claude, one_shot::Error::Api(429)),
+        "Codex gave no summary. Claude rate limit reached. Try again later."
+    );
+    assert_eq!(
+        reason(claude, claude, one_shot::Error::Api(401)),
+        "Sign in to Claude on this computer."
+    );
+    assert_eq!(one_shot::summary_agent("codex"), Agent::Codex);
+    assert_eq!(one_shot::summary_agent("Gemini"), Agent::Claude);
+    assert_eq!(one_shot::summary_agent("unknown"), Agent::Claude);
+}
+
+#[test]
 fn naming_failures_identify_the_selected_agent_and_keep_the_status() {
     use axum::http::StatusCode;
     use one_shot::Error as Failure;

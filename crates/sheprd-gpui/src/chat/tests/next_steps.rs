@@ -197,6 +197,131 @@ mod window {
     }
 
     #[gpui::test]
+    fn live_recommendations_refresh_while_the_transcript_is_unchanged(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        view.update(cx, |view, _| {
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.workspaces[0].worktree.as_mut().unwrap().key =
+                crate::sidebar::layout_tests::REPO_KEY.into();
+        });
+        let program = Program::new();
+        let _stream = attach_with(
+            &view,
+            &program,
+            snapshot(cursor(1, 0), vec![agent(1, "Done.")]),
+            cx,
+        );
+        let seed = |pr, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |view, cx| {
+                view.seed_chat_own_pull_request("w1:p1", pr);
+                cx.notify();
+            });
+            poll(&view, &program, cx);
+        };
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        seed(crate::pull_request::ci_fixture().unwrap(), cx);
+        assert!(cx.debug_bounds("chat-next-0").is_some());
+        let dismiss = cx.debug_bounds("chat-next-dismiss").unwrap();
+        cx.simulate_click(dismiss.center(), Modifiers::default());
+        seed(crate::pull_request::ci_fixture().unwrap(), cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+        let mut fresh = crate::pull_request::ci_fixture().unwrap();
+        fresh.head_ref_oid = "f".repeat(40);
+        seed(fresh, cx);
+        assert!(cx.debug_bounds("chat-next-0").is_some());
+        seed(crate::pull_request::green_fixture().unwrap(), cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+    }
+
+    #[gpui::test]
+    fn ssh_reported_pull_requests_use_host_facts_instead_of_badge_tone(cx: &mut TestAppContext) {
+        use crate::pull_request::{MergeState, ReviewDecision, State, Tone, ci_fixture};
+        use crate::remote::host_pull_requests::HostPullRequests;
+        use sheprd_remote_control::control::{
+            pull_requests::{PullRequests, WorkspacePullRequest},
+            recommendations::PrFacts,
+        };
+
+        let (view, _peer, cx) = open(
+            cx,
+            ConnectTarget::Ssh {
+                target: "me@studio".into(),
+                session: "default".into(),
+            },
+        );
+        let (endpoint_id, boot_id, workspace_id, cwd, branch) = view.update(cx, |view, _| {
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            let ws = &mut snapshot.workspaces[0];
+            ws.worktree.as_mut().unwrap().key = crate::sidebar::layout_tests::REPO_KEY.into();
+            ws.branch = Some("fix-ci".into());
+            (
+                view.endpoints[0].id.clone(),
+                snapshot.boot_id.clone(),
+                ws.workspace_id.clone(),
+                ws.new_workspace_cwd.clone(),
+                "fix-ci".to_owned(),
+            )
+        });
+        let program = Program::new();
+        let _stream = attach_with(
+            &view,
+            &program,
+            snapshot(cursor(1, 0), vec![agent(1, "Done.")]),
+            cx,
+        );
+        let apply = |facts: Option<PrFacts>, cx: &mut gpui::VisualTestContext| -> Vec<String> {
+            view.update(cx, |view, cx| {
+                HostPullRequests::seed(
+                    cx,
+                    &endpoint_id,
+                    PullRequests {
+                        boot_id: boot_id.clone(),
+                        entries: vec![WorkspacePullRequest {
+                            workspace_id: workspace_id.clone(),
+                            cwd: cwd.clone(),
+                            branch: branch.clone(),
+                            number: 42,
+                            url: "https://github.com/acme/api/pull/42".into(),
+                            tone: Tone::Attention,
+                            title: "Fix checks".into(),
+                            state: State::Open,
+                            details: None,
+                            facts,
+                            head_oid: "0123456789abcdef0123456789abcdef01234567".into(),
+                        }],
+                        ..PullRequests::default()
+                    },
+                );
+                assert!(view.apply_reported_pull_requests(cx));
+                let chat = view.chats.pane("w1:p1").unwrap();
+                view.chat_recommendations(chat)
+                    .hints
+                    .into_iter()
+                    .map(|hint| hint.label)
+                    .collect()
+            })
+        };
+
+        // Failed CI with no conflicts must suggest "Fix CI", never "Resolve conflicts".
+        let ci_pr = ci_fixture().unwrap();
+        assert_eq!(ci_pr.tone(), Tone::Attention);
+        assert_eq!(apply(PrFacts::of(&ci_pr), cx), vec!["Fix CI"]);
+
+        // Requested changes and behind-base status from the host survive too.
+        let mut review_pr = crate::pull_request::green_fixture().unwrap();
+        review_pr.review_decision = ReviewDecision::ChangesRequested;
+        review_pr.merge_state_status = MergeState::Behind;
+        review_pr.base_ref_name = "main".into();
+        assert_eq!(
+            apply(PrFacts::of(&review_pr), cx),
+            vec!["Address review feedback", "Merge main"]
+        );
+
+        // An older host without `facts` must not infer conflicts from `Tone::Attention`.
+        assert!(apply(None, cx).is_empty());
+    }
+
+    #[gpui::test]
     fn a_chip_sends_its_suggestion_once_and_goes_away(cx: &mut TestAppContext) {
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();
@@ -314,4 +439,74 @@ mod window {
         });
         assert_eq!(uses, Some(1));
     }
+}
+
+#[test]
+fn live_recommendations_follow_the_checkout_without_a_new_reply() {
+    use crate::chat::next_steps::{current, with_history};
+    use crate::pull_request::{MergeState, ReviewDecision, State, ci_fixture, green_fixture};
+    use sheprd_remote_control::control::recommendations::{Checkout, PrFacts, RailFacts};
+
+    let transcript = idle(vec![agent(1, "Done.")]);
+    let shortcuts = TextShortcuts::new(
+        [TextShortcut {
+            id: "ci".into(),
+            title: "Fix CI".into(),
+            text: "Inspect the job, fix it".into(),
+            uses: 0,
+            pinned: false,
+        }],
+        1,
+    );
+    let mut pr = ci_fixture().unwrap();
+    let mut checkout = Checkout {
+        pr: PrFacts::of(&pr),
+        ..Default::default()
+    };
+    let mut rail = RailFacts::default();
+    let failed = checkout.suggest(&rail);
+    let (_, chips) = current(&transcript, None, &[], &failed, &shortcuts).unwrap();
+    assert_eq!(chips.len(), 1);
+    assert_eq!(chips[0].text, "Inspect the job, fix it");
+    assert_eq!(
+        with_history(&transcript, &shortcuts, &failed)[0].chip,
+        chips[0]
+    );
+    let hidden = [failed.hints[0].key.clone()];
+    assert!(current(&transcript, Some(EntryId(1)), &hidden, &failed, &shortcuts).is_none());
+    pr.head_ref_oid = "a".repeat(40);
+    pr.merge_state_status = MergeState::Dirty;
+    checkout.pr = PrFacts::of(&pr);
+    rail.tests = Some(42);
+    let next = checkout.suggest(&rail);
+    let (_, chips) = current(&transcript, Some(EntryId(1)), &hidden, &next, &shortcuts).unwrap();
+    assert_eq!(
+        chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+        ["Resolve conflicts", "Fix CI", "Fix failing tests"]
+    );
+
+    let mut pr = green_fixture().unwrap();
+    pr.review_decision = ReviewDecision::Approved;
+    checkout.pr = PrFacts::of(&pr);
+    let rev = checkout.pr.as_ref().unwrap().revision;
+    rail.tests = None;
+    rail.issues = Some((rev, 2, 9));
+    assert_eq!(
+        checkout.suggest(&rail).hints[0].label,
+        "Address 2 review issues"
+    );
+    rail.issues = Some((rev.wrapping_add(1), 2, 9));
+    let green = checkout.suggest(&rail);
+    let reply = idle(vec![agent(
+        1,
+        "::next shortcut:ci\n::next A\n::next B\n::next C",
+    )]);
+    let (_, chips) = current(&reply, None, &[], &green, &shortcuts).unwrap();
+    assert_eq!(
+        chips.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+        ["Merge PR #8", "A", "B"]
+    );
+    pr.state = State::Closed;
+    checkout.pr = PrFacts::of(&pr);
+    assert!(checkout.suggest(&rail).hints.is_empty());
 }

@@ -44,6 +44,7 @@ fn shown() -> PullRequests {
             title: "Fix it".into(),
             state: State::Open,
             details: None,
+            facts: None,
             head_oid: String::new(),
         }],
         ..PullRequests::default()

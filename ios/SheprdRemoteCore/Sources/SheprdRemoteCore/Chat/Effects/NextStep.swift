@@ -59,6 +59,35 @@ extension AgentMessage {
 /// When a chat offers its agent's suggested next messages (`::next`) as
 /// buttons above the composer.
 public enum NextStep {
+    public struct Recommendations: Codable, Hashable, Sendable {
+        public struct Hint: Codable, Hashable, Sendable {
+            public let key: String
+            public let label: String
+            public let shortcut: String?
+        }
+        public let hints: [Hint]
+        public let passed: Bool
+
+        func merge(_ agent: [String], hidden: Set<String>, shortcuts: [TextShortcut]) -> [String] {
+            var result: [String] = []
+            for hint in hints where !hidden.contains(hint.key) {
+                let shortcut = hint.shortcut.flatMap { name in
+                    shortcuts.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+                }
+                NextDirective.offer(shortcut.map { "shortcut:\($0.id)" } ?? hint.label, to: &result)
+            }
+            for step in agent {
+                guard let chip = Suggestion(text: step, shortcuts: shortcuts) else { continue }
+                let label = chip.label.lowercased()
+                if passed && label == "fix ci" { continue }
+                if hints.contains(where: { $0.label.lowercased() == label || $0.shortcut?.lowercased() == label }) { continue }
+                if result.contains(where: { Suggestion(text: $0, shortcuts: shortcuts)?.text == chip.text }) { continue }
+                NextDirective.offer(step, to: &result)
+            }
+            return result
+        }
+    }
+
     /// The suggestions the chat offers, best first and never empty, and
     /// the agent message they came with, which dismissing them is
     /// remembered by.
@@ -118,7 +147,10 @@ public enum NextStep {
     /// nothing was said after it, the turn is over with nothing waiting on
     /// the person, and it is not the one `dismissed`. The composer offers
     /// it only while empty.
-    public static func offer(in transcript: Transcript, dismissed: EntryId? = nil) -> Offer? {
+    public static func offer(
+        in transcript: Transcript, dismissed: EntryId? = nil, live: Recommendations? = nil,
+        hidden: Set<String> = [], shortcuts: [TextShortcut] = []
+    ) -> Offer? {
         guard transcript.status == .idle, transcript.turn == nil, !transcript.readOnly,
               transcript.permissions.isEmpty, transcript.queued.isEmpty
         else { return nil }
@@ -127,8 +159,9 @@ public enum NextStep {
             case .user, .image(author: .user, _, _):
                 return nil
             case let .agent(text):
-                let next = AgentMessage.nextSteps(in: text)
-                guard entry.id != dismissed, !next.isEmpty else { return nil }
+                let agent = entry.id == dismissed ? [] : AgentMessage.nextSteps(in: text)
+                let next = live?.merge(agent, hidden: hidden, shortcuts: shortcuts) ?? agent
+                guard !next.isEmpty else { return nil }
                 return Offer(entry: entry.id, texts: next)
             case .thought, .image, .tool, .turn, .notice:
                 continue

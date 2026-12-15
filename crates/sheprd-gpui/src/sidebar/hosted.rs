@@ -156,6 +156,8 @@ pub struct Stamp {
     device_picker: Value,
     /// Every device's snapshot and folds; see `hosted_devices_stamp`.
     devices: u64,
+    /// Active UI locale and pseudo-localization mode so translated labels republish on switch.
+    locale: (Option<sheprd_i18n::Locale>, Option<sheprd_i18n::Pseudo>),
     /// Active `[sidebar] merge_hosts` mode (`ByHost`, `Merged`, or `HideHost`).
     merge_hosts: crate::config::MergeHosts,
     /// How many merged worktrees the sidebar's broom would remove.
@@ -205,6 +207,7 @@ impl PartialEq for Stamp {
             && self.details_position == other.details_position
             && self.device_picker == other.device_picker
             && self.devices == other.devices
+            && self.locale == other.locale
             && self.merge_hosts == other.merge_hosts
             && self.merged == other.merged
             && self.metrics == other.metrics
@@ -473,6 +476,7 @@ impl SheprdWindow {
             details_position: self.details_position,
             device_picker: self.hosted_device_picker(),
             devices: self.hosted_devices_stamp(),
+            locale: (crate::i18n::shown_locale(), crate::i18n::shown_pseudo()),
             merge_hosts: if self.config.features.moonframe_layouts {
                 self.config.sidebar_style.merge_hosts
             } else {
@@ -736,6 +740,33 @@ impl SheprdWindow {
                 "merge_hosts": self.merge_hosts_active(),
                 "moonframe_layouts": self.config.features.moonframe_layouts,
                 "sidebar_title_height": self.activity_title_height(),
+                "sidebar_header": {
+                    "workspaces": crate::i18n::fl!("sidebar-activity-workspaces").to_string(),
+                    "workspaces_desc": crate::i18n::fl!("sidebar-view-workspaces-desc").to_string(),
+                    "project_groups": crate::i18n::fl!("sidebar-view-project-groups").to_string(),
+                    "project_groups_desc": crate::i18n::fl!("sidebar-view-project-groups-desc").to_string(),
+                    "sidebar_view": crate::i18n::fl!("sidebar-view-section").to_string(),
+                    "host_grouping": crate::i18n::fl!("sidebar-host-grouping-section").to_string(),
+                    "by_host": crate::i18n::fl!("sidebar-merge-hosts-by-host").to_string(),
+                    "by_host_desc": crate::i18n::fl!("sidebar-host-grouping-by-host-desc").to_string(),
+                    "merged": crate::i18n::fl!("sidebar-host-grouping-merged").to_string(),
+                    "merged_desc": crate::i18n::fl!("sidebar-host-grouping-merged-desc").to_string(),
+                    "hide_host": crate::i18n::fl!("sidebar-host-grouping-hide-host").to_string(),
+                    "hide_host_desc": crate::i18n::fl!("sidebar-host-grouping-hide-host-desc").to_string(),
+                    "switch_tooltip": crate::i18n::fl!("sidebar-view-switch-tooltip").to_string(),
+                    "remove_merged": crate::i18n::fl!("merged-sweep-button").to_string(),
+                    "collapse_all_hosts": crate::i18n::fl!("sidebar-collapse-all-hosts").to_string(),
+                    "expand_all_hosts": crate::i18n::fl!("sidebar-expand-all-hosts").to_string(),
+                    "pause_remote_hosts": crate::i18n::fl!("sidebar-pause-all-but-local").to_string(),
+                    "resume_remote_hosts": crate::i18n::fl!("sidebar-resume-all-remote").to_string(),
+                    "new_group": crate::i18n::fl!("sidebar-project-group-new").to_string(),
+                    "group_name_placeholder": crate::i18n::fl!("sidebar-project-group-placeholder").to_string(),
+                    "remove_group": crate::i18n::fl!("sidebar-project-group-remove").to_string(),
+                    "cancel": crate::i18n::fl!("sidebar-project-group-cancel").to_string(),
+                    "ungrouped": crate::i18n::fl!("sidebar-project-group-ungrouped").to_string(),
+                    "empty_groups": crate::i18n::fl!("sidebar-project-group-empty").to_string(),
+                    "toggle_sidebar": crate::i18n::fl!("titlebar-sidebar").to_string(),
+                },
                 "sidebar_line_height": super::line_height(&self.config.sidebar),
                 "primary_label": crate::i18n::fl!("sidebar-primary").to_string(),
                 "hosts_folded": self.hosts_folded(cx),

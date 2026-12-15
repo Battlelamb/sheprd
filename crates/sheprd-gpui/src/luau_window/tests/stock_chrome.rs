@@ -150,16 +150,24 @@ fn has_command(node: &Node, cmd: &str) -> bool {
     }
 }
 
-/// Whether `node` mounts a `worktrees` host view with `hosted_header = true`.
-fn has_hosted_worktrees_region(node: &Node) -> bool {
+/// Whether `node` mounts a `worktrees` host view with the expected `hosted_header` prop.
+fn has_worktrees_region_with_hosted_header(node: &Node, expected: bool) -> bool {
     match node {
         Node::View(view) if view.name == "sheprd" => {
             view.props.get("region").and_then(Data::as_str) == Some("worktrees")
-                && view.props.get("hosted_header").and_then(Data::as_bool) == Some(true)
+                && view.props.get("hosted_header").and_then(Data::as_bool) == Some(expected)
         }
-        Node::Stack(stack) => stack.children.iter().any(has_hosted_worktrees_region),
+        Node::Stack(stack) => stack
+            .children
+            .iter()
+            .any(|child| has_worktrees_region_with_hosted_header(child, expected)),
         _ => false,
     }
+}
+
+/// Whether `node` mounts a `worktrees` host view with `hosted_header = true`.
+fn has_hosted_worktrees_region(node: &Node) -> bool {
+    has_worktrees_region_with_hosted_header(node, true)
 }
 
 /// The Workspaces mod draws a unified Option 3 title popover (`Workspaces` /
@@ -331,6 +339,87 @@ fn switching_to_settled_stream_hides_worktrees_view_switcher() {
         !settled_shell.contains("Mount(\"worktrees\")"),
         "Settled Stream should hide the worktrees view switcher"
     );
+}
+
+/// When the activity bar is disabled (`sidebar_title_height == 0`), the Luau
+/// header is hidden so `worktrees` must pass `hosted_header = false` and leave
+/// the native fallback toolbar intact.
+#[test]
+fn hidden_activity_bar_keeps_native_worktrees_toolbar() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("sidebar_title_height", 0_f64.into()),
+            ("moonframe_layouts", true.into()),
+        ]),
+    );
+    workspace.flush();
+    let node = workspace
+        .slot("worktrees")
+        .and_then(|s| s.view())
+        .unwrap_or_else(|| panic!("missing worktrees view"));
+    assert!(
+        has_worktrees_region_with_hosted_header(node, false),
+        "expected hosted_header = false when sidebar_title_height is 0"
+    );
+}
+
+/// Published `sidebar_header` translations override the English fallback text
+/// in the title, popover options, and tooltips.
+#[test]
+fn worktrees_header_uses_published_translations() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    let local = Data::map([
+        ("id", "local".into()),
+        ("selected", true.into()),
+        ("project_groups", Data::List(Vec::new())),
+    ]);
+    let remote = Data::map([("id", "ssh:studio".into()), ("selected", false.into())]);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("sidebar_title_height", 32_f64.into()),
+            ("moonframe_layouts", true.into()),
+            ("devices", Data::List(vec![local, remote])),
+            (
+                "sidebar_header",
+                Data::map([
+                    ("workspaces", "워크스페이스".into()),
+                    ("project_groups", "프로젝트 그룹".into()),
+                    ("sidebar_view", "사이드바 보기".into()),
+                    ("host_grouping", "호스트 그룹화".into()),
+                    ("by_host", "호스트별".into()),
+                    ("merged", "프로젝트별로 합침".into()),
+                    ("hide_host", "호스트 제목 숨기기".into()),
+                ]),
+            ),
+        ]),
+    );
+    workspace.send("worktrees", "worktrees", "toggle_menu".into());
+    workspace.flush();
+    let node = workspace
+        .slot("worktrees")
+        .and_then(|s| s.view())
+        .unwrap_or_else(|| panic!("missing worktrees view"));
+    let mut texts = Vec::new();
+    collect_texts(node, &mut texts);
+    for expected in [
+        "워크스페이스",
+        "프로젝트 그룹",
+        "사이드바 보기",
+        "호스트 그룹화",
+        "호스트별",
+        "프로젝트별로 합침",
+        "호스트 제목 숨기기",
+    ] {
+        assert!(
+            texts.iter().any(|t| t == expected),
+            "expected translated label `{expected}` in {texts:?}"
+        );
+    }
 }
 
 /// The right-hand panel of mods' sections is mounted beside the body even

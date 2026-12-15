@@ -222,7 +222,8 @@ impl SheprdWindow {
                     root.child(self.render_agent_section(indicators, width, window, cx))
                         .into_any_element()
                 } else {
-                    let hosted_header = region == Region::WorktreesHostedHeader;
+                    let hosted_header =
+                        region == Region::WorktreesHostedHeader && self.activity_bar_leads();
                     let (list, drag) = self.sidebar_worktrees_with_header(
                         indicators,
                         width,

@@ -102,7 +102,12 @@ local function popover_option(props: {
 	}
 end
 
-local function section(group, members, rows, mains, theme)
+local function label(labels: any, key: string, fallback: string): string
+	local value = labels and labels[key]
+	return if type(value) == "string" and value ~= "" then value else fallback
+end
+
+local function section(group, members, rows, mains, theme, labels)
 	local id = if group then group.id else true
 	table.insert(rows, ui.row {
 		align = "center", gap = "small", accept = { drop = id },
@@ -116,7 +121,7 @@ local function section(group, members, rows, mains, theme)
 			to = if group then SHEPRD else nil,
 			ui.icon { "folder", size = "small", style = { color = if group then group.color else theme.muted } },
 			ui.text {
-				if group then group.name else "Ungrouped",
+				if group then group.name else label(labels, "ungrouped", "Ungrouped"),
 				weight = "semibold",
 				tone = if group then nil else "muted",
 				truncate = true,
@@ -155,16 +160,18 @@ local function view_popover_content(props: {
 	group_count: number,
 	host_mode: string,
 	theme: any,
+	labels: any,
 })
 	local theme = props.theme or {}
+	local labels = props.labels
 	local items = {}
 
 	if props.has_groups then
-		table.insert(items, popover_section_label("SIDEBAR VIEW"))
+		table.insert(items, popover_section_label(label(labels, "sidebar_view", "SIDEBAR VIEW")))
 		table.insert(items, popover_option {
 			icon = if not props.grouped then "check" else nil,
-			title = "Workspaces",
-			desc = "All hosts, repositories & worktrees",
+			title = label(labels, "workspaces", "Workspaces"),
+			desc = label(labels, "workspaces_desc", "All hosts, repositories & worktrees"),
 			badge = if props.workspace_count > 0 then tostring(props.workspace_count) else nil,
 			selected = not props.grouped,
 			msg = { set_grouped = false },
@@ -172,8 +179,8 @@ local function view_popover_content(props: {
 		})
 		table.insert(items, popover_option {
 			icon = if props.grouped then "check" else nil,
-			title = "Project Groups",
-			desc = "Custom folders & multi-repo agents",
+			title = label(labels, "project_groups", "Project Groups"),
+			desc = label(labels, "project_groups_desc", "Custom folders & multi-repo agents"),
 			badge = if props.group_count > 0 then tostring(props.group_count) else nil,
 			selected = props.grouped,
 			msg = { set_grouped = true },
@@ -189,27 +196,27 @@ local function view_popover_content(props: {
 				style = { background = theme.active, margin = { x = 6, y = 4 } },
 			})
 		end
-		table.insert(items, popover_section_label("HOST GROUPING"))
+		table.insert(items, popover_section_label(label(labels, "host_grouping", "HOST GROUPING")))
 		table.insert(items, popover_option {
 			icon = if props.host_mode == "by_host" then "circle-check" else "circle",
-			title = "By host",
-			desc = "Grouped under each device",
+			title = label(labels, "by_host", "By host"),
+			desc = label(labels, "by_host_desc", "Grouped under each device"),
 			selected = not props.grouped and props.host_mode == "by_host",
 			msg = { pick_host_grouping = "by_host" },
 			theme = theme,
 		})
 		table.insert(items, popover_option {
 			icon = if props.host_mode == "merged" then "circle-check" else "circle",
-			title = "Merged by project",
-			desc = "Same repo combined across hosts",
+			title = label(labels, "merged", "Merged by project"),
+			desc = label(labels, "merged_desc", "Same repo combined across hosts"),
 			selected = not props.grouped and props.host_mode == "merged",
 			msg = { pick_host_grouping = "merged" },
 			theme = theme,
 		})
 		table.insert(items, popover_option {
 			icon = if props.host_mode == "hide_host" then "circle-check" else "circle",
-			title = "Hide host headings",
-			desc = "Flat worktrees directly under repos",
+			title = label(labels, "hide_host", "Hide host headings"),
+			desc = label(labels, "hide_host_desc", "Flat worktrees directly under repos"),
 			selected = not props.grouped and props.host_mode == "hide_host",
 			msg = { pick_host_grouping = "hide_host" },
 			theme = theme,
@@ -279,13 +286,15 @@ return mod {
 	view = function(state, app)
 		local sheprd = app.sheprd or {}
 		local theme = app.sheprd_theme or {}
+		local labels = sheprd.sidebar_header
 		local devices = sheprd.devices or {}
 		local device
 		for _, item in devices do
 			if item.selected and item.project_groups then device = item end
 		end
+		local height = sheprd.sidebar_title_height or 0
 		local has_groups = device ~= nil
-		local grouped = has_groups and state.grouped == true
+		local grouped = height > 0 and has_groups and state.grouped == true
 		local group_count = if has_groups then #device.project_groups else 0
 		local has_host_grouping = sheprd.moonframe_layouts == true and #devices > 1
 		local has_menu = has_groups or has_host_grouping
@@ -315,17 +324,16 @@ return mod {
 				table.insert(rows, ui.row {
 					style = { padding = { x = 10, y = 6 } },
 					ui.text {
-						"No project groups yet. Click + to group repos together.",
+						label(labels, "empty_groups", "No project groups yet. Click + to group repos together."),
 						size = "small",
 						tone = "muted",
 					},
 				})
 			end
-			for _, group in device.project_groups do section(group, by_group[group.id], rows, mains, theme) end
-			section(nil, by_group.ungrouped, rows, mains, theme)
+			for _, group in device.project_groups do section(group, by_group[group.id], rows, mains, theme, labels) end
+			section(nil, by_group.ungrouped, rows, mains, theme, labels)
 		end
 
-		local height = sheprd.sidebar_title_height or 0
 		local menu_open = has_menu and state.menu_open == true
 
 		-- Title label with animated slot swap between Workspaces and Project Groups.
@@ -341,7 +349,7 @@ return mod {
 				style = { color = if grouped then theme.accent else theme.subtext },
 			},
 			ui.text {
-				if grouped then "Project Groups" else "Workspaces",
+				if grouped then label(labels, "project_groups", "Project Groups") else label(labels, "workspaces", "Workspaces"),
 				size = "small",
 				weight = "bold",
 				truncate = true,
@@ -366,7 +374,7 @@ return mod {
 				gap = "small",
 				cursor = "pointer",
 				msg = "toggle_menu",
-				tooltip = "Switch sidebar view or host grouping",
+				tooltip = label(labels, "switch_tooltip", "Switch sidebar view or host grouping"),
 				style = {
 					padding = { x = 6, y = 0 },
 					radius = 6,
@@ -396,6 +404,7 @@ return mod {
 					group_count = group_count,
 					host_mode = host_mode,
 					theme = theme,
+					labels = labels,
 				},
 				trigger,
 			}
@@ -421,7 +430,7 @@ return mod {
 				align = "center",
 				gap = "none",
 				shrink = false,
-				icon_btn("plus", "New project group", "new", nil, theme.accent),
+				icon_btn("plus", label(labels, "new_group", "New project group"), "new", nil, theme.accent),
 			}
 		elseif has_context_actions then
 			ui.row {
@@ -430,17 +439,17 @@ return mod {
 				align = "center",
 				gap = "none",
 				shrink = false,
-				if show_sweep then icon_btn("app-sparkles", "Remove merged worktrees", { command = "remove_merged_worktrees" }, SHEPRD, theme.muted) else false,
+				if show_sweep then icon_btn("app-sparkles", label(labels, "remove_merged", "Remove merged worktrees"), { command = "remove_merged_worktrees" }, SHEPRD, theme.muted) else false,
 				if show_fold then icon_btn(
 					if sheprd.hosts_folded then "app-expand-all" else "app-collapse-all",
-					if sheprd.hosts_folded then "Expand all hosts" else "Collapse all hosts",
+					if sheprd.hosts_folded then label(labels, "expand_all_hosts", "Expand all hosts") else label(labels, "collapse_all_hosts", "Collapse all hosts"),
 					{ command = "toggle_all_hosts" },
 					SHEPRD,
 					theme.muted
 				) else false,
 				if show_pause then icon_btn(
 					if sheprd.remote_paused then "app-play" else "app-pause",
-					if sheprd.remote_paused then "Resume all remote hosts" else "Pause all remote hosts",
+					if sheprd.remote_paused then label(labels, "resume_remote_hosts", "Resume all remote hosts") else label(labels, "pause_remote_hosts", "Pause all but local"),
 					{ command = "toggle_pause_remote_hosts" },
 					SHEPRD,
 					if sheprd.remote_paused then theme.subtext else theme.muted
@@ -467,7 +476,7 @@ return mod {
 				shrink = false,
 				style = { background = theme.active, margin = { x = 4 } },
 			} else false,
-			icon_btn("app-panel-left", "Hide sidebar", { command = "toggle_sidebar" }, SHEPRD, theme.subtext),
+			icon_btn("app-panel-left", label(labels, "toggle_sidebar", "Sidebar"), { command = "toggle_sidebar" }, SHEPRD, theme.subtext),
 		} else false
 
 		local inline_new = if grouped and state.name ~= nil then ui.row {
@@ -479,7 +488,7 @@ return mod {
 				id = "new-project-group",
 				focus = true,
 				value = state.name,
-				placeholder = "Group name",
+				placeholder = label(labels, "group_name_placeholder", "Group name"),
 				change = { edit = true },
 				submit = { create = true },
 				keys = { escape = "cancel" },
@@ -493,8 +502,8 @@ return mod {
 			align = "center",
 			gap = "small",
 			style = { padding = { x = 8, y = 6 }, border = "bottom", border_color = theme.active },
-			text_button("Remove group", "confirm"),
-			text_button("Cancel", "cancel"),
+			text_button(label(labels, "remove_group", "Remove group"), "confirm"),
+			text_button(label(labels, "cancel", "Cancel"), "cancel"),
 		} else false
 
 		local body = if grouped then
@@ -516,7 +525,7 @@ return mod {
 				ui.view {
 					name = "sheprd",
 					id = "worktrees",
-					props = { region = "worktrees", hosted_header = true },
+					props = { region = "worktrees", hosted_header = height > 0 },
 				},
 			}
 

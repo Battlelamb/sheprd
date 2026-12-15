@@ -59,10 +59,10 @@ impl SheprdWindow {
         let danger = danger(theme);
         let deletion = self.menu.deletion.as_ref();
         let force = deletion.is_some_and(|deletion| deletion.force);
-        let removing = action == WorkspaceAction::DeleteWorktree
-            && self.removal.as_ref().is_some_and(|removal| {
-                removal.pending_for(self.menu.endpoint_target, &target.boot_id, &target.id)
-            });
+        let removing_elapsed = (action == WorkspaceAction::DeleteWorktree)
+            .then(|| self.removal_elapsed(target))
+            .flatten();
+        let removing = removing_elapsed.is_some();
         let dispatching = self.dispatch_job.is_some()
             && matches!(
                 action,
@@ -291,8 +291,8 @@ impl SheprdWindow {
                     .child(error.clone()),
             );
         }
-        if let Some(removal) = self.removal.as_ref().filter(|_| removing) {
-            body = body.child(self.render_removal_progress(removal));
+        if let Some(elapsed) = removing_elapsed {
+            body = body.child(self.render_removal_progress(elapsed));
         } else if creating {
             // Dismissing only closes the panel; the daemon keeps the queued work.
             let waiting = match self.dispatch_job.as_ref().filter(|_| dispatching) {

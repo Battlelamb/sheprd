@@ -21,6 +21,7 @@ fn waiting_requests(live: &crate::state::LiveState) -> impl Iterator<Item = &str
         &live.script_response,
         &live.editor_response,
         &live.cleanup_response,
+        &live.removal_response,
         &live.creation_response,
     ]
     .into_iter()

@@ -12,7 +12,7 @@
 use anyhow::{Context, Result};
 use serde::Serialize;
 use sheprd_client::herdr::AgentKind;
-use sheprd_traces::{Host, Session, Store, Tick, redact::Redactor};
+use sheprd_traces::{FileActivityQuery, Host, Session, Store, Tick, redact::Redactor};
 use std::{
     io::{self, Write},
     ops::ControlFlow,
@@ -44,6 +44,13 @@ pub(crate) enum Command {
     },
     List {
         agent: Option<AgentKind>,
+        limit: usize,
+        json: bool,
+    },
+    Files {
+        paths: Vec<String>,
+        cwd: Option<std::path::PathBuf>,
+        hours: u64,
         limit: usize,
         json: bool,
     },
@@ -180,6 +187,65 @@ pub(crate) fn run(command: Command) -> Result<()> {
             }
             for session in sessions {
                 println!("{}", summary(&session));
+            }
+        }
+        Command::Files {
+            paths,
+            cwd,
+            hours,
+            limit,
+            json,
+        } => {
+            let dir = match cwd {
+                Some(dir) => dir,
+                None => std::env::current_dir().context("no working directory for traces")?,
+            };
+            let abs = std::path::absolute(&dir).unwrap_or(dir);
+            let root = worktree_root_or_dir(&abs);
+            let alt = std::fs::canonicalize(&root)
+                .ok()
+                .filter(|canon| canon != &root);
+            let host_id = path
+                .parent()
+                .and_then(|state| Host::local(state).ok())
+                .map(|host| host.id);
+            let root_text = root.display().to_string();
+            let since = now.saturating_sub(i64::try_from(hours).unwrap_or(6) * 3_600_000);
+            let mut query = FileActivityQuery {
+                host_id: host_id.as_deref(),
+                root: &root_text,
+                paths: &paths,
+                since,
+                now,
+                limit,
+            };
+            let mut sessions = store.file_activity(&query)?;
+            if sessions.is_empty()
+                && let Some(canon) = alt.as_deref()
+            {
+                let canon_text = canon.display().to_string();
+                query.root = &canon_text;
+                sessions = store.file_activity(&query)?;
+            }
+            if json {
+                println!("{}", serde_json::to_string(&sessions)?);
+                return Ok(());
+            }
+            for item in &sessions {
+                let state = if item.active { "active" } else { "recent" };
+                println!(
+                    "{:<8} {:<6} {:?}  (session: {})",
+                    item.session.agent.name(),
+                    state,
+                    item.session.title.as_deref().unwrap_or("(untitled)"),
+                    item.session.native_id
+                );
+                for touch in &item.files {
+                    println!(
+                        "  {}  ({} edit(s), {})",
+                        touch.path, touch.edits, touch.tool
+                    );
+                }
             }
         }
         Command::Overlap {
@@ -438,6 +504,17 @@ fn summary(session: &Session) -> String {
         session.model.as_deref().unwrap_or("-"),
         session.title.as_deref().unwrap_or("(untitled)"),
     )
+}
+
+fn worktree_root_or_dir(dir: &std::path::Path) -> std::path::PathBuf {
+    let mut cursor = Some(dir);
+    while let Some(current) = cursor {
+        if current.join(".git").exists() {
+            return current.to_path_buf();
+        }
+        cursor = current.parent();
+    }
+    dir.to_path_buf()
 }
 
 pub(crate) fn time(millis: i64) -> String {

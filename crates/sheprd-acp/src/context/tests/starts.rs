@@ -50,6 +50,36 @@ fn a_new_chat_hears_of_chats_started_lately_and_joins_them() {
 }
 
 #[test]
+fn starts_in_the_same_worktree_are_marked_for_coordination() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let repo = dir.path().join("worktree-a");
+    let nested = repo.join("crates/app");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(&nested).unwrap();
+
+    let mut first = chat(&state, &repo.display().to_string());
+    first.before_prompt(None, "Address code review feedback on PR 3015");
+
+    let mut sibling = chat(&state, &nested.display().to_string());
+    let note = sibling
+        .before_prompt(None, "Add screenshots and attach them to the PR")
+        .unwrap();
+    assert!(
+        note.contains("\"Address code review feedback on PR 3015\" [same worktree]"),
+        "{note}"
+    );
+
+    let other_dir = dir.path().join("worktree-b");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let mut outsider = chat(&state, &other_dir.display().to_string());
+    let note = outsider
+        .before_prompt(None, "Unrelated work in another worktree")
+        .unwrap();
+    assert!(!note.contains("[same worktree]"), "{note}");
+}
+
+#[test]
 fn short_prompts_commands_and_guests_are_not_starts() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");

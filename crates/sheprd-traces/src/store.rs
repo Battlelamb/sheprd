@@ -1,9 +1,11 @@
 //! The index, open: the schema, writes from a scan, and the reads the CLI
 //! and the app need (sessions, events, activity).
+mod files;
 mod habits;
 mod overlap;
 mod resume;
 pub(crate) mod usage;
+pub use files::{FileActivityQuery, FileTouch, SessionFileActivity};
 pub use overlap::{Overlap, OverlapCache, OverlapPoint};
 
 use crate::{

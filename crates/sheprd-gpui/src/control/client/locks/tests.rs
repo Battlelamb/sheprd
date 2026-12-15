@@ -24,11 +24,31 @@ fn parse_lock(args: &[&str]) -> Result<ControlCommand, crate::cli::CliError> {
 fn cli_parses_all_lock_subcommands_and_rejects_missing_args() {
     assert_eq!(
         parse_lock(&[]).unwrap(),
-        ControlCommand::Lock(LockCommand::List { all: false })
+        ControlCommand::Lock(LockCommand::List {
+            all: false,
+            recent: false,
+        })
     );
     assert_eq!(
         parse_lock(&["list", "--all"]).unwrap(),
-        ControlCommand::Lock(LockCommand::List { all: true })
+        ControlCommand::Lock(LockCommand::List {
+            all: true,
+            recent: false,
+        })
+    );
+    assert_eq!(
+        parse_lock(&["list", "--recent"]).unwrap(),
+        ControlCommand::Lock(LockCommand::List {
+            all: false,
+            recent: true,
+        })
+    );
+    assert_eq!(
+        parse_lock(&["--recent"]).unwrap(),
+        ControlCommand::Lock(LockCommand::List {
+            all: false,
+            recent: true,
+        })
     );
     assert_eq!(
         parse_lock(&[

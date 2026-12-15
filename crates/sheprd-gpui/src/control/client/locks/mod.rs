@@ -8,7 +8,9 @@ use crate::{
     cli::control::{LockCommand, LockHooksCommand},
     control::protocol::{
         ErrorCode, Request, Response,
-        locks::{LockConflict, LockEntry, LockOp, LockProvenance, LockWaiterInfo, Reply},
+        locks::{
+            LockConflict, LockEntry, LockOp, LockProvenance, LockWaiterInfo, RecentLockEntry, Reply,
+        },
     },
 };
 use bash_git::checkout_root_or_cwd;
@@ -169,18 +171,29 @@ pub(super) fn run(command: LockCommand, context: &Context) -> crate::Result<Outp
                 response => Err(unexpected(response)),
             }
         }
-        LockCommand::List { all } => {
+        LockCommand::List { all, recent } => {
             let root = (!all)
                 .then(|| resolve_absolute(&checkout_root_or_cwd(&cwd), &cwd))
                 .transpose()?;
-            match context.call(Request::Lock, LockOp::List { all, root })? {
+            match context.call(
+                Request::Lock,
+                LockOp::List {
+                    all,
+                    root,
+                    include_recent: recent,
+                },
+            )? {
                 Response::Lock {
                     reply: reply @ Reply::Listed { .. },
                 } => {
                     let (empty, text) = match &reply {
-                        Reply::Listed { locks, waiters } => (
-                            locks.is_empty() && waiters.is_empty(),
-                            format_list(locks, waiters),
+                        Reply::Listed {
+                            locks,
+                            waiters,
+                            recent,
+                        } => (
+                            locks.is_empty() && waiters.is_empty() && recent.is_empty(),
+                            format_list(locks, waiters, recent),
                         ),
                         _ => (true, String::new()),
                     };
@@ -200,7 +213,8 @@ pub(super) fn run(command: LockCommand, context: &Context) -> crate::Result<Outp
                         Reply::Checked {
                             available,
                             conflicts,
-                        } => (*available, format_check(*available, conflicts)),
+                            recent,
+                        } => (*available, format_check(*available, conflicts, recent)),
                         _ => (true, String::new()),
                     };
                     let mut output = Output::data(text, &reply)?;
@@ -280,8 +294,37 @@ fn format_claimed(locks: &[LockEntry], waited: bool) -> String {
     )
 }
 
-fn format_list(locks: &[LockEntry], waiters: &[LockWaiterInfo]) -> String {
-    if locks.is_empty() && waiters.is_empty() {
+fn format_age(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds}s ago")
+    } else if seconds < 3600 {
+        format!("{}m ago", seconds / 60)
+    } else {
+        format!("{}h {}m ago", seconds / 3600, (seconds % 3600) / 60)
+    }
+}
+
+fn format_recent_line(entry: &RecentLockEntry) -> String {
+    let mut line = format!(
+        "RECENT\t{}\t{}\t{}\t{}\t{}",
+        entry.path,
+        entry.owner.display_name(),
+        entry.provenance.name(),
+        entry.outcome.name(),
+        format_age(entry.released_seconds_ago),
+    );
+    if let Some(reason) = &entry.reason {
+        line.push_str(&format!("\t{reason}"));
+    }
+    line
+}
+
+fn format_list(
+    locks: &[LockEntry],
+    waiters: &[LockWaiterInfo],
+    recent: &[RecentLockEntry],
+) -> String {
+    if locks.is_empty() && waiters.is_empty() && recent.is_empty() {
         return "No active file locks".to_owned();
     }
     let mut lines = Vec::new();
@@ -316,32 +359,49 @@ fn format_list(locks: &[LockEntry], waiters: &[LockWaiterInfo]) -> String {
             blockers
         ));
     }
+    for entry in recent {
+        lines.push(format_recent_line(entry));
+    }
     lines.join("\n")
 }
 
-fn format_check(available: bool, conflicts: &[LockConflict]) -> String {
+fn format_check(available: bool, conflicts: &[LockConflict], recent: &[RecentLockEntry]) -> String {
+    let mut lines = Vec::new();
     if available {
-        return "Available".to_owned();
-    }
-    conflicts
-        .iter()
-        .map(|c| {
+        lines.push("Available".to_owned());
+    } else {
+        for c in conflicts {
             let blocked = if c.holder.blocked {
                 " [holder=blocked]"
             } else {
                 ""
             };
-            format!(
+            lines.push(format!(
                 "{} conflicts with {} held by {} ({}, {}s left){blocked}",
                 c.requested_path,
                 c.held_path,
                 c.holder.display_name(),
                 c.provenance.name(),
                 c.remaining_seconds
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+            ));
+        }
+    }
+    for entry in recent {
+        let reason = entry
+            .reason
+            .as_deref()
+            .map(|r| format!(", reason: {r}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "Recently locked: {} by {} ({}, {}, {}{reason})",
+            entry.path,
+            entry.owner.display_name(),
+            entry.provenance.name(),
+            entry.outcome.name(),
+            format_age(entry.released_seconds_ago),
+        ));
+    }
+    lines.join("\n")
 }
 
 #[cfg(test)]

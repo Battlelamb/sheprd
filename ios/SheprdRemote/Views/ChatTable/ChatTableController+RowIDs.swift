@@ -1,3 +1,4 @@
+import SheprdFleetLog
 import SheprdRemoteCore
 
 extension ChatTableController {

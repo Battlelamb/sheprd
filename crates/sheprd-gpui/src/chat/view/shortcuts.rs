@@ -118,17 +118,35 @@ fn root_meta(item: RootItem) -> (&'static str, &'static str, String) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PaletteRow {
+    index: usize,
+    number: usize,
+    selected: bool,
+    sends_shortcut: bool,
+}
+
+#[derive(Clone, Copy)]
+struct PopoverLayout {
+    below: bool,
+    shown: f32,
+    height: Pixels,
+}
+
 impl SheprdWindow {
     fn palette_row(
         &self,
         chat: &ChatPane,
         row: Completion<'_>,
-        index: usize,
-        number: usize,
-        selected: bool,
-        sends_shortcut: bool,
+        meta: PaletteRow,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let PaletteRow {
+            index,
+            number,
+            selected,
+            sends_shortcut,
+        } = meta;
         let theme = &self.theme;
         let browser = chat.menu == Some(Menu::Shortcuts);
         let pane = chat.target.pane_id.clone();
@@ -340,10 +358,12 @@ impl SheprdWindow {
                 self.palette_row(
                     chat,
                     row,
-                    index,
-                    index,
-                    chat.palette.submenu_active && index == selected,
-                    sends_shortcut,
+                    PaletteRow {
+                        index,
+                        number: index,
+                        selected: chat.palette.submenu_active && index == selected,
+                        sends_shortcut,
+                    },
                     cx,
                 )
                 .into_any_element()
@@ -446,11 +466,14 @@ impl SheprdWindow {
         chat: &ChatPane,
         found: &[Completion<'_>],
         shortcuts: &[TextShortcut],
-        below: bool,
-        shown: f32,
-        height: Pixels,
+        layout: PopoverLayout,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let PopoverLayout {
+            below,
+            shown,
+            height,
+        } = layout;
         let theme = &self.theme;
         let browser = chat.menu == Some(Menu::Shortcuts);
         let now = crate::motion::now();
@@ -534,7 +557,13 @@ impl SheprdWindow {
                 .on_mouse_move(
                     cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                         if !window.last_input_was_keyboard() {
-                            this.hover_chat_palette_root(&pane_hover, item, event.position, cx);
+                            this.hover_chat_palette_root(
+                                &pane_hover,
+                                item,
+                                event.position,
+                                window,
+                                cx,
+                            );
                         }
                     }),
                 )
@@ -612,7 +641,17 @@ impl SheprdWindow {
                     .border_color(rgb(theme.active))
                     .bg(rgb(theme.surface))
                     .shadow_md()
-                    .children(rows)
+                    .child(
+                        div()
+                            .id("chat-shortcuts-root-rows")
+                            .debug_selector(|| "chat-shortcuts-root-rows".into())
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .track_scroll(&chat.palette.root_scroll)
+                            .children(rows),
+                    )
                     .child(
                         canvas(move |rect, _, _| root_bounds.set(rect), |_, _, _, _| {})
                             .absolute()
@@ -693,10 +732,12 @@ impl SheprdWindow {
                 self.palette_row(
                     chat,
                     row,
-                    index,
-                    number,
-                    index == selected,
-                    sends_shortcut,
+                    PaletteRow {
+                        index,
+                        number,
+                        selected: index == selected,
+                        sends_shortcut,
+                    },
                     cx,
                 )
                 .into_any_element(),
@@ -767,6 +808,16 @@ impl SheprdWindow {
         if shown <= 0. || (!browser && chat.menu.is_some()) {
             return None;
         }
-        Some(self.render_chat_plus_menu(chat, &found, &list.shortcuts, below, shown, height, cx))
+        Some(self.render_chat_plus_menu(
+            chat,
+            &found,
+            &list.shortcuts,
+            PopoverLayout {
+                below,
+                shown,
+                height,
+            },
+            cx,
+        ))
     }
 }

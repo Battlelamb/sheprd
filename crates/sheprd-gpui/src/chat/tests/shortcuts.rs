@@ -853,3 +853,49 @@ fn keyboard_scrolls_to_offscreen_choices_and_search_resets_selection(cx: &mut Te
     cx.simulate_keystrokes("enter");
     assert_eq!(draft(&view, cx), "/task-2 ");
 }
+
+#[gpui::test]
+fn hover_closing_submenu_restores_root_keys_end_and_scroll_bounds(cx: &mut TestAppContext) {
+    use crate::chat::shortcuts::RootItem;
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, with_skills(), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+
+    // Click a category so its search field holds focus, then hover Attach Files.
+    click(cx, "chat-all-commands");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_some());
+    let attach = cx.debug_bounds("chat-attach-files").unwrap();
+    cx.simulate_mouse_move(attach.center(), None, Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_none());
+
+    // Root focus must be restored so arrow keys and End still work.
+    cx.simulate_keystrokes("down");
+    poll(&view, &program, cx);
+    let selected = view.read_with(cx, |v, _| {
+        v.chats.pane("w1:p1").unwrap().palette.root_selected
+    });
+    assert_ne!(selected, Some(RootItem::AttachFiles));
+
+    // Pressing End after a root item is selected must jump to EditShortcuts, not AttachFiles.
+    cx.simulate_keystrokes("end");
+    poll(&view, &program, cx);
+    let end_selected = view.read_with(cx, |v, _| {
+        v.chats.pane("w1:p1").unwrap().palette.root_selected
+    });
+    assert_eq!(end_selected, Some(RootItem::EditShortcuts));
+
+    // On a short viewport, root rows stay clipped inside the capped popover card.
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(340.)));
+    poll(&view, &program, cx);
+    let popover = cx.debug_bounds("chat-shortcuts-popover").unwrap();
+    let rows = cx.debug_bounds("chat-shortcuts-root-rows").unwrap();
+    assert!(
+        rows.bottom() <= popover.bottom(),
+        "root rows ({rows:?}) must stay within capped popover ({popover:?})"
+    );
+}

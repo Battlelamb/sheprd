@@ -41,6 +41,7 @@ pub(super) struct Palette {
     pub(super) submenu_bounds: Rc<Cell<Bounds<Pixels>>>,
     pointer: Option<Point<Pixels>>,
     pending: Option<Task<()>>,
+    pub(super) root_scroll: ScrollHandle,
     pub(super) scroll: ScrollHandle,
     pub(super) dismissed: bool,
     // Only a browser opened from slash completion owns the typed query.
@@ -381,7 +382,13 @@ impl SheprdWindow {
         items
     }
 
-    fn apply_chat_palette_hover(&mut self, pane_id: &str, item: RootItem, cx: &mut Context<Self>) {
+    fn apply_chat_palette_hover(
+        &mut self,
+        pane_id: &str,
+        item: RootItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
@@ -402,9 +409,17 @@ impl SheprdWindow {
                 }
             }
             RootItem::AttachFiles | RootItem::Automations | RootItem::EditShortcuts => {
+                let restore_root = pane.palette.category.is_some()
+                    && pane
+                        .menu_search
+                        .as_ref()
+                        .is_some_and(|(search, _)| search.read(cx).focus.is_focused(window));
                 pane.palette.category = None;
                 pane.palette.submenu_active = false;
                 pane.palette.submenu_bounds.set(Bounds::default());
+                if restore_root && let Some(focus) = pane.palette.focus.clone() {
+                    window.focus(&focus, cx);
+                }
             }
         }
         cx.notify();
@@ -415,6 +430,7 @@ impl SheprdWindow {
         pane_id: &str,
         item: RootItem,
         position: Point<Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
@@ -444,18 +460,18 @@ impl SheprdWindow {
                 })
             {
                 let pane_id = pane_id.to_owned();
-                pane.palette.pending = Some(cx.spawn(async move |this, cx| {
+                pane.palette.pending = Some(cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(150))
                         .await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.apply_chat_palette_hover(&pane_id, item, cx);
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.apply_chat_palette_hover(&pane_id, item, window, cx);
                     });
                 }));
                 return;
             }
         }
-        self.apply_chat_palette_hover(pane_id, item, cx);
+        self.apply_chat_palette_hover(pane_id, item, window, cx);
     }
 
     pub(super) fn cancel_chat_palette_pending(&mut self, pane_id: &str) {
@@ -528,7 +544,7 @@ impl SheprdWindow {
                 let next = match (key, current) {
                     ("down", Some(i)) => (i + 1) % items.len(),
                     ("up", Some(i)) => (i + items.len() - 1) % items.len(),
-                    ("end" | "up", None) => items.len() - 1,
+                    ("end", _) | ("up", None) => items.len() - 1,
                     _ => 0,
                 };
                 let item = items[next];

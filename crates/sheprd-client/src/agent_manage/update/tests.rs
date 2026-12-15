@@ -493,3 +493,120 @@ fn capture_bounded_enforces_deadline_when_successful_parent_leaves_pipe_open() {
         started.elapsed()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_update_script_resolves_mise_ownership_and_respects_pins() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let shims = home.join(".local/share/mise/shims");
+    let cellar_mise_dir = home.join("Cellar/mise/2026.1.0/bin");
+    let install_pinned = home.join(".local/share/mise/installs/github-sst-opencode/1.18.35");
+    let install_latest = home.join(".local/share/mise/installs/codex/0.177.3/bin");
+    let log_file = home.join("actions.log");
+    std::fs::create_dir_all(&shims).unwrap();
+    std::fs::create_dir_all(&cellar_mise_dir).unwrap();
+    std::fs::create_dir_all(&install_pinned).unwrap();
+    std::fs::create_dir_all(&install_latest).unwrap();
+
+    // Fake opencode and codex binaries that record if self-update is wrongly called.
+    let opencode_bin = install_pinned.join("opencode");
+    std::fs::write(
+        &opencode_bin,
+        format!(
+            "#!/bin/sh\necho SELF_OPENCODE:$* >> \"{}\"\n",
+            log_file.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&opencode_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let codex_bin = install_latest.join("codex");
+    std::fs::write(
+        &codex_bin,
+        format!(
+            "#!/bin/sh\necho SELF_CODEX:$* >> \"{}\"\n",
+            log_file.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Fake Homebrew-installed `mise` binary at `.../Cellar/mise/2026.1.0/bin/mise`.
+    let mise_bin = cellar_mise_dir.join("mise");
+    let mise_json = format!(
+        r#"{{"codex":[{{"version":"0.177.3","requested_version":"latest","install_path":"{}","installed":true}}],"github:sst/opencode":[{{"version":"1.18.35","requested_version":"1.18.35","install_path":"{}","installed":true}}]}}"#,
+        home.join(".local/share/mise/installs/codex/0.177.3")
+            .display(),
+        install_pinned.display()
+    );
+    std::fs::write(
+        &mise_bin,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  which)\n    if [ \"$2\" = \"opencode\" ]; then echo \"{}\"; elif [ \"$2\" = \"codex\" ]; then echo \"{}\"; fi\n    ;;\n  ls)\n    printf '%s\\n' '{}'\n    ;;\n  upgrade)\n    echo \"MISE_UPGRADE:$2\" >> \"{}\"\n    ;;\nesac\n",
+            opencode_bin.display(),
+            codex_bin.display(),
+            mise_json,
+            log_file.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&mise_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Fake `brew` binary that records if `brew upgrade mise` is wrongly called.
+    let brew_bin = cellar_mise_dir.join("brew");
+    std::fs::write(
+        &brew_bin,
+        format!("#!/bin/sh\necho BREW:$* >> \"{}\"\n", log_file.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&brew_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Shims symlink directly to Homebrew's `mise` binary!
+    symlink(&mise_bin, shims.join("opencode")).unwrap();
+    symlink(&mise_bin, shims.join("codex")).unwrap();
+
+    let path_env = format!("{}:/usr/bin:/bin", cellar_mise_dir.display());
+
+    // 1. Pinned opencode must fail cleanly without running `brew upgrade mise` or `opencode upgrade`.
+    let opencode_script = unix_update_script(Agent::Opencode).unwrap();
+    let out_pinned = crate::new_command("/bin/sh")
+        .arg("-c")
+        .arg(&opencode_script)
+        .env("HOME", home)
+        .env("PATH", &path_env)
+        .output()
+        .unwrap();
+    assert!(
+        !out_pinned.status.success(),
+        "pinned opencode should not upgrade"
+    );
+    let stderr = String::from_utf8_lossy(&out_pinned.stderr);
+    assert!(
+        stderr.contains("Pinned in mise"),
+        "expected pin refusal message, got: {stderr}"
+    );
+    assert!(
+        !log_file.exists(),
+        "neither brew nor opencode self-update should have run"
+    );
+
+    // 2. Unpinned codex shim runs `mise upgrade codex`, never `brew` or `codex update`.
+    let codex_script = unix_update_script(Agent::Codex).unwrap();
+    let out_latest = crate::new_command("/bin/sh")
+        .arg("-c")
+        .arg(&codex_script)
+        .env("HOME", home)
+        .env("PATH", &path_env)
+        .output()
+        .unwrap();
+    assert!(
+        out_latest.status.success(),
+        "unpinned codex should upgrade via mise; stderr: {}",
+        String::from_utf8_lossy(&out_latest.stderr)
+    );
+    let logged = std::fs::read_to_string(&log_file).unwrap();
+    assert_eq!(logged.trim(), "MISE_UPGRADE:codex");
+}

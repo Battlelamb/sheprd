@@ -255,6 +255,85 @@ pub fn probe_version(binary: &Path, path: Option<&OsStr>) -> Option<String> {
     normalize_version_output(&raw)
 }
 
+/// POSIX shell fragment that resolves mise ownership and pins for `$REAL`.
+const REMOTE_MISE_UPGRADE_SH: &str = r#"if [ "$IS_MISE" = "1" ]; then
+  if ! command -v mise >/dev/null 2>&1; then
+    echo "Managed by mise; could not verify version pin." >&2
+    exit 1
+  fi
+  MISE_JSON="$(mise ls --current --json 2>/dev/null || true)"
+  MISE_RESULT=""
+  if [ -n "$MISE_JSON" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+      MISE_RESULT="$(printf '%s\n' "$MISE_JSON" | SHEPRD_REAL="$REAL" python3 -c '
+import json, os, sys
+real = os.path.realpath(os.environ.get("SHEPRD_REAL", ""))
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for tool, entries in data.items():
+    for entry in entries:
+        if not entry.get("installed"):
+            continue
+        ip = entry.get("install_path") or ""
+        if not ip:
+            continue
+        ip_real = os.path.realpath(ip)
+        if real == ip_real or real.startswith(ip_real + os.sep):
+            req = (entry.get("requested_version") or "").strip()
+            if req and req != "latest":
+                print("PINNED:" + tool + ":" + req)
+            else:
+                print("UPGRADE:" + tool)
+            sys.exit(0)
+')"
+    elif command -v node >/dev/null 2>&1; then
+      MISE_RESULT="$(printf '%s\n' "$MISE_JSON" | SHEPRD_REAL="$REAL" node -e '
+const fs = require("fs"), path = require("path");
+const real = (() => { try { return fs.realpathSync(process.env.SHEPRD_REAL || ""); } catch { return process.env.SHEPRD_REAL || ""; } })();
+let raw = "";
+process.stdin.on("data", c => raw += c);
+process.stdin.on("end", () => {
+  try {
+    const data = JSON.parse(raw);
+    for (const [tool, entries] of Object.entries(data)) {
+      for (const entry of entries || []) {
+        if (!entry || !entry.installed || !entry.install_path) continue;
+        const ip = (() => { try { return fs.realpathSync(entry.install_path); } catch { return entry.install_path; } })();
+        if (real === ip || real.startsWith(ip + path.sep)) {
+          const req = String(entry.requested_version || "").trim();
+          if (req && req !== "latest") {
+            console.log("PINNED:" + tool + ":" + req);
+          } else {
+            console.log("UPGRADE:" + tool);
+          }
+          process.exit(0);
+        }
+      }
+    }
+  } catch {}
+});
+')"
+    fi
+  fi
+  case "$MISE_RESULT" in
+    UPGRADE:*)
+      TOOL="${MISE_RESULT#UPGRADE:}"
+      exec mise upgrade "$TOOL"
+      ;;
+    PINNED:*)
+      REST="${MISE_RESULT#PINNED:}"
+      echo "Pinned in mise ($REST); skipping automatic upgrade." >&2
+      exit 1
+      ;;
+    *)
+      echo "Managed by mise; could not verify version pin." >&2
+      exit 1
+      ;;
+  esac
+fi"#;
+
 /// Builds a bounded POSIX shell script that updates `agent` on a remote Unix
 /// host without piping any remote installer into a shell.
 pub fn unix_update_script(agent: Agent) -> Option<String> {
@@ -285,6 +364,23 @@ if command -v readlink >/dev/null 2>&1; then
   RESOLVED="$(readlink -f "$BIN" 2>/dev/null || true)"
   [ -n "$RESOLVED" ] && REAL="$RESOLVED"
 fi
+IS_MISE=0
+case "$BIN" in
+  */mise/shims/*) IS_MISE=1 ;;
+esac
+case "$REAL" in
+  */mise/installs/*|*/mise) IS_MISE=1 ;;
+esac
+if [ "$IS_MISE" = "1" ] && command -v mise >/dev/null 2>&1; then
+  MISE_BIN="$(mise which {bin} 2>/dev/null || true)"
+  if [ -n "$MISE_BIN" ]; then
+    REAL="$MISE_BIN"
+    if command -v readlink >/dev/null 2>&1; then
+      RESOLVED="$(readlink -f "$MISE_BIN" 2>/dev/null || true)"
+      [ -n "$RESOLVED" ] && REAL="$RESOLVED"
+    fi
+  fi
+fi
 echo "SHEPRD_STEP:Updating {display}…"
 NPM_PKG="{npm_pkg}"
 if [ "{agent_id}" != "claude" ] && [ -n "$NPM_PKG" ] && echo "$REAL" | grep -q "node_modules/"; then
@@ -299,6 +395,10 @@ if [ "{agent_id}" != "claude" ] && [ -n "$NPM_PKG" ] && echo "$REAL" | grep -q "
     *) exec npm install --ignore-scripts -g "${{NPM_PKG}}@latest" ;;
   esac
 fi
+if [ "{agent_id}" = "claude" ] && echo "$REAL" | grep -q "node_modules/"; then
+  exec "$BIN" update
+fi
+{mise_upgrade}
 case "$REAL" in
   *"/Cellar/"*)
     REST="${{REAL#*/Cellar/}}"
@@ -326,6 +426,7 @@ exit 1
         display = agent.display_name(),
         agent_id = agent.name(),
         npm_pkg = npm_pkg,
+        mise_upgrade = REMOTE_MISE_UPGRADE_SH,
         self_cmd = self_cmd,
     ))
 }

@@ -233,6 +233,7 @@ pub(crate) fn current(
         if result.len() == sheprd_chat_protocol::next_step::MAX_NEXT_STEPS {
             break;
         }
+        // i18n: data
         if live.passed && chip.label.eq_ignore_ascii_case("Fix CI") {
             continue;
         }

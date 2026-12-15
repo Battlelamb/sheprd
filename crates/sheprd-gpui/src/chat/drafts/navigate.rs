@@ -441,18 +441,26 @@ impl SheprdWindow {
             }
             None => {
                 // The original pane is gone: recover the draft without clobbering
-                // an in-progress sign-in code field.
+                // an in-progress sign-in code field. Keep the source draft if the
+                // destination cannot persist the full combined message (for
+                // example, when the merged text exceeds MAX_TEXT_BYTES).
                 let asking_code = self
                     .chats
                     .pane(pane_id)
                     .is_some_and(super::super::view::sign_in::wants_code);
                 if asking_code {
-                    if let Some(pane) = self.chats.pane_mut(pane_id) {
+                    let next = {
+                        let Some(pane) = self.chats.pane_mut(pane_id) else {
+                            return;
+                        };
                         let next = merge_recovered(pane.sign_in.held(), &item.text);
-                        pane.sign_in.set_held(next);
-                    }
+                        pane.sign_in.set_held(next.clone());
+                        next
+                    };
                     self.save_chat_draft(pane_id, cx);
-                    Drafts::remove(cx, &item.place);
+                    if self.draft_persisted_in_full(pane_id, &next, cx) {
+                        Drafts::remove(cx, &item.place);
+                    }
                     cx.notify();
                     return;
                 }
@@ -468,13 +476,30 @@ impl SheprdWindow {
                 if let Some(pane) = self.chats.pane_mut(pane_id) {
                     pane.send = pane.send_button(&next);
                 }
-                Drafts::remove(cx, &item.place);
+                self.save_chat_draft(pane_id, cx);
+                if self.draft_persisted_in_full(pane_id, &next, cx) {
+                    Drafts::remove(cx, &item.place);
+                }
                 let focus = input.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 self.redraw_terminal(cx);
                 cx.notify();
             }
         }
+    }
+
+    /// Whether `pane_id`'s draft store now holds `text` in full without truncation.
+    fn draft_persisted_in_full(&self, pane_id: &str, text: &str, cx: &App) -> bool {
+        if text.len() > super::MAX_TEXT_BYTES {
+            return false;
+        }
+        let Some(pane) = self.chats.pane(pane_id) else {
+            return false;
+        };
+        let Some(place) = self.chat_draft_place(&pane.target) else {
+            return false;
+        };
+        Drafts::has_exact(cx, &place, pane.target.endpoint.as_str(), text)
     }
 
     /// Picks the first draft matching `query` when pressing Enter in the

@@ -87,12 +87,23 @@ impl LongForm {
     /// (or jumping straight there when `instant` is true).
     pub(crate) fn set_open(&mut self, open: bool, now: Instant, instant: bool) {
         if open && !self.open {
-            let body = self.body_height.get();
-            let transcript = self.transcript_height.get();
+            // Reversing an unfinished fold keeps the existing expanded target
+            // rather than mixing the updated collapsed height with an older
+            // pre-expansion transcript measurement.
+            let reversing_fold = self.motion.shown(now) > 0. && self.expanded_height.get() > 0.;
             let collapsed = self.collapsed_height.get();
-            if body > 0. && transcript > 0. && collapsed > 0. {
-                let target = (collapsed + transcript - body * TRANSCRIPT_SHARE).max(collapsed);
-                self.expanded_height.set(target);
+            if reversing_fold {
+                if collapsed > 0. {
+                    let existing = self.expanded_height.get();
+                    self.expanded_height.set(existing.max(collapsed));
+                }
+            } else {
+                let body = self.body_height.get();
+                let transcript = self.transcript_height.get();
+                if body > 0. && transcript > 0. && collapsed > 0. {
+                    let target = (collapsed + transcript - body * TRANSCRIPT_SHARE).max(collapsed);
+                    self.expanded_height.set(target);
+                }
             }
         }
         self.open = open;

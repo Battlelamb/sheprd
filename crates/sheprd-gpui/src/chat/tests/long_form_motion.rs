@@ -131,3 +131,40 @@ fn folding_after_multiline_edits_targets_updated_collapsed_height() {
         "submit close targets 1-line height: {empty_end}"
     );
 }
+
+#[test]
+fn reversing_an_unfinished_fold_after_multiline_edits_does_not_jump() {
+    let start = Instant::now();
+    let mut editor = LongForm::default();
+    editor.body_height().set(800.);
+    editor.transcript_height().set(660.);
+    editor.collapsed_height().set(96.);
+    editor.collapsed_field_height().set(22.);
+
+    // Open and settle at the original expanded height (96 + 660 - 800 * 0.22 = 580).
+    editor.set_open(true, start, true);
+    let expanded = editor.expanded_height().get();
+    assert!((expanded - 580.).abs() < 0.01, "expanded={expanded}");
+
+    // Edit to 6 lines before folding: collapsed updates to 206 while transcript_height
+    // still holds the pre-expansion 660px measurement.
+    editor.adjust_collapsed_height(132.);
+    editor.set_open(false, start, false);
+
+    let mid = start + motion::LEAVE / 2;
+    let shown_before = editor.shown_raw(mid);
+    let height_before = editor.animated_height(shown_before).unwrap();
+
+    // Reverse back open mid-fold: must keep `expanded` = 580 (not recompute 206+660-176=690).
+    editor.set_open(true, mid, false);
+    assert!(
+        (editor.expanded_height().get() - expanded).abs() < 0.01,
+        "expanded jumped to {}",
+        editor.expanded_height().get()
+    );
+    let height_after = editor.animated_height(editor.shown_raw(mid)).unwrap();
+    assert!(
+        (height_after - height_before).abs() < 1.,
+        "height jumped on reversal: {height_before} -> {height_after}"
+    );
+}

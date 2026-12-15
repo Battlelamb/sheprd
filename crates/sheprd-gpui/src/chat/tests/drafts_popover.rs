@@ -395,3 +395,66 @@ fn recovering_and_discarding_drafts_during_sign_in_use_the_held_message(cx: &mut
         assert!(!view.chat_drafts.contains(&current_place));
     });
 }
+
+#[gpui::test]
+fn recovering_a_closed_draft_past_the_size_limit_keeps_the_source_draft(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+
+    let pane_id = view.read_with(cx, |view, _| {
+        view.chats.panes().next().unwrap().target.pane_id.clone()
+    });
+    let endpoint_id = view.read_with(cx, |view, _| {
+        view.endpoints[view.selected_endpoint].id.clone()
+    });
+    let big_existing = "a".repeat(20 * 1024);
+    let big_closed = "b".repeat(20 * 1024);
+    cx.update(|_, cx| {
+        let input = view
+            .read(cx)
+            .chats
+            .pane(&pane_id)
+            .unwrap()
+            .composer
+            .clone()
+            .unwrap();
+        input.update(cx, |input, cx| {
+            input.set_text_at(&big_existing, big_existing.len(), cx);
+        });
+    });
+    let closed_place = Place::Herdr {
+        endpoint: endpoint_id,
+        pane: "gone-pane-large".into(),
+    };
+    cx.update(|_, cx| {
+        Drafts::record_with_meta(
+            cx,
+            &closed_place,
+            "chat-old-large",
+            &big_closed,
+            None,
+            DraftMeta::default(),
+        );
+    });
+    poll(&view, &program, cx);
+
+    // Recovering combines into >32 KiB: composer gets all 40 KiB, and the source
+    // draft stays in Drafts because the destination store truncates past 32 KiB.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_chat_draft(&pane_id, &closed_place, window, cx);
+        });
+    });
+    poll(&view, &program, cx);
+
+    let combined = composer_text(&view, cx);
+    assert_eq!(combined.len(), big_existing.len() + 2 + big_closed.len());
+    view.read_with(cx, |view, _| {
+        assert!(
+            view.chat_drafts.contains(&closed_place),
+            "source draft must remain when merged draft exceeds persisted byte limit"
+        );
+    });
+}

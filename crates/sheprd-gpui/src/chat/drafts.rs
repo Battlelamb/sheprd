@@ -13,7 +13,7 @@ use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 /// Drafts kept; the least recently edited go first beyond this.
 const MAX_DRAFTS: usize = 64;
 /// Bytes of one draft's text; a longer one keeps its beginning.
-const MAX_TEXT_BYTES: usize = 32 * 1024;
+pub(super) const MAX_TEXT_BYTES: usize = 32 * 1024;
 /// Bytes of a host, pane, or chat id. A longer one keeps no draft.
 const MAX_FIELD_BYTES: usize = 1024;
 /// Bytes of a display label saved with a draft.
@@ -403,6 +403,14 @@ impl Drafts {
         cx.try_global::<Self>()
             .map(|drafts| drafts.drafts.iter().rev().cloned().collect())
             .unwrap_or_default()
+    }
+
+    /// Whether the draft store holds `text` in full (without truncation) for
+    /// `chat` at `place`.
+    pub(super) fn has_exact(cx: &App, place: &Place, chat: &str, text: &str) -> bool {
+        cx.try_global::<Self>()
+            .and_then(|drafts| drafts.text(place, chat))
+            .is_some_and(|(stored, _)| stored == text)
     }
 
     /// Removes the draft at `place`, scheduling a write if one was removed.

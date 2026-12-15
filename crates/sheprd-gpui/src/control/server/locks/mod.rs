@@ -5,6 +5,7 @@
 //! cycle detection, and liveness pruning run serialized on the app thread.
 
 pub(crate) mod engine;
+pub(crate) mod history;
 pub(crate) mod path;
 pub(crate) mod ui;
 
@@ -351,7 +352,11 @@ pub(super) fn serve(
         } => serve_release(
             caller, endpoint, paths, all, hook_only, incoming, watches, cx,
         ),
-        LockOp::List { all, root } => serve_list(endpoint, all, root, incoming, watches, cx),
+        LockOp::List {
+            all,
+            root,
+            include_recent,
+        } => serve_list(endpoint, all, root, include_recent, incoming, watches, cx),
         LockOp::Check { paths } => serve_check(caller, endpoint, paths, incoming, watches, cx),
         LockOp::Unlock { paths, force: _ } => {
             serve_unlock(caller, endpoint, paths, incoming, watches, cx)
@@ -603,17 +608,26 @@ fn serve_list(
     endpoint: String,
     all: bool,
     root: Option<String>,
+    include_recent: bool,
     incoming: socket::Incoming,
     watches: &mut Watches,
     cx: &mut App,
 ) {
     let Some(root_raw) = root.filter(|_| !all) else {
         let now = Instant::now();
-        let (locks, waiters) = cx
-            .default_global::<LockTable>()
-            .list(&endpoint, None, all, now);
+        let table = cx.default_global::<LockTable>();
+        let (locks, waiters) = table.list(&endpoint, None, all, now);
+        let recent = if include_recent {
+            table.recent(&endpoint, None, all, now)
+        } else {
+            Vec::new()
+        };
         incoming.respond(Response::Lock {
-            reply: Reply::Listed { locks, waiters },
+            reply: Reply::Listed {
+                locks,
+                waiters,
+                recent,
+            },
         });
         return;
     };
@@ -629,11 +643,19 @@ fn serve_list(
                 Err(message) => return Some(Response::error(ErrorCode::InvalidRequest, message)),
             };
             let now = Instant::now();
-            let (locks, waiters) =
-                cx.default_global::<LockTable>()
-                    .list(&endpoint, root.as_ref(), false, now);
+            let table = cx.default_global::<LockTable>();
+            let (locks, waiters) = table.list(&endpoint, root.as_ref(), false, now);
+            let recent = if include_recent {
+                table.recent(&endpoint, root.as_ref(), false, now)
+            } else {
+                Vec::new()
+            };
             Some(Response::Lock {
-                reply: Reply::Listed { locks, waiters },
+                reply: Reply::Listed {
+                    locks,
+                    waiters,
+                    recent,
+                },
             })
         },
         Response::error(ErrorCode::Timeout, "Timed out resolving checkout root"),
@@ -661,13 +683,14 @@ fn serve_check(
                 Err(message) => return Some(Response::error(ErrorCode::InvalidRequest, message)),
             };
             let now = Instant::now();
-            let conflicts =
-                cx.default_global::<LockTable>()
-                    .check(&endpoint, owner.as_ref(), &paths, now);
+            let table = cx.default_global::<LockTable>();
+            let conflicts = table.check(&endpoint, owner.as_ref(), &paths, now);
+            let recent = table.recent_for(&endpoint, owner.as_ref(), &paths, now);
             Some(Response::Lock {
                 reply: Reply::Checked {
                     available: conflicts.is_empty(),
                     conflicts,
+                    recent,
                 },
             })
         },

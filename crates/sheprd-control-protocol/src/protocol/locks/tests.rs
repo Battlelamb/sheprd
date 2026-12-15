@@ -36,6 +36,7 @@ fn lock_requests_have_a_stable_wire_form() {
         op: LockOp::List {
             all: false,
             root: Some("/repo".into()),
+            include_recent: true,
         },
     });
     let encoded = serde_json::to_string(&list).unwrap();
@@ -78,6 +79,15 @@ fn lock_replies_and_deadlock_error_round_trip() {
         reason: Some("editing".into()),
         remaining_seconds: 890,
     };
+    let recent_entry = RecentLockEntry {
+        endpoint: "local".into(),
+        path: "/repo/src/c.rs".into(),
+        owner: owner.clone(),
+        provenance: LockProvenance::Hook,
+        reason: Some("hook:Edit".into()),
+        outcome: LockReleaseKind::TurnEnded,
+        released_seconds_ago: 12,
+    };
     for reply in [
         Reply::Claimed {
             locks: vec![entry.clone()],
@@ -95,6 +105,7 @@ fn lock_replies_and_deadlock_error_round_trip() {
                 waiting_seconds: 4,
                 blocked_by: vec![owner.clone()],
             }],
+            recent: vec![recent_entry.clone()],
         },
         Reply::Checked {
             available: false,
@@ -106,6 +117,7 @@ fn lock_replies_and_deadlock_error_round_trip() {
                 reason: None,
                 remaining_seconds: 600,
             }],
+            recent: vec![recent_entry],
         },
         Reply::Unlocked {
             paths: vec!["/repo/src/a.rs".into()],

@@ -76,16 +76,12 @@ impl Parser {
                     &text_of(&payload["summary"], out.redactor),
                 );
             }
-            Some("function_call") => out.push(
-                EventKind::ToolCall,
-                string(payload, "name"),
-                &text_of(&payload["arguments"], out.redactor),
-            ),
-            Some("custom_tool_call") => out.push(
-                EventKind::ToolCall,
-                string(payload, "name"),
-                &text_of(&payload["input"], out.redactor),
-            ),
+            Some("function_call") => {
+                out.push_tool_call(string(payload, "name"), &payload["arguments"]);
+            }
+            Some("custom_tool_call") => {
+                out.push_tool_call(string(payload, "name"), &payload["input"]);
+            }
             Some("function_call_output" | "custom_tool_call_output") => {
                 let output = &payload["output"];
                 // Older rollouts nest `{content, success}`.

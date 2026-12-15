@@ -1,10 +1,13 @@
 # sheprd-relay
 
 A relay that joins two peers with no direct path to each other, such as a
-phone and the desktop app it controls, and carries only what they encrypt
-end to end. It never sees content: a **listener** proves a P-256 key and
+phone and the desktop app it controls. A **listener** proves a P-256 key and
 waits on the route named by that key's hash; a **dialer** that the listener
 named reaches it; the relay splices the two byte streams.
+
+Neither peer needs the Sheprd app. Your application must authenticate its
+peer and encrypt the stream end to end. TLS to the relay alone does not
+hide the contents from the operator.
 
 - Two transports, mixable in one session: **QUIC** (one connection, many
   sessions, proofs bound to the TLS session) and **WebSockets** over HTTPS
@@ -21,12 +24,25 @@ named reaches it; the relay splices the two byte streams.
   `examples/web_share.rs` serves a page as a share, ending browsers' TLS
   itself.
 
-[`PROTOCOL.md`](PROTOCOL.md) specifies the wire format for anyone writing a
-client, with test vectors in [`vectors/`](vectors).
+[`PROTOCOL.md`][protocol] specifies the wire format for anyone writing a
+client, with test vectors in [`vectors/`][vectors].
 
 > The protocol's identifiers (`sheprd-relay/listen/v1`, the ALPN
 > `sheprd-relay/1`, and the rest) are its permanent names. They stay as
 > they are whatever this project is called.
+
+## Five-minute example
+
+From this crate directory, run two peers and a real loopback relay. The
+peers authenticate each other using Noise KK and echo an encrypted message.
+No accounts, external server, or configuration required.
+
+```sh
+cargo run --locked --no-default-features --features client-ws,testing --example encrypted_echo
+```
+
+See the [client guide](https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/CLIENTS.md)
+for private deployments, trusted pairing, SwiftPM, TypeScript and Kotlin.
 
 ## Running a relay
 
@@ -39,7 +55,9 @@ listen addresses, `--public-host` (which turns the WebSocket transport on),
 limits, listen tokens for a relay kept to its owner's listeners, the
 operator's dashboard token, and bans. Put it behind a TLS-terminating proxy
 for the HTTPS side; QUIC listens on its own UDP port. A container image is
-built from [`Dockerfile`](Dockerfile).
+built from the [Dockerfile](https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/Dockerfile).
+See the [deployment guide](https://github.com/sheprd-labs/sheprd/tree/main/deploy/relay)
+for Docker Compose and HTTPS.
 
 `/metrics` (its own port, `127.0.0.1:9090` by default) serves Prometheus
 text. Every family is named `relay_*`; the same families under
@@ -54,8 +72,12 @@ For tests and private relays, `--auto-ban off` turns automatic bans off and
 
 ### Rust, over WebSockets (`client-ws`)
 
+Disable the default `server` feature in client projects. Until the first
+registry release, use a Git dependency on the monorepo:
+
 ```toml
-sheprd-relay = { default-features = false, features = ["client-ws"], … }
+[dependencies]
+sheprd-relay = { git = "https://github.com/sheprd-labs/sheprd", default-features = false, features = ["client-ws"] }
 ```
 
 ```rust,ignore
@@ -90,19 +112,27 @@ certificate.
 
 ### Swift
 
-[`swift/`](swift) is the `RelayClient` package (Foundation and CryptoKit
+[`swift/`](https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-relay/swift)
+is the `RelayClient` package (Foundation and CryptoKit
 only): proofs, pairing dial keys, addresses, statuses, framing, and a dialer.
+
+### TypeScript and Kotlin
+
+The [standalone clients](https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/CLIENTS.md)
+include a TypeScript WebSocket dialer for Node and same-origin browsers,
+and a Kotlin WebSocket dialer for JVM and Android. Both are tested against
+Rust's proof vectors and a loopback Rust listener.
 
 ### Other languages
 
-Follow [`PROTOCOL.md`](PROTOCOL.md) and check your implementation against
-[`vectors/`](vectors).
+Follow [`PROTOCOL.md`][protocol] and check your implementation against
+[`vectors/`][vectors].
 
 ## Testing against a real relay (`testing`)
 
 ```toml
 [dev-dependencies]
-sheprd-relay = { default-features = false, features = ["testing", "client-ws"], … }
+sheprd-relay = { git = "https://github.com/sheprd-labs/sheprd", default-features = false, features = ["testing", "client-ws"] }
 ```
 
 ```rust,ignore
@@ -133,11 +163,28 @@ again on a stopped relay's address to test reconnects).
 
 ## Checks
 
-`./ci.sh` runs formatting, lints for each feature set, the tests, and the
-Swift package's tests. `RELAY_UPDATE_VECTORS=1 cargo test` rewrites
+The relay has its own package version, independent of Sheprd releases and
+wire protocol versions. From the monorepo root, run:
+
+```sh
+bash crates/sheprd-relay/check-package.sh
+```
+
+This packages the crate without publishing, builds the server and checks
+client feature sets from the unpacked archive, then tests a separate Rust
+project against it on loopback. Pass `--allow-dirty` to try uncommitted
+changes. The archive includes the sources, embedded assets, examples,
+protocol and vectors, but not the Swift package or build scripts.
+
+From `crates/sheprd-relay/`, `./ci.sh` checks formatting, lints each feature
+set, and runs the Rust tests and, when Swift is installed, the Swift tests.
+`RELAY_UPDATE_VECTORS=1 cargo test` rewrites
 `vectors/` after a deliberate protocol change; otherwise any difference
 fails.
 
 ## License
 
-Apache-2.0; see [`LICENSE`](LICENSE).
+Apache-2.0; see [`LICENSE`](https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/LICENSE).
+
+[protocol]: https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/PROTOCOL.md
+[vectors]: https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-relay/vectors

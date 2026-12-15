@@ -11,7 +11,7 @@ rust-version = "1.100"
 # Cargo metadata only. Releases carry a derived calendar version YYYYMMDD.COUNTER
 # that CI embeds as HERDR_RELEASE_VERSION; this value never reaches the UI.
 version = "0.1.0"
-# Workspace crates are not published to crates.io; they build this application.
+# Application crates stay private. Independently versioned sheprd-relay opts in.
 publish = false
 
 [workspace.lints.rust]

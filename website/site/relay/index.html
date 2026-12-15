@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Deploy a Sheprd relay · DigitalOcean</title>
-<meta name="description" content="Deploy your own Sheprd relay on a DigitalOcean droplet in one click, so your phone reaches your computer from any network.">
-<meta property="og:title" content="Deploy a Sheprd relay on DigitalOcean">
-<meta property="og:description" content="Your own relay, QUIC and WebSockets, on a small droplet: one click, no DNS to set up.">
+<title>Sheprd Relay · Self-hosted QUIC and WebSockets</title>
+<meta name="description" content="Connect two peers without a direct path. Build your own client or deploy a private relay with Docker or DigitalOcean.">
+<meta property="og:title" content="Sheprd Relay · Connect two peers">
+<meta property="og:description" content="A self-hosted relay for your application. No Sheprd installation or accounts required.">
 <meta property="og:image" content="https://sheprd.org/assets/sheprd-social-preview.png?v=3">
 <meta property="og:site_name" content="Sheprd">
 <meta property="og:url" content="https://sheprd.org/relay/">
@@ -37,10 +37,18 @@
 
 <main id="main" class="tf rd wrap">
   <section class="tf-hero" aria-labelledby="rd-h">
-    <p class="kicker"><span class="st st-experimental">Experimental</span> DigitalOcean · QUIC and WebSockets</p>
-    <h1 id="rd-h">Deploy your own relay.</h1>
-    <p class="dek">A relay joins your phone to your computer when they have no direct path. This page creates a small DigitalOcean droplet in each region you choose, running the signed relay image with a Let's Encrypt certificate and no DNS to set up.</p>
-    <p class="tf-phone">It sees only end-to-end encrypted bytes and keeps nothing on disk. Read <a href="/docs/relays/">Relays</a> for how it works.</p>
+    <p class="kicker">Sheprd Relay · QUIC and WebSockets · Apache 2.0</p>
+    <h1 id="rd-h">Connect two peers.</h1>
+    <p class="dek">Let a phone reach a desktop or a dashboard reach a device behind NAT. Run your own relay without a database, user accounts or the Sheprd app.</p>
+    <p class="cta"><a class="btn" href="#deploy">Deploy a relay</a> <a class="btn btn-ghost" href="#clients">Build an application</a></p>
+    <p class="tf-phone"><a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/PROTOCOL.md">Read the protocol</a> · <a href="/docs/relays/">Use a relay with Sheprd</a></p>
+  </section>
+
+  <section class="rd-manual" id="deploy">
+    <h2>On your own Docker host</h2>
+    <p>Point a hostname at a Linux host with Docker Compose. Allow TCP 80 and 443 and UDP 443. The <a href="https://github.com/sheprd-labs/sheprd/tree/main/deploy/relay#any-host-with-docker">Docker guide</a> covers image verification, automatic HTTPS and a private listen token. Keep the QUIC identity across restarts.</p>
+    <h2>Or deploy to DigitalOcean</h2>
+    <p>Create a droplet in each region you choose, with a signed image and a Let's Encrypt certificate. No DNS setup needed.</p>
   </section>
 
   <form id="rd-form" class="rd-form" novalidate>
@@ -85,6 +93,9 @@
       <p class="rd-label">SSH keys (optional)</p>
       <div id="rd-keys" class="rd-grid"></div>
       <p id="rd-keys-none" class="rd-hint">Paste a token to choose SSH keys. Without one, reach the droplets from DigitalOcean's web console.</p>
+      <label><input id="rd-generic" type="checkbox"> For another application (omit Sheprd links)</label>
+      <label for="rd-prefix">Droplet, tag and login file prefix</label>
+      <input id="rd-prefix" type="text" value="sheprd-relay" maxlength="48" autocomplete="off" spellcheck="false">
       <p class="rd-label">Who may listen</p>
       <label><input id="rd-open" type="checkbox"> Open relay (anyone may listen)</label>
       <p class="rd-hint">Left unchecked, each relay gets its own listen token, made in this page, and only computers given it may listen. Phones never need it.</p>
@@ -105,11 +116,18 @@
     <p><button id="rd-copy-userdata" class="btn btn-ghost" type="button">Copy the user data</button></p>
     <div id="rd-manual-token" hidden>
       <p class="rd-address">Its listen token: <code></code> <button id="rd-copy-manual-token" type="button" class="rd-copy">Copy</button></p>
-      <p class="rd-hint">The token is shown only here and in <code>/root/sheprd-relay-login.txt</code> on the droplet. Sheprd asks for it when you add the relay.</p>
+      <p class="rd-hint">The token also lives in <code>/root/PREFIX-login.txt</code> on the droplet. Only listeners need it.</p>
     </div>
   </section>
 
-  <p class="note tf-note">Then add each relay in Sheprd: open its <strong>Add to Sheprd</strong> link, or add its address under <strong>Settings &gt; Remote control &gt; Relays</strong> and paste its listen token when asked. The page builds the droplets' user data from <a href="https://github.com/sheprd-labs/sheprd/tree/main/deploy/relay">deploy/relay</a> on <code>main</code>, as <code>create-droplet.sh</code> does; each droplet runs only an image whose signature it verified.</p>
+  <section class="rd-manual" id="clients">
+    <h2>Build an application</h2>
+    <p>The listener registers a route and names the public keys allowed to dial it. A dialer connects to that route. The relay forwards a stream of bytes, not a network interface, public HTTP endpoint or TURN allocation.</p>
+    <p><strong>Encrypt the stream inside your app.</strong> TLS ends at the relay. The operator sees addresses, routing keys, sizes and timing, and can read or change any plaintext you send.</p>
+    <p>Start with the <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/CLIENTS.md#rust-encrypted-round-trip">Rust encrypted echo</a>. It runs both peers and a local relay, with no cloud account.</p>
+    <p>Dial a Rust listener from <a href="https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-relay/swift">Swift</a>, <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/CLIENTS.md#typescript-browser-or-node-24">TypeScript</a> or <a href="https://github.com/sheprd-labs/sheprd/blob/main/crates/sheprd-relay/CLIENTS.md#kotlin-jvm-or-android">Kotlin</a>. For another language, check your implementation against the <a href="https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-relay/vectors">protocol vectors</a>.</p>
+  </section>
+  <p class="note tf-note">The page builds the droplets' user data from <a href="https://github.com/sheprd-labs/sheprd/tree/main/deploy/relay">deploy/relay</a> on <code>main</code>, as <code>create-droplet.sh</code> does; each droplet runs only an image whose signature it verified.</p>
 </main>
 </body>
 </html>

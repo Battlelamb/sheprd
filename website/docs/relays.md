@@ -143,14 +143,9 @@ Its address is the app's domain, such as `https://sheprd-relay-abc12.ondigitaloc
 
 ## Any host with Docker
 
-```sh
-cd deploy/relay
-cp env.example .env
-mkdir -p bans && touch bans/list
-RELAY_DOMAIN=relay.example.org docker compose up -d
-```
+Point your hostname at a Linux host with Docker Compose, OpenSSL, TCP ports 80 and 443 and UDP port 443. The [standalone deployment guide](https://github.com/sheprd-labs/sheprd/tree/main/deploy/relay#any-host-with-docker) explains how to verify the image digest, prepare `deploy/relay` or a release bundle with `init.sh`, then run `docker compose up -d`. The helper creates a private listen token, the ban list and a writable directory for the QUIC identity. Caddy obtains the HTTPS certificate. The image supports amd64 and arm64.
 
-Point `relay.example.org` at the host first: Caddy gets its certificate on the first request. The image, `ghcr.io/sheprd-labs/sheprd-relay`, runs on amd64 and arm64.
+Building something other than Sheprd? [Start with the encrypted echo and client guides](https://sheprd.org/relay/#clients). The relay forwards bytes; your application must authenticate and encrypt its own stream.
 
 ## Keeping it safe
 

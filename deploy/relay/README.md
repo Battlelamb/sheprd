@@ -1,8 +1,9 @@
 # Running a Sheprd relay
 
-`sheprd-relay` joins Sheprd peers that have no direct path. It carries only
-end-to-end encrypted bytes, keeps no state, and needs no settings.
-`docs/relay-plan.md` has the design.
+`sheprd-relay` joins two peers with no direct path. It needs no Sheprd
+installation, accounts or database. Your application must authenticate its
+peers and encrypt the stream. Start with [Docker Compose](#any-host-with-docker)
+or [DigitalOcean](#digitalocean-droplets-one-command-quic-and-websockets).
 
 ## The image
 
@@ -23,14 +24,11 @@ visibility), or droplets and App Platform cannot pull it without
 credentials.
 
 A tag can be pushed again; a digest cannot. To check an image by hand,
-verify its signature against the workflows that may sign it, on `main`:
-`relay-image.yml` in this repository today, or in `sheprd-labs/relay`
-once the relay moves there (the workflow's summary prints the exact
-identity for each image it publishes):
+verify its signature against the monorepo's `relay-image.yml` on `main`:
 
 ```sh
 cosign verify ghcr.io/sheprd-labs/sheprd-relay:latest \
-  --certificate-identity-regexp '^https://github\.com/sheprd-labs/(sheprd|relay)/\.github/workflows/relay-image\.yml@refs/heads/main$' \
+  --certificate-identity-regexp '^https://github\.com/sheprd-labs/sheprd/\.github/workflows/relay-image\.yml@refs/heads/main$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   | jq -r '.[0].critical.image."docker-manifest-digest"'
 ```
@@ -99,6 +97,12 @@ To use your own names, set `RELAY_DOMAIN_SUFFIX=relay.example.org`, then point
 your key ids from `doctl compute ssh-key list` to reach them over SSH. Set
 `RELAY_OPEN=1` for relays any computer may listen on.
 
+For another application, set `RELAY_OUTPUT=text` or `RELAY_OUTPUT=json`
+(one JSON object per region, requires `jq`). These omit tokens and Sheprd links.
+`provisioning` means created, not yet healthy; check the endpoint's `/v1/info`.
+Set `RELAY_TAG` for the resource tag and `RELAY_LOGIN` for the prefix of
+`/root/PREFIX-login.txt`. Both default to `sheprd-relay`.
+
 ### What a droplet runs
 
 `/opt/sheprd-relay/start.sh`, which the user data writes and runs at first
@@ -108,14 +112,8 @@ boot, never runs a tag:
    the download matches the SHA-256 pinned for the droplet's architecture.
 2. It runs `cosign verify` on `ghcr.io/sheprd-labs/sheprd-relay:latest`,
    accepting only a keyless signature whose certificate names
-   `relay-image.yml` on `main` in one of two repositories, and nothing
-   else (the pattern is anchored at both ends):
-   - `https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main`,
-     which publishes the image today;
-   - `https://github.com/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/main`,
-     where the relay is moving.
-
-   Either must be issued by `https://token.actions.githubusercontent.com`.
+   `relay-image.yml` on `main` in `sheprd-labs/sheprd`, issued by
+   `https://token.actions.githubusercontent.com`.
 3. It writes the digest that signature covers to `compose.env` as
    `RELAY_IMAGE=ghcr.io/sheprd-labs/sheprd-relay@sha256:…` and starts
    compose with it.
@@ -224,16 +222,42 @@ confirms the PSL entry is in place.
 
 ## Any host with Docker
 
+Use a trusted, administrator-owned directory on Linux with Docker Compose v2,
+OpenSSL and a hostname pointing at the host. Open TCP 80/443 and UDP 443.
+Use `deploy/relay` from a checkout, or download a specific release once
+published (replace `X.Y.Z` with the release version). In an empty directory:
+
 ```sh
-cd deploy/relay
-cp env.example .env    # set RELAY_DASHBOARD_TOKEN for the dashboard
-mkdir -p bans && touch bans/list   # ranges to ban by hand, one per line
-RELAY_DOMAIN=relay.example.org \
-  RELAY_IMAGE=ghcr.io/sheprd-labs/sheprd-relay@sha256:… docker compose up -d
+gh release download relay-vX.Y.Z -R sheprd-labs/sheprd -p relay-compose.tar.gz
+sha256sum relay-compose.tar.gz   # compare with the release notes before extracting
+tar xzf relay-compose.tar.gz
 ```
 
-Set `RELAY_IMAGE` to a digest you verified (see "The image"). Without it,
-compose pulls `:latest` unverified.
+Verify `image.txt`
+against the signed digest above; from a checkout without this file, supply
+`sudo RELAY_IMAGE=ghcr.io/sheprd-labs/sheprd-relay@sha256:… bash init.sh HOST`
+with a verified digest. Do not run as root in an untrusted directory.
+
+```sh
+sudo bash init.sh relay.example.org
+sudo docker compose up -d
+curl -fsS https://relay.example.org/v1/info
+```
+
+Initialization creates a mode-0600 `.env` with a listen token, the ban list,
+and a persistent `quic/` directory writable by UID 65532. Rerunning preserves
+keys and settings. `--open` on first run allows anyone to listen. Give the
+listen token only to listeners. The dashboard stays off unless you set a separate
+`RELAY_DASHBOARD_TOKEN` in `.env`; metrics stay on loopback. Unset overriding
+`RELAY_IMAGE` and `RELAY_DOMAIN` shell variables. Without a pin Compose defaults
+to unverified `:latest`.
+
+For upgrades, keep a private backup of `.env` and the old Compose files.
+Replace the Compose files and set only `RELAY_IMAGE` in `.env` to the new
+verified digest. Run `docker compose up -d` again. Restore the files and old
+pin to roll back. Keep `quic/`, `bans/` and Caddy volumes. Check `/v1/info`,
+compare the pin across restarts, then run the Rust `probe` (UDP) and
+`encrypted_echo` (WebSocket) examples against your hostname.
 
 Or just the image, with no proxy and no TLS, for a trial:
 
@@ -444,22 +468,11 @@ to its digest only if the signature checks out (see "What a droplet runs").
 Run compose there only with `--env-file compose.env`, which holds the digest
 last verified; without it, compose falls back to `:latest`, unverified.
 
-### Droplets made before both signers were accepted
+### Existing droplets
 
-A droplet keeps the `start.sh` its user data wrote at first boot, so one
-made before `sheprd-labs/relay` was accepted still names this repository
-alone, and would refuse images that repository publishes. Before the relay
-publishes from there, run this on each such droplet. It rewrites only that
-one flag, then updates as usual:
-
-```sh
-cat > /tmp/relay-identity.sed <<'EOF'
-s#--certificate-identity https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main #--certificate-identity-regexp '^https://github\\.com/sheprd-labs/(sheprd|relay)/\\.github/workflows/relay-image\\.yml@refs/heads/main$' #
-EOF
-sed -i -f /tmp/relay-identity.sed /opt/sheprd-relay/start.sh
-grep -c certificate-identity-regexp /opt/sheprd-relay/start.sh  # prints 1
-/opt/sheprd-relay/start.sh
-```
+Older bootstraps already accept the monorepo signer. No migration is needed.
+If the login script also trusts the former proposed second signer, narrow the
+identity expression in `/opt/sheprd-relay/start.sh` to the one above.
 
 Restarting drops open sessions. Computers listen again within seconds and
 clients reconnect; nothing is lost because nothing is stored.

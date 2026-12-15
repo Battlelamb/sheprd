@@ -413,6 +413,11 @@ jobs:
       - name: Check the static host builds' dependencies
         if: runner.os == 'Linux' && matrix.features == 'default'
         run: bash scripts/release/check-host-deps.sh
+      - name: Build the packaged relay and test an external Rust consumer
+        if: >-
+          runner.os == 'Linux' && matrix.features == 'default' &&
+          (env.SCOPE == '--workspace' || contains(format(' {0} ', env.SCOPE), ' -p sheprd-relay '))
+        run: bash crates/sheprd-relay/check-package.sh
       - name: Lint every target and feature
         if: matrix.features == 'all' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo clippy --locked "${scope[@]}" --all-targets --all-features -- -D warnings

@@ -6,13 +6,15 @@
 use crate::{
     RouteId,
     bucket::Outcome,
-    hub::{
-        Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session,
-        snapshots::{DeleteOutcome, StaticReservation},
-    },
+    hub::{Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session},
     metrics::{Dial, Listen, Offense},
     route::prove,
-    wire::{DeleteToken, InvitationId, Key, Message, Status},
+    wire::{Key, Message, Status},
+};
+#[cfg(feature = "quic-server")]
+use crate::{
+    hub::snapshots::{DeleteOutcome, StaticReservation},
+    wire::{DeleteToken, InvitationId},
 };
 use std::{net::IpAddr, sync::Arc, time::Duration};
 use tokio::time::timeout;
@@ -220,6 +222,7 @@ pub async fn dial(
 
 /// Validates a static snapshot publish header and reserves per-IP, wide-block,
 /// and global snapshot quota before reading the payload bytes.
+#[cfg(feature = "quic-server")]
 #[allow(clippy::too_many_arguments)]
 pub fn check_publish_static(
     hub: &Arc<Hub>,
@@ -256,6 +259,7 @@ pub fn check_publish_static(
 
 /// Validates and performs an owner-authenticated early deletion of a static
 /// snapshot (and its card).
+#[cfg(feature = "quic-server")]
 pub fn delete_static(
     hub: &Arc<Hub>,
     address: IpAddr,

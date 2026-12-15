@@ -50,6 +50,14 @@ struct SaveOutcome {
     saved_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+struct Hint {
+    identity: Identity,
+    added: Instant,
+    /// Set after a probe returns `Lookup::Unavailable` so `poll_on` waits for
+    /// `REFRESH` instead of immediately re-probing every tick.
+    attempted: bool,
+}
+
 /// What the folders last answered, and the batch being asked.
 #[derive(Default)]
 pub(super) struct Checkouts {
@@ -57,7 +65,7 @@ pub(super) struct Checkouts {
     known: HashMap<String, Option<Identity>>,
     /// Identities known when a worktree is created or opened, before its first
     /// background probe answers. Cleared once probed or expired.
-    hinted: HashMap<String, (Identity, Instant)>,
+    hinted: HashMap<String, Hint>,
     home: Option<String>,
     upstream: HashMap<String, (usize, usize)>,
     /// Entries confirmed on disk in `cache.sqlite3`, tracked independently from
@@ -114,8 +122,15 @@ impl Checkouts {
     pub(super) fn remember(&mut self, cwd: String, identity: Identity, now: Instant) {
         self.known.remove(&cwd);
         self.hinted
-            .retain(|_, (_, added)| now.saturating_duration_since(*added) < HINT_TTL);
-        self.hinted.insert(cwd, (identity, now));
+            .retain(|_, hint| now.saturating_duration_since(hint.added) < HINT_TTL);
+        self.hinted.insert(
+            cwd,
+            Hint {
+                identity,
+                added: now,
+                attempted: false,
+            },
+        );
     }
 
     /// What `cwd` last answered, or its creation hint while the first probe is
@@ -124,7 +139,7 @@ impl Checkouts {
         if let Some(known) = self.known.get(cwd) {
             return known.as_ref();
         }
-        self.hinted.get(cwd).map(|(identity, _)| identity)
+        self.hinted.get(cwd).map(|hint| &hint.identity)
     }
 
     /// Recovery is for grouping only. Never persist it as a successful Git
@@ -194,7 +209,9 @@ impl Checkouts {
                             Lookup::Unavailable => {
                                 // Remember the attempt to retain the normal retry interval,
                                 // without replacing a previous answer or a creation hint.
-                                if !self.hinted.contains_key(&cwd) {
+                                if let Some(hint) = self.hinted.get_mut(&cwd) {
+                                    hint.attempted = true;
+                                } else {
                                     self.known.entry(cwd).or_insert(None);
                                 }
                                 continue;
@@ -219,12 +236,15 @@ impl Checkouts {
         let before = self.known.len();
         self.recovered.retain(|cwd, _| folders.contains(cwd));
         self.known.retain(|cwd, _| folders.contains(cwd));
-        self.hinted.retain(|cwd, (_, added)| {
-            folders.contains(cwd) || now.saturating_duration_since(*added) < HINT_TTL
+        self.hinted.retain(|cwd, hint| {
+            folders.contains(cwd) || now.saturating_duration_since(hint.added) < HINT_TTL
         });
         self.upstream.retain(|cwd, _| folders.contains(cwd));
         changed |= self.known.len() != before;
-        let unasked = folders.iter().any(|cwd| !self.known.contains_key(cwd));
+        let unasked = folders.iter().any(|cwd| {
+            !self.known.contains_key(cwd)
+                && !self.hinted.get(cwd).is_some_and(|hint| hint.attempted)
+        });
         let stale = self.asked.is_none_or(|asked| now >= asked + REFRESH);
         if folders.is_empty() || !(unasked || stale) {
             return changed;

@@ -429,7 +429,15 @@ fn remembered_checkout_groups_immediately_and_clears_once_probed() {
     // Survives polls before the workspace's folder enters `folders` (e.g. while writing a brief).
     checkouts.poll(Vec::new(), now + Duration::from_secs(5));
     assert_eq!(checkouts.get(&cwd), Some(&identity));
-    // Survives an unavailable lookup without being shadowed by `None`.
+    // First appearance in `folders` triggers an immediate probe even before REFRESH.
+    checkouts.asked = Some(now);
+    checkouts.poll(vec![cwd.clone()], now + Duration::from_secs(1));
+    assert!(
+        checkouts.asking.is_some(),
+        "unprobed hinted folder starts a background probe immediately"
+    );
+    // Survives an unavailable lookup without being shadowed by `None`, and
+    // waits for REFRESH instead of spinning on every tick.
     let (send, receive) = mpsc::sync_channel(1);
     send.send(Answers {
         recovered: Default::default(),
@@ -446,8 +454,13 @@ fn remembered_checkout_groups_immediately_and_clears_once_probed() {
     checkouts.poll(vec![cwd.clone()], now + Duration::from_secs(5));
     assert_eq!(checkouts.get(&cwd), Some(&identity));
     assert!(
+        checkouts.asking.is_none(),
+        "failed probe waits for REFRESH instead of immediately retrying"
+    );
+    checkouts.poll(vec![cwd.clone()], now + REFRESH);
+    assert!(
         checkouts.asking.is_some(),
-        "unprobed hinted folder still triggers a background probe"
+        "failed hinted folder retries once REFRESH elapses"
     );
     // Once a real probe answers, `known` takes over and clears the hint.
     let (send, receive) = mpsc::sync_channel(1);
@@ -462,7 +475,7 @@ fn remembered_checkout_groups_immediately_and_clears_once_probed() {
     })
     .unwrap();
     checkouts.asking = Some(receive);
-    assert!(checkouts.poll(vec![cwd.clone()], now + Duration::from_secs(6)));
+    assert!(checkouts.poll(vec![cwd.clone()], now + REFRESH + Duration::from_secs(1)));
     assert!(checkouts.answered(&cwd));
     assert!(checkouts.hinted.is_empty());
     assert_eq!(checkouts.upstream(&cwd), Some((1, 0)));

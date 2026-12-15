@@ -1,5 +1,5 @@
 use super::Data;
-use moonframe::moonframe_core::{Node, Roots, Workspace};
+use moonframe::moonframe_core::{Action, Node, Roots, Workspace};
 
 fn regions<'a>(node: &'a Node, names: &mut Vec<&'a str>) {
     match node {
@@ -34,7 +34,7 @@ fn the_stock_mods_mount_classic_controls_and_only_opt_in_to_the_editor() {
         for (name, expected) in [
             ("header", &["header"][..]),
             ("activity", &[activity]),
-            ("worktrees", &["sidebar_title", "worktrees"]),
+            ("worktrees", &["worktrees"][..]),
             ("actions", &["sidebar_actions"]),
             ("agents", &["agents"]),
             ("devices", &["devices"]),
@@ -110,59 +110,227 @@ fn the_shell_places_the_menu_bar_across_the_top_above_the_sidebar() {
     assert_eq!(first_child_regions, ["menu_bar"]);
 }
 
-/// The grow and height of the stack directly holding the `region` view, or
-/// `None` when no stack holds it.
-fn holder_frame(node: &Node, region: &str) -> Option<(bool, Option<f32>)> {
-    let Node::Stack(stack) = node else {
-        return None;
-    };
-    let holds = stack.children.iter().any(|child| {
-        matches!(child, Node::View(view)
-            if view.props.get("region").and_then(Data::as_str) == Some(region))
-    });
-    if holds {
-        return Some((stack.frame.grow, stack.frame.height));
+/// Collects all visible text strings inside `node`, including popover anchors and open popovers.
+fn collect_texts(node: &Node, out: &mut Vec<String>) {
+    match node {
+        Node::Text(text) => out.push(text.text.clone()),
+        Node::Stack(stack) => {
+            for child in &stack.children {
+                collect_texts(child, out);
+            }
+        }
+        Node::Popover(popover) => {
+            for child in &popover.anchor {
+                collect_texts(child, out);
+            }
+            if popover.open {
+                collect_texts(&popover.content, out);
+            }
+        }
+        _ => {}
     }
-    stack
-        .children
-        .iter()
-        .find_map(|child| holder_frame(child, region))
 }
 
-/// The Workspaces title row centers its children, so a view in it gets no
-/// height of its own: its holder takes the row's height and the room the
-/// Groups button leaves, or the title and its sidebar toggle draw nothing.
+/// Whether `node` contains a clickable row sending `{ command = cmd }`.
+fn has_command(node: &Node, cmd: &str) -> bool {
+    match node {
+        Node::Stack(stack) => {
+            let matches = matches!(
+                &stack.action,
+                Some(Action::Send { msg, .. })
+                    if msg.get("command").and_then(Data::as_str) == Some(cmd)
+            );
+            matches || stack.children.iter().any(|child| has_command(child, cmd))
+        }
+        Node::Popover(popover) => {
+            popover.anchor.iter().any(|child| has_command(child, cmd))
+                || (popover.open && has_command(&popover.content, cmd))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `node` mounts a `worktrees` host view with `hosted_header = true`.
+fn has_hosted_worktrees_region(node: &Node) -> bool {
+    match node {
+        Node::View(view) if view.name == "sheprd" => {
+            view.props.get("region").and_then(Data::as_str) == Some("worktrees")
+                && view.props.get("hosted_header").and_then(Data::as_bool) == Some(true)
+        }
+        Node::Stack(stack) => stack.children.iter().any(has_hosted_worktrees_region),
+        _ => false,
+    }
+}
+
+/// The Workspaces mod draws a unified Option 3 title popover (`Workspaces` /
+/// `Project Groups` + host grouping) while keeping the sidebar collapse toggle
+/// anchored in both views and mounting the native `worktrees` list with
+/// `hosted_header = true`.
 #[test]
-fn the_sidebar_title_fills_its_row() {
+fn the_worktrees_header_switches_views_and_keeps_sidebar_toggle() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
-    for groups in [false, true] {
-        let device = Data::map([
-            ("selected", true.into()),
-            ("project_groups", Data::List(Vec::new())),
-        ]);
-        let devices = if groups { vec![device] } else { Vec::new() };
-        workspace.set_host(
-            "sheprd",
-            Data::map([
-                ("sidebar_title_height", 32_f64.into()),
-                ("devices", Data::List(devices)),
-            ]),
-        );
-        workspace.flush();
-        let slot = workspace
-            .slot("worktrees")
-            .unwrap_or_else(|| panic!("missing worktrees"));
-        assert!(slot.error().is_none(), "{:?}", slot.error());
-        let node = slot
-            .view()
-            .unwrap_or_else(|| panic!("missing view for worktrees"));
-        assert_eq!(
-            holder_frame(node, "sidebar_title"),
-            Some((true, Some(32.))),
-            "groups: {groups}"
+    let local = Data::map([
+        ("id", "local".into()),
+        ("selected", true.into()),
+        (
+            "project_groups",
+            Data::List(vec![Data::map([
+                ("id", "g1".into()),
+                ("name", "Desktop Polish".into()),
+                ("folded", false.into()),
+            ])]),
+        ),
+    ]);
+    let remote = Data::map([("id", "ssh:studio".into()), ("selected", false.into())]);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("sidebar_title_height", 32_f64.into()),
+            ("moonframe_layouts", true.into()),
+            ("merge_hosts", false.into()),
+            ("hide_host", false.into()),
+            ("devices", Data::List(vec![local, remote])),
+            (
+                "workspaces",
+                Data::List(vec![Data::map([
+                    ("id", "w1".into()),
+                    ("endpoint", "local".into()),
+                    ("label", "herdr-gpui".into()),
+                    ("project_group", "g1".into()),
+                ])]),
+            ),
+        ]),
+    );
+    workspace.flush();
+
+    // Closed resting state: Workspaces title, permanent sidebar toggle, native worktrees list.
+    let node = workspace
+        .slot("worktrees")
+        .and_then(|s| s.view())
+        .unwrap_or_else(|| panic!("missing worktrees view"));
+    assert!(has_hosted_worktrees_region(node));
+    assert!(has_command(node, "toggle_sidebar"));
+    let mut resting = Vec::new();
+    collect_texts(node, &mut resting);
+    assert!(resting.iter().any(|t| t == "Workspaces"), "{resting:?}");
+    assert!(
+        !resting.iter().any(|t| t == "HOST GROUPING"),
+        "popover should start closed: {resting:?}"
+    );
+
+    // Opening the title popover reveals both Sidebar View and Host Grouping sections.
+    workspace.send("worktrees", "worktrees", "toggle_menu".into());
+    workspace.flush();
+    let open_node = workspace
+        .slot("worktrees")
+        .and_then(|s| s.view())
+        .unwrap_or_else(|| panic!("missing worktrees view"));
+    let mut open_texts = Vec::new();
+    collect_texts(open_node, &mut open_texts);
+    for expected in [
+        "SIDEBAR VIEW",
+        "Workspaces",
+        "Project Groups",
+        "HOST GROUPING",
+        "By host",
+        "Merged by project",
+        "Hide host headings",
+    ] {
+        assert!(
+            open_texts.iter().any(|t| t == expected),
+            "expected `{expected}` in popover: {open_texts:?}"
         );
     }
+
+    // Switching to Project Groups closes the popover, shows groups, and keeps toggle_sidebar.
+    workspace.send(
+        "worktrees",
+        "worktrees",
+        Data::map([("set_grouped", true.into())]),
+    );
+    workspace.flush();
+    let grouped_node = workspace
+        .slot("worktrees")
+        .and_then(|s| s.view())
+        .unwrap_or_else(|| panic!("missing worktrees view"));
+    assert!(
+        has_command(grouped_node, "toggle_sidebar"),
+        "sidebar collapse toggle must stay mounted in Project Groups view"
+    );
+    let mut grouped_texts = Vec::new();
+    collect_texts(grouped_node, &mut grouped_texts);
+    assert!(
+        grouped_texts.iter().any(|t| t == "Project Groups")
+            && grouped_texts.iter().any(|t| t == "Desktop Polish"),
+        "{grouped_texts:?}"
+    );
+    assert!(
+        !grouped_texts.iter().any(|t| t == "HOST GROUPING"),
+        "popover should close after selecting Project Groups"
+    );
+
+    // Picking a Host Grouping mode switches back to Workspaces and emits set_merge_hosts.
+    workspace.take_outbox();
+    workspace.send(
+        "worktrees",
+        "worktrees",
+        Data::map([("pick_host_grouping", "merged".into())]),
+    );
+    workspace.flush();
+    let sent = workspace.take_outbox();
+    assert!(
+        sent.iter().any(|(provider, _, body)| {
+            provider == "sheprd"
+                && body.get("set_merge_hosts").and_then(Data::as_str) == Some("merged")
+        }),
+        "expected set_merge_hosts=merged to provider:sheprd, got: {sent:?}"
+    );
+    let back_node = workspace
+        .slot("worktrees")
+        .and_then(|s| s.view())
+        .unwrap_or_else(|| panic!("missing worktrees view"));
+    assert!(has_hosted_worktrees_region(back_node));
+}
+
+/// Switching Moonframe window layout from Classic / Three-Pane to a layout that
+/// does not use the Workspaces sidebar (such as Settled Stream) unmounts
+/// `worktrees` so its view/grouping switcher disappears cleanly.
+#[test]
+fn switching_to_settled_stream_hides_worktrees_view_switcher() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("sidebar_title_height", 32_f64.into()),
+            ("moonframe_layouts", true.into()),
+            ("sidebar_visible", true.into()),
+        ]),
+    );
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "classic".into())]),
+    );
+    workspace.flush();
+    let classic_shell = format!("{:?}", workspace.shell().view());
+    assert!(
+        classic_shell.contains("Mount(\"worktrees\")"),
+        "Classic layout should mount worktrees"
+    );
+
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "settled_stream".into())]),
+    );
+    workspace.flush();
+    let settled_shell = format!("{:?}", workspace.shell().view());
+    assert!(
+        !settled_shell.contains("Mount(\"worktrees\")"),
+        "Settled Stream should hide the worktrees view switcher"
+    );
 }
 
 /// The right-hand panel of mods' sections is mounted beside the body even

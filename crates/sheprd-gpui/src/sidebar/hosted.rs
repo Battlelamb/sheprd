@@ -168,6 +168,8 @@ pub struct Stamp {
     panel: ActivityPanel,
     /// Bumps when a background checkout activity scan completes with a change.
     project_activity: u64,
+    /// Whether all pausable remote devices are currently paused, or `None` when none can pause.
+    remote_paused: Option<bool>,
     section: bool,
     sidebar_pick_seq: u64,
     sidebar_visible: bool,
@@ -211,6 +213,7 @@ impl PartialEq for Stamp {
             && self.navigation == other.navigation
             && self.panel == other.panel
             && self.project_activity == other.project_activity
+            && self.remote_paused == other.remote_paused
             && self.section == other.section
             && self.sidebar_pick_seq == other.sidebar_pick_seq
             && self.sidebar_visible == other.sidebar_visible
@@ -478,6 +481,7 @@ impl SheprdWindow {
             merged: self.merged_worktrees().len(),
             panel: self.activity_panel(),
             project_activity: self.project_activity.revision(),
+            remote_paused: self.remote_devices_paused(),
             section: self.activity_section().is_some() || self.mod_app().is_some(),
             metrics: self.hosted_metrics(),
             moonframe_layouts: self.config.features.moonframe_layouts,
@@ -735,6 +739,7 @@ impl SheprdWindow {
                 "sidebar_line_height": super::line_height(&self.config.sidebar),
                 "primary_label": crate::i18n::fl!("sidebar-primary").to_string(),
                 "hosts_folded": self.hosts_folded(cx),
+                "remote_paused": self.remote_devices_paused(),
                 // Whether the sidebar lists agents in a list of their own,
                 // as the window's own sidebar does.
                 "agents_list": self.hosted_agents_list(),

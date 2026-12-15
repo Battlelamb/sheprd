@@ -48,6 +48,10 @@ import Testing
             FileLink.parse("/repo/My%20Notes.md:10")
                 == FileLink(path: "/repo/My Notes.md", absolute: true, startLine: 10, endLine: nil)
         )
+        #expect(
+            FileLink.parse("docs/😀100%.md")
+                == FileLink(path: "docs/😀100%.md", absolute: false, startLine: nil, endLine: nil)
+        )
     }
 
     @Test func rejectsUnsafeSchemesRemoteFileHostsAndTraversal() {

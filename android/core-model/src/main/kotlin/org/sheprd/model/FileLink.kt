@@ -87,7 +87,7 @@ data class FileLink(
                 ) {
                     return null
                 }
-                val decoded = percentDecodeWorkspace(targetPart) ?: return null
+                val decoded = percentDecode(targetPart, strict = false) ?: return null
                 if (decoded.any { it.code < 0x20 || it.code == 0x7F }) return null
                 rawPath = decoded
             }
@@ -312,89 +312,49 @@ data class FileLink(
         }
 
         /**
-         * Decodes valid `%XX` escapes in workspace paths (such as `docs/My%20Notes.md`)
-         * while preserving stray `%` literals and rejecting `%00` (NUL).
+         * Decodes `%XX` escapes on UTF-8 bytes so multi-byte characters and surrogate pairs
+         * (such as emoji) stay intact. When [strict] is true (for `file:` URLs), malformed
+         * `%` escapes are rejected; otherwise stray `%` literals are preserved. Always rejects
+         * `%00` (NUL) and malformed UTF-8 sequences.
          */
-        private fun percentDecodeWorkspace(input: String): String? {
+        private fun percentDecode(input: String, strict: Boolean = true): String? {
             if ('%' !in input) return input
-            val buf = java.io.ByteArrayOutputStream(input.length)
+            val utf8 = input.toByteArray(Charsets.UTF_8)
+            val out = ByteArray(utf8.size)
+            var len = 0
             var i = 0
-            while (i < input.length) {
-                val c = input[i]
-                if (c == '%' && i + 2 < input.length) {
-                    val hi = hexDigit(input[i + 1])
-                    val lo = hexDigit(input[i + 2])
+            while (i < utf8.size) {
+                val b = utf8[i].toInt() and 0xFF
+                if (b == '%'.code) {
+                    val hi = if (i + 2 < utf8.size) hexByte(utf8[i + 1].toInt() and 0xFF) else -1
+                    val lo = if (i + 2 < utf8.size) hexByte(utf8[i + 2].toInt() and 0xFF) else -1
                     if (hi >= 0 && lo >= 0) {
-                        val b = (hi shl 4) or lo
-                        if (b == 0) return null
-                        buf.write(b)
+                        val decoded = (hi shl 4) or lo
+                        if (decoded == 0) return null
+                        out[len++] = decoded.toByte()
                         i += 3
                         continue
                     }
+                    if (strict) return null
                 }
-                buf.write(c.toString().toByteArray(Charsets.UTF_8))
+                out[len++] = utf8[i]
                 i++
             }
-            return buf.toString(Charsets.UTF_8.name())
-        }
-
-        private fun percentDecode(input: String): String? {
-            if ('%' !in input) return input
-            val bytes = ByteArray(input.length)
-            var out = 0
-            var i = 0
-            while (i < input.length) {
-                val c = input[i]
-                if (c == '%') {
-                    if (i + 2 >= input.length) return null
-                    val hi = hexDigit(input[i + 1])
-                    val lo = hexDigit(input[i + 2])
-                    if (hi < 0 || lo < 0) return null
-                    val b = (hi shl 4) or lo
-                    if (b == 0) return null
-                    bytes[out++] = b.toByte()
-                    i += 3
-                } else {
-                    val encoded = c.toString().toByteArray(Charsets.UTF_8)
-                    if (out + encoded.size > bytes.size) {
-                        val grown = ByteArray(maxOf(bytes.size * 2, out + encoded.size))
-                        bytes.copyInto(grown, endIndex = out)
-                        return percentDecodeSlow(input)
-                    }
-                    encoded.copyInto(bytes, destinationOffset = out)
-                    out += encoded.size
-                    i++
-                }
+            return try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(out, 0, len))
+                    .toString()
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                null
             }
-            return String(bytes, 0, out, Charsets.UTF_8)
         }
 
-        private fun percentDecodeSlow(input: String): String? {
-            val buf = java.io.ByteArrayOutputStream(input.length)
-            var i = 0
-            while (i < input.length) {
-                val c = input[i]
-                if (c == '%') {
-                    if (i + 2 >= input.length) return null
-                    val hi = hexDigit(input[i + 1])
-                    val lo = hexDigit(input[i + 2])
-                    if (hi < 0 || lo < 0) return null
-                    val b = (hi shl 4) or lo
-                    if (b == 0) return null
-                    buf.write(b)
-                    i += 3
-                } else {
-                    buf.write(c.toString().toByteArray(Charsets.UTF_8))
-                    i++
-                }
-            }
-            return buf.toString(Charsets.UTF_8.name())
-        }
-
-        private fun hexDigit(c: Char): Int = when (c) {
-            in '0'..'9' -> c - '0'
-            in 'a'..'f' -> c - 'a' + 10
-            in 'A'..'F' -> c - 'A' + 10
+        private fun hexByte(b: Int): Int = when (b) {
+            in '0'.code..'9'.code -> b - '0'.code
+            in 'a'.code..'f'.code -> b - 'a'.code + 10
+            in 'A'.code..'F'.code -> b - 'A'.code + 10
             else -> -1
         }
     }

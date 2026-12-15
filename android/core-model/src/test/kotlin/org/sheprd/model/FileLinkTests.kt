@@ -52,6 +52,14 @@ class FileLinkTests {
             FileLink(path = "/repo/My Notes.md", absolute = true, startLine = 10, endLine = null),
             FileLink.parse("/repo/My%20Notes.md:10"),
         )
+        assertEquals(
+            FileLink(path = "docs/😀100%.md", absolute = false, startLine = null, endLine = null),
+            FileLink.parse("docs/😀100%.md"),
+        )
+        assertEquals(
+            FileLink(path = "/repo/😀 My Notes.md", absolute = true, startLine = 3, endLine = null),
+            FileLink.parse("file:///repo/😀%20My%20Notes.md#L3"),
+        )
     }
 
     @Test
@@ -79,6 +87,7 @@ class FileLinkTests {
             "docs/%2e%2e/secret.md",
             "docs/bad%00name.md",
             "docs/bad%0aname.md",
+            "docs/bad%FFname.md",
             "file:///tmp/bad%00name.rs",
             "/tmp/bad\nname.rs",
             "file:///tmp/" + "x".repeat(4096),

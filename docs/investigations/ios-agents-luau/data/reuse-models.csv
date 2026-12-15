@@ -1,0 +1,553 @@
+agents,pair,operation,engine,thread_ms,elapsed_ms
+80,1,New list,UIKit,3.784833,3.784959
+80,1,New list,Luau,3.950417,3.951166
+80,1,No change,Luau,0.71275,0.712958
+80,1,No change,UIKit,0.722292,0.722416
+80,1,One row changed,UIKit,0.72625,0.726417
+80,1,One row changed,Luau,0.719625,0.71975
+80,2,New list,Luau,3.891167,3.891291
+80,2,New list,UIKit,4.089541,4.099625
+80,2,No change,UIKit,0.825791,0.826
+80,2,No change,Luau,0.868709,0.885958
+80,2,One row changed,Luau,0.842625,0.842833
+80,2,One row changed,UIKit,0.782875,0.783083
+80,3,New list,UIKit,4.050083,4.0545
+80,3,New list,Luau,4.006625,4.118792
+80,3,No change,Luau,0.780417,0.780625
+80,3,No change,UIKit,0.735125,0.735208
+80,3,One row changed,UIKit,0.758542,0.758708
+80,3,One row changed,Luau,0.767209,0.767333
+80,4,New list,Luau,4.183833,4.196333
+80,4,New list,UIKit,3.934666,3.934833
+80,4,No change,UIKit,0.735833,0.736
+80,4,No change,Luau,0.752041,0.752208
+80,4,One row changed,Luau,0.800209,0.800375
+80,4,One row changed,UIKit,0.775958,0.776084
+80,5,New list,UIKit,4.065,4.079875
+80,5,New list,Luau,3.898833,3.899
+80,5,No change,Luau,0.822375,0.822625
+80,5,No change,UIKit,0.824875,0.825041
+80,5,One row changed,UIKit,0.852459,0.852584
+80,5,One row changed,Luau,0.815458,0.815583
+80,6,New list,Luau,3.939041,3.939166
+80,6,New list,UIKit,4.067292,4.154375
+80,6,No change,UIKit,0.850167,0.850375
+80,6,No change,Luau,0.807167,0.80725
+80,6,One row changed,Luau,0.86625,0.866416
+80,6,One row changed,UIKit,0.816125,0.816334
+80,7,New list,UIKit,3.9645,3.964625
+80,7,New list,Luau,4.249875,4.326209
+80,7,No change,Luau,0.8445,0.84475
+80,7,No change,UIKit,0.816167,0.821917
+80,7,One row changed,UIKit,0.785416,0.785583
+80,7,One row changed,Luau,0.757416,0.757584
+80,8,New list,Luau,3.796375,3.7965
+80,8,New list,UIKit,3.84425,3.844416
+80,8,No change,UIKit,0.754292,0.7545
+80,8,No change,Luau,0.728208,0.728375
+80,8,One row changed,Luau,0.771167,0.771416
+80,8,One row changed,UIKit,0.801875,0.802
+80,9,New list,UIKit,3.785042,3.785166
+80,9,New list,Luau,4.095167,4.144833
+80,9,No change,Luau,0.744541,0.744709
+80,9,No change,UIKit,0.718625,0.71875
+80,9,One row changed,UIKit,0.754791,0.755
+80,9,One row changed,Luau,0.754292,0.754416
+80,10,New list,Luau,3.840834,3.847625
+80,10,New list,UIKit,4.026541,4.032209
+80,10,No change,UIKit,0.754875,0.755084
+80,10,No change,Luau,0.732583,0.732708
+80,10,One row changed,Luau,0.751875,0.752083
+80,10,One row changed,UIKit,0.766167,0.766334
+80,11,New list,UIKit,3.775875,3.779375
+80,11,New list,Luau,3.912584,3.912709
+80,11,No change,Luau,0.746292,0.746459
+80,11,No change,UIKit,0.737458,0.737583
+80,11,One row changed,UIKit,0.807917,0.8155
+80,11,One row changed,Luau,0.749542,0.749666
+80,12,New list,Luau,3.853125,3.857166
+80,12,New list,UIKit,3.933709,3.937916
+80,12,No change,UIKit,0.73525,0.735416
+80,12,No change,Luau,0.724916,0.725
+80,12,One row changed,Luau,0.740084,0.740291
+80,12,One row changed,UIKit,0.734875,0.735
+80,13,New list,UIKit,3.847667,3.8665
+80,13,New list,Luau,3.938084,3.943333
+80,13,No change,Luau,0.73525,0.735375
+80,13,No change,UIKit,0.724334,0.7245
+80,13,One row changed,UIKit,0.735333,0.735459
+80,13,One row changed,Luau,0.7315,0.731625
+80,14,New list,Luau,3.924208,3.928791
+80,14,New list,UIKit,3.885917,3.89
+80,14,No change,UIKit,0.758625,0.758792
+80,14,No change,Luau,0.741709,0.741791
+80,14,One row changed,Luau,0.733917,0.734083
+80,14,One row changed,UIKit,0.871791,0.878417
+80,15,New list,UIKit,3.818625,3.81875
+80,15,New list,Luau,3.783584,3.783667
+80,15,No change,Luau,0.775,0.77525
+80,15,No change,UIKit,0.77325,0.773458
+80,15,One row changed,UIKit,0.790083,0.790209
+80,15,One row changed,Luau,0.79625,0.796334
+80,16,New list,Luau,3.780958,3.781125
+80,16,New list,UIKit,3.778291,3.778375
+80,16,No change,UIKit,0.883417,0.889208
+80,16,No change,Luau,0.803084,0.806833
+80,16,One row changed,Luau,0.791375,0.791583
+80,16,One row changed,UIKit,0.758458,0.758583
+80,17,New list,UIKit,4.157917,4.169708
+80,17,New list,Luau,4.000416,4.004292
+80,17,No change,Luau,0.913458,0.953292
+80,17,No change,UIKit,0.810334,0.810459
+80,17,One row changed,UIKit,0.82175,0.821916
+80,17,One row changed,Luau,0.771,0.771083
+80,18,New list,Luau,3.883375,3.883542
+80,18,New list,UIKit,3.905334,3.912542
+80,18,No change,UIKit,0.781042,0.781292
+80,18,No change,Luau,0.754083,0.754208
+80,18,One row changed,Luau,0.899417,0.910917
+80,18,One row changed,UIKit,0.77675,0.776875
+80,19,New list,UIKit,4.069792,4.07475
+80,19,New list,Luau,4.086292,4.090542
+80,19,No change,Luau,0.824458,0.829625
+80,19,No change,UIKit,0.854125,0.861
+80,19,One row changed,UIKit,0.8805,0.880708
+80,19,One row changed,Luau,0.879,0.879125
+80,20,New list,Luau,4.254833,4.263375
+80,20,New list,UIKit,3.723,3.723125
+80,20,No change,UIKit,0.716375,0.716541
+80,20,No change,Luau,0.715667,0.71575
+80,20,One row changed,Luau,0.724,0.724167
+80,20,One row changed,UIKit,0.726708,0.726833
+80,21,New list,UIKit,3.784709,3.789166
+80,21,New list,Luau,3.92975,3.929875
+80,21,No change,Luau,0.792167,0.792375
+80,21,No change,UIKit,0.778916,0.779042
+80,21,One row changed,UIKit,0.831292,0.834584
+80,21,One row changed,Luau,0.785416,0.785583
+80,22,New list,Luau,3.978042,3.984417
+80,22,New list,UIKit,4.364667,4.364792
+80,22,No change,UIKit,0.80175,0.801959
+80,22,No change,Luau,0.764166,0.76425
+80,22,One row changed,Luau,0.837125,0.842041
+80,22,One row changed,UIKit,0.760667,0.760792
+80,23,New list,UIKit,3.736875,3.737
+80,23,New list,Luau,3.745125,3.745209
+80,23,No change,Luau,0.761458,0.761625
+80,23,No change,UIKit,0.750625,0.750708
+80,23,One row changed,UIKit,0.783666,0.783833
+80,23,One row changed,Luau,0.775625,0.775792
+80,24,New list,Luau,3.683792,3.683917
+80,24,New list,UIKit,3.613292,3.613458
+80,24,No change,UIKit,0.805625,0.806125
+80,24,No change,Luau,0.82175,0.821917
+80,24,One row changed,Luau,0.821333,0.821542
+80,24,One row changed,UIKit,0.813042,0.813166
+80,25,New list,UIKit,3.923166,3.92325
+80,25,New list,Luau,3.878791,3.882
+80,25,No change,Luau,0.813,0.813208
+80,25,No change,UIKit,0.775333,0.775459
+80,25,One row changed,UIKit,0.796708,0.796833
+80,25,One row changed,Luau,0.789584,0.789708
+80,26,New list,Luau,3.990042,3.993209
+80,26,New list,UIKit,3.950041,3.953542
+80,26,No change,UIKit,0.794709,0.794875
+80,26,No change,Luau,0.967333,1.001791
+80,26,One row changed,Luau,0.881833,0.8895
+80,26,One row changed,UIKit,0.821834,0.9355
+80,27,New list,UIKit,3.832666,3.832875
+80,27,New list,Luau,3.76425,3.764417
+80,27,No change,Luau,0.74525,0.745417
+80,27,No change,UIKit,0.752875,0.753042
+80,27,One row changed,UIKit,0.858917,0.863166
+80,27,One row changed,Luau,0.83,0.834333
+80,28,New list,Luau,3.818792,3.818917
+80,28,New list,UIKit,3.920334,3.920458
+80,28,No change,UIKit,0.974625,0.980042
+80,28,No change,Luau,0.88,0.884459
+80,28,One row changed,Luau,0.977583,1.22575
+80,28,One row changed,UIKit,0.879291,0.879459
+80,29,New list,UIKit,3.890125,3.890291
+80,29,New list,Luau,4.013084,4.017625
+80,29,No change,Luau,0.981042,0.991708
+80,29,No change,UIKit,0.844542,0.852416
+80,29,One row changed,UIKit,0.750583,0.75075
+80,29,One row changed,Luau,0.735917,0.736083
+80,30,New list,Luau,3.670875,3.671041
+80,30,New list,UIKit,3.860667,3.87825
+80,30,No change,UIKit,0.730709,0.730875
+80,30,No change,Luau,0.736625,0.73675
+80,30,One row changed,Luau,0.743542,0.743667
+80,30,One row changed,UIKit,0.734042,0.734166
+80,31,New list,UIKit,3.610125,3.61025
+80,31,New list,Luau,3.722125,3.722292
+80,31,No change,Luau,0.881167,0.881375
+80,31,No change,UIKit,0.862292,0.881417
+80,31,One row changed,UIKit,0.8745,0.874667
+80,31,One row changed,Luau,0.928667,0.92875
+80,32,New list,Luau,3.817458,3.817584
+80,32,New list,UIKit,3.788791,3.788875
+80,32,No change,UIKit,0.981958,0.987125
+80,32,No change,Luau,0.769,0.769084
+80,32,One row changed,Luau,0.842,0.842208
+80,32,One row changed,UIKit,0.815875,0.815959
+80,33,New list,UIKit,3.936208,3.936375
+80,33,New list,Luau,3.967834,3.983542
+80,33,No change,Luau,0.816583,0.81675
+80,33,No change,UIKit,0.772083,0.77225
+80,33,One row changed,UIKit,0.811416,0.811583
+80,33,One row changed,Luau,0.752167,0.752292
+80,34,New list,Luau,3.781,3.781125
+80,34,New list,UIKit,4.01275,4.018292
+80,34,No change,UIKit,0.828208,0.828416
+80,34,No change,Luau,0.848334,0.854459
+80,34,One row changed,Luau,0.787917,0.788083
+80,34,One row changed,UIKit,0.769792,0.769875
+80,35,New list,UIKit,3.801667,3.801792
+80,35,New list,Luau,4.005458,4.017375
+80,35,No change,Luau,0.769209,0.769416
+80,35,No change,UIKit,0.734834,0.734958
+80,35,One row changed,UIKit,0.756708,0.756875
+80,35,One row changed,Luau,0.751083,0.751167
+80,36,New list,Luau,3.723708,3.73075
+80,36,New list,UIKit,4.115167,4.119458
+80,36,No change,UIKit,0.726125,0.72625
+80,36,No change,Luau,0.700417,0.700542
+80,36,One row changed,Luau,0.731292,0.731417
+80,36,One row changed,UIKit,0.719,0.719125
+80,37,New list,UIKit,3.806958,3.820542
+80,37,New list,Luau,3.651833,3.651958
+80,37,No change,Luau,0.73625,0.736417
+80,37,No change,UIKit,0.698417,0.6985
+80,37,One row changed,UIKit,0.712791,0.713
+80,37,One row changed,Luau,0.727417,0.7275
+80,38,New list,Luau,3.834958,3.849125
+80,38,New list,UIKit,3.751542,3.751625
+80,38,No change,UIKit,0.769458,0.769584
+80,38,No change,Luau,0.818334,0.818416
+80,38,One row changed,Luau,0.756667,0.756875
+80,38,One row changed,UIKit,0.74575,0.745875
+80,39,New list,UIKit,3.924291,4.028
+80,39,New list,Luau,3.589,3.589084
+80,39,No change,Luau,0.713416,0.713541
+80,39,No change,UIKit,0.709375,0.709458
+80,39,One row changed,UIKit,0.805709,0.805875
+80,39,One row changed,Luau,0.774625,0.77475
+80,40,New list,Luau,4.030083,4.039417
+80,40,New list,UIKit,3.845541,3.854708
+80,40,No change,UIKit,0.741458,0.741625
+80,40,No change,Luau,0.721709,0.721834
+80,40,One row changed,Luau,0.814,0.818541
+80,40,One row changed,UIKit,0.881834,0.886167
+80,41,New list,UIKit,3.828583,3.828708
+80,41,New list,Luau,3.806916,3.807
+80,41,No change,Luau,0.782833,0.783083
+80,41,No change,UIKit,0.903875,0.913417
+80,41,One row changed,UIKit,0.894375,0.905208
+80,41,One row changed,Luau,0.81375,0.813875
+80,42,New list,Luau,3.780375,3.780625
+80,42,New list,UIKit,3.805875,3.810333
+80,42,No change,UIKit,0.8415,0.876291
+80,42,No change,Luau,0.7935,0.805875
+80,42,One row changed,Luau,0.859667,0.884208
+80,42,One row changed,UIKit,0.857459,0.881042
+80,43,New list,UIKit,3.957,3.957167
+80,43,New list,Luau,4.350333,4.367958
+80,43,No change,Luau,0.980792,1.036916
+80,43,No change,UIKit,0.775416,0.775542
+80,43,One row changed,UIKit,0.813375,0.813583
+80,43,One row changed,Luau,0.794584,0.794667
+80,44,New list,Luau,3.934375,3.941167
+80,44,New list,UIKit,4.251541,4.278125
+80,44,No change,UIKit,0.78875,0.788958
+80,44,No change,Luau,0.802208,0.802292
+80,44,One row changed,Luau,0.811416,0.811542
+80,44,One row changed,UIKit,0.747583,0.747708
+80,45,New list,UIKit,3.973166,3.988708
+80,45,New list,Luau,3.841958,3.842041
+80,45,No change,Luau,0.728667,0.728833
+80,45,No change,UIKit,0.727542,0.727666
+80,45,One row changed,UIKit,0.735875,0.736
+80,45,One row changed,Luau,0.75175,0.751833
+80,46,New list,Luau,3.68725,3.687375
+80,46,New list,UIKit,3.757083,3.76375
+80,46,No change,UIKit,0.779459,0.779625
+80,46,No change,Luau,0.742292,0.742416
+80,46,One row changed,Luau,0.732625,0.732833
+80,46,One row changed,UIKit,0.709958,0.710125
+400,1,New list,UIKit,19.562458,19.587958
+400,1,New list,Luau,19.3465,19.370167
+400,1,No change,Luau,4.047,4.070083
+400,1,No change,UIKit,3.759875,3.760041
+400,1,One row changed,UIKit,4.161792,4.202041
+400,1,One row changed,Luau,3.873084,3.873208
+400,2,New list,Luau,19.556041,19.556583
+400,2,New list,UIKit,19.3865,19.416
+400,2,No change,UIKit,3.970041,3.977458
+400,2,No change,Luau,3.875917,3.876042
+400,2,One row changed,Luau,3.879416,3.879625
+400,2,One row changed,UIKit,4.152458,4.19825
+400,3,New list,UIKit,18.861209,18.886708
+400,3,New list,Luau,18.966166,18.973833
+400,3,No change,Luau,3.821375,3.82575
+400,3,No change,UIKit,3.736625,3.73675
+400,3,One row changed,UIKit,4.065875,4.092916
+400,3,One row changed,Luau,3.777,3.777125
+400,4,New list,Luau,19.100125,19.117542
+400,4,New list,UIKit,19.492,19.496625
+400,4,No change,UIKit,3.9535,3.95375
+400,4,No change,Luau,3.789084,3.79925
+400,4,One row changed,Luau,3.585,3.585208
+400,4,One row changed,UIKit,4.010167,4.025292
+400,5,New list,UIKit,19.057459,19.073959
+400,5,New list,Luau,18.724916,18.7305
+400,5,No change,Luau,4.182583,4.192791
+400,5,No change,UIKit,3.771166,3.771291
+400,5,One row changed,UIKit,4.211333,4.218375
+400,5,One row changed,Luau,3.928375,3.928583
+400,6,New list,Luau,18.720042,18.720208
+400,6,New list,UIKit,18.9285,18.935666
+400,6,No change,UIKit,3.893833,3.894083
+400,6,No change,Luau,3.907334,3.907458
+400,6,One row changed,Luau,4.139,4.149292
+400,6,One row changed,UIKit,4.02925,4.029458
+400,7,New list,UIKit,19.04225,19.130958
+400,7,New list,Luau,19.642458,19.702125
+400,7,No change,Luau,3.844583,3.848375
+400,7,No change,UIKit,4.011875,4.034917
+400,7,One row changed,UIKit,3.596542,3.59675
+400,7,One row changed,Luau,3.995334,3.999375
+400,8,New list,Luau,19.444541,19.520125
+400,8,New list,UIKit,19.082375,19.112208
+400,8,No change,UIKit,3.615916,3.616125
+400,8,No change,Luau,3.700791,3.700875
+400,8,One row changed,Luau,4.207041,4.230541
+400,8,One row changed,UIKit,3.690208,3.690375
+400,9,New list,UIKit,18.835375,18.862292
+400,9,New list,Luau,19.437833,19.468208
+400,9,No change,Luau,3.758375,3.772625
+400,9,No change,UIKit,3.865,3.865208
+400,9,One row changed,UIKit,4.098042,4.098208
+400,9,One row changed,Luau,4.184333,4.193167
+400,10,New list,Luau,19.171834,19.185
+400,10,New list,UIKit,19.376583,19.432959
+400,10,No change,UIKit,3.661667,3.661875
+400,10,No change,Luau,3.884,3.888125
+400,10,One row changed,Luau,3.900625,3.907959
+400,10,One row changed,UIKit,3.607375,3.607541
+400,11,New list,UIKit,19.072667,19.111875
+400,11,New list,Luau,19.150167,19.183417
+400,11,No change,Luau,3.812583,3.826334
+400,11,No change,UIKit,3.631416,3.631584
+400,11,One row changed,UIKit,3.824584,3.824792
+400,11,One row changed,Luau,4.121666,4.128958
+400,12,New list,Luau,19.220375,19.234791
+400,12,New list,UIKit,18.976375,19.0
+400,12,No change,UIKit,3.938708,3.966834
+400,12,No change,Luau,4.060292,4.071542
+400,12,One row changed,Luau,3.703584,3.703833
+400,12,One row changed,UIKit,3.921541,3.935875
+400,13,New list,UIKit,19.637542,19.674917
+400,13,New list,Luau,19.092542,19.092625
+400,13,No change,Luau,3.890958,3.891208
+400,13,No change,UIKit,3.840833,3.841
+400,13,One row changed,UIKit,3.852208,3.852417
+400,13,One row changed,Luau,3.917667,3.917792
+400,14,New list,Luau,18.9485,18.948708
+400,14,New list,UIKit,19.568875,19.572041
+400,14,No change,UIKit,4.101875,4.102
+400,14,No change,Luau,4.129584,4.12975
+400,14,One row changed,Luau,3.887458,3.887667
+400,14,One row changed,UIKit,4.012875,4.013
+400,15,New list,UIKit,19.222125,19.241791
+400,15,New list,Luau,19.038625,19.050834
+400,15,No change,Luau,3.94675,3.946958
+400,15,No change,UIKit,3.691875,3.692
+400,15,One row changed,UIKit,3.779625,3.779792
+400,15,One row changed,Luau,3.827292,3.827375
+400,16,New list,Luau,19.181542,19.188417
+400,16,New list,UIKit,19.078084,19.10625
+400,16,No change,UIKit,3.8215,3.821708
+400,16,No change,Luau,3.781958,3.791542
+400,16,One row changed,Luau,3.583209,3.583416
+400,16,One row changed,UIKit,3.949,3.958791
+400,17,New list,UIKit,19.077708,19.091458
+400,17,New list,Luau,18.789209,18.823
+400,17,No change,Luau,3.914583,3.914958
+400,17,No change,UIKit,3.812583,3.812666
+400,17,One row changed,UIKit,3.807917,3.808042
+400,17,One row changed,Luau,3.890542,3.890667
+400,18,New list,Luau,19.48425,19.484417
+400,18,New list,UIKit,19.146167,19.146292
+400,18,No change,UIKit,3.987375,3.987542
+400,18,No change,Luau,3.888042,3.888167
+400,18,One row changed,Luau,3.858,3.858208
+400,18,One row changed,UIKit,3.94975,3.960292
+400,19,New list,UIKit,19.464167,19.493542
+400,19,New list,Luau,19.428834,19.472083
+400,19,No change,Luau,3.994292,3.9945
+400,19,No change,UIKit,3.982833,3.987084
+400,19,One row changed,UIKit,3.937042,3.93725
+400,19,One row changed,Luau,3.967958,3.968083
+400,20,New list,Luau,19.246583,19.258
+400,20,New list,UIKit,19.570042,19.573791
+400,20,No change,UIKit,3.933958,3.934166
+400,20,No change,Luau,3.912542,3.912667
+400,20,One row changed,Luau,3.981875,3.986791
+400,20,One row changed,UIKit,3.841875,3.842041
+400,21,New list,UIKit,19.331708,19.376666
+400,21,New list,Luau,19.80975,19.82425
+400,21,No change,Luau,4.08075,4.086542
+400,21,No change,UIKit,3.673459,3.673542
+400,21,One row changed,UIKit,4.301375,4.311541
+400,21,One row changed,Luau,4.083583,4.083708
+400,22,New list,Luau,19.011459,19.027792
+400,22,New list,UIKit,19.167125,19.167292
+400,22,No change,UIKit,3.827208,3.835916
+400,22,No change,Luau,3.583375,3.5835
+400,22,One row changed,Luau,3.939625,3.94625
+400,22,One row changed,UIKit,4.383916,4.384125
+400,23,New list,UIKit,19.246917,19.250584
+400,23,New list,Luau,19.742125,19.766625
+400,23,No change,Luau,3.869334,3.869542
+400,23,No change,UIKit,3.826083,3.826208
+400,23,One row changed,UIKit,3.92175,3.932916
+400,23,One row changed,Luau,3.819083,3.819208
+400,24,New list,Luau,19.7625,19.782291
+400,24,New list,UIKit,18.849458,18.85675
+400,24,No change,UIKit,3.896292,3.896459
+400,24,No change,Luau,3.806542,3.80675
+400,24,One row changed,Luau,3.937,3.937167
+400,24,One row changed,UIKit,3.946,3.946125
+400,25,New list,UIKit,19.337667,19.351709
+400,25,New list,Luau,19.12275,19.132125
+400,25,No change,Luau,4.054,4.064875
+400,25,No change,UIKit,3.8995,3.904375
+400,25,One row changed,UIKit,4.035791,4.040208
+400,25,One row changed,Luau,4.238625,4.254375
+400,26,New list,Luau,19.186791,19.202833
+400,26,New list,UIKit,19.58925,19.616292
+400,26,No change,UIKit,3.742625,3.742834
+400,26,No change,Luau,4.0105,4.015667
+400,26,One row changed,Luau,4.131375,4.131583
+400,26,One row changed,UIKit,3.963458,3.963584
+400,27,New list,UIKit,19.283333,19.286083
+400,27,New list,Luau,19.28925,19.294875
+400,27,No change,Luau,3.984625,3.984833
+400,27,No change,UIKit,3.842417,3.842542
+400,27,One row changed,UIKit,3.608958,3.609125
+400,27,One row changed,Luau,3.561,3.561125
+400,28,New list,Luau,17.937583,17.93775
+400,28,New list,UIKit,18.194958,18.195042
+400,28,No change,UIKit,3.771708,3.771875
+400,28,No change,Luau,3.710208,3.710333
+400,28,One row changed,Luau,3.93925,3.939417
+400,28,One row changed,UIKit,3.874291,3.874417
+400,29,New list,UIKit,20.078417,20.078584
+400,29,New list,Luau,18.889125,18.895417
+400,29,No change,Luau,3.872209,3.872417
+400,29,No change,UIKit,3.750208,3.750458
+400,29,One row changed,UIKit,3.682542,3.682708
+400,29,One row changed,Luau,3.630333,3.630459
+400,30,New list,Luau,18.669667,18.669833
+400,30,New list,UIKit,19.5085,19.523291
+400,30,No change,UIKit,3.883834,3.884084
+400,30,No change,Luau,3.9555,3.955708
+400,30,One row changed,Luau,3.786375,3.786541
+400,30,One row changed,UIKit,3.97425,3.974416
+400,31,New list,UIKit,19.415458,19.445375
+400,31,New list,Luau,18.88475,18.926958
+400,31,No change,Luau,3.956667,3.9625
+400,31,No change,UIKit,3.91,3.910125
+400,31,One row changed,UIKit,3.726292,3.726458
+400,31,One row changed,Luau,3.664625,3.66475
+400,32,New list,Luau,18.920625,18.920791
+400,32,New list,UIKit,19.15275,19.214708
+400,32,No change,UIKit,4.037167,4.037375
+400,32,No change,Luau,3.699584,3.699709
+400,32,One row changed,Luau,3.71525,3.715416
+400,32,One row changed,UIKit,3.724333,3.7245
+400,33,New list,UIKit,18.71125,18.725375
+400,33,New list,Luau,19.588792,19.623833
+400,33,No change,Luau,3.893,3.893167
+400,33,No change,UIKit,3.91725,3.919666
+400,33,One row changed,UIKit,3.804083,3.80425
+400,33,One row changed,Luau,3.71525,3.715375
+400,34,New list,Luau,19.134291,19.134417
+400,34,New list,UIKit,18.913542,18.913667
+400,34,No change,UIKit,3.654875,3.655042
+400,34,No change,Luau,3.544208,3.544292
+400,34,One row changed,Luau,3.558375,3.5585
+400,34,One row changed,UIKit,3.640875,3.641
+400,35,New list,UIKit,17.912583,17.912709
+400,35,New list,Luau,18.537417,18.537542
+400,35,No change,Luau,3.877625,3.877833
+400,35,No change,UIKit,4.07725,4.077375
+400,35,One row changed,UIKit,4.164583,4.16475
+400,35,One row changed,Luau,3.897417,3.897583
+400,36,New list,Luau,18.996541,18.996667
+400,36,New list,UIKit,18.800042,18.800166
+400,36,No change,UIKit,3.824208,3.844333
+400,36,No change,Luau,3.828041,3.82825
+400,36,One row changed,Luau,3.8475,3.853208
+400,36,One row changed,UIKit,3.867,3.921875
+400,37,New list,UIKit,19.48,19.671416
+400,37,New list,Luau,19.061333,19.106167
+400,37,No change,Luau,3.771666,3.771875
+400,37,No change,UIKit,3.732958,3.733125
+400,37,One row changed,UIKit,3.70625,3.706417
+400,37,One row changed,Luau,3.743792,3.743917
+400,38,New list,Luau,19.2355,19.259334
+400,38,New list,UIKit,19.844916,19.864875
+400,38,No change,UIKit,3.914709,3.914917
+400,38,No change,Luau,4.111791,4.119
+400,38,One row changed,Luau,3.967042,3.96725
+400,38,One row changed,UIKit,4.000541,4.000833
+400,39,New list,UIKit,19.216833,19.228584
+400,39,New list,Luau,19.612625,19.623875
+400,39,No change,Luau,3.881583,3.881792
+400,39,No change,UIKit,3.939333,3.9395
+400,39,One row changed,UIKit,4.052958,4.053125
+400,39,One row changed,Luau,4.145042,4.173083
+400,40,New list,Luau,19.963209,19.968917
+400,40,New list,UIKit,20.027875,20.043958
+400,40,No change,UIKit,3.927166,3.927375
+400,40,No change,Luau,3.894417,3.894583
+400,40,One row changed,Luau,3.913208,3.913417
+400,40,One row changed,UIKit,3.893625,3.89375
+400,41,New list,UIKit,19.553167,19.553292
+400,41,New list,Luau,19.68725,19.687334
+400,41,No change,Luau,3.877292,3.888083
+400,41,No change,UIKit,3.611041,3.61125
+400,41,One row changed,UIKit,4.356708,4.362875
+400,41,One row changed,Luau,4.129625,4.12975
+400,42,New list,Luau,19.660458,19.66075
+400,42,New list,UIKit,19.156083,19.156209
+400,42,No change,UIKit,3.863667,3.863833
+400,42,No change,Luau,3.777292,3.777417
+400,42,One row changed,Luau,3.860167,3.860292
+400,42,One row changed,UIKit,3.863416,3.863542
+400,43,New list,UIKit,19.037667,19.056125
+400,43,New list,Luau,18.775375,18.775459
+400,43,No change,Luau,3.956125,3.9895
+400,43,No change,UIKit,4.216875,4.222125
+400,43,One row changed,UIKit,4.421583,4.444
+400,43,One row changed,Luau,4.684625,4.836292
+400,44,New list,Luau,19.257625,19.257792
+400,44,New list,UIKit,19.192,19.212834
+400,44,No change,UIKit,4.0625,4.069458
+400,44,No change,Luau,4.030792,4.031083
+400,44,One row changed,Luau,4.225292,4.235375
+400,44,One row changed,UIKit,3.832458,3.832584
+400,45,New list,UIKit,18.700667,18.724542
+400,45,New list,Luau,19.48525,19.513833
+400,45,No change,Luau,4.262833,4.263125
+400,45,No change,UIKit,3.699958,3.700166
+400,45,One row changed,UIKit,3.666416,3.666625
+400,45,One row changed,Luau,3.901375,3.901459
+400,46,New list,Luau,18.908209,18.908333
+400,46,New list,UIKit,18.652167,18.6595
+400,46,No change,UIKit,3.95775,3.964791
+400,46,No change,Luau,3.946792,3.952542
+400,46,One row changed,Luau,3.738125,3.738292
+400,46,One row changed,UIKit,3.86125,3.861417

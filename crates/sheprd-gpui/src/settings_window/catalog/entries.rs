@@ -394,6 +394,7 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     #[cfg(feature = "rex")]
     feature(Feature::Rex),
     feature(Feature::SidebarHoverMenu),
+    feature(Feature::VirtualPods),
     // keep-sorted end
     // Under the flags; its button works while the MCP server is on.
     #[cfg(feature = "mcp")]

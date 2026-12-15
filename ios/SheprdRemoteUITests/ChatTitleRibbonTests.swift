@@ -47,24 +47,31 @@ final class ChatTitleRibbonTests: XCTestCase {
         let pinnedPrompt = app.buttons["chat-pinned-prompt"]
         XCTAssertTrue(pinnedPrompt.waitForExistence(timeout: 5))
 
-        // Dragging downward scrolls up through the conversation and hides both top pills.
+        // Dragging downward inside a long response hides the title ribbon while keeping the sticky prompt visible.
         let scroll = app.tables.firstMatch.exists ? app.tables.firstMatch : app.scrollViews.firstMatch
         XCTAssertTrue(scroll.waitForExistence(timeout: 5))
-        scroll.swipeDown()
+        let top = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        let lower = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        top.press(forDuration: 0.01, thenDragTo: lower)
 
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: title)
-        expectation(for: gone, evaluatedWith: pinnedPrompt)
         waitForExpectations(timeout: 5)
+        XCTAssertTrue(pinnedPrompt.exists, "sticky prompt stays visible while scrolling up inside a response")
 
-        // Dragging upward scrolls back down and brings the session ribbon back.
-        scroll.swipeUp()
+        // Dragging upward scrolls back down, brings the session ribbon back, and keeps the sticky prompt visible.
+        lower.press(forDuration: 0.01, thenDragTo: top)
         XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(pinnedPrompt.exists, "sticky prompt stays visible while scrolling down inside a response")
+
+        // Tapping the sticky prompt jumps back to that prompt and clears the sticky bar.
+        pinnedPrompt.tap()
+        XCTAssertTrue(pinnedPrompt.waitForNonExistence(timeout: 5))
     }
 }
 
-/// A chat named after its latest prompt (the demo's `c5`) says the prompt
-/// once, in its title, and shows the rest of it on a tap.
+/// A chat named after its latest prompt (the demo's `c5`) keeps its expandable
+/// title ribbon and also pins a sticky bar once scrolled past the active prompt.
 final class PromptTitleRibbonTests: XCTestCase {
     private let goToPrompt = "chat-prompt-reveal"
 
@@ -81,15 +88,50 @@ final class PromptTitleRibbonTests: XCTestCase {
         let (app, title) = launch()
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.value as? String, "Collapsed")
-        XCTAssertFalse(app.buttons["chat-pinned-prompt"].exists)
+
+        // Sticky bar appears even on a chat named after its latest prompt.
+        let pinnedPrompt = app.buttons["chat-pinned-prompt"]
+        XCTAssertTrue(pinnedPrompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(pinnedPrompt.label.contains("Make the landing page copy shorter and friendlier."))
 
         title.tap()
         XCTAssertTrue(app.buttons[goToPrompt].waitForExistence(timeout: 5))
         XCTAssertEqual(title.value as? String, "Expanded")
+        // Opening the prompt panel hides the sticky prompt bar underneath.
+        XCTAssertTrue(pinnedPrompt.waitForNonExistence(timeout: 5))
 
         app.buttons[goToPrompt].tap()
         XCTAssertTrue(app.buttons[goToPrompt].waitForNonExistence(timeout: 5))
         XCTAssertEqual(title.value as? String, "Collapsed")
+        XCTAssertFalse(pinnedPrompt.exists)
+    }
+
+    @MainActor
+    func testStickyPromptSwitchesTurnsAndJumpsToSelectedPrompt() {
+        let (app, title) = launch()
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+
+        let pinnedPrompt = app.buttons["chat-pinned-prompt"]
+        XCTAssertTrue(pinnedPrompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(pinnedPrompt.label.contains("Make the landing page copy shorter and friendlier."))
+
+        // Tapping the sticky bar jumps to turn 2's prompt and clears the bar.
+        pinnedPrompt.tap()
+        XCTAssertTrue(pinnedPrompt.waitForNonExistence(timeout: 5))
+
+        // Dragging into turn 1's response updates the sticky bar to turn 1's prompt.
+        let scroll = app.tables.firstMatch.exists ? app.tables.firstMatch : app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        let upper = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        let lower = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        upper.press(forDuration: 0.01, thenDragTo: lower)
+
+        XCTAssertTrue(pinnedPrompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(pinnedPrompt.label.contains("Audit the landing page copy for clarity."))
+
+        // Tapping again jumps to turn 1's prompt and clears the bar.
+        pinnedPrompt.tap()
+        XCTAssertTrue(pinnedPrompt.waitForNonExistence(timeout: 5))
     }
 
     @MainActor

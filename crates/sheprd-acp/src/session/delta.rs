@@ -165,6 +165,7 @@ impl<R: FnMut(Update)> Session<R> {
             floor,
             local,
             media_budget: MediaBudget::default(),
+            virtual_pods: false,
             outbox,
         });
         if !local {

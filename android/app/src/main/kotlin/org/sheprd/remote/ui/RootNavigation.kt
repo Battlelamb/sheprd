@@ -31,8 +31,16 @@ sealed class DetailRoute {
     data class Workspace(val key: WorkspaceKey) : DetailRoute()
 
     @Serializable @SerialName("files")
-    data class Files(val key: WorkspaceKey, val branch: String, val checkout: String,
-                     val path: String? = null, val line: Int? = null, val expectedHash: String? = null) : DetailRoute()
+    data class Files(
+        val key: WorkspaceKey,
+        val branch: String,
+        val checkout: String,
+        val path: String? = null,
+        val line: Int? = null,
+        val endLine: Int? = null,
+        val expectedHash: String? = null,
+        val absolutePath: String? = null,
+    ) : DetailRoute()
 
     @Serializable @SerialName("automations")
     data class Automations(

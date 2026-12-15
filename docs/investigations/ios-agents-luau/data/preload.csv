@@ -1,0 +1,23 @@
+Trial,Engine,Agents,Preload ready,Cache hit,Start preload ms,Engine setup ms (included in model),Model ms,Total incl. preload and demo data ms
+0,Luau uncached,80,false,false,0.001417,12.072375,17.888542,31.518084
+1,UIKit,80,false,false,0.001791,0.004083,5.445958,17.819458
+2,Luau preloaded,80,true,true,5.6215,0.19275,5.335583,20.176375
+3,Luau on demand,80,false,true,0.002291,3.714,9.140125,21.8825
+4,Luau preloaded,80,true,true,7.834834,0.186542,5.475083,22.997917
+5,Luau on demand,80,false,true,0.001375,3.412791,8.838166,22.114583
+6,UIKit,80,false,false,0.001708,0.00425,5.1815,18.885541
+7,Luau on demand,80,false,true,0.001458,3.49,8.682958,22.247166
+8,UIKit,80,false,false,0.001584,0.004542,5.346333,18.437125
+9,Luau preloaded,80,true,true,5.444584,0.198542,5.035667,19.477375
+10,UIKit,80,false,false,0.001541,0.004583,5.522333,18.316208
+11,Luau on demand,80,false,true,0.001833,3.547958,8.408958,20.757458
+12,Luau preloaded,80,true,true,5.408333,0.179416,5.104,22.391625
+13,Luau on demand,80,false,true,0.001375,3.274417,8.43775,20.246042
+14,Luau preloaded,80,true,true,5.095042,0.18275,5.294708,19.319542
+15,UIKit,80,false,false,0.001625,0.004166,5.44575,18.861625
+16,Luau preloaded,80,true,true,6.038666,0.182,5.359459,20.26325
+17,UIKit,80,false,false,0.001375,0.004333,4.896,17.717333
+18,Luau on demand,80,false,true,0.001375,3.093542,7.7795,19.819375
+19,UIKit,80,false,false,0.001375,0.003875,4.85925,16.4845
+20,Luau preloaded,80,true,true,5.433875,0.188333,5.253417,19.030625
+21,Luau on demand,80,false,true,0.001708,3.792625,9.428834,23.233083

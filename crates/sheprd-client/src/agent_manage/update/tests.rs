@@ -483,12 +483,12 @@ fn normalizes_version_output_to_bounded_first_line() {
 #[test]
 fn capture_bounded_enforces_deadline_when_successful_parent_leaves_pipe_open() {
     let mut cmd = crate::new_command("/bin/sh");
-    cmd.args(["-c", "echo 1.2.3; sleep 30 & exit 0"]);
+    cmd.args(["-c", "echo 1.2.3; sleep 2 & exit 0"]);
     let started = Instant::now();
     let result = run_capture_bounded(cmd, Duration::from_millis(200), MAX_VERSION_BYTES);
     assert_eq!(result, None);
     assert!(
-        started.elapsed() < Duration::from_secs(3),
+        started.elapsed() < Duration::from_millis(1500),
         "probe hung past deadline waiting on inherited stdout pipe: {:?}",
         started.elapsed()
     );
@@ -563,6 +563,15 @@ fn unix_update_script_resolves_mise_ownership_and_respects_pins() {
     )
     .unwrap();
     std::fs::set_permissions(&brew_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Expose mock `mise` and `brew` in `$HOME/.local/bin` (which `unix_update_script`
+    // prepends ahead of `/opt/homebrew/bin`) so a real Homebrew `mise` on macOS
+    // runners never shadows the test fixture, while symlinks still resolve into
+    // `Cellar/mise/.../bin/mise`.
+    let local_bin = home.join(".local/bin");
+    std::fs::create_dir_all(&local_bin).unwrap();
+    symlink(&mise_bin, local_bin.join("mise")).unwrap();
+    symlink(&brew_bin, local_bin.join("brew")).unwrap();
 
     // Shims symlink directly to Homebrew's `mise` binary!
     symlink(&mise_bin, shims.join("opencode")).unwrap();

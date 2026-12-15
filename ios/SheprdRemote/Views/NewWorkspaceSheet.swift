@@ -153,7 +153,8 @@ struct NewWorkspaceSheet: View {
                 } else if landing == .chat {
                     let agentName = options?.agents.first(where: { $0.id == agent })?.name ?? agent
                     FirstPromptComposer(
-                        device: device, agent: agentName, prompt: $prompt, pictures: $pictures, ready: ready, create: create
+                        device: device, agent: agentName, folder: folder, repository: sources?.repository,
+                        prompt: $prompt, pictures: $pictures, ready: ready, create: create
                     )
                 }
             }

@@ -39,4 +39,43 @@ class ComposerChoiceTest {
         assertNull(ComposerChoice.slashQuery("path/to"))
         assertTrue(ComposerChoice.choices(emptyList(), emptyList(), false, false).isEmpty())
     }
+
+    @Test fun projectCommandScopeExcludesCrossProjectSkills() {
+        val alphaMain = Home.Workspace(
+            id = "a-main", label = "alpha", cwd = "/code/alpha",
+            worktree = Home.Workspace.Worktree(key = "repo-a", label = "alpha", linked = false),
+            github = Home.GitHubRepository(host = "github.com", owner = "org", name = "alpha"),
+        )
+        val alphaLinked = Home.Workspace(
+            id = "a-wt", label = "alpha-wt", cwd = "/wt/alpha-1",
+            worktree = Home.Workspace.Worktree(key = "repo-a", label = "alpha", linked = true),
+        )
+        val beta = Home.Workspace(
+            id = "b-main", label = "beta", cwd = "/code/beta",
+            worktree = Home.Workspace.Worktree(key = "repo-b", label = "beta", linked = false),
+            github = Home.GitHubRepository(host = "github.com", owner = "org", name = "beta"),
+        )
+        val all = listOf(alphaMain, alphaLinked, beta)
+
+        val (sameByFolder, otherByFolder) = ComposerChoice.projectWorkspaces(all, "/code/alpha/")
+        assertEquals(listOf("a-main", "a-wt"), sameByFolder.map { it.id })
+        assertEquals(listOf("b-main"), otherByFolder.map { it.id })
+
+        val (sameByRepo, otherByRepo) = ComposerChoice.projectWorkspaces(
+            all, "/other/path", NewSources.Repository("github.com", "org", "beta"),
+        )
+        assertEquals(listOf("b-main"), sameByRepo.map { it.id })
+        assertEquals(listOf("a-main", "a-wt"), otherByRepo.map { it.id })
+
+        val (sameUnknown, otherUnknown) = ComposerChoice.projectWorkspaces(all, "")
+        assertTrue(sameUnknown.isEmpty())
+        assertEquals(3, otherUnknown.size)
+
+        val filtered = ComposerChoice.withoutSkills(
+            listOf(SlashCommand("review"), SlashCommand("skill:project-only"), SlashCommand("compact")),
+        )
+        assertEquals(listOf("review", "compact"), filtered.map { it.name })
+        assertEquals("agy", ComposerChoice.agentCommandKey("Antigravity"))
+        assertEquals("", ComposerChoice.agentCommandKey(null))
+    }
 }

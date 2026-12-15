@@ -60,7 +60,7 @@ import org.sheprd.model.CursorChange
 import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
 import org.sheprd.model.AgentLabels
-import org.sheprd.model.AgentMark
+import org.sheprd.model.ComposerChoice
 import org.sheprd.model.Home
 import org.sheprd.model.LinkAttempts
 import org.sheprd.model.LiveEvent
@@ -79,7 +79,7 @@ import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.RecentWorkspace
-import org.sheprd.model.reconnectDelayMs
+import org.sheprd.model.nextReconnectState
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
 import org.sheprd.model.hints
@@ -211,7 +211,7 @@ class FleetController(
 
     private val chatCache = ChatCache(java.io.File(repository.cache.lists, "chats"), scope)
     private val chats = ConcurrentHashMap<PaneKey, MutableStateFlow<ChatViewState>>()
-    private val agentCommands = ConcurrentHashMap<Pair<String, String>, List<SlashCommand>>()
+    private val paneCommands = ConcurrentHashMap<PaneKey, Pair<String, List<SlashCommand>>>()
     private val chatFallbacks = ConcurrentHashMap<PaneKey, Job>()
     private val chatFlushes = ConcurrentHashMap<PaneKey, ChatFlushState>()
     private val terms = ConcurrentHashMap<PaneKey, MutableStateFlow<TermViewState>>()
@@ -224,6 +224,7 @@ class FleetController(
     private var surfaceSyncDirty = false
     private var surfaceSyncRunning = false
     @Volatile private var lastNetwork: Network? = null
+    @Volatile private var networkLost: Boolean = false
     @Volatile private var backgroundedAtMs: Long = 0L
     @Volatile private var cacheSaveJob: Job? = null
     @Volatile private var prRefreshJob: Job? = null
@@ -267,6 +268,7 @@ class FleetController(
         runCatching {
             val initial = cm.activeNetwork
             lastNetwork = initial
+            networkLost = initial == null
             _networkUnavailable.value = initial == null
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
@@ -282,14 +284,16 @@ class FleetController(
                         traffic.network = TransferLog.Transport.OTHER
                         val active = cm.activeNetwork
                         _networkUnavailable.value = active == null
-                        if (active == null) lastNetwork = null
+                        if (active == null) networkLost = true
                     }
 
                     override fun onAvailable(network: Network) {
                         _networkUnavailable.value = false
                         val previous = lastNetwork
+                        val hadGap = networkLost
                         lastNetwork = network
-                        val switched = previous != null && previous != network
+                        networkLost = false
+                        val switched = hadGap || (previous != null && previous != network)
                         reconnectLinks(
                             includeStalledConnecting = true,
                             includeAllConnecting = true,
@@ -614,55 +618,85 @@ class FleetController(
             chatFallbacks.remove(key)?.cancel()
             chats.remove(key)?.value = ChatViewState(key)
         }
-        agentCommands.keys.removeAll { it.first == device }
+        paneCommands.keys.removeAll { it.device == device }
         chatCache.forget(device)
     }
 
-    private fun agentCommandKey(agent: String): String {
-        val mark = AgentMark.named(agent)
-        return if (mark == "generic") agent.trim().lowercase() else mark
-    }
-
-    private fun rememberCommands(device: String, transcript: Transcript?) {
+    private fun rememberCommands(key: PaneKey, transcript: Transcript?) {
         val commands = transcript?.commands?.takeIf { it.isNotEmpty() } ?: return
-        val key = agentCommandKey(transcript.agent)
-        if (key.isNotEmpty()) agentCommands[device to key] = commands
+        val agentKey = ComposerChoice.agentCommandKey(transcript.agent)
+        if (agentKey.isNotEmpty()) paneCommands[key] = agentKey to commands
     }
 
-    /** Last known commands and skills for [agent] on [device], from open or cached chats. */
-    internal suspend fun knownCommands(device: String, agent: String): List<SlashCommand> {
-        val key = agentCommandKey(agent)
+    /**
+     * Last known commands and skills for [agent] on [device] in [folder]/[repository].
+     * Workspace skills (`skill:*`) are only returned from chats in the same project;
+     * chats from other projects contribute non-skill built-in commands only.
+     */
+    internal suspend fun knownCommands(
+        device: String,
+        agent: String,
+        folder: String? = null,
+        repository: NewSources.Repository? = null,
+    ): List<SlashCommand> {
+        val key = ComposerChoice.agentCommandKey(agent)
         if (device.isEmpty() || key.isEmpty()) return emptyList()
-        agentCommands[device to key]?.let { return it }
-        chats.entries.firstOrNull { (paneKey, flow) ->
-            paneKey.device == device &&
-                flow.value.transcript?.let { it.commands.isNotEmpty() && agentCommandKey(it.agent) == key } == true
-        }?.value?.value?.transcript?.commands?.let {
-            agentCommands[device to key] = it
-            return it
-        }
         val workspaces = _state.value.machines.firstOrNull { it.computer.device == device }?.home?.workspaces.orEmpty()
-        val matchingPanes = workspaces.asSequence()
+        val (sameProject, otherProjects) = ComposerChoice.projectWorkspaces(workspaces, folder, repository)
+
+        fun panesFor(list: List<Home.Workspace>): List<String> = list.asSequence()
             .flatMap { it.chats.asSequence() }
-            .filter { agentCommandKey(it.agent) == key }
+            .filter { ComposerChoice.agentCommandKey(it.agent) == key }
             .map { it.pane }
             .toList()
-        if (DemoData.owns(device)) {
-            return matchingPanes.firstNotNullOfOrNull { pane ->
-                DemoData.transcript(pane)?.commands?.takeIf { it.isNotEmpty() }
-            }.orEmpty()
-        }
-        for (pane in matchingPanes) {
-            chatCache.peek(PaneKey(device, pane))?.transcript?.commands?.takeIf { it.isNotEmpty() }?.let {
-                agentCommands[device to key] = it
-                return it
+
+        fun memoryCommands(panes: List<String>, includeSkills: Boolean): List<SlashCommand>? {
+            for (pane in panes) {
+                val paneKey = PaneKey(device, pane)
+                val raw = paneCommands[paneKey]?.takeIf { it.first == key }?.second
+                    ?: chats[paneKey]?.value?.transcript?.takeIf { ComposerChoice.agentCommandKey(it.agent) == key }?.commands
+                    ?: if (DemoData.owns(device)) DemoData.transcript(pane)?.commands else chatCache.peek(paneKey)?.transcript?.commands
+                val filtered = if (includeSkills) raw else raw?.let(ComposerChoice::withoutSkills)
+                if (!filtered.isNullOrEmpty()) return filtered
             }
+            return null
         }
+
+        val samePanes = panesFor(sameProject)
+        memoryCommands(samePanes, includeSkills = true)?.let { return it }
+
+        val otherPanes = panesFor(otherProjects)
+        if (DemoData.owns(device)) {
+            return memoryCommands(otherPanes, includeSkills = false).orEmpty()
+        }
+
+        val sameFromDisk = if (samePanes.isEmpty()) null else withContext(Dispatchers.IO) {
+            for (pane in samePanes) {
+                val paneKey = PaneKey(device, pane)
+                val cmds = chatCache.read(paneKey)?.transcript?.commands?.takeIf { it.isNotEmpty() }
+                if (cmds != null) {
+                    paneCommands[paneKey] = key to cmds
+                    return@withContext cmds
+                }
+            }
+            null
+        }
+        if (sameFromDisk != null) return sameFromDisk
+
+        memoryCommands(otherPanes, includeSkills = false)?.let { return it }
+        paneCommands.entries.firstOrNull { (paneKey, pair) ->
+            paneKey.device == device && pair.first == key && ComposerChoice.withoutSkills(pair.second).isNotEmpty()
+        }?.value?.second?.let { return ComposerChoice.withoutSkills(it) }
+
+        if (otherPanes.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
-            for (pane in matchingPanes) {
-                chatCache.read(PaneKey(device, pane))?.transcript?.commands?.takeIf { it.isNotEmpty() }?.let {
-                    agentCommands[device to key] = it
-                    return@withContext it
+            for (pane in otherPanes) {
+                val paneKey = PaneKey(device, pane)
+                val cmds = chatCache.read(paneKey)?.transcript?.commands?.takeIf { it.isNotEmpty() }
+                if (cmds != null) {
+                    paneCommands[paneKey] = key to cmds
+                    val nonSkill = ComposerChoice.withoutSkills(cmds)
+                    if (nonSkill.isNotEmpty()) return@withContext nonSkill
                 }
             }
             emptyList()
@@ -1469,7 +1503,7 @@ class FleetController(
     }
     fun clearCache() {
         chatCache.clear()
-        agentCommands.clear()
+        paneCommands.clear()
         repository.clearCache()
         library.clear()
         _state.update { it.copy(notice = "Cache cleared") }
@@ -1621,7 +1655,7 @@ class FleetController(
                 resetChatFlush(key)
                 val flow = chats[key] ?: return
                 val live = flow.updateAndGet { it.withSnapshot(event.toSnapshot()) }
-                rememberCommands(device, live.transcript)
+                rememberCommands(key, live.transcript)
                 if (chats[key] === flow) chatCache.save(live)
             }
 
@@ -1720,7 +1754,7 @@ class FleetController(
                 val next = chats[key]?.updateAndGet { state ->
                     if (chatFlushes[key] === flush) state.applyingCompleteBatch(batch) else state
                 }
-                rememberCommands(key.device, next?.transcript)
+                rememberCommands(key, next?.transcript)
                 if (next?.stale == true && chatFlushes.remove(key, flush)) {
                     activeLinks[key.device]?.send(LiveRequest.Subscribe(LiveView.Chat(key.pane)))
                     return
@@ -1879,7 +1913,6 @@ class FleetController(
                                     ws = webSocket
                                     opened = true
                                     openedAtMs = android.os.SystemClock.elapsedRealtime()
-                                    failureAttempt = 0
                                     android.util.Log.d("SheprdLive", "WS open origin=${client.origin} device=${computer.device}")
                                     updateMachineStatus(computer.device, MachineLinkState.ONLINE, origin = client.origin)
                                     attempts.update(computer.device) { it.settle() }
@@ -1962,11 +1995,9 @@ class FleetController(
                         updateMachineStatus(computer.device, MachineLinkState.OFFLINE, diagnostic = e.message)
                     }
                     val openDurationMs = if (opened) android.os.SystemClock.elapsedRealtime() - openedAtMs else 0L
-                    val waitMs = reconnectDelayMs(failureAttempt, opened, openDurationMs)
-                    if (waitMs > 0L) {
-                        delay(waitMs)
-                        failureAttempt += 1
-                    }
+                    val (waitMs, nextAttempt) = nextReconnectState(failureAttempt, opened, openDurationMs)
+                    failureAttempt = nextAttempt
+                    if (waitMs > 0L) delay(waitMs)
                 }
             }
         }

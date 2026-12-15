@@ -14,6 +14,8 @@ struct FirstPromptComposer: View {
     @Environment(AppModel.self) private var model
     let device: String?
     let agent: String
+    let folder: String?
+    let repository: NewSources.Repository?
     @Binding var prompt: String
     @Binding var pictures: [PreparedImage]
     /// Whether the form holds what Create needs.
@@ -35,6 +37,8 @@ struct FirstPromptComposer: View {
     @State private var dictation = Dictation()
     /// What was typed before dictating, which the words follow.
     @State private var beforeDictation = ""
+    /// Ignores late dictation updates after the user replaces the prompt from the + sheet.
+    @State private var ignoreDictation = false
 
     private var agentName: String { agent.isEmpty ? "Agent" : agent }
 
@@ -90,7 +94,7 @@ struct FirstPromptComposer: View {
             }
         }
         .onChange(of: dictation.text) { _, words in
-            guard dictation.active || !words.isEmpty else { return }
+            guard !ignoreDictation, dictation.active || !words.isEmpty else { return }
             prompt = beforeDictation.isEmpty ? words : beforeDictation + " " + words
         }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
@@ -99,10 +103,21 @@ struct FirstPromptComposer: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             clipboardHasImage = UIPasteboard.general.hasImages
         }
-        .task(id: "\(device ?? ""):\(agentName)") {
-            commands = device.map { model.fleet.knownCommands(device: $0, agent: agentName) } ?? []
+        .task(id: commandLookupKey) {
+            if let device {
+                commands = await model.fleet.knownCommands(
+                    device: device, agent: agentName, folder: folder, repository: repository
+                )
+            } else {
+                commands = []
+            }
         }
         .onDisappear { Task { await dictation.stop() } }
+    }
+
+    private var commandLookupKey: String {
+        let repo = repository.map { "\($0.host)/\($0.owner)/\($0.repo)" } ?? ""
+        return "\(device ?? "")|\(agentName)|\(folder ?? "")|\(repo)"
     }
 
     private var full: Bool { pictures.count >= Self.limit }
@@ -150,6 +165,16 @@ struct FirstPromptComposer: View {
             problem = "Send or clear your draft and attachments before using \(row.title)."
             return
         }
+        if dictation.active {
+            ignoreDictation = true
+            Task {
+                await dictation.stop()
+                dictation.reset()
+            }
+        } else if !dictation.text.isEmpty {
+            ignoreDictation = true
+            dictation.reset()
+        }
         problem = nil
         if let shortcut = row.shortcut { model.shortcuts.recordUse(shortcut.id) }
         prompt = text
@@ -172,6 +197,7 @@ struct FirstPromptComposer: View {
             .accessibilityLabel("Stop dictating")
         } else if prompt.isEmpty && pictures.isEmpty {
             Button {
+                ignoreDictation = false
                 beforeDictation = prompt
                 Task { await dictation.start() }
             } label: {

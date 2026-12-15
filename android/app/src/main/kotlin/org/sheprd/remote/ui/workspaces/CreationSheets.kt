@@ -759,6 +759,8 @@ fun NewWorkspaceSheet(
                             fleet = fleet,
                             device = selectedDevice,
                             agent = chatAgent?.name ?: AgentMark.displayName(selectedAgent),
+                            folder = folder,
+                            repository = sources?.repository,
                             prompt = prompt,
                             onPromptChange = { prompt = it },
                             pictures = pictures,

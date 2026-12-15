@@ -63,4 +63,57 @@ public struct ComposerChoice: Hashable, Sendable, Identifiable {
         }
         return insertion + draft
     }
+
+    /// Normalized agent key used to match cached chat commands across display names and ids.
+    public static func agentCommandKey(_ agent: String?) -> String {
+        let mark = AgentMark.named(agent)
+        return mark == "generic"
+            ? (agent ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            : mark
+    }
+
+    /// Drops workspace-scoped skills (`skill:*`) when reusing commands outside the same project.
+    public static func withoutSkills(_ commands: [SlashCommand]) -> [SlashCommand] {
+        commands.filter { !$0.name.hasPrefix("skill:") }
+    }
+
+    /// Splits `workspaces` into `(same, other)` for `folder` and optional `repository`.
+    /// When no project is known yet, all workspaces stay in `other` so project-only skills
+    /// are never offered blindly.
+    public static func projectWorkspaces(
+        _ workspaces: [Home.Workspace],
+        folder: String?,
+        repository: NewSources.Repository? = nil
+    ) -> (same: [Home.Workspace], other: [Home.Workspace]) {
+        let target = Self.normalizedPath(folder)
+        guard !target.isEmpty || repository != nil else { return ([], workspaces) }
+        let direct = target.isEmpty ? [] : workspaces.filter { Self.normalizedPath($0.cwd) == target }
+        let worktreeKeys = Set(direct.compactMap { $0.worktree?.key })
+        var repoKeys = Set<String>()
+        if let repository {
+            repoKeys.insert("\(repository.host.lowercased())/\(repository.owner.lowercased())/\(repository.repo.lowercased())")
+        }
+        for ws in direct {
+            if let gh = ws.github {
+                repoKeys.insert("\(gh.host.lowercased())/\(gh.owner.lowercased())/\(gh.repo.lowercased())")
+            }
+        }
+        let same = workspaces.filter { ws in
+            if !target.isEmpty && Self.normalizedPath(ws.cwd) == target { return true }
+            if let key = ws.worktree?.key, worktreeKeys.contains(key) { return true }
+            if let gh = ws.github,
+               repoKeys.contains("\(gh.host.lowercased())/\(gh.owner.lowercased())/\(gh.repo.lowercased())") {
+                return true
+            }
+            return false
+        }
+        let sameIDs = Set(same.map(\.id))
+        return (same, workspaces.filter { !sameIDs.contains($0.id) })
+    }
+
+    private static func normalizedPath(_ path: String?) -> String {
+        var value = (path ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        while value.count > 1 && value.hasSuffix("/") { value.removeLast() }
+        return value
+    }
 }

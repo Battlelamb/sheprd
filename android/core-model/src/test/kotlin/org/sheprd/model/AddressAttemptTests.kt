@@ -242,6 +242,14 @@ class AddressAttemptTests {
     }
 
     @Test
+    fun repeatedBriefConnectionsBackOffUntilOneSettles() {
+        assertEquals(500L to 1, nextReconnectState(attempt = 0, hadOpen = true, openDurationMs = 200L))
+        assertEquals(1_000L to 2, nextReconnectState(attempt = 1, hadOpen = true, openDurationMs = 150L))
+        assertEquals(1_500L to 3, nextReconnectState(attempt = 2, hadOpen = true, openDurationMs = 1_999L))
+        assertEquals(0L to 0, nextReconnectState(attempt = 3, hadOpen = true, openDurationMs = 2_000L))
+    }
+
+    @Test
     fun sessionOriginsKeepsLastGoodRelayFirstWhenProvidedAsFallback() {
         val pc = Computer("pc", "Framework", listOf("https://192.168.1.5:8443"), Fingerprint("a".repeat(64)))
         val relays = listOf("https://127.0.0.1:41001", "https://127.0.0.1:41002")

@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.io.IOException
 import kotlinx.coroutines.launch
+import org.sheprd.model.NewSources
 import org.sheprd.model.SlashCommand
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.chat.ChatComposer
@@ -44,6 +45,8 @@ internal fun FirstPromptComposer(
     fleet: FleetController,
     device: String,
     agent: String,
+    folder: String,
+    repository: NewSources.Repository?,
     prompt: String,
     onPromptChange: (String) -> Unit,
     pictures: List<Uri>,
@@ -60,9 +63,9 @@ internal fun FirstPromptComposer(
     val settings by fleet.settings.collectAsState()
     var pasting by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var commands by remember(device, agent) { mutableStateOf<List<SlashCommand>>(emptyList()) }
-    LaunchedEffect(device, agent) {
-        commands = fleet.knownCommands(device, agent)
+    var commands by remember(device, agent, folder, repository) { mutableStateOf<List<SlashCommand>>(emptyList()) }
+    LaunchedEffect(device, agent, folder, repository) {
+        commands = fleet.knownCommands(device, agent, folder, repository)
     }
     val current by rememberUpdatedState(pictures)
     val currentPrompt by rememberUpdatedState(prompt)

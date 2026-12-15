@@ -261,12 +261,24 @@ suspend fun <T> dialRace(
 /**
  * Wait before the next reconnect attempt. A link that stayed open for at least
  * [SETTLED_OPEN_MS] reconnects immediately on its first drop; repeated failures
- * back off from 500 ms up to 30 s.
+ * or brief connections back off from 500 ms up to 30 s.
  */
 fun reconnectDelayMs(attempt: Int, hadOpen: Boolean, openDurationMs: Long): Long {
     if (hadOpen && openDurationMs >= SETTLED_OPEN_MS) return 0L
     val step = attempt.coerceAtLeast(0).coerceAtMost(RECONNECT_BACKOFF_MS.lastIndex)
     return RECONNECT_BACKOFF_MS[step]
+}
+
+/**
+ * Computes `(waitMs, nextAttempt)` after a link attempt finishes. Resets the
+ * backoff counter only after a connection stays open for at least [SETTLED_OPEN_MS],
+ * so repeated short-lived connections also back off.
+ */
+fun nextReconnectState(attempt: Int, hadOpen: Boolean, openDurationMs: Long): Pair<Long, Int> {
+    if (hadOpen && openDurationMs >= SETTLED_OPEN_MS) return 0L to 0
+    val waitMs = reconnectDelayMs(attempt, hadOpen = false, openDurationMs = 0L)
+    val nextAttempt = (attempt.coerceAtLeast(0) + 1).coerceAtMost(RECONNECT_BACKOFF_MS.lastIndex)
+    return waitMs to nextAttempt
 }
 
 private const val SETTLED_OPEN_MS = 2_000L

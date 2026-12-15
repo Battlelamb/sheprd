@@ -913,6 +913,7 @@ impl SheprdWindow {
         self.update_merged_cleanup(window, cx);
         self.follow_removed_front(cx);
         self.update_auto_pull(cx);
+        self.poll_cli_updater(cx);
         if self.follow_changes_panel(cx) {
             cx.notify();
         }

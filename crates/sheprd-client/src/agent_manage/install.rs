@@ -6,7 +6,7 @@
 use std::{
     io::{BufRead, BufReader},
     process::{Command, Stdio},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -302,54 +302,67 @@ pub(crate) fn run_bounded_command(
         source,
     })?;
 
+    let child_id = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let last_error = Arc::new(Mutex::new(String::new()));
     let step_cb = Arc::new(on_step);
 
-    let out_handle = stdout.map(|stream| {
-        let cb = Arc::clone(&step_cb);
-        let err_tail = Arc::clone(&last_error);
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let trimmed = line.trim();
-                if let Some(step) = trimmed.strip_prefix(STEP_PREFIX) {
-                    let msg = step.trim();
-                    if !msg.is_empty() {
-                        cb(msg.to_owned());
+    let (out_handle, out_done) = match stdout {
+        Some(stream) => {
+            let cb = Arc::clone(&step_cb);
+            let err_tail = Arc::clone(&last_error);
+            let (tx, rx) = mpsc::sync_channel(1);
+            let handle = thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let trimmed = line.trim();
+                    if let Some(step) = trimmed.strip_prefix(STEP_PREFIX) {
+                        let msg = step.trim();
+                        if !msg.is_empty() {
+                            cb(msg.to_owned());
+                        }
+                    } else if !trimmed.is_empty() {
+                        let mut guard = err_tail.lock().unwrap_or_else(PoisonError::into_inner);
+                        *guard = trimmed.chars().take(MAX_AGENT_DETAIL_BYTES).collect();
                     }
-                } else if !trimmed.is_empty() {
-                    let mut guard = err_tail.lock().unwrap_or_else(PoisonError::into_inner);
-                    *guard = trimmed.chars().take(MAX_AGENT_DETAIL_BYTES).collect();
+                    line.clear();
                 }
-                line.clear();
-            }
-        })
-    });
+                let _ = tx.send(());
+            });
+            (Some(handle), Some(rx))
+        }
+        None => (None, None),
+    };
 
-    let err_handle = stderr.map(|stream| {
-        let err_tail = Arc::clone(&last_error);
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    let mut guard = err_tail.lock().unwrap_or_else(PoisonError::into_inner);
-                    *guard = trimmed.chars().take(MAX_AGENT_DETAIL_BYTES).collect();
+    let (err_handle, err_done) = match stderr {
+        Some(stream) => {
+            let err_tail = Arc::clone(&last_error);
+            let (tx, rx) = mpsc::sync_channel(1);
+            let handle = thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        let mut guard = err_tail.lock().unwrap_or_else(PoisonError::into_inner);
+                        *guard = trimmed.chars().take(MAX_AGENT_DETAIL_BYTES).collect();
+                    }
+                    line.clear();
                 }
-                line.clear();
-            }
-        })
-    });
+                let _ = tx.send(());
+            });
+            (Some(handle), Some(rx))
+        }
+        None => (None, None),
+    };
 
-    let started = Instant::now();
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) if started.elapsed() >= timeout => {
+            Ok(None) if Instant::now() >= deadline => {
                 kill_process_tree(&mut child);
                 break Err(Error::InstallTimedOut(timeout.as_secs()));
             }
@@ -376,6 +389,22 @@ pub(crate) fn run_bounded_command(
         }
     };
 
+    // Keep the wall-clock deadline active while draining stdout/stderr so a
+    // wrapper that exits while a background grandchild holds a pipe open cannot
+    // leave the caller stuck until restart.
+    for done in [out_done, err_done].into_iter().flatten() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if matches!(
+            done.recv_timeout(remaining),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ) {
+            kill_process_group_id(child_id);
+            drop(out_handle);
+            drop(err_handle);
+            return Err(Error::InstallTimedOut(timeout.as_secs()));
+        }
+    }
+
     if let Some(h) = out_handle {
         let _ = h.join();
     }
@@ -399,13 +428,19 @@ pub(crate) fn run_bounded_command(
     }
 }
 
-fn kill_process_tree(child: &mut std::process::Child) {
+fn kill_process_group_id(child_id: u32) {
     #[cfg(unix)]
-    if let Ok(raw) = i32::try_from(child.id())
+    if let Ok(raw) = i32::try_from(child_id)
         && let Some(pid) = rustix::process::Pid::from_raw(raw)
     {
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     }
+    #[cfg(not(unix))]
+    let _ = child_id;
+}
+
+fn kill_process_tree(child: &mut std::process::Child) {
+    kill_process_group_id(child.id());
     let _ = child.kill();
     let _ = child.wait();
 }

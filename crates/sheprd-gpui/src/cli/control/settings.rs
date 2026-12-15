@@ -60,9 +60,14 @@ pub enum SoundCommand {
     Play(Sound),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateCommand {
     Check,
+    /// Local coding agent CLI auto-updater status or immediate run.
+    Clis {
+        run: bool,
+        agent: Option<String>,
+    },
     /// `confirmed` only from another Sheprd that asked its user first.
     Install {
         confirmed: bool,
@@ -193,6 +198,26 @@ pub(super) fn update(args: &mut Args) -> Result<UpdateCommand, CliError> {
         Some("check") => UpdateCommand::Check,
         Some("install") => UpdateCommand::Install {
             confirmed: args.flag("--confirmed"),
+        },
+        Some("clis") => match args.verb() {
+            None => UpdateCommand::Clis {
+                run: false,
+                agent: None,
+            },
+            Some(sub) if sub == "status" => UpdateCommand::Clis {
+                run: false,
+                agent: None,
+            },
+            Some(sub) if sub == "run" => {
+                let agent = args.optional_text()?;
+                if let Some(ref name) = agent
+                    && name.parse::<sheprd_chat_protocol::Agent>().is_err()
+                {
+                    return Err(CliError::InvalidValue("AGENT"));
+                }
+                UpdateCommand::Clis { run: true, agent }
+            }
+            Some(other) => return Err(unknown("update clis", other)),
         },
         _ => return Err(unknown("update", verb)),
     })

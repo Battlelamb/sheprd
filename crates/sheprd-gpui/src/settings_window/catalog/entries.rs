@@ -456,6 +456,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::General,
+        "general-auto-update-clis",
+        "settings-general-auto-update-clis",
+        "settings-general-auto-update-clis-description",
+    ),
+    entry(
+        Section::General,
         "general-update-beta",
         "settings-general-update-beta",
         "settings-general-update-beta-description",

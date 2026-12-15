@@ -36,6 +36,7 @@ mod changelog;
 mod changes_panel;
 mod chat;
 mod cli;
+mod cli_updater;
 mod close_modal;
 // `cloud` is the machinery every provider shares; alone it offers nothing to add.
 #[cfg(all(

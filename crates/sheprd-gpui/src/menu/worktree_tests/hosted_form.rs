@@ -346,10 +346,15 @@ fn new_worktree_from_remote_host_preselects_that_host(cx: &mut gpui::TestAppCont
             view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
             let form = view.hosted_new_worktree();
             let rows = form["hosts"]["rows"].as_array().unwrap();
-            assert_eq!(rows.len(), 2);
-            assert_eq!(rows[0]["id"], crate::endpoint::LOCAL);
-            assert_eq!(rows[0]["picked"], false);
-            assert!(rows[0]["fixed"].is_null());
+            if cfg!(windows) {
+                // Local dispatch requires a POSIX shell, so Windows lists only the remote host.
+                assert_eq!(rows.len(), 1);
+            } else {
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0]["id"], crate::endpoint::LOCAL);
+                assert_eq!(rows[0]["picked"], false);
+                assert!(rows[0]["fixed"].is_null());
+            }
             let chosen = rows.iter().find(|row| row["id"] == "ssh:m4max").unwrap();
             assert_eq!(chosen["picked"], true);
             assert_eq!(view.dispatch_choice(WorkspaceAction::NewWorktree), None);

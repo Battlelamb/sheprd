@@ -14,9 +14,11 @@ mod error;
 mod script;
 #[cfg(test)]
 mod tests;
+mod turns;
 
 pub use error::Error;
 pub use script::valid_id;
+pub use turns::{TurnKey, TurnLink};
 
 use crate::Result;
 use sheprd_client::{
@@ -109,6 +111,7 @@ pub struct Checkpoint {
     /// The branch it was taken on; only that branch can be restored to it.
     pub branch: Option<String>,
     pub diff: Diff,
+    pub turn: Option<TurnLink>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,6 +134,7 @@ impl Request {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Job {
+    boundary: turns::Boundary,
     checkout: Checkout,
     request: Request,
 }
@@ -144,10 +148,9 @@ enum Answer {
 fn execute(job: &Job, stamp: &str) -> Answer {
     let checkout = &job.checkout;
     match &job.request {
-        Request::Capture { label } => Answer::Captured(
-            run(checkout, &script::capture(checkout, label, stamp, KEEP))
-                .and_then(|output| script::parse_capture(&output)),
-        ),
+        Request::Capture { label } => {
+            Answer::Captured(turns::capture(checkout, label, stamp, &job.boundary))
+        }
         Request::List => Answer::Listed(
             run(checkout, &script::list(checkout)).and_then(|output| script::parse_list(&output)),
         ),
@@ -238,6 +241,7 @@ struct Watch {
     session: Weak<Session>,
     boot_id: String,
     statuses: HashMap<String, AgentStatus>,
+    active: HashMap<String, turns::Active>,
 }
 
 /// What a checkpoint list shows while it loads or after it failed.
@@ -299,6 +303,7 @@ pub struct Restored {
 #[derive(Default)]
 pub struct Checkpoints {
     watches: HashMap<String, Watch>,
+    timeline: Option<(Checkout, Vec<Checkpoint>)>,
     lanes: HashMap<Host, Lane>,
     pub view: Option<View>,
     /// Last stamp handed out, so two checkpoints never share a name.
@@ -320,37 +325,61 @@ impl Checkpoints {
         watch.session = Arc::downgrade(session);
         let restarted = watch.boot_id != boot;
         boot.clone_into(&mut watch.boot_id);
+        if restarted {
+            watch.statuses.clear();
+            watch.active.clear();
+        }
         let previous = std::mem::take(&mut watch.statuses);
+        let mut ongoing = std::mem::take(&mut watch.active);
         let mut captures = Vec::new();
         for agent in &session.agents {
-            watch.statuses.insert(agent.pane.clone(), agent.status);
-            let Some(before) = previous.get(&agent.pane).filter(|_| !restarted) else {
-                continue;
-            };
             use AgentStatus::*;
-            let name = Some(agent.name.trim())
-                .filter(|name| !name.is_empty())
-                .unwrap_or("Agent");
-            let label = match (before, agent.status) {
-                // A turn resuming after a permission prompt is the same turn.
-                (Idle | Done, Working) => format!("Before {name}'s turn"),
-                (Working | Blocked, Idle | Done) => format!("{name} finished a turn"),
-                _ => continue,
-            };
-            let checkout = session.workspace(&agent.workspace).and_then(|workspace| {
+            watch.statuses.insert(agent.pane.clone(), agent.status);
+            let before = previous.get(&agent.pane);
+            let finished =
+                matches!(before, Some(Working | Blocked)) && matches!(agent.status, Idle | Done);
+            if !finished && !matches!(agent.status, Working | Blocked) {
+                continue;
+            }
+            let Some(checkout) = session.workspace(&agent.workspace).and_then(|workspace| {
                 Checkout::new(
                     host.clone(),
                     &workspace.worktree.as_ref()?.key,
                     workspace.branch.as_deref(),
                 )
-            });
-            if let Some(checkout) = checkout {
-                captures.push((checkout, label));
+            }) else {
+                continue;
+            };
+            let name = Some(agent.name.trim())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Agent");
+            let prior = ongoing.remove(&agent.pane);
+            if finished {
+                let boundary = prior
+                    .and_then(|active| active.finish(&checkout))
+                    .map(turns::Boundary::End)
+                    .unwrap_or_default();
+                captures.push((checkout, format!("{name} finished a turn"), boundary));
+                continue;
             }
+            // Even a turn first seen mid-flight occupies this checkout. Only
+            // an observed start gets a baseline, never a permission resume.
+            let active = prior
+                .filter(|active| active.checkout == checkout)
+                .unwrap_or_else(|| turns::Active::new(checkout.clone()));
+            if matches!(before, Some(Idle | Done)) && agent.status == Working {
+                captures.push((
+                    checkout,
+                    format!("Before {name}'s turn"),
+                    turns::Boundary::Start(active.before.clone()),
+                ));
+            }
+            watch.active.insert(agent.pane.clone(), active);
         }
-        for (checkout, label) in captures {
-            self.capture(checkout, label);
+        for (checkout, label, boundary) in captures {
+            self.capture(checkout, label, boundary);
         }
+        self.suppress_overlaps();
     }
 
     /// Forget endpoints no longer watched, so a reconnect starts afresh.
@@ -381,7 +410,7 @@ impl Checkpoints {
 
     /// Queue a checkpoint of `checkout`. One still waiting for the same
     /// checkout takes the newer label instead: it will snapshot the same files.
-    fn capture(&mut self, checkout: Checkout, label: String) {
+    fn capture(&mut self, checkout: Checkout, label: String, boundary: turns::Boundary) {
         let Some(lane) = self.lane(&checkout.host) else {
             return;
         };
@@ -391,6 +420,7 @@ impl Checkpoints {
             .find(|job| job.checkout == checkout && matches!(job.request, Request::Capture { .. }))
         {
             job.request = Request::Capture { label };
+            job.boundary = boundary;
             return;
         }
         if lane.queue.len() >= QUEUE_LIMIT {
@@ -398,6 +428,7 @@ impl Checkpoints {
             return;
         }
         lane.queue.push_back(Job {
+            boundary,
             checkout,
             request: Request::Capture { label },
         });
@@ -410,6 +441,7 @@ impl Checkpoints {
             return;
         };
         let job = Job {
+            boundary: turns::Boundary::default(),
             checkout,
             request: Request::List,
         };
@@ -465,6 +497,7 @@ impl Checkpoints {
         view.restoring = true;
         view.error = None;
         let job = Job {
+            boundary: turns::Boundary::default(),
             checkout: view.checkout.clone(),
             request: Request::Restore { id },
         };
@@ -564,10 +597,19 @@ impl Checkpoints {
             .view
             .as_ref()
             .is_some_and(|view| view.checkout == job.checkout);
+        let tracked = self
+            .timeline
+            .as_ref()
+            .is_some_and(|(checkout, _)| checkout == &job.checkout);
         match answer {
             Answer::Captured(result) => match result {
                 Ok(Some(_)) if viewed => {
                     self.list(job.checkout);
+                    false
+                }
+                Ok(Some(_)) if tracked && !matches!(job.boundary, turns::Boundary::Start(_)) => {
+                    self.timeline = None;
+                    self.track(Some(job.checkout));
                     false
                 }
                 Ok(_) => false,
@@ -577,8 +619,11 @@ impl Checkpoints {
                 }
             },
             Answer::Listed(result) => {
+                if tracked && let Some((_, entries)) = &mut self.timeline {
+                    *entries = result.as_ref().cloned().unwrap_or_default();
+                }
                 let Some(view) = self.view.as_mut().filter(|_| viewed) else {
-                    return false;
+                    return tracked;
                 };
                 view.listing = match result {
                     Ok(list) => Listing::Ready(list),
@@ -605,6 +650,9 @@ impl Checkpoints {
                 true
             }
             Answer::Restored(result) => {
+                if tracked && !viewed {
+                    self.list(job.checkout.clone());
+                }
                 if let Some(view) = self.view.as_mut().filter(|_| viewed) {
                     view.restoring = false;
                     match &result {

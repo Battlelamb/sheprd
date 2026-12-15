@@ -30,6 +30,10 @@ pub enum Error {
     NoStateDirectory,
     #[error("Entry #{id} no longer exists")]
     NotFound { id: i64 },
+    #[error("Invalid pod exchange")]
+    PodExchange,
+    #[error("Invalid pod data: {0}")]
+    PodData(#[from] serde_json::Error),
     #[error(transparent)]
     Private(#[from] sheprd_client::private_file::Error),
     #[error("Entry #{id} already uses this name here")]

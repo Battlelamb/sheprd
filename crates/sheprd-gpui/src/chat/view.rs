@@ -118,45 +118,6 @@ fn text_ink(color: u32, background: u32) -> u32 {
 }
 
 impl SheprdWindow {
-    /// The configured reading width, or the entire available conversation
-    /// area, less a host's ruler on either side.
-    pub(super) fn chat_column(&self, content: impl IntoElement) -> Div {
-        self.chat_column_sized(content, false, None)
-    }
-
-    /// [`Self::chat_column`], filling the height it is given when `fill`, or
-    /// pinned to `height` while the long-form editor animates open or shut.
-    fn chat_column_sized(
-        &self,
-        content: impl IntoElement,
-        fill: bool,
-        height: Option<Pixels>,
-    ) -> Div {
-        let width = self.config.chat.max_width;
-        let ruler = self.chat_ruler().then_some(px(super::turns::MIN_GUTTER));
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            .when_some(ruler, Styled::px)
-            .when(fill, |column| column.flex_1().min_h_0())
-            .when_some(height, |column, height| column.flex_none().h(height))
-            .child(
-                div()
-                    .debug_selector(|| "chat-reading-column".into())
-                    .w_full()
-                    .min_w_0()
-                    .when(width != 0, |column| column.max_w(px(f32::from(width))))
-                    .when(fill || height.is_some(), |column| {
-                        column
-                            .flex()
-                            .flex_col()
-                            .when(height.is_some(), Styled::h_full)
-                    })
-                    .child(content),
-            )
-    }
-
     /// Messages use the terminal's configured size and follow its zoom controls.
     pub(in crate::chat) fn chat_text_size(&self) -> f32 {
         self.config.terminal.size
@@ -547,7 +508,8 @@ impl SheprdWindow {
                                     .child(entries)
                                     .children(self.chat_turns_probe(chat, cx))
                                     .children(self.render_chat_pinned(chat, cx))
-                                    .children(self.render_chat_jump(chat, cx)),
+                                    .children(self.render_chat_jump(chat, cx))
+                                    .children(self.render_turn_ruler(chat, cx)),
                             )
                             .child(chat.glide.watch(
                                 &chat.list,
@@ -582,13 +544,14 @@ impl SheprdWindow {
                                     .into_iter()
                                     .map(|content| self.chat_column(content)),
                             )
-                            .children(
-                                self.render_chat_completions(chat, cx)
-                                    .map(|content| self.chat_column(content)),
-                            )
                             .when(chat.input() != ChatInput::Terminal, |view| {
-                                let composer =
-                                    self.render_chat_composer(chat, docking, long_form_shown, cx);
+                                let composer = self.render_chat_composer(
+                                    chat,
+                                    docking,
+                                    bounds.size.height,
+                                    long_form_shown,
+                                    cx,
+                                );
                                 view.pb(self.backend_label_height())
                                     .child(self.chat_column_sized(
                                         composer,
@@ -966,6 +929,24 @@ impl SheprdWindow {
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)
+                    .when(self.has_turn_history(chat), |row| {
+                        let pane = pane_id.clone();
+                        row.child(
+                            button("chat-worktree-history")
+                                .aria_label(fl!("checkpoints-title"))
+                                .child(
+                                    svg()
+                                        .path("icons/refresh.svg")
+                                        .size(px(13.))
+                                        .text_color(rgb(theme.subtext())),
+                                )
+                                .tooltip(self.chat_hint(fl!("checkpoints-title")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_chat_history(&pane, window, cx);
+                                })),
+                        )
+                    })
                     .children(rail)
                     .child(terminal),
             )

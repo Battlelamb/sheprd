@@ -440,7 +440,22 @@ impl SheprdWindow {
                 }
             }
             None => {
-                // The original pane is gone: recover the draft into the current composer.
+                // The original pane is gone: recover the draft without clobbering
+                // an in-progress sign-in code field.
+                let asking_code = self
+                    .chats
+                    .pane(pane_id)
+                    .is_some_and(super::super::view::sign_in::wants_code);
+                if asking_code {
+                    if let Some(pane) = self.chats.pane_mut(pane_id) {
+                        let next = merge_recovered(pane.sign_in.held(), &item.text);
+                        pane.sign_in.set_held(next);
+                    }
+                    self.save_chat_draft(pane_id, cx);
+                    Drafts::remove(cx, &item.place);
+                    cx.notify();
+                    return;
+                }
                 let Some(input) = self
                     .chats
                     .pane(pane_id)
@@ -481,23 +496,39 @@ impl SheprdWindow {
         self.open_chat_draft(pane_id, &place, window, cx);
     }
 
-    /// Discards the draft at `place`, clearing its composer if attached in
-    /// this window so both the editor and the draft store stay in sync.
+    /// Discards the draft at `place`, clearing its composer (or held draft
+    /// while sign-in is asking for a code) if attached in this window so both
+    /// the editor and the draft store stay in sync.
     pub(in crate::chat) fn discard_chat_draft(&mut self, place: &Place, cx: &mut Context<Self>) {
         let attached = self.chats.panes().find_map(|pane| {
             let matches = self.chat_draft_place(&pane.target).as_ref() == Some(place);
-            matches
-                .then(|| pane.composer.clone())
-                .flatten()
-                .map(|composer| (pane.target.pane_id.clone(), composer))
+            matches.then(|| {
+                (
+                    pane.target.pane_id.clone(),
+                    super::super::view::sign_in::wants_code(pane),
+                    pane.composer.clone(),
+                )
+            })
         });
-        if let Some((pane_id, composer)) = attached {
-            composer.update(cx, |input, cx| input.clear(cx));
-            if let Some(pane) = self.chats.pane_mut(&pane_id) {
-                pane.send = pane.send_button("");
+        if let Some((pane_id, asking_code, composer)) = attached {
+            if asking_code {
+                // Keep whatever authentication code the user is typing in the
+                // composer, and clear only the held draft set aside for sign-in.
+                if let Some(pane) = self.chats.pane_mut(&pane_id) {
+                    pane.sign_in.clear_held();
+                    pane.draft_seen = None;
+                }
+                Drafts::remove(cx, place);
+            } else if let Some(composer) = composer {
+                composer.update(cx, |input, cx| input.clear(cx));
+                if let Some(pane) = self.chats.pane_mut(&pane_id) {
+                    pane.send = pane.send_button("");
+                }
+                // In case the stored draft was newer than `draft_seen`, ensure removal.
+                Drafts::remove(cx, place);
+            } else {
+                Drafts::remove(cx, place);
             }
-            // In case the stored draft was newer than `draft_seen`, ensure removal.
-            Drafts::remove(cx, place);
         } else {
             Drafts::remove(cx, place);
         }

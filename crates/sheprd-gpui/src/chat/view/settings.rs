@@ -212,9 +212,15 @@ impl SheprdWindow {
         let drafts = opening && menu == Menu::Drafts;
         let resume = menu == Menu::Resume;
         let suggestions = matches!(menu, Menu::Suggestions(_));
-        // Animated popovers keep their search field while they fade out.
+        // Animated popovers keep their field while they fade out.
         let keep_search = !opening && matches!(menu, Menu::Shortcuts | Menu::Drafts);
         let now = crate::motion::now();
+        if shortcuts {
+            pane.palette = Default::default();
+            pane.completion = 0;
+        } else if was_shortcuts {
+            pane.palette.dismissed = true;
+        }
         pane.menu = opening.then_some(menu);
         pane.shortcuts.set(shortcuts, now, false);
         pane.drafts_menu.set(drafts, now, false);
@@ -224,9 +230,7 @@ impl SheprdWindow {
                 // The menu draws the field's frame.
                 input.set_frameless(cx);
                 input.set_appearance(font, theme, cx);
-                if shortcuts {
-                    input.set_placeholder_with(|| fl!("chat-shortcuts-search"), cx);
-                } else if drafts {
+                if drafts {
                     input.set_placeholder_with(|| fl!("chat-drafts-search"), cx);
                 } else if suggestions {
                     input.set_placeholder_with(|| fl!("chat-suggestions-search"), cx);
@@ -237,7 +241,16 @@ impl SheprdWindow {
                 }
                 input
             });
-            let redraw = cx.observe(&input, |this, _, cx| this.redraw_terminal(cx));
+            let key = pane_id.to_owned();
+            let redraw = cx.subscribe(
+                &input,
+                move |this, _, _: &crate::search_input::Changed, cx| {
+                    if shortcuts && let Some(pane) = this.chats.pane_mut(&key) {
+                        pane.reset_palette_selection();
+                    }
+                    this.redraw_terminal(cx);
+                },
+            );
             (input, redraw)
         });
         let Some(pane) = self.chats.pane_mut(pane_id) else {
@@ -282,10 +295,10 @@ impl SheprdWindow {
             .composer
             .as_ref()
             .is_some_and(|input| input.read(cx).text().is_empty());
-        if matches!(menu, Menu::Resume | Menu::Suggestions(_)) && emptied {
+        if matches!(menu, Menu::Resume | Menu::Suggestions(_) | Menu::Setting(_)) && emptied {
             return;
         }
-        // Staging shortcuts into the composer keeps the shortcuts popover open
+        // Staging shortcuts into the composer keeps the palette open
         // while its search field holds focus.
         if menu == Menu::Shortcuts
             && pane
@@ -850,9 +863,11 @@ impl SheprdWindow {
         // Over the composer, whose foot holds the buttons that open it.
         div()
             .absolute()
-            .bottom(relative(1.))
+            .when(chat.long_form.open, |frame| frame.bottom(px(66.)))
+            .when(!chat.long_form.open, |frame| frame.bottom(relative(1.)))
             .left(px(12.))
-            .w(px(360.))
+            .right(px(12.))
+            .max_w(px(360.))
             .child(
                 div()
                     .id("chat-menu")

@@ -78,7 +78,10 @@ impl SheprdWindow {
             }))
     }
 
-    fn chat_hint(&self, hint: String) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    pub(super) fn chat_hint(
+        &self,
+        hint: String,
+    ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let hint = SharedString::from(hint);
         let (foreground, surface) = (self.theme.foreground, self.theme.surface);
         move |_, cx| {
@@ -471,7 +474,7 @@ impl SheprdWindow {
             .items_center()
             .gap(px(4.))
             .child(parts.attach)
-            .child(parts.shortcuts)
+            .child(parts.drafts)
             .child(
                 div()
                     .flex_1()

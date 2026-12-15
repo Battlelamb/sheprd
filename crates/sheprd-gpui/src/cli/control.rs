@@ -303,7 +303,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "checkpoint",
-        "Agent checkpoints of a checkout: list, take, diff, restore",
+        "Worktree history (list --json includes chat turn links), create, diff, restore",
     ),
     (
         "scripts",

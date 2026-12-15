@@ -182,6 +182,17 @@ fn rejects_invalid_settings() {
 
 #[test]
 fn features_keep_their_own_default_per_flag() -> anyhow::Result<()> {
+    assert!(!Config::default().features.virtual_pods);
+    assert!(
+        !Config::parse("[features]\nqa_menu = true")?
+            .features
+            .virtual_pods
+    );
+    assert!(
+        Config::parse("[features]\nvirtual_pods = true")?
+            .features
+            .virtual_pods
+    );
     assert!(Config::default().features.acp_chats, "ACP chats ship on");
     assert!(Config::parse("[features]")?.features.acp_chats);
     // Naming another flag leaves ACP chats on, and an explicit off still holds.

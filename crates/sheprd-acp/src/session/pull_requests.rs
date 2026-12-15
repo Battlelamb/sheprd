@@ -12,7 +12,8 @@ use std::{collections::VecDeque, path::PathBuf};
 use acp::v1 as wire;
 use serde_json::Value;
 use sheprd_chat_protocol::{
-    Change, EntryKind, MAX_PULL_REQUESTS, PullRequest, PullRequestAction, Rejection,
+    Change, EntryKind, MAX_PULL_REQUESTS, PullRequest, PullRequestAction, RailAction,
+    RailComponent, RailPanel, Rejection,
 };
 
 use super::{Session, Update};
@@ -160,11 +161,39 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    /// Records the pull requests a tool call `change` finished worked on,
+    /// Phone clients open the native PR view from the transcript's list.
+    /// Offering a merge there does not mean the agent edited or merged it.
+    pub(super) fn list_merge_targets(&mut self, panel: &RailPanel) -> Result<(), Rejection> {
+        let mut targets = Vec::new();
+        for component in &panel.body {
+            let RailComponent::Actions { buttons } = component else {
+                continue;
+            };
+            for button in buttons {
+                if let RailAction::MergePullRequest { url } = &button.action
+                    && let Some(pull) = PullRequest::parse(url)
+                    && self.transcript.pull_request(&pull).is_none()
+                    && !targets.iter().any(|known| pull.is(known))
+                {
+                    targets.push(pull);
+                }
+            }
+        }
+        if self.transcript.pull_requests.len() + targets.len() > MAX_PULL_REQUESTS {
+            return Err(Rejection::TooManyPullRequests);
+        }
+        for pull_request in targets {
+            self.emit(Change::PullRequest { pull_request });
+        }
+        Ok(())
+    }
+
+    /// Share the original command and folder between pod and PR observation.
+    /// Records the pull requests a completed tool call worked on,
     /// unless the transcript already has each with all it did and this
     /// turn already listed it ([`TurnPulls`]). A full list takes no more.
     /// One only read is listed when the chat does not have it at all.
-    pub(super) fn find_pull_requests(&mut self, change: &Change) {
+    pub(super) fn observe_tool(&mut self, change: &Change) {
         let (Change::Push { entry } | Change::Replace { entry }) = change else {
             return;
         };
@@ -182,6 +211,14 @@ impl<R: FnMut(Update)> Session<R> {
         let folder = kept
             .and_then(|kept| kept.folder.as_ref())
             .map_or_else(|| self.config.cwd.clone(), |own| self.config.cwd.join(own));
+        if self.turn.is_some()
+            && self.ready
+            && folder == self.config.cwd
+            && let Some(pod) = self.pod.as_mut()
+            && pod.recording
+        {
+            pod.observe(tool, kept.map(|kept| kept.command.as_str()));
+        }
         let repositories = &mut self.repositories;
         let found = crate::pull_requests::found(
             tool,

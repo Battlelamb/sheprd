@@ -254,3 +254,144 @@ fn closed_draft_recovers_into_composer_and_discard_removes_it(cx: &mut TestAppCo
         assert_eq!(view.chat_drafts.len(), 1);
     });
 }
+
+#[gpui::test]
+fn recovering_and_discarding_drafts_during_sign_in_use_the_held_message(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+
+    // Type an initial draft before sign-in asks for an API key.
+    cx.simulate_input("held draft");
+    poll(&view, &program, cx);
+    let (pane_id, current_place) = view.read_with(cx, |view, _| {
+        let pane_id = view.chats.panes().next().unwrap().target.pane_id.clone();
+        let endpoint = view.endpoints[view.selected_endpoint].id.clone();
+        (
+            pane_id.clone(),
+            Place::Herdr {
+                endpoint,
+                pane: pane_id,
+            },
+        )
+    });
+
+    // Enter sign-in asking for a code: `"held draft"` is set aside in `sign_in.held()`.
+    let mut auth_transcript = Transcript::new("Claude");
+    auth_transcript.status = Status::Idle;
+    auth_transcript.entries = vec![agent(1, "Hi.")];
+    auth_transcript.auth = Some(AuthPrompt {
+        agent: "codex".into(),
+        agent_name: "Codex".into(),
+        methods: vec![AuthOption {
+            id: "api_key".into(),
+            name: "Use API Key".into(),
+            description: None,
+            kind: AuthMethodKind::ApiKey,
+        }],
+        state: AuthState::InProgress {
+            method_id: "api_key".into(),
+            url: None,
+            user_code: None,
+            instructions: "Paste your API key".into(),
+            expects_code: true,
+            code_label: Some("API key".into()),
+        },
+    });
+    send(
+        &mut stream,
+        &ServerMessage::Snapshot {
+            cursor: cursor(1, 1),
+            transcript: Box::new(auth_transcript),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane(&pane_id).unwrap().sign_in.held() == "held draft"
+        })
+    });
+
+    // User types a secret code into the auth code field.
+    cx.simulate_input("sk-secret");
+    poll(&view, &program, cx);
+    assert_eq!(composer_text(&view, cx), "sk-secret");
+
+    // Seed a closed draft and recover it while sign-in is active.
+    let closed_place = Place::Herdr {
+        endpoint: view.read_with(cx, |view, _| {
+            view.endpoints[view.selected_endpoint].id.clone()
+        }),
+        pane: "gone-pane-signin".into(),
+    };
+    cx.update(|_, cx| {
+        Drafts::record_with_meta(
+            cx,
+            &closed_place,
+            "chat-old-signin",
+            "recovered thought",
+            None,
+            DraftMeta::default(),
+        );
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_chat_draft(&pane_id, &closed_place, window, cx);
+        });
+    });
+    poll(&view, &program, cx);
+
+    // Code field is untouched; held message received the recovered text; closed draft removed.
+    assert_eq!(composer_text(&view, cx), "sk-secret");
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.chats.pane(&pane_id).unwrap().sign_in.held(),
+            "held draft\n\nrecovered thought"
+        );
+        assert!(!view.chat_drafts.contains(&closed_place));
+    });
+
+    // Discarding the current chat's draft clears the held message, not the auth code.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.discard_chat_draft(&current_place, cx);
+        });
+    });
+    poll(&view, &program, cx);
+    assert_eq!(composer_text(&view, cx), "sk-secret");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.chats.pane(&pane_id).unwrap().sign_in.held(), "");
+        assert!(!view.chat_drafts.contains(&current_place));
+    });
+
+    // Ending sign-in must not bring back the discarded draft.
+    let mut done_transcript = Transcript::new("Claude");
+    done_transcript.status = Status::Idle;
+    done_transcript.entries = vec![agent(1, "Hi.")];
+    send(
+        &mut stream,
+        &ServerMessage::Snapshot {
+            cursor: cursor(1, 2),
+            transcript: Box::new(done_transcript),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane(&pane_id)
+                .unwrap()
+                .session
+                .transcript()
+                .auth
+                .is_none()
+        })
+    });
+    assert_eq!(composer_text(&view, cx), "");
+    view.read_with(cx, |view, _| {
+        assert!(!view.chat_drafts.contains(&current_place));
+    });
+}

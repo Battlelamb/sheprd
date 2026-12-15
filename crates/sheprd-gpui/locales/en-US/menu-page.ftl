@@ -11,7 +11,7 @@ menu-page-menu = Menu
 menu-page-update = Update
 menu-page-automations = Automations
 menu-page-move-pane-to-another-device = Move pane to another device
-menu-page-checkpoints = Checkpoints
+menu-page-checkpoints = Worktree history
 menu-page-go-to-symbol-or-file = Go to symbol or file
 menu-page-close = Close
 menu-page-create-cloud-machines = Create cloud machines
@@ -72,7 +72,6 @@ menu-page-tab = Tab
 menu-page-teleport = Teleport
 menu-page-themes = Themes
 menu-page-version-mismatch = Version mismatch
-menu-page-welcome-back = Welcome back
 menu-page-workspace = Workspace
 menu-page-trust-worktree-script = Trust worktree script
 # $provider is an AI service, such as Claude or Codex.

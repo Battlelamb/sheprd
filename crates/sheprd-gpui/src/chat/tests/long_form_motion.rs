@@ -95,3 +95,39 @@ fn chrome_opacity_and_height_lerp_are_clamped_and_monotonic() {
     // Expanded never shrinks below collapsed.
     assert_eq!(lerp_height(200., 100., 0.5), 200.);
 }
+
+#[test]
+fn folding_after_multiline_edits_targets_updated_collapsed_height() {
+    let start = Instant::now();
+    let mut editor = LongForm::default();
+    editor.body_height().set(800.);
+    editor.transcript_height().set(660.);
+    // Before opening: 1-line field (22px) inside 96px composer -> 74px fixed chrome.
+    editor.collapsed_height().set(96.);
+    editor.collapsed_field_height().set(22.);
+
+    editor.set_open(true, start, true);
+    let expanded = editor.expanded_height().get();
+    assert!(expanded > 500., "expanded={expanded}");
+
+    // User writes 6 lines (132px field) before folding -> target collapsed = 74 + 132 = 206px.
+    editor.adjust_collapsed_height(132.);
+    editor.set_open(false, start, false);
+    let near_end = editor
+        .animated_height(0.01)
+        .expect("height near end of close");
+    assert!(
+        (near_end - lerp_height(206., expanded, 0.01)).abs() < 0.01,
+        "close targets updated multiline height: {near_end}"
+    );
+
+    // Submitting clears back to 1 line (22px) -> target collapsed returns to 96px.
+    editor.adjust_collapsed_height(22.);
+    let empty_end = editor
+        .animated_height(0.01)
+        .expect("height near end of submit close");
+    assert!(
+        (empty_end - lerp_height(96., expanded, 0.01)).abs() < 0.01,
+        "submit close targets 1-line height: {empty_end}"
+    );
+}

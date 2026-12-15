@@ -121,7 +121,7 @@ impl ChatLayout for Cards {
             .child(
                 super::composer_foot(
                     parts.attach,
-                    parts.shortcuts,
+                    parts.drafts,
                     parts.settings,
                     parts.usage,
                     parts.send,

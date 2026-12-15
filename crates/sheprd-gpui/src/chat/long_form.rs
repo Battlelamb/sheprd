@@ -36,6 +36,9 @@ pub(crate) struct LongForm {
     transcript_height: Rc<Cell<f32>>,
     /// Passively measured height of the composer while collapsed.
     collapsed_height: Rc<Cell<f32>>,
+    /// Passively measured height of the text field inside the collapsed composer,
+    /// used to separate fixed chrome from field growth when folding back.
+    collapsed_field_height: Rc<Cell<f32>>,
     /// Passively measured or projected height of the composer while expanded.
     expanded_height: Rc<Cell<f32>>,
     /// The editor shows the draft rendered rather than its Markdown.
@@ -166,6 +169,22 @@ impl LongForm {
         self.collapsed_height.clone()
     }
 
+    pub(crate) fn collapsed_field_height(&self) -> Rc<Cell<f32>> {
+        self.collapsed_field_height.clone()
+    }
+
+    /// Updates the target collapsed height for a new natural field height so
+    /// folding after editing multi-line text lands without jumping.
+    pub(crate) fn adjust_collapsed_height(&self, field_height: f32) {
+        let collapsed = self.collapsed_height.get();
+        let prev_field = self.collapsed_field_height.get();
+        if collapsed > 0. && prev_field > 0. {
+            let chrome = (collapsed - prev_field).max(0.);
+            self.collapsed_height.set(chrome + field_height);
+            self.collapsed_field_height.set(field_height);
+        }
+    }
+
     pub(crate) fn expanded_height(&self) -> Rc<Cell<f32>> {
         self.expanded_height.clone()
     }
@@ -211,16 +230,32 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (open, input) = {
+            let Some(pane) = self.chats.pane(pane_id) else {
+                return;
+            };
+            (!pane.long_form.open, pane.composer.clone())
+        };
+        let min_field = self.chat_text_size() * 1.6;
+        let folded_field = (!open)
+            .then(|| {
+                input
+                    .as_ref()
+                    .map(|input| input.read(cx).natural_height(window).max(min_field))
+            })
+            .flatten();
+        let reduced = cx.reduce_motion();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
-        let open = !pane.long_form.open;
-        let reduced = cx.reduce_motion();
+        if let Some(field_height) = folded_field {
+            pane.long_form.adjust_collapsed_height(field_height);
+        }
         pane.long_form.set_open(open, crate::motion::now(), reduced);
         if open {
             pane.long_form.preview = false;
         }
-        let Some(input) = pane.composer.clone() else {
+        let Some(input) = input else {
             return;
         };
         let text = input.read(cx).text().to_owned();

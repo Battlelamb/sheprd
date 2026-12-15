@@ -70,7 +70,7 @@ struct PromptTitleRibbon: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-prompt-title")
         .accessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
-        .accessibilityValue(open ? "Expanded" : "Collapsed")
+        .accessibilityValue(open ? String(localized: "Expanded") : String(localized: "Collapsed"))
         .accessibilityHint(open ? "Hides the prompt" : "Shows the whole prompt")
     }
 
@@ -141,5 +141,74 @@ struct PromptPanelScrim: View {
             .transition(.opacity)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Close the prompt")
+    }
+}
+
+/// Full-width Liquid Glass ribbon directly under the navigation bar: gives the
+/// chat title and model line room to breathe. The prompts filter shows only
+/// as the selected toolbar button, so filtering adds nothing here.
+///
+/// A chat named after its latest prompt has a `PromptTitleRibbon` instead.
+struct ChatTitleRibbon: View {
+    let title: String
+    let subtitle: String
+    let favorite: FavoriteTarget?
+    let canOpenSession: Bool
+    let openSession: () -> Void
+    let toggleFavorite: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            session
+            if let favorite {
+                Button(action: toggleFavorite) {
+                    FavoriteStarIcon(favorite: favorite.favorite)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .haptic(.selection, trigger: favorite.favorite)
+                .accessibilityIdentifier("chat-favorite-button")
+                .accessibilityLabel(favorite.favorite ? "Remove from Favorites" : "Add to Favorites")
+                .accessibilityAddTraits(favorite.favorite ? .isSelected : [])
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .chatBarGlass(.rect(cornerRadius: 18))
+        .frame(maxWidth: ChatDocument.readableWidth + 40)
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
+    }
+
+    /// What VoiceOver reads for the session button: every line it shows,
+    /// or the title when it shows none.
+    static func sessionLabel(title: String, subtitle: String, fallback: String) -> String {
+        let lines = [title, subtitle].filter { !$0.isEmpty }
+        return lines.isEmpty ? fallback : lines.joined(separator: ", ")
+    }
+
+    private var session: some View {
+        Button(action: openSession) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chat-session-title")
+        .accessibilityLabel(Self.sessionLabel(title: title, subtitle: subtitle, fallback: title))
+        .disabled(!canOpenSession)
+        .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
     }
 }

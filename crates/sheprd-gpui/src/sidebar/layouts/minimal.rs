@@ -150,6 +150,14 @@ impl RowLayout for Minimal {
                 ),
                 row.label,
             )
+            .when_some(row.inline_host, |line, host| {
+                line.label(
+                    div().text_color(rgb(theme.muted)),
+                    host,
+                    parts::glyph_at(cx.font, cx.font.size),
+                    0.3,
+                )
+            })
         } else {
             configured(
                 row.label,

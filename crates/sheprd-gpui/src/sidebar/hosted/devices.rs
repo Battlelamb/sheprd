@@ -257,7 +257,13 @@ impl SheprdWindow {
                 });
             }
         }
-        let resolved = resolve_merged_projects(&flat_entries);
+        let mut resolved = resolve_merged_projects(&flat_entries);
+        if self.merge_hosts_hides_host() {
+            for meta in &mut resolved {
+                meta.show_host = false;
+                meta.show_backend = false;
+            }
+        }
 
         let none = HashSet::new();
         let mut rows = Vec::with_capacity(resolved.len());
@@ -511,12 +517,8 @@ impl SheprdWindow {
             map.insert("backend_label".into(), json!(meta.backend.short_label()));
             map.insert("project_id".into(), json!(meta.project_id));
             map.insert("project_name".into(), json!(meta.project_name));
-            if meta.show_host {
-                map.insert("show_host".into(), json!(true));
-            }
-            if meta.show_backend {
-                map.insert("show_backend".into(), json!(true));
-            }
+            map.insert("show_host".into(), json!(meta.show_host));
+            map.insert("show_backend".into(), json!(meta.show_backend));
             if meta.host_count > 1 {
                 map.insert("host_count".into(), json!(meta.host_count));
             }

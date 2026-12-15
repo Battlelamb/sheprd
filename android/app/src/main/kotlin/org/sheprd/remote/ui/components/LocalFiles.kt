@@ -14,6 +14,7 @@ import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.sheprd.model.TextFile
 import org.sheprd.model.VideoSource
 
 internal fun mimeFor(filename: String): String {
@@ -57,8 +58,13 @@ internal fun copyLocalFile(context: Context, file: File, displayName: String) {
     clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, displayName, uriFor(context, file)))
 }
 
-internal fun copyText(context: Context, label: String, text: String) {
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+/** Copies [text] to the system clipboard, returning false when too large or rejected by Binder. */
+internal fun copyText(context: Context, label: String, text: String): Boolean {
+    if (!TextFile.fitsClipboard(text)) return false
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+    return runCatching {
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    }.isSuccess
 }
 
 /**

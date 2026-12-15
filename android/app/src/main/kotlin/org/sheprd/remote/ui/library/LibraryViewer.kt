@@ -71,6 +71,7 @@ import org.sheprd.model.LibraryItem
 import org.sheprd.model.LibraryKind
 import org.sheprd.model.LibraryMerge
 import org.sheprd.model.LibraryText
+import org.sheprd.model.TextFile
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.LibraryController
 import org.sheprd.remote.data.LibraryFile
@@ -78,7 +79,9 @@ import org.sheprd.remote.ui.chat.HtmlPage
 import org.sheprd.remote.ui.chat.PictureDecoding
 import org.sheprd.remote.ui.chat.ZoomableBitmap
 import org.sheprd.remote.ui.chat.decodePicture
+import org.sheprd.remote.ui.components.TextFilePage
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.components.readTextFile
 import org.sheprd.remote.ui.design.ButtonRole
 import org.sheprd.remote.ui.design.LibraryPreview
 import org.sheprd.remote.ui.design.LibrarySource
@@ -115,6 +118,10 @@ internal fun LibraryViewer(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) { LibraryPage(entry, fleet, openChat, onDismiss) }
+        entry.item.kind == LibraryKind.FILE && !entry.item.purged && TextFile.isTextFile(entry.item.fileName) -> Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) { LibraryTextFile(entry, fleet, openChat, onDismiss) }
         else -> LibrarySheet(entry, fleet, openChat, onDismiss)
     }
 }
@@ -280,6 +287,61 @@ private fun LibraryPage(entry: LibraryEntry, fleet: FleetController, onOpenChat:
             ShowInChatButton(actions, Modifier.weight(1f))
         }
     }
+}
+
+@Composable
+private fun LibraryTextFile(
+    entry: LibraryEntry,
+    fleet: FleetController,
+    onOpenChat: (LibraryController.OpenChat) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val actions = rememberLibraryActions(entry, fleet, onOpenChat)
+    var text by remember(entry.id) { mutableStateOf<String?>(null) }
+    var problem by remember(entry.id) { mutableStateOf<String?>(null) }
+    var step by remember(entry.id) { mutableStateOf(LibraryWords.progress(0, 0)) }
+    LaunchedEffect(entry.id) {
+        fleet.library.files.withFile(entry, onProgress = { read, total -> step = LibraryWords.progress(read, total) }) { result ->
+            when {
+                result !is LibraryFile.Ready -> problem = LibraryWords.problem(entry.item, result)
+                else -> when (val decoded = readTextFile(result.file)) {
+                    is TextFile.Decoded.Ready -> text = decoded.text
+                    TextFile.Decoded.TooLarge -> problem = "This file is too large to show here. Save or open it instead."
+                    TextFile.Decoded.Binary -> problem = "This file isn’t plain UTF-8 text. Save or open it instead."
+                }
+            }
+        }
+    }
+    TextFilePage(
+        title = entry.item.name ?: entry.item.label,
+        filename = entry.item.fileName,
+        text = text,
+        onDismiss = onDismiss,
+        onShare = actions::share,
+        onOpenExternal = actions::openFile,
+        waiting = {
+            Column(
+                Modifier.padding(Tokens.Space.xxxl),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+            ) {
+                if (problem == null) CircularProgressIndicator()
+                Text(problem ?: step, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            }
+        },
+        footer = {
+            LibraryAbout(
+                actions,
+                MaterialTheme.colorScheme.onSurface,
+                MaterialTheme.colorScheme.onSurfaceVariant,
+                Modifier.padding(horizontal = Tokens.Space.xl, vertical = Tokens.Space.l),
+                titled = false,
+            ) {
+                LibraryButton("Save", Icons.Rounded.Download, actions, Modifier.weight(1f), onClick = actions::save)
+                ShowInChatButton(actions, Modifier.weight(1f))
+            }
+        },
+    )
 }
 
 /** A link, a file, a video, or a page that was purged: what it is and what can be done with it. */

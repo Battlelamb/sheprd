@@ -13,6 +13,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use std::{
+    borrow::Cow,
     fs::File,
     io::{self, Read, Write},
     path::PathBuf,
@@ -87,6 +88,22 @@ impl Document {
         Ok(())
     }
 
+    fn display_title(&self) -> Cow<'_, str> {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(stripped) = shared_filename(&name) {
+            return Cow::Owned(stripped.to_owned());
+        }
+        name
+    }
+
+    fn header_label(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(stripped) = shared_filename(&name) {
+            return stripped.to_owned();
+        }
+        self.path.display().to_string()
+    }
+
     pub(super) fn open(self, source: &SheprdWindow, cx: &mut Context<SheprdWindow>) {
         for handle in cx
             .windows()
@@ -106,7 +123,7 @@ impl Document {
                 return;
             }
         }
-        let title = self.path.file_name().unwrap_or_default().to_string_lossy();
+        let title = self.display_title().into_owned();
         let bounds = Bounds::centered(None, size(px(780.), px(580.)), cx);
         let options = crate::aux_window::options(bounds, size(px(400.), px(260.)), &title);
         let theme = source.theme.clone();
@@ -380,7 +397,7 @@ impl Render for Editor {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(self.document.path.display().to_string()),
+                            .child(self.document.header_label()),
                     )
                     .child(div().text_color(rgb(theme.subtext())).child(status))
                     .child(
@@ -430,6 +447,14 @@ impl Render for Editor {
             );
         crate::titlebar::frame(window, theme.active, false, root)
     }
+}
+
+/// Strips the leading `{uuid}-` prefix from a published `sheprd://file/` copy
+/// so the editor window shows the original filename.
+fn shared_filename(name: &str) -> Option<&str> {
+    let url = format!("sheprd://file/{name}");
+    sheprd_remote_control::app::shared_files::link_key(&url)?;
+    name.get(37..)
 }
 
 #[cfg(test)]
@@ -601,5 +626,48 @@ mod tests {
         editor.run_until_parked();
         assert_eq!(main.windows().len(), 2);
         assert_eq!(fs::read_to_string(&path).unwrap(), "first\nsecond");
+    }
+
+    #[test]
+    fn shared_file_title_strips_uuid_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("2593998d-e22d-4cb9-9784-ac478cb1e11f-Agents-report.txt");
+        fs::write(&path, "report\n").unwrap();
+        let doc = Document::read(path).unwrap();
+        assert_eq!(doc.display_title(), "Agents-report.txt");
+        assert_eq!(doc.header_label(), "Agents-report.txt");
+
+        let plain = dir.path().join("notes.txt");
+        fs::write(&plain, "plain\n").unwrap();
+        let plain_doc = Document::read(plain.clone()).unwrap();
+        assert_eq!(plain_doc.display_title(), "notes.txt");
+        assert_eq!(plain_doc.header_label(), plain.display().to_string());
+    }
+
+    #[gpui::test]
+    fn library_text_file_opens_directly_in_editor_window(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Agents-report.txt");
+        fs::write(&path, "1,293 benchmark records preserved.\n").unwrap();
+        let (view, main) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+        main.update(|_, cx| {
+            view.update(cx, |view, cx| view.open_library_file(path.clone(), cx));
+        });
+        main.run_until_parked();
+        assert!(main.opened_url().is_none());
+        let handle = main
+            .windows()
+            .into_iter()
+            .find_map(|handle| handle.downcast::<Editor>())
+            .unwrap();
+        main.update(|_, cx| {
+            let editor = handle.read(cx).unwrap();
+            assert_eq!(
+                editor.input.read(cx).text(),
+                "1,293 benchmark records preserved.\n"
+            );
+        });
     }
 }

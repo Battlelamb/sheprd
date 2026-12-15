@@ -66,7 +66,7 @@ public enum InlineMarkdown {
         if (text.hasPrefix("https://") || text.hasPrefix("sheprd://file/")),
            text.utf8.count <= 8192, !text.contains(where: \.isWhitespace),
            let url = URL(string: text),
-           VideoSource.isStream(url) || SharedFileLink(url).map({ VideoSource.isFile($0.filename) }) == true {
+           VideoSource.isStream(url) || SharedFileLink(url) != nil {
             var link = AttributedString(text)
             link.link = url
             return link

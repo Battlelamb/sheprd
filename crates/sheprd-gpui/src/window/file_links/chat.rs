@@ -55,32 +55,82 @@ fn preview(path: &Path, home: Option<&Path>, embedded: bool, attachment: bool) -
             .map(|image| Preview::Image(real, image));
     }
     if LocalFile::previews(&real, meta.len()) {
-        if !embedded {
+        if embedded {
+            let copy = crate::chat::page::attachment_preview(&real, meta.len()).ok()?;
+            return LocalFile::from_attachment(&copy, real, home)
+                .ok()
+                .map(Preview::Page);
+        }
+        if !is_text_document(&real) {
             return None;
         }
-        let copy = crate::chat::page::attachment_preview(&real, meta.len()).ok()?;
-        return LocalFile::from_attachment(&copy, real, home)
-            .ok()
-            .map(Preview::Page);
     }
-    let ext = real
+    if is_text_preview(&real, attachment) {
+        return Document::read(real).map(Preview::Text);
+    }
+    None
+}
+
+/// Text formats that can fall back to the text editor when the embedded browser
+/// is unavailable (unlike HTML or PDF, which belong to a browser or PDF viewer).
+fn is_text_document(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "md" | "markdown" | "xml"
+    )
+}
+
+fn is_text_preview(path: &Path, attachment: bool) -> bool {
+    let ext = path
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
     let prose = [
-        "txt", "text", "log", "csv", "tsv", "json", "jsonc", "yaml", "yml", "toml", "ini", "cfg",
-        "conf", "diff", "patch", "rst",
+        "cfg",
+        "conf",
+        "csv",
+        "diff",
+        "ini",
+        "json",
+        "jsonc",
+        "jsonl",
+        "log",
+        "markdown",
+        "md",
+        "ndjson",
+        "patch",
+        "properties",
+        "rst",
+        "text",
+        "toml",
+        "tsv",
+        "txt",
+        "xml",
+        "yaml",
+        "yml",
     ];
     let source = [
-        "", "c", "cc", "cpp", "cs", "css", "env", "go", "h", "hpp", "java", "js", "jsx", "kt",
-        "lock", "mjs", "proto", "py", "rs", "scss", "sh", "sql", "swift", "tex", "ts", "tsx",
-        "vue", "zig",
+        "", "bash", "bat", "c", "cc", "cjs", "cmake", "cpp", "cs", "css", "cxx", "dart", "env",
+        "erl", "ex", "exs", "fish", "ftl", "go", "gradle", "groovy", "h", "hh", "hpp", "hs",
+        "java", "js", "jsx", "kt", "kts", "less", "lock", "lua", "luau", "mjs", "ml", "mli", "nix",
+        "php", "pl", "proto", "ps1", "py", "r", "rb", "ron", "rs", "scala", "scss", "sh", "sql",
+        "svelte", "swift", "tex", "ts", "tsx", "vue", "zig", "zsh",
     ];
-    if prose.contains(&ext.as_str()) || (attachment && source.contains(&ext.as_str())) {
-        return Document::read(real).map(Preview::Text);
+    prose.contains(&ext.as_str()) || (attachment && source.contains(&ext.as_str()))
+}
+
+fn library_text(path: &Path) -> Option<Document> {
+    let real = real_path(path).ok()?;
+    let meta = real.metadata().ok()?;
+    if !meta.is_file() || executable(&meta) || !is_text_preview(&real, true) {
+        return None;
     }
-    None
+    Document::read(real)
 }
 
 impl SheprdWindow {
@@ -167,6 +217,37 @@ impl SheprdWindow {
         })
         .detach();
     }
+
+    /// Opens a file fetched from the Library: small UTF-8 text files open
+    /// directly inside Sheprd's text window, and everything else falls back to
+    /// the system opener.
+    pub(crate) fn open_library_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let fallback = path.clone();
+        let found = cx.background_spawn(async move { library_text(&path) });
+        cx.spawn(async move |this, cx| {
+            let document = found.await;
+            let _ = this.update(cx, |this, cx| match document {
+                Some(document) => document.open(this, cx),
+                None => {
+                    let Some(path) = fallback.to_str() else {
+                        return;
+                    };
+                    this.open_file_link(
+                        FileLink {
+                            path: path.to_owned(),
+                            line: None,
+                            pane_id: String::new(),
+                            cwd: None,
+                            explicit: true,
+                        },
+                        false,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
 }
 
 #[cfg(test)]
@@ -230,6 +311,22 @@ mod tests {
             preview(&path, None, true, true),
             Some(Preview::Text(_))
         ));
+    }
+
+    #[test]
+    fn markdown_and_xml_fall_back_to_text_when_embedded_browser_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["report.md", "notes.markdown", "feed.xml", "records.jsonl"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "hello\n").unwrap();
+            assert!(
+                matches!(preview(&path, None, false, true), Some(Preview::Text(_))),
+                "{name}"
+            );
+        }
+        let html = dir.path().join("page.html");
+        std::fs::write(&html, "<h1>Hi</h1>").unwrap();
+        assert!(preview(&html, None, false, true).is_none());
     }
 
     #[cfg(unix)]

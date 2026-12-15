@@ -120,6 +120,7 @@ import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.AnswerCard
 import org.sheprd.remote.ui.design.ComposerAction
 import org.sheprd.remote.ui.design.WorkingOrbit
+import org.sheprd.remote.ui.design.rememberReduceMotion
 import org.sheprd.remote.ui.theme.SheprdColors
 
 private data class ChatScreenMeta(
@@ -484,12 +485,11 @@ fun ChatScreen(
         }
     }
 
-    // The latest prompt pins over the chat once scrolled above it, unless the title only repeats
-    // its start: that title opens a panel with the whole prompt instead, as on iOS.
+    // Pin the prompt of whichever response is currently scrolled into view so a single tap
+    // jumps straight back to its start, across turns and even when the title repeats the prompt.
     val latestPromptIndex = remember(flatItems) { flatItems.indexOfLast { it is ChatListItem.Prompt } }
-    val latestPrompt = (flatItems.getOrNull(latestPromptIndex) as? ChatListItem.Prompt)?.text
-    val promptAbove by remember(latestPromptIndex) {
-        derivedStateOf { latestPromptIndex >= 0 && listState.firstVisibleItemIndex > latestPromptIndex }
+    val stickyPrompt by remember(flatItems) {
+        derivedStateOf { ChatTitle.stickyPrompt(flatItems, listState.firstVisibleItemIndex) }
     }
     val ribbonLine = transcript?.let { tr ->
         val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
@@ -501,13 +501,17 @@ fun ChatScreen(
     // Read from the transcript, not the rows still being laid out, so the bar opens settled.
     val lastPromptText = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
     val titlePrompt = remember(title, lastPromptText) { lastPromptText?.takeIf { ChatTitle.repeats(title, it) } }
-    val promptVisible = !hideSessionRibbon && !promptsOnly && promptAbove && latestPrompt != null && titlePrompt == null
     var showPromptPanel by remember(key) { mutableStateOf(false) }
     LaunchedEffect(titlePrompt == null) { if (titlePrompt == null) showPromptPanel = false }
     var topBarHeight by remember { mutableIntStateOf(0) }
-    fun revealLatestPrompt() {
-        if (latestPromptIndex >= 0) scope.launch { listState.animateScrollToItem(latestPromptIndex) }
+    val reduceMotion = rememberReduceMotion()
+    fun revealPrompt(index: Int) {
+        if (index < 0) return
+        scope.launch {
+            if (reduceMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+        }
     }
+    fun revealLatestPrompt() = revealPrompt(latestPromptIndex)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
@@ -797,14 +801,13 @@ fun ChatScreen(
                         }
                     }
                 }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = promptVisible,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
+                PinnedPromptBanner(
+                    prompt = stickyPrompt,
+                    visible = !promptsOnly && !showPromptPanel,
+                    onReveal = { revealPrompt(it.index) },
                     modifier = Modifier.align(Alignment.TopCenter),
-                ) {
-                    latestPrompt?.let { prompt -> PinnedPromptCard(prompt, ::revealLatestPrompt) }
-                }
+                    resetKey = key,
+                )
                 if (transcript != null) {
                     JumpToLatestFab(
                         listState = listState,

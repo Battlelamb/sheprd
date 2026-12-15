@@ -552,13 +552,24 @@ fn push_linked_text(content: &mut Vec<Inline>, text: &str, style: &Style) {
             .trim_end_matches(char::is_whitespace)
             .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '"', '>'])
             .len();
-        let found = token[..end].match_indices("http").find_map(|(start, _)| {
-            let candidate = &token[start..end];
-            (candidate.len() <= crate::release_notes::MAX_URL)
-                .then(|| crate::release_notes::bare_url(candidate))
-                .flatten()
-                .map(|url| (start, url))
-        });
+        let found = token[..end]
+            .match_indices("http")
+            .find_map(|(start, _)| {
+                let candidate = &token[start..end];
+                (candidate.len() <= crate::release_notes::MAX_URL)
+                    .then(|| crate::release_notes::bare_url(candidate))
+                    .flatten()
+                    .map(|url| (start, url))
+            })
+            .or_else(|| {
+                token[..end]
+                    .match_indices("sheprd://file/")
+                    .find_map(|(start, _)| {
+                        let candidate = &token[start..end];
+                        sheprd_remote_control::app::shared_files::link_key(candidate)
+                            .map(|_| (start, candidate))
+                    })
+            });
         if let Some((start, url)) = found {
             push_text(content, &token[..start], style);
             let mut linked = style.clone();

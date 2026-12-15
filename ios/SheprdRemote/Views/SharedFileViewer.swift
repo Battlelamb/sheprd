@@ -3,6 +3,7 @@ import Combine
 import QuickLook
 import SheprdRemoteCore
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// Own the downloaded copy for exactly as long as the viewer needs it.
@@ -49,6 +50,8 @@ struct SharedFileViewer: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var download: PreviewFile?
+    @State private var textPreview: TextFile.Decoded?
+    @State private var copied = false
     @State private var problem: String?
     @State private var attempt = 0
 
@@ -62,6 +65,8 @@ struct SharedFileViewer: View {
                 } else if let download {
                     if VideoSource.isFile(source.filename) || UTType(filenameExtension: download.url.pathExtension)?.conforms(to: .movie) == true {
                         MoviePreview(url: download.url)
+                    } else if case let .ready(text) = textPreview {
+                        TextFilePreview(text: text, filename: source.filename)
                     } else if FilePreview.canShow(download) {
                         FilePreview(file: download)
                     } else {
@@ -87,12 +92,26 @@ struct SharedFileViewer: View {
                 if case let .web(url) = source {
                     ToolbarItem(placement: .primaryAction) { ShareLink(item: url) }
                 } else if let download {
+                    if case let .ready(text) = textPreview {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                                UIPasteboard.general.string = text
+                                copied = true
+                                Feedback.shared.touch(.tap)
+                                Task {
+                                    try? await Task.sleep(for: .seconds(2))
+                                    copied = false
+                                }
+                            }
+                        }
+                    }
                     ToolbarItem(placement: .primaryAction) { ShareLink(item: download.url) }
                 }
             }
         }
         .task(id: attempt) {
             problem = nil
+            textPreview = nil
             do {
                 let copy: PreviewFile
                 switch source {
@@ -112,7 +131,9 @@ struct SharedFileViewer: View {
                         return try PreviewFile(temporary: url, filename: name)
                     }
                 }
+                let decoded = TextFile.isTextFile(source.filename) ? await TextFilePreview.load(copy.url) : nil
                 try Task.checkCancellation()
+                textPreview = decoded
                 download = copy
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }

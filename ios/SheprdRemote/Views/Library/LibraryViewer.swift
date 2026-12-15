@@ -188,6 +188,7 @@ private struct LibraryPage: View {
     let entry: LibraryEntry
     let downloads: LibraryDownloads
     let show: (LibraryDestination) -> Void
+    @State private var textPreview: TextFile.Decoded?
     @State private var code: String?
 
     var body: some View {
@@ -224,6 +225,7 @@ private struct LibraryFile: View {
     let entry: LibraryEntry
     let downloads: LibraryDownloads
     let show: (LibraryDestination) -> Void
+    @State private var textPreview: TextFile.Decoded?
 
     var body: some View {
         Group {
@@ -252,10 +254,22 @@ private struct LibraryFile: View {
         .task { await load() }
     }
 
+    private func displayFilename(_ file: PreviewFile) -> String {
+        if let name = entry.item.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return file.url.lastPathComponent
+    }
+
     @ViewBuilder
     private func preview(_ file: PreviewFile) -> some View {
+        let filename = displayFilename(file)
         if entry.item.isVideo {
             MoviePreview(url: file.url)
+        } else if case let .ready(text) = textPreview {
+            TextFilePreview(text: text, filename: filename)
+        } else if TextFile.isTextFile(filename), textPreview == nil {
+            ProgressView("Opening file…")
         } else if FilePreview.canShow(file) {
             FilePreview(file: file)
         } else {
@@ -265,12 +279,20 @@ private struct LibraryFile: View {
     }
 
     private func copy(_ file: PreviewFile) {
+        if case let .ready(text) = textPreview {
+            UIPasteboard.general.string = text
+            return
+        }
         guard let provider = NSItemProvider(contentsOf: file.url) else { return }
         UIPasteboard.general.itemProviders = [provider]
     }
 
     private func load() async {
         await downloads.load(entry, fleet: model.fleet)
+        guard let file = downloads.file(entry.id) else { return }
+        if TextFile.isTextFile(displayFilename(file)) {
+            textPreview = await TextFilePreview.load(file.url)
+        }
     }
 }
 
@@ -376,6 +398,7 @@ private struct LibraryDetails: View {
     let entry: LibraryEntry
     let downloads: LibraryDownloads
     let show: (LibraryDestination) -> Void
+    @State private var textPreview: TextFile.Decoded?
     @State private var saving = Saving.idle
     @State private var problem: String?
     @State private var exporting = false

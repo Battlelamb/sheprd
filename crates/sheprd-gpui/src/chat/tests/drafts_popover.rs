@@ -458,3 +458,65 @@ fn recovering_a_closed_draft_past_the_size_limit_keeps_the_source_draft(cx: &mut
         );
     });
 }
+
+#[gpui::test]
+fn recovering_at_max_drafts_does_not_evict_an_unrelated_draft(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+
+    let pane_id = view.read_with(cx, |view, _| {
+        view.chats.panes().next().unwrap().target.pane_id.clone()
+    });
+    let endpoint_id = view.read_with(cx, |view, _| {
+        view.endpoints[view.selected_endpoint].id.clone()
+    });
+
+    // Fill all MAX_DRAFTS (64) slots with closed drafts; slot 0 is oldest, slot 30 is recovered.
+    let mut places = Vec::new();
+    cx.update(|_, cx| {
+        for index in 0..crate::chat::drafts::MAX_DRAFTS {
+            let place = Place::Herdr {
+                endpoint: endpoint_id.clone(),
+                pane: format!("closed-pane-{index}"),
+            };
+            Drafts::record_with_meta(
+                cx,
+                &place,
+                &format!("chat-{index}"),
+                &format!("draft number {index}"),
+                None,
+                DraftMeta::default(),
+            );
+            places.push(place);
+        }
+    });
+    poll(&view, &program, cx);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.chat_drafts.len()),
+        crate::chat::drafts::MAX_DRAFTS
+    );
+
+    let oldest = places[0].clone();
+    let chosen = places[30].clone();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_chat_draft(&pane_id, &chosen, window, cx);
+        });
+    });
+    poll(&view, &program, cx);
+
+    assert_eq!(composer_text(&view, cx), "draft number 30");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.chat_drafts.len(), crate::chat::drafts::MAX_DRAFTS);
+        assert!(
+            view.chat_drafts.contains(&oldest),
+            "oldest unrelated draft must not be evicted"
+        );
+        assert!(
+            !view.chat_drafts.contains(&chosen),
+            "recovered source slot should be freed"
+        );
+    });
+}

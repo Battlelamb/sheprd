@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 /// Drafts kept; the least recently edited go first beyond this.
-const MAX_DRAFTS: usize = 64;
+pub(super) const MAX_DRAFTS: usize = 64;
 /// Bytes of one draft's text; a longer one keeps its beginning.
-pub(super) const MAX_TEXT_BYTES: usize = 32 * 1024;
+const MAX_TEXT_BYTES: usize = 32 * 1024;
 /// Bytes of a host, pane, or chat id. A longer one keeps no draft.
 const MAX_FIELD_BYTES: usize = 1024;
 /// Bytes of a display label saved with a draft.
@@ -405,12 +405,60 @@ impl Drafts {
             .unwrap_or_default()
     }
 
-    /// Whether the draft store holds `text` in full (without truncation) for
-    /// `chat` at `place`.
-    pub(super) fn has_exact(cx: &App, place: &Place, chat: &str, text: &str) -> bool {
-        cx.try_global::<Self>()
-            .and_then(|drafts| drafts.text(place, chat))
-            .is_some_and(|(stored, _)| stored == text)
+    /// Atomically moves `source` into `dest_place` with `text` when `text` can
+    /// be persisted in full, freeing `source`'s slot before saving so recovery
+    /// at [`MAX_DRAFTS`] never evicts an unrelated draft. If `text` would be
+    /// truncated or `dest_place`/`chat` is invalid, `source` is kept intact.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn recover_into(
+        cx: &mut App,
+        source: &Place,
+        dest_place: &Place,
+        dest_chat: &str,
+        text: &str,
+        seen: Seen,
+        meta: DraftMeta,
+    ) -> Seen {
+        let can_persist_full = text.len() <= MAX_TEXT_BYTES
+            && !text.trim().is_empty()
+            && dest_place.valid()
+            && !dest_chat.is_empty()
+            && dest_chat.len() <= MAX_FIELD_BYTES;
+        if !can_persist_full {
+            return Self::record_with_meta(cx, dest_place, dest_chat, text, seen, meta);
+        }
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        let held = cx
+            .global_mut::<Self>()
+            .move_draft(source, dest_place, dest_chat, text, seen, meta);
+        Self::save_soon(cx);
+        held
+    }
+
+    fn move_draft(
+        &mut self,
+        source: &Place,
+        dest_place: &Place,
+        dest_chat: &str,
+        text: &str,
+        seen: Seen,
+        meta: DraftMeta,
+    ) -> Seen {
+        let removed_source = if source != dest_place {
+            let before = self.drafts.len();
+            self.drafts.retain(|draft| draft.place != *source);
+            self.drafts.len() != before
+        } else {
+            false
+        };
+        let held = self.set_with_meta(dest_place, dest_chat, text, seen, meta);
+        if removed_source {
+            self.refresh_marks();
+            self.dirty = true;
+        }
+        held
     }
 
     /// Removes the draft at `place`, scheduling a write if one was removed.

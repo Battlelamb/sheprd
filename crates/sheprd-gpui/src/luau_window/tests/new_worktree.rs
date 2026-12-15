@@ -143,10 +143,57 @@ fn one_window_per_session_closes_with_its_form() {
 }
 
 #[test]
+fn the_native_header_replaces_the_system_title_without_covering_the_form() {
+    use moonframe::moonframe_core::{Titlebar, WindowState};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    workspace.set_host("sheprd_new_worktree", data(&state()));
+    for (titlebar, height) in [
+        (Titlebar::Hidden, crate::titlebar::HEIGHT),
+        (Titlebar::System, 0.),
+    ] {
+        workspace.set_mod_window(
+            "new_worktree",
+            Some(WindowState {
+                titlebar,
+                ..Default::default()
+            }),
+        );
+        workspace.flush();
+        let slot = workspace.slot("new_worktree").unwrap();
+        let sizing = slot.meta().unwrap().window.unwrap();
+        assert_eq!(sizing.titlebar, Titlebar::Hidden);
+        assert_eq!(sizing.traffic_lights, Some((9., 9.)));
+        assert_eq!(
+            sizing.min_size,
+            Some((720., 500. + crate::titlebar::HEIGHT))
+        );
+        assert_eq!(sizing.size, sizing.min_size);
+        let Some(Node::Stack(dialog)) = slot.view() else {
+            panic!("missing dialog: {:?}", slot.error());
+        };
+        let Node::Stack(bar) = &dialog.children[0] else {
+            panic!("missing header");
+        };
+        assert_eq!(bar.frame.height, Some(height));
+        assert!(
+            matches!(bar.children.as_slice(), [Node::View(view)] if view.name == "worktree_window" && view.id == "header")
+        );
+    }
+}
+
+#[test]
 fn tabs_and_footer_buttons_grow_with_ui_font_and_share_control_scale() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
     let mut form = state();
+    workspace.set_host(
+        "sheprd_theme",
+        data(&serde_json::json!({
+            "active": "#dedede", "surface": "#eeeeee", "accent": "#990099"
+        })),
+    );
     for armed in [true, false] {
         form["armed"] = armed.into();
         workspace.set_host("sheprd_new_worktree", data(&form));
@@ -163,10 +210,15 @@ fn tabs_and_footer_buttons_grow_with_ui_font_and_share_control_scale() {
             panic!("missing tab track");
         };
         assert_eq!(tab_track.children.len(), 5);
-        for tab in &tab_track.children {
+        assert!(tab_track.look.style.background.is_some());
+        assert!(tab_track.look.style.border.is_none());
+        for (index, tab) in tab_track.children.iter().enumerate() {
             let Node::Stack(segment) = tab else {
                 panic!("expected segmented tab row, got {tab:?}");
             };
+            let style = &segment.look.style;
+            assert_eq!(style.background.is_some(), index == 0);
+            assert!(style.border.is_none() && style.shadow.is_none());
             // Padding-driven height so larger supported UI fonts never clip.
             assert_eq!(segment.frame.height, None);
             assert_eq!(segment.look.style.padding.top, Some(4.));

@@ -94,11 +94,9 @@ impl Parser {
                     None,
                     string(block, "thinking").unwrap_or_default(),
                 ),
-                Some("tool_use") => out.push(
-                    EventKind::ToolCall,
-                    string(block, "name"),
-                    &text_of(&block["input"], out.redactor),
-                ),
+                Some("tool_use") => {
+                    out.push_tool_call(string(block, "name"), &block["input"]);
+                }
                 _ => {}
             }
         }

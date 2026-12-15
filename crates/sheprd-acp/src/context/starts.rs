@@ -129,15 +129,6 @@ fn same_worktree(my_root: &str, other_folder: &str) -> bool {
     if my_root.is_empty() {
         return false;
     }
-    let other = normalize_folder(other_folder);
-    if other.is_empty() {
-        return false;
-    }
-    other == my_root
-        || other
-            .strip_prefix(my_root)
-            .is_some_and(|rest| rest.starts_with('/'))
-        || my_root
-            .strip_prefix(&other)
-            .is_some_and(|rest| rest.starts_with('/'))
+    let other_root = worktree_root(other_folder);
+    !other_root.is_empty() && other_root == my_root
 }

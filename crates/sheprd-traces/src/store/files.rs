@@ -5,12 +5,12 @@ use crate::{Result, Session};
 use rusqlite::{params, params_from_iter};
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Active-session recency window, matching `overlap.rs` (15 minutes).
 const ACTIVE_WINDOW_MS: i64 = 15 * 60_000;
-/// Most recent tool-call events inspected per session so attribution stays bounded.
-const MAX_TOOL_EVENTS_PER_SESSION: i64 = 500;
+/// Most recent tool/result events inspected per session so attribution stays bounded.
+const MAX_EVENTS_PER_SESSION: i64 = 1000;
 /// Most sessions scanned in one worktree attribution query.
 const MAX_WORKTREE_SESSIONS: usize = 64;
 
@@ -21,6 +21,9 @@ pub struct FileActivityQuery<'a> {
     pub host_id: Option<&'a str>,
     /// Checkout or worktree directory to inspect (matches exact or child `cwd`).
     pub root: &'a str,
+    /// Caller's home directory, used to resolve `~`-redacted paths back to
+    /// checkout-relative paths without weakening redaction in the index.
+    pub home: Option<&'a str>,
     /// Optional paths (relative to `root` or absolute) to filter touched files by.
     pub paths: &'a [String],
     /// Unix milliseconds lower bound on session activity (`updated_at` / `started_at`).
@@ -38,7 +41,7 @@ pub struct FileTouch {
     pub path: String,
     /// Most recent mutating tool that touched `path`.
     pub tool: String,
-    /// Number of mutating tool calls in the session that touched `path`.
+    /// Number of non-failed mutating tool calls in the session that touched `path`.
     pub edits: usize,
     /// Unix milliseconds of the most recent edit, when timestamped.
     pub last_at: Option<i64>,
@@ -67,10 +70,14 @@ impl Store {
         if root.is_empty() {
             return Ok(Vec::new());
         }
+        let home = query
+            .home
+            .map(normalize_dir)
+            .filter(|dir| !dir.is_empty() && dir != "/");
         let filters: Vec<String> = query
             .paths
             .iter()
-            .filter_map(|raw| normalize_target(raw, &root, &root))
+            .filter_map(|raw| normalize_target(raw, &root, &root, home.as_deref()))
             .collect();
         let limit = query.limit.clamp(1, MAX_WORKTREE_SESSIONS);
         let scan_limit = if filters.is_empty() {
@@ -87,7 +94,8 @@ impl Store {
                 .map(normalize_dir)
                 .filter(|dir| !dir.is_empty())
                 .unwrap_or_else(|| root.clone());
-            let mut touches = self.session_file_touches(&session.id, &base, &root)?;
+            let mut touches =
+                self.session_file_touches(&session.id, &base, &root, home.as_deref())?;
             if !filters.is_empty() {
                 touches.retain(|touch| {
                     filters
@@ -153,37 +161,47 @@ impl Store {
         session_id: &str,
         session_cwd: &str,
         root: &str,
+        home: Option<&str>,
     ) -> Result<Vec<FileTouch>> {
+        // Read the most recent tool calls and their outcomes in chronological
+        // order so failed tool calls (`error`) are excluded rather than
+        // credited as successful file edits.
         let mut statement = self.connection.prepare_cached(
-            "SELECT at, tool, text FROM events
-             WHERE session_id = ?1 AND kind = 'tool_call' AND tool IS NOT NULL
-             ORDER BY seq DESC LIMIT ?2",
+            "SELECT kind, at, tool, text FROM (
+                 SELECT seq, kind, at, tool, text FROM events
+                 WHERE session_id = ?1
+                   AND kind IN ('tool_call', 'tool_result', 'error', 'user')
+                 ORDER BY seq DESC LIMIT ?2
+             ) ORDER BY seq ASC",
         )?;
-        let rows =
-            statement.query_map(params![session_id, MAX_TOOL_EVENTS_PER_SESSION], |row| {
-                Ok((
-                    row.get::<_, Option<i64>>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
+        let rows = statement.query_map(params![session_id, MAX_EVENTS_PER_SESSION], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+
+        struct PendingCall {
+            at: Option<i64>,
+            tool: String,
+            paths: Vec<String>,
+        }
+
         let mut by_path: BTreeMap<String, FileTouch> = BTreeMap::new();
-        for row in rows {
-            let (at, tool, text) = row?;
-            let raw_paths = extract_edited_paths(&tool, &text);
-            if raw_paths.is_empty() {
-                continue;
-            }
-            for raw in raw_paths {
-                let Some(path) = normalize_target(&raw, session_cwd, root) else {
+        let mut pending: VecDeque<PendingCall> = VecDeque::new();
+        let record_call = |by_path: &mut BTreeMap<String, FileTouch>, call: PendingCall| {
+            for raw in call.paths {
+                let Some(path) = normalize_target(&raw, session_cwd, root, home) else {
                     continue;
                 };
                 match by_path.get_mut(&path) {
                     Some(entry) => {
                         entry.edits += 1;
-                        if at > entry.last_at {
-                            entry.last_at = at;
-                            entry.tool = tool.clone();
+                        if call.at > entry.last_at {
+                            entry.last_at = call.at;
+                            entry.tool = call.tool.clone();
                         }
                     }
                     None => {
@@ -191,15 +209,51 @@ impl Store {
                             path.clone(),
                             FileTouch {
                                 path,
-                                tool: tool.clone(),
+                                tool: call.tool.clone(),
                                 edits: 1,
-                                last_at: at,
+                                last_at: call.at,
                             },
                         );
                     }
                 }
             }
+        };
+
+        for row in rows {
+            let (kind, at, tool, text) = row?;
+            match kind.as_str() {
+                "tool_call" => {
+                    let tool_name = tool.unwrap_or_default();
+                    let paths = extract_edited_paths(&tool_name, &text);
+                    pending.push_back(PendingCall {
+                        at,
+                        tool: tool_name,
+                        paths,
+                    });
+                }
+                "tool_result" => {
+                    if let Some(call) = pending.pop_front() {
+                        record_call(&mut by_path, call);
+                    }
+                }
+                "error" => {
+                    // Drop the corresponding pending tool call so failed edits
+                    // are not reported as changes to the file.
+                    let _ = pending.pop_front();
+                }
+                "user" => {
+                    while let Some(call) = pending.pop_front() {
+                        record_call(&mut by_path, call);
+                    }
+                }
+                _ => {}
+            }
         }
+        // Keep in-flight tool calls whose result has not been logged yet.
+        while let Some(call) = pending.pop_front() {
+            record_call(&mut by_path, call);
+        }
+
         let mut touches: Vec<FileTouch> = by_path.into_values().collect();
         touches.sort_by(|a, b| b.last_at.cmp(&a.last_at).then_with(|| a.path.cmp(&b.path)));
         Ok(touches)
@@ -322,15 +376,23 @@ fn parse_json_string_prefix(text: &str) -> Option<(String, usize)> {
 }
 
 fn extract_apply_patch_paths(patch: &str, out: &mut Vec<String>) {
-    for line in patch.lines() {
+    // Handle both raw patches (`\n`) and truncated JSON-encoded patches (`\\n`).
+    let normalized = if patch.trim_start().starts_with('{') && patch.contains("\\n") {
+        patch.replace("\\n", "\n")
+    } else {
+        patch.to_owned()
+    };
+    for line in normalized.lines() {
+        let trimmed = line.trim_start_matches(['"', '{', ' ']);
         for prefix in [
             "*** Update File: ",
             "*** Add File: ",
             "*** Delete File: ",
             "*** Move to: ",
         ] {
-            if let Some(rest) = line.strip_prefix(prefix) {
-                push_unique(out, rest);
+            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                let cleaned = rest.trim_end_matches(['"', '}', ',', '\r']);
+                push_unique(out, cleaned);
             }
         }
     }
@@ -345,12 +407,27 @@ fn normalize_dir(raw: &str) -> String {
     }
 }
 
-fn normalize_target(raw: &str, session_cwd: &str, root: &str) -> Option<String> {
+fn normalize_target(
+    raw: &str,
+    session_cwd: &str,
+    root: &str,
+    home: Option<&str>,
+) -> Option<String> {
     let replaced = raw.trim().replace('\\', "/");
     if replaced.is_empty() {
         return None;
     }
-    let combined = if is_absolute(&replaced) {
+    let combined = if replaced == "~" {
+        match home {
+            Some(home) => home.to_owned(),
+            None => return Some("~".to_owned()),
+        }
+    } else if let Some(rest) = replaced.strip_prefix("~/") {
+        match home {
+            Some(home) => format!("{home}/{rest}"),
+            None => return Some(format!("~/{}", normalize_lexical(rest))),
+        }
+    } else if is_absolute(&replaced) {
         replaced
     } else if session_cwd == "/" {
         format!("/{replaced}")

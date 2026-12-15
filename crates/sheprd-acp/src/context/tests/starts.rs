@@ -77,6 +77,22 @@ fn starts_in_the_same_worktree_are_marked_for_coordination() {
         .before_prompt(None, "Unrelated work in another worktree")
         .unwrap();
     assert!(!note.contains("[same worktree]"), "{note}");
+
+    // A chat in a parent folder or a nested separate Git repo must not be marked
+    // as sharing this worktree.
+    let nested_repo = repo.join("vendor/nested-repo");
+    std::fs::create_dir_all(nested_repo.join(".git")).unwrap();
+    let mut parent = chat(&state, &dir.path().display().to_string());
+    let parent_note = parent
+        .before_prompt(None, "Check parent directory layout")
+        .unwrap();
+    assert!(!parent_note.contains("[same worktree]"), "{parent_note}");
+
+    let mut nested_chat = chat(&state, &nested_repo.display().to_string());
+    let nested_note = nested_chat
+        .before_prompt(None, "Edit files in nested repository")
+        .unwrap();
+    assert!(!nested_note.contains("[same worktree]"), "{nested_note}");
 }
 
 #[test]

@@ -97,11 +97,15 @@ fn run_files(
         let json = serde_json::json!({ "root": root_text, "sessions": [] });
         return Ok(Output::data("No indexed agent sessions found", &json)?.nothing());
     };
+    let home_text = crate::config::home()
+        .ok()
+        .map(|dir| dir.display().to_string());
     let now = now_ms();
     let since = now.saturating_sub(i64::try_from(hours).unwrap_or(6) * 3_600_000);
     let mut query = FileActivityQuery {
         host_id: host_id.as_deref(),
         root: &root_text,
+        home: home_text.as_deref(),
         paths,
         since,
         now,
@@ -157,18 +161,14 @@ fn run_list(
         if let Some(alt) = alt_text.as_deref() {
             folders.push(alt);
         }
-        let mut found = match host_id.as_deref() {
+        match host_id.as_deref() {
             Some(host) => store
-                .sessions_under(host, &folders, limit)
+                .sessions_under_agent(host, &folders, agent, limit)
                 .map_err(|e| rejected(ErrorCode::Failed, e.to_string()))?,
             None => store
                 .sessions(agent, limit)
                 .map_err(|e| rejected(ErrorCode::Failed, e.to_string()))?,
-        };
-        if let Some(kind) = agent {
-            found.retain(|s| s.agent == kind);
         }
-        found
     };
     sessions.truncate(limit);
     let json = serde_json::json!({ "sessions": sessions });

@@ -105,6 +105,21 @@ pub(super) fn command(args: &mut Args) -> Result<TracesCommand, CliError> {
                 at,
             })
         }
-        _ => Err(unknown("traces", verb)),
+        _ => {
+            // Treat any non-flag positional token as the first path filter for
+            // the default `files` subcommand (`sheprd traces src/a.rs`), while
+            // rejecting unknown flags such as `--unknown`.
+            let Some(first) = verb.to_str().filter(|raw| !raw.starts_with('-')) else {
+                return Err(unknown("traces", verb));
+            };
+            let mut paths = vec![first.to_owned()];
+            paths.extend(take_paths(args)?);
+            Ok(TracesCommand::Files {
+                paths,
+                cwd,
+                hours: hours.unwrap_or(DEFAULT_HOURS),
+                limit: limit.unwrap_or(DEFAULT_LIMIT).min(64),
+            })
+        }
     }
 }

@@ -209,11 +209,13 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 .parent()
                 .and_then(|state| Host::local(state).ok())
                 .map(|host| host.id);
+            let home_text = std::env::home_dir().map(|dir| dir.display().to_string());
             let root_text = root.display().to_string();
             let since = now.saturating_sub(i64::try_from(hours).unwrap_or(6) * 3_600_000);
             let mut query = FileActivityQuery {
                 host_id: host_id.as_deref(),
                 root: &root_text,
+                home: home_text.as_deref(),
                 paths: &paths,
                 since,
                 now,

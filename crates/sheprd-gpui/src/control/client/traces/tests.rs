@@ -57,6 +57,15 @@ fn cli_parses_traces_subcommands() {
             at: None,
         })
     );
+    assert_eq!(
+        parse_traces(&["src/a.rs", "src/b.rs", "--hours", "4"]).unwrap(),
+        ControlCommand::Traces(TracesCommand::Files {
+            paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+            cwd: None,
+            hours: 4,
+            limit: 20,
+        })
+    );
     assert!(parse_traces(&["list", "--hours", "3"]).is_err());
-    assert!(parse_traces(&["unknown"]).is_err());
+    assert!(parse_traces(&["--bogus"]).is_err());
 }

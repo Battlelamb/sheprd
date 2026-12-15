@@ -27,6 +27,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         var shownTurns: Int
         var filter: TurnFilterState
         var problem: String?
+        var refreshing = false
     }
 
     /// One flattened row rendered in the chat table.
@@ -99,8 +100,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var userScrolling = false
     private var topBars = ChatScroll.TopBars()
 
-    private static let hostedID = "ChatHosted"
-
     init(key: PaneKey, store: ChatStore, model: AppModel) {
         self.key = key
         self.store = store
@@ -124,8 +123,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         table.separatorStyle = .none
         table.backgroundColor = .clear
         table.keyboardDismissMode = .interactive
-        // Leaves room for the floating title ribbon at the top of a short thread.
-        table.contentInset = UIEdgeInsets(top: 64, left: 0, bottom: 24, right: 0)
+        table.contentInset = UIEdgeInsets(top: headerInset, left: 0, bottom: 24, right: 0)
         table.register(ChatDividerCell.self, forCellReuseIdentifier: ChatDividerCell.reuseID)
         table.register(ChatLabelCell.self, forCellReuseIdentifier: ChatLabelCell.reuseID)
         table.register(ChatTextBlockCell.self, forCellReuseIdentifier: ChatTextBlockCell.reuseID)
@@ -197,10 +195,26 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         claimBars(for: table)
     }
 
+    private var headerInset: CGFloat {
+        64 + (config.refreshing ? ChatLinkBanner.refreshHeight : 0)
+    }
+
     func configure(_ next: Config) {
         guard next != config else { return }
         let promptsChanged = next.filter.promptsOnly != config.filter.promptsOnly
+        let refreshChanged = next.refreshing != config.refreshing
         config = next
+        if refreshChanged, isViewLoaded {
+            // Only the start of the document needs room for the spinner. The viewport
+            // and the positions of rows further down stay fixed during a resume.
+            let offset = table.contentOffset.y
+            let atStart = offset <= -table.adjustedContentInset.top
+            table.contentInset.top = headerInset
+            if !userScrolling {
+                let start = -table.adjustedContentInset.top
+                table.contentOffset.y = atStart ? start : max(start, offset)
+            }
+        }
         if promptsChanged {
             cachedHeights.removeAll()
         }
@@ -501,64 +515,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         dataSource.applySnapshotUsingReloadData(ds)
     }
 
-    /// The message a Markdown block's row is part of.
-    private static func markdownEntry(_ id: String) -> String? {
-        let parts = id.split(separator: "/")
-        return parts.count == 3 && parts[0] == "md" ? String(parts[1]) : nil
-    }
-
-    private static func idString(_ id: ChatTurnRow.ID) -> String {
-        switch id {
-        case let .divider(e): "div/\(e)"
-        case let .prompt(e): "prompt/\(e)"
-        case let .steps(e): "steps/\(e)"
-        case let .entry(e): "entry/\(e)"
-        case let .markdownBlock(e, i): "md/\(e)/\(i)"
-        case let .changes(e): "changes/\(e)"
-        case let .showFullHere(e): "showFull/\(e)"
-        }
-    }
-
-    private static func entryID(from id: ChatTurnRow.ID) -> EntryId {
-        switch id {
-        case let .divider(e), let .prompt(e), let .steps(e), let .entry(e),
-             let .markdownBlock(e, _), let .changes(e), let .showFullHere(e):
-            return e
-        }
-    }
-
-    private static func reuseID(for kind: ItemKind) -> String {
-        switch kind {
-        case .divider:
-            ChatDividerCell.reuseID
-        case let .prompt(_, _, _, _, _, brief, _):
-            brief == nil ? ChatPromptCell.reuseID : Self.hostedID
-        case .steps:
-            ChatStepsCell.reuseID
-        case .tool, .agentMessage, .showFullHere, .loadMore, .truncated, .secret, .queued, .outgoing:
-            Self.hostedID
-        case let .markdownBlock(block):
-            switch block {
-            case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
-            case .quote: ChatQuoteCell.reuseID
-            case let .code(language, text, closed):
-                HTMLFence.isHTML(language) || ComponentFence.runs(language, text, closed: closed)
-                    || FenceDiagram.draws(language: language, source: text, closed: closed) ? Self.hostedID : ChatCodeCell.reuseID
-            case .rule: ChatDividerCell.reuseID
-            case .table: Self.hostedID
-            }
-        case let .changes(_, _, expanded):
-            expanded ? Self.hostedID : ChatChangesCollapsedCell.reuseID
-        case let .entry(entry):
-            switch entry.kind {
-            case .thought: ChatLabelCell.reuseID
-            default: Self.hostedID
-            }
-        case .problem:
-            ChatTextBlockCell.reuseID
-        }
-    }
-
     // MARK: Cells
 
     private func makeCell(_ table: UITableView, _ indexPath: IndexPath, _ id: String) -> UITableViewCell {
@@ -778,7 +734,6 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             content()
                 .frame(maxWidth: ChatColumn.maxReadableWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
-                .environment(model)
                 .environment(\.chatEffects, effects)
                 .environment(\.interactionReplies, replies)
                 .environment(\.sendChatReply, replyAction)
@@ -786,6 +741,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 .environment(\.chatPictures, pictures)
                 .opensScreenLinks(on: device)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
+                .environment(model)
         }
         .margins(.horizontal, ChatColumn.minPadding)
         .margins(.top, 0)

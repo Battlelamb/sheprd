@@ -492,12 +492,18 @@ struct ChatDocument: View {
 
     var body: some View {
         let terminal = observer.terminal
+        let refreshing = ChatLinkBanner.showsRefresh(
+            stale: observer.stale, problem: observer.problem,
+            status: model.fleet.signals.connections.first { $0.id == key.device }?.status
+        )
         ChatTable(
             key: key,
             store: store,
             model: model,
             chrome: chrome,
-            config: ChatTableController.Config(shownTurns: shownTurns, filter: filter, problem: problem),
+            config: ChatTableController.Config(
+                shownTurns: shownTurns, filter: filter, problem: problem, refreshing: refreshing
+            ),
             active: scenePhase == .active,
             actions: tableActions
         )
@@ -566,9 +572,7 @@ struct ChatDocument: View {
                 chrome: chrome,
                 title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
                 subtitle: observer.subtitle,
-                refreshing: observer.stale && observer.problem == nil && model.fleet.signals.connections.contains {
-                    $0.id == key.device && $0.isOnline
-                },
+                refreshing: refreshing,
                 favorite: observer.favoriteTarget,
                 canOpenSession: canOpenSession,
                 promptsOnly: filter.promptsOnly,
@@ -825,7 +829,6 @@ private struct ChatTopChromeOverlay: View {
                         PromptTitleRibbon(
                             title: title,
                             subtitle: subtitle,
-                            refreshing: refreshing,
                             prompt: titlePrompt,
                             open: panelOpen,
                             favorite: favorite?.favorite,
@@ -844,7 +847,6 @@ private struct ChatTopChromeOverlay: View {
                         ChatTitleRibbon(
                             title: title,
                             subtitle: subtitle,
-                            refreshing: refreshing,
                             favorite: favorite,
                             canOpenSession: canOpenSession,
                             openSession: openSession,
@@ -854,6 +856,8 @@ private struct ChatTopChromeOverlay: View {
                 }
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
+
+            if refreshing { ChatLinkBanner.refreshIndicator }
 
             if showingMachine, !expandedMachine, let machine = activeMachine {
                 LiveMachineBanner(
@@ -874,6 +878,12 @@ private struct ChatTopChromeOverlay: View {
                 .padding(.top, barsVisible ? 0 : 4)
                 .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
+        }
+        // At the latest turn the table can extend under the floating title.
+        // Give the spinner a clear strip without intercepting scroll gestures.
+        .frame(maxWidth: .infinity)
+        .background {
+            if refreshing { Color(uiColor: .systemBackground).allowsHitTesting(false) }
         }
         .animation(reduceMotion ? .easeOut(duration: Tokens.Motion.quick) : .snappy(duration: Tokens.Motion.quick), value: barsVisible)
         .animation(reduceMotion ? .easeOut(duration: Tokens.Motion.quick) : .snappy(duration: Tokens.Motion.quick), value: stickyPrompt != nil)

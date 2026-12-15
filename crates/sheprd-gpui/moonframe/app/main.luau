@@ -765,7 +765,7 @@ return mod {
 			grow = true,
 			gap = "none",
 			region "body",
-			if sheprd.moonframe_tools and sheprd.chat_turns then ui.row {
+			if sheprd.moonframe_tools and sheprd.chat_turns and not sheprd.chat_turns.interactive then ui.row {
 				float = { top = sheprd.chat_turns.top, left = sheprd.chat_turns.left },
 				width = sheprd.chat_turns.width,
 				height = sheprd.chat_turns.height,

@@ -211,7 +211,8 @@ private struct CatalogPromptTitle: View {
     @State private var favorite = false
 
     var body: some View {
-        CatalogSection(title: "Prompt title", note: "For a chat named after its latest prompt. One line that stays put; a tap opens the whole prompt.") {
+        CatalogSection(title: "Prompt title", note: "Sticky one-line bar for the current response, plus the expandable title ribbon for a chat named after its latest prompt.") {
+            PinnedPrompt(text: "Fix the widget refresh and open a pull request once the tests pass.\nKeep the timeline when the app is in the background.", reveal: {})
             ribbon(open: false, toggle: {})
             ribbon(open: open) { withAnimation(.timingCurve(Tokens.Easing.standard, duration: Tokens.Motion.quick)) { open.toggle() } }
         }

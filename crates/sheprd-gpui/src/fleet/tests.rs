@@ -440,6 +440,44 @@ fn fleet_plan_drops_already_missing_saved_profiles_without_forgetting_them() {
         plan.forget
     );
     assert_eq!(plan.kept, BTreeSet::from(["still-here".to_owned()]));
+    // The host a person's own device stands for is named, so relay sharing
+    // offers it once, under that device.
+    assert_eq!(
+        plan.covered,
+        BTreeMap::from([("covered-gone".to_owned(), "ts-1".to_owned())])
+    );
+}
+
+#[test]
+fn a_held_host_a_person_saved_is_matched_by_user_and_host_key() {
+    let saved_identities = HashMap::from([
+        (
+            "studio".to_owned(),
+            saved_identity(Some("penso"), &["ssh-ed25519 AAAAkey1"]),
+        ),
+        (
+            "other".to_owned(),
+            saved_identity(Some("root"), &["ssh-ed25519 AAAAkey2"]),
+        ),
+    ]);
+    let held = |id: &str, user: &str, key: &str| saved::HeldHost {
+        id: id.to_owned(),
+        user: Some(user.to_owned()),
+        ssh_host_keys: vec![key.to_owned()],
+    };
+    let covers = saved::held_covers(
+        &saved_identities,
+        &[
+            held("a", "penso", "ssh-ed25519 AAAAkey1"),
+            // Same keys, another account: not the same device.
+            held("b", "penso", "ssh-ed25519 AAAAkey2"),
+            held("c", "penso", "ssh-ed25519 AAAAkey3"),
+        ],
+    );
+    assert_eq!(
+        covers,
+        BTreeMap::from([("a".to_owned(), "studio".to_owned())])
+    );
 }
 
 #[test]

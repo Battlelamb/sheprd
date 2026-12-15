@@ -1,4 +1,4 @@
-use super::*;
+use crate::socket::tests::*;
 use std::os::unix::{
     fs::PermissionsExt as _,
     net::{UnixListener, UnixStream},
@@ -27,4 +27,24 @@ fn a_stale_socket_is_replaced() {
         thread::sleep(Duration::from_millis(10));
     }
     Server::bind(&address.path).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_stalled_reader_cannot_hold_a_control_writer_indefinitely() {
+    let (mut writer, _reader) = UnixStream::pair().unwrap();
+    writer.set_nonblocking(true).unwrap();
+    let bytes = [0; 8192];
+    loop {
+        match writer.write(&bytes) {
+            Ok(n) if n > 0 => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            other => panic!("unexpected socket write: {other:?}"),
+        }
+    }
+    let timeout = Duration::from_millis(25);
+    let start = Instant::now();
+    let error = transport::send_frame(&writer, &bytes, timeout).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(start.elapsed() >= timeout);
 }

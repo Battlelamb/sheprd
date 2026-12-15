@@ -157,3 +157,42 @@ pub(super) fn describe_duration(duration: Duration) -> String {
         format!("{secs} seconds")
     }
 }
+
+impl<R: FnMut(super::Update)> super::Session<R> {
+    /// Whether an Antigravity turn has already streamed a reply and has no
+    /// pending permission or in-progress foreground tool call.
+    pub(super) fn antigravity_quiet_after_reply(&self) -> bool {
+        if self.config.harness != Some(sheprd_chat_protocol::Agent::Antigravity)
+            || self.turn.is_none()
+            || !self.asked.is_empty()
+        {
+            return false;
+        }
+        let mut last_reply = false;
+        for entry in self.transcript.entries.iter().rev() {
+            match &entry.kind {
+                sheprd_chat_protocol::EntryKind::User { .. }
+                | sheprd_chat_protocol::EntryKind::Turn(_) => break,
+                sheprd_chat_protocol::EntryKind::Notice { .. } => continue,
+                sheprd_chat_protocol::EntryKind::Tool(tool)
+                    if matches!(
+                        tool.status,
+                        sheprd_chat_protocol::ToolStatus::Pending
+                            | sheprd_chat_protocol::ToolStatus::InProgress
+                    ) =>
+                {
+                    return false;
+                }
+                sheprd_chat_protocol::EntryKind::Agent { .. } if !last_reply => {
+                    last_reply = true;
+                }
+                _ => {
+                    if !last_reply {
+                        return false;
+                    }
+                }
+            }
+        }
+        last_reply
+    }
+}

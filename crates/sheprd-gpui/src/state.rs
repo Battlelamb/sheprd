@@ -146,6 +146,9 @@ pub struct LiveState {
     /// The `worktree.remove` a merged worktree cleanup is waiting on, in its
     /// own slot so it and an open dialog cannot take each other's answer.
     pub(crate) cleanup_response: Option<(String, Option<DialogResponse>)>,
+    /// The `worktree.remove` a dismissed delete dialog waits on, in its own
+    /// slot so reopening or opening another dialog cannot overwrite it.
+    pub(crate) removal_response: Option<(String, Option<DialogResponse>)>,
     /// The request a background worktree creation waits on, in its own slot:
     /// the dialog's is taken by whichever dialog opens next.
     pub(crate) creation_response: Option<(String, Option<DialogResponse>)>,
@@ -253,6 +256,7 @@ impl Default for LiveState {
             script_response: None,
             editor_response: None,
             cleanup_response: None,
+            removal_response: None,
             creation_response: None,
             notifications: Default::default(),
             notifications_lost: false,
@@ -278,6 +282,7 @@ pub(crate) enum Answer {
     Cleanup,
     Creation,
     Editor,
+    Removal,
     Script,
     // keep-sorted end
 }
@@ -330,6 +335,7 @@ impl LiveState {
             Answer::Cleanup => &mut self.cleanup_response,
             Answer::Editor => &mut self.editor_response,
             Answer::Creation => &mut self.creation_response,
+            Answer::Removal => &mut self.removal_response,
             Answer::Script => &mut self.script_response,
         }
     }
@@ -403,6 +409,7 @@ impl LiveState {
             script_response,
             editor_response,
             cleanup_response,
+            removal_response,
             creation_response,
             notifications,
             notifications_lost,
@@ -464,6 +471,7 @@ impl LiveState {
                 (script_response, &self.script_response),
                 (editor_response, &self.editor_response),
                 (cleanup_response, &self.cleanup_response),
+                (removal_response, &self.removal_response),
                 (creation_response, &self.creation_response),
             ]
             .into_iter()
@@ -502,6 +510,7 @@ impl LiveState {
             &self.script_response,
             &self.editor_response,
             &self.cleanup_response,
+            &self.removal_response,
             &self.creation_response,
         ]
         .into_iter()
@@ -726,6 +735,7 @@ impl LiveState {
                     &mut self.script_response,
                     &mut self.editor_response,
                     &mut self.cleanup_response,
+                    &mut self.removal_response,
                     &mut self.creation_response,
                 ]
                 .into_iter()
@@ -808,6 +818,7 @@ impl LiveState {
                     &mut self.script_response,
                     &mut self.editor_response,
                     &mut self.cleanup_response,
+                    &mut self.removal_response,
                     &mut self.creation_response,
                 ].into_iter().flatten() {
                     if *id == request_id {

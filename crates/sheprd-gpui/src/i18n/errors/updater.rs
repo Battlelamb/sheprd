@@ -69,6 +69,7 @@ impl Localize for Error {
             Self::MissingSignedMetadata => fl!("error-updater-missing-signed-metadata"),
             Self::MissingPackageMetadata => fl!("error-updater-missing-package-metadata"),
             Self::UnknownPackage => fl!("error-updater-unknown-package"),
+            Self::PacmanManaged => fl!("error-updater-pacman-managed"),
             Self::PackageChanged => fl!("error-updater-package-changed"),
             Self::MissingPolicyKit => fl!("error-updater-missing-policy-kit"),
             Self::PackageCommand { .. } => fl!("error-updater-package-command"),

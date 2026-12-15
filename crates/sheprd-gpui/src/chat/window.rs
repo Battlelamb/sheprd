@@ -212,6 +212,7 @@ impl SheprdWindow {
         // entry, take their status from the daemon; live chats ignore it.
         for pane in self.chats.panes_mut() {
             use sheprd_client::protocol::AgentStatus;
+            pane.sync_pods(self.config.features.virtual_pods);
             let status = match self.live.agent_status(&pane.target.pane_id) {
                 Some(AgentStatus::Idle | AgentStatus::Done) => Status::Idle,
                 Some(AgentStatus::Working | AgentStatus::Blocked) => Status::Working,

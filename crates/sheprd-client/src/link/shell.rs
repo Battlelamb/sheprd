@@ -8,25 +8,57 @@ use crate::{
 };
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
-/// The `/bin/sh` lines that set `program` to the machine's
-/// `sheprd-remote-control`, or to a path that is not executable when it has
-/// none: the one on `PATH` under either name, then the one Sheprd installs
-/// in `~/.local/bin`, then the copy inside a macOS app bundle. A Mac that
-/// installed Sheprd from its disk image has only that copy, which never
-/// joins `PATH`, so without it a computer running Sheprd reads as a machine
-/// with none. Every copy reads the same state directory, so whichever is
-/// found reaches the same daemon. A literal, so callers `concat!` it before
-/// their own lines.
+/// Set `program` to the first remote-control executable on PATH, in the
+/// user install, or in a Mac app bundle. A capability-specific search
+/// checks every PATH entry because an older user install can shadow the
+/// system package. Probe help with closed stdin before sending any request.
 #[macro_export]
 macro_rules! find_remote_control {
     () => {
-        // i18n: data
-        "program=$(command -v sheprd-remote-control || command -v herdr-remote-control || true)
-for candidate in \"$HOME/.local/bin/sheprd-remote-control\" \"$HOME/.local/bin/herdr-remote-control\" \"$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control\" /Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control \"$HOME/Applications/Herdr.app/Contents/MacOS/herdr-remote-control\" /Applications/Herdr.app/Contents/MacOS/herdr-remote-control; do
-  [ -n \"$program\" ] && [ -x \"$program\" ] && break
+        concat!(
+            // i18n: data
+            r#"program=$(command -v sheprd-remote-control || command -v herdr-remote-control || true)
+for candidate in "#,
+            $crate::find_remote_control!(@installed),
+            r#"; do
+  [ -n "$program" ] && [ -x "$program" ] && break
   program=$candidate
 done
-"
+"#
+        )
+    };
+    (@installed) => {
+        // i18n: data
+        r#""$HOME/.local/bin/sheprd-remote-control" "$HOME/.local/bin/herdr-remote-control" "$HOME/Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control" /Applications/Sheprd.app/Contents/MacOS/sheprd-remote-control "$HOME/Applications/Herdr.app/Contents/MacOS/herdr-remote-control" /Applications/Herdr.app/Contents/MacOS/herdr-remote-control"#
+    };
+    ($capability:literal) => {
+        concat!(
+            // i18n: data
+            r#"find_capable() {
+  supports() {
+    [ -f "$1" ] && [ -x "$1" ] || return 0
+    case "$("$1" --help </dev/null 2>&1 || true)" in
+      *'"#,
+            $capability,
+            r#"'*) printf '%s' "$1"; exit 0 ;;
+    esac
+  }
+  set -f
+  IFS=:
+  for name in sheprd-remote-control herdr-remote-control; do
+    for dir in $PATH; do
+      case "$dir" in /*) supports "$dir/$name" ;; esac
+    done
+  done
+  for candidate in "#,
+            $crate::find_remote_control!(@installed),
+            r#"; do
+    supports "$candidate"
+  done
+}
+program=$(find_capable)
+"#
+        )
     };
 }
 

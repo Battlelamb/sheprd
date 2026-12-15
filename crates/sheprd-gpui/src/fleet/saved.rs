@@ -9,13 +9,13 @@ use gpui::{App, BorrowAppContext};
 use sheprd_client::SavedHost;
 use sheprd_remote_control::control::fleet::View;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
 
 /// The session saved devices use.
-const SESSION: &str = "default";
+pub(crate) const SESSION: &str = "default";
 /// The ids of the devices the fleet saved.
 const FILE: &str = "fleet-saved.json";
 const MAX_FILE: u64 = 64 * 1024;
@@ -66,6 +66,9 @@ pub(super) struct Plan {
     pub(super) forget: Vec<String>,
     /// The fleet's devices afterwards.
     pub(super) kept: BTreeSet<String>,
+    /// Fleet hosts a device a person saved stands for, by the id each
+    /// would have had: the saved device's id.
+    pub(super) covered: BTreeMap<String, String>,
 }
 
 /// One fleet host the fleet could save as a device, together with its SSH user
@@ -112,7 +115,7 @@ pub(super) fn plan(
     for entry in wanted {
         let host = &entry.host;
         let ours = before.contains(&host.id);
-        let covered_by_existing = saved.iter().any(|saved| {
+        let covered_by_existing = saved.iter().find(|saved| {
             !before.contains(&saved.id)
                 && saved.id != host.id
                 && saved.session == host.session
@@ -123,7 +126,8 @@ pub(super) fn plan(
                             && keys_intersect(&identity.keys, &entry.ssh_host_keys)
                     }))
         });
-        if covered_by_existing {
+        if let Some(existing) = covered_by_existing {
+            plan.covered.insert(host.id.clone(), existing.id.clone());
             if ours && saved.iter().any(|existing| existing.id == host.id) {
                 plan.forget.push(host.id.clone());
             }
@@ -188,6 +192,51 @@ pub(super) fn wanted(view: Option<&View>) -> Vec<WantedHost> {
         .collect()
 }
 
+/// The SSH identity of each fleet host the fleet withholds from this
+/// computer (held), which [`wanted`] leaves out: a device a person saved
+/// for one must be withheld from relay sharing too ([`held_covers`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HeldHost {
+    pub(super) id: String,
+    pub(super) user: Option<String>,
+    pub(super) ssh_host_keys: Vec<String>,
+}
+
+pub(super) fn held(view: Option<&View>) -> Vec<HeldHost> {
+    let Some(view) = view else {
+        return Vec::new();
+    };
+    view.hosts
+        .iter()
+        .filter(|host| host.held)
+        .filter_map(|host| {
+            Some(HeldHost {
+                id: device_id(&host.id)?,
+                user: (!host.user.is_empty()).then(|| host.user.clone()),
+                ssh_host_keys: host.ssh_host_keys.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Which device a person saved stands for each held host: same SSH user
+/// and a shared trusted host key. A held host has no relay target to match.
+pub(super) fn held_covers(
+    saved_identities: &HashMap<String, SavedIdentity>,
+    held: &[HeldHost],
+) -> BTreeMap<String, String> {
+    held.iter()
+        .filter_map(|host| {
+            let (saved, _) = saved_identities.iter().find(|(_, identity)| {
+                identity.user.is_some()
+                    && identity.user == host.user
+                    && keys_intersect(&identity.keys, &host.ssh_host_keys)
+            })?;
+            Some((host.id.clone(), saved.clone()))
+        })
+        .collect()
+}
+
 /// Fleet hosts that could not be saved as devices: how many, and why the
 /// last one could not, which Settings > Fleet shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +252,7 @@ pub(crate) struct Unsaved {
 /// could not be read.
 pub(super) fn keep(cx: &mut App) {
     let wanted = wanted(Fleet::view(cx));
+    let held = held(Fleet::view(cx));
     let (saving, number) = cx.update_global::<Fleet, _>(|fleet, _| {
         fleet.saving.started += 1;
         (fleet.saving.clone(), fleet.saving.started)
@@ -210,32 +260,43 @@ pub(super) fn keep(cx: &mut App) {
     let task = cx.background_executor().spawn(async move {
         let mut outcome = None;
         saving.run(number, || {
-            outcome = Some(keep_blocking(&wanted).unwrap_or_else(|error| {
+            outcome = Some(keep_blocking(&wanted, &held).unwrap_or_else(|error| {
                 tracing::warn!(%error, "Could not keep the fleet's saved devices");
-                Some(Unsaved {
+                let unsaved = Unsaved {
                     count: wanted.len(),
                     reason: error.to_string(),
-                })
+                };
+                (Some(unsaved), BTreeMap::new())
             }));
         });
         outcome
     });
     cx.spawn(async move |cx| {
         // An update a newer one overtook says nothing.
-        let Some(unsaved) = task.await else {
+        let Some((unsaved, covered)) = task.await else {
             return;
         };
-        cx.update(|cx| Fleet::set_unsaved(cx, unsaved));
+        cx.update(|cx| {
+            Fleet::set_unsaved(cx, unsaved);
+            // Each host the fleet lets this computer reach hears its
+            // relays and their listen tokens, under the device it shows as.
+            cx.update_global::<Fleet, _>(|fleet, _| fleet.covered = covered);
+            Fleet::share_relays(cx);
+        });
     })
     .detach();
 }
 
 /// Saves and forgets as [`plan`] says. The fleet's devices afterwards are
 /// those saved, so one that could not be saved is tried again on the next
-/// change rather than counted as saved. Says which could not be saved.
-fn keep_blocking(wanted: &[WantedHost]) -> crate::Result<Option<Unsaved>> {
+/// change rather than counted as saved. Says which could not be saved, and
+/// which fleet hosts a device a person saved stands for.
+fn keep_blocking(
+    wanted: &[WantedHost],
+    held: &[HeldHost],
+) -> crate::Result<(Option<Unsaved>, BTreeMap<String, String>)> {
     let Some(file) = file() else {
-        return Ok(None);
+        return Ok((None, BTreeMap::new()));
     };
     let before: BTreeSet<String> = crate::state_file::read(&file, MAX_FILE)?
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -278,6 +339,7 @@ fn keep_blocking(wanted: &[WantedHost]) -> crate::Result<Option<Unsaved>> {
         })
         .collect();
     let mut plan = plan(&before, &saved, &saved_identities, &wanted);
+    plan.covered.extend(held_covers(&saved_identities, held));
     for id in &plan.forget {
         if let Err(error) = crate::menu::devices::setup::remove(id) {
             tracing::warn!(%error, "Could not forget a fleet host");
@@ -298,5 +360,5 @@ fn keep_blocking(wanted: &[WantedHost]) -> crate::Result<Option<Unsaved>> {
         }
     }
     crate::state_file::write(&file, &plan.kept)?;
-    Ok(unsaved)
+    Ok((unsaved, plan.covered))
 }

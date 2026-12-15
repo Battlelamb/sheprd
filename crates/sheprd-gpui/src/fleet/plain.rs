@@ -4,7 +4,7 @@
 //! daemon computes the file (`Ask::AgentAccess`), so the log never leaves
 //! it; this app only carries the file over SSH.
 
-use super::{Error, Fleet, Machine, Standing, agent};
+use crate::fleet::{Error, Fleet, Machine, Standing, agent};
 use crate::{i18n::fl, remote::supervisor::Client, teleport::Host};
 use gpui::{App, BackgroundExecutor};
 use sheprd_client::ConnectTarget;
@@ -422,9 +422,13 @@ pub(crate) fn should_auto_share(
     {
         return PlainCheck::Skip;
     }
+    // A member or Sheprd host is identified by its CA, not its plain
+    // host ID. A failed daemon probe must not install a second route.
     let already_live = known.iter().any(|key| {
         let id = HostId::plain(key).to_string();
-        view.hosts.iter().any(|host| host.id == id)
+        view.hosts
+            .iter()
+            .any(|host| host.id == id || host.ssh_host_keys.contains(key))
     });
     if already_live {
         return PlainCheck::Skip;
@@ -644,5 +648,5 @@ fn fleet_bytes(fleet: &str) -> [u8; 32] {
 }
 
 async fn daemon(client: &Client, ask: Ask) -> Result<Answer, Error> {
-    super::flows::daemon(client, ask).await
+    crate::fleet::flows::daemon(client, ask).await
 }

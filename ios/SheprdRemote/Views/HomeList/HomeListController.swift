@@ -48,6 +48,13 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private let strip = HomeIndexStrip()
     private var dataSource: DataSource?
     private let builder = HomeListBuilder()
+    var luau: LuauAgents? { builder.luau }
+    #if DEBUG
+    private(set) var firstPopulationMs: Double?
+    private(set) var layoutPrefetched = false
+    private(set) var firstPopulationUsedLuau = false
+    private(set) var engineSetupMs = 0.0
+    #endif
     private var feed: HomeListFeed?
     private(set) var state = HomeListState()
     private var unseparated = Set<String>()
@@ -235,7 +242,18 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     /// It reads the model on the next turn, never here: SwiftUI watches
     /// what its update reads, and would otherwise update the list, and
     /// push its traits through every cell, on each of the model's changes.
-    func show(_ feed: HomeListFeed, titleLines: Int, detailLines: Int) {
+    func show(_ feed: HomeListFeed, titleLines: Int, detailLines: Int, engine: ScreenEngine = .swift) {
+        if engine == .luau, luau == nil {
+            #if DEBUG
+            let start = CACurrentMediaTime()
+            layoutPrefetched = model.agentsLayout?.ready == true
+            #endif
+            builder.luau = LuauAgents(preparation: model.prepareAgentsLayout())
+            #if DEBUG
+            engineSetupMs = (CACurrentMediaTime() - start) * 1000
+            #endif
+        }
+        if engine == .swift, luau != nil { builder.luau = nil }
         self.feed = feed
         if lines != (titleLines, detailLines) {
             lines = (titleLines, detailLines)
@@ -255,6 +273,9 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         queued = false
         stale = false
         guard let feed, isViewLoaded else { return }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        #endif
         let model = model
         let builder = builder
         var unread: [PaneKey] = []
@@ -278,6 +299,12 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         } onChange: { [weak self] in
             Task { @MainActor in self?.modelChanged() }
         }
+        #if DEBUG
+        if firstPopulationMs == nil, !next.contents.isEmpty {
+            firstPopulationUsedLuau = luau?.preparation.ready == true
+            firstPopulationMs = engineSetupMs + (CACurrentMediaTime() - start) * 1000
+        }
+        #endif
         apply(next)
         feed.summary?.update(
             unread: unread, sectionKeys: next.sections.map(\.key), listsNothing: listsNothing, hasMachines: hasMachines

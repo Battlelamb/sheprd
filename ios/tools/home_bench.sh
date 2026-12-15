@@ -11,6 +11,11 @@ device=${1:?usage: home_bench.sh SIMULATOR_UDID [RUNS] [SCALE]}
 runs=${2:-5}
 scale=${3:-20}
 churn=${CHURN:-YES}
+engine=${ENGINE:-swift}
+case "$engine" in
+    swift|luau) ;;
+    *) echo 'ENGINE must be swift or luau' >&2; exit 2 ;;
+esac
 # TAB=workspaces measures that tab instead (`-tab`), or SCREEN=home|workspaces|prs|issues|chat.
 tab=${TAB:-home}
 screen=${SCREEN:-$tab}
@@ -51,7 +56,7 @@ while [ "$i" -le "$runs" ]; do
             ;;
         *)
             xcrun simctl launch "$device" "$bundle" -demo YES -hideDemoBar YES -provisionalAlerts YES \
-                -demoScale "$scale" -demoChurn "$churn" -homeBench YES -tab "$screen" >/dev/null
+                -agentsEngine "$engine" -demoScale "$scale" -demoChurn "$churn" -homeBench YES -tab "$screen" >/dev/null
             ;;
     esac
     waited=0
@@ -65,10 +70,24 @@ while [ "$i" -le "$runs" ]; do
 done
 xcrun simctl terminate "$device" "$bundle" 2>/dev/null || true
 
-python3 - "$out" <<'EOF'
+python3 - "$out" "$screen" "$engine" "$churn" <<'EOF'
 import json, pathlib, statistics, sys
 runs = [json.loads(p.read_text()) for p in sorted(pathlib.Path(sys.argv[1]).glob("*.json"))]
+for run in runs:
+    if "error" in run:
+        sys.exit(run["error"])
+    if sys.argv[2] == "home":
+        if run.get("engine") != sys.argv[3] or run.get("fallbacks"):
+            sys.exit("Agents did not run the selected engine cleanly")
+        if sys.argv[3] == "luau":
+            # A static fleet can keep all of its initially native rows.
+            static = sys.argv[4].lower() in {"no", "false", "0"}
+            reused = static and run.get("firstPopulationUsedLuau") is False and run.get("layoutRevision") == 0
+            if not run.get("layoutReady") or not (run.get("luauRows") or reused):
+                sys.exit("Agents did not prepare a usable Luau layout")
 for key, label in [
+    ("engineSetupMs", "Engine setup, ms"),
+    ("firstPopulationMs", "First populated model including engine setup, ms"),
     ("hitchMsPerS", "Hitch time while scrolling, ms/s"),
     ("hitches", "Hitched frames per run"),
     ("frames", "Frames per run"),

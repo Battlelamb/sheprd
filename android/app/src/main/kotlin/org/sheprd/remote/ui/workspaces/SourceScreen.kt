@@ -16,17 +16,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.sp
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.*
 import org.sheprd.model.*
 import org.sheprd.remote.data.*
 import org.sheprd.remote.ui.DetailRoute
+import org.sheprd.remote.ui.components.VideoActivity
 import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.library.LibraryWords
 
 @Composable
 internal fun SourceSelection(count: Int, selection: IntRange?, choose: (IntRange) -> Unit) {
@@ -79,9 +84,9 @@ private fun highlighted(line: String): AnnotatedString {
 }
 
 @Composable
-private fun ColumnScope.SourceReader(lines: List<String>, initial: Int?, attach: ((IntRange?, String?) -> Unit)?,  onAsk: (IntRange, String) -> Unit) {
-    var selection by remember(initial) { mutableStateOf(initial?.let { it..it }) }
-    var anchor by remember(initial) { mutableStateOf(initial) }
+private fun ColumnScope.SourceReader(lines: List<String>, initial: IntRange?, attach: ((IntRange?, String?) -> Unit)?,  onAsk: (IntRange, String) -> Unit) {
+    var selection by remember(initial) { mutableStateOf(initial) }
+    var anchor by remember(initial) { mutableStateOf(initial?.takeIf { it.first == it.last }?.first) }
     val scroll = rememberLazyListState()
     LaunchedEffect(selection) { selection?.let { scroll.scrollToItem(it.first - 1) } }
     LazyColumn(Modifier.weight(1f).fillMaxWidth().horizontalScroll(rememberScrollState()), state = scroll) {
@@ -151,29 +156,40 @@ private class EditBuffer(text: String) {
 }
 
 @Composable
-internal fun SourceScreen(fleet: FleetController, route: DetailRoute.Files, store: FileDraftStore, id: String, chats: List<Home.ChatRow>, attach: AttachSource? = null) {
-    val path = route.path.orEmpty()
+internal fun SourceScreen(
+    fleet: FleetController,
+    route: DetailRoute.Files,
+    store: FileDraftStore,
+    id: String,
+    chats: List<Home.ChatRow>,
+    attach: AttachSource? = null,
+    workspaceCwd: String? = null,
+) {
+    val context = LocalContext.current
+    var activeRoute by remember(route) { mutableStateOf(route) }
+    val activeId = if (activeRoute.checkout.isNotEmpty()) activeRoute.key.workspace + "\u0000" + activeRoute.checkout else id
+    val path = activeRoute.path ?: activeRoute.absolutePath.orEmpty()
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    var document by remember { mutableStateOf<WorktreeDocument?>(null) }
-    var lines by remember { mutableStateOf(emptyList<String>()) }
-    var previous by remember { mutableStateOf<String?>(null) }
-    var showPrevious by remember { mutableStateOf(false) }
-    var offered by remember { mutableStateOf<WorktreeDraft?>(null) }
-    var buffer by remember { mutableStateOf<EditBuffer?>(null) }
-    var issue by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableStateOf<String?>("Opening file") }
-    var retry by remember { mutableIntStateOf(0) }
-    var deleted by remember { mutableStateOf(false) }
-    var latest by remember { mutableStateOf<WorktreeDocument?>(null) }
-    var comparing by remember { mutableStateOf(false) }
-    var discard by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
-    var asking by remember { mutableStateOf<Pair<IntRange, String>?>(null) }
-    var dirtyError by remember { mutableStateOf(false) }
-    var persisting by remember { mutableStateOf<Job?>(null) }
-    val writes = remember { SupervisorJob() }
-    val draftScope = remember { CoroutineScope(writes + Dispatchers.IO) }
+    var document by remember(route) { mutableStateOf<WorktreeDocument?>(null) }
+    var lines by remember(route) { mutableStateOf(emptyList<String>()) }
+    var previous by remember(route) { mutableStateOf<String?>(null) }
+    var showPrevious by remember(route) { mutableStateOf(false) }
+    var offered by remember(route) { mutableStateOf<WorktreeDraft?>(null) }
+    var buffer by remember(route) { mutableStateOf<EditBuffer?>(null) }
+    var issue by remember(route) { mutableStateOf<String?>(null) }
+    var progress by remember(route) { mutableStateOf<String?>("Opening file") }
+    var retry by remember(route) { mutableIntStateOf(0) }
+    var deleted by remember(route) { mutableStateOf(false) }
+    var latest by remember(route) { mutableStateOf<WorktreeDocument?>(null) }
+    var comparing by remember(route) { mutableStateOf(false) }
+    var discard by remember(route) { mutableStateOf(false) }
+    var naming by remember(route) { mutableStateOf(false) }
+    var asking by remember(route) { mutableStateOf<Pair<IntRange, String>?>(null) }
+    var dirtyError by remember(route) { mutableStateOf(false) }
+    var persisting by remember(route) { mutableStateOf<Job?>(null) }
+    val writes = remember(route) { SupervisorJob() }
+    val draftScope = remember(route) { CoroutineScope(writes + Dispatchers.IO) }
 
     suspend fun install(file: WorktreeDocument) {
         lines = withContext(Dispatchers.Default) { file.text.split('\n') }
@@ -185,8 +201,42 @@ internal fun SourceScreen(fleet: FleetController, route: DetailRoute.Files, stor
         deleted = false
         progress = "Opening file"
         try {
-            offered = store.load(id)[path]
-            install(fleet.files(route.key, route.query("read")).document ?: throw FileIssue("io"))
+            val current = if (route.checkout.isEmpty()) {
+                val probed = fleet.files(route.key, FileQuery("probe", route.branch))
+                val probedRoot = probed.root
+                val probedCwd = probed.cwd
+                if (probedRoot == null || probedCwd == null) throw FileIssue("upgrade")
+                val resolvedPath = FileLink.resolveProbed(
+                    absolutePath = route.absolutePath,
+                    relativePath = route.path,
+                    workspaceCwd = workspaceCwd,
+                    probedRoot = probedRoot,
+                    probedCwd = probedCwd,
+                ) ?: throw FileIssue("denied")
+                route.copy(checkout = probed.checkout, path = resolvedPath).also { activeRoute = it }
+            } else {
+                route.also { activeRoute = it }
+            }
+            val targetPath = current.path ?: throw FileIssue("denied")
+            if (VideoSource.isFile(targetPath)) {
+                progress = "Downloading video…"
+                val (client, token) = fleet.sessionFor(current.key.device)
+                val cache = fleet.repository.cache
+                val ext = targetPath.substringAfterLast('.', "mp4")
+                val file = File(cache.shared, UUID.randomUUID().toString() + "-video." + ext)
+                cache.hold(file, handoff = true).use {
+                    client.downloadWorkspaceVideo(current.key.workspace, current.query("video"), file, token) { read, total ->
+                        progress = LibraryWords.progress(read, total)
+                    }
+                    ensureActive()
+                    VideoActivity.open(context, file)
+                }
+                issue = "Opened video player."
+            } else {
+                val currentId = current.key.workspace + "\u0000" + current.checkout
+                offered = store.load(currentId)[targetPath]
+                install(fleet.files(current.key, current.query("read")).document ?: throw FileIssue("io"))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -202,7 +252,7 @@ internal fun SourceScreen(fleet: FleetController, route: DetailRoute.Files, stor
         persisting = draftScope.launch {
             if (!now) delay(250)
             try {
-                store.update(id, base.path, if (text == base.text && reference == null) null else WorktreeDraft(base, text, reference))
+                store.update(activeId, base.path, if (text == base.text && reference == null) null else WorktreeDraft(base, text, reference))
                 dirtyError = false
             } catch (e: CancellationException) { throw e } catch (_: Exception) { dirtyError = true }
         }
@@ -224,11 +274,11 @@ internal fun SourceScreen(fleet: FleetController, route: DetailRoute.Files, stor
         persist(true)
         scope.launch {
             try {
-                val request = route.query(if (destination.isEmpty()) "save" else "copy").copy(
+                val request = activeRoute.query(if (destination.isEmpty()) "save" else "copy").copy(
                     path = base.path, revision = base.revision, text = text, destination = destination,
                     crlf = base.crlf, bom = base.bom,
                 )
-                val saved = fleet.files(route.key, request).document ?: throw FileIssue("io")
+                val saved = fleet.files(activeRoute.key, request).document ?: throw FileIssue("io")
                 persisting?.join()
                 buffer = null
                 previous = null
@@ -236,14 +286,14 @@ internal fun SourceScreen(fleet: FleetController, route: DetailRoute.Files, stor
                 deleted = false
                 install(saved)
                 issue = "Saved on the computer"
-                store.update(id, base.path, null)
+                store.update(activeId, base.path, null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 issue = e.message
                 deleted = (e as? FileIssue)?.code == "deleted"
                 if ((e as? FileIssue)?.code == "conflict") {
-                    latest = runCatching { fleet.files(route.key, route.query("read").copy(path = base.path)).document }.getOrNull()
+                    latest = runCatching { fleet.files(activeRoute.key, activeRoute.query("read").copy(path = base.path)).document }.getOrNull()
                     comparing = latest != null
                 }
             } finally { progress = null }
@@ -283,9 +333,13 @@ internal fun SourceScreen(fleet: FleetController, route: DetailRoute.Files, stor
                 }
             }
             if (edit == null) {
-                val n = route.line?.takeIf { it in 1..lines.size && (route.expectedHash == null || sourceHash(lines[it - 1]) == route.expectedHash) }
-                if (n == null && route.line != null) Text("Source changed. Select the current lines.")
-                SourceReader(lines, n, attach?.let { add -> { range, text -> add(doc, range, text) } }) { range, text -> asking = range to text }
+                val n = activeRoute.line?.takeIf { it in 1..lines.size && (activeRoute.expectedHash == null || sourceHash(lines[it - 1]) == activeRoute.expectedHash) }
+                if (n == null && activeRoute.line != null) Text("Source changed. Select the current lines.")
+                val initialRange = n?.let { start ->
+                    val end = activeRoute.endLine?.coerceIn(start, lines.size) ?: start
+                    start..end
+                }
+                SourceReader(lines, initialRange, attach?.let { add -> { range, text -> add(doc, range, text) } }) { range, text -> asking = range to text }
             } else {
                 if (previous != null) TextButton({ showPrevious = true }) { Text("View previous draft") }
                 Text(if (edit.value.text == doc.text) "Unchanged" else "Unsaved draft", style = MaterialTheme.typography.labelSmall)
@@ -306,7 +360,7 @@ internal fun SourceScreen(fleet: FleetController, route: DetailRoute.Files, stor
                 )
                 if (progress == null) EditorKeys { edit.key(it, focus) }
             }
-            asking?.let { (range, text) -> AskAboutSource(fleet, route, doc, range, text, chats) { asking = null } }
+            asking?.let { (range, text) -> AskAboutSource(fleet, activeRoute, doc, range, text, chats) { asking = null } }
         }
     }
 
@@ -349,7 +403,7 @@ internal fun SourceScreen(fleet: FleetController, route: DetailRoute.Files, stor
                 scope.launch {
                     persisting?.cancelAndJoin()
                     try {
-                        store.update(id, doc?.path ?: path, null)
+                        store.update(activeId, doc?.path ?: path, null)
                         buffer = null
                         previous = null
                         offered = null

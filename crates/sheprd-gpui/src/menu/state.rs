@@ -308,6 +308,35 @@ impl Removal {
     }
 }
 
+/// A kept linked checkout's removal, retained after the delete dialog closes.
+/// It drives sidebar progress, prevents duplicate submissions if the dialog
+/// reopens, and remembers a dirty refusal so reopening offers force removal.
+pub(crate) struct KeptRemoval {
+    pub(super) scope: crate::browser::Scope,
+    pub(super) workspace: String,
+    /// The request id while Git runs, or `None` once a dirty refusal is kept
+    /// for a force confirmation.
+    pub(super) pending: Option<String>,
+    /// Set once Git refused the checkout as dirty.
+    pub(super) force: bool,
+    /// When the removal started, for the dialog's elapsed time if reopened.
+    pub(super) started: std::time::Instant,
+}
+
+impl KeptRemoval {
+    pub(crate) fn matches(&self, scope: &crate::browser::Scope, workspace: &str) -> bool {
+        self.scope == *scope && self.workspace == workspace
+    }
+
+    pub(crate) fn pending_for(&self, scope: &crate::browser::Scope, workspace: &str) -> bool {
+        self.pending.is_some() && self.matches(scope, workspace)
+    }
+
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        self.started.elapsed()
+    }
+}
+
 /// What a submitted dialog did, which decides whether it stays open.
 pub(super) enum Submission {
     /// The request is queued and the dialog has nothing left to wait for.

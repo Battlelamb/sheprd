@@ -471,6 +471,11 @@ impl SheprdWindow {
                     let pick_project = meta.project_id.clone();
                     let pick_label = label.to_owned();
                     let pick_is_project = !show_header && !linked;
+                    let removing_row = self.workspace_removing(
+                        host.index,
+                        workspace,
+                        selected.then_some(self.live.snapshot.as_deref()).flatten(),
+                    );
                     let ws_selector = format!("merged-ws-{endpoint_id}-{id}");
                     let mut element = Cell::new(
                         args.rows,
@@ -520,7 +525,7 @@ impl SheprdWindow {
                                 ),
                                 SharedMark::of(&sharing, 0, item.ws_index),
                             ),
-                            removing: false,
+                            removing: removing_row,
                             closed: closed_project,
                             dormant: activity.dormant(
                                 workspace,
@@ -533,7 +538,7 @@ impl SheprdWindow {
                             monitors: super::super::monitors::shown(
                                 monitored.get(id.as_str()).copied().unwrap_or(0),
                                 workspace.status,
-                                false,
+                                removing_row,
                                 closed_project,
                             ),
                             lines: Vec::new(),

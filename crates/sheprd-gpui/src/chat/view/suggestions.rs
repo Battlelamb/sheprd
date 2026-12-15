@@ -15,7 +15,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.chats.pane_mut(pane_id) else {
+        let Some(pane) = self.chats.pane(pane_id) else {
             return;
         };
         let Some(input) = pane.composer.clone() else {
@@ -30,10 +30,14 @@ impl SheprdWindow {
         if pane.input() != ChatInput::Composer || super::sign_in::wants_code(pane) || !offered {
             return;
         }
-        let rows = next_steps::history(
+        let rows = next_steps::with_history(
             pane.session.transcript(),
             &crate::text_shortcuts::Store::current(cx),
+            &self.chat_recommendations(pane),
         );
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
         pane.completion = 0;
         pane.history.stop();
         // The picker sits above the composer and needs the editor's space.

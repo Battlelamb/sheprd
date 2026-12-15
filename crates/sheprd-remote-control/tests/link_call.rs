@@ -51,3 +51,42 @@ fn a_typed_call_reads_the_refusal() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn fleet_and_relay_discovery_skip_a_shadowing_executable_without_consuming_input() {
+    use std::{fs, io::Write, os::unix::fs::symlink, process::Stdio};
+
+    let home = tempfile::tempdir().unwrap();
+    let old = home.path().join(".local/bin");
+    let current = home.path().join("system bin");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir(&current).unwrap();
+    let name = "sheprd-remote-control";
+    symlink("/bin/echo", old.join(name)).unwrap();
+    let binary = current.join(name);
+    symlink(env!("CARGO_BIN_EXE_sheprd-remote-control"), &binary).unwrap();
+    for find in [
+        sheprd_client::find_remote_control!("fleet apply"),
+        sheprd_client::find_remote_control!("relays --offer"),
+    ] {
+        let mut child = sheprd_client::new_command("/bin/sh")
+            .args([
+                "-c",
+                &format!(r#"{find}printf '%s\n' "$program"; /bin/cat"#),
+            ])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", std::env::join_paths([&old, &current]).unwrap())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"request").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("{}\nrequest", binary.display())
+        );
+    }
+}

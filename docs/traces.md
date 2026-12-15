@@ -109,9 +109,13 @@ in the selected date range and agent, independently of the text search.
 The companion can maintain and query the same index without the GUI:
 
 ```sh
+sheprd traces [files] [PATH...] [--cwd DIR] [--hours 6] [--json]
+sheprd traces list [--cwd DIR | --all] [--agent claude] [--limit 20] [--json]
+sheprd traces overlap [--days 30] [--json]
 sheprd-acp traces index --json
 sheprd-acp traces watch --json
 sheprd-acp traces list --agent claude --limit 50 --json
+sheprd-acp traces files [PATH...] [--cwd DIR] [--hours 6] --json
 sheprd-acp traces activity --days 30 --json
 sheprd-acp traces usage --range 30d --json
 sheprd-acp traces overlap --days 30 --json
@@ -123,7 +127,7 @@ sheprd ui traces --host HOST_ID
 sheprd ui traces --all
 ```
 
-`index` reads one bounded batch per file; repeat it or use `watch` to catch up
+`sheprd traces files` (and `sheprd-acp traces files`) inspects recent sessions in the current worktree/checkout and extracts edited files from their indexed tool calls, so sibling agents sharing a worktree can see who changed uncommitted files alongside `sheprd lock list --recent`. `index` reads one bounded batch per file; repeat it or use `watch` to catch up
 with very large files. `list`, `activity`, and `overlap` read the existing index.
 `overlap` covers 1–365 UTC days. Its JSON contains `recent` and `daily` points
 with Unix millisecond `at` and session `count`, plus `recent_by_agent`. Pass a point’s `at` to list its sessions.

@@ -42,7 +42,8 @@ pub use reader::StoreReadPool;
 pub use roots::{configured_roots, default_roots};
 pub use scan::{Report, Root, index, index_paths, index_paths_with_writer, index_with_writer};
 pub use store::{
-    MAX_LIMIT, Overlap, OverlapCache, OverlapPoint, SCHEMA_VERSION, Store, WalCheckpoint,
+    FileActivityQuery, FileTouch, MAX_LIMIT, Overlap, OverlapCache, OverlapPoint, SCHEMA_VERSION,
+    SessionFileActivity, Store, WalCheckpoint,
 };
 pub use watch::{RESCAN, SETTLE, Tick, watch, watch_with_writer};
 pub use writer::{StoreWriter, StoreWriterHandle};

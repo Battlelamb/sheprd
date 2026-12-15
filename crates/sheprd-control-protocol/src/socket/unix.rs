@@ -83,9 +83,45 @@ impl Write for &Connection {
         (&self.0).write(buf)
     }
 
+    // On macOS a blocking send can fail with EBADF while waiting for
+    // space after the first socket buffer (often 8192 bytes). Keep the
+    // wait outside the kernel and resume only at the first unsent byte.
+    #[cfg(target_os = "macos")]
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        self.0.set_nonblocking(true)?;
+        let result = send_frame(&self.0, buf, crate::socket::IO_TIMEOUT);
+        self.0.set_nonblocking(false)?;
+        result
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         (&self.0).flush()
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn send_frame(
+    mut socket: &UnixStream,
+    mut bytes: &[u8],
+    timeout: Duration,
+) -> io::Result<()> {
+    let start = std::time::Instant::now();
+    while !bytes.is_empty() {
+        let left = timeout.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        match socket.write(bytes) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => bytes = &bytes[n..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(left.min(Duration::from_millis(1)));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// Connects to the server at `path`; `io_timeout` bounds sending.

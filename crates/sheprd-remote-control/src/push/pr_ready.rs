@@ -138,6 +138,7 @@ mod tests {
                 title: "Fix it".into(),
                 state: State::Open,
                 details: None,
+                facts: None,
                 head_oid: "a".repeat(40),
             }],
             ..Default::default()

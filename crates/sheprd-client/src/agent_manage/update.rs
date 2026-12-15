@@ -9,7 +9,9 @@
 //! - `mise` tools (when unpinned / `latest`) via `mise upgrade`, resolving
 //!   shims through `mise which` and never falling back to a self-updater when
 //!   mise ownership cannot be resolved
-//! - `uv` tools via `uv tool install <package>@latest`
+//! - `uv` tools via `uv tool install <package>@latest` (manual user-triggered
+//!   updates only, since `uv` can execute Python sdist build backends and
+//!   replaces pinned requirements)
 //! - Standalone binaries via their built-in `update` / `upgrade` subcommand
 //!   (`agy update`, `claude update`, `codex update`, `opencode upgrade`,
 //!   `pi update --self`, `copilot update`, `muse update`).
@@ -112,18 +114,21 @@ impl UpdateMethod {
 
     /// Whether this update channel is safe to run unattended in the background.
     ///
-    /// Homebrew executes Ruby formula/cask code and Volta has no
-    /// `--ignore-scripts` flag, so both stay manual-only until the user clicks
-    /// Update.
+    /// Homebrew executes Ruby formula/cask code, Volta has no `--ignore-scripts`
+    /// flag, and `uv tool install` can execute Python sdist build backends (and
+    /// replaces pinned requirements such as Sheprd's `kimi-cli==1.52.0` install),
+    /// so all three stay manual-only until the user clicks Update.
     pub fn allows_background_auto_update(&self) -> bool {
         match self {
-            Self::HomebrewCask { .. } | Self::HomebrewFormula { .. } | Self::Volta { .. } => false,
+            Self::HomebrewCask { .. }
+            | Self::HomebrewFormula { .. }
+            | Self::UvTool { .. }
+            | Self::Volta { .. } => false,
             Self::Bun { .. }
             | Self::Mise { .. }
             | Self::Npm { .. }
             | Self::Pnpm { .. }
-            | Self::SelfUpdate { .. }
-            | Self::UvTool { .. } => true,
+            | Self::SelfUpdate { .. } => true,
         }
     }
 }

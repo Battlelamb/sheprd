@@ -654,6 +654,10 @@ fn uv_tool_update_replaces_pinned_requirement_with_latest() {
             package: "kimi-cli".to_owned(),
         },
     };
+    assert!(
+        !plan.method.allows_background_auto_update(),
+        "uv tool installs can build sdists and must stay manual-only"
+    );
     let cmd = build_update_command(&plan, OsStr::new(""));
     let args: Vec<&str> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
     assert_eq!(args, ["tool", "install", "kimi-cli@latest"]);

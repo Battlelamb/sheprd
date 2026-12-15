@@ -55,8 +55,9 @@ fn update_agent_sets_updating_synchronously_and_records_outcome(cx: &mut gpui::T
                 method: "mise".into(),
             }
         );
-        let notices =
+        let (changed, notices) =
             CliUpdater::poll_from_window(window_id, true, HashSet::new(), Instant::now(), cx);
+        assert!(changed);
         assert_eq!(
             notices,
             vec![UpdatedCliNotice {
@@ -68,12 +69,22 @@ fn update_agent_sets_updating_synchronously_and_records_outcome(cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn failure_clears_running_and_preserves_error_in_place(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
+fn failure_clears_running_preserves_error_and_reports_change_on_poll(
+    cx: &mut gpui::TestAppContext,
+) {
+    let window_id = cx.update(|cx| {
+        let window_id = test_window_id(cx);
         let mut service = CliUpdater::new(false, Instant::now());
         service.runner = Arc::new(|_, _| Err(Error::UpdateFailed("network unreachable".into())));
         cx.set_global(service);
         assert!(CliUpdater::update_agent(Agent::Claude, cx));
+        // Consume the initial `Updating` revision so we verify completion reports
+        // a fresh change even when no success notice is emitted.
+        let (changed, notices) =
+            CliUpdater::poll_from_window(window_id, false, HashSet::new(), Instant::now(), cx);
+        assert!(changed);
+        assert!(notices.is_empty());
+        window_id
     });
 
     cx.run_until_parked();
@@ -87,6 +98,10 @@ fn failure_clears_running_and_preserves_error_in_place(cx: &mut gpui::TestAppCon
                 message: "update failed: network unreachable".into(),
             }
         );
+        let (changed, notices) =
+            CliUpdater::poll_from_window(window_id, false, HashSet::new(), Instant::now(), cx);
+        assert!(changed);
+        assert!(notices.is_empty());
     });
 }
 
@@ -118,7 +133,9 @@ fn auto_pass_waits_for_startup_delay_uses_background_mode_and_skips_busy_agents(
         // Before STARTUP_DELAY, nothing runs.
         let busy = HashSet::from([Agent::Claude]);
         assert!(
-            CliUpdater::poll_from_window(window_id, true, busy.clone(), started, cx).is_empty()
+            CliUpdater::poll_from_window(window_id, true, busy.clone(), started, cx)
+                .1
+                .is_empty()
         );
         assert!(!CliUpdater::is_running(cx));
 
@@ -131,6 +148,7 @@ fn auto_pass_waits_for_startup_delay_uses_background_mode_and_skips_busy_agents(
                 started + STARTUP_DELAY,
                 cx,
             )
+            .1
             .is_empty()
         );
         assert!(!CliUpdater::is_running(cx));
@@ -138,6 +156,7 @@ fn auto_pass_waits_for_startup_delay_uses_background_mode_and_skips_busy_agents(
         // Enabled and past STARTUP_DELAY starts pass and skips busy Claude.
         assert!(
             CliUpdater::poll_from_window(window_id, true, busy, started + STARTUP_DELAY, cx)
+                .1
                 .is_empty()
         );
         assert!(CliUpdater::is_running(cx));
@@ -182,7 +201,9 @@ fn auto_pass_rechecks_busy_state_before_each_subsequent_agent(cx: &mut gpui::Tes
 
         // Both Claude and Codex are initially idle when the auto pass starts.
         assert!(
-            CliUpdater::poll_from_window(window_id, true, HashSet::new(), started, cx).is_empty()
+            CliUpdater::poll_from_window(window_id, true, HashSet::new(), started, cx)
+                .1
+                .is_empty()
         );
         assert!(CliUpdater::is_running(cx));
 
@@ -248,7 +269,9 @@ fn auto_pass_stops_remaining_agents_when_disabled_mid_pass(cx: &mut gpui::TestAp
         cx.set_global(service);
 
         assert!(
-            CliUpdater::poll_from_window(window_id, true, HashSet::new(), started, cx).is_empty()
+            CliUpdater::poll_from_window(window_id, true, HashSet::new(), started, cx)
+                .1
+                .is_empty()
         );
         assert!(CliUpdater::is_running(cx));
 

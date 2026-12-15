@@ -119,6 +119,7 @@ pub(crate) struct CliUpdater {
     last_check: Option<Instant>,
     running: bool,
     revision: u64,
+    last_polled_revision: u64,
     entries: HashMap<Agent, CliUpdateEntry>,
     busy_by_window: HashMap<EntityId, (HashSet<Agent>, Instant)>,
     pending_notices: Vec<UpdatedCliNotice>,
@@ -137,6 +138,7 @@ impl CliUpdater {
             last_check: None,
             running: false,
             revision: 0,
+            last_polled_revision: 0,
             entries: HashMap::new(),
             busy_by_window: HashMap::new(),
             pending_notices: Vec::new(),
@@ -272,6 +274,7 @@ impl CliUpdater {
         }) else {
             return false;
         };
+        cx.refresh_windows();
 
         let updating_label = fl!("settings-chat-agent-updating");
         cx.spawn(async move |cx| {
@@ -315,7 +318,7 @@ impl CliUpdater {
                 }
 
                 let step = updating_label.clone();
-                cx.update_global::<Self, _>(|service, _| {
+                cx.update_global::<Self, _>(|service, cx| {
                     let checked_at = service.entries.get(&agent).and_then(|e| e.checked_at);
                     service.entries.insert(
                         agent,
@@ -325,6 +328,7 @@ impl CliUpdater {
                         },
                     );
                     service.revision = service.revision.wrapping_add(1);
+                    cx.refresh_windows();
                 });
 
                 let run = Arc::clone(&runner);
@@ -333,15 +337,17 @@ impl CliUpdater {
                     .spawn(async move { run(agent, mode) })
                     .await;
 
-                cx.update_global::<Self, _>(|service, _| {
+                cx.update_global::<Self, _>(|service, cx| {
                     service.record_result(agent, result, is_auto, Instant::now());
+                    cx.refresh_windows();
                 });
             }
 
-            cx.update_global::<Self, _>(|service, _| {
+            cx.update_global::<Self, _>(|service, cx| {
                 service.running = false;
                 service.last_check = Some(Instant::now());
                 service.revision = service.revision.wrapping_add(1);
+                cx.refresh_windows();
             });
         })
         .detach();
@@ -442,9 +448,9 @@ impl CliUpdater {
         busy: HashSet<Agent>,
         now: Instant,
         cx: &mut App,
-    ) -> Vec<UpdatedCliNotice> {
+    ) -> (bool, Vec<UpdatedCliNotice>) {
         if !cx.has_global::<Self>() {
-            return Vec::new();
+            return (false, Vec::new());
         }
         let should_start = {
             let service = cx.global_mut::<Self>();
@@ -458,7 +464,11 @@ impl CliUpdater {
         if should_start {
             let _ = Self::start_batch(None, UpdateMode::Background, cx);
         }
-        std::mem::take(&mut cx.global_mut::<Self>().pending_notices)
+        let service = cx.global_mut::<Self>();
+        let changed = service.revision != service.last_polled_revision;
+        service.last_polled_revision = service.revision;
+        let notices = std::mem::take(&mut service.pending_notices);
+        (changed, notices)
     }
 }
 
@@ -541,23 +551,24 @@ impl SheprdWindow {
     pub(crate) fn poll_cli_updater(&mut self, cx: &mut Context<Self>) {
         let enabled = self.config.updates.auto_update_clis;
         let busy = self.busy_local_agents();
-        let notices =
+        let (changed, notices) =
             CliUpdater::poll_from_window(cx.entity_id(), enabled, busy, Instant::now(), cx);
-        if notices.is_empty() {
-            return;
+        if !notices.is_empty() {
+            if let Some(endpoint_id) = self
+                .endpoints
+                .iter()
+                .find(|endpoint| !endpoint.connection.target.is_remote())
+                .map(|endpoint| endpoint.id.clone())
+            {
+                self.probe_chat_agents_for(&endpoint_id, true, cx);
+            }
+            if let Some(message) = updated_notice_text(&notices) {
+                self.show_flash(Flash::success(message), cx);
+            }
         }
-        if let Some(endpoint_id) = self
-            .endpoints
-            .iter()
-            .find(|endpoint| !endpoint.connection.target.is_remote())
-            .map(|endpoint| endpoint.id.clone())
-        {
-            self.probe_chat_agents_for(&endpoint_id, true, cx);
+        if changed || !notices.is_empty() {
+            cx.notify();
         }
-        if let Some(message) = updated_notice_text(&notices) {
-            self.show_flash(Flash::success(message), cx);
-        }
-        cx.notify();
     }
 
     /// Local built-in agents that currently have a busy or blocked session on

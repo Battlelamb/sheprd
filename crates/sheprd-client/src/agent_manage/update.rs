@@ -431,7 +431,42 @@ exit 1
     ))
 }
 
+/// Resolves a package-manager executable on `path`, preferring `.exe`/`.cmd`/`.bat`
+/// launchers on Windows so bare names like `npm` or `pnpm` launch `npm.cmd` /
+/// `pnpm.cmd` instead of failing in `CreateProcessW`.
+pub(super) fn resolve_manager_program(tool: &str, path: &OsStr, is_windows: bool) -> PathBuf {
+    let extensions: &[&str] = if is_windows {
+        &[".exe", ".cmd", ".bat", ""]
+    } else {
+        &[""]
+    };
+    for dir in std::env::split_paths(path) {
+        for ext in extensions {
+            let candidate = dir.join(format!("{tool}{ext}"));
+            if candidate.is_file() {
+                #[cfg(unix)]
+                if !is_windows {
+                    use std::os::unix::fs::PermissionsExt;
+                    let is_exec = std::fs::metadata(&candidate)
+                        .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0);
+                    if !is_exec {
+                        continue;
+                    }
+                }
+                return candidate;
+            }
+        }
+    }
+    if is_windows && matches!(tool, "npm" | "pnpm") {
+        PathBuf::from(format!("{tool}.cmd"))
+    } else {
+        PathBuf::from(tool)
+    }
+}
+
 pub(super) fn build_update_command(plan: &UpdatePlan, path: &OsStr) -> Command {
+    let manager =
+        |tool: &str| crate::new_command(resolve_manager_program(tool, path, cfg!(windows)));
     let mut cmd = match &plan.method {
         UpdateMethod::SelfUpdate { program, args } => {
             let mut c = crate::new_command(program);
@@ -439,7 +474,7 @@ pub(super) fn build_update_command(plan: &UpdatePlan, path: &OsStr) -> Command {
             c
         }
         UpdateMethod::Npm { package, prefix } => {
-            let mut c = crate::new_command("npm");
+            let mut c = manager("npm");
             c.args(["install", "--ignore-scripts", "-g"]);
             if let Some(prefix) = prefix {
                 c.arg("--prefix").arg(prefix);
@@ -448,12 +483,12 @@ pub(super) fn build_update_command(plan: &UpdatePlan, path: &OsStr) -> Command {
             c
         }
         UpdateMethod::Bun { package } => {
-            let mut c = crate::new_command("bun");
+            let mut c = manager("bun");
             c.args(["update", "--ignore-scripts", "-g", package]);
             c
         }
         UpdateMethod::Pnpm { package } => {
-            let mut c = crate::new_command("pnpm");
+            let mut c = manager("pnpm");
             c.args([
                 "add",
                 "--ignore-scripts",
@@ -463,27 +498,27 @@ pub(super) fn build_update_command(plan: &UpdatePlan, path: &OsStr) -> Command {
             c
         }
         UpdateMethod::Volta { package } => {
-            let mut c = crate::new_command("volta");
+            let mut c = manager("volta");
             c.args(["install", &format!("{package}@latest")]);
             c
         }
         UpdateMethod::HomebrewFormula { formula } => {
-            let mut c = crate::new_command("brew");
+            let mut c = manager("brew");
             c.args(["upgrade", formula]);
             c
         }
         UpdateMethod::HomebrewCask { cask } => {
-            let mut c = crate::new_command("brew");
+            let mut c = manager("brew");
             c.args(["upgrade", "--cask", cask]);
             c
         }
         UpdateMethod::Mise { tool } => {
-            let mut c = crate::new_command("mise");
+            let mut c = manager("mise");
             c.args(["upgrade", tool]);
             c
         }
         UpdateMethod::UvTool { package } => {
-            let mut c = crate::new_command("uv");
+            let mut c = manager("uv");
             c.args(["tool", "upgrade", package]);
             c
         }

@@ -186,6 +186,31 @@ fn resolves_windows_npm_cmd_launchers_and_sibling_node_modules() {
 }
 
 #[test]
+fn resolve_manager_program_prefers_windows_cmd_over_extensionless_shim() {
+    let dir = tempfile::tempdir().unwrap();
+    // Standard Windows Node install ships both an extensionless POSIX `npm`
+    // script and `npm.cmd`; Windows must pick `npm.cmd`.
+    std::fs::write(dir.path().join("npm"), "#!/bin/sh\n").unwrap();
+    std::fs::write(dir.path().join("npm.cmd"), "@ECHO off\r\n").unwrap();
+    let path = std::env::join_paths([dir.path()]).unwrap();
+    assert_eq!(
+        resolve_manager_program("npm", path.as_os_str(), true),
+        dir.path().join("npm.cmd")
+    );
+    // When missing from PATH on Windows, npm and pnpm still fall back to `.cmd`.
+    let empty = tempfile::tempdir().unwrap();
+    let empty_path = std::env::join_paths([empty.path()]).unwrap();
+    assert_eq!(
+        resolve_manager_program("npm", empty_path.as_os_str(), true),
+        PathBuf::from("npm.cmd")
+    );
+    assert_eq!(
+        resolve_manager_program("pnpm", empty_path.as_os_str(), true),
+        PathBuf::from("pnpm.cmd")
+    );
+}
+
+#[test]
 fn detects_homebrew_formula_and_cask_as_manual_only() {
     let formula = plan_for_paths(
         Agent::Codex,

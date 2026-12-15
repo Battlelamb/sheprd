@@ -71,7 +71,10 @@ fn executable(dir: &Path, program: &str) -> Option<PathBuf> {
 
 #[cfg(windows)]
 fn executable(dir: &Path, program: &str) -> Option<PathBuf> {
-    for ext in ["", ".exe", ".cmd", ".bat"] {
+    // Prefer native Windows executables and batch shims (`.exe`, `.cmd`, `.bat`)
+    // before extensionless files, because npm installs an extensionless POSIX
+    // shell script alongside `.cmd` that `CreateProcessW` cannot execute.
+    for ext in [".exe", ".cmd", ".bat", ""] {
         let candidate = dir.join(format!("{program}{ext}"));
         if candidate.is_file() {
             return Some(candidate);

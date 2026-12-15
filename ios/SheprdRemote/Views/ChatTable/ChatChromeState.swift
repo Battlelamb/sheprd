@@ -4,6 +4,33 @@ import SheprdRemoteCore
 import SwiftUI
 import UIKit
 
+/// Caches plain and pinned prompt text by raw prompt text and brief state so
+/// live transcript ticks never re-parse unchanged prompts on the main thread.
+struct PromptTextCache: Sendable {
+    struct Key: Hashable, Sendable {
+        let text: String
+        let isBrief: Bool
+    }
+
+    private var entries: [Key: (pinned: String, full: String)] = [:]
+
+    var count: Int { entries.count }
+
+    mutating func resolve(_ text: String, brief: Bool) -> (pinned: String, full: String) {
+        let key = Key(text: text, isBrief: brief)
+        if let cached = entries[key] { return cached }
+        let value = ChatChromeState.prompt(text, brief: brief)
+        entries[key] = value
+        return value
+    }
+
+    mutating func retain(_ active: Set<Key>) {
+        if entries.count > active.count {
+            entries = entries.filter { active.contains($0.key) }
+        }
+    }
+}
+
 /// The prompt for whichever response is currently scrolled into view.
 struct StickyPrompt: Equatable, Sendable {
     struct Row: Sendable {

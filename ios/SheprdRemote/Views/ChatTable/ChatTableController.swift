@@ -75,6 +75,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var interactionStates: [EntryId: InteractionReply] = [:]
     private var chatPictures: [GalleryPicture] = []
     private var promptAnchors: [(rowID: String, turnId: EntryId, text: String)] = []
+    private var promptTextCache = PromptTextCache()
     /// Secrets commands asked for, kept once seen so an answered card shows
     /// its receipt until the chat is left.
     private var askedSecrets: [Home.Secret] = []
@@ -290,8 +291,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         interactionStates = snapshot.interactionStates(queued: transcript.queued)
         chatPictures = transcript.pictures.map(GalleryPicture.init)
 
+        var activePromptKeys: Set<PromptTextCache.Key> = []
+        func cachedPrompt(_ text: String, brief: Bool) -> (pinned: String, full: String) {
+            activePromptKeys.insert(PromptTextCache.Key(text: text, isBrief: brief))
+            return promptTextCache.resolve(text, brief: brief)
+        }
+
         let latest: (pinned: String, full: String)? = if case let .user(text, _) = snapshot.turns.last?.first?.kind {
-            ChatChromeState.prompt(text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil)
+            cachedPrompt(text, brief: snapshot.latestTurnId.flatMap(transcript.brief) != nil)
         } else {
             nil
         }
@@ -329,8 +336,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .prompt(turnId, text, isLatest, collapsedMeta, spoken):
                 let id = "prompt/\(turnId)"
                 let brief = transcript.brief(turnId)
-                let pinned = ChatChromeState.prompt(text, brief: brief != nil).pinned
-                nextPromptAnchors.append((rowID: id, turnId: turnId, text: pinned))
+                if !config.filter.promptsOnly {
+                    let pinned = cachedPrompt(text, brief: brief != nil).pinned
+                    nextPromptAnchors.append((rowID: id, turnId: turnId, text: pinned))
+                }
                 let peeked = config.filter.isPeeked(turnId)
                 var h = Hasher()
                 h.combine(text); h.combine(isLatest); h.combine(collapsedMeta); h.combine(spoken)
@@ -456,6 +465,9 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         }
         let rearranged = nextIDs != oldIDs
         promptAnchors = nextPromptAnchors
+        if !config.filter.promptsOnly {
+            promptTextCache.retain(activePromptKeys)
+        }
 
         // Fast path: churn tick with identical transcript rows does ZERO table work!
         guard rearranged || !reconfigureIDs.isEmpty || !reloadIDs.isEmpty || (dataSource?.snapshot().numberOfItems ?? 0) == 0 else {

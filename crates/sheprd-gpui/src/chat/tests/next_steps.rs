@@ -234,6 +234,94 @@ mod window {
     }
 
     #[gpui::test]
+    fn ssh_reported_pull_requests_use_host_facts_instead_of_badge_tone(cx: &mut TestAppContext) {
+        use crate::pull_request::{MergeState, ReviewDecision, State, Tone, ci_fixture};
+        use crate::remote::host_pull_requests::HostPullRequests;
+        use sheprd_remote_control::control::{
+            pull_requests::{PullRequests, WorkspacePullRequest},
+            recommendations::PrFacts,
+        };
+
+        let (view, _peer, cx) = open(
+            cx,
+            ConnectTarget::Ssh {
+                target: "me@studio".into(),
+                session: "default".into(),
+            },
+        );
+        let (endpoint_id, boot_id, workspace_id, cwd, branch) = view.update(cx, |view, _| {
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            let ws = &mut snapshot.workspaces[0];
+            ws.worktree.as_mut().unwrap().key = crate::sidebar::layout_tests::REPO_KEY.into();
+            ws.branch = Some("fix-ci".into());
+            (
+                view.endpoints[0].id.clone(),
+                snapshot.boot_id.clone(),
+                ws.workspace_id.clone(),
+                ws.new_workspace_cwd.clone(),
+                "fix-ci".to_owned(),
+            )
+        });
+        let program = Program::new();
+        let _stream = attach_with(
+            &view,
+            &program,
+            snapshot(cursor(1, 0), vec![agent(1, "Done.")]),
+            cx,
+        );
+        let apply = |facts: Option<PrFacts>, cx: &mut gpui::VisualTestContext| -> Vec<String> {
+            view.update(cx, |view, cx| {
+                HostPullRequests::seed(
+                    cx,
+                    &endpoint_id,
+                    PullRequests {
+                        boot_id: boot_id.clone(),
+                        entries: vec![WorkspacePullRequest {
+                            workspace_id: workspace_id.clone(),
+                            cwd: cwd.clone(),
+                            branch: branch.clone(),
+                            number: 42,
+                            url: "https://github.com/acme/api/pull/42".into(),
+                            tone: Tone::Attention,
+                            title: "Fix checks".into(),
+                            state: State::Open,
+                            details: None,
+                            facts,
+                            head_oid: "0123456789abcdef0123456789abcdef01234567".into(),
+                        }],
+                        ..PullRequests::default()
+                    },
+                );
+                assert!(view.apply_reported_pull_requests(cx));
+                let chat = view.chats.pane("w1:p1").unwrap();
+                view.chat_recommendations(chat)
+                    .hints
+                    .into_iter()
+                    .map(|hint| hint.label)
+                    .collect()
+            })
+        };
+
+        // Failed CI with no conflicts must suggest "Fix CI", never "Resolve conflicts".
+        let ci_pr = ci_fixture().unwrap();
+        assert_eq!(ci_pr.tone(), Tone::Attention);
+        assert_eq!(apply(PrFacts::of(&ci_pr), cx), vec!["Fix CI"]);
+
+        // Requested changes and behind-base status from the host survive too.
+        let mut review_pr = crate::pull_request::green_fixture().unwrap();
+        review_pr.review_decision = ReviewDecision::ChangesRequested;
+        review_pr.merge_state_status = MergeState::Behind;
+        review_pr.base_ref_name = "main".into();
+        assert_eq!(
+            apply(PrFacts::of(&review_pr), cx),
+            vec!["Address review feedback", "Merge main"]
+        );
+
+        // An older host without `facts` must not infer conflicts from `Tone::Attention`.
+        assert!(apply(None, cx).is_empty());
+    }
+
+    #[gpui::test]
     fn a_chip_sends_its_suggestion_once_and_goes_away(cx: &mut TestAppContext) {
         let (view, _peer, cx) = open(cx, ConnectTarget::Local);
         let program = Program::new();

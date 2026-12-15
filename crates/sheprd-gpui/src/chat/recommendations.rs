@@ -28,8 +28,12 @@ impl SheprdWindow {
         let pr = self
             .cached_workspace_pr(&view, workspace)
             .filter(|_| !unopened);
+        let facts = match self.reported_pr_facts(index, &input) {
+            Some(facts) => (!unopened).then_some(facts).flatten(),
+            None => pr.as_ref().and_then(PrFacts::of),
+        };
         Some(Checkout {
-            pr: pr.as_ref().and_then(PrFacts::of),
+            pr: facts,
             cleanup: pr
                 .as_ref()
                 .filter(|pr| {

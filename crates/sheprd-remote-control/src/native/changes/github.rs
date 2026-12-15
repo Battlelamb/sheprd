@@ -400,8 +400,10 @@ pub(crate) async fn badges(state: crate::web::Shared) {
                 // Desktop hints can arrive on the control thread while this
                 // worker assembles badges; retain the latest same-boot hints.
                 if current.boot_id == snapshot.boot_id {
+                    snapshot.recap_seen = current.recap_seen;
                     snapshot.unopened.clone_from(&current.unopened);
                     snapshot.uncommitted.clone_from(&current.uncommitted);
+                    snapshot.rail.clone_from(&current.rail);
                 }
                 if current.as_ref() == &snapshot {
                     return false;

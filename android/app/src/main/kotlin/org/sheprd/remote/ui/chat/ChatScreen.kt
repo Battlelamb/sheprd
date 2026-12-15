@@ -732,15 +732,19 @@ fun ChatScreen(
                                         }
                                     }
 
-                                    is ChatListItem.TurnFooter -> ResponseActions(
-                                        row.point, key, transcript, true, ::fork,
-                                    ) {
+                                    is ChatListItem.TurnFooter -> {
                                         if (review != null && row.summary.end == org.sheprd.model.TurnEnd.DONE) {
-                                            TurnReviewCard(row, transcript.entries) {
-                                                review.open(row.turnId, transcript.entries)
+                                            TurnReviewCard(
+                                                row,
+                                                transcript.entries,
+                                                open = { review.open(row.turnId, transcript.entries) },
+                                            ) { completion ->
+                                                ResponseActions(row.point, key, transcript, true, ::fork, completion)
                                             }
                                         } else {
-                                            TurnCompletion(row.summary, row.steps)
+                                            ResponseActions(row.point, key, transcript, true, ::fork) {
+                                                TurnCompletion(row.summary, row.steps)
+                                            }
                                         }
                                     }
                                 }

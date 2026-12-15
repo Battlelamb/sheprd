@@ -11,6 +11,7 @@ import SwiftUI
 struct ChatList: View, Equatable {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
+    @AppStorage(ScreenEngine.agentsKey) private var engine = ScreenEngine.swift
     @AppStorage(RowLines.key) private var detailLines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     /// Where the rows come from; the list reads it as the model changes.
@@ -39,7 +40,7 @@ struct ChatList: View, Equatable {
 
     var body: some View {
         HomeTable(
-            feed: feed, titleLines: titleLines, detailLines: detailLines,
+            feed: feed, engine: engine, titleLines: titleLines, detailLines: detailLines,
             model: model, window: window, actions: actions, box: controllerBox
         )
         .ignoresSafeArea()
@@ -74,6 +75,7 @@ private final class HomeControllerBox {
 /// Home's UIKit list (`HomeListController`) in SwiftUI.
 private struct HomeTable: UIViewControllerRepresentable {
     let feed: HomeListFeed
+    let engine: ScreenEngine
     let titleLines: Int
     let detailLines: Int
     let model: AppModel
@@ -91,6 +93,6 @@ private struct HomeTable: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: HomeListController, context: Context) {
         box.controller = controller
         controller.actions = actions
-        controller.show(feed, titleLines: titleLines, detailLines: detailLines)
+        controller.show(feed, titleLines: titleLines, detailLines: detailLines, engine: engine)
     }
 }

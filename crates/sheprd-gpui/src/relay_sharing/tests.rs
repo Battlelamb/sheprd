@@ -522,3 +522,42 @@ fn share_now_offers_every_machine_again_even_one_that_took_them() {
     assert!(sharing.links["ssh:a"].due(&list, now));
     assert!(sharing.links["ssh:b"].due(&list, now));
 }
+
+#[gpui::test]
+fn a_host_flagged_in_a_new_view_is_withheld_before_devices_are_saved(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        crate::fleet::Fleet::install(cx);
+        cx.set_global(RelaySharing::default());
+        let host = fleet_host(&"b".repeat(64), Some("penso@r-b.sheprd.invalid"), false);
+        crate::fleet::Fleet::set_view(cx, Some(fleet_view(vec![host.clone()])));
+        crate::fleet::Fleet::share_relays(cx);
+        let id = format!("ssh:{}", "b".repeat(32));
+        assert!(cx.global::<RelaySharing>().fleet.hosts[&id].is_some());
+        let flagged = HostView {
+            flagged: true,
+            ..host
+        };
+        crate::fleet::Fleet::set_view(cx, Some(fleet_view(vec![flagged])));
+        crate::fleet::Fleet::share_relays(cx);
+        assert_eq!(cx.global::<RelaySharing>().fleet.hosts[&id], None);
+    });
+}
+
+#[test]
+fn a_held_host_a_saved_device_covers_hears_nothing_through_that_device() {
+    let held = fleet_host(&"b".repeat(64), None, true);
+    let view = fleet_view(vec![held]);
+    let covered = [("b".repeat(32), "mine".to_owned())].into();
+    let now = Instant::now();
+    let mut sharing = RelaySharing {
+        fleet: fleet_hosts(Some(&view), &covered),
+        ..RelaySharing::default()
+    };
+    sharing
+        .windows
+        .insert(EntityId::from(1_u64), reached(&["ssh:mine", "ssh:a"], now));
+    let machines: Vec<String> = sharing.machines(now).into_keys().collect();
+    assert_eq!(machines, ["ssh:a"]);
+}

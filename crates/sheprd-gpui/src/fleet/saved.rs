@@ -192,6 +192,51 @@ pub(super) fn wanted(view: Option<&View>) -> Vec<WantedHost> {
         .collect()
 }
 
+/// The SSH identity of each fleet host the fleet withholds from this
+/// computer (held), which [`wanted`] leaves out: a device a person saved
+/// for one must be withheld from relay sharing too ([`held_covers`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HeldHost {
+    pub(super) id: String,
+    pub(super) user: Option<String>,
+    pub(super) ssh_host_keys: Vec<String>,
+}
+
+pub(super) fn held(view: Option<&View>) -> Vec<HeldHost> {
+    let Some(view) = view else {
+        return Vec::new();
+    };
+    view.hosts
+        .iter()
+        .filter(|host| host.held)
+        .filter_map(|host| {
+            Some(HeldHost {
+                id: device_id(&host.id)?,
+                user: (!host.user.is_empty()).then(|| host.user.clone()),
+                ssh_host_keys: host.ssh_host_keys.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Which device a person saved stands for each held host: same SSH user
+/// and a shared trusted host key. A held host has no relay target to match.
+pub(super) fn held_covers(
+    saved_identities: &HashMap<String, SavedIdentity>,
+    held: &[HeldHost],
+) -> BTreeMap<String, String> {
+    held.iter()
+        .filter_map(|host| {
+            let (saved, _) = saved_identities.iter().find(|(_, identity)| {
+                identity.user.is_some()
+                    && identity.user == host.user
+                    && keys_intersect(&identity.keys, &host.ssh_host_keys)
+            })?;
+            Some((host.id.clone(), saved.clone()))
+        })
+        .collect()
+}
+
 /// Fleet hosts that could not be saved as devices: how many, and why the
 /// last one could not, which Settings > Fleet shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +252,7 @@ pub(crate) struct Unsaved {
 /// could not be read.
 pub(super) fn keep(cx: &mut App) {
     let wanted = wanted(Fleet::view(cx));
+    let held = held(Fleet::view(cx));
     let (saving, number) = cx.update_global::<Fleet, _>(|fleet, _| {
         fleet.saving.started += 1;
         (fleet.saving.clone(), fleet.saving.started)
@@ -214,7 +260,7 @@ pub(super) fn keep(cx: &mut App) {
     let task = cx.background_executor().spawn(async move {
         let mut outcome = None;
         saving.run(number, || {
-            outcome = Some(keep_blocking(&wanted).unwrap_or_else(|error| {
+            outcome = Some(keep_blocking(&wanted, &held).unwrap_or_else(|error| {
                 tracing::warn!(%error, "Could not keep the fleet's saved devices");
                 let unsaved = Unsaved {
                     count: wanted.len(),
@@ -234,8 +280,8 @@ pub(super) fn keep(cx: &mut App) {
             Fleet::set_unsaved(cx, unsaved);
             // Each host the fleet lets this computer reach hears its
             // relays and their listen tokens, under the device it shows as.
-            let hosts = crate::relay_sharing::fleet_hosts(Fleet::view(cx), &covered);
-            crate::relay_sharing::RelaySharing::fleet(cx, hosts);
+            cx.update_global::<Fleet, _>(|fleet, _| fleet.covered = covered);
+            Fleet::share_relays(cx);
         });
     })
     .detach();
@@ -247,6 +293,7 @@ pub(super) fn keep(cx: &mut App) {
 /// which fleet hosts a device a person saved stands for.
 fn keep_blocking(
     wanted: &[WantedHost],
+    held: &[HeldHost],
 ) -> crate::Result<(Option<Unsaved>, BTreeMap<String, String>)> {
     let Some(file) = file() else {
         return Ok((None, BTreeMap::new()));
@@ -292,6 +339,7 @@ fn keep_blocking(
         })
         .collect();
     let mut plan = plan(&before, &saved, &saved_identities, &wanted);
+    plan.covered.extend(held_covers(&saved_identities, held));
     for id in &plan.forget {
         if let Err(error) = crate::menu::devices::setup::remove(id) {
             tracing::warn!(%error, "Could not forget a fleet host");

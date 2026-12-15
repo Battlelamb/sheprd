@@ -86,8 +86,10 @@ final class LuauAgents {
         if row.icon != "{symbol}" { face.symbol = row.icon }
         if !row.pull { face.pill = nil }
         if !row.labels { face.tags = [] }
-        if !row.workspace { face.place = [] }
+        // Filter the trailing host first. A host left on its own becomes
+        // the leading label, without a separator.
         if !row.host, face.place.count == 2 { face.place.removeLast() }
+        if !row.workspace, !face.place.isEmpty { face.place.removeFirst() }
         rowsDrawn += 1
     }
 

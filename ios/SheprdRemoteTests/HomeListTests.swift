@@ -194,6 +194,38 @@ final class HomeListTests: XCTestCase {
     }
 
     #if DEBUG
+    func testLuauWorkspaceAndHostSlotsAreIndependent() async throws {
+        let folder = try XCTUnwrap(LuauLive.bundled("agents"))
+        let source = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
+        let luau = LuauAgents(preparation: .init(cache: nil))
+        var workspace = try terminalWorkspace()
+        workspace.label = "WorktreeName"
+        var computer = DemoData.studio
+        computer.name = "ComputerName"
+        let terminal = try XCTUnwrap(workspace.terminals.first)
+        let row = HomeRow.agent(TerminalItem(computer: computer, workspace: workspace, terminal: terminal))
+        for showWorkspace in [true, false] {
+            for showHost in [true, false] {
+                var script = source
+                if !showWorkspace { script = script.replacingOccurrences(of: "{workspace}", with: "") }
+                if !showHost { script = script.replacingOccurrences(of: "{host}", with: "") }
+                let problem = await luau.preparation.reload(overlay: script)
+                XCTAssertNil(problem)
+                for multiple in [true, false] {
+                    let face = HomeRowContent.make(
+                        row, grouped: false, showsComputer: multiple, pullRequest: nil, now: now, luau: luau
+                    ).face
+                    let hostVisible = multiple && showHost
+                    let expected = (showWorkspace ? [workspace.label] : []) + (hostVisible ? [computer.name] : [])
+                    XCTAssertEqual(face.place.map(\.text), expected)
+                    XCTAssertEqual(face.host, showWorkspace && hostVisible ? " · ComputerName" : nil)
+                    XCTAssertEqual(face.accessibility.contains(workspace.label), showWorkspace)
+                    XCTAssertEqual(face.accessibility.contains(computer.name), hostVisible)
+                }
+            }
+        }
+    }
+
     func testVoiceOverUsesBoundChatAndTerminalTextAndOmitsHiddenFooter() async throws {
         let folder = try XCTUnwrap(LuauLive.bundled("agents"))
         var source = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)

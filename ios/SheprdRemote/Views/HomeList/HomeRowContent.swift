@@ -31,7 +31,7 @@ final class HomeRowContent {
         var symbol: String?
         /// The preview text shown below the title.
         var detail: String
-        /// The footer's place parts (`worktree · host`), empty when grouped.
+        /// The footer's visible worktree and/or host, empty when grouped.
         var place: [Part]
         /// A separate label so truncating the workspace keeps the host intact.
         var host: String? { place.count == 2 ? " · " + place[1].text : nil }

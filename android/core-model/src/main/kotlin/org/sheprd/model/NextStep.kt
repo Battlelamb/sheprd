@@ -1,5 +1,33 @@
 package org.sheprd.model
 
+import kotlinx.serialization.Serializable
+
+/** Ranked by the computer from the current checkout and this chat's rail. */
+@Serializable
+data class Recommendations(val hints: List<Hint>, val passed: Boolean) {
+    @Serializable
+    data class Hint(val key: String, val label: String, val shortcut: String? = null)
+
+    fun merge(agent: List<String>, hidden: Set<String>, shortcuts: TextShortcuts): List<String> {
+        val result = mutableListOf<String>()
+        for (hint in hints) {
+            if (hint.key in hidden) continue
+            val shortcut = hint.shortcut?.let { name ->
+                shortcuts.shortcuts.firstOrNull { !it.isReserved && it.trigger.equals(name, ignoreCase = true) }
+            }
+            NextStep.offer(result, shortcut?.let { "shortcut:${it.id}" } ?: hint.label)
+        }
+        for (step in agent) {
+            val chip = NextSuggestion.resolve(listOf(step), shortcuts).firstOrNull() ?: continue
+            if (passed && chip.label.equals("Fix CI", ignoreCase = true)) continue
+            if (hints.any { it.label.equals(chip.label, true) || it.shortcut.equals(chip.label, true) }) continue
+            if (NextSuggestion.resolve(result, shortcuts).any { it.text == chip.text }) continue
+            NextStep.offer(result, step)
+        }
+        return result
+    }
+}
+
 /**
  * The agent's suggested next messages: hidden `::next Commit and open a PR` lines in its
  * reply, best first, which the chat shows as buttons above the composer that send them.
@@ -55,14 +83,17 @@ data class NextStep(
          * The suggestions of the transcript's latest agent message, unless the person sent a
          * message after it. Tool calls, thoughts, notices, and turn ends after it do not count.
          */
-        fun latest(entries: List<Entry>): NextStep? {
+        fun latest(entries: List<Entry>): NextStep? =
+            lastReply(entries)?.takeIf { it.suggestions.isNotEmpty() }
+
+        private fun lastReply(entries: List<Entry>): NextStep? {
             for (index in entries.indices.reversed()) {
                 val entry = entries[index]
                 when (val kind = entry.kind) {
                     is EntryKind.User -> return null
                     is EntryKind.Image -> if (kind.author == Author.USER) return null
                     is EntryKind.Agent ->
-                        return AgentMessage.parse(kind.text).nextSteps.takeIf { it.isNotEmpty() }?.let { NextStep(entry.id, it) }
+                        return NextStep(entry.id, AgentMessage.parse(kind.text).nextSteps)
                     else -> Unit
                 }
             }
@@ -79,10 +110,16 @@ data class NextStep(
             composerEmpty: Boolean,
             dictating: Boolean = false,
             dismissedEntry: Long? = null,
+            live: Recommendations? = null,
+            hidden: Set<String> = emptySet(),
+            shortcuts: TextShortcuts = TextShortcuts(),
         ): NextStep? {
             if (transcript == null || !composerEmpty || dictating) return null
             if (!transcript.isTurnEnded || transcript.readOnly) return null
-            return latest(transcript.entries)?.takeIf { it.entry != dismissedEntry }
+            val reply = lastReply(transcript.entries) ?: return null
+            val agent = if (reply.entry == dismissedEntry) emptyList() else reply.suggestions
+            val steps = live?.merge(agent, hidden, shortcuts) ?: agent
+            return if (steps.isEmpty()) null else NextStep(reply.entry, steps)
         }
 
         /** The most characters a notification action's title shows before it would be cut. */

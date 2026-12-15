@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Response
 import okhttp3.WebSocket
 import org.sheprd.fleetlog.FleetApiHost
@@ -58,6 +60,7 @@ import org.sheprd.model.CursorChange
 import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
 import org.sheprd.model.AgentLabels
+import org.sheprd.model.ComposerChoice
 import org.sheprd.model.Home
 import org.sheprd.model.LinkAttempts
 import org.sheprd.model.LiveEvent
@@ -76,10 +79,12 @@ import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.RecentWorkspace
+import org.sheprd.model.nextReconnectState
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
 import org.sheprd.model.hints
 import org.sheprd.model.SheprdJson
+import org.sheprd.model.SlashCommand
 import org.sheprd.model.TermAction
 import org.sheprd.model.TermPrompt
 import org.sheprd.model.TermScreen
@@ -206,15 +211,21 @@ class FleetController(
 
     private val chatCache = ChatCache(java.io.File(repository.cache.lists, "chats"), scope)
     private val chats = ConcurrentHashMap<PaneKey, MutableStateFlow<ChatViewState>>()
+    private val paneCommands = ConcurrentHashMap<PaneKey, Pair<String, List<SlashCommand>>>()
     private val chatFallbacks = ConcurrentHashMap<PaneKey, Job>()
     private val chatFlushes = ConcurrentHashMap<PaneKey, ChatFlushState>()
     private val terms = ConcurrentHashMap<PaneKey, MutableStateFlow<TermViewState>>()
     private val activeLinks = ConcurrentHashMap<String, LinkRunner>()
     private val cachedSessions = ConcurrentHashMap<String, Pair<RemoteClient, String>>()
+    private val dialLock = Any()
+    private val dialingSessions = HashMap<String, Deferred<Pair<RemoteClient, String>>>()
     private val subscribedViews = ConcurrentHashMap<String, MutableSet<LiveView>>()
     private val surfaceSyncLock = Any()
     private var surfaceSyncDirty = false
     private var surfaceSyncRunning = false
+    @Volatile private var lastNetwork: Network? = null
+    @Volatile private var networkLost: Boolean = false
+    @Volatile private var backgroundedAtMs: Long = 0L
     @Volatile private var cacheSaveJob: Job? = null
     @Volatile private var prRefreshJob: Job? = null
     @Volatile private var issueRefreshJob: Job? = null
@@ -255,7 +266,10 @@ class FleetController(
     private fun registerNetworkMonitor() {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         runCatching {
-            _networkUnavailable.value = cm.activeNetwork == null
+            val initial = cm.activeNetwork
+            lastNetwork = initial
+            networkLost = initial == null
+            _networkUnavailable.value = initial == null
             cm.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -268,36 +282,79 @@ class FleetController(
 
                     override fun onLost(network: Network) {
                         traffic.network = TransferLog.Transport.OTHER
-                        _networkUnavailable.value = cm.activeNetwork == null
+                        val active = cm.activeNetwork
+                        _networkUnavailable.value = active == null
+                        if (active == null) networkLost = true
                     }
 
                     override fun onAvailable(network: Network) {
                         _networkUnavailable.value = false
-                        reconnectOffline(includeStalledConnecting = false)
+                        val previous = lastNetwork
+                        val hadGap = networkLost
+                        lastNetwork = network
+                        networkLost = false
+                        val switched = hadGap || (previous != null && previous != network)
+                        reconnectLinks(
+                            includeStalledConnecting = true,
+                            includeAllConnecting = true,
+                            includeOnline = switched,
+                        )
                     }
                 },
             )
         }
     }
 
+    /** Called when the activity leaves the foreground, so returning after a pause can probe sockets. */
+    fun onBackground() {
+        backgroundedAtMs = android.os.SystemClock.elapsedRealtime()
+    }
+
     /** Called when the activity returns to the foreground; wakes stalled/offline links immediately. */
     fun onForeground() {
         traffic.report()
-        reconnectOffline(includeStalledConnecting = true)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val awayMs = backgroundedAtMs.let { if (it == 0L) 0L else now - it }
+        backgroundedAtMs = 0L
+        reconnectLinks(includeStalledConnecting = true, includeAllConnecting = false, includeOnline = false)
+        if (awayMs >= 5_000L) probeOnlineLinks()
     }
 
-    private fun reconnectOffline(includeStalledConnecting: Boolean) {
+    private fun reconnectLinks(
+        includeStalledConnecting: Boolean,
+        includeAllConnecting: Boolean,
+        includeOnline: Boolean,
+    ) {
         if (_state.value.demoMode) return
         val now = android.os.SystemClock.elapsedRealtime()
         _state.value.machines.forEach { m ->
             val runner = activeLinks[m.computer.device]
             val shouldReconnect = when (m.status) {
                 MachineLinkState.OFFLINE -> true
-                MachineLinkState.CONNECTING -> includeStalledConnecting && (runner == null || runner.isStalled(now))
+                MachineLinkState.CONNECTING -> includeAllConnecting ||
+                    (includeStalledConnecting && (runner == null || runner.isStalled(now)))
+                MachineLinkState.ONLINE -> includeOnline
                 else -> false
             }
             if (shouldReconnect) {
                 runner?.reconnectNow() ?: startLink(m.computer)
+            }
+        }
+    }
+
+    private fun probeOnlineLinks() {
+        if (_state.value.demoMode) return
+        _state.value.machines.forEach { m ->
+            if (m.status != MachineLinkState.ONLINE) return@forEach
+            val device = m.computer.device
+            val client = cachedSessions[device]?.first ?: return@forEach
+            val runner = activeLinks[device] ?: return@forEach
+            val socket = runner.activeSocket() ?: return@forEach
+            scope.launch {
+                val ok = runCatching { client.pingFingerprint() }.isSuccess
+                if (!ok && runner.activeSocket() === socket) {
+                    runner.reconnectNow()
+                }
             }
         }
     }
@@ -561,7 +618,89 @@ class FleetController(
             chatFallbacks.remove(key)?.cancel()
             chats.remove(key)?.value = ChatViewState(key)
         }
+        paneCommands.keys.removeAll { it.device == device }
         chatCache.forget(device)
+    }
+
+    private fun rememberCommands(key: PaneKey, transcript: Transcript?) {
+        val commands = transcript?.commands?.takeIf { it.isNotEmpty() } ?: return
+        val agentKey = ComposerChoice.agentCommandKey(transcript.agent)
+        if (agentKey.isNotEmpty()) paneCommands[key] = agentKey to commands
+    }
+
+    /**
+     * Last known commands and skills for [agent] on [device] in [folder]/[repository].
+     * Workspace skills (`skill:*`) are only returned from chats in the same project;
+     * chats from other projects contribute non-skill built-in commands only.
+     */
+    internal suspend fun knownCommands(
+        device: String,
+        agent: String,
+        folder: String? = null,
+        repository: NewSources.Repository? = null,
+    ): List<SlashCommand> {
+        val key = ComposerChoice.agentCommandKey(agent)
+        if (device.isEmpty() || key.isEmpty()) return emptyList()
+        val workspaces = _state.value.machines.firstOrNull { it.computer.device == device }?.home?.workspaces.orEmpty()
+        val (sameProject, otherProjects) = ComposerChoice.projectWorkspaces(workspaces, folder, repository)
+
+        fun panesFor(list: List<Home.Workspace>): List<String> = list.asSequence()
+            .flatMap { it.chats.asSequence() }
+            .filter { ComposerChoice.agentCommandKey(it.agent) == key }
+            .map { it.pane }
+            .toList()
+
+        fun memoryCommands(panes: List<String>, includeSkills: Boolean): List<SlashCommand>? {
+            for (pane in panes) {
+                val paneKey = PaneKey(device, pane)
+                val raw = paneCommands[paneKey]?.takeIf { it.first == key }?.second
+                    ?: chats[paneKey]?.value?.transcript?.takeIf { ComposerChoice.agentCommandKey(it.agent) == key }?.commands
+                    ?: if (DemoData.owns(device)) DemoData.transcript(pane)?.commands else chatCache.peek(paneKey)?.transcript?.commands
+                val filtered = if (includeSkills) raw else raw?.let(ComposerChoice::withoutSkills)
+                if (!filtered.isNullOrEmpty()) return filtered
+            }
+            return null
+        }
+
+        val samePanes = panesFor(sameProject)
+        memoryCommands(samePanes, includeSkills = true)?.let { return it }
+
+        val otherPanes = panesFor(otherProjects)
+        if (DemoData.owns(device)) {
+            return memoryCommands(otherPanes, includeSkills = false).orEmpty()
+        }
+
+        val sameFromDisk = if (samePanes.isEmpty()) null else withContext(Dispatchers.IO) {
+            for (pane in samePanes) {
+                val paneKey = PaneKey(device, pane)
+                val cmds = chatCache.read(paneKey)?.transcript?.commands?.takeIf { it.isNotEmpty() }
+                if (cmds != null) {
+                    paneCommands[paneKey] = key to cmds
+                    return@withContext cmds
+                }
+            }
+            null
+        }
+        if (sameFromDisk != null) return sameFromDisk
+
+        memoryCommands(otherPanes, includeSkills = false)?.let { return it }
+        paneCommands.entries.firstOrNull { (paneKey, pair) ->
+            paneKey.device == device && pair.first == key && ComposerChoice.withoutSkills(pair.second).isNotEmpty()
+        }?.value?.second?.let { return ComposerChoice.withoutSkills(it) }
+
+        if (otherPanes.isEmpty()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            for (pane in otherPanes) {
+                val paneKey = PaneKey(device, pane)
+                val cmds = chatCache.read(paneKey)?.transcript?.commands?.takeIf { it.isNotEmpty() }
+                if (cmds != null) {
+                    paneCommands[paneKey] = key to cmds
+                    val nonSkill = ComposerChoice.withoutSkills(cmds)
+                    if (nonSkill.isNotEmpty()) return@withContext nonSkill
+                }
+            }
+            emptyList()
+        }
     }
 
     fun observeTerm(key: PaneKey, size: TermSize? = null): StateFlow<TermViewState> {
@@ -1364,6 +1503,7 @@ class FleetController(
     }
     fun clearCache() {
         chatCache.clear()
+        paneCommands.clear()
         repository.clearCache()
         library.clear()
         _state.update { it.copy(notice = "Cache cleared") }
@@ -1373,15 +1513,42 @@ class FleetController(
 
     internal suspend fun sessionFor(device: String): Pair<RemoteClient, String> {
         cachedSessions[device]?.let { return it }
-        val machine = _state.value.machines.firstOrNull { it.computer.device == device }
-            ?: error("Unknown computer")
-        return try {
-            dialSession(machine.computer, machine.activeOrigin, relayManager, attempts, traffic)
-                .also { cachedSessions[device] = it }
-        } catch (e: UnauthorizedDeviceException) {
-            updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
-            throw e
+        val deferred = synchronized(dialLock) {
+            cachedSessions[device]?.let { return it }
+            dialingSessions[device]?.takeIf { it.isActive } ?: run {
+                val machine = _state.value.machines.firstOrNull { it.computer.device == device }
+                    ?: error("Unknown computer")
+                scope.async {
+                    try {
+                        val result = dialSession(machine.computer, machine.activeOrigin, relayManager, attempts, traffic)
+                        val myJob = this.coroutineContext[Job]
+                        synchronized(dialLock) {
+                            if (dialingSessions[device] === myJob) cachedSessions[device] = result
+                        }
+                        result
+                    } catch (e: UnauthorizedDeviceException) {
+                        updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
+                        throw e
+                    }
+                }.also { created ->
+                    dialingSessions[device] = created
+                    created.invokeOnCompletion {
+                        synchronized(dialLock) {
+                            if (dialingSessions[device] === created) dialingSessions.remove(device)
+                        }
+                    }
+                }
+            }
         }
+        return deferred.await()
+    }
+
+    private fun clearSession(device: String) {
+        val inFlight = synchronized(dialLock) {
+            cachedSessions.remove(device)
+            dialingSessions.remove(device)
+        }
+        inFlight?.cancel()
     }
 
     private fun startLink(computer: Computer) {
@@ -1394,7 +1561,11 @@ class FleetController(
     private fun stopAllLinks() {
         activeLinks.values.forEach { it.stop() }
         activeLinks.clear()
-        cachedSessions.clear()
+        val inFlight = synchronized(dialLock) {
+            cachedSessions.clear()
+            dialingSessions.values.toList().also { dialingSessions.clear() }
+        }
+        inFlight.forEach { it.cancel() }
         relayManager.closeAll()
     }
 
@@ -1484,6 +1655,7 @@ class FleetController(
                 resetChatFlush(key)
                 val flow = chats[key] ?: return
                 val live = flow.updateAndGet { it.withSnapshot(event.toSnapshot()) }
+                rememberCommands(key, live.transcript)
                 if (chats[key] === flow) chatCache.save(live)
             }
 
@@ -1582,6 +1754,7 @@ class FleetController(
                 val next = chats[key]?.updateAndGet { state ->
                     if (chatFlushes[key] === flush) state.applyingCompleteBatch(batch) else state
                 }
+                rememberCommands(key, next?.transcript)
                 if (next?.stale == true && chatFlushes.remove(key, flush)) {
                     activeLinks[key.device]?.send(LiveRequest.Subscribe(LiveView.Chat(key.pane)))
                     return
@@ -1710,14 +1883,18 @@ class FleetController(
         @Volatile private var ws: WebSocket? = null
         @Volatile private var attemptStartedMs: Long = 0L
 
-        fun isStalled(nowMs: Long): Boolean = ws == null && nowMs - attemptStartedMs > 3_000L
+        fun activeSocket(): WebSocket? = ws
+
+        fun isStalled(nowMs: Long): Boolean = ws == null && nowMs - attemptStartedMs > 1_500L
 
         fun start() {
             job?.cancel()
             job = scope.launch {
-                var backoffMs = 1500L
+                var failureAttempt = 0
                 while (isActive) {
                     attemptStartedMs = android.os.SystemClock.elapsedRealtime()
+                    var opened = false
+                    var openedAtMs = 0L
                     updateMachineStatus(computer.device, MachineLinkState.CONNECTING)
                     try {
                         val (client, bearer) = sessionFor(computer.device)
@@ -1734,7 +1911,8 @@ class FleetController(
                                         return
                                     }
                                     ws = webSocket
-                                    backoffMs = 1500L
+                                    opened = true
+                                    openedAtMs = android.os.SystemClock.elapsedRealtime()
                                     android.util.Log.d("SheprdLive", "WS open origin=${client.origin} device=${computer.device}")
                                     updateMachineStatus(computer.device, MachineLinkState.ONLINE, origin = client.origin)
                                     attempts.update(computer.device) { it.settle() }
@@ -1787,7 +1965,7 @@ class FleetController(
                                     if (!current()) return
                                     android.util.Log.w("SheprdLive", "WS failure: ${t::class.simpleName}: ${t.message} code=${response?.code}")
                                     ws = null
-                                    cachedSessions.remove(computer.device)
+                                    clearSession(computer.device)
                                     updateMachineStatus(computer.device, MachineLinkState.OFFLINE, diagnostic = t.message)
                                     done.complete(Unit)
                                 }
@@ -1796,6 +1974,7 @@ class FleetController(
                                     if (!current()) return
                                     android.util.Log.d("SheprdLive", "WS closed code=$code reason=$reason")
                                     ws = null
+                                    clearSession(computer.device)
                                     updateMachineStatus(computer.device, MachineLinkState.CONNECTING)
                                     done.complete(Unit)
                                 }
@@ -1815,8 +1994,10 @@ class FleetController(
                     } catch (e: Exception) {
                         updateMachineStatus(computer.device, MachineLinkState.OFFLINE, diagnostic = e.message)
                     }
-                    delay(backoffMs)
-                    backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
+                    val openDurationMs = if (opened) android.os.SystemClock.elapsedRealtime() - openedAtMs else 0L
+                    val (waitMs, nextAttempt) = nextReconnectState(failureAttempt, opened, openDurationMs)
+                    failureAttempt = nextAttempt
+                    if (waitMs > 0L) delay(waitMs)
                 }
             }
         }
@@ -1826,14 +2007,20 @@ class FleetController(
         }
 
         fun reconnectNow() {
-            ws?.close(1000, "reconnect")
+            val old = ws
+            ws = null
+            job?.cancel()
+            clearSession(computer.device)
+            old?.cancel()
             start()
         }
 
         fun stop() {
-            job?.cancel()
-            ws?.close(1000, "stopped")
+            val old = ws
             ws = null
+            job?.cancel()
+            clearSession(computer.device)
+            old?.close(1000, "stopped")
         }
     }
 }

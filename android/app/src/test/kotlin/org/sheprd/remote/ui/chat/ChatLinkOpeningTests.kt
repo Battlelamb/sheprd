@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.Computer
+import org.sheprd.model.FileLink
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
@@ -11,6 +12,7 @@ import org.sheprd.model.ScreenLink
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
+import org.sheprd.remote.ui.DetailRoute
 
 class ChatLinkOpeningTests {
     private fun machine(device: String, digit: Char, home: Home?) =
@@ -74,5 +76,41 @@ class ChatLinkOpeningTests {
         )
         assertEquals(ChatLinkOpening.Refused("new is not connected yet."), tap("sheprd://workspace/w1?on=cccccccccccccccc"))
         assertEquals(ChatLinkOpening.Refused("That is no longer on mac."), tap("sheprd://chat/p2"))
+    }
+
+    @Test
+    fun `a file link in a remote chat opens the remote file route with line range`() {
+        val ws = Home.Workspace(
+            id = "w1",
+            label = "relay",
+            branch = "topic",
+            cwd = "/Users/penso/repo",
+        )
+        val mac = machine("mac", 'a', Home(computer = "mac", fingerprint = "x", connected = true, waiting = 0, workspaces = listOf(ws)))
+        val offline = machine("off", 'b', null)
+        val link = FileLink.parse("file:///Users/penso/repo/crates/app/home.rs#L234-L305")!!
+
+        assertEquals(
+            ChatFileOpening.Opens(
+                DetailRoute.Files(
+                    key = WorkspaceKey("mac", "w1"),
+                    branch = "topic",
+                    checkout = "",
+                    path = "crates/app/home.rs",
+                    line = 234,
+                    endLine = 305,
+                    absolutePath = "/Users/penso/repo/crates/app/home.rs",
+                ),
+            ),
+            ChatFileOpening.of(link, "mac", ws, listOf(mac, offline)),
+        )
+        assertEquals(
+            ChatFileOpening.Refused("off is not connected yet."),
+            ChatFileOpening.of(link, "off", null, listOf(mac, offline)),
+        )
+        assertEquals(
+            ChatFileOpening.Refused("That file is outside mac’s open workspaces."),
+            ChatFileOpening.of(FileLink.parse("file:///etc/hosts")!!, "mac", ws, listOf(mac, offline)),
+        )
     }
 }

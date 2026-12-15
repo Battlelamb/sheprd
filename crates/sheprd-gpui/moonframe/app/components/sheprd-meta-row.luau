@@ -56,6 +56,7 @@ return component {
 		["show_pr"] = "show PR number badge (default true)",
 		["show_harness"] = "show agent harness badge on right (default true)",
 		["show_host"] = "set false to hide host name inside host-scoped columns (default auto)",
+		["hide_host"] = "set true to override host fallback and hide host/backend chips (e.g. Hide host mode)",
 		["skip_note"] = "true when the workspace note is already shown as the card title",
 	},
 	example = {
@@ -121,8 +122,14 @@ return component {
 
 		-- 5. Progressive disclosure: host chip when project spans >1 host or non-local;
 		-- backend chip (`H1` / `H2` / `tmux`) only when project spans >1 backend.
+		-- An explicit `false` on `props.show_host`, `ws.show_host`, or `a.show_host`
+		-- (or `props.hide_host == true`) overrides the multi/non-local fallback.
 		local host = (ws and ws.host) or (a and a.host)
-		local show_host = props.show_host ~= false and (
+		local hide_host = props.hide_host == true
+			or props.show_host == false
+			or (ws and ws.show_host == false)
+			or (a and a.show_host == false)
+		local show_host = not hide_host and (
 			(ws and ws.show_host == true)
 			or (a and a.show_host == true)
 			or (type(host) == "string" and host ~= "" and (props.multi == true or host ~= "Local"))
@@ -132,7 +139,8 @@ return component {
 			has_signal = true
 		end
 		local backend_label = (ws and ws.backend_label) or (a and a.backend_label)
-		local show_backend = (ws and ws.show_backend == true) or (a and a.show_backend == true)
+		local show_backend = props.hide_host ~= true
+			and ((ws and ws.show_backend == true) or (a and a.show_backend == true))
 		if show_backend and type(backend_label) == "string" and backend_label ~= "" then
 			table.insert(left, ui.row {
 				shrink = false,

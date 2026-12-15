@@ -344,20 +344,29 @@ fn probe_relay_rtt(target: &str, timeout: Duration) -> Option<Duration> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
+    let stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
     let (tx, rx) = mpsc::sync_channel(1);
     let _ = std::thread::Builder::new()
         .name("sheprd-relay-probe".into())
         .spawn(move || {
-            let mut banner = [0u8; 4];
-            let ok = stdout.read_exact(&mut banner).is_ok() && banner == *b"SSH-";
-            let _ = tx.send(ok);
+            let _ = tx.send(relay_ssh_greeting(stdin, stdout));
         });
     let matched = rx.recv_timeout(timeout).unwrap_or(false);
     let elapsed = start.elapsed();
     let _ = child.kill();
     let _ = child.wait();
     matched.then_some(elapsed)
+}
+
+/// Some relay paths wait for client traffic before forwarding the server
+/// banner. Send the SSH identification line first and keep stdin open
+/// until the reply arrives, all within the probe's existing timeout.
+fn relay_ssh_greeting(mut stdin: impl Write, mut stdout: impl Read) -> bool {
+    let mut banner = [0; 4];
+    stdin.write_all(b"SSH-2.0-SheprdProbe\r\n").is_ok()
+        && stdout.read_exact(&mut banner).is_ok()
+        && banner == *b"SSH-"
 }
 
 /// Private `known_hosts` files pinned for auto-discovered routes whose SSH host

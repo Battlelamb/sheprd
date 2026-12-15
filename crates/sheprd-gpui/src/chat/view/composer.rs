@@ -12,6 +12,19 @@ use crate::{SheprdWindow, config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::Command;
 
+fn extra_draft_height(chat: &ChatPane, cx: &App) -> Pixels {
+    chat.composer
+        .as_ref()
+        .filter(|_| !chat.long_form.open)
+        .map_or(px(0.), |input| {
+            let input = input.read(cx);
+            let line = px(input.line_height());
+            let measured = input.rendered_height().unwrap_or(line);
+            let lines = input.text().split('\n').count().clamp(1, 8) as f32;
+            measured.max(line * lines).max(line) - line
+        })
+}
+
 /// Maximum height for a composer popover. When `below` is true (welcome view),
 /// the footer overlay's `max_h_full` constrains the frame to the exact space
 /// remaining below the composer regardless of draft growth, so only `cap` is
@@ -27,21 +40,27 @@ pub(super) fn popover_max_height(
     if below {
         return cap;
     }
-    let extra_draft = chat
-        .composer
-        .as_ref()
-        .filter(|_| !chat.long_form.open)
-        .map_or(px(0.), |input| {
-            let input = input.read(cx);
-            let line = px(input.line_height());
-            let measured = input.rendered_height().unwrap_or(line);
-            let lines = input.text().split('\n').count().clamp(1, 8) as f32;
-            measured.max(line * lines).max(line) - line
-        });
-    let available = (height - px(160.) - extra_draft).max(px(96.));
+    let available = (height - px(160.) - extra_draft_height(chat, cx)).max(px(96.));
     available.min(cap)
 }
 
+/// Maximum height for a deferred submenu that paints outside the welcome footer
+/// overlay and therefore cannot inherit its `max_h_full` constraint.
+pub(super) fn submenu_max_height(
+    chat: &ChatPane,
+    below: bool,
+    height: Pixels,
+    cap: Pixels,
+    cx: &App,
+) -> Pixels {
+    let spare = height - px(160.) - extra_draft_height(chat, cx);
+    let available = if below {
+        (spare * 0.5).max(px(96.))
+    } else {
+        spare.max(px(96.))
+    };
+    available.min(cap)
+}
 impl SheprdWindow {
     /// An icon-only action beside the composer settings.
     pub(in crate::chat) fn chat_composer_action(

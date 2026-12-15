@@ -48,6 +48,14 @@ pub enum SettingsOp {
     /// Ask for the latest release; never downloads or installs.
     CheckUpdate,
     Update,
+    /// Status of the local coding agent CLI auto-updater.
+    CliUpdates,
+    /// Trigger an immediate update of installed local coding agent CLIs (or
+    /// one named agent).
+    RunCliUpdates {
+        #[serde(default)]
+        agent: Option<String>,
+    },
     /// Install the release the updater offers, through download, install,
     /// and restart. Unconfirmed, it only shows the app's update dialog.
     /// `confirmed` says the user approved it in another Sheprd that reaches
@@ -166,7 +174,32 @@ pub enum Reply {
     Integrations {
         integrations: Vec<IntegrationInfo>,
     },
+    CliUpdates {
+        auto_update: bool,
+        running: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_check_secs_ago: Option<u64>,
+        agents: Vec<CliUpdateAgentInfo>,
+    },
     Language(LanguageInfo),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliUpdateAgentInfo {
+    /// Stable agent identifier (e.g. `"codex"`).
+    pub agent: String,
+    /// Human-readable agent name (e.g. `"Codex"`).
+    pub name: String,
+    /// `"idle"`, `"updating"`, `"updated"`, `"up_to_date"`, `"skipped"`, or `"failed"`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

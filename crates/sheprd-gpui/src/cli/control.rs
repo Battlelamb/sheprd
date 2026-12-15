@@ -28,6 +28,7 @@ mod share;
 mod spaces;
 mod suggest;
 mod tabs;
+mod traces;
 mod work;
 
 use super::CliError;
@@ -69,6 +70,7 @@ pub use spaces::SpaceCommand;
 use std::ffi::OsString;
 pub use suggest::SuggestCommand;
 pub use tabs::{CodeCommand, FileAt, Items, MachineCommand, OrchestratorCommand, TabCommand};
+pub use traces::TracesCommand;
 pub use work::{
     CheckpointCommand, FanOut, NotesCommand, ProgressCommand, WaitFor, WorktreeCommand,
 };
@@ -114,6 +116,8 @@ pub enum ControlCommand {
     Notes(NotesCommand),
     Library(LibraryCommand),
     Memory(MemoryCommand),
+    /// Indexed agent session traces and worktree file-edit attribution.
+    Traces(TracesCommand),
     Demo(DemoCommand),
     /// `sheprd notifications [status]`: the daemon that posts while Sheprd
     /// is closed.
@@ -275,6 +279,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "memory",
         "What agents learned about a repository, shared by its worktrees",
+    ),
+    (
+        "traces",
+        "Indexed agent session traces and which agents edited files in this worktree",
     ),
     (
         "demo",
@@ -518,6 +526,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "notes" => ControlCommand::Notes(work::notes(args)?),
         "library" => ControlCommand::Library(library::library(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
+        "traces" => ControlCommand::Traces(traces::command(args)?),
         "demo" => ControlCommand::Demo(demo::demo(args)?),
         "display" => ControlCommand::Display(display::display(args)?),
         #[cfg(feature = "mcp")]

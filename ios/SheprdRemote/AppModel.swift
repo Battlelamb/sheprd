@@ -80,6 +80,16 @@ enum Route: Codable, Hashable {
 @MainActor
 @Observable
 final class AppModel {
+    @ObservationIgnored private(set) var agentsLayout = UserDefaults.standard.string(forKey: ScreenEngine.agentsKey) == ScreenEngine.luau.rawValue
+        ? LuauAgents.Preparation() : nil
+
+    func prepareAgentsLayout() -> LuauAgents.Preparation {
+        if let agentsLayout { return agentsLayout }
+        let layout = LuauAgents.Preparation()
+        agentsLayout = layout
+        return layout
+    }
+
     let installVerification = InstallVerification()
     private(set) var computers: [Computer] = [] {
         didSet {
@@ -187,6 +197,7 @@ final class AppModel {
     /// chat's composer no longer offers: dismissed, edited, or sent. Kept
     /// for as long as the app runs.
     var spentNextSteps: [PaneKey: EntryId] = [:]
+    var hiddenHints: [PaneKey: Set<String>] = [:]
 
     private static func savedStartChoices() -> [String: StartChoice] {
         UserDefaults.standard.data(forKey: "startChoices")

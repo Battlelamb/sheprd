@@ -13,6 +13,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{OptionCategory, OptionKind, SlashCommand, Status, Transcript};
 use sheprd_remote_control::control::shortcuts::TextShortcut;
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Category {
@@ -21,13 +22,68 @@ pub(super) enum Category {
     Skills,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RootItem {
+    AttachFiles,
+    Automations,
+    Category(Category),
+    EditShortcuts,
+}
+
+impl RootItem {
+    /// Whether a divider sits above this item in the root menu.
+    pub(super) fn has_separator_before(self, seen_category: bool) -> bool {
+        (matches!(self, Self::Category(_)) && !seen_category) || self == Self::EditShortcuts
+    }
+}
+
+/// Child index of `items[index]` inside the root rows container, counting
+/// dividers before the first category and before Edit Shortcuts.
+fn root_row_index(items: &[RootItem], index: usize) -> usize {
+    let mut row = 0;
+    let mut seen_category = false;
+    for (i, &item) in items.iter().enumerate() {
+        if item.has_separator_before(seen_category) {
+            row += 1;
+        }
+        if matches!(item, RootItem::Category(_)) {
+            seen_category = true;
+        }
+        if i == index {
+            return row;
+        }
+        row += 1;
+    }
+    row
+}
+
 #[derive(Default)]
 pub(super) struct Palette {
     pub(super) category: Option<Category>,
+    /// True once keyboard focus entered the open submenu (as opposed to hover preview).
+    pub(super) submenu_active: bool,
+    pub(super) root_selected: Option<RootItem>,
+    pub(super) focus: Option<FocusHandle>,
+    pub(super) root_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) submenu_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pointer: Option<Point<Pixels>>,
+    pending: Option<Task<()>>,
+    pub(super) root_scroll: ScrollHandle,
     pub(super) scroll: ScrollHandle,
     pub(super) dismissed: bool,
     // Only a browser opened from slash completion owns the typed query.
     slash_draft: Option<String>,
+}
+
+/// What choosing a text shortcut does to `draft`, the composer's text once a
+/// slash query is taken out: sends it at once when nothing else was drafted
+/// (`alone`), else joins it to the draft.
+pub(super) fn applied(draft: &str, alone: bool, text: &str) -> (String, bool) {
+    if alone && draft.trim().is_empty() {
+        (text.to_owned(), true)
+    } else {
+        (text_shortcuts::drafted(draft, text), false)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,6 +279,53 @@ impl ChatPane {
         self.menu.is_none() || self.palette.slash_draft.as_deref() == Some(draft)
     }
 
+    pub(super) fn shortcut_sends_immediately(&self, cx: &App) -> bool {
+        let Some(input) = &self.composer else {
+            return false;
+        };
+        let draft = input.read(cx).text();
+        let base = if self.replaces_query(draft) {
+            ""
+        } else {
+            draft
+        };
+        self.attachments.is_empty() && self.uploading == 0 && base.trim().is_empty()
+    }
+
+    pub(super) fn has_palette_category(
+        &self,
+        shortcuts: &[TextShortcut],
+        resume: bool,
+        category: Category,
+        cx: &App,
+    ) -> bool {
+        let Some(input) = &self.composer else {
+            return false;
+        };
+        let field = input.read(cx);
+        let draft = field.text();
+        if self.input() != ChatInput::Composer || sign_in::wants_code(self) || field.is_composing()
+        {
+            return false;
+        }
+        let transcript = self.session.transcript();
+        let live = self.attached() && matches!(transcript.status, Status::Idle | Status::Working);
+        !choices(
+            shortcuts,
+            transcript,
+            Filter {
+                query: "",
+                inline: false,
+                category: Some(category),
+                live,
+                resume: resume && (draft.is_empty() || resume::offered(draft)),
+                suggestions: draft.is_empty()
+                    || slash_query(draft).is_some_and(|q| next_steps::COMMAND.starts_with(q)),
+            },
+        )
+        .is_empty()
+    }
+
     pub(super) fn palette_rows<'a>(
         &'a self,
         shortcuts: &'a [TextShortcut],
@@ -239,11 +342,17 @@ impl ChatPane {
             return Vec::new();
         }
         let inline = self.menu.is_none();
-        let query = match &self.menu {
-            Some(Menu::Shortcuts) => self
-                .menu_search
-                .as_ref()
-                .map_or("", |(input, _)| input.read(cx).text()),
+        let (query, category) = match &self.menu {
+            Some(Menu::Shortcuts) => {
+                let Some(category) = self.palette.category else {
+                    return Vec::new();
+                };
+                let query = self
+                    .menu_search
+                    .as_ref()
+                    .map_or("", |(input, _)| input.read(cx).text());
+                (query, Some(category))
+            }
             None if !self.palette.dismissed
                 && !self.long_form.preview
                 && field.selection() == (draft.len()..draft.len()) =>
@@ -251,7 +360,7 @@ impl ChatPane {
                 let Some(query) = slash_query(draft) else {
                     return Vec::new();
                 };
-                query
+                (query, None)
             }
             _ => return Vec::new(),
         };
@@ -263,7 +372,7 @@ impl ChatPane {
             Filter {
                 query,
                 inline,
-                category: if inline { None } else { self.palette.category },
+                category,
                 live,
                 resume: resume && (draft.is_empty() || resume::offered(draft)),
                 suggestions: draft.is_empty()
@@ -274,6 +383,229 @@ impl ChatPane {
 }
 
 impl SheprdWindow {
+    pub(super) fn chat_palette_root_items(
+        &self,
+        chat: &ChatPane,
+        shortcuts: &[TextShortcut],
+        cx: &App,
+    ) -> Vec<RootItem> {
+        let resume = self.can_resume_chat();
+        let mut items = vec![RootItem::AttachFiles];
+        if chat.attached()
+            && self
+                .chat_automations(&chat.target, crate::chat::view::chat_cwd(chat))
+                .is_some()
+        {
+            items.push(RootItem::Automations);
+        }
+        if chat.has_palette_category(shortcuts, resume, Category::Commands, cx) {
+            items.push(RootItem::Category(Category::Commands));
+        }
+        items.push(RootItem::Category(Category::Shortcuts));
+        if chat.has_palette_category(shortcuts, resume, Category::Skills, cx) {
+            items.push(RootItem::Category(Category::Skills));
+        }
+        items.push(RootItem::EditShortcuts);
+        items
+    }
+
+    fn apply_chat_palette_hover(
+        &mut self,
+        pane_id: &str,
+        item: RootItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        if pane.menu != Some(Menu::Shortcuts) {
+            return;
+        }
+        pane.palette.root_selected = Some(item);
+        match item {
+            RootItem::Category(category) => {
+                if pane.palette.category != Some(category) {
+                    pane.palette.category = Some(category);
+                    pane.palette.submenu_active = false;
+                    pane.palette.submenu_bounds.set(Bounds::default());
+                    pane.reset_palette_selection();
+                    if let Some((search, _)) = &pane.menu_search {
+                        search.update(cx, |input, cx| input.clear(cx));
+                    }
+                }
+            }
+            RootItem::AttachFiles | RootItem::Automations | RootItem::EditShortcuts => {
+                let restore_root = pane.palette.category.is_some()
+                    && pane
+                        .menu_search
+                        .as_ref()
+                        .is_some_and(|(search, _)| search.read(cx).focus.is_focused(window));
+                pane.palette.category = None;
+                pane.palette.submenu_active = false;
+                pane.palette.submenu_bounds.set(Bounds::default());
+                if restore_root && let Some(focus) = pane.palette.focus.clone() {
+                    window.focus(&focus, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn hover_chat_palette_root(
+        &mut self,
+        pane_id: &str,
+        item: RootItem,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        if pane.menu != Some(Menu::Shortcuts) {
+            return;
+        }
+        let previous = pane.palette.pointer.replace(position);
+        if previous == Some(position) {
+            return;
+        }
+        pane.palette.pending = None;
+        if pane.palette.root_selected == Some(item)
+            && match item {
+                RootItem::Category(category) => pane.palette.category == Some(category),
+                _ => pane.palette.category.is_none(),
+            }
+        {
+            return;
+        }
+        if pane.palette.category.is_some() {
+            let child = pane.palette.submenu_bounds.get();
+            if child.size.width > px(0.)
+                && previous.is_some_and(|from| {
+                    crate::menus::in_window::towards_child(from, position, child)
+                })
+            {
+                let pane_id = pane_id.to_owned();
+                pane.palette.pending = Some(cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(150))
+                        .await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.apply_chat_palette_hover(&pane_id, item, window, cx);
+                    });
+                }));
+                return;
+            }
+        }
+        self.apply_chat_palette_hover(pane_id, item, window, cx);
+    }
+
+    pub(super) fn cancel_chat_palette_pending(&mut self, pane_id: &str) {
+        if let Some(pane) = self.chats.pane_mut(pane_id) {
+            pane.palette.pending = None;
+        }
+    }
+
+    pub(super) fn activate_chat_palette_root(
+        &mut self,
+        pane_id: &str,
+        item: RootItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match item {
+            RootItem::AttachFiles => {
+                self.toggle_chat_shortcuts(pane_id, window, cx);
+                self.browse_chat_files(pane_id, window, cx);
+            }
+            RootItem::Automations => {
+                self.toggle_chat_menu(pane_id, Menu::Automations, window, cx);
+            }
+            RootItem::Category(category) => {
+                self.browse_chat_category(pane_id, Some(category), window, cx);
+            }
+            RootItem::EditShortcuts => {
+                self.edit_chat_shortcuts(pane_id, window, cx);
+            }
+        }
+    }
+
+    pub(super) fn chat_palette_root_key(
+        &mut self,
+        pane_id: &str,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(pane) = self.chats.pane(pane_id) else {
+            return;
+        };
+        if pane.menu != Some(Menu::Shortcuts)
+            || !pane
+                .palette
+                .focus
+                .as_ref()
+                .is_some_and(|focus| focus.is_focused(window))
+        {
+            return;
+        }
+        let list = Store::current(cx);
+        let items = self.chat_palette_root_items(pane, &list.shortcuts, cx);
+        if items.is_empty() {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        match key {
+            "escape" => {
+                self.toggle_chat_shortcuts(pane_id, window, cx);
+            }
+            "up" | "down" | "home" | "end" => {
+                let current = pane
+                    .palette
+                    .root_selected
+                    .and_then(|sel| items.iter().position(|item| *item == sel));
+                let next = match (key, current) {
+                    ("down", Some(i)) => (i + 1) % items.len(),
+                    ("up", Some(i)) => (i + items.len() - 1) % items.len(),
+                    ("end", _) | ("up", None) => items.len() - 1,
+                    _ => 0,
+                };
+                let item = items[next];
+                let row = root_row_index(&items, next);
+                if let Some(pane) = self.chats.pane_mut(pane_id) {
+                    pane.palette.pending = None;
+                    pane.palette.pointer = Some(window.mouse_position());
+                    pane.palette.root_selected = Some(item);
+                    pane.palette.category = None;
+                    pane.palette.submenu_active = false;
+                    pane.palette.submenu_bounds.set(Bounds::default());
+                    pane.palette.root_scroll.scroll_to_item(row);
+                }
+                cx.notify();
+            }
+            "right" => {
+                if let Some(RootItem::Category(category)) = pane.palette.root_selected {
+                    self.browse_chat_category(pane_id, Some(category), window, cx);
+                } else {
+                    return;
+                }
+            }
+            "enter" | "space" => {
+                let Some(item) = pane.palette.root_selected else {
+                    return;
+                };
+                self.activate_chat_palette_root(pane_id, item, window, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
     pub(super) fn browse_chat_category(
         &mut self,
         pane_id: &str,
@@ -293,11 +625,31 @@ impl SheprdWindow {
         if pane.menu != Some(Menu::Shortcuts) {
             return;
         }
+        pane.palette.pending = None;
+        let changed = pane.palette.category != category;
         pane.palette.category = category;
-        pane.reset_palette_selection();
-        if let Some((search, _)) = &pane.menu_search {
-            search.update(cx, |input, cx| input.clear(cx));
-            window.focus(&search.read(cx).focus.clone(), cx);
+        pane.palette.submenu_active = category.is_some();
+        if let Some(cat) = category {
+            pane.palette.root_selected = Some(RootItem::Category(cat));
+            if changed {
+                pane.palette.submenu_bounds.set(Bounds::default());
+                pane.reset_palette_selection();
+                if let Some((search, _)) = &pane.menu_search {
+                    search.update(cx, |input, cx| input.clear(cx));
+                }
+            }
+            if let Some((search, _)) = &pane.menu_search {
+                window.focus(&search.read(cx).focus.clone(), cx);
+            }
+        } else {
+            pane.palette.submenu_bounds.set(Bounds::default());
+            pane.reset_palette_selection();
+            if let Some((search, _)) = &pane.menu_search {
+                search.update(cx, |input, cx| input.clear(cx));
+            }
+            if let Some(focus) = pane.palette.focus.clone() {
+                window.focus(&focus, cx);
+            }
         }
         cx.notify();
     }
@@ -323,6 +675,10 @@ impl SheprdWindow {
             self.toggle_chat_shortcuts(pane_id, window, cx);
             return true;
         }
+        if browser && key == "left" && pane.palette.category.is_some() {
+            self.browse_chat_category(pane_id, None, window, cx);
+            return true;
+        }
         let list = Store::current(cx);
         let rows = pane.palette_rows(&list.shortcuts, resume, cx);
         if rows.is_empty() {
@@ -336,16 +692,22 @@ impl SheprdWindow {
                 } else {
                     (selected + 1).min(rows.len() - 1)
                 };
-                // Each category contributes one heading before its first row.
-                let groups = rows
-                    .windows(2)
-                    .take(index)
-                    .filter(|pair| pair[0].category() != pair[1].category())
-                    .count()
-                    + 1;
-                pane.palette
-                    .scroll
-                    .scroll_to_item(if index == 0 { 0 } else { index + groups });
+                let target = if browser {
+                    index
+                } else {
+                    // Each category contributes one heading before its first row.
+                    let groups = rows
+                        .windows(2)
+                        .take(index)
+                        .filter(|pair| pair[0].category() != pair[1].category())
+                        .count()
+                        + 1;
+                    if index == 0 { 0 } else { index + groups }
+                };
+                if browser {
+                    pane.palette.submenu_active = true;
+                }
+                pane.palette.scroll.scroll_to_item(target);
                 pane.completion = index;
             }
             "escape" => pane.palette.dismissed = true,
@@ -394,7 +756,8 @@ impl SheprdWindow {
         let draft = input.read(cx).text();
         let replace = pane.replaces_query(draft);
         let base = if replace { "" } else { draft };
-        let (next, used) = match row {
+        let nothing_else = pane.attachments.is_empty() && pane.uploading == 0;
+        let (next, used, send) = match row {
             Completion::Suggestions => return self.open_chat_suggestions(pane_id, window, cx),
             Completion::Resume => {
                 if pane.long_form.open {
@@ -409,14 +772,18 @@ impl SheprdWindow {
                 }
                 return self.toggle_chat_menu(pane_id, menu, window, cx);
             }
-            Completion::Command(command) => (format!("/{} {base}", command.name), None),
+            Completion::Command(command) => (format!("/{} {base}", command.name), None, false),
             Completion::Shortcut(s) => {
-                let text = if stage {
-                    text_shortcuts::drafted_line(base, &s.text)
+                if stage {
+                    (
+                        text_shortcuts::drafted_line(base, &s.text),
+                        Some(s.id.clone()),
+                        false,
+                    )
                 } else {
-                    text_shortcuts::drafted(base, &s.text)
-                };
-                (text, Some(s.id.clone()))
+                    let (text, send) = applied(base, nothing_else, &s.text);
+                    (text, Some(s.id.clone()), send)
+                }
             }
         };
         let keep = stage && browser && used.is_some();
@@ -424,10 +791,14 @@ impl SheprdWindow {
             self.toggle_chat_shortcuts(pane_id, window, cx);
         }
         input.update(cx, |field, cx| field.set_text_at(&next, next.len(), cx));
+        if send {
+            self.submit_chat_prompt(pane_id, &input, cx);
+        }
         if let Some(pane) = self.chats.pane_mut(pane_id) {
             pane.history.stop();
             pane.palette.slash_draft = None;
-            pane.send = pane.send_button(&next);
+            let current = input.read(cx).text();
+            pane.send = pane.send_button(current);
             if let Some(id) = used {
                 if keep {
                     pane.pending_shortcut_uses.push(id);

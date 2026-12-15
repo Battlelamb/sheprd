@@ -14,7 +14,10 @@ use crate::{
 use gpui::Context;
 use sheprd_client::ConnectTarget;
 use sheprd_github::Server;
-use sheprd_remote_control::control::pull_requests::{PullRequests, WorkspacePullRequest};
+use sheprd_remote_control::control::{
+    pull_requests::{PullRequests, WorkspacePullRequest},
+    recommendations::PrFacts,
+};
 use std::time::Instant;
 
 /// The account key of a reported view. GitHub logins never start with
@@ -42,6 +45,22 @@ impl SheprdWindow {
             return None;
         };
         Some(reported_view(target))
+    }
+
+    /// The host-reported pull request facts for `input`, when the device is
+    /// showing a host report. Returns `Some(None)` if the host has no facts
+    /// for `input` (for example, an older daemon or a closed/merged PR) so
+    /// callers do not rebuild facts from the badge-only cached pull request.
+    pub(crate) fn reported_pr_facts(&self, index: usize, input: &Input) -> Option<Option<PrFacts>> {
+        let shown = self.endpoints.get(index)?.reported_prs.as_ref()?;
+        Some(
+            shown
+                .answers
+                .iter()
+                .find(|(known, _)| known == input)
+                .and_then(|(_, entry)| entry.as_ref())
+                .and_then(|entry| entry.facts.clone()),
+        )
     }
 
     /// Copies each SSH device's fresh report into the store, and forgets

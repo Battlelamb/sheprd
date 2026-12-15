@@ -302,7 +302,7 @@ that chat.
 | `chat convert [--pane ID]` | Move the terminal agent in your pane (or ID, else the focused one) into a `sheprd-acp` chat in the same pane, keeping its conversation. From a Herdr 2 or tmux pane, your pane is your terminal (`HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` in tmux), whose id in `chat` is `core:` and the terminal's (see [Moving a terminal agent into a chat](rich-chat.md#moving-a-terminal-agent-into-a-chat)). In tmux only Claude moves, and whether it is idle is read after the move starts, so a refusal shows in the window rather than as an exit code. Returns once the move has started; `chat` shows the chat when it attaches. Exits 6 while the agent works, 5 when the pane has no terminal agent, and 8 for an agent or pane that cannot move. `config set chat.auto_convert true` moves every new agent this way ([Opening new agents as chats](rich-chat.md#opening-new-agents-as-chats)) |
 | `chat resume [--pane ID] [--cwd PATH \| --all] [SESSION]` | The earlier Claude and Codex sessions on this computer a chat can continue, newest first, read from the traces index: those of the project (its Git repository and every worktree) of `--cwd`, else of the pane `--pane` names, else of the current folder; `--all` lists every project's. Each line shows the session id, agent, branch, message count, age, title, and the chat already running it (`open_in` in `--json`). With SESSION, continue that session in a background chat tab in its own folder, in the workspace of the pane (or your own); a session a chat in any window already runs, or one a chat was just started for, is never started twice: the answer names that chat, or exits 6 while it starts. A chat's composer offers the same as `/resume` (see [Resuming an earlier session](rich-chat.md#resuming-an-earlier-session)). Exits 4 when none are listed, 5 for a session not found, and 8 when the window cannot start a chat on this computer |
 | `chat commands [--pane ID]` | List the agent's slash commands, including advertised `skill:` entries, for the caller's chat or the focused chat. `--json` includes names, descriptions, hints and `complete` (false if the reply was truncated). Exits 4 for an empty list and 5 for no chat. |
-| `chat suggestions [--pane ID]` | List up to 100 distinct prompt suggestions from the loaded chat, newest replies first, as in [`/suggestions`](rich-chat.md#suggested-next-message). Defaults to the caller's pane, then the focused chat. `--json` returns `pane_id` and `suggestions` with each `label`, optional `shortcut` id and `sent` flag for an exact match to the next prompt. Exits 4 for no suggestions and 5 for no available chat. Requires control protocol 36. |
+| `chat suggestions [--pane ID]` | List up to 100 distinct prompt suggestions from the loaded chat, live rail actions first and then newest replies, as in [`/suggestions`](rich-chat.md#suggested-next-message). Defaults to the caller's pane, then the focused chat. `--json` returns `pane_id` and `suggestions` with each `label`, optional `shortcut` id and `sent` flag for an exact match to the next prompt. Exits 4 for no suggestions and 5 for no available chat. Requires control protocol 36. |
 | `chat shortcuts` | Your text shortcuts, the prompts every chat's composer offers (type `/`, or click **+**), with pinned shortcuts first and the rest ordered by `most_used` (default) or `manual`: each label and its text. `--json` adds each one's `id`, `title`, `uses`, and `pinned`, the list's `sort` and `updated_ms`, and `complete`, false when the list holds more text than one answer carries. The list is the same on this computer, every connected SSH host with `sheprd-remote-control`, and the phones paired with them; Settings > Text Shortcuts edits it. The phones' issue worktree prompt template, kept in the same list, is left out. Exits 4 when there are none |
 | `chat inbox [settle\|snooze --until-ms UNIX_MS\|wake\|reopen\|undo\|cancel] [--pane ID]` | Inspect or organize a live [mobile inbox](mobile-inbox.md) chat through the running app. With no action, print its state. Snooze takes an absolute Unix millisecond deadline within 366 days. Cancel withdraws a pending one-time resume. The CLI cannot schedule one. |
 | `chat favorite [on\|off\|toggle] [--pane ID]` | Star or unstar the agent in your pane (or ID, else the focused one; default: toggle). Favorites are listed first in the agents panel and on paired phones whatever the sort. Each host's `sheprd-remote-control` keeps its own agents' favorites, so every desktop and phone reaching it shows the same stars. From a Herdr 2 pane, your pane is your terminal, `core:` and its id. Exits 5 when the pane runs no agent the window can star |
@@ -416,6 +416,7 @@ not take it either.
 | `ui settings sound`, `config set sound.enabled false`, `config set sound.theme orc`, `config set sound.volume 30` | Open Sound settings, mute automatic notifications and chat cues, choose `classic`, `orc`, `duck` or `arcade`, or set volume (0–100) |
 | `update [status]`, `update check` | Never downloads or installs. `--json` adds the running app's `current` version |
 | `update install [--confirmed]` | Open the App Updates window for the user to approve installation. Returns busy (exit 6) if App Updates is already open or opening. `--confirmed` is how another Sheprd that reaches this machine over SSH hands over an update its user approved there: the app downloads, verifies, installs, and restarts as for a paired phone. It is refused from this app's own panes and terminals |
+| `update clis [status]`, `update clis run [AGENT]` | Report local coding agent CLI auto-update status, or start an immediate update for all installed CLIs (or one named agent such as `codex`, `claude`, or `antigravity`). `run` is refused from this app's own panes, terminals, and MCP relays. Background updates are controlled by `[updates] auto_update_clis` (default `true`) |
 | `integrations [list]` | What Herdr offers the selected host |
 | `integrations install-skill` | Install the agent skill (no app needed) |
 | `logs [--lines N] [--path]` | The app's log (no app needed) |
@@ -1063,6 +1064,100 @@ sheprd wait tab-closed 12 --timeout 600
 sheprd wait window            # also waits for the app to start
 ```
 
+### Virtual pods
+
+**Virtual pods are off by default.** Turn on **Settings → Labs → Virtual pods**
+or set `virtual_pods = true` under `[features]`. This opts attached chats
+into local and cross-host coordination without restarting agents. The next
+ordinary turn can include pod context. Switch it off to hide the controls
+and stop discovery on this desktop. When the last opted-in desktop disables
+the feature or disconnects, the chat withdraws its activity. A chat that
+left with `/pod off` stays out until you send `/pod on` with Labs enabled.
+
+On desktop, click **Pods** in the Agents header, **Virtual pods** in Traces,
+or **View all pods** in a chat's Pod activity rail. The full view follows the
+listed, attached chats in this window and includes their reported peers.
+Filter by **Overlap** or **Worktrees**, expand a group to compare agents,
+hosts, branches and commit IDs, then click **Open chat**. A **Peer report**
+has no attached chat to open here. **Session history** returns to Traces.
+The full view requires the activity bar.
+
+In an attached Sheprd chat in a Git checkout, send `/pod` to see nearby
+agents without starting a model turn. `/pod off` withdraws this chat's
+observations and stops contributing for the life of this chat process.
+`/pod on` rejoins. These commands also work while the agent is busy.
+Send `/pod Who else is touching the timeout?` to have the current agent
+interpret the observations in an ordinary turn. No second agent starts. **Check overlap** in the Pod activity rail drafts
+that kind of question. **Leave** offers `/pod off` for confirmation.
+The rail shows up to six groups per chat and eight members per group.
+The full view combines up to 100 groups. Use the CLI for a complete
+repository listing within the activity limits below.
+
+Virtual pods form automatically from recent work. Chats in one checkout
+share a checkout pod. Chats in linked worktrees, separate clones or on
+different connected hosts also form pods when their paths overlap. A
+known declaration narrows the match. For example, two agents editing
+`net.rs` on different hosts join the same pod for `TIMEOUT`. An agent
+editing only `RETRIES` stays out when the declarations are known. A
+file-only report can match either. Each agent keeps its own worktree,
+branch and PR. The pod dissolves when fewer than two participants remain.
+There is no coordinator chat to start or address.
+
+The companion commands run on the checkout's host, like `sheprd-acp traces`.
+Use `--json` for an array of groups or observations.
+
+| Command | Effect |
+| --- | --- |
+| `sheprd-acp pod [status]` | Read recent activity in linked worktrees and matching activity from other clones and hosts. Text shows up to 40 observations. |
+| `sheprd-acp pod groups` | List automatically formed pods, including checkout and file groups. JSON includes IDs, paths, symbols and members. |
+| `sheprd-acp pod plan PATH [SYMBOL]` | Announce one intended edit and list matching observations from other chats. Use a path relative to the current directory or an absolute path in this checkout. |
+| `sheprd-acp pod staged` | Compare the staged paths with recent activity by other chats. Reads the index without staging or committing. |
+
+The last two commands require an active chat's inherited
+`SHEPRD_CHAT_ENDPOINT` in the matching checkout and branch. They return
+success on a completed comparison, even when it found overlaps. Review
+the returned matches and the diff. A missing match is no guarantee of
+exclusive ownership. Use [file locks](#file-locks) for exclusion.
+
+The rail polls every three seconds. The agent receives a summary on its
+next ordinary annotated turn, excluding guest prompts. It is also asked to
+check plans before editing and staged paths before committing. Agents can
+skip those checks. The host can independently observe structured edit tools
+and direct Git commits whose reported branch and abbreviated hash match
+the checkout's current HEAD. Silent commits, external terminals and opaque
+shell edits may have no attribution. A path match is a hint, never permission
+to overwrite work, change assignments or move a branch.
+
+Activity expires after 15 minutes. A private, per-repository SQLite file
+holds at most 512 observations, up to 32 paths per tool event. These contain
+chat and checkout identifiers, agent, branch, paths, optional declaration
+names, action, time and observed commit IDs. It stores no source, command
+output or prompts. Peer labels in notes are untrusted data. Notes and rails
+are visible to the chat's existing clients.
+
+**Enabling Virtual pods includes multi-host discovery.** The primary desktop checks
+enabled, connected remote hosts about every 12 seconds, using Sheprd's
+existing authenticated connections. Both hosts need a compatible
+`sheprd-acp`. They can match even when the desktop has no checkout.
+Separate clones require a matching, unambiguous SSH or HTTPS `origin` URL.
+A missing or unsupported origin still permits linked-worktree coordination.
+No host is added or connected by this feature.
+
+The internal `sheprd-acp pod exchange` command reads one versioned JSON
+request from stdin and returns one reply. A private host cache supplies
+up to 512 recent signals to the desktop. They contain host and chat IDs,
+fingerprints of repository-relative files, symbols and branches, a provider
+category, action, age and the first eight characters of observed commit IDs.
+Fingerprints can reveal equality and permit guesses about common names.
+Only matching signals are delivered to other hosts. Labels come from the
+receiving checkout when known. Otherwise the rail shows short IDs.
+No raw paths, branch names, remote URLs, prompts, source or logs are sent
+by this protocol. It neither transfers revisions nor runs builds or Git writes.
+
+Withdrawals travel on the next successful exchange. A disconnected host's
+last report expires after 60 seconds. A quiet rail or an immediate staged
+check can miss remote work that has yet to arrive.
+
 ### File locks
 
 `lock` coordinates concurrent agents working in multiple tabs of the same checkout with path-scoped advisory leases, atomic multi-path claims, FIFO starvation barriers, and exact Wait-For Graph deadlock detection.
@@ -1073,12 +1168,22 @@ Two paths on the same host conflict when one is equal to or a component-prefix a
 | --- | --- |
 | `lock claim [PATH... \| --all] [--wait S] [--reason TEXT] [--hook]` | Atomically claim one or more files or folders (or the checkout root with `--all`) for 15 idle minutes; repeat to renew. `--wait` (1–600s) parks for instant wakeup and reports progress on stderr every 5s, including when a holder is blocked waiting on user input. Exact Wait-For Graph cycle detection rejects deadlocks immediately (exit 6, JSON `error.code = "deadlock"` with the cycle). `--hook` marks the lease turn-scoped (auto-released at turn end). |
 | `lock release [PATH... \| --all] [--hook-only]` | Release this pane's own locks (`--hook-only` keeps manual claims). Attempting to release another pane's lock exits 6. |
-| `lock [list] [--all]` | List active locks and parked waiters in the caller's checkout (or across all checkouts with `--all`). Exits 4 when there are none. |
-| `lock check PATH...` | Non-mutating conflict check; exits 0 when available or owned by this pane, 6 when held by another pane. |
+| `lock [list] [--all] [--recent]` | List active locks and parked waiters in the caller's checkout (or across all checkouts with `--all`). With `--recent`, also include locks released in the last 60 minutes so sibling agents can see who recently edited files. Exits 4 when there are none. |
+| `lock check PATH...` | Non-mutating conflict check; exits 0 when available or owned by this pane, 6 when held by another pane. Also reports recent lock releases by other panes on overlapping paths. |
 | `lock unlock --force PATH...` | Open a confirmation dialog in Sheprd to break another pane's lock on `PATH...` (breaks immediately if all matching locks belong to the caller). |
 | `lock hook pre-tool-use [--wait S]` | Managed `PreToolUse` hook handler: claims files for edit tools and the checkout root for mutating Git commands in `Bash`, fails open outside Sheprd or when `locks.auto_hooks` is off, blocks with exit 2 on deadlock/timeout, and blocks with a re-read reminder if a file changed while waiting. |
 | `lock hook release-turn` | Managed `Stop` / `SessionEnd` hook handler: releases turn-scoped (`--hook`) locks for this pane while keeping manual leases. |
 | `lock hooks install claude\|codex\|opencode` | Install opt-in file-lock hooks for an agent without replacing user hooks. Enable automatic locking with `sheprd config set locks.auto_hooks true`. |
+
+### Traces
+
+`traces` queries the host's local [Traces](traces.md) SQLite index directly without requiring Sheprd to be running. Every subcommand accepts `--json`.
+
+| Command | What it does |
+| --- | --- |
+| `traces [files] [PATH...] [--cwd DIR] [--hours N] [--limit N]` | Show which recent agent sessions in the current worktree/checkout edited files (all edited files, or filtered to `PATH...`), newest first, with session title, branch, active status, and edit counts. Default `--hours 6` (1–720). Exits 4 when none match. |
+| `traces list [--cwd DIR \| --all] [--agent AGENT] [--limit N]` | List recent indexed sessions in the current checkout (or everywhere with `--all`). Exits 4 when none match. |
+| `traces overlap [--days N] [--agent AGENT] [--host ID] [--at MS]` | Concurrent active sessions per UTC day, or active sessions at `MS`. |
 
 ### Persistent modals & agent interactions
 

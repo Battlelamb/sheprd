@@ -37,12 +37,14 @@ import org.sheprd.model.PaneKey
  * app runs, so the pill stays away when they leave the chat and come back.
  */
 internal object NextStepDismissals {
-    private val dismissed = mutableStateMapOf<PaneKey, Long>()
+    data class Dismissal(val entry: Long, val hints: Set<String>)
 
-    fun of(key: PaneKey): Long? = dismissed[key]
+    private val dismissed = mutableStateMapOf<PaneKey, Dismissal>()
 
-    fun dismiss(key: PaneKey, entry: Long) {
-        dismissed[key] = entry
+    fun of(key: PaneKey): Dismissal? = dismissed[key]
+
+    fun dismiss(key: PaneKey, entry: Long, hints: Set<String>) {
+        dismissed[key] = Dismissal(entry, hints)
     }
 }
 

@@ -88,7 +88,7 @@ impl Bridge {
         } else {
             ("thread/compact/start", json!({"threadId":thread}))
         };
-        Some(self.call(method, params, Pending::Turn))
+        Some(self.call(method, params, Pending::Turn(None)))
     }
 
     fn reject_command(&mut self, message: &str) -> Option<Out> {

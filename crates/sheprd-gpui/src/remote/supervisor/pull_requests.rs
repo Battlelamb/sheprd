@@ -158,6 +158,7 @@ impl SheprdWindow {
                             .collect(),
                         state: pr.state,
                         details: Details::of(&pr),
+                        facts: control::recommendations::PrFacts::of(&pr),
                         head_oid: reported_oid(&pr.head_ref_oid),
                     };
                     if badge.valid() {
@@ -190,6 +191,7 @@ impl SheprdWindow {
             unopened,
             uncommitted,
             absent,
+            rail: self.local_rail_facts(),
         };
         let supervisor = cx.global_mut::<Supervisor>();
         supervisor.set_change_sources(sources);

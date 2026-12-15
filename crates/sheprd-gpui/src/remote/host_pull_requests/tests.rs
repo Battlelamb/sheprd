@@ -95,6 +95,7 @@ mod window {
                     deletions: 3,
                     changed_files: 2,
                 }),
+                facts: None,
                 head_oid: HEAD.into(),
             }],
             ..PullRequests::default()
@@ -215,6 +216,7 @@ mod window {
             title: String::new(),
             state: crate::pull_request::State::Open,
             details: None,
+            facts: None,
             head_oid: String::new(),
         }
     }

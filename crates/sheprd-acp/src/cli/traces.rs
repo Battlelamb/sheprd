@@ -12,6 +12,9 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
         (false, false, None, DEFAULT_LIMIT, DEFAULT_DAYS);
     let mut at = None;
     let mut host = None;
+    let mut cwd = None;
+    let mut hours: u64 = 6;
+    let mut paths = Vec::new();
     let mut range = sheprd_traces::usage::summary::Range::default();
     let mut span = sheprd_traces::habits::Range::default();
     let mut card = None;
@@ -20,8 +23,8 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
     while let Some(arg) = args.next() {
         match (action.as_str(), arg.to_str()) {
             (
-                "index" | "watch" | "list" | "activity" | "overlap" | "peers" | "usage" | "habits"
-                | "credit",
+                "index" | "watch" | "list" | "files" | "activity" | "overlap" | "peers" | "usage"
+                | "habits" | "credit",
                 Some("--json"),
             ) => json = true,
             ("exchange", Some("--stream")) => stream = true,
@@ -30,7 +33,14 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
                 let name = utf8(args.next(), "--agent")?;
                 agent = Some(AgentKind::parse(&name).ok_or(Error::UnknownAgent(name))?);
             }
-            ("list", Some("--limit")) => limit = number(args.next(), "--limit")?,
+            ("list" | "files", Some("--limit")) => limit = number(args.next(), "--limit")?,
+            ("files", Some("--cwd")) => {
+                cwd = Some(PathBuf::from(
+                    args.next().ok_or(Error::MissingValue("--cwd"))?,
+                ));
+            }
+            ("files", Some("--hours")) => hours = number(args.next(), "--hours")?,
+            ("files", Some(raw)) if !raw.starts_with('-') => paths.push(raw.to_owned()),
             ("overlap" | "usage" | "habits", Some("--host")) => {
                 host = Some(utf8(args.next(), "--host")?)
             }
@@ -63,6 +73,13 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
         "index" => Command::Index { json },
         "watch" => Command::Watch { json },
         "list" => Command::List { agent, limit, json },
+        "files" => Command::Files {
+            paths,
+            cwd,
+            hours: hours.clamp(1, 720),
+            limit: limit.clamp(1, 64),
+            json,
+        },
         "overlap" => Command::Overlap {
             days,
             agent,

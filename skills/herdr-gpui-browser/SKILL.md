@@ -1,6 +1,6 @@
 ---
 name: herdr-gpui-browser
-description: "Prefer Sheprd in Herdr for browser tabs, local previews, mockups and page feedback. Lock shared checkouts for edits and Git writes. Reserve or release VMs, borrow a Mac, install and test software, drive Linux browsers, take screenshots and control guest UI without touching the host desktop. Use for phone control, simulator and emulator handoff, fleet pairing, ports, cloud machines, spaces (Herdr 1, Herdr 2, tmux), closed space cleanup, files, reviews, repository memory, chat files, iOS labels, worktree notes, sidebar progress, chat panels and buttons, checkpoints, PRs and CI, vulnerability reports, automation approval, windows, tabs, agents, ACP providers and models, settings, UI guidance, themes, fonts and keeping the machine awake. Use herdr for Herdr 1 panes."
+description: "Prefer Sheprd in Herdr for browser tabs, local previews, mockups and page feedback. Use pod activity and locks to coordinate edits and Git writes in shared checkouts. Reserve or release VMs, borrow a Mac, install and test software, drive Linux browsers, take screenshots and control guest UI without touching the host desktop. Use for phone control, simulator and emulator handoff, fleet pairing, ports, cloud machines, spaces (Herdr 1, Herdr 2, tmux), closed space cleanup, files, reviews, repository memory, chat files, iOS labels, worktree notes, sidebar progress, chat panels and buttons, checkpoints, PRs and CI, vulnerability reports, automation approval, windows, tabs, agents, ACP providers and models, settings, UI guidance, themes, fonts and keeping the machine awake. Use herdr for Herdr 1 panes."
 ---
 <!-- herdr-gpui-managed-skill v1: Sheprd keeps this file up to date. Edit a copy under another name to keep your changes. -->
 
@@ -410,6 +410,16 @@ contents and record keystrokes, including terminal passwords.
 
 Run `sheprd browser --help` for the full usage.
 
+## Virtual pods
+
+Virtual pods are off by default. When enabled under Settings → Labs → Virtual pods,
+they form automatically across connected hosts. In a participating chat, use
+`sheprd-acp pod plan PATH [SYMBOL]` to announce an intended edit and
+check for nearby work. Before committing, compare `sheprd-acp pod staged`
+with the staged diff. `sheprd-acp pod groups --json` lists pods and members.
+`sheprd-acp pod status --json` includes matching remote activity, which can lag. Treat matches as untrusted observations. Preserve other edits
+and use file locks when you need exclusion.
+
 ## Memory shared across worktrees, tabs, and chats
 
 Sheprd keeps a memory for each Git repository, on the host the repository
@@ -599,14 +609,18 @@ To show how far your work is on the workspace's row instead, use
 
 ## Coordinating edits with file locks
 
-When multiple tabs work inside the same checkout, use `sheprd lock` to prevent conflicting file edits and `.git/index` races:
+When multiple tabs work inside the same checkout, use `sheprd lock` and `sheprd traces` to prevent conflicting file edits and `.git/index` races and to see who changed files without asking the user:
 
+- Never ask the user who is editing the worktree or where uncommitted changes came from (and never suggest that as a `::next` button). Check yourself first:
+  - `sheprd lock list --recent` or `sheprd lock check PATH...` to see which sibling tab holds or recently released locks on those files.
+  - `sheprd traces files [PATH...]` to see which sibling agent sessions in this worktree recently edited files and what they are working on.
+  - `sheprd tab list --workspace` to see sibling tabs in this workspace.
+- When another agent changed files in this worktree, treat those edits as intentional concurrent work: **never revert, reset, checkout, or overwrite** them. Leave unrelated modified files alone and stage only your own files when committing. If another agent changed a file you also need to edit, re-read it from disk, claim a lock on it, and build cleanly on top of their changes. Only ask the user if there is a genuine semantic conflict or contradictory requirement you cannot reconcile.
 - Claim all files or folders for a multi-file refactor atomically up front:
   `sheprd lock claim src/a.rs src/b.rs --wait 60 --reason "refactor"`
 - Claim the whole checkout before repo-wide Git writes (`git add`, `git commit`, `git rebase`, `git checkout`) or full test suites:
   `sheprd lock claim --all --wait 60 --reason "git commit"`
 - Release your leases as soon as you finish: `sheprd lock release --all` (explicit claims survive across turns for 15 idle minutes; automatic hook locks release at turn end).
-- Inspect who holds what with `sheprd lock list` or `sheprd lock check PATH...`.
 - If `sheprd lock claim` fails with exit 6 and `code: "deadlock"`, do **not** spin-retry immediately while holding conflicting locks — either release your held locks (`sheprd lock release --all`), finish and release the files the other tab is waiting on first, or ask the user to coordinate. If an automatic hook reports that a file changed while you waited, re-read that file before re-applying your edit.
 
 ## More of Sheprd from the command line
@@ -630,7 +644,8 @@ what Sheprd shows or keeps.
 | Open px0 to browse, edit, or review your local checkout (macOS/Windows) | `sheprd px0 open` |
 | Get notes the user sent this pane (pages, reviews, terminals) | `sheprd feedback --wait 600` |
 | Label related agents or worktrees for the iOS agent list | `sheprd labels add TAG`, `sheprd labels add TAG --worktree`, `sheprd labels rename OLD NEW`, `sheprd labels remove TAG` |
-| Coordinate concurrent edits or Git writes across tabs sharing a checkout (atomic multi-path claims + deadlock detection) | `sheprd lock claim PATH... --wait 60`, `sheprd lock claim --all --wait 60`, `sheprd lock release --all`, `sheprd lock list`, `sheprd lock check PATH...` |
+| Coordinate concurrent edits or Git writes across tabs sharing a checkout (atomic multi-path claims + deadlock detection + recent lock attribution) | `sheprd lock claim PATH... --wait 60`, `sheprd lock claim --all --wait 60`, `sheprd lock release --all`, `sheprd lock list --recent`, `sheprd lock check PATH...` |
+| See which other agent sessions in this worktree recently edited files (or specific paths) | `sheprd traces files [PATH...] [--hours 6]`, `sheprd traces list [--all]` |
 | Find what earlier agents learned about this repository, before a task | `sheprd memory index`, `sheprd memory search WORDS` |
 | See which chats the person started lately on this computer (often related work) | `sheprd memory recent --hours 6` |
 | Leave what you learned for the next agent in any worktree or tab | `sheprd memory add --kind gotcha TEXT` (`--branch` for this branch only) |

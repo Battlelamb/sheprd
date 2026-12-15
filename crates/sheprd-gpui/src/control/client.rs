@@ -26,6 +26,7 @@ mod share;
 mod spaces;
 mod suggest;
 mod tabs;
+mod traces;
 mod work;
 
 #[cfg(feature = "mockup")]
@@ -610,6 +611,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Notes(command) => work::notes(command, context),
         ControlCommand::Library(command) => work::library(command, context),
         ControlCommand::Memory(command) => work::memory(command, context),
+        ControlCommand::Traces(command) => traces::run(command),
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(crate::cli::control::McpCommand::Review { name, action }) => context
             .act(

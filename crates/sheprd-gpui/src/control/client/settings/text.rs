@@ -135,3 +135,31 @@ pub(super) fn update(state: &str, latest: Option<&str>, detail: Option<&str>) ->
         },
     }
 }
+
+pub(super) fn cli_updates(
+    auto_update: bool,
+    running: bool,
+    agents: &[crate::control::protocol::settings::CliUpdateAgentInfo],
+) -> String {
+    let mut lines = Vec::new();
+    let mode = if auto_update { "on" } else { "off" };
+    if running {
+        lines.push(format!("Agent CLI auto-update: {mode} (updating…)"));
+    } else {
+        lines.push(format!("Agent CLI auto-update: {mode}"));
+    }
+    for row in agents {
+        let mut line = format!("  {:<14} {}", row.name, row.state);
+        if let Some(version) = row.version.as_deref() {
+            line.push_str(&format!(" ({version})"));
+        }
+        if let Some(method) = row.method.as_deref() {
+            line.push_str(&format!(" [{method}]"));
+        }
+        if let Some(detail) = row.detail.as_deref() {
+            line.push_str(&format!(" — {detail}"));
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}

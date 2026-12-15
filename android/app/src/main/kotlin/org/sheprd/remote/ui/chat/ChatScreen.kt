@@ -91,6 +91,7 @@ import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatCreditTrigger
 import org.sheprd.model.ChatItem
+import org.sheprd.model.FileLink
 import org.sheprd.model.Home
 import org.sheprd.model.NextStep
 import org.sheprd.model.NextSuggestion
@@ -109,6 +110,7 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.loadChatCredit
+import org.sheprd.remote.ui.DetailRoute
 import org.sheprd.remote.ui.chat.component.ChatComponents
 import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.components.ContextRing
@@ -118,6 +120,7 @@ import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.AnswerCard
 import org.sheprd.remote.ui.design.ComposerAction
 import org.sheprd.remote.ui.design.WorkingOrbit
+import org.sheprd.remote.ui.design.rememberReduceMotion
 import org.sheprd.remote.ui.theme.SheprdColors
 
 private data class ChatScreenMeta(
@@ -170,6 +173,7 @@ fun ChatScreen(
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onWatch: (org.sheprd.model.ChatPullRequest) -> Unit,
     onOpenRoute: (AgentRoute) -> Unit,
+    onOpenFiles: (DetailRoute.Files) -> Unit = {},
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
     // the fleet never recompose an open conversation.
@@ -230,15 +234,20 @@ fun ChatScreen(
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet,
-    // and a link to a screen of this app opens there.
+    // a screen link opens that screen, and a file link opens the remote file viewer.
     val openChatLink: (String) -> Unit = { url ->
         val shared = SharedFileLink.parse(url)
         val screen = ScreenLink.parse(url)
+        val file = if (shared == null && screen == null) FileLink.parse(url) else null
         when {
             shared != null -> activeSharedFile = shared
             screen != null -> when (val opening = ChatLinkOpening.of(screen, key.device, fleet.state.value.machines)) {
                 is ChatLinkOpening.Opens -> onOpenRoute(opening.route)
                 is ChatLinkOpening.Refused -> fleet.notify(opening.message)
+            }
+            file != null -> when (val opening = ChatFileOpening.of(file, key.device, workspace, fleet.state.value.machines)) {
+                is ChatFileOpening.Opens -> onOpenFiles(opening.route)
+                is ChatFileOpening.Refused -> fleet.notify(opening.message)
             }
             else -> openWebLink(context, url, settings.linkOpening)
         }
@@ -379,8 +388,12 @@ fun ChatScreen(
     val composerEmpty = draft.isBlank() && pickedImages.isEmpty() && contexts.isEmpty()
     val (dictation, dictate) = rememberDictation(key, { draft }, { draft = it }, { sendError = it })
     val composerIdle = composerEmpty && !dictation.active
-    val nextStep = remember(transcript, composerIdle, dismissedNext) {
-        NextStep.shown(transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext)
+    val liveSteps = item?.chat?.recommendations.takeIf { online }
+    val nextStep = remember(transcript, composerIdle, dismissedNext, liveSteps, settings.shortcuts) {
+        NextStep.shown(
+            transcript, composerEmpty = composerIdle, dismissedEntry = dismissedNext?.entry,
+            live = liveSteps, hidden = dismissedNext?.hints.orEmpty(), shortcuts = settings.shortcuts,
+        )
     }
     // Plan credit: the line under the composer, the factors in the settings, and a model for the draft.
     val creditFeed = remember(key) { ChatCreditFeed { words -> fleet.loadChatCredit(key, words) } }
@@ -476,12 +489,11 @@ fun ChatScreen(
         }
     }
 
-    // The latest prompt pins over the chat once scrolled above it, unless the title only repeats
-    // its start: that title opens a panel with the whole prompt instead, as on iOS.
+    // Pin the prompt of whichever response is currently scrolled into view so a single tap
+    // jumps straight back to its start, across turns and even when the title repeats the prompt.
     val latestPromptIndex = remember(flatItems) { flatItems.indexOfLast { it is ChatListItem.Prompt } }
-    val latestPrompt = (flatItems.getOrNull(latestPromptIndex) as? ChatListItem.Prompt)?.text
-    val promptAbove by remember(latestPromptIndex) {
-        derivedStateOf { latestPromptIndex >= 0 && listState.firstVisibleItemIndex > latestPromptIndex }
+    val stickyPrompt by remember(flatItems) {
+        derivedStateOf { ChatTitle.stickyPrompt(flatItems, listState.firstVisibleItemIndex) }
     }
     val ribbonLine = transcript?.let { tr ->
         val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
@@ -493,13 +505,17 @@ fun ChatScreen(
     // Read from the transcript, not the rows still being laid out, so the bar opens settled.
     val lastPromptText = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
     val titlePrompt = remember(title, lastPromptText) { lastPromptText?.takeIf { ChatTitle.repeats(title, it) } }
-    val promptVisible = !hideSessionRibbon && !promptsOnly && promptAbove && latestPrompt != null && titlePrompt == null
     var showPromptPanel by remember(key) { mutableStateOf(false) }
     LaunchedEffect(titlePrompt == null) { if (titlePrompt == null) showPromptPanel = false }
     var topBarHeight by remember { mutableIntStateOf(0) }
-    fun revealLatestPrompt() {
-        if (latestPromptIndex >= 0) scope.launch { listState.animateScrollToItem(latestPromptIndex) }
+    val reduceMotion = rememberReduceMotion()
+    fun revealPrompt(index: Int) {
+        if (index < 0) return
+        scope.launch {
+            if (reduceMotion) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+        }
     }
+    fun revealLatestPrompt() = revealPrompt(latestPromptIndex)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
@@ -732,15 +748,19 @@ fun ChatScreen(
                                         }
                                     }
 
-                                    is ChatListItem.TurnFooter -> ResponseActions(
-                                        row.point, key, transcript, true, ::fork,
-                                    ) {
+                                    is ChatListItem.TurnFooter -> {
                                         if (review != null && row.summary.end == org.sheprd.model.TurnEnd.DONE) {
-                                            TurnReviewCard(row, transcript.entries) {
-                                                review.open(row.turnId, transcript.entries)
+                                            TurnReviewCard(
+                                                row,
+                                                transcript.entries,
+                                                open = { review.open(row.turnId, transcript.entries) },
+                                            ) { completion ->
+                                                ResponseActions(row.point, key, transcript, true, ::fork, completion)
                                             }
                                         } else {
-                                            TurnCompletion(row.summary, row.steps)
+                                            ResponseActions(row.point, key, transcript, true, ::fork) {
+                                                TurnCompletion(row.summary, row.steps)
+                                            }
                                         }
                                     }
                                 }
@@ -785,14 +805,13 @@ fun ChatScreen(
                         }
                     }
                 }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = promptVisible,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
+                PinnedPromptBanner(
+                    prompt = stickyPrompt,
+                    visible = !promptsOnly && !showPromptPanel,
+                    onReveal = { revealPrompt(it.index) },
                     modifier = Modifier.align(Alignment.TopCenter),
-                ) {
-                    latestPrompt?.let { prompt -> PinnedPromptCard(prompt, ::revealLatestPrompt) }
-                }
+                    resetKey = key,
+                )
                 if (transcript != null) {
                     JumpToLatestFab(
                         listState = listState,
@@ -856,6 +875,9 @@ fun ChatScreen(
                     if (sending) Text("Preparing message…", style = MaterialTheme.typography.labelSmall)
                     val shownNext = nextStep?.takeUnless { sending }
                     if (shownNext != null && nextSuggestions.isNotEmpty()) {
+                        val dismiss = {
+                            NextStepDismissals.dismiss(key, shownNext.entry, liveSteps?.hints.orEmpty().map { it.key }.toSet())
+                        }
                         NextStepSuggestions(
                             suggestions = nextSuggestions,
                             onSend = { step ->
@@ -873,14 +895,14 @@ fun ChatScreen(
                                         }
                                     }
                                 }
-                                submit(step.text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
+                                submit(step.text, emptyList()) { dismiss() }
                             },
                             onEdit = { step ->
                                 draft = step.text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
-                            onDismiss = { NextStepDismissals.dismiss(key, shownNext.entry) },
+                            onDismiss = dismiss,
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }

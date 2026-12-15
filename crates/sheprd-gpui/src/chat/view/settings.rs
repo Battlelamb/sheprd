@@ -215,6 +215,7 @@ impl SheprdWindow {
         let keep_search = !opening && menu == Menu::Shortcuts;
         if shortcuts {
             pane.palette = Default::default();
+            pane.palette.focus = Some(cx.focus_handle());
             pane.completion = 0;
         } else if was_shortcuts {
             pane.palette.dismissed = true;
@@ -241,6 +242,7 @@ impl SheprdWindow {
                 &input,
                 move |this, _, _: &crate::search_input::Changed, cx| {
                     if shortcuts && let Some(pane) = this.chats.pane_mut(&key) {
+                        pane.palette.submenu_active = true;
                         pane.reset_palette_selection();
                     }
                     this.redraw_terminal(cx);
@@ -254,12 +256,16 @@ impl SheprdWindow {
         if !keep_search {
             pane.menu_search = search;
         }
-        let focus = match pane.menu_search.as_ref().filter(|_| pane.menu.is_some()) {
-            Some((input, _)) => Some(input.read(cx).focus.clone()),
-            None => pane
-                .composer
-                .as_ref()
-                .map(|input| input.read(cx).focus.clone()),
+        let focus = if shortcuts {
+            pane.palette.focus.clone()
+        } else {
+            match pane.menu_search.as_ref().filter(|_| pane.menu.is_some()) {
+                Some((input, _)) => Some(input.read(cx).focus.clone()),
+                None => pane
+                    .composer
+                    .as_ref()
+                    .map(|input| input.read(cx).focus.clone()),
+            }
         };
         if let Some(focus) = focus {
             window.focus(&focus, cx);

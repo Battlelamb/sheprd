@@ -544,17 +544,7 @@ impl SheprdWindow {
                     Some(_) if !indented => repository_gap,
                     _ => 0.,
                 };
-                let removing_row = selected
-                    && self.live.status.is_connected()
-                    && snapshot.is_some_and(|snapshot| {
-                        self.removal.as_ref().is_some_and(|removal| {
-                            removal.pending_for(
-                                (self.selection_epoch, endpoint.generation),
-                                &snapshot.boot_id,
-                                &workspace.id,
-                            )
-                        })
-                    });
+                let removing_row = self.workspace_removing(endpoint_index, workspace, snapshot);
                 // Lines under the row start under its label column, clear of
                 // the status dot.
                 let under_left = content_x
@@ -643,6 +633,7 @@ impl SheprdWindow {
                     RowData::Workspace(Box::new(WorkspaceRow {
                         workspace,
                         label,
+                        inline_host: None,
                         tree,
                         repository: self
                             .config

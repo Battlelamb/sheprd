@@ -102,7 +102,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
             // merged-host tests turn those flags on explicitly.
             sidebar_style: crate::config::SidebarStyle {
                 activity_bar: false,
-                merge_hosts: false,
+                merge_hosts: crate::config::MergeHosts::ByHost,
                 ..Default::default()
             },
             // Disable window controls so the menu bar's movable handler doesn't
@@ -257,6 +257,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         menu: crate::menu::MenuState::new(cx),
         settings: Default::default(),
         integrations: Default::default(),
+        kept_removals: Vec::new(),
         kept_scripts: Default::default(),
         kept_worktree_done: Vec::new(),
         install_warning_shown: false,

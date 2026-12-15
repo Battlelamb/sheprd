@@ -1,5 +1,5 @@
-use super::*;
-use crate::pull_request::{MergeMethod, ci_fixture, fixture, green_fixture};
+use crate::chat::rail_merge::*;
+use crate::pull_request::{MergeMethod, MergeState, State, ci_fixture, fixture, green_fixture};
 
 impl RailMerge {
     pub(crate) fn seed_cli_profile(&mut self, profile: crate::github::Profile) {

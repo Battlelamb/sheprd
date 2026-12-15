@@ -19,42 +19,42 @@ final class LuauLiveTests: XCTestCase {
         return try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
     }
 
-    func testAPushThatBreaksSaysWhereAndTheBundleComesBack() throws {
-        let broken = LuauLive.shared.apply(screen: screen, files: ["main.luau": "return mod {"])
+    func testAPushThatBreaksSaysWhereAndTheBundleComesBack() async throws {
+        let broken = await LuauLive.shared.apply(screen: screen, files: ["main.luau": "return mod {"])
         XCTAssertFalse(broken.shown, "the tab is not open in a test")
         XCTAssertEqual(broken.problems.count, 1)
         XCTAssertTrue(broken.problems[0].hasPrefix("main.luau:"), broken.problems[0])
         XCTAssertFalse(broken.problems[0].hasPrefix("main.luau: main.luau"), "the file is named once")
 
-        let fixed = LuauLive.shared.apply(screen: screen, files: ["main.luau": try bundledMain()])
+        let fixed = await LuauLive.shared.apply(screen: screen, files: ["main.luau": try bundledMain()])
         XCTAssertEqual(fixed.problems, [])
 
-        let reset = LuauLive.shared.apply(screen: screen, files: [:])
+        let reset = await LuauLive.shared.apply(screen: screen, files: [:])
         XCTAssertEqual(reset.problems, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: LuauLive.overlay(screen).path))
     }
 
-    func testAnOpenScreenReloadsWithThePush() throws {
+    func testAnOpenScreenReloadsWithThePush() async throws {
         let bundled = try XCTUnwrap(LuauLive.bundled(screen))
         let workspace = Workspace(folders: LuauLive.folders(screen, bundled: bundled))
         workspace.reload()
         LuauLive.shared.register(workspace, screen: screen)
         let changed = try bundledMain().replacingOccurrences(of: "\"Mine\"", with: "\"Yours\"")
 
-        let report = LuauLive.shared.apply(screen: screen, files: ["main.luau": changed])
+        let report = await LuauLive.shared.apply(screen: screen, files: ["main.luau": changed])
 
         XCTAssertTrue(report.shown)
         XCTAssertEqual(report.problems, [])
         XCTAssertEqual(workspace.problems, [:])
     }
 
-    func testAScreenTheAppDoesNotHaveIsSaidSo() {
-        let report = LuauLive.shared.apply(screen: "nope", files: ["main.luau": "return 1"])
+    func testAScreenTheAppDoesNotHaveIsSaidSo() async {
+        let report = await LuauLive.shared.apply(screen: "nope", files: ["main.luau": "return 1"])
         XCTAssertEqual(report.problems, ["this app has no Luau screen named nope"])
     }
 
-    func testAPathOutOfTheFolderIsNotWritten() throws {
-        _ = LuauLive.shared.apply(screen: screen, files: ["../escape.luau": "x", "main.luau": try bundledMain()])
+    func testAPathOutOfTheFolderIsNotWritten() async throws {
+        _ = await LuauLive.shared.apply(screen: screen, files: ["../escape.luau": "x", "main.luau": try bundledMain()])
         let parent = LuauLive.overlay(screen).deletingLastPathComponent()
         XCTAssertFalse(FileManager.default.fileExists(atPath: parent.appending(path: "escape.luau").path))
     }

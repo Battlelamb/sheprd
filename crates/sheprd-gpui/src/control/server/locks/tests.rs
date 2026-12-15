@@ -697,3 +697,60 @@ fn broad_hook_claim_keeps_manual_child_lock_separate() {
     assert_eq!(locks[0].path, path("/repo/src/a.rs").as_str());
     assert_eq!(locks[0].provenance, LockProvenance::Manual);
 }
+
+#[test]
+fn recent_lock_history_tracks_released_and_turn_ended_locks_for_siblings() {
+    use crate::control::protocol::locks::LockReleaseKind;
+
+    let mut table = LockTable::default();
+    let t0 = Instant::now();
+
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/src/auth.rs"], LockProvenance::Hook, None),
+            t0
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+    // Turn ends for agent A: hook lock is released and recorded in recent history.
+    table
+        .release(
+            Some("local"),
+            &owner("A"),
+            &[],
+            true,
+            true,
+            t0 + Duration::from_secs(10),
+        )
+        .unwrap();
+
+    let t1 = t0 + Duration::from_secs(25);
+    let (active, _) = table.list("local", Some(&path("/repo")), false, t1);
+    assert!(active.is_empty());
+
+    let recent = table.recent("local", Some(&path("/repo")), false, t1);
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].path, path("/repo/src/auth.rs").as_str());
+    assert_eq!(recent[0].owner.pane_id.as_deref(), Some("A"));
+    assert_eq!(recent[0].outcome, LockReleaseKind::TurnEnded);
+    assert_eq!(recent[0].released_seconds_ago, 15);
+
+    // Sibling B checking that path sees A's recent release; A itself is excluded.
+    let for_b = table.recent_for("local", Some(&owner("B")), &[path("/repo/src/auth.rs")], t1);
+    assert_eq!(for_b.len(), 1);
+    let for_a = table.recent_for("local", Some(&owner("A")), &[path("/repo/src/auth.rs")], t1);
+    assert!(for_a.is_empty());
+
+    // Unrelated checkout root does not match.
+    let other_root = table.recent("local", Some(&path("/other")), false, t1);
+    assert!(other_root.is_empty());
+
+    // After 60 minutes the recent record expires.
+    let expired = table.recent(
+        "local",
+        Some(&path("/repo")),
+        false,
+        t0 + Duration::from_secs(3700),
+    );
+    assert!(expired.is_empty());
+}

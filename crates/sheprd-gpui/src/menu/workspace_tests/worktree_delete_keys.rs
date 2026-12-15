@@ -62,7 +62,7 @@ fn held_enter_cannot_confirm_removal_or_its_force_retry(cx: &mut gpui::TestAppCo
                 force: false,
                 started: std::time::Instant::now(),
             });
-            view.live.dialog_response = Some((
+            view.live.removal_response = Some((
                 "remove".into(),
                 Some(Ok(serde_json::json!({"error": {
                     "code": "dirty_worktree_requires_force", "message": "dirty checkout"

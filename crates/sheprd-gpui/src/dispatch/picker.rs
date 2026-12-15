@@ -144,10 +144,10 @@ impl Picker {
         self.order.iter().filter_map(|id| self.get(id))
     }
 
-    /// Apply the default only on opening. Refreshes must respect a manual pick.
-    pub(crate) fn prefer_local(&mut self) {
+    /// Pin Local first and keep the chosen destination visible even when it
+    /// ranks outside the top rows, without overriding the workspace's host.
+    pub(crate) fn pin_local(&mut self) {
         self.local_first = true;
-        self.choose(LOCAL);
     }
 
     /// Keep the ranking intact for suggestions and fan-out. In the worktree

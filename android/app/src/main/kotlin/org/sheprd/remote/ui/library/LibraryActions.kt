@@ -82,8 +82,12 @@ internal class LibraryActions(
     }
 
     fun copyLink() {
-        copyText(context, "Link", item.url ?: return)
-        note = Note("Link copied", failed = false)
+        val url = item.url ?: return
+        note = if (copyText(context, "Link", url)) {
+            Note("Link copied", failed = false)
+        } else {
+            Note("Couldn’t copy link", failed = true)
+        }
     }
 
     fun install() {

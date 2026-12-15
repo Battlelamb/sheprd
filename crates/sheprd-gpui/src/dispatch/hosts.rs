@@ -476,6 +476,7 @@ impl SheprdWindow {
         };
         let backend = job.worktree_backend;
         let launch = job.launch.take();
+        let branch = job.branch.take();
         let (host, repo) = (job.host.clone(), job.repo.clone());
         self.dispatch_job = None;
         if result.is_ok() && dialog {
@@ -495,8 +496,23 @@ impl SheprdWindow {
                 checkout,
             }) => {
                 History::update(cx, |history| history.record(&repo, &endpoint_id));
-                if !self.select_kept_destination(&endpoint_id, &host_identity, cx)
-                    || !self.open_dispatched_kept(
+                let opened = if self.select_kept_destination(&endpoint_id, &host_identity, cx) {
+                    if let Some(checkout) = &checkout {
+                        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+                        self.remember_checkout(
+                            &scope,
+                            path.clone(),
+                            sheprd_vcs::git::Identity {
+                                branch,
+                                key: checkout.repo_key.clone(),
+                                label: repo.clone(),
+                                linked: true,
+                                root: path.clone(),
+                            },
+                        );
+                        self.collapsed_repos_mut().remove(&checkout.repo_key);
+                    }
+                    self.open_dispatched_kept(
                         label,
                         path.clone().into(),
                         backend,
@@ -504,7 +520,10 @@ impl SheprdWindow {
                         window,
                         cx,
                     )
-                {
+                } else {
+                    false
+                };
+                if !opened {
                     self.show_flash(
                         Flash::warning(fl!(
                             "dispatch-created-unopened",

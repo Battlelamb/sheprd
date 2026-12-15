@@ -252,7 +252,8 @@ mod window {
         let (endpoint_id, boot_id, workspace_id, cwd, branch) = view.update(cx, |view, _| {
             let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
             let ws = &mut snapshot.workspaces[0];
-            ws.worktree.as_mut().unwrap().key = crate::sidebar::layout_tests::REPO_KEY.into();
+            // SSH origins require a POSIX repository key even when tests run on Windows.
+            ws.worktree.as_mut().unwrap().key = "/fixture/agent-launcher/.git".into();
             ws.branch = Some("fix-ci".into());
             (
                 view.endpoints[0].id.clone(),

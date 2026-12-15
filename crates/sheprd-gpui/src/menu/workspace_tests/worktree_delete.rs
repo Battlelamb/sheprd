@@ -242,3 +242,46 @@ fn deletion_fails_closed_on_lookup_and_does_not_force_generic_errors(
         }
     });
 }
+
+#[gpui::test]
+fn approving_deletion_hides_modal_immediately_and_shows_sidebar_loading(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut peer = crate::window::MockPeer::advertising(&["worktree.remove"]);
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            crate::worktree_scripts::tests::connect(view, &peer, cx);
+            std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).workspaces =
+                sidebar::layout_tests::snapshot(7).workspaces;
+            view.open_workspace_menu("w4", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::DeleteWorktree, window, cx);
+            view.menu.error = None;
+            view.menu.deletion = Some(Deletion {
+                path: Some("/daemon/checkout".into()),
+                archive: ArchiveCheck::Read(None),
+                ..Deletion::new(None, false)
+            });
+            view.submit_workspace_dialog(window, cx);
+            assert_eq!(view.menu.page, None, "modal hides immediately on approval");
+            assert!(view.menu.error.is_none());
+            assert!(view.local_error.is_none());
+            assert!(
+                view.removal.as_ref().is_some_and(|removal| {
+                    removal.workspace == "w4" && removal.pending.is_some()
+                })
+            );
+        })
+    });
+    let request = loop {
+        let request = peer.request();
+        if request["method"] == "worktree.remove" {
+            break request;
+        }
+    };
+    assert_eq!(request["params"]["workspace_id"], "w4");
+    assert_eq!(request["params"]["force"], false);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-panel").is_none());
+    assert!(cx.debug_bounds("worktree-removing").is_some());
+}

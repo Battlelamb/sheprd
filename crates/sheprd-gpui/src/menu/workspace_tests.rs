@@ -135,11 +135,11 @@ pub(crate) fn submit_focus_change(
     }
     view.submit_workspace_dialog(window, cx);
     assert!(view.menu.error.is_none() && view.local_error.is_none());
-    // Creation and removal both await their correlated response. Removal also
-    // keeps the id on the window in case its confirmation is dismissed.
+    // Opening awaits its correlated response in the dialog; removal hides the
+    // dialog immediately and tracks the request on the window.
     let pending = match action {
         WorkspaceAction::DeleteWorktree => {
-            assert_eq!(view.menu.page, Some(super::Page::Dialog(action)));
+            assert_eq!(view.menu.page, None);
             view.removal.as_ref().unwrap().pending.clone()
         }
         WorkspaceAction::NewWorktree | WorkspaceAction::OpenWorktree => view.menu.creation.clone(),

@@ -498,7 +498,7 @@ impl SheprdWindow {
                 }
                 self.queue_worktree_removal(&boot, &workspace, force, cx)?;
                 self.menu.error = None;
-                return Ok(Submission::Awaiting {
+                return Ok(Submission::Queued {
                     focus_changed: true,
                 });
             }

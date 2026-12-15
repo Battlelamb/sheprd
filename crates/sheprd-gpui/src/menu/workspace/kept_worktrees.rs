@@ -520,10 +520,17 @@ impl SheprdWindow {
                 result,
             } => {
                 self.finish_merged_kept_removal(&request, result.is_ok());
+                let tracked = self.take_kept_removal(&request);
                 if self.endpoints.iter().any(|endpoint| {
                     crate::browser::scope(endpoint) == scope && endpoint.connection.target == target
                 }) {
-                    self.finish_kept_removal(&request, &scope, &workspace, result, window, cx);
+                    self.finish_kept_removal(
+                        (&request, &scope, &workspace),
+                        tracked,
+                        result,
+                        window,
+                        cx,
+                    );
                 }
             }
         }
@@ -719,7 +726,11 @@ impl SheprdWindow {
             .as_ref()
             .filter(|target| target.can_delete())
             .and(self.kept_checkout());
-        let mut deletion = crate::menu::state::Deletion::new(None, false);
+        let force = self.menu.target.as_ref().is_some_and(|target| {
+            let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+            self.kept_removal_force(&scope, &target.id)
+        });
+        let mut deletion = crate::menu::state::Deletion::new(None, force);
         deletion.path = path;
         if deletion.path.is_none() {
             self.menu.error = Some(fl!("menu-state-no-linked-checkout"));
@@ -729,27 +740,33 @@ impl SheprdWindow {
     }
 
     /// Removes the kept linked checkout the delete dialog names off the UI
-    /// thread; the next tick closes its workspace, as Herdr 1 closes a
-    /// removed worktree's. A checkout with changes stays, and the dialog
-    /// offers to discard them.
-    pub(in crate::menu) fn remove_kept_worktree(&mut self, cx: &mut Context<Self>) {
-        let Some(deletion) = &mut self.menu.deletion else {
-            return;
+    /// thread; the dialog closes at once while the sidebar shows progress and
+    /// the next tick closes its workspace. A dirty checkout stays and arms
+    /// force for the next delete dialog.
+    pub(in crate::menu) fn remove_kept_worktree(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(deletion) = &self.menu.deletion else {
+            return false;
         };
         if deletion.pending.is_some() {
-            return;
+            return false;
         }
         let (Some(path), Some(workspace)) = (
             deletion.path.clone(),
             self.menu.target.as_ref().map(|target| target.id.clone()),
         ) else {
-            return;
+            return false;
         };
+        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+        if self.kept_removal_pending(&scope, &workspace) {
+            return false;
+        }
         let force = deletion.force;
         let request = format!("kept-{}", uuid::Uuid::new_v4().simple());
-        deletion.pending = Some(request.clone());
+        self.record_kept_removal(scope, workspace.clone(), request.clone(), force);
+        self.local_error = None;
         self.menu.error = None;
         self.remove_kept_checkout_for(request, workspace, path, force, None, cx);
+        true
     }
 
     /// Removes the kept linked checkout at `path` off the UI thread, as no
@@ -875,37 +892,57 @@ impl SheprdWindow {
     }
 
     /// Closes a removed checkout's workspace, or reports why it stayed in
-    /// the dialog that asked, offering force for one with changes.
+    /// the local error and any reopened delete dialog, arming force when dirty.
     fn finish_kept_removal(
         &mut self,
-        request: &str,
-        scope: &crate::browser::Scope,
-        workspace: &str,
+        (request, scope, workspace): (&str, &crate::browser::Scope, &str),
+        tracked: Option<crate::menu::KeptRemoval>,
         result: crate::Result<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let asked = self
+        let dialog_open = self.menu.page
+            == Some(crate::menu::Page::Dialog(
+                crate::menu::WorkspaceAction::DeleteWorktree,
+            ))
+            && self.menu_target_current()
+            && crate::browser::scope(&self.endpoints[self.selected_endpoint]) == *scope
+            && self.menu.target.as_ref().is_some_and(|target| {
+                target.keeper == sheprd_session::Keeper::App && target.id == workspace
+            });
+        let asked_in_dialog = self
             .menu
             .deletion
-            .as_mut()
-            .filter(|deletion| deletion.pending.as_deref() == Some(request));
-        if let Some(deletion) = asked {
-            deletion.pending = None;
-            if let Err(error) = &result {
-                deletion.force |= matches!(
+            .as_ref()
+            .is_some_and(|deletion| deletion.pending.as_deref() == Some(request));
+        let matching_dialog = dialog_open && (tracked.is_some() || asked_in_dialog);
+        match result {
+            Ok(()) => {
+                self.forget_kept_removal(scope, workspace);
+                if matching_dialog {
+                    self.dismiss_menu(window, cx);
+                }
+                self.close_kept_workspace_in(scope, workspace, window, cx);
+            }
+            Err(error) => {
+                let dirty = matches!(
                     error,
                     crate::Error::Remote(sheprd_remote::Error::Work(work::Error::Dirty))
                 );
-                self.menu.error = Some(error.localize());
-                cx.notify();
-                return;
-            }
-            self.dismiss_menu(window, cx);
-        }
-        match result {
-            Ok(()) => self.close_kept_workspace_in(scope, workspace, window, cx),
-            Err(error) => {
+                let from_dialog = tracked.is_some() || asked_in_dialog;
+                let force = dirty || tracked.as_ref().is_some_and(|removal| removal.force);
+                if from_dialog && force {
+                    self.keep_forced_kept_removal(scope, workspace);
+                }
+                if matching_dialog {
+                    if let Some(deletion) = &mut self.menu.deletion {
+                        if deletion.pending.as_deref() == Some(request) {
+                            deletion.pending = None;
+                        }
+                        deletion.force |= force;
+                    }
+                    self.menu.error = Some(error.localize());
+                }
                 self.local_error = Some(error.localize());
                 cx.notify();
             }

@@ -104,7 +104,9 @@ public struct FileLink: Hashable, Sendable {
                 guard isWindowsDrive || isLineSuffix else { return nil }
             }
             if isWindowsDriveRelative(targetPart) { return nil }
-            rawPath = targetPart
+            guard let decoded = percentDecodeWorkspace(targetPart),
+                  !decoded.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
+            rawPath = decoded
         }
 
         var path = rawPath.replacingOccurrences(of: "\\", with: "/")
@@ -198,6 +200,31 @@ public struct FileLink: Hashable, Sendable {
         guard let clean = normalizeRelative(relativePath) else { return nil }
         guard let sub = relativeToRoot(cwd, root: root) else { return clean }
         return normalizeRelative("\(sub)/\(clean)")
+    }
+
+    /// Resolves a file link's checkout-relative path using the daemon's canonical `probedRoot`
+    /// and `probedCwd`. Handles canonical paths, symlinked `workspaceCwd` prefixes, and
+    /// subdirectory workspaces, and returns `nil` if the target is outside `probedRoot`.
+    public static func resolveProbed(
+        absolutePath: String?,
+        relativePath: String?,
+        workspaceCwd: String?,
+        probedRoot: String,
+        probedCwd: String
+    ) -> String? {
+        if let absolutePath {
+            if let direct = relativeToRoot(absolutePath, root: probedRoot) {
+                return direct
+            }
+            if let workspaceCwd, let rel = relativeToRoot(absolutePath, root: workspaceCwd) {
+                return relativeFromCwd(rel, cwd: probedCwd, root: probedRoot)
+            }
+            return nil
+        }
+        if let relativePath {
+            return relativeFromCwd(relativePath, cwd: probedCwd, root: probedRoot)
+        }
+        return nil
     }
 
     private static func containsPercentZero(_ s: String) -> Bool {
@@ -338,7 +365,40 @@ public struct FileLink: Hashable, Sendable {
         while shared < fileParts.count, shared < cwdParts.count, fileParts[shared] == cwdParts[shared] {
             shared += 1
         }
-        return shared >= 2
+        let isWindows = normFile.count >= 2 && normFile[normFile.index(after: normFile.startIndex)] == ":"
+        return shared >= (isWindows ? 2 : 1)
+    }
+
+    /// Decodes valid `%XX` escapes in workspace paths (such as `docs/My%20Notes.md`)
+    /// while preserving stray `%` literals and rejecting `%00` (NUL).
+    private static func percentDecodeWorkspace(_ input: String) -> String? {
+        guard input.contains("%") else { return input }
+        let utf8 = Array(input.utf8)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(utf8.count)
+        var i = 0
+        while i < utf8.count {
+            if utf8[i] == 0x25, i + 2 < utf8.count,
+               let hi = hexValue(utf8[i + 1]), let lo = hexValue(utf8[i + 2]) {
+                let value = (hi << 4) | lo
+                if value == 0 { return nil }
+                bytes.append(value)
+                i += 3
+            } else {
+                bytes.append(utf8[i])
+                i += 1
+            }
+        }
+        return String(bytes: bytes, encoding: .utf8)
+    }
+
+    private static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 48...57: byte - 48
+        case 65...70: byte - 55
+        case 97...102: byte - 87
+        default: nil
+        }
     }
 }
 

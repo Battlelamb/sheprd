@@ -44,6 +44,14 @@ class FileLinkTests {
             FileLink(path = "/repo/src/lib.rs", absolute = true, startLine = 7, endLine = 15),
             FileLink.parse("/repo/src/lib.rs:7-15"),
         )
+        assertEquals(
+            FileLink(path = "docs/My Notes.md", absolute = false, startLine = null, endLine = null),
+            FileLink.parse("docs/My%20Notes.md"),
+        )
+        assertEquals(
+            FileLink(path = "/repo/My Notes.md", absolute = true, startLine = 10, endLine = null),
+            FileLink.parse("/repo/My%20Notes.md:10"),
+        )
     }
 
     @Test
@@ -58,6 +66,8 @@ class FileLinkTests {
             "data:text/plain,hi",
             "mailto:user@example.com",
             "tel:123",
+            "sms:456",
+            "javascript:1",
             "intent://x#Intent;end",
             "sheprd://chat/p1",
             "sheprd://file/0123abcd-0123-4567-89ab-0123456789ab-a.txt",
@@ -66,6 +76,9 @@ class FileLinkTests {
             "\\\\other-host\\share\\secret.rs",
             "C:relative\\notes.md",
             "../outside.rs",
+            "docs/%2e%2e/secret.md",
+            "docs/bad%00name.md",
+            "docs/bad%0aname.md",
             "file:///tmp/bad%00name.rs",
             "/tmp/bad\nname.rs",
             "file:///tmp/" + "x".repeat(4096),
@@ -113,8 +126,63 @@ class FileLinkTests {
         assertEquals("/Users/penso/repo/docs/guide.md", resolvedSub.absolutePath)
         assertEquals("docs/guide.md", FileLink.relativeToRoot(resolvedSub.absolutePath!!, "/Users/penso/repo"))
 
+        // Subdirectory workspace directly under `/` still reaches probe for sibling files
+        val rootRepoSubdir = Home.Workspace(id = "w-root-sub", label = "app", branch = "main", cwd = "/repo/crates/app")
+        val rootSibling = FileLink.parse("file:///repo/docs/guide.md")!!
+        val resolvedRootSub = FileLink.resolve(rootSibling, rootRepoSubdir, listOf(rootRepoSubdir))!!
+        assertEquals("w-root-sub", resolvedRootSub.workspace.id)
+        assertNull(resolvedRootSub.relativePath)
+        assertEquals("docs/guide.md", FileLink.resolveProbed(resolvedRootSub.absolutePath, null, rootRepoSubdir.cwd, "/repo", "/repo/crates/app"))
+
         // Unrelated system path is refused immediately
         assertNull(FileLink.resolve(FileLink.parse("file:///etc/hosts")!!, worktree, listOf(worktree, other)))
+    }
+
+    @Test
+    fun resolvesProbedPathsAcrossSymlinksAndSubdirectoryWorkspaces() {
+        // Symlinked workspace root: `/home/me/project` -> `/mnt/project`
+        assertEquals(
+            "src/main.rs",
+            FileLink.resolveProbed(
+                absolutePath = "/home/me/project/src/main.rs",
+                relativePath = "src/main.rs",
+                workspaceCwd = "/home/me/project",
+                probedRoot = "/mnt/project",
+                probedCwd = "/mnt/project",
+            ),
+        )
+        // Symlinked subdirectory workspace: `/home/me/project/app` -> `/mnt/project/app`
+        assertEquals(
+            "app/src/main.rs",
+            FileLink.resolveProbed(
+                absolutePath = "/home/me/project/app/src/main.rs",
+                relativePath = "src/main.rs",
+                workspaceCwd = "/home/me/project/app",
+                probedRoot = "/mnt/project",
+                probedCwd = "/mnt/project/app",
+            ),
+        )
+        // Relative link from subdirectory workspace rebases onto probed root
+        assertEquals(
+            "app/src/main.rs",
+            FileLink.resolveProbed(
+                absolutePath = null,
+                relativePath = "src/main.rs",
+                workspaceCwd = "/home/me/project/app",
+                probedRoot = "/mnt/project",
+                probedCwd = "/mnt/project/app",
+            ),
+        )
+        // Out-of-checkout absolute path is refused
+        assertNull(
+            FileLink.resolveProbed(
+                absolutePath = "/etc/hosts",
+                relativePath = null,
+                workspaceCwd = "/home/me/project",
+                probedRoot = "/mnt/project",
+                probedCwd = "/mnt/project",
+            ),
+        )
     }
 
     @Test

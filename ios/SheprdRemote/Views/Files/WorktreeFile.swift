@@ -28,6 +28,7 @@ struct FileAnswer: Decodable, Sendable {
     }
     let checkout: String
     let root: String?
+    let cwd: String?
     let entries: [Entry]
     let more: Bool
     let partial: Bool
@@ -51,7 +52,7 @@ struct WorktreeDocument: Codable, Sendable {
 }
 
 enum FileIssue: String, LocalizedError {
-    case conflict, deleted, denied, binary, large, moved, readonly, exists, busy, io
+    case conflict, deleted, denied, binary, large, moved, readonly, exists, busy, upgrade, io
     var errorDescription: String? {
         switch self {
         case .conflict: "The file changed on the computer. Your draft is safe."
@@ -63,6 +64,7 @@ enum FileIssue: String, LocalizedError {
         case .readonly: "Cannot preserve this file’s format or permissions."
         case .exists: "That name is already taken."
         case .busy: "The computer is busy. Try again."
+        case .upgrade: "Update Sheprd on this computer to open file links."
         case .io: "Couldn’t complete the file operation. Check the current file before retrying."
         }
     }

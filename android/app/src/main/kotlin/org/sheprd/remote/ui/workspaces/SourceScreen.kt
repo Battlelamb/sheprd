@@ -204,13 +204,15 @@ internal fun SourceScreen(
             val current = if (route.checkout.isEmpty()) {
                 val probed = fleet.files(route.key, FileQuery("probe", route.branch))
                 val probedRoot = probed.root
-                val resolvedPath = when {
-                    route.absolutePath != null && probedRoot != null ->
-                        FileLink.relativeToRoot(route.absolutePath, probedRoot) ?: throw FileIssue("denied")
-                    route.path != null && probedRoot != null && workspaceCwd != null ->
-                        FileLink.relativeFromCwd(route.path, workspaceCwd, probedRoot) ?: route.path
-                    else -> route.path ?: throw FileIssue("denied")
-                }
+                val probedCwd = probed.cwd
+                if (probedRoot == null || probedCwd == null) throw FileIssue("upgrade")
+                val resolvedPath = FileLink.resolveProbed(
+                    absolutePath = route.absolutePath,
+                    relativePath = route.path,
+                    workspaceCwd = workspaceCwd,
+                    probedRoot = probedRoot,
+                    probedCwd = probedCwd,
+                ) ?: throw FileIssue("denied")
                 route.copy(checkout = probed.checkout, path = resolvedPath).also { activeRoute = it }
             } else {
                 route.also { activeRoute = it }

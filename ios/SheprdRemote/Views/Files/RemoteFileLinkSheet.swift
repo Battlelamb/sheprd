@@ -78,15 +78,18 @@ struct RemoteFileLinkSheet: View {
                 FileQuery(action: .probe, branch: request.branch)
             )
             try Task.checkCancellation()
-            let path: String?
-            if let abs = request.absolutePath, let root = answer.root {
-                path = FileLink.relativeToRoot(abs, root: root)
-            } else if let rel = request.relativePath, let root = answer.root {
-                path = FileLink.relativeFromCwd(rel, cwd: request.cwd, root: root) ?? rel
-            } else {
-                path = request.relativePath
+            guard let root = answer.root, let cwd = answer.cwd else {
+                throw FileIssue.upgrade
             }
-            guard let path else { throw FileIssue.denied }
+            guard let path = FileLink.resolveProbed(
+                absolutePath: request.absolutePath,
+                relativePath: request.relativePath,
+                workspaceCwd: request.cwd,
+                probedRoot: root,
+                probedCwd: cwd
+            ) else {
+                throw FileIssue.denied
+            }
             let files = CheckoutFiles(key: request.key, branch: request.branch, checkout: answer.checkout)
             resolved = (files, path)
         } catch is CancellationError {

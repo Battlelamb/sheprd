@@ -49,6 +49,7 @@ async fn a_paired_phone_must_hold_the_current_checkout_to_read_or_save() {
     let checkout = probed["checkout"].as_str().unwrap().to_owned();
     assert!(!checkout.is_empty());
     assert_eq!(probed["root"].as_str(), cwd.to_str());
+    assert_eq!(probed["cwd"].as_str(), cwd.to_str());
     let clip = cwd.join("sample.MP4");
     let bytes = "v".repeat(1024 * 1024 + 1);
     std::fs::write(&clip, &bytes).unwrap();

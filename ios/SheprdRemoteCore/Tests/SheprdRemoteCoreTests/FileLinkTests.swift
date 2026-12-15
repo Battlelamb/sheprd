@@ -40,6 +40,14 @@ import Testing
             FileLink.parse("/repo/src/lib.rs:7-15")
                 == FileLink(path: "/repo/src/lib.rs", absolute: true, startLine: 7, endLine: 15)
         )
+        #expect(
+            FileLink.parse("docs/My%20Notes.md")
+                == FileLink(path: "docs/My Notes.md", absolute: false, startLine: nil, endLine: nil)
+        )
+        #expect(
+            FileLink.parse("/repo/My%20Notes.md:10")
+                == FileLink(path: "/repo/My Notes.md", absolute: true, startLine: 10, endLine: nil)
+        )
     }
 
     @Test func rejectsUnsafeSchemesRemoteFileHostsAndTraversal() {
@@ -53,6 +61,8 @@ import Testing
             "data:text/plain,hi",
             "mailto:user@example.com",
             "tel:123",
+            "sms:456",
+            "javascript:1",
             "herdr-remote://chat?id=1",
             "sheprd://chat/p1",
             "sheprd://file/0123abcd-0123-4567-89ab-0123456789ab-a.txt",
@@ -61,6 +71,9 @@ import Testing
             "\\\\other-host\\share\\secret.rs",
             "C:relative\\notes.md",
             "../outside.rs",
+            "docs/%2e%2e/secret.md",
+            "docs/bad%00name.md",
+            "docs/bad%0aname.md",
             "file:///tmp/bad%00name.rs",
             "/tmp/bad\nname.rs",
             "file:///tmp/" + String(repeating: "x", count: 4096),
@@ -113,8 +126,70 @@ import Testing
         #expect(resolvedSub.relativePath == nil)
         #expect(FileLink.relativeToRoot(resolvedSub.absolutePath ?? "", root: "/Users/penso/repo") == "docs/guide.md")
 
+        let rootRepoSubdir = Home.Workspace(
+            id: "w-root-sub",
+            label: "app",
+            branch: "main",
+            cwd: "/repo/crates/app",
+            pullRequest: nil,
+            chats: [],
+            terminals: []
+        )
+        let rootSibling = try #require(FileLink.parse("file:///repo/docs/guide.md"))
+        let resolvedRootSub = try #require(FileLink.resolve(rootSibling, currentWorkspace: rootRepoSubdir, workspaces: [rootRepoSubdir]))
+        #expect(resolvedRootSub.workspace.id == "w-root-sub")
+        #expect(resolvedRootSub.relativePath == nil)
+        #expect(
+            FileLink.resolveProbed(
+                absolutePath: resolvedRootSub.absolutePath,
+                relativePath: nil,
+                workspaceCwd: rootRepoSubdir.cwd,
+                probedRoot: "/repo",
+                probedCwd: "/repo/crates/app"
+            ) == "docs/guide.md"
+        )
+
         let outside = try #require(FileLink.parse("file:///etc/hosts"))
         #expect(FileLink.resolve(outside, currentWorkspace: worktree, workspaces: [worktree, other]) == nil)
+    }
+
+    @Test func resolvesProbedPathsAcrossSymlinksAndSubdirectoryWorkspaces() {
+        #expect(
+            FileLink.resolveProbed(
+                absolutePath: "/home/me/project/src/main.rs",
+                relativePath: "src/main.rs",
+                workspaceCwd: "/home/me/project",
+                probedRoot: "/mnt/project",
+                probedCwd: "/mnt/project"
+            ) == "src/main.rs"
+        )
+        #expect(
+            FileLink.resolveProbed(
+                absolutePath: "/home/me/project/app/src/main.rs",
+                relativePath: "src/main.rs",
+                workspaceCwd: "/home/me/project/app",
+                probedRoot: "/mnt/project",
+                probedCwd: "/mnt/project/app"
+            ) == "app/src/main.rs"
+        )
+        #expect(
+            FileLink.resolveProbed(
+                absolutePath: nil,
+                relativePath: "src/main.rs",
+                workspaceCwd: "/home/me/project/app",
+                probedRoot: "/mnt/project",
+                probedCwd: "/mnt/project/app"
+            ) == "app/src/main.rs"
+        )
+        #expect(
+            FileLink.resolveProbed(
+                absolutePath: "/etc/hosts",
+                relativePath: nil,
+                workspaceCwd: "/home/me/project",
+                probedRoot: "/mnt/project",
+                probedCwd: "/mnt/project"
+            ) == nil
+        )
     }
 
     @Test func handlesMacOsPrivateAliasAndSubdirectoryCwdRebase() {

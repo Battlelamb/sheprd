@@ -78,10 +78,13 @@ public enum InlineMarkdown {
         )) ?? AttributedString(marked)
         var styled = sized(parsed)
         for run in styled.runs {
-            if let link = run.link,
-               !schemes.contains(link.scheme?.lowercased() ?? ""),
-               FileLink.parse(link) == nil {
-                styled[run.range].link = nil
+            if let link = run.link {
+                let scheme = link.scheme?.lowercased()
+                let allowedScheme = scheme.map { schemes.contains($0) } ?? false
+                let allowedFile = (scheme == nil || scheme == "file") && FileLink.parse(link) != nil
+                if !allowedScheme && !allowedFile {
+                    styled[run.range].link = nil
+                }
             }
         }
         return styled

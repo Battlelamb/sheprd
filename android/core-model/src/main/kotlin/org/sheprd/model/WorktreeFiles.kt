@@ -23,6 +23,7 @@ data class FileQuery(
 data class FileAnswer(
     val checkout: String,
     val root: String? = null,
+    val cwd: String? = null,
     val entries: List<Entry>,
     val more: Boolean,
     val partial: Boolean,

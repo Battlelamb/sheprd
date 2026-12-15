@@ -87,7 +87,9 @@ data class FileLink(
                 ) {
                     return null
                 }
-                rawPath = targetPart
+                val decoded = percentDecodeWorkspace(targetPart) ?: return null
+                if (decoded.any { it.code < 0x20 || it.code == 0x7F }) return null
+                rawPath = decoded
             }
 
             var path = rawPath.replace('\\', '/')
@@ -214,6 +216,33 @@ data class FileLink(
             return normalizeRelative("$sub/$clean")
         }
 
+        /**
+         * Resolves a file link's checkout-relative path using the daemon's canonical [probedRoot]
+         * and [probedCwd]. Handles canonical paths, symlinked [workspaceCwd] prefixes, and
+         * subdirectory workspaces, and returns null if the target is outside [probedRoot].
+         */
+        fun resolveProbed(
+            absolutePath: String?,
+            relativePath: String?,
+            workspaceCwd: String?,
+            probedRoot: String,
+            probedCwd: String,
+        ): String? {
+            if (absolutePath != null) {
+                relativeToRoot(absolutePath, probedRoot)?.let { return it }
+                if (workspaceCwd != null) {
+                    relativeToRoot(absolutePath, workspaceCwd)?.let { rel ->
+                        return relativeFromCwd(rel, probedCwd, probedRoot)
+                    }
+                }
+                return null
+            }
+            if (relativePath != null) {
+                return relativeFromCwd(relativePath, probedCwd, probedRoot)
+            }
+            return null
+        }
+
         private fun parseLineFragment(fragment: String): Pair<Int, Int?>? {
             val match = LINE_FRAGMENT.matchEntire(fragment.trim()) ?: return null
             val start = match.groupValues[1].toIntOrNull() ?: return null
@@ -278,7 +307,35 @@ data class FileLink(
             while (shared < fileParts.size && shared < cwdParts.size && fileParts[shared] == cwdParts[shared]) {
                 shared++
             }
-            return shared >= 2
+            val minShared = if (normFile.length >= 2 && normFile[1] == ':') 2 else 1
+            return shared >= minShared
+        }
+
+        /**
+         * Decodes valid `%XX` escapes in workspace paths (such as `docs/My%20Notes.md`)
+         * while preserving stray `%` literals and rejecting `%00` (NUL).
+         */
+        private fun percentDecodeWorkspace(input: String): String? {
+            if ('%' !in input) return input
+            val buf = java.io.ByteArrayOutputStream(input.length)
+            var i = 0
+            while (i < input.length) {
+                val c = input[i]
+                if (c == '%' && i + 2 < input.length) {
+                    val hi = hexDigit(input[i + 1])
+                    val lo = hexDigit(input[i + 2])
+                    if (hi >= 0 && lo >= 0) {
+                        val b = (hi shl 4) or lo
+                        if (b == 0) return null
+                        buf.write(b)
+                        i += 3
+                        continue
+                    }
+                }
+                buf.write(c.toString().toByteArray(Charsets.UTF_8))
+                i++
+            }
+            return buf.toString(Charsets.UTF_8.name())
         }
 
         private fun percentDecode(input: String): String? {

@@ -12,6 +12,17 @@ use crate::{SheprdWindow, config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::Command;
 
+/// Maximum height for a composer popover so it fits in the available vertical
+/// half on the welcome view or above the docked composer in a conversation.
+pub(super) fn popover_max_height(chat: &ChatPane, height: Pixels, cap: Pixels) -> Pixels {
+    let available = if chat.shows_home() {
+        ((height - px(160.)) * 0.5).max(px(96.))
+    } else {
+        (height - px(160.)).max(px(120.))
+    };
+    available.min(cap)
+}
+
 impl SheprdWindow {
     /// An icon-only action beside the composer settings.
     pub(in crate::chat) fn chat_composer_action(
@@ -406,26 +417,40 @@ impl SheprdWindow {
             .children(self.render_chat_next_steps(chat, cx))
             .child(card)
             .children(self.render_chat_credit(chat, cx))
-            .children(
-                chat.menu
-                    .clone()
-                    .filter(|menu| {
-                        !matches!(
-                            menu,
-                            super::super::chats::Menu::HomeHosts
-                                | super::super::chats::Menu::HomeModes
-                                | super::super::chats::Menu::Shortcuts
-                                | super::super::chats::Menu::Drafts
-                                | super::super::chats::Menu::Automations
-                                | super::super::chats::Menu::Resume
-                                | super::super::chats::Menu::Suggestions(_)
-                        )
-                    })
-                    .map(|menu| self.render_chat_menu(chat, &menu, cx)),
+            .when(!(chat.shows_home() && !long_form), |composer| {
+                composer.children(self.render_chat_composer_popovers(chat, false, height, cx))
+            })
+    }
+
+    /// Popovers anchored to the composer: above it once the conversation
+    /// begins (or in long-form editing), and beneath it in the welcome footer's
+    /// overlay layer so they paint above the footer without moving the input.
+    pub(super) fn render_chat_composer_popovers(
+        &self,
+        chat: &ChatPane,
+        below: bool,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut popovers = Vec::new();
+        if let Some(menu) = chat.menu.clone().filter(|menu| {
+            !matches!(
+                menu,
+                super::super::chats::Menu::HomeHosts
+                    | super::super::chats::Menu::HomeModes
+                    | super::super::chats::Menu::Shortcuts
+                    | super::super::chats::Menu::Drafts
+                    | super::super::chats::Menu::Automations
+                    | super::super::chats::Menu::Resume
+                    | super::super::chats::Menu::Suggestions(_)
             )
-            .children(self.render_chat_palette(chat, height, cx))
-            .children(self.render_chat_drafts(chat, cx))
-            .children(self.render_chat_picker(chat, cx))
-            .children(self.render_chat_automations(chat, cx))
+        }) {
+            popovers.push(self.render_chat_menu(chat, &menu, below, height, cx));
+        }
+        popovers.extend(self.render_chat_palette(chat, below, height, cx));
+        popovers.extend(self.render_chat_drafts(chat, below, height, cx));
+        popovers.extend(self.render_chat_picker(chat, below, height, cx));
+        popovers.extend(self.render_chat_automations(chat, below, height, cx));
+        popovers
     }
 }

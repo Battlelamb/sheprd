@@ -32,6 +32,10 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("update failed: {0}")]
+    UpdateFailed(String),
+    #[error("update timed out after {0} seconds")]
+    UpdateTimedOut(u64),
     #[error("could not write agent credential file: {0}")]
     WriteEnvFile(#[source] io::Error),
     // keep-sorted end

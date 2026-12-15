@@ -18,6 +18,7 @@ pub enum LockCommand {
     },
     List {
         all: bool,
+        recent: bool,
     },
     Check {
         paths: Vec<PathBuf>,
@@ -50,11 +51,16 @@ fn take_paths(args: &mut Args) -> Vec<PathBuf> {
 }
 
 pub(super) fn command(args: &mut Args) -> Result<LockCommand, CliError> {
+    let recent = args.flag("--recent");
     let Some(verb) = args.verb() else {
         return Ok(LockCommand::List {
             all: args.flag("--all"),
+            recent,
         });
     };
+    if recent && verb != "list" {
+        return Err(CliError::InvalidValue("--recent goes with lock list"));
+    }
     match verb.to_str() {
         Some("claim") => {
             let all = args.flag("--all");
@@ -94,6 +100,7 @@ pub(super) fn command(args: &mut Args) -> Result<LockCommand, CliError> {
         }
         Some("list") => Ok(LockCommand::List {
             all: args.flag("--all"),
+            recent: recent || args.flag("--recent"),
         }),
         Some("check") => {
             let paths = take_paths(args);

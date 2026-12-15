@@ -186,3 +186,26 @@ fn merge_requests_use_sheprd_on_desktop_and_phone() {
         assert!(note.contains("where to confirm"));
     }
 }
+
+#[test]
+fn shared_worktree_guide_tells_agents_to_use_locks_and_traces() {
+    let mut context = Context::default().with_memory(Some(Path::new(SHEPRD)), None);
+    let note = context.before(None).unwrap();
+    assert!(
+        note.contains("Never ask the person who is editing this worktree"),
+        "{note}"
+    );
+    assert!(
+        note.contains(&format!("`{SHEPRD} lock list --recent`")),
+        "{note}"
+    );
+    assert!(
+        note.contains(&format!("`{SHEPRD} traces files [PATH...]`")),
+        "{note}"
+    );
+    assert!(
+        note.contains("never revert, reset, checkout, or overwrite"),
+        "{note}"
+    );
+    assert_eq!(context.before(None), None, "told once with first prompt");
+}

@@ -104,12 +104,22 @@ final class HomeListBuilder {
     }
 
     private var entries: [String: Entry] = [:]
+    private var layoutRevision: UInt64?
+    var luau: LuauAgents? {
+        didSet { entries.removeAll(keepingCapacity: true) }
+    }
 
     func state(
         _ sections: [AgentSort.Section<HomeRow>], sort: AgentSort, folded: (String) -> Bool,
         showsComputer: Bool, unpaired: [Computer], announcement: Announcement.Message? = nil, now: Date,
         pullRequest: (Home.Workspace) -> Home.PullRequest?
     ) -> HomeListState {
+        // Observe layout changes even when every row is cached.
+        let current = luau?.preparation.layoutRevision
+        if layoutRevision != current {
+            entries.removeAll(keepingCapacity: true)
+            layoutRevision = current
+        }
         let minute = Int(now.timeIntervalSince1970 / 60)
         var state = HomeListState(announcement: announcement, unpaired: unpaired)
         var kept: [String: Entry] = [:]
@@ -126,7 +136,7 @@ final class HomeListBuilder {
                        old.pullRequest == pull, old.row == row {
                         entry = old
                     } else {
-                        let content = HomeRowContent.make(row, grouped: grouped, showsComputer: showsComputer, pullRequest: pull, now: now)
+                        let content = HomeRowContent.make(row, grouped: grouped, showsComputer: showsComputer, pullRequest: pull, now: now, luau: luau)
                         entry = Entry(row: row, grouped: grouped, showsComputer: showsComputer, pullRequest: pull, minute: minute, content: content)
                     }
                     kept[row.id] = entry
@@ -134,10 +144,12 @@ final class HomeListBuilder {
                     rows.append(row.id)
                 }
             }
-            state.sections.append(HomeListSection(
+            var header = HomeListSection(
                 key: key, title: section.title, count: section.items.count, recentCounts: section.recentCounts, status: section.status,
                 starred: section.id == AgentSort.favoritesID, folded: isFolded, rows: rows
-            ))
+            )
+            luau?.header(&header)
+            state.sections.append(header)
         }
         entries = kept
         return state

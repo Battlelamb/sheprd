@@ -109,7 +109,10 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         val app = SheprdApp.from(this)
         recapUpdates?.cancel()
-        if (!isChangingConfigurations) app.morning.leave(app.fleet.state.value)
+        if (!isChangingConfigurations) {
+            app.morning.leave(app.fleet.state.value)
+            app.fleet.onBackground()
+        }
         super.onStop()
     }
 

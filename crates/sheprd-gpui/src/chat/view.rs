@@ -558,7 +558,13 @@ impl SheprdWindow {
                                         long_form_settled,
                                         long_form_height,
                                     ))
-                                    .when(home, |view| view.child(self.chat_home_footer(chat, cx)))
+                                    .when(home, |view| {
+                                        view.child(self.chat_home_footer(
+                                            chat,
+                                            bounds.size.height,
+                                            cx,
+                                        ))
+                                    })
                                     .when_some(docking, |view, progress| {
                                         view.child(home::spacer(progress))
                                     })

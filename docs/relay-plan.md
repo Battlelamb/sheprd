@@ -540,6 +540,26 @@ machines) reaches them through the same relays:
   take it. Pairing a phone with a machine offers them too, right after the
   machine takes the phone (`remote::links::pair`). An empty list is offered once per run, so a relay removed while
   Sheprd was closed is withdrawn too.
+- Every fleet host this computer may reach (the fleet view's `target`,
+  `USER@r-ID.sheprd.invalid`) is offered them too, whether or not a window
+  opened it, with the private relays' listen tokens: a computer added to
+  the fleet, through Nearby or otherwise, listens on the user's private
+  relays as soon as the fleet lets this computer reach it, so it stays
+  reachable through them once the user takes this one elsewhere. A host
+  that leaves the fleet, or is held, is no longer offered. A fleet host a
+  device the user saved already stands for (same SSH user and host keys)
+  is offered once, under that device.
+- Nothing can take a listen token back from a computer that left the fleet:
+  the fleet no longer lets this computer reach it. When one that took a
+  token leaves (or is held, flagged, or was added by a member later
+  suspended), Settings > Remote control > Relays names it until dismissed
+  and asks to change the token on each private relay, which shuts the old
+  one out.
+- Settings > Remote control > Relays has a "Share with your computers"
+  row: how many of those machines took the current list with its tokens,
+  or how many are being offered it now, and Share now, which reads the
+  fleet again and offers every machine the relays at once, even one that
+  already took them.
 - The machine's daemon keeps each source's list in
   `STATE_DIR/relay/shared.json` (0600; 16 sources, 16 relays each), the
   offer replacing what that source shared before, and listens on its own

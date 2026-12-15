@@ -3,9 +3,6 @@ import SwiftUI
 /// The Pull Requests tab as Settings › Developer picks it: the SwiftUI
 /// list, or the same screen in Luau drawn by MoonKit. Switching is live,
 /// with no relaunch.
-///
-/// Everything Luau in the app is behind this view and `ios/Luau`, so going
-/// back to SwiftUI alone is one revert.
 struct PullRequestsTab: View {
     @AppStorage(ScreenEngine.pullRequestsKey) private var engine = ScreenEngine.swift
 
@@ -14,15 +11,14 @@ struct PullRequestsTab: View {
     }
 }
 
-/// What draws a screen being moved to Luau: its SwiftUI original, the
-/// default, or its Luau version.
+/// The original Swift screen (default) or its Luau version.
 enum ScreenEngine: String, CaseIterable, Identifiable {
     case swift, luau
 
     var id: Self { self }
 
-    /// Where the Pull Requests tab's choice is kept.
     static let pullRequestsKey = "pullRequestsEngine"
+    static let agentsKey = "agentsEngine"
 
     var title: String {
         switch self {
@@ -35,9 +31,17 @@ enum ScreenEngine: String, CaseIterable, Identifiable {
 /// Settings › Developer: which engine draws the screens moved to Luau.
 struct DeveloperSettingsSection: View {
     @AppStorage(ScreenEngine.pullRequestsKey) private var pullRequests = ScreenEngine.swift
+    @AppStorage(ScreenEngine.agentsKey) private var agents = ScreenEngine.swift
 
     var body: some View {
         Section {
+            Picker(selection: $agents) {
+                Text("UIKit").tag(ScreenEngine.swift)
+                Text("Luau").tag(ScreenEngine.luau)
+            } label: {
+                Label { Text("Agents List") } icon: { SettingsIcon(symbol: "hammer.fill", color: .gray) }
+            }
+            .pickerStyle(.menu)
             Picker(selection: $pullRequests) {
                 ForEach(ScreenEngine.allCases) { Text($0.title).tag($0) }
             } label: {
@@ -54,7 +58,7 @@ struct DeveloperSettingsSection: View {
         } header: {
             Text("Developer")
         } footer: {
-            Text("Draws the tab with its Luau version, to compare it with SwiftUI. It switches at once.")
+            Text("Switch each list to Luau to compare performance. Changes take effect immediately.")
         }
     }
 }

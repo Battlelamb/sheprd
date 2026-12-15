@@ -35,6 +35,8 @@ pub(in crate::settings_window) use push_relay::{
 };
 pub(in crate::settings_window) use relays::Offered;
 #[cfg(test)]
+pub(in crate::settings_window) use relays::share_line;
+#[cfg(test)]
 pub(in crate::settings_window) use relays::{Standing, public_title, relay_line};
 pub(in crate::settings_window) use test_push::TestPushState;
 #[cfg(test)]
@@ -66,6 +68,8 @@ pub(in crate::settings_window) struct RemoteSettings {
     pub(in crate::settings_window) pins_pending: bool,
     /// A private relay's listen token being asked for or linked.
     pub(in crate::settings_window) token: relays::TokenPrompt,
+    /// Follows relay sharing while the page shows.
+    sharing: Option<Subscription>,
     /// The push relay's explanation, asked before it turns on.
     pub(in crate::settings_window) push_relay: push_relay::Ask,
     /// The last Send Test Push.
@@ -165,6 +169,7 @@ impl SettingsWindow {
         if self.remote.lease.is_none() {
             self.remote.lease = Supervisor::lease(cx);
         }
+        self.watch_relay_sharing(cx);
         let (cert, key) = match &self.config.remote.certificate {
             Certificate::Files { cert, key } => {
                 (cert.display().to_string(), key.display().to_string())
@@ -203,6 +208,7 @@ impl SettingsWindow {
     /// The page went away.
     pub(in crate::settings_window) fn close_remote_control(&mut self) {
         self.remote.lease = None;
+        self.remote.sharing = None;
         self.remote.revoking = None;
         self.remote.relay_invalid = false;
         self.remote.push_relay = push_relay::Ask::default();

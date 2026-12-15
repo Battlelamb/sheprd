@@ -104,11 +104,13 @@ impl SheprdWindow {
             }))
     }
 
-    /// The popover over the composer listing saved drafts while it is open or
-    /// still fading out.
+    /// The popover over (or beneath, on the welcome screen) the composer
+    /// listing saved drafts while it is open or still fading out.
     pub(super) fn render_chat_drafts(
         &self,
         chat: &ChatPane,
+        below: bool,
+        height: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let now = crate::motion::now();
@@ -375,12 +377,23 @@ impl SheprdWindow {
             );
         }
         let moving = !cfg!(test) && !reduced && chat.drafts_menu.moving(now);
+        let max = super::composer::popover_max_height(chat, height, px(360.));
+        let slide = if below {
+            -(1. - shown) * RISE
+        } else {
+            (1. - shown) * RISE
+        };
         Some(
             div()
                 .absolute()
-                .bottom(relative(1.))
+                .when(below, |frame| frame.top_0())
+                .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
+                .when(!below && !chat.long_form.open, |frame| {
+                    frame.bottom(relative(1.))
+                })
                 .left(px(12.))
-                .w(px(WIDTH))
+                .right(px(12.))
+                .max_w(px(WIDTH))
                 .child(
                     div()
                         .id("chat-drafts-popover")
@@ -388,23 +401,24 @@ impl SheprdWindow {
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .relative()
-                        .top(px((1. - shown) * RISE))
+                        .top(px(slide))
                         .opacity(shown)
                         .flex()
                         .flex_col()
                         .p(px(4.))
+                        .max_h(max)
                         .rounded(px(corners::CONTROL))
                         .border_1()
                         .border_color(rgb(theme.active))
                         .bg(rgb(theme.surface))
                         .shadow_md()
-                        .child(header)
+                        .child(header.flex_none())
                         .child(
                             div()
                                 .id("chat-drafts-rows")
+                                .min_h_0()
                                 .flex()
                                 .flex_col()
-                                .max_h(px(300.))
                                 .overflow_y_scroll()
                                 .children(rows),
                         ),

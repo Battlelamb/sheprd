@@ -1,21 +1,35 @@
 import PhotosUI
+import SheprdRemoteCore
 import SwiftUI
+import UIKit
 
 /// A new workspace's first prompt, in the chat's own composer pinned below
-/// the form: pictures from the + menu or pasted into the field, dictation,
-/// and the arrow that creates the workspace. The pictures are kept here and
-/// uploaded on Create, to whichever computer is chosen then.
+/// the form: the same + sheet (photos, camera, clipboard, commands, shortcuts,
+/// and skills), inline `/` completion, dictation, and the arrow that creates
+/// the workspace. The pictures are kept here and uploaded on Create.
 struct FirstPromptComposer: View {
     /// As many as the chat composer takes.
     static let limit = 4
 
+    @Environment(AppModel.self) private var model
+    let device: String?
+    let agent: String
+    let folder: String?
+    let repository: NewSources.Repository?
     @Binding var prompt: String
     @Binding var pictures: [PreparedImage]
     /// Whether the form holds what Create needs.
     let ready: Bool
     let create: () -> Void
 
+    @AppStorage("composerPaletteTab") private var tab = ComposerChoice.Tab.commands
+    @State private var browsing = false
+    @State private var selected: ComposerPalette.Action?
+    @State private var commands: [SlashCommand] = []
     @State private var focused = false
+    @State private var composing = false
+    @State private var insertion: Int?
+    @State private var problem: String?
     @State private var picks: [PhotosPickerItem] = []
     @State private var choosing = false
     @State private var taking = false
@@ -23,23 +37,35 @@ struct FirstPromptComposer: View {
     @State private var dictation = Dictation()
     /// What was typed before dictating, which the words follow.
     @State private var beforeDictation = ""
+    /// Ignores late dictation updates after the user replaces the prompt from the + sheet.
+    @State private var ignoreDictation = false
+
+    private var agentName: String { agent.isEmpty ? "Agent" : agent }
+
+    private var choices: [ComposerChoice] {
+        ComposerChoice.choices(commands: commands, shortcuts: model.shortcuts.offered,
+                               session: false, model: false)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if focused, !composing, !dictation.active, let query = ComposerChoice.slashQuery(prompt) {
+                SlashResults(choices: choices, query: query, busy: false,
+                             browse: { tab = $0; browse() }, pick: pick)
+            }
             if !pictures.isEmpty { pictureStrip }
+            if let problem {
+                Text(problem).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
+            }
             if case let .failed(reason) = dictation.phase {
                 Text(reason).font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
             // One capsule, as the chat's: + at its start, then the text,
             // then dictation or the arrow at its end.
             HStack(alignment: .bottom, spacing: 2) {
-                StableMenu(
-                    systemImage: "plus",
-                    accessibilityLabel: "Add a picture",
-                    look: .inline(side: Tokens.Size.tapTargetIOS),
-                    entries: entries
-                )
-                ComposerField(placeholder: "First prompt…", text: $prompt, focused: $focused) { images in
+                attachMenu
+                ComposerField(placeholder: "First prompt…", text: $prompt, focused: $focused,
+                              composing: $composing, insertion: $insertion) { images in
                     for image in images { add(image) }
                 }
                 .padding(.leading, 2).padding(.vertical, 11)
@@ -68,29 +94,92 @@ struct FirstPromptComposer: View {
             }
         }
         .onChange(of: dictation.text) { _, words in
-            guard dictation.active || !words.isEmpty else { return }
+            guard !ignoreDictation, dictation.active || !words.isEmpty else { return }
             prompt = beforeDictation.isEmpty ? words : beforeDictation + " " + words
         }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             clipboardHasImage = UIPasteboard.general.hasImages
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            clipboardHasImage = UIPasteboard.general.hasImages
+        }
+        .task(id: commandLookupKey) {
+            if let device {
+                commands = await model.fleet.knownCommands(
+                    device: device, agent: agentName, folder: folder, repository: repository
+                )
+            } else {
+                commands = []
+            }
+        }
         .onDisappear { Task { await dictation.stop() } }
+    }
+
+    private var commandLookupKey: String {
+        let repo = repository.map { "\($0.host)/\($0.owner)/\($0.repo)" } ?? ""
+        return "\(device ?? "")|\(agentName)|\(folder ?? "")|\(repo)"
     }
 
     private var full: Bool { pictures.count >= Self.limit }
 
-    private var entries: [MenuEntry] {
-        var entries: [MenuEntry] = []
-        if clipboardHasImage {
-            entries.append(.button("Paste Photo", systemImage: "doc.on.clipboard", isDisabled: full) {
-                for image in UIPasteboard.general.images ?? [] { add(image) }
-            })
+    private func browse() {
+        clipboardHasImage = UIPasteboard.general.hasImages
+        focused = false
+        browsing = true
+    }
+
+    private var attachMenu: some View {
+        Button(action: browse) {
+            Image(systemName: "plus").font(.title2)
+                .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
         }
-        entries.append(.button("Photo Library", systemImage: "photo.on.rectangle", isDisabled: full) { choosing = true })
-        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-            entries.append(.button("Take Photo", systemImage: "camera", isDisabled: full) { taking = true })
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add photos, context, commands, shortcuts or skills")
+        .sheet(isPresented: $browsing, onDismiss: applySelection) {
+            ComposerPalette(agent: agentName, choices: choices, full: full,
+                            paste: clipboardHasImage, context: false,
+                            busy: false, tab: $tab) {
+                selected = $0
+                browsing = false
+            }
         }
-        return entries
+    }
+
+    // Present a picker only after UIKit has dismissed the sheet.
+    private func applySelection() {
+        defer { selected = nil }
+        guard let selected else { return }
+        switch selected {
+        case .photos: choosing = true
+        case .camera: taking = true
+        case .paste:
+            for image in UIPasteboard.general.images ?? [] { add(image) }
+        case .context: break
+        case .pick(let row): pick(row)
+        }
+    }
+
+    private func pick(_ row: ComposerChoice) {
+        guard choices.contains(row) else { return }
+        guard let text = row.applying(to: prompt, agent: agentName, hasAttachments: !pictures.isEmpty) else {
+            problem = "Send or clear your draft and attachments before using \(row.title)."
+            return
+        }
+        if dictation.active {
+            ignoreDictation = true
+            Task {
+                await dictation.stop()
+                dictation.reset()
+            }
+        } else if !dictation.text.isEmpty {
+            ignoreDictation = true
+            dictation.reset()
+        }
+        problem = nil
+        if let shortcut = row.shortcut { model.shortcuts.recordUse(shortcut.id) }
+        prompt = text
+        insertion = prompt.utf16.count
+        focused = true
     }
 
     /// Dictate while nothing is written, as in a chat; then the arrow,
@@ -108,6 +197,7 @@ struct FirstPromptComposer: View {
             .accessibilityLabel("Stop dictating")
         } else if prompt.isEmpty && pictures.isEmpty {
             Button {
+                ignoreDictation = false
                 beforeDictation = prompt
                 Task { await dictation.start() }
             } label: {

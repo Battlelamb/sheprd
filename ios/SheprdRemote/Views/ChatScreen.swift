@@ -93,7 +93,7 @@ struct ChatScreen: View {
                 // Installed outside `ChatDocument` so its `@Environment(\.openURL)`
                 // routes UIKit text/heading/quote links through screen/file
                 // link handling and the http/https-only allowlist.
-                .opensScreenLinks(on: key.device)
+                .opensScreenLinks(on: key.device, pane: key.pane)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
             } else {
                 opening
@@ -621,6 +621,7 @@ struct ChatDocument: View {
                         reviewDraft: reviewDraft,
                         destination: terminal == nil ? .chat : .terminal,
                         credit: observer.credit,
+                        recommendations: observer.recommendations,
                         problem: $problem, history: { continueChat(nil) }, openSession: openSession
                     )
                     .frame(maxWidth: Self.readableWidth + 40)
@@ -817,11 +818,11 @@ private struct ChatTopChromeOverlay: View {
     var body: some View {
         let barsVisible = !chrome.topBarsHidden
         // A title cut from the latest prompt opens a panel with the whole
-        // prompt, so the prompt is not pinned under it as well. A brief's
-        // title repeats its goal; the panel still shows all of it.
+        // prompt; a brief's title repeats its goal, and the panel shows all of it.
         let titlePrompt = chrome.latestPrompt.flatMap { ChatTitle.repeats(title, prompt: $0) ? chrome.latestPromptFull ?? $0 : nil }
-        let promptVisible = barsVisible && !promptsOnly && chrome.promptAbove && titlePrompt == nil
-            && chrome.latestPrompt != nil && chrome.latestTurnId != nil
+        // Keep the active turn's sticky prompt available across turns and scroll
+        // directions so a single tap jumps back to the start of the current response.
+        let stickyPrompt = (!promptsOnly && !panelOpen) ? chrome.stickyPrompt : nil
         VStack(spacing: 6) {
             if barsVisible {
                 Group {
@@ -835,7 +836,7 @@ private struct ChatTopChromeOverlay: View {
                             toggle: { setPanel(open: !panelOpen) },
                             reveal: {
                                 setPanel(open: false)
-                                chrome.scrollToPrompt(latestId, animated: true)
+                                chrome.scrollToPrompt(latestId, animated: !reduceMotion)
                             },
                             openSession: canOpenSession ? {
                                 setPanel(open: false)
@@ -854,7 +855,7 @@ private struct ChatTopChromeOverlay: View {
                         )
                     }
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
 
             if refreshing { ChatLinkBanner.refreshIndicator }
@@ -871,11 +872,12 @@ private struct ChatTopChromeOverlay: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            if promptVisible, let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
-                PinnedPrompt(text: prompt) {
-                    chrome.scrollToPrompt(latestId, animated: true)
+            if let stickyPrompt {
+                PinnedPrompt(text: stickyPrompt.text) {
+                    chrome.scrollToPrompt(stickyPrompt.turnId, animated: !reduceMotion)
                 }
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .padding(.top, barsVisible ? 0 : 4)
+                .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
         // At the latest turn the table can extend under the floating title.
@@ -884,8 +886,8 @@ private struct ChatTopChromeOverlay: View {
         .background {
             if refreshing { Color(uiColor: .systemBackground).allowsHitTesting(false) }
         }
-        .animation(.snappy(duration: 0.25), value: barsVisible)
-        .animation(.snappy(duration: 0.25), value: promptVisible)
+        .animation(reduceMotion ? .easeOut(duration: Tokens.Motion.quick) : .snappy(duration: Tokens.Motion.quick), value: barsVisible)
+        .animation(reduceMotion ? .easeOut(duration: Tokens.Motion.quick) : .snappy(duration: Tokens.Motion.quick), value: stickyPrompt != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background {
             if panelOpen {

@@ -166,6 +166,62 @@ fn a_loaded_session_resumes_its_thread() {
     let resume = harness(&outs[2]);
     assert_eq!(resume["method"], "thread/resume");
     assert_eq!(resume["params"]["threadId"], THREAD);
+    bridge.on_harness(&answer(&harness(&outs[1])["id"], models()));
+    bridge.on_harness(&answer(&resume["id"], json!({"thread": {"id": THREAD}})));
+    assert!(start_with_title(&mut bridge, "Follow up").is_empty());
+}
+
+fn start_with_title(bridge: &mut Bridge, title: &str) -> Vec<Out> {
+    let session = bridge.session().to_owned();
+    let outs = bridge.on_session(request(
+        2,
+        "session/prompt",
+        json!({"sessionId": session, "_meta": {"sheprd.promptTitle": title}, "prompt": [
+            {"type": "text", "text": "This note comes from Sheprd"},
+            {"type": "text", "text": title},
+        ]}),
+    ));
+    assert_eq!(outs.len(), 1);
+    let start = harness(&outs[0]);
+    assert_eq!(start["method"], "turn/start");
+    assert_eq!(
+        start["params"]["input"][0]["text"],
+        "This note comes from Sheprd"
+    );
+    assert_eq!(start["params"]["input"][1]["text"], title);
+    bridge.on_harness(&answer(&start["id"], json!({"turn": {"id": "one"}})))
+}
+
+#[test]
+fn a_new_thread_takes_the_first_prompt_title_once_and_naming_is_optional() {
+    let mut bridge = opened();
+    let outs = start_with_title(&mut bridge, "Update Android settings");
+    let name = harness(&outs[0]);
+    assert_eq!(name["method"], "thread/name/set");
+    assert_eq!(
+        name["params"],
+        json!({"threadId": THREAD, "name": "Update Android settings"})
+    );
+    let refused = json!({"id": name["id"], "error": {"code": -32601, "message": "unknown method"}});
+    assert!(bridge.on_harness(&refused).is_empty());
+    let done = notify(
+        &mut bridge,
+        "turn/completed",
+        json!({"turn":{"id":"one","status":"completed"}}),
+    );
+    assert!(response(done.last().unwrap(), 2).is_ok());
+    assert!(start_with_title(&mut bridge, "Commit").is_empty());
+}
+
+#[test]
+fn a_title_chosen_before_the_first_prompt_wins() {
+    let mut bridge = opened();
+    notify(
+        &mut bridge,
+        "thread/name/updated",
+        json!({"threadId": THREAD, "threadName": "My title"}),
+    );
+    assert!(start_with_title(&mut bridge, "Update Android settings").is_empty());
 }
 
 #[test]
@@ -634,6 +690,9 @@ fn continuation_fork_is_inclusive_and_refuses_a_missing_or_later_boundary() {
         ));
         assert_eq!(response(&reply[0], 1).is_ok(), valid);
         assert_eq!(bridge.thread.is_some(), valid);
+        if valid {
+            assert!(start_with_title(&mut bridge, "Continue the fork").is_empty());
+        }
     }
 }
 

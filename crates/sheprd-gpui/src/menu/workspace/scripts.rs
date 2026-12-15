@@ -86,9 +86,18 @@ impl SheprdWindow {
         force: bool,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        let endpoint = (
+            self.selection_epoch,
+            self.endpoints[self.selected_endpoint].generation,
+        );
+        if self.removal.as_ref().is_some_and(|removal| {
+            removal.waiting() && removal.endpoint == endpoint && removal.boot_id == boot_id
+        }) {
+            return Err(crate::Error::ConnectionBusy);
+        }
         let pending = self.endpoints[self.selected_endpoint]
             .connection
-            .request_dialog(
+            .request_removal(
                 boot_id,
                 Method::WorktreeRemove,
                 serde_json::json!({"workspace_id": workspace, "force": force, "trust_repository": false}),
@@ -98,10 +107,7 @@ impl SheprdWindow {
             store.mark_closing_herdr_workspaces(&scope, &[workspace.to_owned()])
         });
         self.removal = Some(Removal {
-            endpoint: (
-                self.selection_epoch,
-                self.endpoints[self.selected_endpoint].generation,
-            ),
+            endpoint,
             boot_id: boot_id.to_owned(),
             workspace: workspace.to_owned(),
             pending: Some(pending),

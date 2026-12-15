@@ -122,6 +122,7 @@ pub(super) fn home() -> Home {
         status: AgentStatus::Unknown,
     });
     let summary = Summary {
+        failed_tests: None,
         epoch: None,
         thread_id: None,
         inbox: None,
@@ -151,6 +152,7 @@ pub(super) fn home() -> Home {
             title: String::new(),
             state: Default::default(),
             details: None,
+            facts: None,
             head_oid: String::new(),
         }],
         unopened: vec![UnopenedBranch {
@@ -164,6 +166,7 @@ pub(super) fn home() -> Home {
             cwd: "/work-spaces-tab".into(),
             branch: "worktree/spaces-tab".into(),
         }],
+        rail: Default::default(),
         recap_seen: None,
         absent: Vec::new(),
     };

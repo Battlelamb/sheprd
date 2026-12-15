@@ -140,6 +140,8 @@ pub(crate) enum Preference {
     Suggestions(crate::suggestions::Switch, bool),
     /// `[updates] auto_update`: whether the updater installs and restarts into new releases on its own.
     AutoUpdate(bool),
+    /// `[updates] auto_update_clis`: whether installed coding agent CLIs update automatically in the background.
+    AutoUpdateClis(bool),
     /// `[updates] channel`: whether the updater also offers beta releases.
     UpdateChannel(UpdateChannel),
     /// One `[features]` flag.
@@ -160,9 +162,9 @@ pub(crate) enum Preference {
     /// `[sidebar] auto_workspace_groups`: whether open folders group the Git
     /// projects open beneath them without being listed.
     SidebarAutoWorkspaceGroups(bool),
-    /// `[sidebar] merge_hosts`: whether workspaces group by unique project
-    /// across all visible hosts and backends.
-    SidebarMergeHosts(bool),
+    /// `[sidebar] merge_hosts`: how workspaces from multiple hosts are grouped
+    /// (`by-host` / `false`, `merged` / `true`, or `hide-host`).
+    SidebarMergeHosts(MergeHosts),
     /// `[sidebar] device_footer`: when the sidebar draws its device footer.
     SidebarDeviceFooter(DeviceFooter),
     SidebarAgentTabNames(bool),
@@ -500,9 +502,15 @@ impl Config {
                 Preference::SidebarAutoWorkspaceGroups(value) => {
                     (Some("sidebar"), "auto_workspace_groups", Some(value.into()))
                 }
-                Preference::SidebarMergeHosts(value) => {
-                    (Some("sidebar"), "merge_hosts", Some(value.into()))
-                }
+                Preference::SidebarMergeHosts(mode) => (
+                    Some("sidebar"),
+                    "merge_hosts",
+                    Some(match mode {
+                        MergeHosts::ByHost => toml_edit::Value::from(false),
+                        MergeHosts::Merged => toml_edit::Value::from(true),
+                        MergeHosts::HideHost => toml_edit::Value::from("hide-host"),
+                    }),
+                ),
                 Preference::SidebarDeviceFooter(footer) => (
                     Some("sidebar"),
                     "device_footer",
@@ -577,6 +585,9 @@ impl Config {
                 }
                 Preference::AutoUpdate(value) => {
                     (Some("updates"), "auto_update", Some(value.into()))
+                }
+                Preference::AutoUpdateClis(value) => {
+                    (Some("updates"), "auto_update_clis", Some(value.into()))
                 }
                 Preference::UpdateChannel(channel) => {
                     (Some("updates"), "channel", Some(channel.as_str().into()))

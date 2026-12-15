@@ -78,7 +78,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 | `SheprdRemoteWidgets/` | The lock screen and Dynamic Island layouts |
 | `Shared/` | The Live Activity's attributes, compiled into both targets |
 | `Mockups/` | The SwiftUI mockups the screens were picked from (`just ios-mockups`); the `effects` round draws text sizes and message effects with the app's own `Views/Effects` |
-| `SheprdRemote/Luau/`, `Luau/` | Screens moving to Luau, drawn by [MoonKit](https://github.com/moonframehq/moonswift) (pinned in `project.yml`): the Swift seam and providers, and the bundled Luau. See [Screens in Luau](#screens-in-luau) |
+| `SheprdRemote/Luau/`, `Luau/` | Screens moving to Luau, drawn by [MoonKit](https://github.com/moonframehq/moonframe/tree/main/runtimes/moonswift) (pinned in `project.yml`): the Swift seam and providers, and the bundled Luau. See [Screens in Luau](#screens-in-luau) |
 | `Spikes/` | Phase 0 spikes (`docs/ios-spikes.md`) |
 | `tools/` | The simulator loop's control client and the TestFlight upload scripts |
 
@@ -269,8 +269,34 @@ MoonKit from the same model: `PullRequestsProvider` publishes the lists,
 searched and sorted by the same Swift, as `app.pulls`, and opens what a
 row asks for. Luau has no network and opens nothing itself. Settings ›
 Developer › PRs Tab switches between SwiftUI (the default) and Luau at once.
-Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
-`Luau/`, so dropping it is one revert.
+
+Settings › Developer › Agents List independently switches the Home list
+between UIKit (default) and Luau (`Luau/agents`). MoonKit composes the
+section headers, titles, previews and footers. The table keeps its measured
+heights, cached artwork, question cards, accessibility and gestures. Fleet
+changes wait until scrolling stops. The iPad sidebar is unchanged.
+
+**Caching a Luau layout.** Xcode resolves MoonKit from the root Swift package
+of Moonframe at the commit in `project.yml`. That revision includes the Luau
+runtime and its shared components. For a single-file, pure view, MoonKit’s
+`MoonTemplate` runs the script once and compiles its nodes to a typed Swift layout.
+Agents has four row variants (chat or terminal, read or unread).
+`HomeListBuilder` binds fresh values like `{title}` only when building a
+row. No per-agent data crosses into Luau. The saved property list contains
+only layout data. MoonKit checks the payload, source, prelude and host schema
+before reusing it. Bump `LuauAgents.Layout.schema` when changing how a node
+is interpreted. With Luau selected, the app starts preparation in the
+background at launch. A list that opens sooner displays native rows.
+If the header and all four row variants preserve native output, publishing
+the template keeps the existing rows and measurements without scheduling a
+refresh. New and changed rows bind through MoonKit. Each window observes
+the layout revision for edits that change the output, respecting the usual
+pause during scrolling. Keep the identity checks in sync with the bindings.
+Debug overlays bypass the saved layout. A missing or undecodable cache
+rebuilds from the bundle, and an invalid layout falls back to native rows.
+Use a normal workspace for views that read providers, state or app context.
+
+In a debug build, edit this screen with `sheprd phone luau ios/Luau/agents --watch`.
 
 - **Live from the computer:** in a debug build, `sheprd phone luau
   ios/Luau/pull-requests --watch` lays the folder's files over the bundled
@@ -304,11 +330,23 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   `PRS_BENCH` log line.
 - **Scroll benchmarks:** `tools/home_bench.sh SIMULATOR_UDID [RUNS] [SCALE]`
   builds optimized, repeats the demo SCALE times (`-demoScale`, 20 lists
-  about 180 agents) with its computers reporting every 0.3 s
+  80 agents in the default demo) with its computers reporting every 0.3 s
   (`-demoChurn`; `CHURN=NO` turns that off), then scrolls end to end
   timing every frame (`HomeBench.swift`, `Documents/home-bench.json`).
   Set `SCREEN=home|workspaces|prs|issues|chat` (default `home`) to measure
   any of those screens (`SKIP_BUILD=1` reuses the installed build).
+  For Agents compare the default run with
+  `ENGINE=luau SKIP_BUILD=1 tools/home_bench.sh SIMULATOR_UDID 3 20` at
+  the same scale. `firstPopulationMs` includes engine setup and the first
+  nonempty model, excluding table layout and painting. Compare
+  `engineSetupMs`, `layoutPrefetched` and `layoutCacheHit` across launches.
+  `firstPopulationUsedLuau` records whether the first model already used the
+  template. A ready layout at revision zero can reuse every native row
+  until the data changes. `luauRows` counts bindings only. The benchmark
+  rejects failed or unfinished preparation. With demo churn enabled, it
+  also requires Luau to bind rows as the fleet changes.
+  The [Agents benchmark record](../docs/investigations/ios-agents-luau/README.md)
+  includes the trial data, Swift harnesses and startup handoff analysis.
 
 ## Files shared in chat
 

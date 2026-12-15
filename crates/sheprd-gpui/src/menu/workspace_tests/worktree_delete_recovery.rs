@@ -49,7 +49,7 @@ fn dirty_removal_offers_force_in_the_same_dialog(cx: &mut gpui::TestAppContext) 
     assert!(cx.debug_bounds("dialog-waiting").is_none());
 
     cx.update(|window, cx| view.update(cx, |view, cx| {
-        view.live.dialog_response = Some(("remove".into(), Some(Ok(serde_json::json!({
+        view.live.removal_response = Some(("remove".into(), Some(Ok(serde_json::json!({
             "error": {"code": "dirty_worktree_requires_force", "message": "modified or untracked files"}
         })))));
         view.update_workspace_dialog(window, cx);
@@ -81,7 +81,7 @@ fn removal_success_closes_only_its_confirmation(cx: &mut gpui::TestAppContext) {
                     view.dismiss_menu(window, cx);
                     view.open_workspace_menu("w3", Default::default(), window, cx);
                 }
-                view.live.dialog_response = Some((
+                view.live.removal_response = Some((
                     "remove".into(),
                     Some(Ok(serde_json::json!({
                         "error": null, "result": {"type": "worktree_removed", "workspace_id": "w4"}
@@ -115,7 +115,7 @@ fn removal_failures_do_not_force_or_reopen_dismissed_dialogs(cx: &mut gpui::Test
                 if dismissed {
                     view.dismiss_menu(window, cx);
                 }
-                view.live.dialog_response = Some((
+                view.live.removal_response = Some((
                     "remove".into(),
                     Some(Ok(serde_json::json!({
                         "error": {"code": code, "message": "refused"}

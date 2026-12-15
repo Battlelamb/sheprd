@@ -73,6 +73,7 @@ pub(crate) struct ChatPane {
     pub(in crate::chat) palette: crate::chat::shortcuts::Palette,
     /// The agent message whose `::next` suggestions the person put away.
     pub(crate) next_dismissed: Option<EntryId>,
+    pub(crate) hidden_hints: Vec<String>,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// The composer grown into a long-form Markdown editor.
     pub(crate) long_form: super::long_form::LongForm,
@@ -280,6 +281,7 @@ impl ChatPane {
             completion: 0,
             palette: Default::default(),
             next_dismissed: None,
+            hidden_hints: Vec::new(),
             composer: None,
             long_form: Default::default(),
             composer_typed: None,

@@ -50,6 +50,52 @@ fn a_new_chat_hears_of_chats_started_lately_and_joins_them() {
 }
 
 #[test]
+fn starts_in_the_same_worktree_are_marked_for_coordination() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let repo = dir.path().join("worktree-a");
+    let nested = repo.join("crates/app");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(&nested).unwrap();
+
+    let mut first = chat(&state, &repo.display().to_string());
+    first.before_prompt(None, "Address code review feedback on PR 3015");
+
+    let mut sibling = chat(&state, &nested.display().to_string());
+    let note = sibling
+        .before_prompt(None, "Add screenshots and attach them to the PR")
+        .unwrap();
+    assert!(
+        note.contains("\"Address code review feedback on PR 3015\" [same worktree]"),
+        "{note}"
+    );
+
+    let other_dir = dir.path().join("worktree-b");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let mut outsider = chat(&state, &other_dir.display().to_string());
+    let note = outsider
+        .before_prompt(None, "Unrelated work in another worktree")
+        .unwrap();
+    assert!(!note.contains("[same worktree]"), "{note}");
+
+    // A chat in a parent folder or a nested separate Git repo must not be marked
+    // as sharing this worktree.
+    let nested_repo = repo.join("vendor/nested-repo");
+    std::fs::create_dir_all(nested_repo.join(".git")).unwrap();
+    let mut parent = chat(&state, &dir.path().display().to_string());
+    let parent_note = parent
+        .before_prompt(None, "Check parent directory layout")
+        .unwrap();
+    assert!(!parent_note.contains("[same worktree]"), "{parent_note}");
+
+    let mut nested_chat = chat(&state, &nested_repo.display().to_string());
+    let nested_note = nested_chat
+        .before_prompt(None, "Edit files in nested repository")
+        .unwrap();
+    assert!(!nested_note.contains("[same worktree]"), "{nested_note}");
+}
+
+#[test]
 fn short_prompts_commands_and_guests_are_not_starts() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");

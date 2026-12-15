@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -75,11 +76,11 @@ import org.sheprd.model.BubbleEffect
 import org.sheprd.model.ComponentFence
 import org.sheprd.model.DiagramFence
 import org.sheprd.model.HtmlFence
+import org.sheprd.model.InlineMarkdown
 import org.sheprd.model.InlineTextSize
 import org.sheprd.model.InteractionPayload
 import org.sheprd.model.MarkdownBlock
 import org.sheprd.model.ScreenEffect
-import org.sheprd.model.VideoSource
 import org.sheprd.remote.ui.chat.component.ChatComponents
 import org.sheprd.remote.ui.chat.component.ComponentFenceCard
 import org.sheprd.remote.ui.chat.component.ComponentKey
@@ -152,9 +153,10 @@ internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Uni
                 2 -> MaterialTheme.typography.titleLarge
                 else -> MaterialTheme.typography.titleMedium
             }
-            Text(
-                InlineTextSize.plain(block.text),
-                style = style.copy(fontWeight = FontWeight.Bold),
+            SizedInlineMarkdownText(
+                raw = block.text,
+                onOpenLink = onOpenLink,
+                textStyle = style.copy(fontWeight = FontWeight.Bold),
             )
         }
 
@@ -205,14 +207,24 @@ internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Uni
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         block.header.forEach { cell ->
-                            Text(cell, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(100.dp))
+                            SizedInlineMarkdownText(
+                                raw = cell,
+                                onOpenLink = onOpenLink,
+                                textStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.width(100.dp),
+                            )
                         }
                     }
                     HorizontalDivider()
                     block.rows.forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             row.forEach { cell ->
-                                Text(cell, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(100.dp))
+                                SizedInlineMarkdownText(
+                                    raw = cell,
+                                    onOpenLink = onOpenLink,
+                                    textStyle = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.width(100.dp),
+                                )
                             }
                         }
                     }
@@ -248,136 +260,78 @@ internal fun CodeBlock(block: MarkdownBlock.Code) {
 }
 
 @Composable
-fun SizedInlineMarkdownText(raw: String, onOpenLink: (String) -> Unit = {}) {
-    val baseSize = MaterialTheme.typography.bodyMedium.fontSize
+fun SizedInlineMarkdownText(
+    raw: String,
+    onOpenLink: (String) -> Unit = {},
+    textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    modifier: Modifier = Modifier,
+) {
+    val baseSize = textStyle.fontSize
+    val baseBold = (textStyle.fontWeight?.weight ?: FontWeight.Normal.weight) >= FontWeight.Bold.weight
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
     val primary = MaterialTheme.colorScheme.primary
+    val codeFont = LocalCodeFontFamily.current
 
-    val annotated = remember(raw, codeBg, primary, onOpenLink) {
+    val annotated = remember(raw, baseSize, baseBold, codeBg, primary, codeFont, onOpenLink) {
         buildAnnotatedString {
-            val spans = InlineTextSize.parseSpans(raw)
-            for (span in spans) {
-                val style = if (span.size != null) {
+            val sizedSpans = InlineTextSize.parseSpans(raw)
+            for (sized in sizedSpans) {
+                val sizeHeavy = sized.size?.heavy == true
+                val outerStyle = if (sized.size != null) {
                     SpanStyle(
-                        fontSize = (baseSize.value * span.size!!.scale).sp,
-                        fontWeight = if (span.size!!.heavy) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = (baseSize.value * sized.size!!.scale).sp,
+                        fontWeight = if (sizeHeavy) FontWeight.Bold else FontWeight.Normal,
                     )
                 } else SpanStyle()
 
-                withStyle(style) {
-                    appendInlineMarkdown(span.text, codeBg, primary, onOpenLink)
-                }
-            }
-        }
-    }
-    Text(text = annotated, style = MaterialTheme.typography.bodyMedium)
-}
-
-private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdown(
-    text: String,
-    codeBg: Color,
-    linkColor: Color,
-    onOpenLink: (String) -> Unit,
-) {
-    val linkStyles = TextLinkStyles(
-        style = SpanStyle(
-            color = linkColor,
-            fontWeight = FontWeight.Medium,
-            textDecoration = TextDecoration.Underline,
-        ),
-    )
-    if (text.startsWith("https://") && text.length <= 8192 && VideoSource.isStream(text)) {
-        withLink(LinkAnnotation.Clickable(text, linkStyles) { onOpenLink(text) }) { append(text) }
-        return
-    }
-    var i = 0
-    while (i < text.length) {
-        when {
-            text.startsWith("**", i) -> {
-                val end = text.indexOf("**", i + 2)
-                if (end > i + 2) {
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(text.substring(i + 2, end)) }
-                    i = end + 2
-                } else { append("**"); i += 2 }
-            }
-            text[i] == '`' -> {
-                val end = text.indexOf('`', i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg)) {
-                        append(" ${text.substring(i + 1, end)} ")
-                    }
-                    i = end + 1
-                } else { append('`'); i++ }
-            }
-            text[i] == '*' && (i + 1 < text.length && text[i + 1] != '*') -> {
-                val end = text.indexOf('*', i + 1)
-                if (end > i + 1) {
-                    withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(text.substring(i + 1, end)) }
-                    i = end + 1
-                } else { append('*'); i++ }
-            }
-            // A Markdown picture of a local file shows as its caption, as on iOS: the
-            // daemon adds the picture itself after the message. A web picture stays
-            // a link the person can open.
-            text.startsWith("![", i) && PictureLink.at(text, i) != null -> {
-                val link = PictureLink.at(text, i)!!
-                if (link.isLocal) {
-                    append(link.caption)
-                } else {
-                    withLink(
-                        LinkAnnotation.Clickable(
-                            tag = link.target,
-                            styles = linkStyles,
-                            linkInteractionListener = { onOpenLink(link.target) },
-                        ),
-                    ) {
-                        append(link.caption.ifBlank { link.target })
-                    }
-                }
-                i = link.end + 1
-            }
-            text[i] == '[' -> {
-                val mid = text.indexOf("](", i + 1)
-                val end = if (mid > i) text.indexOf(')', mid + 2) else -1
-                if (mid > i && end > mid) {
-                    val label = text.substring(i + 1, mid)
-                    val target = text.substring(mid + 2, end).trim().removeSurrounding("<", ">")
-                    if (target.isNotEmpty()) {
-                        withLink(
-                            LinkAnnotation.Clickable(
-                                tag = target,
-                                styles = linkStyles,
-                                linkInteractionListener = { onOpenLink(target) },
-                            ),
-                        ) {
-                            append(label)
+                withStyle(outerStyle) {
+                    for (run in InlineMarkdown.parse(sized.text)) {
+                        val isBold = baseBold || sizeHeavy || run.bold
+                        val decoration = when {
+                            run.strike && run.link != null -> TextDecoration.combine(listOf(TextDecoration.LineThrough, TextDecoration.Underline))
+                            run.strike -> TextDecoration.LineThrough
+                            run.link != null -> TextDecoration.Underline
+                            else -> null
                         }
-                    } else {
-                        withStyle(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium)) { append(label) }
+                        val runStyle = SpanStyle(
+                            fontWeight = when {
+                                isBold -> FontWeight.Bold
+                                run.link != null -> FontWeight.Medium
+                                else -> null
+                            },
+                            fontStyle = if (run.italic) FontStyle.Italic else null,
+                            fontFamily = if (run.code) codeFont else null,
+                            background = if (run.code) codeBg else Color.Unspecified,
+                            textDecoration = decoration,
+                        )
+                        val shownText = if (run.code) " ${run.text} " else run.text
+                        val target = run.link
+                        if (target != null) {
+                            val linkStyles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = primary,
+                                    fontWeight = if (isBold) FontWeight.Bold else FontWeight.Medium,
+                                    textDecoration = decoration,
+                                ),
+                            )
+                            withLink(
+                                LinkAnnotation.Clickable(
+                                    tag = target,
+                                    styles = linkStyles,
+                                    linkInteractionListener = { onOpenLink(target) },
+                                ),
+                            ) {
+                                withStyle(runStyle) { append(shownText) }
+                            }
+                        } else {
+                            withStyle(runStyle) { append(shownText) }
+                        }
                     }
-                    i = end + 1
-                } else { append('['); i++ }
-            }
-            text.startsWith("sheprd://file/", i) -> {
-                var end = i + "sheprd://file/".length
-                while (end < text.length && !text[end].isWhitespace() && text[end] !in ")]>,") {
-                    end++
                 }
-                val rawUrl = text.substring(i, end).trimEnd('.')
-                withLink(
-                    LinkAnnotation.Clickable(
-                        tag = rawUrl,
-                        styles = linkStyles,
-                        linkInteractionListener = { onOpenLink(rawUrl) },
-                    ),
-                ) {
-                    append(rawUrl)
-                }
-                i += rawUrl.length
             }
-            else -> { append(text[i]); i++ }
         }
     }
+    Text(text = annotated, style = textStyle, modifier = modifier)
 }
 
 @Composable

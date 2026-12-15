@@ -764,6 +764,69 @@ fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock_and_s
         switcher_texts.contains(&"Merge all hosts"),
         "expected Merge all hosts toggle in Layout Switcher, got: {switcher_texts:?}"
     );
+
+    // Hide host mode suppresses host names, backend chips, and host filter bars
+    // in Project Dock even while `multi = true` and rows carry `host`.
+    let hidden_ws1 = Data::map([
+        ("id", "w1".into()),
+        ("endpoint", "local".into()),
+        ("host", "Local".into()),
+        ("backend", "herdr".into()),
+        ("backend_label", "H1".into()),
+        ("project_id", "sheprd-labs/sheprd".into()),
+        ("project_name", "sheprd".into()),
+        ("label", "feat/layouts".into()),
+        ("branch", "feat/layouts".into()),
+        ("linked", true.into()),
+        ("show_host", false.into()),
+        ("show_backend", false.into()),
+        ("focused", true.into()),
+    ]);
+    let hidden_ws2 = Data::map([
+        ("id", "w2".into()),
+        ("endpoint", "ssh:studio".into()),
+        ("host", "studio".into()),
+        ("backend", "herdr-core".into()),
+        ("backend_label", "H2".into()),
+        ("project_id", "sheprd-labs/sheprd".into()),
+        ("project_name", "sheprd".into()),
+        ("label", "fix/relay".into()),
+        ("branch", "fix/relay".into()),
+        ("linked", true.into()),
+        ("show_host", false.into()),
+        ("show_backend", false.into()),
+    ]);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("moonframe_layouts", true.into()),
+            ("section", false.into()),
+            ("sidebar_visible", true.into()),
+            ("merge_hosts", true.into()),
+            ("hide_host", true.into()),
+            ("multi", true.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(vec![hidden_ws1, hidden_ws2])),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.flush();
+    let hidden_view = workspace
+        .slot("project_dock")
+        .and_then(|slot| slot.view())
+        .unwrap_or_else(|| panic!("missing project_dock view in hide_host mode"));
+    let mut hidden_texts = Vec::new();
+    texts(hidden_view, &mut hidden_texts);
+    assert!(
+        hidden_texts.contains(&"feat/layouts") && hidden_texts.contains(&"fix/relay"),
+        "worktrees must remain visible in Hide host mode, got: {hidden_texts:?}"
+    );
+    for forbidden in ["studio", "2h", "H1·H2", "H1", "H2", "All hosts"] {
+        assert!(
+            !hidden_texts.contains(&forbidden),
+            "Hide host mode must omit `{forbidden}` in Project Dock, got: {hidden_texts:?}"
+        );
+    }
 }
 
 fn find_header_mount_parent_grow(node: &Node) -> Option<bool> {

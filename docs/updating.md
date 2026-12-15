@@ -728,6 +728,11 @@ For an executable under `/usr` (excluding `/usr/local`), the worker queries
 name or the presence of a tool, selects the signed package for this architecture.
 Unknown or ambiguous ownership is reported with manual-install guidance.
 
+When pacman reports `sheprd` or `sheprd-bin`, App Updates leaves upgrades to
+the distribution or AUR helper. On Omarchy, run `omarchy update`. These packages
+can share the system's `herdr-core`, while the direct Arch download owns its
+own copy. The updater stops before querying GitHub for a replacement.
+
 **Download** stages and verifies the matching package in a private temporary
 directory. **Install Update** rechecks ownership, signature, size, and SHA-256,
 then uses `/usr/bin/pkexec` to invoke the fixed, root-owned

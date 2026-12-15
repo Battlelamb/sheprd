@@ -236,3 +236,23 @@ fn suggestions_opens_locally_even_with_a_matching_command_or_shortcut() {
     );
     assert!(completions(&[], &transcript, "/suggestions extra", true).is_empty());
 }
+
+#[test]
+fn applied_sends_a_shortcut_only_when_nothing_else_is_drafted() {
+    assert_eq!(
+        applied("", true, "Please continue"),
+        ("Please continue".into(), true)
+    );
+    assert_eq!(
+        applied("   ", true, "Please continue"),
+        ("Please continue".into(), true)
+    );
+    assert_eq!(
+        applied("", false, "Please continue"),
+        ("Please continue".into(), false)
+    );
+    assert_eq!(
+        applied("Look at main.rs.", true, "Please continue"),
+        ("Look at main.rs. Please continue".into(), false)
+    );
+}

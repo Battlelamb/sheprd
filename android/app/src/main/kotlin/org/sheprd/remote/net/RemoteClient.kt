@@ -119,6 +119,7 @@ class RemoteClient(
                 "POST",
                 "/api/session/challenge",
                 bodyJson = SheprdJson.encodeToString(ApiModels.ChallengeRequest.serializer(), ApiModels.ChallengeRequest(device)),
+                timeoutSec = 8,
             )
         } catch (e: RemoteStatusException) {
             if (e.statusCode == 403) throw UnauthorizedDeviceException()
@@ -133,6 +134,7 @@ class RemoteClient(
                 ApiModels.SessionRequest.serializer(),
                 ApiModels.SessionRequest(challenge.challenge, sig),
             ),
+            timeoutSec = 8,
         )
     }
 
@@ -143,7 +145,10 @@ class RemoteClient(
      */
     internal fun openLiveSocket(bearer: String, listener: LiveSocketListener): WebSocket {
         val wsUrl = origin.replaceFirst("https://", "wss://") + "/api/v2/live?compress=deflate"
-        val wsClient = client.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
+        val wsClient = client.newBuilder()
+            .readTimeout(0, TimeUnit.SECONDS)
+            .pingInterval(10, TimeUnit.SECONDS)
+            .build()
         val req = Request.Builder()
             .url(wsUrl)
             .header("Authorization", "Bearer $bearer")

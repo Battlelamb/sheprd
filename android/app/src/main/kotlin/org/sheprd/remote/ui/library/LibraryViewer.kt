@@ -118,7 +118,7 @@ internal fun LibraryViewer(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) { LibraryPage(entry, fleet, openChat, onDismiss) }
-        entry.item.kind == LibraryKind.FILE && !entry.item.purged && TextFile.isTextFile(entry.item.fileName) -> Dialog(
+        entry.item.kind == LibraryKind.FILE && !entry.item.purged && TextFile.isTextFile(entry.item.textFileName) -> Dialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) { LibraryTextFile(entry, fleet, openChat, onDismiss) }
@@ -127,6 +127,7 @@ internal fun LibraryViewer(
 }
 
 private val LibraryItem.isPicture: Boolean get() = kind == LibraryKind.MEDIA && !isVideo
+private val LibraryItem.textFileName: String get() = name?.trim()?.takeIf { it.isNotEmpty() } ?: fileName
 
 @Composable
 private fun LibraryPictures(
@@ -313,8 +314,8 @@ private fun LibraryTextFile(
         }
     }
     TextFilePage(
-        title = entry.item.name ?: entry.item.label,
-        filename = entry.item.fileName,
+        title = entry.item.name?.takeIf { it.isNotBlank() } ?: entry.item.label,
+        filename = entry.item.textFileName,
         text = text,
         onDismiss = onDismiss,
         onShare = actions::share,

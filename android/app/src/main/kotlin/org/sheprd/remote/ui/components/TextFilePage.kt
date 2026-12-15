@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import java.io.File
@@ -72,10 +76,17 @@ internal fun TextFilePage(
 ) {
     val context = LocalContext.current
     var copied by remember(title, text) { mutableStateOf(false) }
+    var copyError by remember(title, text) { mutableStateOf<String?>(null) }
     LaunchedEffect(copied) {
         if (copied) {
             delay(2000)
             copied = false
+        }
+    }
+    LaunchedEffect(copyError) {
+        if (copyError != null) {
+            delay(4000)
+            copyError = null
         }
     }
     val prose = remember(filename) { TextFile.isProse(filename) }
@@ -102,8 +113,16 @@ internal fun TextFilePage(
                 )
                 if (text != null) {
                     IconButton(onClick = {
-                        copyText(context, title, text)
-                        copied = true
+                        if (!TextFile.fitsClipboard(text)) {
+                            copied = false
+                            copyError = "File is too large to copy to the clipboard. Use Share or Save instead."
+                        } else if (copyText(context, title, text)) {
+                            copyError = null
+                            copied = true
+                        } else {
+                            copied = false
+                            copyError = "Couldn’t copy to the clipboard. Use Share or Save instead."
+                        }
                     }) {
                         Icon(
                             if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
@@ -123,6 +142,18 @@ internal fun TextFilePage(
                 }
             }
             HorizontalDivider()
+            copyError?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.errorContainer)
+                        .padding(horizontal = Tokens.Space.xl, vertical = Tokens.Space.s)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             Box(
                 Modifier
                     .weight(1f)

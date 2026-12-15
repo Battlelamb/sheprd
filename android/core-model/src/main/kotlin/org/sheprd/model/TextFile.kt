@@ -14,6 +14,9 @@ object TextFile {
     /** Largest file decoded into memory for the in-app text viewer (2 MiB). */
     const val MAX_PREVIEW_BYTES: Int = 2 * 1024 * 1024
 
+    /** Largest UTF-8 text copied to Android's Binder clipboard (safely under the 1 MiB transaction cap). */
+    const val MAX_CLIPBOARD_BYTES: Int = 256 * 1024
+
     sealed interface Decoded {
         data class Ready(val text: String) : Decoded
         data object TooLarge : Decoded
@@ -79,6 +82,10 @@ object TextFile {
         val ext = extension(base)
         return if (ext != null) ext in proseExtensions else base in proseNames
     }
+
+    /** True when [text] fits safely inside Android's Binder clipboard limit. */
+    fun fitsClipboard(text: String, maxBytes: Int = MAX_CLIPBOARD_BYTES): Boolean =
+        text.length <= maxBytes && text.toByteArray(Charsets.UTF_8).size <= maxBytes
 
     /**
      * Strictly decodes UTF-8 text up to [maxBytes], rejecting NUL bytes and

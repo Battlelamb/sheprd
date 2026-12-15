@@ -254,9 +254,16 @@ private struct LibraryFile: View {
         .task { await load() }
     }
 
+    private func displayFilename(_ file: PreviewFile) -> String {
+        if let name = entry.item.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return file.url.lastPathComponent
+    }
+
     @ViewBuilder
     private func preview(_ file: PreviewFile) -> some View {
-        let filename = entry.item.name ?? file.url.lastPathComponent
+        let filename = displayFilename(file)
         if entry.item.isVideo {
             MoviePreview(url: file.url)
         } else if case let .ready(text) = textPreview {
@@ -283,8 +290,7 @@ private struct LibraryFile: View {
     private func load() async {
         await downloads.load(entry, fleet: model.fleet)
         guard let file = downloads.file(entry.id) else { return }
-        let filename = entry.item.name ?? file.url.lastPathComponent
-        if TextFile.isTextFile(filename) {
+        if TextFile.isTextFile(displayFilename(file)) {
             textPreview = await TextFilePreview.load(file.url)
         }
     }

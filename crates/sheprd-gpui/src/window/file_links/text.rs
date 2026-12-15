@@ -633,11 +633,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir
             .path()
-            .join("2593998d-e22d-4cb9-9784-ac478cb1e11f-Agents-report.txt");
+            .join("2593998d-e22d-4cb9-9784-ac478cb1e11f-agents-report.txt");
         fs::write(&path, "report\n").unwrap();
         let doc = Document::read(path).unwrap();
-        assert_eq!(doc.display_title(), "Agents-report.txt");
-        assert_eq!(doc.header_label(), "Agents-report.txt");
+        assert_eq!(doc.display_title(), "agents-report.txt");
+        assert_eq!(doc.header_label(), "agents-report.txt");
 
         let plain = dir.path().join("notes.txt");
         fs::write(&plain, "plain\n").unwrap();
@@ -649,8 +649,8 @@ mod tests {
     #[gpui::test]
     fn library_text_file_opens_directly_in_editor_window(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("Agents-report.txt");
-        fs::write(&path, "1,293 benchmark records preserved.\n").unwrap();
+        let path = dir.path().join("agents-report.txt");
+        fs::write(&path, "records\n").unwrap();
         let (view, main) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
         main.update(|_, cx| {
             view.update(cx, |view, cx| view.open_library_file(path.clone(), cx));
@@ -664,10 +664,7 @@ mod tests {
             .unwrap();
         main.update(|_, cx| {
             let editor = handle.read(cx).unwrap();
-            assert_eq!(
-                editor.input.read(cx).text(),
-                "1,293 benchmark records preserved.\n"
-            );
+            assert_eq!(editor.input.read(cx).text(), "records\n");
         });
     }
 }

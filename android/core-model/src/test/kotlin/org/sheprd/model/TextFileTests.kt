@@ -66,4 +66,13 @@ class TextFileTests {
         assertEquals(TextFile.Decoded.Binary, TextFile.decode(byteArrayOf(0xFF.toByte(), 0xFE.toByte())))
         assertEquals(TextFile.Decoded.TooLarge, TextFile.decode(ByteArray(17) { 'a'.code.toByte() }, maxBytes = 16))
     }
+
+    @Test
+    fun enforcesClipboardByteLimitIncludingMultibyteUtf8() {
+        assertTrue(TextFile.fitsClipboard("a".repeat(16), maxBytes = 16))
+        assertFalse(TextFile.fitsClipboard("a".repeat(17), maxBytes = 16))
+        // Each 'é' is 2 UTF-8 bytes: 9 chars = 18 bytes > 16.
+        assertTrue(TextFile.fitsClipboard("é".repeat(8), maxBytes = 16))
+        assertFalse(TextFile.fitsClipboard("é".repeat(9), maxBytes = 16))
+    }
 }

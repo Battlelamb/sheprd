@@ -93,7 +93,7 @@ struct ChatScreen: View {
                 // Installed outside `ChatDocument` so its `@Environment(\.openURL)`
                 // routes UIKit text/heading/quote links through screen/file
                 // link handling and the http/https-only allowlist.
-                .opensScreenLinks(on: key.device)
+                .opensScreenLinks(on: key.device, pane: key.pane)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
             } else {
                 opening

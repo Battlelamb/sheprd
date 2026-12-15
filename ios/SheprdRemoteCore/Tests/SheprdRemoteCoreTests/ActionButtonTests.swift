@@ -144,7 +144,7 @@ import Testing
     }
 
     @Test func aButtonToALinkProseRefusesShowsAsTheLinkText() {
-        for url in ["javascript:alert`1`", "file:///etc/hosts", "tel:123", "x-app://open"] {
+        for url in ["javascript:alert`1`", "file://other-host/etc/hosts", "tel:123", "x-app://open"] {
             let message = AgentMessage.parse("Done.\n::button[Open](\(url))")
             #expect(message.buttons.isEmpty, "\(url)")
             guard case let .markdown(blocks) = message.parts.first, case let .paragraph(text) = blocks.first else {
@@ -156,6 +156,10 @@ import Testing
             #expect(InlineMarkdown.attributed(text).runs.allSatisfy { $0.link == nil })
             #expect(InlineMarkdown.plain(text) == "Done.\nOpen")
         }
+        // Local file URLs are also refused for buttons and fall back to a prose file link.
+        let fileButton = AgentMessage.parse("Done.\n::button[Open](file:///etc/hosts)")
+        #expect(fileButton.buttons.isEmpty)
+        #expect(fileButton.parts == [.markdown([.paragraph("Done.\n[Open](file:///etc/hosts)")])])
         // A refused one does not count toward the cap or split a row.
         #expect(shape("::button[A](https://e.x/a)\n::button[B](file:///b)\n::button[C](https://e.x/c)")
             == ["buttons:A", "text:[B](file:///b)", "buttons:C"])

@@ -91,6 +91,7 @@ import org.sheprd.model.AgentRoute
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatCreditTrigger
 import org.sheprd.model.ChatItem
+import org.sheprd.model.FileLink
 import org.sheprd.model.Home
 import org.sheprd.model.NextStep
 import org.sheprd.model.NextSuggestion
@@ -109,6 +110,7 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.loadChatCredit
+import org.sheprd.remote.ui.DetailRoute
 import org.sheprd.remote.ui.chat.component.ChatComponents
 import org.sheprd.remote.ui.chat.component.ComponentKey
 import org.sheprd.remote.ui.components.ContextRing
@@ -170,6 +172,7 @@ fun ChatScreen(
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onWatch: (org.sheprd.model.ChatPullRequest) -> Unit,
     onOpenRoute: (AgentRoute) -> Unit,
+    onOpenFiles: (DetailRoute.Files) -> Unit = {},
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
     // the fleet never recompose an open conversation.
@@ -230,15 +233,20 @@ fun ChatScreen(
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet,
-    // and a link to a screen of this app opens there.
+    // a screen link opens that screen, and a file link opens the remote file viewer.
     val openChatLink: (String) -> Unit = { url ->
         val shared = SharedFileLink.parse(url)
         val screen = ScreenLink.parse(url)
+        val file = if (shared == null && screen == null) FileLink.parse(url) else null
         when {
             shared != null -> activeSharedFile = shared
             screen != null -> when (val opening = ChatLinkOpening.of(screen, key.device, fleet.state.value.machines)) {
                 is ChatLinkOpening.Opens -> onOpenRoute(opening.route)
                 is ChatLinkOpening.Refused -> fleet.notify(opening.message)
+            }
+            file != null -> when (val opening = ChatFileOpening.of(file, key.device, workspace, fleet.state.value.machines)) {
+                is ChatFileOpening.Opens -> onOpenFiles(opening.route)
+                is ChatFileOpening.Refused -> fleet.notify(opening.message)
             }
             else -> openWebLink(context, url, settings.linkOpening)
         }

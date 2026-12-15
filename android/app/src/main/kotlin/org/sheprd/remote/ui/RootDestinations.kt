@@ -201,6 +201,7 @@ internal fun DetailContent(
             onWatch = { pr -> onPush(DetailRoute.Automations(route.key.device, watchPane = route.key.pane,
                 watch = org.sheprd.model.AutomationWatch(pr.repo, pr.number, checks = true, reviews = true, conflicts = true, merged = true))) },
             onOpenRoute = { onPush(DetailRoute.of(it)) },
+            onOpenFiles = { onPush(it) },
         )
 
         is DetailRoute.Term -> TerminalScreen(

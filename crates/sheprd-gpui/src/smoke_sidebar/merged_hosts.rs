@@ -16,21 +16,22 @@ fn set_worktree(ws: &mut ClientShellWorkspace, key: &str, label: &str, linked: b
     .ok();
 }
 
-fn configure_ws(
-    ws: &mut ClientShellWorkspace,
-    id: &str,
-    label: &str,
-    branch: Option<&str>,
-    repo: Option<(&str, &str, bool)>,
+struct WorkspaceRow<'a> {
+    id: &'a str,
+    label: &'a str,
+    branch: Option<&'a str>,
+    repo: Option<(&'a str, &'a str, bool)>,
     status: AgentStatus,
-) {
-    ws.workspace_id = id.into();
-    ws.label = label.into();
-    ws.new_workspace_cwd = format!("/src/{label}");
-    ws.branch = branch.map(Into::into);
-    ws.agent_status = status;
+}
+
+fn configure_ws(ws: &mut ClientShellWorkspace, row: WorkspaceRow<'_>) {
+    ws.workspace_id = row.id.into();
+    ws.label = row.label.into();
+    ws.new_workspace_cwd = format!("/src/{}", row.label);
+    ws.branch = row.branch.map(Into::into);
+    ws.agent_status = row.status;
     ws.worktree = None;
-    if let Some((key, repo_label, linked)) = repo {
+    if let Some((key, repo_label, linked)) = row.repo {
         set_worktree(ws, key, repo_label, linked);
     }
 }
@@ -48,73 +49,66 @@ fn seed_merged(view: &mut SheprdWindow, mode: crate::config::MergeHosts) {
 
     let mut local_snap = sidebar::layout_tests::snapshot(8);
     local_snap.agents.clear();
-    let local_rows: [(
-        &str,
-        &str,
-        Option<&str>,
-        Option<(&str, &str, bool)>,
-        AgentStatus,
-    ); 8] = [
-        (
-            "w-trail",
-            "trail-tuberose",
-            Some("trail-tuberose"),
-            None,
-            AgentStatus::Idle,
-        ),
-        (
-            "w-ms-hub",
-            "ms-hub",
-            Some("main"),
-            Some(("/src/ms-hub/.git", "ms-hub", false)),
-            AgentStatus::Working,
-        ),
-        (
-            "w-write",
-            "write tools",
-            Some("write tools"),
-            Some(("/src/ms-hub/.git", "ms-hub", true)),
-            AgentStatus::Idle,
-        ),
-        (
-            "w-pi",
-            "pi durable",
-            Some("pi durable"),
-            Some(("/src/ms-hub/.git", "ms-hub", true)),
-            AgentStatus::Idle,
-        ),
-        (
-            "w-d1",
-            "durable-1-interrupted",
-            Some("durable-1-interrupted"),
-            Some(("/src/ms-hub/.git", "ms-hub", true)),
-            AgentStatus::Idle,
-        ),
-        (
-            "w-d2",
-            "durable-2-unsent",
-            Some("durable-2-unsent"),
-            Some(("/src/ms-hub/.git", "ms-hub", true)),
-            AgentStatus::Working,
-        ),
-        (
-            "w-d3",
-            "durable-3-idempotent",
-            Some("durable-3-idempotent"),
-            Some(("/src/ms-hub/.git", "ms-hub", true)),
-            AgentStatus::Idle,
-        ),
-        (
-            "w-sheprd-main",
-            "sheprd",
-            Some("main"),
-            Some(("/src/sheprd/.git", "sheprd", false)),
-            AgentStatus::Idle,
-        ),
+    let local_rows = [
+        WorkspaceRow {
+            id: "w-trail",
+            label: "trail-tuberose",
+            branch: Some("trail-tuberose"),
+            repo: None,
+            status: AgentStatus::Idle,
+        },
+        WorkspaceRow {
+            id: "w-ms-hub",
+            label: "ms-hub",
+            branch: Some("main"),
+            repo: Some(("/src/ms-hub/.git", "ms-hub", false)),
+            status: AgentStatus::Working,
+        },
+        WorkspaceRow {
+            id: "w-write",
+            label: "write tools",
+            branch: Some("write tools"),
+            repo: Some(("/src/ms-hub/.git", "ms-hub", true)),
+            status: AgentStatus::Idle,
+        },
+        WorkspaceRow {
+            id: "w-pi",
+            label: "pi durable",
+            branch: Some("pi durable"),
+            repo: Some(("/src/ms-hub/.git", "ms-hub", true)),
+            status: AgentStatus::Idle,
+        },
+        WorkspaceRow {
+            id: "w-d1",
+            label: "durable-1-interrupted",
+            branch: Some("durable-1-interrupted"),
+            repo: Some(("/src/ms-hub/.git", "ms-hub", true)),
+            status: AgentStatus::Idle,
+        },
+        WorkspaceRow {
+            id: "w-d2",
+            label: "durable-2-unsent",
+            branch: Some("durable-2-unsent"),
+            repo: Some(("/src/ms-hub/.git", "ms-hub", true)),
+            status: AgentStatus::Working,
+        },
+        WorkspaceRow {
+            id: "w-d3",
+            label: "durable-3-idempotent",
+            branch: Some("durable-3-idempotent"),
+            repo: Some(("/src/ms-hub/.git", "ms-hub", true)),
+            status: AgentStatus::Idle,
+        },
+        WorkspaceRow {
+            id: "w-sheprd-main",
+            label: "sheprd",
+            branch: Some("main"),
+            repo: Some(("/src/sheprd/.git", "sheprd", false)),
+            status: AgentStatus::Idle,
+        },
     ];
-    for (ws, (id, label, branch, repo, status)) in local_snap.workspaces.iter_mut().zip(local_rows)
-    {
-        configure_ws(ws, id, label, branch, repo, status);
+    for (ws, row) in local_snap.workspaces.iter_mut().zip(local_rows) {
+        configure_ws(ws, row);
     }
     local_snap.focused_workspace_id = Some("w-ms-hub".into());
     view.live.snapshot = Some(Arc::new(local_snap.clone()));
@@ -172,40 +166,38 @@ fn seed_merged(view: &mut SheprdWindow, mode: crate::config::MergeHosts) {
     let mut remote_snap = sidebar::layout_tests::snapshot(4);
     remote_snap.agents.clear();
     remote_snap.focused_workspace_id = None;
-    let remote_rows: [(
-        &str,
-        &str,
-        Option<&str>,
-        Option<(&str, &str, bool)>,
-        AgentStatus,
-    ); 4] = [
-        (
-            "w-r-ms-hub",
-            "ms-hub",
-            Some("main"),
-            Some(("/home/dev/ms-hub/.git", "ms-hub", false)),
-            AgentStatus::Idle,
-        ),
-        (
-            "w-r-cal",
-            "02 Calendar API",
-            Some("02 Calendar API"),
-            Some(("/home/dev/ms-hub/.git", "ms-hub", true)),
-            AgentStatus::Working,
-        ),
-        (
-            "w-r-sheprd",
-            "feat-compact-merged",
-            Some("feat-compact-merged"),
-            Some(("/home/dev/sheprd/.git", "sheprd", true)),
-            AgentStatus::Blocked,
-        ),
-        ("w-r-solo", "remote-notes", None, None, AgentStatus::Idle),
+    let remote_rows = [
+        WorkspaceRow {
+            id: "w-r-ms-hub",
+            label: "ms-hub",
+            branch: Some("main"),
+            repo: Some(("/home/dev/ms-hub/.git", "ms-hub", false)),
+            status: AgentStatus::Idle,
+        },
+        WorkspaceRow {
+            id: "w-r-cal",
+            label: "02 Calendar API",
+            branch: Some("02 Calendar API"),
+            repo: Some(("/home/dev/ms-hub/.git", "ms-hub", true)),
+            status: AgentStatus::Working,
+        },
+        WorkspaceRow {
+            id: "w-r-sheprd",
+            label: "feat-compact-merged",
+            branch: Some("feat-compact-merged"),
+            repo: Some(("/home/dev/sheprd/.git", "sheprd", true)),
+            status: AgentStatus::Blocked,
+        },
+        WorkspaceRow {
+            id: "w-r-solo",
+            label: "remote-notes",
+            branch: None,
+            repo: None,
+            status: AgentStatus::Idle,
+        },
     ];
-    for (ws, (id, label, branch, repo, status)) in
-        remote_snap.workspaces.iter_mut().zip(remote_rows)
-    {
-        configure_ws(ws, id, label, branch, repo, status);
+    for (ws, row) in remote_snap.workspaces.iter_mut().zip(remote_rows) {
+        configure_ws(ws, row);
     }
     remote.live.snapshot = Some(Arc::new(remote_snap));
     view.endpoints.push(remote);

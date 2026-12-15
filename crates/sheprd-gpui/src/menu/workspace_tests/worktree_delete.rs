@@ -107,10 +107,10 @@ fn dismissed_removal_reports_refusals(cx: &mut gpui::TestAppContext) {
             };
             view.removal = Some(removal("remove"));
             // Another dialog's reply leaves the removal in flight.
-            view.live.dialog_response = Some(("other".into(), Some(Ok(serde_json::json!({"result":{}})))));
+            view.live.removal_response = Some(("other".into(), Some(Ok(serde_json::json!({"result":{}})))));
             view.update_workspace_dialog(window, cx);
             assert!(view.removal.as_ref().unwrap().pending.is_some());
-            view.live.dialog_response = Some(("remove".into(), Some(Ok(serde_json::json!({"error":{"code":"dirty_worktree_requires_force", "message":"modified or untracked files"}})))));
+            view.live.removal_response = Some(("remove".into(), Some(Ok(serde_json::json!({"error":{"code":"dirty_worktree_requires_force", "message":"modified or untracked files"}})))));
             view.update_workspace_dialog(window, cx);
             let refused = view.removal.as_ref().unwrap();
             assert!(refused.force && refused.pending.is_none());
@@ -122,7 +122,7 @@ fn dismissed_removal_reports_refusals(cx: &mut gpui::TestAppContext) {
             // An accepted removal leaves nothing behind for the next dialog.
             view.removal = Some(super::super::Removal { force: true, ..removal("forced") });
             view.local_error = None;
-            view.live.dialog_response = Some(("forced".into(), Some(Ok(serde_json::json!({"result":{"type":"worktree_removed", "workspace_id":"w4"}})))));
+            view.live.removal_response = Some(("forced".into(), Some(Ok(serde_json::json!({"result":{"type":"worktree_removed", "workspace_id":"w4"}})))));
             view.update_workspace_dialog(window, cx);
             assert!(view.removal.is_none() && view.local_error.is_none());
             // A reply from a replaced connection is not this removal's.
@@ -157,7 +157,7 @@ fn pending_removal_shows_loading_only_on_its_worktree(cx: &mut gpui::TestAppCont
                     2 => view.removal.as_mut().unwrap().boot_id = "stale".into(),
                     3 => view.removal.as_mut().unwrap().endpoint.1 += 1,
                     4 => {
-                        view.live.dialog_response = Some((
+                        view.live.removal_response = Some((
                             "remove".into(),
                             Some(Ok(
                                 serde_json::json!({"result":{"type":"worktree_removed"}}),
@@ -284,4 +284,75 @@ fn approving_deletion_hides_modal_immediately_and_shows_sidebar_loading(
     cx.run_until_parked();
     assert!(cx.debug_bounds("menu-panel").is_none());
     assert!(cx.debug_bounds("worktree-removing").is_some());
+}
+
+#[gpui::test]
+fn reopening_delete_dialog_keeps_pending_removal_slot_intact(cx: &mut gpui::TestAppContext) {
+    let mut peer = crate::window::MockPeer::advertising(&["worktree.list", "worktree.remove"]);
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    let remove_id = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            crate::worktree_scripts::tests::connect(view, &peer, cx);
+            std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).workspaces =
+                sidebar::layout_tests::snapshot(7).workspaces;
+            view.open_workspace_menu("w4", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::DeleteWorktree, window, cx);
+            view.menu.error = None;
+            view.menu.deletion = Some(Deletion {
+                path: Some("/daemon/checkout".into()),
+                archive: ArchiveCheck::Read(None),
+                ..Deletion::new(None, false)
+            });
+            view.submit_workspace_dialog(window, cx);
+            assert_eq!(view.menu.page, None);
+            let remove_id = view.removal.as_ref().unwrap().pending.clone().unwrap();
+
+            // Reopening sends `worktree.list` in `dialog_response`, leaving
+            // `removal_response` intact for the in-flight removal.
+            view.open_workspace_menu("w4", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::DeleteWorktree, window, cx);
+            let inbox = view.endpoints[view.selected_endpoint]
+                .connection
+                .inbox
+                .lock()
+                .unwrap();
+            assert_eq!(
+                inbox.removal_response.as_ref().map(|(id, _)| id.as_str()),
+                Some(remove_id.as_str())
+            );
+            assert_ne!(
+                inbox.dialog_response.as_ref().map(|(id, _)| id.as_str()),
+                Some(remove_id.as_str())
+            );
+            drop(inbox);
+
+            // A second Herdr 1 removal cannot overwrite the in-flight one.
+            let boot_id = view.live.snapshot.as_ref().unwrap().boot_id.clone();
+            assert!(matches!(
+                view.queue_worktree_removal(&boot_id, "w5", false, cx),
+                Err(crate::Error::ConnectionBusy)
+            ));
+            remove_id
+        })
+    });
+    let _ = peer.request();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.removal_response = Some((
+                remove_id.clone(),
+                Some(Ok(serde_json::json!({
+                    "error": {"code": "dirty_worktree_requires_force", "message": "dirty checkout"}
+                }))),
+            ));
+            view.update_workspace_dialog(window, cx);
+            assert!(view.live.removal_response.is_none());
+            assert!(view.menu.deletion.as_ref().unwrap().force);
+            assert!(view.removal.as_ref().unwrap().force);
+            assert!(view.removal.as_ref().unwrap().pending.is_none());
+            assert!(view.menu.error.is_some());
+            assert!(view.local_error.is_some());
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("worktree-removing").is_none());
 }

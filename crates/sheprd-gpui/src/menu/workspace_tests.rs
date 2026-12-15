@@ -151,10 +151,12 @@ pub(crate) fn submit_focus_change(
             .inbox
             .lock()
             .unwrap();
-        assert_eq!(
-            inbox.dialog_response.as_ref().map(|(id, _)| id),
-            pending.as_ref()
-        );
+        let slot = if action == WorkspaceAction::DeleteWorktree {
+            &inbox.removal_response
+        } else {
+            &inbox.dialog_response
+        };
+        assert_eq!(slot.as_ref().map(|(id, _)| id), pending.as_ref());
     }
     view.dismiss_menu(window, cx);
 }

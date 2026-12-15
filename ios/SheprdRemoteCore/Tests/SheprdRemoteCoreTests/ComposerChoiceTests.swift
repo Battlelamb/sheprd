@@ -39,4 +39,45 @@ import Testing
         #expect(ComposerChoice.slashQuery("path/to") == nil)
         #expect(ComposerChoice.choices(commands: [], shortcuts: [], session: false, model: false).isEmpty)
     }
+
+    @Test func projectCommandScopeExcludesCrossProjectSkills() throws {
+        let alphaMain = Home.Workspace(
+            id: "a-main", label: "alpha", branch: nil, cwd: "/code/alpha",
+            worktree: .init(key: "repo-a", label: "alpha", linked: false),
+            pullRequest: nil, chats: [], terminals: [],
+            github: .init(host: "github.com", owner: "org", repo: "alpha")
+        )
+        let alphaLinked = Home.Workspace(
+            id: "a-wt", label: "alpha-wt", branch: nil, cwd: "/wt/alpha-1",
+            worktree: .init(key: "repo-a", label: "alpha", linked: true),
+            pullRequest: nil, chats: [], terminals: []
+        )
+        let beta = Home.Workspace(
+            id: "b-main", label: "beta", branch: nil, cwd: "/code/beta",
+            worktree: .init(key: "repo-b", label: "beta", linked: false),
+            pullRequest: nil, chats: [], terminals: [],
+            github: .init(host: "github.com", owner: "org", repo: "beta")
+        )
+        let all = [alphaMain, alphaLinked, beta]
+
+        let byFolder = ComposerChoice.projectWorkspaces(all, folder: "/code/alpha/")
+        #expect(byFolder.same.map(\.id) == ["a-main", "a-wt"])
+        #expect(byFolder.other.map(\.id) == ["b-main"])
+
+        let byRepo = ComposerChoice.projectWorkspaces(
+            all, folder: "/other/path", repository: .init(host: "github.com", owner: "org", repo: "beta")
+        )
+        #expect(byRepo.same.map(\.id) == ["b-main"])
+        #expect(byRepo.other.map(\.id) == ["a-main", "a-wt"])
+
+        let unknown = ComposerChoice.projectWorkspaces(all, folder: nil)
+        #expect(unknown.same.isEmpty)
+        #expect(unknown.other.count == 3)
+
+        let commands = try JSONDecoder().decode([SlashCommand].self,
+            from: Data(#"[{"name":"review"},{"name":"skill:project-only"},{"name":"compact"}]"#.utf8))
+        #expect(ComposerChoice.withoutSkills(commands).map(\.name) == ["review", "compact"])
+        #expect(ComposerChoice.agentCommandKey("Antigravity") == "agy")
+        #expect(ComposerChoice.agentCommandKey(nil) == "")
+    }
 }

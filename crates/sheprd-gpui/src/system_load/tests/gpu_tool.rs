@@ -93,19 +93,19 @@ fn a_tool_that_failed_once_answers_on_the_next_sample() {
 
 #[test]
 fn a_missing_tool_is_not_run_again() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("gpu-tool");
     let program = program.to_str().unwrap();
+    let args = ["-c", "echo 45"];
     let limit = Duration::from_secs(10);
-    let mut probe = Probe::new(program, &[]);
+    let mut probe = Probe::new(program, &args);
     assert_eq!(probe.read(limit), None);
-    // Installed afterwards, it is still not run by the probe that missed it.
-    std::fs::write(program, "#!/bin/sh\necho 45\n").unwrap();
-    std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Install by symlink so a concurrent fork cannot inherit a writable
+    // handle to the executable and make Linux reject it with ETXTBSY.
+    std::os::unix::fs::symlink("/bin/sh", program).unwrap();
     assert_eq!(probe.read(limit), None);
     assert_eq!(
-        Probe::new(program, &[]).read(limit).as_deref(),
+        Probe::new(program, &args).read(limit).as_deref(),
         Some("45\n"),
         "a new worker finds it"
     );

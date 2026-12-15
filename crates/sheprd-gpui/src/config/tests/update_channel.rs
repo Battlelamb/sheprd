@@ -52,9 +52,14 @@ fn update_channel_saves_in_place() -> anyhow::Result<()> {
 }
 
 #[test]
-fn auto_update_defaults_to_on_and_saves_in_place() -> anyhow::Result<()> {
-    for config in [Config::parse("")?, Config::parse(DEFAULT_CONFIG)?] {
-        assert!(config.updates.auto_update);
+fn auto_update_defaults_to_off_and_saves_in_place() -> anyhow::Result<()> {
+    for config in [
+        Config::parse("")?,
+        Config::parse(DEFAULT_CONFIG)?,
+        Config::parse("[updates]\nchannel = 'beta'\n")?,
+        Config::parse("[updates]\nauto_update_clis = true\n")?,
+    ] {
+        assert!(!config.updates.auto_update);
     }
     assert!(
         !Config::parse("[updates]\nauto_update = false\n")?

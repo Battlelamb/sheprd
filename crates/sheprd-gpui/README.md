@@ -166,9 +166,11 @@ test modes skip this state. Up to 64 main windows are restored.
 The Rust GitHub updater verifies signed archive manifests. Open the separate,
 resizable **App Updates** window from the status bar version, the sidebar menu,
 or **Check for Updates...**. You can keep using the workspace while it is open.
-Background offers change the status version label without taking focus.
-With automatic updates off, **Download** and **Install Update** are separate
-approvals. Closing the window leaves work running. **Cancel** requests cancellation.
+By default, background checks highlight **Update available** in the lower
+right without taking focus. Click it to review the release. **Download** and
+**Install Update** are separate approvals. To allow automatic installation
+and restart, enable **Settings > General > Automatically install updates**.
+Closing the window leaves work running. **Cancel** requests cancellation.
 The window shows archive download progress and an animated bar for work without a
 known percentage. Homebrew-managed installs use `brew upgrade --cask` on their cask;
 if the installed version is behind the offer, `brew update` refreshes metadata

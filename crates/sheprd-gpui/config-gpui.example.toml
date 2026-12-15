@@ -326,15 +326,13 @@ project_roots = []
 # Play the system alert sound.
 # sound = false
 
-# How and which releases the in-app updater installs. With auto_update = true,
-# Sheprd downloads, installs, and restarts on its own once a new release is
-# published (terminals and agents keep running). With auto_update_clis = true,
-# Sheprd also keeps installed coding agent CLIs (Claude, Codex, Antigravity,
-# OpenCode, Pi, etc.) up to date in the background so new models appear right
-# away. "beta" also installs prereleases, which are promoted to stable once they
-# prove out; Homebrew only sees stable.
+# Sheprd checks for updates in the background. Click "Update available" in
+# the status bar to update when you're ready. Set auto_update = true to
+# download, install, and restart Sheprd automatically.
+# auto_update_clis independently keeps installed coding agent CLIs up to date.
+# The "beta" channel also offers prereleases. Homebrew only sees stable.
 # [updates]
-# auto_update = true
+# auto_update = false
 # auto_update_clis = true
 # channel = "stable"
 

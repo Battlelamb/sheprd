@@ -70,7 +70,7 @@ fn plus_shows_automations_only_when_the_host_offers_an_automation(cx: &mut TestA
     poll(&view, &program, cx);
     let files = cx.debug_bounds("chat-attach-files").unwrap();
     let automations = cx.debug_bounds("chat-automations").unwrap();
-    assert!(files.right() <= automations.left());
+    assert!(files.bottom() <= automations.top());
 }
 
 #[gpui::test]

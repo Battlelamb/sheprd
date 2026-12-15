@@ -35,6 +35,7 @@ mod effects;
 mod guests;
 mod input_resize;
 mod machine;
+mod plus_menu;
 mod progress;
 mod pull_requests;
 mod questions;
@@ -165,6 +166,9 @@ impl Options {
                 | "tool-pane"
                 | "tools"
                 | "turns"
+                | "plus-menu"
+                | "plus-menu-commands"
+                | "plus-menu-shortcuts"
                 | "progress"
                 | "progress-before"
                 | "pull-requests"
@@ -578,6 +582,9 @@ fn install(
     if options.case.starts_with("steps") {
         transcript.entries = steps::entries(super::now_ms());
     }
+    if options.case.starts_with("plus-menu") {
+        plus_menu::apply(&mut transcript, cx);
+    }
     if options.case.starts_with("progress") {
         transcript.entries = progress::entries(options.case == "progress");
     }
@@ -782,6 +789,9 @@ fn install(
     }
     if options.case == "resume" {
         view.open_chat_resume(PANE, window, cx);
+    }
+    if options.case.starts_with("plus-menu") {
+        plus_menu::open(view, PANE, &options.case, window, cx);
     }
     if let Some(setting) = match options.case.as_str() {
         "credit-model" => Some("model"),

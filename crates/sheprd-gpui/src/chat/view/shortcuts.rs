@@ -526,12 +526,17 @@ impl SheprdWindow {
             });
         let moving = !inline && !cfg!(test) && chat.shortcuts.moving(now);
         let shift = if below { -RISE } else { RISE };
-        let max =
-            super::composer::popover_max_height(chat, height, px(if inline { 300. } else { 420. }));
+        let max = super::composer::popover_max_height(
+            chat,
+            below,
+            height,
+            px(if inline { 300. } else { 420. }),
+            cx,
+        );
         Some(
             div()
                 .absolute()
-                .when(below, |frame| frame.top_0())
+                .when(below, |frame| frame.top_0().max_h_full().flex().flex_col())
                 .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
                 .when(!below && !chat.long_form.open, |frame| {
                     frame.bottom(relative(1.))
@@ -554,10 +559,12 @@ impl SheprdWindow {
                         .relative()
                         .top(px((1. - shown) * shift))
                         .opacity(shown)
+                        .min_h_0()
                         .flex()
                         .flex_col()
                         .p(px(4.))
                         .max_h(max)
+                        .overflow_hidden()
                         .rounded(px(corners::CONTROL))
                         .border_1()
                         .border_color(rgb(theme.active))

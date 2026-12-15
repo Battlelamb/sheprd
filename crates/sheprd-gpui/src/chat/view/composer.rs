@@ -12,14 +12,33 @@ use crate::{SheprdWindow, config::corners, notifications::safe_text};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::Command;
 
-/// Maximum height for a composer popover so it fits in the available vertical
-/// half on the welcome view or above the docked composer in a conversation.
-pub(super) fn popover_max_height(chat: &ChatPane, height: Pixels, cap: Pixels) -> Pixels {
-    let available = if chat.shows_home() {
-        ((height - px(160.)) * 0.5).max(px(96.))
-    } else {
-        (height - px(160.)).max(px(120.))
-    };
+/// Maximum height for a composer popover. When `below` is true (welcome view),
+/// the footer overlay's `max_h_full` constrains the frame to the exact space
+/// remaining below the composer regardless of draft growth, so only `cap` is
+/// applied here. Above a docked composer, subtract any extra multiline draft
+/// height so the popover stays beneath the chat header.
+pub(super) fn popover_max_height(
+    chat: &ChatPane,
+    below: bool,
+    height: Pixels,
+    cap: Pixels,
+    cx: &App,
+) -> Pixels {
+    if below {
+        return cap;
+    }
+    let extra_draft = chat
+        .composer
+        .as_ref()
+        .filter(|_| !chat.long_form.open)
+        .map_or(px(0.), |input| {
+            let input = input.read(cx);
+            let line = px(input.line_height());
+            let measured = input.rendered_height().unwrap_or(line);
+            let lines = input.text().split('\n').count().clamp(1, 8) as f32;
+            measured.max(line * lines).max(line) - line
+        });
+    let available = (height - px(160.) - extra_draft).max(px(96.));
     available.min(cap)
 }
 

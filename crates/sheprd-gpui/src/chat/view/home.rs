@@ -296,10 +296,21 @@ impl SheprdWindow {
                 frame.child(
                     div()
                         .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .child(self.chat_column(div().relative().w_full().children(popovers))),
+                        .inset_0()
+                        .pb(px(8.))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            self.chat_column_filling(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .children(popovers),
+                                true,
+                            ),
+                        ),
                 )
             })
     }

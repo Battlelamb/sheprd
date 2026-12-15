@@ -122,7 +122,7 @@ impl SheprdWindow {
     }
 
     /// [`Self::chat_column`], filling the height it is given when `fill`.
-    fn chat_column_filling(&self, content: impl IntoElement, fill: bool) -> Div {
+    pub(super) fn chat_column_filling(&self, content: impl IntoElement, fill: bool) -> Div {
         let width = self.config.chat.max_width;
         let ruler = self.chat_ruler().then_some(px(super::turns::MIN_GUTTER));
         div()
@@ -137,7 +137,7 @@ impl SheprdWindow {
                     .w_full()
                     .min_w_0()
                     .when(width != 0, |column| column.max_w(px(f32::from(width))))
-                    .when(fill, |column| column.flex().flex_col())
+                    .when(fill, |column| column.min_h_0().flex().flex_col())
                     .child(content),
             )
     }

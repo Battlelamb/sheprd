@@ -87,4 +87,82 @@ class TurnCompletionTests {
         compose.onNodeWithText("Failed after 12s").assertHasNoClickAction()
         compose.onNodeWithText("Cancelled after 1h 9m").assertHasNoClickAction()
     }
+
+    @Test fun reviewCardStacksAboveTurnCompletionAndActions() {
+        val patch = """
+            diff --git a/src/App.kt b/src/App.kt
+            --- a/src/App.kt
+            +++ b/src/App.kt
+            @@ -1,2 +1,3 @@
+             fun main() {
+            -    println("old")
+            +    println("new")
+            +    println("more")
+             }
+        """.trimIndent()
+        val done = summary.copy(patch = patch)
+        val entries = listOf(
+            Entry(1, EntryKind.User("Update main")),
+            Entry(2, tool("edit")),
+            Entry(3, EntryKind.Agent("Updated main.")),
+            Entry(4, done),
+        )
+        val footer = flattenChatTurns(entries, false).filterIsInstance<ChatListItem.TurnFooter>().single()
+        assertNotNull(footer.point)
+        val transcript = Transcript(agent = "codex", entries = entries, session = SessionInfo(id = "session-1"))
+        val key = PaneKey("device-1", "pane-1")
+        var opened = false
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                Surface {
+                    LazyColumn(Modifier.height(360.dp).padding(16.dp)) {
+                        item {
+                            TurnReviewCard(footer, entries, open = { opened = true }) { completion ->
+                                ResponseActions(footer.point, key, transcript, true, onFork = {}, content = completion)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText("Review changes").fetchSemanticsNodes().isNotEmpty()
+        }
+        val reviewCard = compose.onNodeWithText("Review changes")
+        val completion = compose.onNodeWithText("Finished in 7m 33s")
+        val actions = compose.onNodeWithContentDescription("Response actions")
+        reviewCard.assertIsDisplayed()
+        completion.assertIsDisplayed()
+        actions.assertIsDisplayed()
+
+        val cardBounds = reviewCard.getUnclippedBoundsInRoot()
+        val completionBounds = completion.getUnclippedBoundsInRoot()
+        val actionsBounds = actions.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Review changes card ($cardBounds) must sit above TurnCompletion ($completionBounds)",
+            cardBounds.bottom <= completionBounds.top,
+        )
+        assertTrue(
+            "Response actions ($actionsBounds) must sit below Review changes card ($cardBounds)",
+            actionsBounds.top >= cardBounds.bottom,
+        )
+        assertTrue(
+            "Review changes card ($cardBounds) should span above Response actions ($actionsBounds)",
+            cardBounds.right > actionsBounds.left,
+        )
+        compose.shoot("turn-review-footer")
+
+        completion.performClick()
+        compose.onNodeWithText("450 tokens").assertIsDisplayed()
+        compose.shoot("turn-review-footer-expanded")
+        val expandedActionsBounds = actions.getUnclippedBoundsInRoot()
+        assertEquals(
+            "Response actions button should stay top-aligned with the heading when expanded",
+            actionsBounds.top.value,
+            expandedActionsBounds.top.value,
+            1f,
+        )
+        reviewCard.performClick()
+        assertTrue(opened)
+    }
 }

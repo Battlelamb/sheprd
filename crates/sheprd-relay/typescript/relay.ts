@@ -70,7 +70,9 @@ export async function dial(endpoint: string, route: string, pair: CryptoKeyPair)
       socket.close();
     }
     socket.onerror = () => finish(Error('Relay connection failed'));
-    socket.onclose = e => finish(e.wasClean && e.code === 1000 ? undefined : Error(`Relay closed (${e.code})`));
+    // 4000 is the relay's end of stream: the peer closed. Queued bytes stay readable.
+    socket.onclose = e => finish(state === 'open' && e.wasClean && (e.code === 1000 || e.code === 4000)
+      ? undefined : Error(`Relay closed (${e.code})`));
     socket.onmessage = async ({ data }) => {
       try {
         if (state === 'open') {

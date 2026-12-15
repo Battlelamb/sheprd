@@ -17,14 +17,19 @@ test('Rust v1 proof bytes and endpoint normalization', () => {
   assert.throws(() => address('https://example.org', '../bad'));
 });
 
-test('Rust listener refuses unknown key and echoes framed test bytes', { timeout: 25000 }, async t => {
-  const pair = await generateKey();
-  const relay = spawn(process.env.RELAY_FIXTURE ?? 'target/debug/examples/local_relay', [await publicKey(pair)],
+async function fixture(t, pair, ...args) {
+  const relay = spawn(process.env.RELAY_FIXTURE ?? 'target/debug/examples/local_relay', [await publicKey(pair), ...args],
     { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => relay.kill());
-  const lines = createInterface({ input: relay.stdout });
-  const [line] = await Promise.race([once(lines, 'line'), once(relay, 'exit').then(() => { throw Error('fixture stopped'); })]);
-  const [endpoint, route] = line.split(' ');
+  const lines = createInterface({ input: relay.stdout })[Symbol.asyncIterator]();
+  const exited = once(relay, 'exit').then(() => { throw Error('fixture stopped'); });
+  return async () => (await Promise.race([lines.next(), exited])).value;
+}
+
+test('Rust listener refuses unknown key and echoes framed test bytes', { timeout: 25000 }, async t => {
+  const pair = await generateKey();
+  const line = await fixture(t, pair);
+  const [endpoint, route] = (await line()).split(' ');
   await assert.rejects(dial(endpoint, route, await generateKey()), /offline/);
   const session = await dial(endpoint, route, pair);
   t.after(() => session.close());
@@ -37,5 +42,21 @@ test('Rust listener refuses unknown key and echoes framed test bytes', { timeout
     assert.ok(!done);
     received.push(...value);
   }
+  assert.deepEqual(received, [...expected]);
+});
+
+test('Bytes queued before the peer closes stay readable, then the stream ends', { timeout: 25000 }, async t => {
+  const pair = await generateKey();
+  const line = await fixture(t, pair, 'close');
+  const [endpoint, route] = (await line()).split(' ');
+  const session = await dial(endpoint, route, pair);
+  t.after(() => session.close());
+  const expected = Uint8Array.of(0, 2, 67, 68);
+  session.send(expected);
+  assert.equal(await line(), 'closed');
+  // Give the relay's close (4000) time to arrive before anything is read.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const received = [];
+  for await (const chunk of session.readable) received.push(...chunk);
   assert.deepEqual(received, [...expected]);
 });

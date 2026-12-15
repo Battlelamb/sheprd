@@ -694,7 +694,7 @@ impl SheprdWindow {
     }
 
     /// The collapsed set the sidebar paints for the selected endpoint.
-    pub(super) fn collapsed_repos_mut(&mut self) -> &mut std::collections::HashSet<String> {
+    pub(crate) fn collapsed_repos_mut(&mut self) -> &mut std::collections::HashSet<String> {
         if self.selected_endpoint == 0 {
             &mut self.collapsed_repos
         } else {
@@ -821,7 +821,7 @@ impl SheprdWindow {
         }
         if action == WorkspaceAction::NewWorktree {
             if let Some(picker) = &mut self.menu.dispatch {
-                picker.prefer_local();
+                picker.pin_local();
             }
             self.menu.landing = self.open_landing(cx);
             self.open_worktree_source(window, cx);

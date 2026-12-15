@@ -69,7 +69,7 @@ Herdr 2 (herdr-core) and tmux keep no worktrees, so in a workspace Sheprd keeps 
 
 In **New worktree**, choose a shell or a terminal agent under **Terminal**, or pick an agent under **Chat** to open an ACP chat. With **Herdr**, you can enter a **First prompt**. **Create and send** starts the selected agent in the new checkout and sends that prompt, even if you close the dialog while the checkout is being created.
 
-**Where** shows **Local** first and selects it by default when this computer is available. Otherwise the current host stays selected. Choosing another host keeps it visible, even if you picked it from **More hosts**.
+**Where** shows **Local** first and starts on the selected workspace's host. Choosing another host keeps it visible, even if you picked it from **More hosts**.
 
 Changing **Where** refreshes the agents for that host and keeps your selection if it’s available there. If the host lacks the agent, the dialog falls back to Terminal and keeps the prompt in the form so you can pick another agent. Sheprd remembers your last choice across windows and restarts.
 

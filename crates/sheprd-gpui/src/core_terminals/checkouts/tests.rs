@@ -405,3 +405,70 @@ fn closed_worktrees_are_pruned_from_checkout_cache() {
         "closed worktree should be pruned from cache.sqlite3"
     );
 }
+
+#[test]
+fn remembered_checkout_groups_immediately_and_clears_once_probed() {
+    let mut checkouts = Checkouts::default();
+    let now = Instant::now();
+    let cwd = "/worktrees/app/lane".to_owned();
+    let identity = Identity {
+        branch: Some("worktree/lane".into()),
+        key: "/src/app/.git".into(),
+        label: "app".into(),
+        linked: true,
+        root: cwd.clone(),
+    };
+    checkouts.remember(cwd.clone(), identity.clone(), now);
+    assert_eq!(checkouts.get(&cwd), Some(&identity));
+    assert_eq!(checkouts.group(&cwd).unwrap().tree.key, "/src/app/.git");
+    assert!(checkouts.group(&cwd).unwrap().tree.linked);
+    assert!(
+        !checkouts.answered(&cwd),
+        "a creation hint does not suppress the real probe"
+    );
+    // Survives polls before the workspace's folder enters `folders` (e.g. while writing a brief).
+    checkouts.poll(Vec::new(), now + Duration::from_secs(5));
+    assert_eq!(checkouts.get(&cwd), Some(&identity));
+    // Survives an unavailable lookup without being shadowed by `None`.
+    let (send, receive) = mpsc::sync_channel(1);
+    send.send(Answers {
+        recovered: Default::default(),
+        folders: vec![Answer {
+            cwd: cwd.clone(),
+            identity: Lookup::Unavailable,
+            upstream: None,
+        }],
+        home: None,
+    })
+    .unwrap();
+    checkouts.asking = Some(receive);
+    checkouts.asked = Some(now);
+    checkouts.poll(vec![cwd.clone()], now + Duration::from_secs(5));
+    assert_eq!(checkouts.get(&cwd), Some(&identity));
+    assert!(
+        checkouts.asking.is_some(),
+        "unprobed hinted folder still triggers a background probe"
+    );
+    // Once a real probe answers, `known` takes over and clears the hint.
+    let (send, receive) = mpsc::sync_channel(1);
+    send.send(Answers {
+        recovered: Default::default(),
+        folders: vec![Answer {
+            cwd: cwd.clone(),
+            identity: Lookup::Ready(Some(identity.clone())),
+            upstream: Some((1, 0)),
+        }],
+        home: None,
+    })
+    .unwrap();
+    checkouts.asking = Some(receive);
+    assert!(checkouts.poll(vec![cwd.clone()], now + Duration::from_secs(6)));
+    assert!(checkouts.answered(&cwd));
+    assert!(checkouts.hinted.is_empty());
+    assert_eq!(checkouts.upstream(&cwd), Some((1, 0)));
+    // An unopened hint expires after HINT_TTL once absent from `folders`.
+    let orphan = "/worktrees/app/orphan".to_owned();
+    checkouts.remember(orphan.clone(), identity, now);
+    checkouts.poll(vec![cwd], now + HINT_TTL);
+    assert!(checkouts.get(&orphan).is_none());
+}

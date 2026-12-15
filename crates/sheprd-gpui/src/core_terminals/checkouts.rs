@@ -25,6 +25,8 @@ use std::{
 
 /// How often the folders are asked again.
 const REFRESH: Duration = Duration::from_secs(10);
+/// How long an unprobed creation hint stays valid if its workspace never opens.
+const HINT_TTL: Duration = Duration::from_secs(60);
 /// How long one folder's answer may take.
 const DEADLINE: Duration = Duration::from_secs(5);
 /// Bounded worker threads for parallel checkout probes across many worktrees.
@@ -53,6 +55,9 @@ struct SaveOutcome {
 pub(super) struct Checkouts {
     recovered: HashMap<String, FolderCheckout>,
     known: HashMap<String, Option<Identity>>,
+    /// Identities known when a worktree is created or opened, before its first
+    /// background probe answers. Cleared once probed or expired.
+    hinted: HashMap<String, (Identity, Instant)>,
     home: Option<String>,
     upstream: HashMap<String, (usize, usize)>,
     /// Entries confirmed on disk in `cache.sqlite3`, tracked independently from
@@ -104,10 +109,22 @@ impl Checkouts {
         }
     }
 
-    /// What `cwd` last answered: `None` while it has not, or when it is no
-    /// Git checkout.
+    /// Records a newly created or opened checkout's Git identity so the first
+    /// frame groups it under its repository before the background probe runs.
+    pub(super) fn remember(&mut self, cwd: String, identity: Identity, now: Instant) {
+        self.known.remove(&cwd);
+        self.hinted
+            .retain(|_, (_, added)| now.saturating_duration_since(*added) < HINT_TTL);
+        self.hinted.insert(cwd, (identity, now));
+    }
+
+    /// What `cwd` last answered, or its creation hint while the first probe is
+    /// still out: `None` while unknown or outside Git.
     pub(super) fn get(&self, cwd: &str) -> Option<&Identity> {
-        self.known.get(cwd)?.as_ref()
+        if let Some(known) = self.known.get(cwd) {
+            return known.as_ref();
+        }
+        self.hinted.get(cwd).map(|(identity, _)| identity)
     }
 
     /// Recovery is for grouping only. Never persist it as a successful Git
@@ -176,8 +193,10 @@ impl Checkouts {
                             Lookup::Ready(identity) => identity,
                             Lookup::Unavailable => {
                                 // Remember the attempt to retain the normal retry interval,
-                                // but never replace a previous successful answer.
-                                self.known.entry(cwd).or_insert(None);
+                                // without replacing a previous answer or a creation hint.
+                                if !self.hinted.contains_key(&cwd) {
+                                    self.known.entry(cwd).or_insert(None);
+                                }
                                 continue;
                             }
                         };
@@ -188,6 +207,7 @@ impl Checkouts {
                             self.upstream.remove(&cwd);
                         }
                         changed |= self.known.get(&cwd) != Some(&identity);
+                        self.hinted.remove(&cwd);
                         self.known.insert(cwd, identity);
                     }
                     self.asking = None;
@@ -199,6 +219,9 @@ impl Checkouts {
         let before = self.known.len();
         self.recovered.retain(|cwd, _| folders.contains(cwd));
         self.known.retain(|cwd, _| folders.contains(cwd));
+        self.hinted.retain(|cwd, (_, added)| {
+            folders.contains(cwd) || now.saturating_duration_since(*added) < HINT_TTL
+        });
         self.upstream.retain(|cwd, _| folders.contains(cwd));
         changed |= self.known.len() != before;
         let unasked = folders.iter().any(|cwd| !self.known.contains_key(cwd));
@@ -289,6 +312,7 @@ impl Checkouts {
     pub(crate) fn seed(&mut self, cwd: &str, identity: Option<Identity>) {
         // An older real worker must not overwrite the fixture's answer.
         self.asking = None;
+        self.hinted.remove(cwd);
         self.known.insert(cwd.to_owned(), identity);
         self.asked = Some(Instant::now());
     }

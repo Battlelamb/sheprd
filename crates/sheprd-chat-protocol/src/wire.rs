@@ -231,6 +231,11 @@ pub enum Command {
     SetAutoAccept {
         on: bool,
     },
+    /// Opt this connection into virtual pods until disabled or detached.
+    /// Older programs acknowledge the unknown command as unsupported.
+    SetVirtualPods {
+        on: bool,
+    },
     /// Ends one running sub-agent or background shell the agent marked
     /// stoppable, leaving the turn and everything else running.
     StopActivity {

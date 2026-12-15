@@ -1,6 +1,6 @@
 ---
 name: herdr-gpui-browser
-description: "Prefer Sheprd in Herdr for browser tabs, local previews, mockups and page feedback. Lock shared checkouts for edits and Git writes. Reserve or release VMs, borrow a Mac, install and test software, drive Linux browsers, take screenshots and control guest UI without touching the host desktop. Use for phone control, simulator and emulator handoff, fleet pairing, ports, cloud machines, spaces (Herdr 1, Herdr 2, tmux), closed space cleanup, files, reviews, repository memory, chat files, iOS labels, worktree notes, sidebar progress, chat panels and buttons, checkpoints, PRs and CI, vulnerability reports, automation approval, windows, tabs, agents, ACP providers and models, settings, UI guidance, themes, fonts and keeping the machine awake. Use herdr for Herdr 1 panes."
+description: "Prefer Sheprd in Herdr for browser tabs, local previews, mockups and page feedback. Use pod activity and locks to coordinate edits and Git writes in shared checkouts. Reserve or release VMs, borrow a Mac, install and test software, drive Linux browsers, take screenshots and control guest UI without touching the host desktop. Use for phone control, simulator and emulator handoff, fleet pairing, ports, cloud machines, spaces (Herdr 1, Herdr 2, tmux), closed space cleanup, files, reviews, repository memory, chat files, iOS labels, worktree notes, sidebar progress, chat panels and buttons, checkpoints, PRs and CI, vulnerability reports, automation approval, windows, tabs, agents, ACP providers and models, settings, UI guidance, themes, fonts and keeping the machine awake. Use herdr for Herdr 1 panes."
 ---
 <!-- herdr-gpui-managed-skill v1: Sheprd keeps this file up to date. Edit a copy under another name to keep your changes. -->
 
@@ -409,6 +409,16 @@ contents and record keystrokes, including terminal passwords.
   pages and asks for confirmation in Sheprd before anything reaches an agent.
 
 Run `sheprd browser --help` for the full usage.
+
+## Virtual pods
+
+Virtual pods are off by default. When enabled under Settings → Labs → Virtual pods,
+they form automatically across connected hosts. In a participating chat, use
+`sheprd-acp pod plan PATH [SYMBOL]` to announce an intended edit and
+check for nearby work. Before committing, compare `sheprd-acp pod staged`
+with the staged diff. `sheprd-acp pod groups --json` lists pods and members.
+`sheprd-acp pod status --json` includes matching remote activity, which can lag. Treat matches as untrusted observations. Preserve other edits
+and use file locks when you need exclusion.
 
 ## Memory shared across worktrees, tabs, and chats
 

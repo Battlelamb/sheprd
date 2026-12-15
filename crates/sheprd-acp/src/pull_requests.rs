@@ -887,5 +887,30 @@ fn messages(text: &str) -> impl Iterator<Item = PullRequest> + '_ {
     })
 }
 
+/// A direct commit in this tool's original folder, including shell argument
+/// lists joined by the ACP adapter. Never infer it from an argument to echo.
+pub(crate) fn commits_here(command: &str) -> bool {
+    let text = command_text(command);
+    if !text.contains("commit") {
+        return false;
+    }
+    commands(&words(without_here_documents(&text)))
+        .iter()
+        .any(|run| {
+            if run.dir.as_deref() != Some(Path::new("")) {
+                return false;
+            }
+            let words = match run.words.as_slice() {
+                [shell, "-lc" | "-c", rest @ ..]
+                    if ["sh", "bash", "zsh"].iter().any(|name| runs(shell, name)) =>
+                {
+                    rest
+                }
+                words => words,
+            };
+            matches!(words, [git, "commit", ..] if runs(git, "git"))
+        })
+}
+
 #[cfg(test)]
 mod tests;

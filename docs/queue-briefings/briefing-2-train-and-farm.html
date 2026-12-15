@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sheprd train briefing</title>
+<style>
+:root{--bg:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--line:#e6e6e6;--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--crit:#dc3c3d;--good:#008a17;--chip:#eef4fd}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2c2c2c;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--crit:#eb6263;--good:#0aac23;--chip:#16263b}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:940px;margin:0 auto;padding:24px 20px 40px}h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}h3{font-size:13px;margin:0 0 4px}
+.sub{color:var(--ink2);margin:0 0 18px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 16px}
+.note{color:var(--ink2);font-size:12px;margin:8px 0 0}code{font:12px ui-monospace,monospace;background:var(--chip);padding:1px 4px;border-radius:4px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.tile b{display:block;font-size:24px;line-height:1.15}.tile span{color:var(--ink2);font-size:12px}
+.said{display:grid;grid-template-columns:1fr 1fr;gap:10px}.said div{border-left:3px solid var(--c1);padding:4px 10px;font-size:13px}.said div b{display:block}
+.pipe{display:grid;grid-template-columns:repeat(4,1fr);gap:0;align-items:stretch}.stage{border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--chip);margin-right:22px;position:relative;font-size:12.5px}
+.stage:not(:last-child):after{content:"→";position:absolute;right:-19px;top:40%;font-size:18px;color:var(--ink2)}.stage .w{color:var(--c1);font-weight:600;font-size:12px}
+.stage ul{margin:6px 0 0;padding-left:16px}
+.stack{display:flex;height:26px;border-radius:4px;overflow:hidden;margin:6px 0}.stack i{display:block;height:100%}.stack i+i{margin-left:2px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink2)}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--ink2);font-weight:500}
+.pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;border:1px solid var(--line);white-space:nowrap}.S{border-color:var(--good)}.M{border-color:var(--c4)}.L{border-color:var(--crit)}
+.farm{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}.box{border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px}.box b{display:block;font-size:13px}.box.k{border-color:var(--c1)}
+.blob{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}.blob span{font-size:11px;padding:2px 6px;border-radius:6px;background:var(--chip)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.btns button{font:inherit;border:1px solid var(--c1);background:transparent;color:var(--ink);padding:7px 12px;border-radius:8px;cursor:pointer}.btns button:first-child{background:var(--c1);color:#fff}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--card);font-size:12px;padding:6px 8px;border-radius:6px;opacity:0}
+@media (max-width:720px){.tiles,.pipe,.farm,.said{grid-template-columns:1fr 1fr}}
+</style></head><body><div style="max-width:960px;margin:12px auto 0;padding:9px 14px;border:2px solid #257de0;border-radius:10px;font:13.5px/1.45 system-ui,sans-serif"><b>North star:</b> work faster and merge faster in a world of many agents, using less compute. Every number here can be checked with <code>docs/queue-briefings/data/analyze.py</code>; see briefing 0 for each number&#39;s source.</div><div style="max-width:960px;margin:8px auto 0;padding:8px 12px;border-left:3px solid #f2a600;background:rgba(242,166,0,.12);border-radius:0 8px 8px 0;font:13px/1.45 system-ui,sans-serif"><b>Corrected after checking every job:</b><ul style="margin:4px 0 0;padding-left:18px"><li>70% of failed CI runs also failed on Linux (30 of 43), not 72%.</li><li><code>worktree_scripts/chat.rs</code> was not a real hot file: 18 of its 19 PRs made the identical change.</li><li>The Mac minis already run CI in Tart VMs with warm target dirs (docs/self-hosted-runners.md); the plan uses them as they are, not as 1 builder + 3 testers.</li></ul></div><div class="wrap">
+<h1>Briefing 2: the train, the Mac mini farm, and a smaller build</h1>
+<p class="sub">Builds on briefing 1. New measurements: the 31 open PRs, one worktree's <code>target/</code>, and the 43 failed CI runs from Dec 11–12.</p>
+
+<div class="card"><h2>Your decisions, and what they change</h2><div class="said">
+ <div><b>No quick cargo check gate on PRs</b>Agents run cargo check locally. The real cost is the full build and test suite, so that's where this briefing focuses.</div>
+ <div><b>Split the hot files: yes</b><code>chat.rs</code>, <code>docs/cli.md</code>, <code>ios/README.md</code>, <code>android/README.md</code>: one file per entry. Without this, every batch conflicts (see below).</div>
+ <div><b>Queue: straight to v2</b>Grouping, merging into one group PR, a <code>dev</code> branch, then <code>main</code>.</div>
+ <div><b>4 M4 Pro Mac minis, with little disk</b>The design works around the disk: one mini builds, three run tests, and the build cache lives on the Linux box.</div>
+</div></div>
+
+<div class="tiles">
+ <div class="tile"><b>1 blob</b><span>29 of the 31 open PRs are connected through shared modules, even with 16 hub modules excluded</span></div>
+ <div class="tile"><b style="color:var(--crit)">60%</b><span>of a 40 GB target dir is <code>incremental/</code>, which CI doesn't need</span></div>
+ <div class="tile"><b>~1 GB</b><span>per test binary; <code>sheprd-gpui</code>'s rlib is 850 MB, kept in 3 feature variants</span></div>
+ <div class="tile"><b>70%</b><span>of failed CI runs also failed on Linux (30 of 43), so Linux is a good first gate</span></div>
+</div>
+
+<div class="card"><h2>Grouping by shared files gives one group</h2>
+ <p style="margin:0">I connected open PRs that change the same module (<code>crates/X/src/Y</code>, or a mobile folder). Even after removing the 16 modules that more than 20% of PRs touch, <b>29 of 31 PRs form one connected group</b>. Only two stand alone: a docs plan and an i18n change.</p>
+ <div class="blob"><span>gpui/cli</span><span>gpui/chat</span><span>gpui/control ⋆</span><span>gpui/worktree_scripts ⋆</span><span>remote-control/web ⋆</span><span>remote-control/hub ⋆</span><span>ios/Views ⋆</span><span>android/…/sheprd ⋆</span></div>
+ <p class="note">⋆ = hub module (changed by more than 20% of open PRs). So the code is effectively one connected component. Grouping can't make builds run in parallel. What groups are good for: <b>review units</b> (a tag like "mobile polish"), <b>who gets the feedback</b>, and <b>choosing platforms</b>. Running in parallel has to come from the test infrastructure instead: one build, tests split across machines.</p>
+</div>
+
+<div class="card"><h2>The train: PR → group → dev → main</h2>
+ <div class="pipe">
+  <div class="stage"><div class="w">Agent PR (draft)</div>base <code>dev</code><ul><li>cargo check, clippy on touched crates, run locally</li><li>Greptile + you review the diff</li><li>no CI</li></ul></div>
+  <div class="stage"><div class="w">Group branch</div><code>train/&lt;tag&gt;-N</code><ul><li><code>--no-ff</code> merge per PR</li><li>conflicts go back at once</li><li>the fixer agent handles fmt, clippy fixes, hot-file merges</li></ul></div>
+  <div class="stage"><div class="w">dev</div>Linux, full suite<ul><li>Linux box + self-hosted Linux runners, warm build</li><li>green → fast-forward dev, <b>PRs show as merged</b></li><li>red → split the group to find the PR, drop it</li></ul></div>
+  <div class="stage"><div class="w">main</div>every platform, hourly<ul><li>4 Mac minis, Windows, iOS, Android</li><li>green → fast-forward main, releases cut here</li><li>red → revert the culprit on dev</li></ul></div>
+ </div>
+ <p class="note">GitHub marks a PR merged once its head commit is on its base branch, so PRs target <code>dev</code>. <code>dev</code> → <code>main</code> is a fast-forward, so the commits are identical and each PR keeps its "Merge pull request #N" commit, diff, reviews, and a <code>refs/notes/queue</code> note: group, tests run, results, and a link to the agent's chat in the Library. Several groups (mobile, desktop) can build on <code>dev</code> one after the other. They still land through one train, because the code is one connected group.</p>
+</div>
+
+<div class="card"><h2>What a 40 GB target dir is made of (one worktree)</h2>
+ <div class="stack" id="tgt"></div>
+ <div class="legend"><span><i style="background:var(--c2)"></i>incremental/ 24 GB</span><span><i style="background:var(--c1)"></i>rlibs 7.2 GB (gpui ×3 = 2.5 GB)</span><span><i style="background:var(--c3)"></i>test and app binaries 4.3 GB (6 files)</span><span><i style="background:var(--c4)"></i>other deps/ + build/ ~4.6 GB</span></div>
+ <p class="note">Three copies of the 850 MB <code>sheprd-gpui</code> rlib and four ~1 GB <code>sheprd</code> binaries come from building the 906k-line crate once per feature set (default, all features, integration-test). <b>Each feature set rebuilds that giant crate in full.</b></p>
+</div>
+
+<div class="card"><h2>The Mac mini farm: 1 builder, 3 testers, cache on the Linux box</h2>
+ <div class="farm">
+  <div class="box k"><b>m4-pro-1 · builder</b>builds macOS test binaries once per run; <code>CARGO_INCREMENTAL=0</code>, debug 0; optional 2 TB Thunderbolt NVMe for target/</div>
+  <div class="box"><b>m4-pro-2 · tester</b>receives the <code>nextest archive</code> (a few GB), runs <code>--partition hash:1/3</code>, deletes it</div>
+  <div class="box"><b>m4-pro-3 · tester</b><code>hash:2/3</code></div>
+  <div class="box"><b>m4-pro-4 · tester</b><code>hash:3/3</code>; also the iOS simulator job</div>
+  <div class="box k"><b>Linux box · cache</b>sccache server (S3-compatible or WebDAV) on LAN; every runner checks out to the same path, so <b>workspace crates hit the cache too</b></div>
+ </div>
+ <p class="note">Testers need almost no disk. The builder fetches unchanged crates from sccache, which works like a prebuilt library: a crate whose source didn't change is downloaded, not compiled. Swap roles between minis so wear and queues even out. With several groups waiting, the builder builds the next one while the testers run the current one.</p>
+</div>
+
+<div class="card"><h2>Making the build smaller (fewer crates to compile, less to link)</h2>
+ <table id="moves"><tr><th>Move</th><th>What it does</th><th>Disk</th><th>Time</th><th>Effort</th></tr>
+  <tr><td><b>Turn off incremental in CI</b></td><td><code>CARGO_INCREMENTAL=0</code> on runners; incremental only helps local edit loops</td><td>−60%</td><td>≈</td><td><span class="pill S">S</span></td></tr>
+  <tr><td><b>sccache on the LAN</b></td><td>Cache server on the Linux box; identical checkout paths mean workspace crates hit too</td><td>runners stay small</td><td>unchanged crates ≈ download</td><td><span class="pill S">S</span></td></tr>
+  <tr><td><b>Fewer feature builds</b></td><td>Test only one feature set per platform where possible; move feature-gated code (integration-test, extras) into its own crates so switching features doesn't rebuild the giant crate</td><td>−2 gpui copies</td><td>up to −⅔ of gpui compile</td><td><span class="pill M">M</span></td></tr>
+  <tr><td><b>One test binary per crate</b></td><td>Merge <code>tests/*.rs</code> (gpui 7, protocol 6) into <code>tests/main.rs</code> modules: fewer 1 GB links</td><td>−GBs</td><td>−link time</td><td><span class="pill S">S</span></td></tr>
+  <tr><td><b>Dynamic linking for dev/test</b></td><td>The approach Bevy uses (its <code>dynamic_linking</code> feature): a <code>dylib</code> crate re-exports gpui, gpui-component, moonframe and tokio, and test binaries link to it instead of copying it, so each binary shrinks from ~1 GB to tens of MB</td><td>−3 GB+ binaries</td><td>links in seconds</td><td><span class="pill M">M · experiment</span></td></tr>
+  <tr><td><b>Split <code>sheprd-gpui</code></b></td><td>58% of all Rust in one crate. Split into chat, control, cli, worktree_scripts, remote and a thin app crate: one PR rebuilds one crate, codegen runs in parallel, and sccache works per crate</td><td>smaller rlibs</td><td>biggest win</td><td><span class="pill L">L</span></td></tr>
+  <tr><td><b>Faster linkers</b></td><td>mold or wild on Linux; Apple's ld-prime on macOS is already fast</td><td>–</td><td>−link time on Linux</td><td><span class="pill S">S</span></td></tr>
+ </table>
+ <p class="note">Rust has no stable ABI, so "shipping a crate as a prebuilt library" in practice means a <b>cache hit keyed by the crate's source</b> (sccache), or <b>a dylib for dev and test builds only</b>. Release builds stay static.</p>
+</div>
+
+<div class="card"><h2>Queue v2: what it does</h2>
+ <table><tr><th>Part</th><th>Behavior</th></tr>
+  <tr><td>Grouping</td><td>By tag (the agents you start together share one), otherwise by area; groups are review units, not separate builds</td></tr>
+  <tr><td>Speculative trains</td><td>While group N tests on dev, build N+1 on top of it, so the builder never waits for the testers</td></tr>
+  <tr><td>Finding the culprit</td><td>Conflict at merge time, then crate ownership, then splitting the group on the warm build (a few seconds per step)</td></tr>
+  <tr><td>Fixer agent</td><td>Fixes fmt, clippy <code>--fix</code> issues and hot-file conflicts itself; only failures that need a real code change go back to the PR's own agent, as a prompt in its pane</td></tr>
+  <tr><td>Flakes</td><td>Retries a failing test once, keeps a quarantine list (repo memory already names ~6 flaky tests), and a flaky test never counts against a PR</td></tr>
+  <tr><td>Reverts</td><td>A main-stage failure reverts only the culprit PR on dev and reopens it to its agent; release notes drop reverted pairs</td></tr>
+  <tr><td>Reviewing later</td><td><code>sheprd queue log</code> and a Trains view: train → PRs → diff, Greptile, tests, agent chat</td></tr>
+ </table>
+</div>
+
+<div class="card"><h2>Measure these first (before building anything big)</h2>
+ <ol style="margin:0;padding-left:20px">
+  <li>A full macOS build and test on one M4 Pro, cold vs. with sccache warm, and with <code>CARGO_INCREMENTAL=0</code>: time and peak disk.</li>
+  <li>The sccache hit rate on a second runner using the same checkout path.</li>
+  <li>A dylib prototype: binary size and link time for one <code>sheprd-gpui</code> test binary.</li>
+  <li>How long the full Linux suite takes on the 32-core box with a warm build: this sets the PR → dev time.</li>
+ </ol>
+ <div class="btns">
+  <button data-s="Measure a full macOS build and test on one Mac mini with sccache">Measure on a Mac mini</button>
+  <button data-s="Split chat.rs, docs/cli.md and the mobile READMEs into one file per entry">Split the hot files</button>
+  <button data-s="Write the sheprd queue v2 design doc">Queue v2 design doc</button>
+ </div>
+</div>
+<p class="note">Data: /tmp/ciq (runs, PRs, groups.json); target dir measured from a 40 GB worktree on this computer.</p>
+</div><div id="tip"></div>
+<script>
+const segs=[['incremental/',24,'var(--c2)'],['rlibs',7.2,'var(--c1)'],['binaries',4.3,'var(--c3)'],['other',4.6,'var(--c4)']];
+const el=document.getElementById('tgt'),tip=document.getElementById('tip');
+segs.forEach(([l,v,c])=>{const i=document.createElement('i');i.style.flex=v;i.style.background=c;
+ i.onmousemove=e=>{tip.textContent=`${l}: ${v} GB`;tip.style.left=e.clientX+12+'px';tip.style.top=e.clientY+12+'px';tip.style.opacity=1};i.onmouseleave=()=>tip.style.opacity=0;el.appendChild(i)});
+document.querySelectorAll('.btns button').forEach(b=>b.onclick=()=>{if(window.herdr&&herdr.send)herdr.send(b.dataset.s,{pick:b.dataset.s})});
+</script><footer data-credits="clear-harbor" style="max-width:960px;margin:20px auto 28px;padding:10px 14px;border-top:2px solid #257de0;font:12.5px/1.5 system-ui,sans-serif;color:inherit;opacity:.85"><b>Who had these ideas.</b> <b>Fabien asked for:</b> PR → group → <code>dev</code> → <code>main</code>; using the four Mac minis; splitting crates or prebuilt libraries; being bolder. <b>Proposed by</b> Claude (Opus 5.5), Sheprd chat in worktree <code>clear-harbor-e9a2</code>: landing after Linux passes, with macOS and Windows on <code>train/main</code>; measuring how grouping by shared files behaves; shrinking the build (incremental off in CI, sccache, one test binary per crate, dynamic linking, splitting <code>sheprd-gpui</code>). Ideas added later by other agents carry their own footers.</footer>
+</body></html>

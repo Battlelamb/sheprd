@@ -181,6 +181,7 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.answer_with_file(permission, file_token, &text, &attachment),
             Command::Unqueue { id } => self.unqueue(id),
             Command::SendNow { id } => self.send_now(id),
+            Command::SetVirtualPods { on } => self.set_virtual_pods(conn, on),
             Command::SetAutoAccept { on } => {
                 self.set_auto_accept(on);
                 Ok(())
@@ -276,6 +277,12 @@ impl<R: FnMut(Update)> Session<R> {
         if text.len() > MAX_PROMPT_SIZE {
             return Err(Rejection::PromptTooLong);
         }
+        if attachments.is_empty()
+            && origin.as_ref().is_none_or(|o| o.guest.is_none())
+            && self.pod_command(&text)
+        {
+            return Ok(());
+        }
         if !self.transcript.status.accepts_prompts() {
             return Err(Rejection::NotReady);
         }
@@ -362,11 +369,24 @@ impl<R: FnMut(Update)> Session<R> {
         // An agent runs one of its slash commands only when the prompt
         // starts with it: the note and handoff wait for the next prompt.
         // A guest's command keeps the note that marks it as a guest's.
-        let command = guest.is_none() && self.runs_command(text);
+        // The pod has no separate model. A question goes to this chat
+        // with the current pod observations and normal turn semantics.
+        let question = text
+            .trim()
+            .strip_prefix("/pod ")
+            .filter(|_| guest.is_none() && self.pod.as_ref().is_some_and(|pod| pod.enabled));
+        let command = question.is_none() && guest.is_none() && self.runs_command(text);
         let note = if command {
             None
         } else {
-            self.context.before_prompt(origin, text)
+            let pod = if guest.is_none() && starts_turn {
+                let note = self.pod_context();
+                self.poll_pod(std::time::Instant::now(), true);
+                note
+            } else {
+                None
+            };
+            self.context.with_pod(origin, text, pod.as_deref())
         };
         if let Some(note) = &note {
             let block = wire::ContentBlock::Text(wire::TextContent::new(note));
@@ -395,7 +415,10 @@ impl<R: FnMut(Update)> Session<R> {
         if !text.trim().is_empty() {
             let text = match &guest {
                 Some(guest) => self.context.guest_words(guest, text),
-                None => text.to_owned(),
+                None => match question {
+                    Some(question) => format!("About our virtual pod: {question}"),
+                    None => text.to_owned(),
+                },
             };
             let block = wire::ContentBlock::Text(wire::TextContent::new(text));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -487,6 +510,9 @@ impl<R: FnMut(Update)> Session<R> {
                 self.keep_entries();
             }
             (self.report)(Update::Prompt(shown));
+            if let Some(pod) = self.pod.as_mut() {
+                pod.recording = guest.is_none();
+            }
             self.turn = Some(self.next_request);
             self.watchdog.start(std::time::Instant::now());
             self.emit(Change::Turn {
@@ -714,7 +740,7 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    fn upsert_rail_panel(
+    pub(super) fn upsert_rail_panel(
         &mut self,
         panel: sheprd_chat_protocol::RailPanel,
     ) -> Result<(), Rejection> {
@@ -736,7 +762,7 @@ impl<R: FnMut(Update)> Session<R> {
         Ok(())
     }
 
-    fn remove_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
+    pub(super) fn remove_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
         if !sheprd_chat_protocol::rail::valid_id(id) {
             return Err(Rejection::InvalidRailPanel);
         }

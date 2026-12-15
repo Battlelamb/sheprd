@@ -66,7 +66,7 @@ pub(super) fn serve(
         }
         SettingsOp::CliUpdates => incoming.respond(services::cli_updates(cx)),
         SettingsOp::RunCliUpdates { agent } => {
-            incoming.respond(services::run_cli_updates(agent.as_deref(), cx));
+            incoming.respond(services::run_cli_updates(&caller, agent.as_deref(), cx));
         }
         SettingsOp::Integrations => services::integrations(&caller, wait, incoming, watches, cx),
         SettingsOp::Language => incoming.respond(language(cx)),

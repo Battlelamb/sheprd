@@ -3,10 +3,13 @@
 //!
 //! Runs at most one local update job at a time on GPUI's background executor:
 //! - Automatic background passes run after a short startup delay and then
-//!   every 4 hours while `[updates] auto_update_clis` is enabled, skipping any
-//!   agent that currently has a busy local session.
-//! - Manual passes (Settings > Chat > Agents or `sheprd update clis run`)
-//!   acknowledge synchronously on the UI thread before spawning work.
+//!   every 4 hours while `[updates] auto_update_clis` is enabled. Immediately
+//!   before updating each individual CLI, the service rechecks current local
+//!   session activity across open windows and defers any busy agent.
+//! - Background passes use [`UpdateMode::Background`], skipping script-running
+//!   package managers (Homebrew, Volta) until the user triggers a manual update.
+//! - Manual passes (Settings > Chat > Agents or `sheprd update clis run` from a
+//!   user shell) acknowledge synchronously on the UI thread before spawning work.
 //! - Whenever one or more CLIs advance to a new version, the main window
 //!   re-probes `sheprd-acp agents --json` and shows a brief success notice.
 // i18n: migrated
@@ -17,12 +20,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{App, Context, Global};
+use gpui::{App, Context, EntityId, Global};
 use sheprd_chat_protocol::Agent;
 use sheprd_client::{
     agent_manage::{
         self,
-        update::{SkipReason, UpdateOutcome, installed_local_agents, update_agent_local},
+        update::{
+            SkipReason, UpdateMode, UpdateOutcome, installed_local_agents,
+            update_agent_local_with_mode,
+        },
     },
     protocol::AgentStatus,
 };
@@ -35,6 +41,9 @@ const STARTUP_DELAY: Duration = Duration::from_secs(30);
 
 /// How often automatic background CLI update passes run.
 const AUTO_CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// How long a window's reported busy-agent set stays active before pruning.
+const BUSY_REPORT_TTL: Duration = Duration::from_secs(5);
 
 /// Current update stage for one local agent CLI.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -72,10 +81,6 @@ impl CliUpdateStage {
             Self::Failed { .. } => "failed",
         }
     }
-
-    pub(crate) fn is_updating(&self) -> bool {
-        matches!(self, Self::Updating { .. })
-    }
 }
 
 /// Recorded update state for one agent CLI.
@@ -103,7 +108,7 @@ pub(crate) struct CliUpdateSnapshot {
     pub entries: Vec<(Agent, CliUpdateEntry)>,
 }
 
-type RunnerFn = Arc<dyn Fn(Agent) -> agent_manage::Result<UpdateOutcome> + Send + Sync>;
+type RunnerFn = Arc<dyn Fn(Agent, UpdateMode) -> agent_manage::Result<UpdateOutcome> + Send + Sync>;
 type DiscoverFn = Arc<dyn Fn() -> Vec<Agent> + Send + Sync>;
 
 /// App-wide coordinator for local coding agent CLI updates.
@@ -115,6 +120,7 @@ pub(crate) struct CliUpdater {
     running: bool,
     revision: u64,
     entries: HashMap<Agent, CliUpdateEntry>,
+    busy_by_window: HashMap<EntityId, (HashSet<Agent>, Instant)>,
     pending_notices: Vec<UpdatedCliNotice>,
     runner: RunnerFn,
     discover: DiscoverFn,
@@ -132,8 +138,9 @@ impl CliUpdater {
             running: false,
             revision: 0,
             entries: HashMap::new(),
+            busy_by_window: HashMap::new(),
             pending_notices: Vec::new(),
-            runner: Arc::new(|agent| update_agent_local(agent, |_| {})),
+            runner: Arc::new(|agent, mode| update_agent_local_with_mode(agent, mode, |_| {})),
             discover: Arc::new(installed_local_agents),
         }
     }
@@ -195,6 +202,20 @@ impl CliUpdater {
         }
     }
 
+    fn record_busy(&mut self, window_id: EntityId, busy: HashSet<Agent>, now: Instant) {
+        self.busy_by_window.insert(window_id, (busy, now));
+        self.busy_by_window
+            .retain(|_, (_, seen)| now.saturating_duration_since(*seen) < BUSY_REPORT_TTL);
+    }
+
+    fn is_agent_busy(&mut self, agent: Agent, now: Instant) -> bool {
+        self.busy_by_window
+            .retain(|_, (_, seen)| now.saturating_duration_since(*seen) < BUSY_REPORT_TTL);
+        self.busy_by_window
+            .values()
+            .any(|(busy, _)| busy.contains(&agent))
+    }
+
     fn is_auto_due(&self, now: Instant) -> bool {
         if !self.auto_update || self.running {
             return false;
@@ -205,27 +226,23 @@ impl CliUpdater {
         }
     }
 
-    /// Triggers an immediate update pass for all installed local agent CLIs.
+    /// Triggers an immediate manual update pass for all installed local agent CLIs.
     /// Returns `false` if the service is unavailable or a pass is already running.
     pub(crate) fn check_now(cx: &mut App) -> bool {
-        Self::start_batch(None, HashSet::new(), false, cx)
+        Self::start_batch(None, UpdateMode::Manual, cx)
     }
 
-    /// Triggers an immediate update for a single local agent CLI.
+    /// Triggers an immediate manual update for a single local agent CLI.
     /// Marks the agent as `Updating` synchronously before spawning work.
     pub(crate) fn update_agent(agent: Agent, cx: &mut App) -> bool {
-        Self::start_batch(Some(vec![agent]), HashSet::new(), false, cx)
+        Self::start_batch(Some(vec![agent]), UpdateMode::Manual, cx)
     }
 
-    fn start_batch(
-        explicit: Option<Vec<Agent>>,
-        busy: HashSet<Agent>,
-        is_auto: bool,
-        cx: &mut App,
-    ) -> bool {
+    fn start_batch(explicit: Option<Vec<Agent>>, mode: UpdateMode, cx: &mut App) -> bool {
         if !cx.has_global::<Self>() {
             return false;
         }
+        let is_auto = mode == UpdateMode::Background;
         let Some((runner, discover)) = ({
             let service = cx.global_mut::<Self>();
             if service.running {
@@ -261,20 +278,32 @@ impl CliUpdater {
             let targets: Vec<Agent> = match explicit {
                 Some(agents) => agents,
                 None => {
-                    let discovered = cx
-                        .background_executor()
+                    cx.background_executor()
                         .spawn(async move { discover() })
-                        .await;
-                    discovered
-                        .into_iter()
-                        .filter(|agent| !busy.contains(agent))
-                        .collect()
+                        .await
                 }
             };
 
             for agent in targets {
+                // Recheck live session activity immediately before each automatic
+                // update so an agent that started working during an earlier CLI's
+                // update is never replaced while active.
+                if is_auto {
+                    let busy_now = cx.update_global::<Self, bool>(|service, _| {
+                        service.is_agent_busy(agent, Instant::now())
+                    });
+                    if busy_now {
+                        tracing::debug!(
+                            category = "cli_updater",
+                            agent = agent.name(),
+                            "Deferring background CLI update while agent session is busy"
+                        );
+                        continue;
+                    }
+                }
+
                 let step = updating_label.clone();
-                let _ = cx.update_global::<Self, _>(|service, _| {
+                cx.update_global::<Self, _>(|service, _| {
                     let checked_at = service.entries.get(&agent).and_then(|e| e.checked_at);
                     service.entries.insert(
                         agent,
@@ -289,15 +318,15 @@ impl CliUpdater {
                 let run = Arc::clone(&runner);
                 let result = cx
                     .background_executor()
-                    .spawn(async move { run(agent) })
+                    .spawn(async move { run(agent, mode) })
                     .await;
 
-                let _ = cx.update_global::<Self, _>(|service, _| {
+                cx.update_global::<Self, _>(|service, _| {
                     service.record_result(agent, result, is_auto, Instant::now());
                 });
             }
 
-            let _ = cx.update_global::<Self, _>(|service, _| {
+            cx.update_global::<Self, _>(|service, _| {
                 service.running = false;
                 service.last_check = Some(Instant::now());
                 service.revision = service.revision.wrapping_add(1);
@@ -396,6 +425,7 @@ impl CliUpdater {
     }
 
     fn poll_from_window(
+        window_id: EntityId,
         enabled: bool,
         busy: HashSet<Agent>,
         now: Instant,
@@ -406,6 +436,7 @@ impl CliUpdater {
         }
         let should_start = {
             let service = cx.global_mut::<Self>();
+            service.record_busy(window_id, busy, now);
             if service.auto_update != enabled {
                 service.auto_update = enabled;
                 service.revision = service.revision.wrapping_add(1);
@@ -413,7 +444,7 @@ impl CliUpdater {
             service.is_auto_due(now)
         };
         if should_start {
-            let _ = Self::start_batch(None, busy, true, cx);
+            let _ = Self::start_batch(None, UpdateMode::Background, cx);
         }
         std::mem::take(&mut cx.global_mut::<Self>().pending_notices)
     }
@@ -421,12 +452,16 @@ impl CliUpdater {
 
 fn skip_reason_text(reason: &SkipReason) -> String {
     match reason {
+        SkipReason::ManualOnly { method } => {
+            fl!("settings-chat-agent-update-manual-only", method = *method)
+        }
         SkipReason::NotInstalled => fl!("settings-chat-agent-update-not-installed"),
         SkipReason::PinnedInMise { tool, version } => fl!(
             "settings-chat-agent-update-pinned",
             tool = tool.as_str(),
             version = version.as_str()
         ),
+        SkipReason::UnresolvedMise => fl!("settings-chat-agent-update-unresolved-mise"),
         SkipReason::Unsupported => fl!("settings-chat-agent-update-unsupported"),
     }
 }
@@ -475,7 +510,8 @@ impl SheprdWindow {
     pub(crate) fn poll_cli_updater(&mut self, cx: &mut Context<Self>) {
         let enabled = self.config.updates.auto_update_clis;
         let busy = self.busy_local_agents();
-        let notices = CliUpdater::poll_from_window(enabled, busy, Instant::now(), cx);
+        let notices =
+            CliUpdater::poll_from_window(cx.entity_id(), enabled, busy, Instant::now(), cx);
         if notices.is_empty() {
             return;
         }

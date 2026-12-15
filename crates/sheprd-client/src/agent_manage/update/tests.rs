@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use sheprd_chat_protocol::Agent;
 
-use super::*;
+use super::{plan::merge_search_paths, *};
 
 #[test]
 fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
@@ -10,9 +10,10 @@ fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
     let plan = plan_for_paths(
         Agent::Codex,
         PathBuf::from("/home/alice/.local/bin/codex"),
-        Path::new("/home/alice/.local/lib/node_modules/@openai/codex/bin/codex.js"),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new("/home/alice/.local/lib/node_modules/@openai/codex/bin/codex.js"),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -22,6 +23,7 @@ fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
             prefix: Some(PathBuf::from("/home/alice/.local")),
         }
     );
+    assert!(plan.method.allows_background_auto_update());
 
     // npm global inside mise's node prefix is updated via npm, NOT `mise upgrade node`.
     let mise_node = MiseTool {
@@ -32,11 +34,13 @@ fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
     let gemini = plan_for_paths(
         Agent::Gemini,
         PathBuf::from("/home/alice/.local/share/mise/installs/node/22.0.0/bin/gemini"),
-        Path::new(
-            "/home/alice/.local/share/mise/installs/node/22.0.0/lib/node_modules/@google/gemini-cli/dist/index.js",
-        ),
-        std::slice::from_ref(&mise_node),
-        false,
+        &PlanInputs {
+            canonical: Path::new(
+                "/home/alice/.local/share/mise/installs/node/22.0.0/lib/node_modules/@google/gemini-cli/dist/index.js",
+            ),
+            mise_tools: std::slice::from_ref(&mise_node),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -53,11 +57,13 @@ fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
     let claude = plan_for_paths(
         Agent::Claude,
         PathBuf::from("/home/alice/.local/share/mise/installs/node/22.0.0/bin/claude"),
-        Path::new(
-            "/home/alice/.local/share/mise/installs/node/22.0.0/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
-        ),
-        &[mise_node],
-        false,
+        &PlanInputs {
+            canonical: Path::new(
+                "/home/alice/.local/share/mise/installs/node/22.0.0/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+            ),
+            mise_tools: std::slice::from_ref(&mise_node),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -68,13 +74,16 @@ fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
         }
     );
 
-    // Bun global install.
+    // Bun global install (safe in background with --ignore-scripts).
     let bun_codex = plan_for_paths(
         Agent::Codex,
         PathBuf::from("/home/alice/.bun/bin/codex"),
-        Path::new("/home/alice/.bun/install/global/node_modules/@openai/codex/bin/codex.js"),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new(
+                "/home/alice/.bun/install/global/node_modules/@openai/codex/bin/codex.js",
+            ),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -83,16 +92,18 @@ fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
             package: "@openai/codex".into()
         }
     );
+    assert!(bun_codex.method.allows_background_auto_update());
 
-    // pnpm global install.
+    // pnpm global install (safe in background with --ignore-scripts).
     let pnpm_copilot = plan_for_paths(
         Agent::Copilot,
         PathBuf::from("/home/alice/.local/share/pnpm/copilot"),
-        Path::new(
-            "/home/alice/.local/share/pnpm/global/5/node_modules/@github/copilot/bin/copilot.js",
-        ),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new(
+                "/home/alice/.local/share/pnpm/global/5/node_modules/@github/copilot/bin/copilot.js",
+            ),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -101,16 +112,18 @@ fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
             package: "@github/copilot".into()
         }
     );
+    assert!(pnpm_copilot.method.allows_background_auto_update());
 
-    // Volta install.
+    // Volta install (no --ignore-scripts flag: restricted to manual updates).
     let volta_pi = plan_for_paths(
         Agent::Pi,
         PathBuf::from("/home/alice/.volta/bin/pi"),
-        Path::new(
-            "/home/alice/.volta/tools/image/packages/@mariozechner/pi-coding-agent/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js",
-        ),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new(
+                "/home/alice/.volta/tools/image/packages/@mariozechner/pi-coding-agent/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js",
+            ),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -119,16 +132,68 @@ fn detects_npm_bun_pnpm_volta_and_claude_self_update() {
             package: "@mariozechner/pi-coding-agent".into()
         }
     );
+    assert!(!volta_pi.method.allows_background_auto_update());
 }
 
 #[test]
-fn detects_homebrew_formula_and_cask() {
+fn resolves_windows_npm_cmd_launchers_and_sibling_node_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let npm_dir = dir.path().join("npm");
+    std::fs::create_dir_all(&npm_dir).unwrap();
+
+    // Standard Windows npm `.cmd` shim pointing into `node_modules\@google\gemini-cli\...`
+    let gemini_cmd = npm_dir.join("gemini.cmd");
+    std::fs::write(
+        &gemini_cmd,
+        "@ECHO off\r\n\"%_prog%\" \"%dp0%\\node_modules\\@google\\gemini-cli\\dist\\index.js\" %*\r\n",
+    )
+    .unwrap();
+    let resolved = resolve_npm_launcher(&gemini_cmd, Agent::Gemini).unwrap();
+    assert_eq!(
+        resolved,
+        (Some(npm_dir.clone()), "@google/gemini-cli".into())
+    );
+
+    // Planning uses `launcher_npm` even when canonical path stays outside `node_modules`.
+    let plan = plan_for_paths(
+        Agent::Gemini,
+        gemini_cmd.clone(),
+        &PlanInputs {
+            canonical: &gemini_cmd,
+            launcher_npm: Some(resolved),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        plan.method,
+        UpdateMethod::Npm {
+            package: "@google/gemini-cli".into(),
+            prefix: Some(npm_dir.clone()),
+        }
+    );
+
+    // Sibling `node_modules/<pkg>/package.json` fallback when launcher is not a text shim.
+    let codex_bin = npm_dir.join("codex.exe");
+    std::fs::write(&codex_bin, [0u8, 159, 146, 150]).unwrap();
+    let codex_pkg_dir = npm_dir.join("node_modules").join("@openai").join("codex");
+    std::fs::create_dir_all(&codex_pkg_dir).unwrap();
+    std::fs::write(codex_pkg_dir.join("package.json"), "{}").unwrap();
+    assert_eq!(
+        resolve_npm_launcher(&codex_bin, Agent::Codex),
+        Some((Some(npm_dir), "@openai/codex".into()))
+    );
+}
+
+#[test]
+fn detects_homebrew_formula_and_cask_as_manual_only() {
     let formula = plan_for_paths(
         Agent::Codex,
         PathBuf::from("/opt/homebrew/bin/codex"),
-        Path::new("/opt/homebrew/Cellar/codex/0.177.0/bin/codex"),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new("/opt/homebrew/Cellar/codex/0.177.0/bin/codex"),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -137,13 +202,15 @@ fn detects_homebrew_formula_and_cask() {
             formula: "codex".into()
         }
     );
+    assert!(!formula.method.allows_background_auto_update());
 
     let cask = plan_for_paths(
         Agent::Claude,
         PathBuf::from("/opt/homebrew/bin/claude"),
-        Path::new("/opt/homebrew/Caskroom/claude-code/2.1.332/claude"),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new("/opt/homebrew/Caskroom/claude-code/2.1.332/claude"),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -152,10 +219,11 @@ fn detects_homebrew_formula_and_cask() {
             cask: "claude-code".into()
         }
     );
+    assert!(!cask.method.allows_background_auto_update());
 }
 
 #[test]
-fn detects_mise_tools_and_respects_pinned_versions() {
+fn detects_mise_shims_respects_pins_and_never_bypasses_when_unresolved() {
     let tools = vec![
         MiseTool {
             tool: "codex".into(),
@@ -171,12 +239,18 @@ fn detects_mise_tools_and_respects_pinned_versions() {
         },
     ];
 
+    // Shim symlink pointing to `/usr/bin/mise`, resolved via `mise which`.
     let codex = plan_for_paths(
         Agent::Codex,
         PathBuf::from("/home/alice/.local/share/mise/shims/codex"),
-        Path::new("/home/alice/.local/share/mise/installs/codex/0.177.3/bin/codex"),
-        &tools,
-        false,
+        &PlanInputs {
+            canonical: Path::new("/usr/bin/mise"),
+            mise_which: Some(Path::new(
+                "/home/alice/.local/share/mise/installs/codex/0.177.3/bin/codex",
+            )),
+            mise_tools: &tools,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -186,12 +260,18 @@ fn detects_mise_tools_and_respects_pinned_versions() {
         }
     );
 
+    // Pinned opencode shim resolved through `mise which` is skipped as pinned.
     let pinned = plan_for_paths(
         Agent::Opencode,
         PathBuf::from("/home/alice/.local/share/mise/shims/opencode"),
-        Path::new("/home/alice/.local/share/mise/installs/github-sst-opencode/1.18.35/opencode"),
-        &tools,
-        false,
+        &PlanInputs {
+            canonical: Path::new("/usr/bin/mise"),
+            mise_which: Some(Path::new(
+                "/home/alice/.local/share/mise/installs/github-sst-opencode/1.18.35/opencode",
+            )),
+            mise_tools: &tools,
+            ..Default::default()
+        },
     );
     assert_eq!(
         pinned,
@@ -200,6 +280,19 @@ fn detects_mise_tools_and_respects_pinned_versions() {
             version: "1.18.35".into(),
         })
     );
+
+    // Unresolved mise shim NEVER falls through to `opencode upgrade`.
+    let unresolved = plan_for_paths(
+        Agent::Opencode,
+        PathBuf::from("/home/alice/.local/share/mise/shims/opencode"),
+        &PlanInputs {
+            canonical: Path::new("/usr/bin/mise"),
+            mise_which: None,
+            mise_tools: &tools,
+            ..Default::default()
+        },
+    );
+    assert_eq!(unresolved, Err(SkipReason::UnresolvedMise));
 }
 
 #[test]
@@ -207,9 +300,11 @@ fn detects_uv_tool_and_standalone_self_updaters() {
     let kimi_uv = plan_for_paths(
         Agent::Kimi,
         PathBuf::from("/home/alice/.local/bin/kimi"),
-        Path::new("/home/alice/.local/share/uv/tools/kimi-cli/bin/kimi"),
-        &[],
-        true,
+        &PlanInputs {
+            canonical: Path::new("/home/alice/.local/share/uv/tools/kimi-cli/bin/kimi"),
+            has_uv: true,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -222,9 +317,10 @@ fn detects_uv_tool_and_standalone_self_updaters() {
     let agy = plan_for_paths(
         Agent::Antigravity,
         PathBuf::from("/home/alice/.local/bin/agy"),
-        Path::new("/home/alice/.local/bin/agy"),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new("/home/alice/.local/bin/agy"),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -238,9 +334,10 @@ fn detects_uv_tool_and_standalone_self_updaters() {
     let opencode = plan_for_paths(
         Agent::Opencode,
         PathBuf::from("/home/alice/.local/bin/opencode"),
-        Path::new("/home/alice/.local/bin/opencode"),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new("/home/alice/.local/bin/opencode"),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -254,9 +351,10 @@ fn detects_uv_tool_and_standalone_self_updaters() {
     let pi = plan_for_paths(
         Agent::Pi,
         PathBuf::from("/home/alice/.local/bin/pi"),
-        Path::new("/home/alice/.local/bin/pi"),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new("/home/alice/.local/bin/pi"),
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(
@@ -270,11 +368,64 @@ fn detects_uv_tool_and_standalone_self_updaters() {
     let unsupported_gemini = plan_for_paths(
         Agent::Gemini,
         PathBuf::from("/usr/local/bin/gemini"),
-        Path::new("/usr/local/bin/gemini"),
-        &[],
-        false,
+        &PlanInputs {
+            canonical: Path::new("/usr/local/bin/gemini"),
+            ..Default::default()
+        },
     );
     assert_eq!(unsupported_gemini, Err(SkipReason::Unsupported));
+}
+
+#[test]
+fn build_update_command_passes_ignore_scripts_for_npm_bun_and_pnpm() {
+    let path = OsStr::new("/usr/bin");
+    for method in [
+        UpdateMethod::Npm {
+            package: "@openai/codex".into(),
+            prefix: Some(PathBuf::from("/home/alice/.local")),
+        },
+        UpdateMethod::Bun {
+            package: "@openai/codex".into(),
+        },
+        UpdateMethod::Pnpm {
+            package: "@github/copilot".into(),
+        },
+    ] {
+        let cmd = build_update_command(
+            &UpdatePlan {
+                agent: Agent::Codex,
+                binary: PathBuf::from("/home/alice/.local/bin/codex"),
+                method,
+            },
+            path,
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.iter().any(|arg| arg == "--ignore-scripts"),
+            "expected --ignore-scripts in {args:?}"
+        );
+    }
+}
+
+#[test]
+fn merge_search_paths_prefers_login_path_entries_and_deduplicates() {
+    let login =
+        std::env::join_paths([PathBuf::from("/nvm/bin"), PathBuf::from("/usr/bin")]).unwrap();
+    let process = std::env::join_paths([PathBuf::from("/usr/bin"), PathBuf::from("/bin")]).unwrap();
+    let merged = merge_search_paths(Some(login.as_os_str()), Some(process.as_os_str()), None);
+    let dirs: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+    assert_eq!(dirs[0], PathBuf::from("/nvm/bin"));
+    assert_eq!(dirs[1], PathBuf::from("/usr/bin"));
+    assert_eq!(dirs[2], PathBuf::from("/bin"));
+    assert_eq!(
+        dirs.iter()
+            .filter(|d| d.as_path() == Path::new("/usr/bin"))
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -300,7 +451,7 @@ fn parses_mise_ls_json_entries() {
 }
 
 #[test]
-fn unix_update_scripts_never_pipe_remote_installers() {
+fn unix_update_scripts_never_pipe_remote_installers_and_ignore_scripts() {
     for &agent in Agent::ALL {
         let script = unix_update_script(agent).expect("unix update script");
         assert!(
@@ -308,6 +459,9 @@ fn unix_update_scripts_never_pipe_remote_installers() {
             "agent {} update script must not pipe remote scripts into a shell",
             agent.name()
         );
+        assert!(script.contains("bun update --ignore-scripts -g"));
+        assert!(script.contains("pnpm add --ignore-scripts -g"));
+        assert!(script.contains("npm install --ignore-scripts -g"));
     }
 }
 
@@ -322,5 +476,20 @@ fn normalizes_version_output_to_bounded_first_line() {
     assert_eq!(
         normalize_version_output(long.as_bytes()).unwrap().len(),
         MAX_VERSION_DISPLAY_CHARS
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn capture_bounded_enforces_deadline_when_successful_parent_leaves_pipe_open() {
+    let mut cmd = crate::new_command("/bin/sh");
+    cmd.args(["-c", "echo 1.2.3; sleep 30 & exit 0"]);
+    let started = Instant::now();
+    let result = run_capture_bounded(cmd, Duration::from_millis(200), MAX_VERSION_BYTES);
+    assert_eq!(result, None);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "probe hung past deadline waiting on inherited stdout pipe: {:?}",
+        started.elapsed()
     );
 }

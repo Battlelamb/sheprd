@@ -1,16 +1,22 @@
 use super::*;
+use gpui::AppContext;
 use sheprd_client::agent_manage::{Error, update::UpdateMethod};
 use std::sync::Mutex;
+
+fn test_window_id(cx: &mut App) -> EntityId {
+    cx.new(|_| ()).entity_id()
+}
 
 #[gpui::test]
 fn update_agent_sets_updating_synchronously_and_records_outcome(cx: &mut gpui::TestAppContext) {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&calls);
 
-    cx.update(|cx| {
+    let window_id = cx.update(|cx| {
+        let window_id = test_window_id(cx);
         let mut service = CliUpdater::new(true, Instant::now());
-        service.runner = Arc::new(move |agent| {
-            recorded.lock().unwrap().push(agent);
+        service.runner = Arc::new(move |agent, mode| {
+            recorded.lock().unwrap().push((agent, mode));
             Ok(UpdateOutcome::Updated {
                 agent,
                 previous: Some("0.174.0".into()),
@@ -26,16 +32,20 @@ fn update_agent_sets_updating_synchronously_and_records_outcome(cx: &mut gpui::T
         // Immediate synchronous pending state before any background await.
         assert!(CliUpdater::is_running(cx));
         let entry = CliUpdater::entry(Agent::Codex, cx).unwrap();
-        assert!(entry.stage.is_updating());
+        assert!(matches!(entry.stage, CliUpdateStage::Updating { .. }));
         // Double submission while pending is prevented.
         assert!(!CliUpdater::update_agent(Agent::Claude, cx));
+        window_id
     });
 
     cx.run_until_parked();
 
     cx.update(|cx| {
         assert!(!CliUpdater::is_running(cx));
-        assert_eq!(*calls.lock().unwrap(), vec![Agent::Codex]);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            vec![(Agent::Codex, UpdateMode::Manual)]
+        );
         let entry = CliUpdater::entry(Agent::Codex, cx).unwrap();
         assert_eq!(
             entry.stage,
@@ -45,7 +55,8 @@ fn update_agent_sets_updating_synchronously_and_records_outcome(cx: &mut gpui::T
                 method: "mise".into(),
             }
         );
-        let notices = CliUpdater::poll_from_window(true, HashSet::new(), Instant::now(), cx);
+        let notices =
+            CliUpdater::poll_from_window(window_id, true, HashSet::new(), Instant::now(), cx);
         assert_eq!(
             notices,
             vec![UpdatedCliNotice {
@@ -60,7 +71,7 @@ fn update_agent_sets_updating_synchronously_and_records_outcome(cx: &mut gpui::T
 fn failure_clears_running_and_preserves_error_in_place(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         let mut service = CliUpdater::new(false, Instant::now());
-        service.runner = Arc::new(|_| Err(Error::UpdateFailed("network unreachable".into())));
+        service.runner = Arc::new(|_, _| Err(Error::UpdateFailed("network unreachable".into())));
         cx.set_global(service);
         assert!(CliUpdater::update_agent(Agent::Claude, cx));
     });
@@ -80,16 +91,19 @@ fn failure_clears_running_and_preserves_error_in_place(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
-fn auto_pass_waits_for_startup_delay_and_skips_busy_agents(cx: &mut gpui::TestAppContext) {
+fn auto_pass_waits_for_startup_delay_uses_background_mode_and_skips_busy_agents(
+    cx: &mut gpui::TestAppContext,
+) {
     let ran = Arc::new(Mutex::new(Vec::new()));
     let ran_bg = Arc::clone(&ran);
     let started = Instant::now();
 
     cx.update(|cx| {
+        let window_id = test_window_id(cx);
         let mut service = CliUpdater::new(true, started);
         service.discover = Arc::new(|| vec![Agent::Claude, Agent::Codex, Agent::Antigravity]);
-        service.runner = Arc::new(move |agent| {
-            ran_bg.lock().unwrap().push(agent);
+        service.runner = Arc::new(move |agent, mode| {
+            ran_bg.lock().unwrap().push((agent, mode));
             Ok(UpdateOutcome::UpToDate {
                 agent,
                 version: Some("1.0.0".into()),
@@ -103,18 +117,29 @@ fn auto_pass_waits_for_startup_delay_and_skips_busy_agents(cx: &mut gpui::TestAp
 
         // Before STARTUP_DELAY, nothing runs.
         let busy = HashSet::from([Agent::Claude]);
-        assert!(CliUpdater::poll_from_window(true, busy.clone(), started, cx).is_empty());
+        assert!(
+            CliUpdater::poll_from_window(window_id, true, busy.clone(), started, cx).is_empty()
+        );
         assert!(!CliUpdater::is_running(cx));
 
         // When disabled, nothing runs even past STARTUP_DELAY.
         assert!(
-            CliUpdater::poll_from_window(false, busy.clone(), started + STARTUP_DELAY, cx)
-                .is_empty()
+            CliUpdater::poll_from_window(
+                window_id,
+                false,
+                busy.clone(),
+                started + STARTUP_DELAY,
+                cx,
+            )
+            .is_empty()
         );
         assert!(!CliUpdater::is_running(cx));
 
         // Enabled and past STARTUP_DELAY starts pass and skips busy Claude.
-        assert!(CliUpdater::poll_from_window(true, busy, started + STARTUP_DELAY, cx).is_empty());
+        assert!(
+            CliUpdater::poll_from_window(window_id, true, busy, started + STARTUP_DELAY, cx)
+                .is_empty()
+        );
         assert!(CliUpdater::is_running(cx));
     });
 
@@ -122,7 +147,80 @@ fn auto_pass_waits_for_startup_delay_and_skips_busy_agents(cx: &mut gpui::TestAp
 
     cx.update(|cx| {
         assert!(!CliUpdater::is_running(cx));
-        assert_eq!(*ran.lock().unwrap(), vec![Agent::Codex, Agent::Antigravity]);
+        assert_eq!(
+            *ran.lock().unwrap(),
+            vec![
+                (Agent::Codex, UpdateMode::Background),
+                (Agent::Antigravity, UpdateMode::Background),
+            ]
+        );
+    });
+}
+
+#[gpui::test]
+fn auto_pass_rechecks_busy_state_before_each_subsequent_agent(cx: &mut gpui::TestAppContext) {
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let ran_bg = Arc::clone(&ran);
+    let started = Instant::now();
+
+    cx.update(|cx| {
+        let window_id = test_window_id(cx);
+        let mut service = CliUpdater::new(true, started - STARTUP_DELAY);
+        service.discover = Arc::new(|| vec![Agent::Claude, Agent::Codex]);
+        service.runner = Arc::new(move |agent, mode| {
+            ran_bg.lock().unwrap().push((agent, mode));
+            Ok(UpdateOutcome::UpToDate {
+                agent,
+                version: Some("1.0.0".into()),
+                method: UpdateMethod::SelfUpdate {
+                    program: "/usr/local/bin/agent".into(),
+                    args: vec!["update".into()],
+                },
+            })
+        });
+        cx.set_global(service);
+
+        // Both Claude and Codex are initially idle when the auto pass starts.
+        assert!(
+            CliUpdater::poll_from_window(window_id, true, HashSet::new(), started, cx).is_empty()
+        );
+        assert!(CliUpdater::is_running(cx));
+
+        // While Claude is updating, Codex starts working and reports busy before
+        // the sequential batch reaches Codex.
+        cx.spawn(async move |cx| {
+            for _ in 0..32 {
+                let claude_updating = cx.update(|cx| {
+                    CliUpdater::entry(Agent::Claude, cx)
+                        .is_some_and(|e| matches!(e.stage, CliUpdateStage::Updating { .. }))
+                });
+                if claude_updating {
+                    cx.update(|cx| {
+                        let _ = CliUpdater::poll_from_window(
+                            window_id,
+                            true,
+                            HashSet::from([Agent::Codex]),
+                            Instant::now(),
+                            cx,
+                        );
+                    });
+                    break;
+                }
+                cx.background_executor().spawn(async {}).await;
+            }
+        })
+        .detach();
+    });
+
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(!CliUpdater::is_running(cx));
+        // Codex became busy before its turn, so only Claude ran.
+        assert_eq!(
+            *ran.lock().unwrap(),
+            vec![(Agent::Claude, UpdateMode::Background)]
+        );
     });
 }
 

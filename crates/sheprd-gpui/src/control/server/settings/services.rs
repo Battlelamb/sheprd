@@ -290,8 +290,18 @@ pub(super) fn cli_updates(cx: &App) -> Response {
     cli_updates_reply(cx)
 }
 
-pub(super) fn run_cli_updates(agent: Option<&str>, cx: &mut App) -> Response {
+pub(super) fn run_cli_updates(caller: &Caller, agent: Option<&str>, cx: &mut App) -> Response {
     use crate::cli_updater::CliUpdater;
+    // Refuse callers running inside an agent pane/terminal or relayed over MCP/Lend
+    // so an agent cannot silently install or replace local CLI binaries without
+    // the person at the machine.
+    if caller.pane_id.is_some() || caller.terminal_id.is_some() || caller.via.is_some() {
+        return Response::error(
+            ErrorCode::Failed,
+            "Agents and relays cannot start CLI updates; run `sheprd update clis run` \
+             from your own shell or update from Settings > Chat > Agents",
+        );
+    }
     if !CliUpdater::snapshot(cx).installed {
         return Response::error(
             ErrorCode::Unsupported,

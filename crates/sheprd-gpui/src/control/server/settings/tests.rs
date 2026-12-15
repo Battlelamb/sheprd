@@ -140,3 +140,39 @@ fn installed_fonts_are_sorted_deduplicated_and_not_filtered_by_face() {
         vec!["Alpha", "Mono", "Zed"]
     );
 }
+
+#[gpui::test]
+fn run_cli_updates_refuses_pane_terminal_and_mcp_callers(cx: &mut gpui::TestAppContext) {
+    use crate::control::protocol::{Caller, ErrorCode, Response, Via};
+    cx.update(|cx| {
+        crate::cli_updater::CliUpdater::install(cx);
+        for caller in [
+            Caller {
+                pane_id: Some("p1".into()),
+                ..Caller::default()
+            },
+            Caller {
+                terminal_id: Some("t1".into()),
+                ..Caller::default()
+            },
+            Caller {
+                via: Some(Via::Mcp {
+                    client: Some("test-agent".into()),
+                }),
+                ..Caller::default()
+            },
+        ] {
+            let reply = super::services::run_cli_updates(&caller, Some("codex"), cx);
+            assert!(
+                matches!(
+                    reply,
+                    Response::Error {
+                        code: ErrorCode::Failed,
+                        ..
+                    }
+                ),
+                "expected refusal for caller {caller:?}, got {reply:?}"
+            );
+        }
+    });
+}

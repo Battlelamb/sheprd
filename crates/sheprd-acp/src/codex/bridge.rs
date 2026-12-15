@@ -27,8 +27,9 @@ enum Pending {
     Skills,
     /// `thread/start` or `thread/resume`, answering `session/new` or `load`.
     Thread(wire::RequestId),
-    /// `turn/start`, answering nothing itself: the turn ends the prompt.
-    Turn,
+    /// A turn ends the prompt. Only an accepted start can name its thread.
+    Turn(Option<String>),
+    SetName,
     /// `turn/steer`, answering the session's steered prompt `prompt`.
     Steer {
         acp: wire::RequestId,
@@ -57,6 +58,8 @@ pub(super) struct Bridge {
     skills: HashSet<String>,
     /// Codex's `model/list`, kept until the thread opens.
     models: Option<Value>,
+    /// Only a fresh, unnamed thread may take its first prompt's title.
+    needs_name: bool,
     next_id: i64,
     next_request: i64,
     opening: Option<Opening>,
@@ -203,6 +206,7 @@ impl Bridge {
             outs.push(self.call("model/list", json!({}), Pending::Models));
         }
         self.cwd.clone_from(&opening.cwd);
+        self.needs_name = opening.resume.is_none() && self.fork.is_none();
         let (method, params) = match &opening.resume {
             Some(thread) => (
                 "thread/resume",
@@ -248,7 +252,15 @@ impl Bridge {
         let mut turn = self.settings.turn();
         turn.insert("threadId".to_owned(), json!(thread));
         turn.insert("input".to_owned(), Value::Array(input));
-        vec![self.call("turn/start", Value::Object(turn), Pending::Turn)]
+        let title = match request
+            .meta
+            .as_mut()
+            .and_then(|meta| meta.remove(crate::codex::PROMPT_TITLE))
+        {
+            Some(Value::String(title)) => Some(title),
+            _ => None,
+        };
+        vec![self.call("turn/start", Value::Object(turn), Pending::Turn(title))]
     }
 
     /// Adds a prompt to the running turn, which Codex reads at its next
@@ -363,8 +375,22 @@ impl Bridge {
                 Err(message) => vec![out::reply(acp, Err(out::failure(message)))],
             },
             Pending::Skills => vec![self.palette(&result.unwrap_or(Value::Null))],
-            Pending::Turn => match result {
-                Ok(started) => self.turn_started(started.pointer("/turn/id")),
+            Pending::SetName => Vec::new(), // Older servers may not support naming.
+            Pending::Turn(title) => match result {
+                Ok(started) => {
+                    let mut outs = self.turn_started(started.pointer("/turn/id"));
+                    if self.needs_name
+                        && let Some(name) = title
+                    {
+                        self.needs_name = false;
+                        outs.push(self.call(
+                            "thread/name/set",
+                            json!({"threadId": self.session(), "name": name}),
+                            Pending::SetName,
+                        ));
+                    }
+                    outs
+                }
                 Err(message) => {
                     self.commands.clear();
                     self.prompt
@@ -427,6 +453,7 @@ impl Bridge {
             }
         }
         self.thread = Some(id.to_owned());
+        self.needs_name &= thread["thread"]["name"].is_null();
         self.commands.clear();
         self.settings = Settings::new(self.models.as_ref().unwrap_or(&Value::Null), thread);
         vec![
@@ -498,6 +525,10 @@ impl Bridge {
         let session = self.session().to_owned();
         let text = |key: &str| params.get(key).and_then(Value::as_str);
         match method {
+            "thread/name/updated" => {
+                self.needs_name = false;
+                Vec::new()
+            }
             "item/agentMessage/delta"
             | "item/reasoning/summaryTextDelta"
             | "item/reasoning/textDelta" => {

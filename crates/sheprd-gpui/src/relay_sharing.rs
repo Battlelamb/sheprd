@@ -28,7 +28,7 @@ use gpui::{App, BorrowAppContext, EntityId, Global};
 use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::fleet::View;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
@@ -50,6 +50,8 @@ struct Link {
     running: bool,
     /// A listen token changed since it took them: offer them again.
     resend: bool,
+    /// What it took carried a listen token.
+    tokens: bool,
 }
 
 impl Link {
@@ -141,10 +143,12 @@ pub(crate) struct RelaySharing {
     /// What each window reached when it last said, by window: each window
     /// reports its own machines, so one is never taken for all of them.
     windows: HashMap<EntityId, Reached>,
-    /// The fleet hosts this computer may reach, by the id Devices gives
-    /// them, as the fleet last said; `None` for one withheld
-    /// ([`fleet_hosts`]), which hears nothing even when a window reaches it.
-    fleet: BTreeMap<String, Option<ConnectTarget>>,
+    /// The fleet hosts this computer may reach, as the fleet last said.
+    fleet: FleetHosts,
+    /// Computers that took a listen token and then left the fleet, by
+    /// name: they keep it until the relay's token changes, so Settings
+    /// says so until the user dismisses it.
+    departed: BTreeSet<String>,
     links: HashMap<String, Link>,
 }
 
@@ -302,20 +306,61 @@ impl RelaySharing {
 
     /// The fleet hosts this computer may reach, as [`fleet_hosts`] reads
     /// them: each hears the relays, opened in a window or not.
-    pub(crate) fn fleet(cx: &mut App, hosts: BTreeMap<String, Option<ConnectTarget>>) {
+    pub(crate) fn fleet(cx: &mut App, hosts: FleetHosts) {
         if !cx.has_global::<Self>() {
             return;
         }
-        let changed = cx.update_global::<Self, _>(|this, _| {
-            if this.fleet == hosts {
-                return false;
-            }
-            this.fleet = hosts;
-            this.forget_unreached(Instant::now());
-            true
-        });
+        let changed = cx.update_global::<Self, _>(|this, _| this.set_fleet(hosts));
         if changed {
             Self::tick(cx);
+        }
+    }
+
+    /// Takes the fleet's hosts; whether they changed. A computer that took
+    /// a listen token and left this same fleet, or is withheld now, is
+    /// noted in [`Self::departed`]: no offer can take the token back, as
+    /// the fleet no longer lets this computer reach it.
+    fn set_fleet(&mut self, hosts: FleetHosts) -> bool {
+        if self.fleet == hosts {
+            return false;
+        }
+        if self.fleet.fleet.is_some() && self.fleet.fleet == hosts.fleet {
+            for (id, target) in &self.fleet.hosts {
+                let still = hosts.hosts.get(id).is_some_and(Option::is_some);
+                let held_token = self.links.get(id).is_some_and(|link| link.tokens);
+                if target.is_some() && !still && held_token {
+                    let name = self
+                        .fleet
+                        .names
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| id.clone());
+                    self.departed.insert(name);
+                }
+            }
+        }
+        self.fleet = hosts;
+        self.forget_unreached(Instant::now());
+        true
+    }
+
+    /// Computers that left the fleet holding a listen token, by name.
+    pub(crate) fn departed(cx: &App) -> Vec<String> {
+        cx.try_global::<Self>()
+            .map(|this| this.departed.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Notes `name` as a computer that left holding a token.
+    #[cfg(test)]
+    pub(crate) fn mark_departed(cx: &mut App, name: &str) {
+        cx.update_global::<Self, _>(|this, _| this.departed.insert(name.to_owned()));
+    }
+
+    /// Settings' Dismiss: the user changed the tokens, or chose not to.
+    pub(crate) fn dismiss_departed(cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.update_global::<Self, _>(|this, _| this.departed.clear());
         }
     }
 
@@ -330,11 +375,12 @@ impl RelaySharing {
             .flat_map(|reached| reached.machines.clone());
         let fleet = self
             .fleet
+            .hosts
             .iter()
             .filter_map(|(id, target)| Some((id.clone(), target.clone()?)));
         // A window's own target for a host wins over the fleet's.
         let mut machines: BTreeMap<_, _> = fleet.chain(windows).collect();
-        machines.retain(|id, _| !matches!(self.fleet.get(id), Some(None)));
+        machines.retain(|id, _| !matches!(self.fleet.hosts.get(id), Some(None)));
         machines
     }
 
@@ -380,18 +426,25 @@ impl RelaySharing {
                     relays: offered,
                 }
                 .offer();
-                sync::share(&target, offer, &AtomicBool::new(false))
+                let tokens = !offer.tokens.is_empty();
+                (tokens, sync::share(&target, offer, &AtomicBool::new(false)))
             });
             let sent = relays.clone();
             cx.spawn(async move |cx| {
-                let answer = task.await;
-                cx.update(|cx| Self::answered(cx, &id, sent, answer));
+                let (tokens, answer) = task.await;
+                cx.update(|cx| Self::answered(cx, &id, sent, tokens, answer));
             })
             .detach();
         }
     }
 
-    fn answered(cx: &mut App, id: &str, sent: Vec<String>, answer: Result<bool, Error>) {
+    fn answered(
+        cx: &mut App,
+        id: &str,
+        sent: Vec<String>,
+        tokens: bool,
+        answer: Result<bool, Error>,
+    ) {
         let shared = match answer {
             Ok(shared) => shared,
             Err(error) => {
@@ -405,6 +458,8 @@ impl RelaySharing {
             };
             link.running = false;
             link.sent = shared.then_some(sent);
+            // Once taken, a token stays there whatever later offers say.
+            link.tokens |= shared && tokens;
             this.relays.as_ref() != link.sent.as_ref() && shared
         });
         // The settings changed while the offer ran: the new list goes now.
@@ -414,34 +469,69 @@ impl RelaySharing {
     }
 }
 
-/// The fleet hosts `view` lets this computer reach, by the id Devices
-/// gives the device the fleet saves for each (`fleet::saved`), so a host
-/// also open in a window is offered once. Listen tokens are secrets: a host
-/// held or flagged, or one a suspended or equivocating member added, is
-/// withheld (`None`) and hears nothing, even through a window.
-pub(crate) fn fleet_hosts(view: Option<&View>) -> BTreeMap<String, Option<ConnectTarget>> {
+/// The fleet hosts this computer may reach, by the id Devices gives each,
+/// in the fleet `fleet`, with their names.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FleetHosts {
+    fleet: Option<String>,
+    /// `None` for a host withheld ([`fleet_hosts`]), which hears nothing
+    /// even when a window reaches it.
+    hosts: BTreeMap<String, Option<ConnectTarget>>,
+    names: BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+impl FleetHosts {
+    /// Hosts in the fleet `fleet`, each named by its id.
+    pub(crate) fn of(
+        fleet: &str,
+        hosts: impl IntoIterator<Item = (String, Option<ConnectTarget>)>,
+    ) -> Self {
+        let hosts: BTreeMap<_, _> = hosts.into_iter().collect();
+        Self {
+            fleet: Some(fleet.to_owned()),
+            names: hosts.keys().map(|id| (id.clone(), id.clone())).collect(),
+            hosts,
+        }
+    }
+}
+
+/// The fleet hosts `view` lets this computer reach, keyed by the id Devices
+/// gives each: the device the fleet saved for it (`fleet::saved`), or the
+/// one a person saved that `covered` names in its place (by fleet device
+/// id), so a host also open in a window is offered once. Listen tokens are
+/// secrets: a host held or flagged, or one a suspended or equivocating
+/// member added, is withheld and hears nothing, even through a window.
+pub(crate) fn fleet_hosts(view: Option<&View>, covered: &BTreeMap<String, String>) -> FleetHosts {
     let Some(view) = view else {
-        return BTreeMap::new();
+        return FleetHosts::default();
     };
     let distrusted =
         |member: &String| view.suspended.contains(member) || view.equivocating.contains(member);
-    view.hosts
-        .iter()
-        .filter_map(|host| {
-            let id = crate::endpoint::saved_endpoint_id(&crate::fleet::saved::device_id(&host.id)?);
-            if host.held || host.flagged || distrusted(&host.added_by) {
-                return Some((id, None));
-            }
-            let target = host.target.clone()?;
-            Some((
-                id,
-                Some(ConnectTarget::Ssh {
-                    target,
-                    session: crate::fleet::saved::SESSION.to_owned(),
-                }),
-            ))
-        })
-        .collect()
+    let mut out = FleetHosts {
+        fleet: Some(view.fleet.clone()),
+        ..FleetHosts::default()
+    };
+    for host in &view.hosts {
+        let Some(device) = crate::fleet::saved::device_id(&host.id) else {
+            continue;
+        };
+        let id = crate::endpoint::saved_endpoint_id(covered.get(&device).unwrap_or(&device));
+        let target = if host.held || host.flagged || distrusted(&host.added_by) {
+            None
+        } else {
+            let Some(target) = host.target.clone() else {
+                continue;
+            };
+            Some(ConnectTarget::Ssh {
+                target,
+                session: crate::fleet::saved::SESSION.to_owned(),
+            })
+        };
+        out.names.insert(id.clone(), host.name.clone());
+        out.hosts.insert(id, target);
+    }
+    out
 }
 
 #[cfg(test)]

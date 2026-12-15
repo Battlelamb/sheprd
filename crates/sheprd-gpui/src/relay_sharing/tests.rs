@@ -269,7 +269,7 @@ fn every_fleet_host_this_computer_may_reach_is_a_machine_to_offer() {
             true,
         ),
     ]);
-    let hosts = fleet_hosts(Some(&view));
+    let hosts = fleet_hosts(Some(&view), &BTreeMap::new()).hosts;
     let id = |c: &str| format!("ssh:{}", c.repeat(32));
     assert_eq!(
         hosts.keys().cloned().collect::<Vec<_>>(),
@@ -281,7 +281,7 @@ fn every_fleet_host_this_computer_may_reach_is_a_machine_to_offer() {
     );
     // Held: withheld, so no window offers it either.
     assert_eq!(hosts[&id("d")], None);
-    assert!(fleet_hosts(None).is_empty());
+    assert!(fleet_hosts(None, &BTreeMap::new()).hosts.is_empty());
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn a_flagged_host_or_one_a_distrusted_member_added_hears_no_token() {
     let mut view = fleet_view(vec![flagged, by_suspended, by_equivocating]);
     view.suspended = vec!["s".into()];
     view.equivocating = vec!["e".into()];
-    let hosts = fleet_hosts(Some(&view));
+    let hosts = fleet_hosts(Some(&view), &BTreeMap::new()).hosts;
     assert_eq!(hosts.len(), 3);
     assert!(hosts.values().all(Option::is_none));
 }
@@ -305,7 +305,7 @@ fn a_flagged_host_or_one_a_distrusted_member_added_hears_no_token() {
 fn a_withheld_fleet_host_hears_nothing_even_open_in_a_window() {
     let now = Instant::now();
     let mut sharing = RelaySharing {
-        fleet: [("ssh:b".to_owned(), None)].into(),
+        fleet: FleetHosts::of("f", [("ssh:b".to_owned(), None)]),
         ..RelaySharing::default()
     };
     sharing
@@ -319,7 +319,10 @@ fn a_withheld_fleet_host_hears_nothing_even_open_in_a_window() {
 fn a_fleet_host_no_window_opened_is_offered_the_relays() {
     let now = Instant::now();
     let mut sharing = RelaySharing {
-        fleet: [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))].into(),
+        fleet: FleetHosts::of(
+            "f",
+            [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))],
+        ),
         ..RelaySharing::default()
     };
     sharing
@@ -339,7 +342,10 @@ fn a_fleet_host_no_window_opened_is_offered_the_relays() {
 fn a_window_s_target_for_a_fleet_host_wins() {
     let now = Instant::now();
     let mut sharing = RelaySharing {
-        fleet: [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))].into(),
+        fleet: FleetHosts::of(
+            "f",
+            [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))],
+        ),
         ..RelaySharing::default()
     };
     sharing
@@ -352,19 +358,101 @@ fn a_window_s_target_for_a_fleet_host_wins() {
 fn a_host_that_joins_the_fleet_is_offered_at_once(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         cx.set_global(RelaySharing::default());
-        let hosts: BTreeMap<String, Option<ConnectTarget>> =
-            [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))].into();
+        let hosts = FleetHosts::of(
+            "f",
+            [("ssh:b".to_owned(), Some(target("penso@r-b.sheprd.invalid")))],
+        );
         RelaySharing::fleet(cx, hosts.clone());
         assert_eq!(cx.global::<RelaySharing>().fleet, hosts);
         // Leaving the fleet forgets its hosts and their links.
         cx.update_global::<RelaySharing, _>(|this, _| {
             this.links.insert("ssh:b".into(), Link::default());
         });
-        RelaySharing::fleet(cx, BTreeMap::new());
+        RelaySharing::fleet(cx, FleetHosts::default());
         let sharing = cx.global::<RelaySharing>();
-        assert!(sharing.fleet.is_empty());
+        assert!(sharing.fleet.hosts.is_empty());
         assert!(!sharing.links.contains_key("ssh:b"));
     });
+}
+
+#[test]
+fn a_fleet_host_a_saved_device_covers_is_offered_under_that_device() {
+    let view = fleet_view(vec![fleet_host(
+        &"b".repeat(64),
+        Some("penso@r-0123456789abcdef.sheprd.invalid"),
+        false,
+    )]);
+    let covered = [("b".repeat(32), "mine".to_owned())].into();
+    let hosts = fleet_hosts(Some(&view), &covered).hosts;
+    assert_eq!(hosts.keys().cloned().collect::<Vec<_>>(), ["ssh:mine"]);
+    // Open in a window under that device, it is offered once, there.
+    let now = Instant::now();
+    let mut sharing = RelaySharing {
+        fleet: fleet_hosts(Some(&view), &covered),
+        ..RelaySharing::default()
+    };
+    sharing
+        .windows
+        .insert(EntityId::from(1_u64), reached(&["ssh:mine"], now));
+    let machines = sharing.machines(now);
+    assert_eq!(machines.keys().collect::<Vec<_>>(), ["ssh:mine"]);
+    assert_eq!(machines["ssh:mine"], target("ssh:mine"));
+}
+
+fn took_token() -> Link {
+    Link {
+        sent: Some(relays(&["https://relay.example.org"])),
+        tokens: true,
+        ..Link::default()
+    }
+}
+
+#[test]
+fn a_computer_that_took_a_token_and_left_the_fleet_is_reported() {
+    let reach = |ids: &[&str]| {
+        FleetHosts::of(
+            "f",
+            ids.iter().map(|id| ((*id).to_owned(), Some(target(id)))),
+        )
+    };
+    let mut sharing = RelaySharing::default();
+    sharing.set_fleet(reach(&["ssh:a", "ssh:b", "ssh:c"]));
+    sharing.links.insert("ssh:a".into(), took_token());
+    // Took the relays, but no token went with them.
+    sharing.links.insert(
+        "ssh:b".into(),
+        Link {
+            tokens: false,
+            ..took_token()
+        },
+    );
+    sharing.set_fleet(reach(&[]));
+    assert_eq!(sharing.departed.iter().collect::<Vec<_>>(), ["ssh:a"]);
+}
+
+#[test]
+fn a_computer_withheld_after_taking_a_token_is_reported() {
+    let mut sharing = RelaySharing::default();
+    sharing.set_fleet(FleetHosts::of(
+        "f",
+        [("ssh:a".to_owned(), Some(target("a")))],
+    ));
+    sharing.links.insert("ssh:a".into(), took_token());
+    sharing.set_fleet(FleetHosts::of("f", [("ssh:a".to_owned(), None)]));
+    assert_eq!(sharing.departed.len(), 1);
+}
+
+#[test]
+fn leaving_the_fleet_oneself_reports_no_one() {
+    let mut sharing = RelaySharing::default();
+    sharing.set_fleet(FleetHosts::of(
+        "f",
+        [("ssh:a".to_owned(), Some(target("a")))],
+    ));
+    sharing.links.insert("ssh:a".into(), took_token());
+    // This computer is in no fleet now: its other computers did not leave.
+    sharing.set_fleet(FleetHosts::default());
+    assert!(sharing.departed.is_empty());
 }
 
 #[test]
@@ -373,12 +461,14 @@ fn progress_counts_who_took_the_current_list_and_who_is_being_offered() {
     let list = relays(&["https://relay.example.org"]);
     let mut sharing = RelaySharing {
         relays: Some(list.clone()),
-        fleet: [
-            ("ssh:a".to_owned(), Some(target("a"))),
-            ("ssh:b".to_owned(), Some(target("b"))),
-            ("ssh:c".to_owned(), Some(target("c"))),
-        ]
-        .into(),
+        fleet: FleetHosts::of(
+            "f",
+            [
+                ("ssh:a".to_owned(), Some(target("a"))),
+                ("ssh:b".to_owned(), Some(target("b"))),
+                ("ssh:c".to_owned(), Some(target("c"))),
+            ],
+        ),
         ..RelaySharing::default()
     };
     let link = |sent: Option<Vec<String>>, running| Link {
@@ -413,7 +503,7 @@ fn share_now_offers_every_machine_again_even_one_that_took_them() {
     let list = relays(&["https://relay.example.org"]);
     let mut sharing = RelaySharing {
         relays: Some(list.clone()),
-        fleet: [("ssh:a".to_owned(), Some(target("a")))].into(),
+        fleet: FleetHosts::of("f", [("ssh:a".to_owned(), Some(target("a")))]),
         ..RelaySharing::default()
     };
     sharing

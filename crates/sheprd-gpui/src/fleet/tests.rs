@@ -440,6 +440,12 @@ fn fleet_plan_drops_already_missing_saved_profiles_without_forgetting_them() {
         plan.forget
     );
     assert_eq!(plan.kept, BTreeSet::from(["still-here".to_owned()]));
+    // The host a person's own device stands for is named, so relay sharing
+    // offers it once, under that device.
+    assert_eq!(
+        plan.covered,
+        BTreeMap::from([("covered-gone".to_owned(), "ts-1".to_owned())])
+    );
 }
 
 #[test]

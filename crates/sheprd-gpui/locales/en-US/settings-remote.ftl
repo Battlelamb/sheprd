@@ -77,6 +77,13 @@ settings-remote-relay-share-took = { $took } of { $machines } { $machines ->
     [one] computer listens
    *[other] computers listen
 } on these relays, with their listen tokens. Your fleet's computers get them as soon as they join.
+settings-remote-relay-departed = Change your private relays' tokens
+settings-remote-relay-departed-dismiss = Dismiss
+# $computers names the computers that left the fleet, joined with commas; $count is how many.
+settings-remote-relay-departed-note = { $computers } left your fleet but { $count ->
+    [one] still holds
+   *[other] still hold
+} your private relays' listen tokens. Change the token on each private relay, then enter the new one with Token here: the relay shuts the old one out, and your fleet gets the new one.
 settings-remote-relay-add = Add a relay
 settings-remote-relay-add-note = The address of a relay you run. Adding or removing one restarts the daemon.
 settings-remote-relay-add-button = Add

@@ -490,11 +490,8 @@ impl Fleet {
                     Self::read_joins(cx);
                 }
                 if changed {
+                    // Then relay sharing hears the fleet's hosts.
                     saved::keep(cx);
-                    // Each host the fleet lets this computer reach hears
-                    // its relays and their listen tokens.
-                    let hosts = crate::relay_sharing::fleet_hosts(Self::view(cx));
-                    crate::relay_sharing::RelaySharing::fleet(cx, hosts);
                     Self::tick(cx);
                 }
                 cx.refresh_windows();

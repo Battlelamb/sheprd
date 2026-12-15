@@ -437,6 +437,7 @@ impl SettingsWindow {
                 .children(rows)
                 .children(token_row)
                 .child(self.relay_share_row(cx))
+                .children(self.relay_departed_row(cx))
                 .child(
                     ui::row(theme, "remote-relay-add", fl!("settings-remote-relay-add"))
                         .description(if self.remote.relay_invalid {

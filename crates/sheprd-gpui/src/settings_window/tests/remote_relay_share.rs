@@ -4,7 +4,7 @@
 use super::remote_control::{click, draw, page};
 use super::*;
 use crate::{
-    relay_sharing::{Progress, RelaySharing},
+    relay_sharing::{FleetHosts, Progress, RelaySharing},
     settings_window::pages::remote_control::share_line,
 };
 use sheprd_client::ConnectTarget;
@@ -36,14 +36,16 @@ fn share_now_offers_every_fleet_host_again(cx: &mut TestAppContext) {
         // The settings are not read in this test, so nothing is sent.
         RelaySharing::fleet(
             cx,
-            [(
-                "ssh:home".to_owned(),
-                Some(ConnectTarget::Ssh {
-                    target: "penso@r-0123456789abcdef.sheprd.invalid".into(),
-                    session: "default".into(),
-                }),
-            )]
-            .into(),
+            FleetHosts::of(
+                "f",
+                [(
+                    "ssh:home".to_owned(),
+                    Some(ConnectTarget::Ssh {
+                        target: "penso@r-0123456789abcdef.sheprd.invalid".into(),
+                        session: "default".into(),
+                    }),
+                )],
+            ),
         );
     });
     view.update(cx, |view, cx| {
@@ -55,4 +57,22 @@ fn share_now_offers_every_fleet_host_again(cx: &mut TestAppContext) {
     assert!(!cx.update(|_, cx| RelaySharing::resending(cx, "ssh:home")));
     click(cx, "remote-relay-share-button");
     assert!(cx.update(|_, cx| RelaySharing::resending(cx, "ssh:home")));
+}
+
+#[gpui::test]
+fn a_computer_that_left_with_a_token_is_named_until_dismissed(cx: &mut TestAppContext) {
+    let (view, cx, _) = page(cx);
+    cx.update(|_, cx| {
+        cx.set_global(RelaySharing::default());
+        RelaySharing::mark_departed(cx, "studio");
+    });
+    view.update(cx, |view, cx| {
+        view.config.remote.relays = Some(vec!["https://relay.example.org".into()]);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("remote-relay-departed").is_some());
+    click(cx, "remote-relay-departed-dismiss");
+    assert!(cx.debug_bounds("remote-relay-departed").is_none());
+    assert!(cx.update(|_, cx| RelaySharing::departed(cx).is_empty()));
 }

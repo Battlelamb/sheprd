@@ -67,4 +67,44 @@ impl SettingsWindow {
         .description(share_line(progress))
         .control(button)
     }
+
+    /// Computers that left the fleet holding a listen token: only changing
+    /// the relay's token shuts them out, so the page says so until the user
+    /// dismisses it.
+    pub(super) fn relay_departed_row(&self, cx: &mut Context<Self>) -> Option<ui::Row> {
+        let departed = RelaySharing::departed(cx);
+        if departed.is_empty() {
+            return None;
+        }
+        let theme = &self.theme;
+        let names = departed
+            .iter()
+            .map(|name| crate::notifications::safe_text(name, 64))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let dismiss = ui::button(
+            theme,
+            "remote-relay-departed-dismiss",
+            fl!("settings-remote-relay-departed-dismiss"),
+            true,
+        )
+        .on_click(cx.listener(|_, _, _, cx| {
+            RelaySharing::dismiss_departed(cx);
+            cx.notify();
+        }));
+        Some(
+            ui::row(
+                theme,
+                "remote-relay-departed",
+                fl!("settings-remote-relay-departed"),
+            )
+            .dot(theme.ink(theme.palette[3]))
+            .description(fl!(
+                "settings-remote-relay-departed-note",
+                computers = names,
+                count = departed.len()
+            ))
+            .control(dismiss),
+        )
+    }
 }

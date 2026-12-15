@@ -40,7 +40,7 @@ final class HomeRowContent {
         var pill: Pill?
         var tags: [String] = []
         /// What VoiceOver reads for the whole row.
-        var accessibility: String
+        var accessibility = ""
         /// The title and preview are an agent's Markdown (`RowMarkdown`),
         /// not a terminal's screen.
         var markdown = false
@@ -165,15 +165,10 @@ final class HomeRowContent {
         var face = Face(
             title: title, unread: item.unread, rail: line.rail, dashedRail: line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
-            detailPrimary: item.unread, pill: pill, tags: tags,
-            accessibility: spoken(
-                unread: item.unread, title: RowMarkdown.plain(title), status: line.spoken, drafted: item.drafted,
-                lastAnswer: trailing == .none ? nil : item.lastAnswer,
-                detail: RowMarkdown.plain(detail), place: place, pill: pill, tags: tags
-            ),
-            markdown: true
+            detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
         )
         luau?.bind(&face, terminal: false)
+        face.accessibility = spoken(face, status: line.spoken, lastAnswer: item.lastAnswer)
         let close = CloseTarget.chat(item.key, title: item.chat.title)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: .chat(item.key, title: item.chat.title), read: row.readTarget,
@@ -193,14 +188,10 @@ final class HomeRowContent {
         var face = Face(
             title: item.title, unread: item.unread, rail: rail,
             trailing: trailing, symbol: terminalSymbol, detail: detail, place: place,
-            detailPrimary: item.unread, pill: pill, tags: tags,
-            accessibility: spoken(
-                unread: item.unread, title: item.title, status: rail?.label, drafted: false,
-                lastAnswer: trailing == .none ? nil : item.changed,
-                detail: String(localized: "Terminal: \(detail)"), place: place, pill: pill, tags: tags
-            )
+            detailPrimary: item.unread, pill: pill, tags: tags
         )
         luau?.bind(&face, terminal: true)
+        face.accessibility = spoken(face, status: rail?.label, lastAnswer: item.changed)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: item.route, read: row.readTarget, favorite: row.favoriteTarget,
             close: item.closeTarget, summarize: nil, card: nil
@@ -222,26 +213,24 @@ final class HomeRowContent {
         }
     }
 
-    private static func spoken(
-        unread: Bool, title: String, status: String?, drafted: Bool, lastAnswer: Date?,
-        detail: String, place: [Part], pill: Pill?, tags: [String]
-    ) -> String {
+    /// Use the final layout so VoiceOver follows edited text and omitted footer slots.
+    private static func spoken(_ face: Face, status: String?, lastAnswer: Date?) -> String {
         var words: [String] = []
-        if unread { words.append(String(localized: "Unread")) }
-        words.append(title)
+        if face.unread { words.append(String(localized: "Unread")) }
+        words.append(face.markdown ? RowMarkdown.plain(face.title) : face.title)
         if let status { words.append(status) }
-        if drafted { words.append(String(localized: "Draft not sent")) }
-        if let lastAnswer {
+        if face.drafted { words.append(String(localized: "Draft not sent")) }
+        if face.trailing != .none, let lastAnswer {
             words.append(String(localized: "Last answered \(lastAnswer.formatted(.relative(presentation: .named)))"))
         }
-        words.append(detail)
-        if !place.isEmpty { words.append(place.map(\.text).joined(separator: ", ")) }
-        switch pill {
+        words.append(face.markdown ? RowMarkdown.plain(face.detail) : String(localized: "Terminal: \(face.detail)"))
+        if !face.place.isEmpty { words.append(face.place.map(\.text).joined(separator: ", ")) }
+        switch face.pill {
         case let .pullRequest(number, tone)?: words.append(String(localized: "Pull request \(number), \(tone.label)"))
         case .unopened?: words.append(String(localized: "No pull request"))
         case nil: break
         }
-        words += tags
+        words += face.tags
         return words.joined(separator: ", ")
     }
 

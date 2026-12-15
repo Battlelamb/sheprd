@@ -194,6 +194,47 @@ final class HomeListTests: XCTestCase {
     }
 
     #if DEBUG
+    func testVoiceOverUsesBoundChatAndTerminalTextAndOmitsHiddenFooter() async throws {
+        let folder = try XCTUnwrap(LuauLive.bundled("agents"))
+        var source = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
+            .replacingOccurrences(of: "{title}", with: "Edited {title}")
+            .replacingOccurrences(of: "{detail}", with: "Preview {detail}")
+        for slot in ["workspace", "host", "pull", "label"] {
+            source = source.replacingOccurrences(of: "{\(slot)}", with: "")
+        }
+        let luau = LuauAgents(preparation: .init(cache: nil))
+        let problem = await luau.preparation.reload(overlay: source)
+        XCTAssertNil(problem)
+
+        var workspace = try terminalWorkspace()
+        workspace.label = "HiddenWorkspace"
+        workspace.labels = ["HiddenTag"]
+        workspace.unopenedCommits = 1
+        var computer = DemoData.studio
+        computer.name = "HiddenComputer"
+        let chat = try XCTUnwrap(rows().compactMap { row -> Home.ChatRow? in
+            if case let .chat(item) = row, item.question == nil { item.chat } else { nil }
+        }.first)
+        let terminal = try XCTUnwrap(workspace.terminals.first)
+        let sample: [HomeRow] = [
+            .chat(ChatItem(computer: computer, workspace: workspace, chat: chat)),
+            .agent(TerminalItem(computer: computer, workspace: workspace, terminal: terminal)),
+        ]
+        for row in sample {
+            func label(_ engine: LuauAgents?) -> String {
+                HomeRowContent.make(row, grouped: false, showsComputer: true, pullRequest: nil, now: now, luau: engine).face.accessibility
+            }
+            let native = label(nil)
+            let edited = label(luau)
+            XCTAssertTrue(edited.contains("Edited "))
+            XCTAssertTrue(edited.contains("Preview "))
+            for hidden in [workspace.label, computer.name, "HiddenTag", String(localized: "No pull request")] {
+                XCTAssertTrue(native.contains(hidden), hidden)
+                XCTAssertFalse(edited.contains(hidden), hidden)
+            }
+        }
+    }
+
     func testChangesToAnyTemplateVariantInvalidateNativeRows() async throws {
         let folder = try XCTUnwrap(LuauLive.bundled("agents"))
         let source = try String(contentsOf: folder.appending(path: "main.luau"), encoding: .utf8)
@@ -244,6 +285,12 @@ final class HomeListTests: XCTestCase {
         XCTAssertFalse(second.luau?.cacheHit ?? true)
         second.luau = nil
         LuauLive.shared.agents = luau
+
+        let missingFooter = script.replacingOccurrences(of: #"key = "footer""#, with: #"key = "other""#)
+        let rejected = await LuauLive.shared.apply(screen: screen, files: ["main.luau": missingFooter])
+        XCTAssertTrue(rejected.shown)
+        XCTAssertTrue(rejected.problems.contains { $0.contains("org.sheprd.agents.v1") })
+        XCTAssertEqual(state(builder, sample).contents[item.id]?.face, item.face)
 
         let broken = await LuauLive.shared.apply(screen: screen, files: ["main.luau": "return mod {"])
         XCTAssertFalse(broken.problems.isEmpty)
@@ -547,7 +594,7 @@ final class HomeListTests: XCTestCase {
         XCTAssertEqual(listed(), source.rows.count)
     }
 
-    func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {
+    private func terminalWorkspace() throws -> Home.Workspace {
         // The demo can contain only plain shells. Supply the detected agent this test needs.
         let json = """
         {"id":"w1","label":"app","cwd":"/tmp/app","chats":[],"terminals":[
@@ -555,7 +602,11 @@ final class HomeListTests: XCTestCase {
              "agent":{"name":"claude","status":"working","pane":"p1","title":"Run suite","preview":"14 passed"}}
         ]}
         """
-        let workspace = try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+        return try JSONDecoder().decode(Home.Workspace.self, from: Data(json.utf8))
+    }
+
+    func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {
+        let workspace = try terminalWorkspace()
         let named = try XCTUnwrap(workspace.terminals.first)
 
         // Custom tab name stays visible alongside screen preview when grouped under workspace.

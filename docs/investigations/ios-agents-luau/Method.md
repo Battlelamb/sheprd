@@ -42,10 +42,18 @@ with moonswift `bf66613644a384229b3574ae96afa04b45ddb58b`.
 December 14 used an Apple M4 Max, Xcode 27.2, arm64 iPhone 17 simulator,
 iOS 27.2 and [Moonframe 8977dba1](https://github.com/moonframehq/moonframe/commit/8977dba15bd58753c8c38de5b33b2e4dad861027).
 The AM session and PM baseline used [Sheprd 25ed0409c](https://github.com/sheprd-labs/sheprd/commit/25ed0409c79ed53c3ae4cd3fc1089e4394d49c9c).
-The PM candidate added the local `layoutRevision` changes on that base.
-[Sources.sha256](Sources.sha256) identifies the candidate's four changed
-app files and bundled Luau view. Verify from the repo root with
-`shasum -a 256 -c docs/investigations/ios-agents-luau/Sources.sha256`.
+The PM candidate added the `layoutRevision` changes on that base, recorded in
+[Sheprd 5ebfaf717](https://github.com/sheprd-labs/sheprd/commit/5ebfaf7174f48edd96ff660962cd489d0fd08851).
+[Sources.sha256](Sources.sha256) identifies the four changed app files and
+bundled Luau view at measurement time, before the VoiceOver fix. From the
+repo root, verify those exact files without changing the checkout.
+
+```sh
+while read -r digest path; do
+  actual=$(git show "5ebfaf717:$path" | shasum -a 256 | cut -d ' ' -f 1)
+  test "$actual" = "$digest" || exit 1
+done < docs/investigations/ios-agents-luau/Sources.sha256
+```
 
 ### Build differences
 

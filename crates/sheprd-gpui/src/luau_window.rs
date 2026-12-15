@@ -267,6 +267,16 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
         .or_else(|| flag("toggle_merge_hosts").map(|_| Action::ToggleMergeHosts))
+        .or_else(|| {
+            text("set_merge_hosts")
+                .and_then(|mode| match mode.as_str() {
+                    "by_host" => Some(crate::config::MergeHosts::ByHost),
+                    "merged" => Some(crate::config::MergeHosts::Merged),
+                    "hide_host" => Some(crate::config::MergeHosts::HideHost),
+                    _ => None,
+                })
+                .map(Action::SetMergeHosts)
+        })
         .or_else(|| flag("three_pane").map(Action::SetThreePane))
         .or_else(|| {
             text("reveal_workspace").map(|workspace| Action::RevealWorkspace {
@@ -539,6 +549,11 @@ impl SheprdRegion {
             Some("activity") => Some(Region::ActivityBar),
             Some("activity_editor") => Some(Region::ActivityBarWithEditor),
             Some("worktree_listing") => Some(Region::WorktreeListing),
+            Some("worktrees")
+                if init.props().get("hosted_header").and_then(Data::as_bool) == Some(true) =>
+            {
+                Some(Region::WorktreesHostedHeader)
+            }
             Some("worktrees") => Some(Region::Worktrees),
             Some("agents") => Some(Region::Agents),
             Some("sidebar_actions") => Some(Region::SidebarActions),

@@ -39,6 +39,7 @@ pub(super) struct SpacesFrame {
     pub(super) headed: bool,
     pub(super) searchable: bool,
     pub(super) tree_search: bool,
+    pub(super) hosted_header: bool,
     pub(super) look: SidebarLook,
 }
 
@@ -67,33 +68,34 @@ impl SheprdWindow {
     ) -> Div {
         let font = &self.config.sidebar;
         let theme = &self.theme;
-        let actions = if self.spaces_actions_in_title(window) {
+        let actions = if frame.hosted_header || self.spaces_actions_in_title(window) {
             None
         } else {
             self.sidebar_heading_buttons(frame.look, cx)
         };
-        let toolbar = (!frame.searchable || actions.is_some()).then(|| {
-            let tree = frame
-                .tree_search
-                .then(|| self.search_heading(Heading::DeviceTree, frame.look, window, cx))
-                .flatten();
-            let label = tree.unwrap_or_else(|| {
-                let (key, label) = if frame.devices {
-                    ("devices", fl!("sidebar-header-devices"))
-                } else if frame.searchable {
-                    ("spaces-actions", fl!("sidebar-header-spaces"))
-                } else {
-                    ("spaces", fl!("sidebar-header-spaces"))
-                };
-                header(key, &label, font, theme, frame.look).overflow_hidden()
+        let toolbar =
+            (!frame.hosted_header && (!frame.searchable || actions.is_some())).then(|| {
+                let tree = frame
+                    .tree_search
+                    .then(|| self.search_heading(Heading::DeviceTree, frame.look, window, cx))
+                    .flatten();
+                let label = tree.unwrap_or_else(|| {
+                    let (key, label) = if frame.devices {
+                        ("devices", fl!("sidebar-header-devices"))
+                    } else if frame.searchable {
+                        ("spaces-actions", fl!("sidebar-header-spaces"))
+                    } else {
+                        ("spaces", fl!("sidebar-header-spaces"))
+                    };
+                    header(key, &label, font, theme, frame.look).overflow_hidden()
+                });
+                div()
+                    .row()
+                    .items_center()
+                    .flex_none()
+                    .child(label.flex_1().min_w_0())
+                    .children(actions)
             });
-            div()
-                .row()
-                .items_center()
-                .flex_none()
-                .child(label.flex_1().min_w_0())
-                .children(actions)
-        });
         div()
             .debug_selector(|| "spaces-section".into())
             .flex()

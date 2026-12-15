@@ -58,6 +58,22 @@ fn a_row_on_another_device_names_it() {
         action(&Data::map([("fold_all", true.into())])),
         Some(Action::FoldAll(true))
     );
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "by_host".into())])),
+        Some(Action::SetMergeHosts(crate::config::MergeHosts::ByHost))
+    );
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "merged".into())])),
+        Some(Action::SetMergeHosts(crate::config::MergeHosts::Merged))
+    );
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "hide_host".into())])),
+        Some(Action::SetMergeHosts(crate::config::MergeHosts::HideHost))
+    );
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "unknown".into())])),
+        None
+    );
     // A device's menu needs the device.
     assert_eq!(action(&Data::map([("menu", "device".into())])), None);
 }

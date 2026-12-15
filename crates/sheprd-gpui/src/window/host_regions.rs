@@ -18,6 +18,9 @@ pub enum Region {
     Build,
     SidebarActions,
     Worktrees,
+    /// Native workspaces list mounted beneath a Moonframe layout header that
+    /// already draws the view switcher, grouping controls, and sidebar toggle.
+    WorktreesHostedHeader,
     /// Search and virtualized results inside the new worktree dialog.
     WorktreeListing,
     Agents,
@@ -58,6 +61,7 @@ impl Region {
                 | Self::ActivityBarWithEditor
                 | Self::SidebarActions
                 | Self::Worktrees
+                | Self::WorktreesHostedHeader
                 | Self::Agents
                 | Self::Devices
                 | Self::Sidebar
@@ -210,7 +214,7 @@ impl SheprdWindow {
                 .sidebar_list_root()
                 .child(self.render_device_footer(cx))
                 .into_any_element(),
-            Region::Worktrees | Region::Agents => {
+            Region::Worktrees | Region::WorktreesHostedHeader | Region::Agents => {
                 let indicators = self.sidebar_view.read(cx).indicators();
                 let width = self.expanded_sidebar_width(window);
                 let root = self.sidebar_list_root().relative();
@@ -218,7 +222,15 @@ impl SheprdWindow {
                     root.child(self.render_agent_section(indicators, width, window, cx))
                         .into_any_element()
                 } else {
-                    let (list, drag) = self.sidebar_worktrees(indicators, width, window, cx);
+                    let hosted_header =
+                        region == Region::WorktreesHostedHeader && self.activity_bar_leads();
+                    let (list, drag) = self.sidebar_worktrees_with_header(
+                        indicators,
+                        width,
+                        hosted_header,
+                        window,
+                        cx,
+                    );
                     root.child(list).child(drag).into_any_element()
                 }
             }

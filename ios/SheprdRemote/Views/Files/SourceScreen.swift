@@ -310,8 +310,9 @@ struct SourceScreen: View {
         anchor = nil
         if file.path == target.path, let n = target.line, n > 0, n <= rows.count {
             if target.expected == nil || target.expected == rows[n - 1] {
-                selection = n...n
-                anchor = n
+                let end = target.endLine.map { min(max($0, n), rows.count) } ?? n
+                selection = n...end
+                anchor = end == n ? n : nil
             } else { message = "Source changed. Select the current lines." }
         }
     }

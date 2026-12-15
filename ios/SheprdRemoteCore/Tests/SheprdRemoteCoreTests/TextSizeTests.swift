@@ -98,6 +98,18 @@ import Testing
         #expect(styled.runs.compactMap(\.link).map(\.absoluteString) == ["https://x.dev", "sheprd://workspace/wF9"])
     }
 
+    @Test func boldAndLocalFileLinksStayLinksWhileRemoteFileHostsAreStripped() {
+        let styled = InlineMarkdown.attributed(
+            "**[home.rs](file:///Users/penso/repo/home.rs#L234-L305) & [view.rs](file:///Users/penso/repo/view.rs#L555-L565)** [smb](file://other-host/share/a.rs) [js](javascript:alert(1))"
+        )
+        #expect(
+            styled.runs.compactMap(\.link).map(\.absoluteString) == [
+                "file:///Users/penso/repo/home.rs#L234-L305",
+                "file:///Users/penso/repo/view.rs#L555-L565",
+            ]
+        )
+    }
+
     @Test func largerStepsReadHeavier() {
         #expect(TextSize.small.scale < 1 && !TextSize.small.heavy)
         #expect([TextSize.big, .huge, .giant].map(\.scale) == [1.35, 2, 3])

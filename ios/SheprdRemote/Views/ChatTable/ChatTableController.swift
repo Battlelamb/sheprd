@@ -798,7 +798,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 .environment(\.sendChatReply, replyAction)
                 .environment(\.chatPane, pane)
                 .environment(\.chatPictures, pictures)
-                .opensScreenLinks(on: device)
+                .opensScreenLinks(on: device, pane: pane.pane)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
                 .environment(model)
         }

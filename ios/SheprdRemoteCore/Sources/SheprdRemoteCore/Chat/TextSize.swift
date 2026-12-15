@@ -59,9 +59,9 @@ public enum InlineMarkdown {
 
     /// `text` as inline Markdown, with each sized run marked by a
     /// `TextSizeAttribute`. Agent text is untrusted: only `http` and `https`
-    /// links stay links, and `ScreenLink`s, which only show a screen of the
-    /// chat's own computer, so transcript text can never follow the app's
-    /// own scheme.
+    /// links, `ScreenLink`s (screens of the chat's own computer), and
+    /// `FileLink`s (resolved inside the computer's open workspaces on tap)
+    /// stay links, so transcript text can never follow arbitrary schemes.
     public static func attributed(_ text: String) -> AttributedString {
         if (text.hasPrefix("https://") || text.hasPrefix("sheprd://file/")),
            text.utf8.count <= 8192, !text.contains(where: \.isWhitespace),
@@ -78,7 +78,9 @@ public enum InlineMarkdown {
         )) ?? AttributedString(marked)
         var styled = sized(parsed)
         for run in styled.runs {
-            if let link = run.link, !schemes.contains(link.scheme?.lowercased() ?? "") {
+            if let link = run.link,
+               !schemes.contains(link.scheme?.lowercased() ?? ""),
+               FileLink.parse(link) == nil {
                 styled[run.range].link = nil
             }
         }

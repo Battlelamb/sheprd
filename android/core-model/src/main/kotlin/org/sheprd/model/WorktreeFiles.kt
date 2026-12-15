@@ -22,6 +22,7 @@ data class FileQuery(
 @Serializable
 data class FileAnswer(
     val checkout: String,
+    val root: String? = null,
     val entries: List<Entry>,
     val more: Boolean,
     val partial: Boolean,

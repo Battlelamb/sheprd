@@ -74,6 +74,8 @@ pub(crate) struct Request {
 #[derive(Serialize, Default)]
 pub(crate) struct Reply {
     checkout: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root: Option<String>,
     entries: Vec<Entry>,
     more: bool,
     partial: bool,
@@ -203,7 +205,7 @@ fn serve(
     validate()?;
     let mut reply = Reply::default();
     match req.action {
-        Action::Probe => {}
+        Action::Probe => reply.root = root.to_str().map(str::to_owned),
         Action::List | Action::Name | Action::Content => browse(&root, &dir, req, &mut reply)?,
         Action::Video => {
             let (file, size) = disk::video(&dir, &req.path)?;

@@ -27,6 +27,7 @@ struct FileAnswer: Decodable, Sendable {
         let snippet: String?
     }
     let checkout: String
+    let root: String?
     let entries: [Entry]
     let more: Bool
     let partial: Bool

@@ -1,29 +1,28 @@
 //! Unified cross-host, cross-backend workspace tree for the classic sidebar
-//! when `[sidebar] merge_hosts = true` and more than one host is configured.
+//! when `[sidebar] merge_hosts` is `Merged` or `HideHost` and more than one
+//! host is configured.
 //!
 //! Groups all visible hosts' workspaces (Herdr 1, Herdr 2, tmux) under unique
 //! projects matched by normalized git remote (or repo name fallback).
 
+mod plan;
+
+use self::plan::MergedPlan;
 use super::{
     super::{
         agents::Indicators,
         cell::{Cell, RowContext, RowData, WorkspaceRow},
         layout::SidebarLook,
         line_height,
-        merged_hosts::{MergedProjectMeta, WorkspaceEntry, resolve_merged_projects},
+        merged_hosts::MergedProjectMeta,
         repository,
         row::{RowBadge, RowIcon, RowTree, shared_mark::SharedMark},
         scaled,
-        workspaces::{
-            workspace_badge_with_saved_pr, workspace_entries, workspace_label, workspace_note,
-        },
+        workspaces::{workspace_badge_with_saved_pr, workspace_label, workspace_note},
     },
     *,
 };
-use crate::{
-    config::corners, endpoint::Endpoint, session_model::Sessions,
-    window::backend_label::WorkspaceBackend,
-};
+use crate::{config::corners, session_model::Sessions};
 use std::collections::{HashMap, HashSet};
 
 /// Prepared inputs for rendering the merged project tree.
@@ -34,65 +33,6 @@ pub(super) struct MergedRenderArgs<'a> {
     pub(super) rows: &'static dyn super::super::cell::RowLayout,
     pub(super) menu_target: Option<&'a str>,
     pub(super) nested_agents: bool,
-}
-
-/// One host (or host + backend) sub-group under a merged project header.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ProjectSubgroup {
-    /// Stable suffix for element IDs, debug selectors, and fold keys.
-    id: String,
-    /// Compact label drawn on the sub-header (`"Local · H1"`, `"studio"`, `"H2"`, …).
-    label: String,
-    /// Position of the owning host in `hosts`.
-    host_pos: usize,
-    /// Indices into `flat_refs` / `resolved` in first-seen order.
-    indices: Vec<usize>,
-}
-
-/// Partitions a multi-workspace project's entries into host / backend sub-groups
-/// in first-seen order when the project spans more than one host or backend.
-/// Returns an empty vector when every worktree shares one host and one backend,
-/// so the caller renders them directly beneath the project header.
-fn project_subgroups(
-    indices: &[usize],
-    multi_host: bool,
-    multi_backend: bool,
-    mut describe: impl FnMut(usize) -> (usize, String, String, WorkspaceBackend),
-) -> Vec<ProjectSubgroup> {
-    if !multi_host && !multi_backend {
-        return Vec::new();
-    }
-    let mut order: Vec<String> = Vec::new();
-    let mut by_key: HashMap<String, ProjectSubgroup> = HashMap::new();
-    for &flat_idx in indices {
-        let (host_pos, endpoint_id, endpoint_label, backend) = describe(flat_idx);
-        let (id, label) = match (multi_host, multi_backend) {
-            (true, true) => (
-                format!("{endpoint_id}:{}", backend.name()),
-                format!("{endpoint_label} · {}", backend.short_label()),
-            ),
-            (true, false) => (endpoint_id, endpoint_label),
-            (false, true) => (
-                format!("{endpoint_id}:{}", backend.name()),
-                backend.short_label().to_owned(),
-            ),
-            (false, false) => unreachable!(),
-        };
-        let entry = by_key.entry(id.clone()).or_insert_with(|| {
-            order.push(id.clone());
-            ProjectSubgroup {
-                id,
-                label,
-                host_pos,
-                indices: Vec::new(),
-            }
-        });
-        entry.indices.push(flat_idx);
-    }
-    order
-        .into_iter()
-        .filter_map(|key| by_key.remove(&key))
-        .collect()
 }
 
 impl SheprdWindow {
@@ -190,133 +130,53 @@ impl SheprdWindow {
         let host_mark = self.sidebar_host_marks();
         let kept_front = self.kept_in_front();
 
-        struct PreparedHost<'a> {
-            index: usize,
-            endpoint: &'a Endpoint,
-            selected: bool,
-            session: sheprd_session::Session,
-            marks: HashMap<String, crate::sidebar::ChatMark>,
-            monitored: HashMap<String, usize>,
-            silenced: HashSet<String>,
-            entries: Vec<(usize, bool)>,
-            backends: Vec<WorkspaceBackend>,
-            pr_urls: Vec<Option<String>>,
-        }
-
-        let mut hosts = Vec::new();
-        for (index, endpoint) in self.displayed_devices() {
-            if !self.device_visible(&endpoint.id) {
-                continue;
-            }
-            let sessions = self.sidebar_sessions(index, cx);
-            if sessions.is_empty() {
-                continue;
-            }
-            let monitored: HashMap<String, usize> = self
-                .monitored_workspaces(index, &sessions)
-                .into_iter()
-                .map(|(workspace_id, count)| (workspace_id.to_owned(), count))
-                .collect();
-            let session = sessions.merged().into_owned();
-            let entries = workspace_entries(&session.workspaces);
-            let live = if index == self.selected_endpoint {
-                &self.live
-            } else {
-                &endpoint.live
-            };
-            let silenced = live
-                .snapshot
-                .as_deref()
-                .map(|snap| {
-                    let mutes = crate::notification_mutes::Mutes::silenced_in(cx, endpoint, snap);
-                    snap.workspaces
-                        .iter()
-                        .filter(|ws| mutes.workspace(&ws.workspace_id))
-                        .map(|ws| ws.workspace_id.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let backends: Vec<WorkspaceBackend> = entries
-                .iter()
-                .map(|(row, _)| self.merged_workspace_backend(index, &session.workspaces[*row], cx))
-                .collect();
-            let pr_urls: Vec<Option<String>> = entries
-                .iter()
-                .map(|(row, _)| {
-                    self.cached_pr_url(index, &endpoint.id, &session.workspaces[*row], cx)
-                })
-                .collect();
-            hosts.push(PreparedHost {
-                index,
-                endpoint,
-                selected: index == self.selected_endpoint,
-                session,
-                marks: sessions.marks.clone(),
-                monitored,
-                silenced,
-                entries,
-                backends,
-                pr_urls,
-            });
-        }
-
-        struct FlatRef {
-            host_pos: usize,
-            ws_index: usize,
-            child: bool,
-        }
-        let mut flat_refs = Vec::new();
-        let mut flat_entries = Vec::new();
-        for (host_pos, host) in hosts.iter().enumerate() {
-            for (pos, &(ws_index, child)) in host.entries.iter().enumerate() {
-                flat_refs.push(FlatRef {
-                    host_pos,
-                    ws_index,
-                    child,
-                });
-                flat_entries.push(WorkspaceEntry {
-                    endpoint_index: host.index,
-                    endpoint_id: &host.endpoint.id,
-                    workspace: &host.session.workspaces[ws_index],
-                    backend: host.backends[pos],
-                    pr_url: host.pr_urls[pos].as_deref(),
-                });
-            }
-        }
-        let resolved = resolve_merged_projects(&flat_entries);
-
-        // Preserve first-seen project order while grouping all worktrees under each project.
-        let mut project_order: Vec<String> = Vec::new();
-        let mut by_project: HashMap<String, Vec<usize>> = HashMap::new();
-        for (idx, meta) in resolved.iter().enumerate() {
-            let group = by_project
-                .entry(meta.project_id.clone())
-                .or_insert_with(|| {
-                    project_order.push(meta.project_id.clone());
-                    Vec::new()
-                });
-            group.push(idx);
-        }
+        let plan = MergedPlan::build(self, cx);
+        let host_extras: Vec<(HashMap<String, usize>, HashSet<String>)> = plan
+            .hosts
+            .iter()
+            .map(|host| {
+                let monitored: HashMap<String, usize> = self
+                    .monitored_workspaces(host.index, &host.sessions)
+                    .into_iter()
+                    .map(|(workspace_id, count)| (workspace_id.to_owned(), count))
+                    .collect();
+                let live = if host.selected {
+                    &self.live
+                } else {
+                    &host.endpoint.live
+                };
+                let silenced = live
+                    .snapshot
+                    .as_deref()
+                    .map(|snap| {
+                        let mutes =
+                            crate::notification_mutes::Mutes::silenced_in(cx, host.endpoint, snap);
+                        snap.workspaces
+                            .iter()
+                            .filter(|ws| mutes.workspace(&ws.workspace_id))
+                            .map(|ws| ws.workspace_id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (monitored, silenced)
+            })
+            .collect();
+        let hide_host = plan.hide_host;
 
         let mut space_rows = 0usize;
-        for (proj_pos, project_id) in project_order.iter().enumerate() {
-            let Some(indices) = by_project.get(project_id) else {
-                continue;
-            };
-            let Some(&first_idx) = indices.first() else {
-                continue;
-            };
-            let first_meta = &resolved[first_idx];
-            let show_header = first_meta.grouped && indices.len() > 1;
-            let fold_key = format!("merged:{project_id}");
-            let is_folded = show_header && self.collapsed_repos.contains(&fold_key);
-            let hide_host = self.config.sidebar_style.merge_hosts.hides_host();
-            let multi_host = first_meta.host_count > 1;
-            let multi_backend = first_meta.backend_count > 1;
+        for (proj_pos, project) in plan.projects.iter().enumerate() {
+            let project_id = &project.project_id;
+            let first_idx = project.first_idx;
+            let indices = &project.indices;
+            let first_meta = &plan.resolved[first_idx];
+            let show_header = project.show_header;
+            let fold_key = &project.fold_key;
+            let is_folded = project.folded;
+            let multi_host = project.multi_host;
 
             if show_header {
-                let first_ref = &flat_refs[first_idx];
-                let first_host = &hosts[first_ref.host_pos];
+                let first_ref = &plan.flat_refs[first_idx];
+                let first_host = &plan.hosts[first_ref.host_pos];
                 let first_ws = &first_host.session.workspaces[first_ref.ws_index];
                 let avatar_image = self
                     .avatars
@@ -428,52 +288,23 @@ impl SheprdWindow {
                 }
             }
 
-            let subgroups = if show_header && !hide_host {
-                project_subgroups(indices, multi_host, multi_backend, |flat_idx| {
-                    let host_pos = flat_refs[flat_idx].host_pos;
-                    let endpoint = hosts[host_pos].endpoint;
-                    (
-                        host_pos,
-                        endpoint.id.clone(),
-                        endpoint.label.clone(),
-                        resolved[flat_idx].backend,
-                    )
-                })
-            } else {
-                Vec::new()
-            };
-            let has_subgroups = !subgroups.is_empty();
+            let has_subgroups = project.batches.iter().any(|batch| batch.subgroup.is_some());
             let sub_nest = if has_subgroups {
                 (layout.child_indent() * 0.5).round()
             } else {
                 0.
             };
 
-            // Either iterate each host/backend sub-group (emitting one compact
-            // foldable sub-header per group) or iterate the project's worktrees
-            // directly when they all live on one host and one backend.
-            let batches: Vec<(Option<ProjectSubgroup>, Vec<usize>)> = if has_subgroups {
-                subgroups
-                    .into_iter()
-                    .map(|group| {
-                        let members = group.indices.clone();
-                        (Some(group), members)
-                    })
-                    .collect()
-            } else {
-                vec![(None, indices.clone())]
-            };
-
-            for (subgroup, batch_indices) in batches {
-                if let Some(group) = subgroup {
-                    let sub_fold_key = format!("merged-sub:{project_id}:{}", group.id);
-                    let sub_folded = self.collapsed_repos.contains(&sub_fold_key);
-                    let sub_host = &hosts[group.host_pos];
+            for batch in &project.batches {
+                if let Some(sub) = &batch.subgroup {
+                    let group = &sub.group;
+                    let sub_folded = sub.folded;
+                    let sub_host = &plan.hosts[group.host_pos];
                     let sub_endpoint = sub_host.endpoint;
                     let sub_mark = host_mark(sub_endpoint, sub_host.selected);
                     let sub_selector = format!("merged-subgroup-{project_id}-{}", group.id);
                     let sub_wash_key = format!("merged-sub-wash-{project_id}-{}", group.id);
-                    let toggle_key = sub_fold_key.clone();
+                    let toggle_key = sub.fold_key.clone();
                     let menu_endpoint = sub_endpoint.id.clone();
                     let sub_icon = (multi_host
                         && self.config.show_device_icons
@@ -546,7 +377,7 @@ impl SheprdWindow {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .truncate()
-                                .child(group.label),
+                                .child(group.label.clone()),
                         )
                         .child(
                             div()
@@ -561,11 +392,12 @@ impl SheprdWindow {
                     }
                 }
 
-                let count = batch_indices.len();
-                for (pos_in_group, flat_idx) in batch_indices.into_iter().enumerate() {
-                    let item = &flat_refs[flat_idx];
-                    let host = &hosts[item.host_pos];
-                    let meta: &MergedProjectMeta = &resolved[flat_idx];
+                let count = batch.indices.len();
+                for (pos_in_group, &flat_idx) in batch.indices.iter().enumerate() {
+                    let item = &plan.flat_refs[flat_idx];
+                    let host = &plan.hosts[item.host_pos];
+                    let (monitored, silenced) = &host_extras[item.host_pos];
+                    let meta: &MergedProjectMeta = &plan.resolved[flat_idx];
                     let endpoint = host.endpoint;
                     let endpoint_id = endpoint.id.clone();
                     let workspace = &host.session.workspaces[item.ws_index];
@@ -597,7 +429,7 @@ impl SheprdWindow {
                     let closed_record = self.closed_project(&endpoint_id, &workspace.id, cx);
                     let closed_project = closed_record.is_some();
                     let saved_pr = closed_record.as_ref().and_then(|p| p.pr.as_ref());
-                    let muted = host.silenced.contains(&workspace.id);
+                    let muted = silenced.contains(&workspace.id);
                     let picked = self.space_selection.contains(&endpoint_id, &workspace.id);
                     let note = workspace_note(
                         workspace,
@@ -699,14 +531,14 @@ impl SheprdWindow {
                             status: workspace.status,
                             progress: super::super::progress::of(cx, &endpoint_id, &id),
                             monitors: super::super::monitors::shown(
-                                host.monitored.get(id.as_str()).copied().unwrap_or(0),
+                                monitored.get(id.as_str()).copied().unwrap_or(0),
                                 workspace.status,
                                 false,
                                 closed_project,
                             ),
                             lines: Vec::new(),
                         })),
-                        &row_cx.marked(host.marks.get(&id).copied(), false),
+                        &row_cx.marked(host.sessions.marks.get(&id).copied(), false),
                     )
                     .selected(focused)
                     .highlighted(

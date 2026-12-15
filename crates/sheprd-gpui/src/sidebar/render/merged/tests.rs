@@ -1,4 +1,4 @@
-use super::project_subgroups;
+use super::plan::project_subgroups;
 use crate::window::backend_label::WorkspaceBackend;
 use sheprd_backend::TerminalBackend;
 

@@ -323,7 +323,22 @@ fn merged_hosts_compact_mode_keeps_worktrees_single_line_and_groups_by_host(
     assert!(ws_local_h2.bottom() <= sub_remote_h1.top());
     assert!(sub_remote_h1.bottom() <= ws_remote_hub.top());
 
-    // Clicking a host sub-header collapses only its worktrees.
+    // Shortcut list matches the merged rendered order before any folds.
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.sidebar_workspaces(cx),
+            vec![
+                (0, "w-local-1".into()),
+                (0, "w-local-2".into()),
+                (0, "w-local-h2".into()),
+                (1, "w-remote-hub".into()),
+                (1, "w-remote-solo".into()),
+            ]
+        );
+    });
+
+    // Clicking a host sub-header collapses only its worktrees and hides them
+    // from keyboard workspace shortcuts too.
     cx.simulate_click(sub_local_h1.center(), Modifiers::default());
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
@@ -334,8 +349,107 @@ fn merged_hosts_compact_mode_keeps_worktrees_single_line_and_groups_by_host(
         cx.debug_bounds("merged-ws-ssh:herdr-2-w-remote-hub")
             .is_some()
     );
+    view.read_with(cx, |view, cx| {
+        let listed = view.sidebar_workspaces(cx);
+        assert_eq!(
+            listed,
+            vec![
+                (0, "w-local-h2".into()),
+                (1, "w-remote-hub".into()),
+                (1, "w-remote-solo".into()),
+            ]
+        );
+        let rows: Vec<(usize, &str)> = listed.iter().map(|(h, id)| (*h, id.as_str())).collect();
+        assert_eq!(
+            crate::sidebar::sidebar_step(
+                &rows,
+                Some(0),
+                0,
+                crate::controls::Command::NextWorkspace
+            ),
+            Some(1),
+            "next workspace must skip folded subgroup rows"
+        );
+        assert_eq!(
+            crate::sidebar::sidebar_step(
+                &rows,
+                Some(0),
+                0,
+                crate::controls::Command::PreviousWorkspace,
+            ),
+            Some(2),
+            "previous workspace must wrap past folded subgroup rows"
+        );
+        assert_eq!(
+            crate::sidebar::sidebar_step(
+                &rows,
+                None,
+                0,
+                crate::controls::Command::WorkspaceNumber(1),
+            ),
+            Some(0),
+            "numbered shortcut 1 must land on the only visible Local row"
+        );
+        assert_eq!(
+            crate::sidebar::sidebar_step(
+                &rows,
+                None,
+                0,
+                crate::controls::Command::WorkspaceNumber(2),
+            ),
+            None,
+            "numbered shortcut 2 must not select hidden Local subgroup rows"
+        );
+    });
 
-    // Clicking again restores the folded sub-group.
+    // Hide host mode omits sub-headers, so previously folded subgroup members
+    // become visible and selectable again without clearing the saved fold key.
+    view.update(cx, |view, cx| {
+        view.config.sidebar_style.merge_hosts = crate::config::MergeHosts::HideHost;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.sidebar_workspaces(cx),
+            vec![
+                (0, "w-local-1".into()),
+                (0, "w-local-2".into()),
+                (0, "w-local-h2".into()),
+                (1, "w-remote-hub".into()),
+                (1, "w-remote-solo".into()),
+            ]
+        );
+    });
+    view.update(cx, |view, cx| {
+        view.config.sidebar_style.merge_hosts = crate::config::MergeHosts::Merged;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+
+    // Folding the project header hides every worktree in that project from shortcuts.
+    let proj_header = cx
+        .debug_bounds("merged-project-name:ms-hub")
+        .unwrap_or_else(|| panic!("project header must remain visible"));
+    cx.simulate_click(proj_header.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    view.read_with(cx, |view, cx| {
+        assert_eq!(
+            view.sidebar_workspaces(cx),
+            vec![(1, "w-remote-solo".into())]
+        );
+    });
+    let proj_header = cx
+        .debug_bounds("merged-project-name:ms-hub")
+        .unwrap_or_else(|| panic!("project header must remain visible while folded"));
+    cx.simulate_click(proj_header.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+
+    // Clicking the sub-header again restores the folded sub-group.
     let sub_local_h1 = cx
         .debug_bounds("merged-subgroup-name:ms-hub-local:herdr")
         .unwrap_or_else(|| panic!("sub-header must remain visible while folded"));
@@ -344,6 +458,9 @@ fn merged_hosts_compact_mode_keeps_worktrees_single_line_and_groups_by_host(
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     assert!(cx.debug_bounds("merged-ws-local-w-local-1").is_some());
     assert!(cx.debug_bounds("merged-ws-local-w-local-2").is_some());
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.sidebar_workspaces(cx).len(), 5);
+    });
 }
 
 #[gpui::test]

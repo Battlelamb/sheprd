@@ -3,6 +3,7 @@
 use super::*;
 
 mod checkout;
+mod pod;
 mod recall;
 mod recent;
 mod safety;

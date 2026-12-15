@@ -20,6 +20,7 @@ final class LuauLive {
 
     /// The screens open now, by name.
     private var open: [String: Weak] = [:]
+    weak var agents: LuauAgents?
 
     /// The bundled Luau of `screen`, as `Luau/pull-requests`.
     static func bundled(_ screen: String) -> URL? {
@@ -45,7 +46,7 @@ final class LuauLive {
     /// Lays `files` over `screen`'s bundled ones (no files: back to the
     /// bundled ones), reloads it if it is open, else checks them without
     /// drawing, and says what that found.
-    func apply(screen: String, files: [String: String]) -> AgentLuauReport {
+    func apply(screen: String, files: [String: String], prefetched: LuauAgents.Preparation? = nil) async -> AgentLuauReport {
         guard let bundled = Self.bundled(screen) else {
             return AgentLuauReport(shown: false, problems: ["this app has no Luau screen named \(screen)"])
         }
@@ -53,6 +54,12 @@ final class LuauLive {
             try write(files, to: Self.overlay(screen))
         } catch {
             return AgentLuauReport(shown: false, problems: ["could not save the files: \(error.localizedDescription)"])
+        }
+        if screen == "agents" {
+            let shown = agents != nil
+            let plan = agents?.preparation ?? prefetched ?? LuauAgents.Preparation(cache: nil)
+            let problem = await plan.reload(overlay: files["main.luau"])
+            return AgentLuauReport(shown: shown, problems: problem.map { [$0] } ?? [])
         }
         if let workspace = open[screen]?.workspace {
             workspace.reload()

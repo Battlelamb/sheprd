@@ -143,7 +143,7 @@ fn one_window_per_session_closes_with_its_form() {
 }
 
 #[test]
-fn footer_actions_are_large_and_a_disabled_submit_cannot_send() {
+fn tabs_and_footer_buttons_grow_with_ui_font_and_share_control_scale() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
     let mut form = state();
@@ -151,17 +151,34 @@ fn footer_actions_are_large_and_a_disabled_submit_cannot_send() {
         form["armed"] = armed.into();
         workspace.set_host("sheprd_new_worktree", data(&form));
         workspace.flush();
-        let Some(Node::Stack(window)) = workspace.slot("new_worktree").unwrap().view() else {
+        let slot = workspace.slot("new_worktree").unwrap();
+        assert!(slot.error().is_none(), "{:?}", slot.error());
+        let Some(Node::Stack(window)) = slot.view() else {
             panic!("missing window");
         };
-        let Some(Node::Stack(footer)) = window.children.last() else {
-            panic!("missing footer");
+        let [_, Node::Stack(header), _, Node::Stack(footer)] = window.children.as_slice() else {
+            panic!("unexpected window layout");
         };
+        let Some(Node::Stack(tab_track)) = header.children.last() else {
+            panic!("missing tab track");
+        };
+        assert_eq!(tab_track.children.len(), 5);
+        for tab in &tab_track.children {
+            let Node::Stack(segment) = tab else {
+                panic!("expected segmented tab row, got {tab:?}");
+            };
+            // Padding-driven height so larger supported UI fonts never clip.
+            assert_eq!(segment.frame.height, None);
+            assert_eq!(segment.look.style.padding.top, Some(4.));
+            assert_eq!(segment.look.style.padding.bottom, Some(4.));
+        }
         let [_, Node::Stack(cancel), Node::Stack(submit)] = footer.children.as_slice() else {
             panic!("missing footer actions");
         };
-        assert_eq!(cancel.frame.height, Some(40.));
-        assert_eq!(submit.frame.height, Some(40.));
+        assert_eq!(cancel.frame.height, None);
+        assert_eq!(submit.frame.height, None);
+        assert_eq!(cancel.look.style.padding.top, Some(5.));
+        assert_eq!(submit.look.style.padding.top, Some(5.));
         assert!(cancel.action.is_some());
         assert_eq!(submit.action.is_some(), armed);
     }
@@ -253,7 +270,15 @@ fn all_tabs_keep_one_window_and_only_listings_mount_the_native_picker() {
             panic!("unexpected content on {key}: {sheet:?}")
         };
         let header = format!("{header:?}");
-        for label in ["New worktree", "existing  8", "branch  500", "PR", "issues"] {
+        for label in [
+            "New worktree",
+            "existing",
+            "8",
+            "branch",
+            "500",
+            "PR",
+            "issues",
+        ] {
             assert!(header.contains(label), "{header}");
         }
         assert_eq!(

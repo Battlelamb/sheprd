@@ -28,6 +28,7 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.net.RemoteStatusException
 import org.sheprd.remote.ui.design.AgentIcon
 import org.sheprd.remote.ui.design.AgentIconSize
+import org.sheprd.remote.ui.design.Tokens
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,8 +43,15 @@ internal fun ResponseActions(
     }
     var actions by remember(point) { mutableStateOf(false) }
     if (footer) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { content() }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        ) {
+            Box(
+                Modifier.weight(1f).defaultMinSize(minHeight = Tokens.Size.tapTargetAndroid),
+                contentAlignment = Alignment.CenterStart,
+            ) { content() }
             IconButton(onClick = { actions = true }) { Icon(Icons.Default.MoreHoriz, "Response actions") }
         }
     } else {

@@ -199,7 +199,7 @@ impl SheprdWindow {
                     matches!(&option.kind, OptionKind::Select { choices, .. }
                         if choices.len() > SEARCHABLE)
                 }),
-            Menu::Shortcuts | Menu::Resume | Menu::Suggestions(_) => true,
+            Menu::Shortcuts | Menu::Drafts | Menu::Resume | Menu::Suggestions(_) => true,
             Menu::Agent
             | Menu::HomeHosts
             | Menu::HomeModes
@@ -209,10 +209,12 @@ impl SheprdWindow {
         };
         let was_shortcuts = pane.menu == Some(Menu::Shortcuts);
         let shortcuts = opening && menu == Menu::Shortcuts;
+        let drafts = opening && menu == Menu::Drafts;
         let resume = menu == Menu::Resume;
         let suggestions = matches!(menu, Menu::Suggestions(_));
-        // The composer palette keeps its field while it fades out.
-        let keep_search = !opening && menu == Menu::Shortcuts;
+        // Animated popovers keep their field while they fade out.
+        let keep_search = !opening && matches!(menu, Menu::Shortcuts | Menu::Drafts);
+        let now = crate::motion::now();
         if shortcuts {
             pane.palette = Default::default();
             pane.palette.focus = Some(cx.focus_handle());
@@ -221,14 +223,17 @@ impl SheprdWindow {
             pane.palette.dismissed = true;
         }
         pane.menu = opening.then_some(menu);
-        pane.shortcuts.set(shortcuts, crate::motion::now(), false);
+        pane.shortcuts.set(shortcuts, now, false);
+        pane.drafts_menu.set(drafts, now, false);
         let search = (opening && long).then(|| {
             let input = cx.new(|cx| {
                 let mut input = SearchInput::new(cx);
                 // The menu draws the field's frame.
                 input.set_frameless(cx);
                 input.set_appearance(font, theme, cx);
-                if suggestions {
+                if drafts {
+                    input.set_placeholder_with(|| fl!("chat-drafts-search"), cx);
+                } else if suggestions {
                     input.set_placeholder_with(|| fl!("chat-suggestions-search"), cx);
                 } else if resume {
                     input.set_placeholder_with(|| fl!("chat-resume-search"), cx);
@@ -705,6 +710,7 @@ impl SheprdWindow {
             Menu::HomeHosts
             | Menu::HomeModes
             | Menu::Shortcuts
+            | Menu::Drafts
             | Menu::Automations
             | Menu::Resume
             | Menu::Suggestions(_) => {

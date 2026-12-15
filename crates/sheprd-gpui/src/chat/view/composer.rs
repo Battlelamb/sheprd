@@ -83,6 +83,7 @@ impl SheprdWindow {
         chat: &ChatPane,
         docking: Option<f32>,
         height: Pixels,
+        long_form_shown: f32,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
@@ -321,11 +322,18 @@ impl SheprdWindow {
                 row.child(self.render_chat_voice_button(chat, cx))
             })
             .child(send);
+        let long_form = long_form_shown > 0.;
         let draft = div()
+            .relative()
             .debug_selector(|| "chat-composer".into())
             .min_h(px(self.chat_text_size() * 1.6))
             .flex()
             .items_center()
+            .when(!long_form, |draft| {
+                draft.child(super::long_form::measure_height(
+                    chat.long_form.collapsed_field_height(),
+                ))
+            })
             .children(chat.composer.clone());
         let settings = self
             .render_chat_settings_buttons(chat, cx)
@@ -340,6 +348,7 @@ impl SheprdWindow {
             chips,
             draft,
             attach,
+            drafts: self.render_chat_drafts_button(chat, cx),
             settings,
             usage: self.render_chat_usage(chat),
             send,
@@ -369,9 +378,8 @@ impl SheprdWindow {
         } else {
             docking.unwrap_or(1.)
         };
-        let long_form = chat.long_form.open;
         let card = if long_form {
-            self.render_chat_long_form(chat, parts, cx)
+            self.render_chat_long_form(chat, parts, long_form_shown, cx)
         } else {
             layout_for(self.config.chat.layout).composer(parts, &self.chat_look())
         };
@@ -386,6 +394,16 @@ impl SheprdWindow {
             .px(px(12.))
             .pt(px(8.))
             .pb(px(4. + 12. * position))
+            .when(!long_form, |composer| {
+                composer.child(super::long_form::measure_height(
+                    chat.long_form.collapsed_height(),
+                ))
+            })
+            .when(long_form_shown >= 1., |composer| {
+                composer.child(super::long_form::measure_height(
+                    chat.long_form.expanded_height(),
+                ))
+            })
             .children(problem.map(|problem| {
                 div()
                     .debug_selector(|| "chat-problem".into())
@@ -421,6 +439,7 @@ impl SheprdWindow {
                 super::super::chats::Menu::HomeHosts
                     | super::super::chats::Menu::HomeModes
                     | super::super::chats::Menu::Shortcuts
+                    | super::super::chats::Menu::Drafts
                     | super::super::chats::Menu::Automations
                     | super::super::chats::Menu::Resume
                     | super::super::chats::Menu::Suggestions(_)
@@ -429,6 +448,7 @@ impl SheprdWindow {
             popovers.push(self.render_chat_menu(chat, &menu, below, height, cx));
         }
         popovers.extend(self.render_chat_palette(chat, below, height, cx));
+        popovers.extend(self.render_chat_drafts(chat, below, height, cx));
         popovers.extend(self.render_chat_picker(chat, below, height, cx));
         popovers.extend(self.render_chat_automations(chat, below, height, cx));
         popovers

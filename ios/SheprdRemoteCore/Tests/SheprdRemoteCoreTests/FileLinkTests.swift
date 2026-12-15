@@ -52,6 +52,7 @@ import Testing
             "javascript:alert(1)",
             "data:text/plain,hi",
             "mailto:user@example.com",
+            "tel:123",
             "herdr-remote://chat?id=1",
             "sheprd://chat/p1",
             "sheprd://file/0123abcd-0123-4567-89ab-0123456789ab-a.txt",

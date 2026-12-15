@@ -75,7 +75,9 @@ data class FileLink(
                     val prefix = schemeMatch.groupValues[1]
                     val rest = schemeMatch.groupValues[2]
                     val isWindowsDrive = prefix.length == 1 && (rest.startsWith("/") || rest.startsWith("\\"))
-                    val isLineSuffix = rest.isNotEmpty() && rest[0].isDigit() &&
+                    // Require `/` or `.` in the prefix so URI schemes like `tel:123` are never mistaken for `file:line`.
+                    val isLineSuffix = ('/' in prefix || '.' in prefix) &&
+                        rest.isNotEmpty() && rest[0].isDigit() &&
                         (COLON_RANGE.matches(targetPart) || COLON_LINE_COL.matches(targetPart))
                     if (!isWindowsDrive && !isLineSuffix) return null
                 }

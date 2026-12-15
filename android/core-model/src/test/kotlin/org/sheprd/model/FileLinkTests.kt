@@ -57,6 +57,7 @@ class FileLinkTests {
             "javascript:alert(1)",
             "data:text/plain,hi",
             "mailto:user@example.com",
+            "tel:123",
             "intent://x#Intent;end",
             "sheprd://chat/p1",
             "sheprd://file/0123abcd-0123-4567-89ab-0123456789ab-a.txt",

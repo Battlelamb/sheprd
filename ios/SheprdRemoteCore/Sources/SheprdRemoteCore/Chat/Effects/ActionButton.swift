@@ -108,11 +108,13 @@ public struct ActionButton: Hashable, Sendable {
     /// The button as an ordinary Markdown link, for where no button draws.
     public var markdown: String { "[\(label)](\(url))" }
 
-    /// The link a tap opens: the one the same Markdown link in prose keeps
-    /// (`InlineMarkdown`), so a button follows no link prose would not.
-    /// `nil` when prose would show the label without a link.
+    /// The link a tap opens: web, shared-file, or screen links (`InlineMarkdown.schemes`),
+    /// never local `file://` or arbitrary schemes. `nil` when no button should draw.
     public var link: URL? {
-        InlineMarkdown.attributed(markdown).runs.lazy.compactMap(\.link).first
+        guard let url = InlineMarkdown.attributed(markdown).runs.lazy.compactMap(\.link).first,
+              InlineMarkdown.schemes.contains(url.scheme?.lowercased() ?? "")
+        else { return nil }
+        return url
     }
 
     /// `text` with Unicode whitespace trimmed from both ends, as Rust's

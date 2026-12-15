@@ -97,7 +97,10 @@ public struct FileLink: Hashable, Sendable {
         } else {
             if let (prefix, rest) = splitScheme(targetPart) {
                 let isWindowsDrive = prefix.count == 1 && (rest.hasPrefix("/") || rest.hasPrefix("\\"))
-                let isLineSuffix = rest.first?.isNumber == true && parseColonLine(targetPart) != nil
+                // Require `/` or `.` in the prefix so URI schemes like `tel:123` are never mistaken for `file:line`.
+                let isLineSuffix = (prefix.contains("/") || prefix.contains("."))
+                    && rest.first?.isNumber == true
+                    && parseColonLine(targetPart) != nil
                 guard isWindowsDrive || isLineSuffix else { return nil }
             }
             if isWindowsDriveRelative(targetPart) { return nil }

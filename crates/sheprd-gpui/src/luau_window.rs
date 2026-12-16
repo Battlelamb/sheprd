@@ -496,6 +496,7 @@ pub(crate) fn run() -> ExitCode {
     let moonframe = moonframe
         .project_dir(env!("CARGO_MANIFEST_DIR"))
         .embedded_app::<Layout>();
+    let worktree_host = shared.clone();
     moonframe
         .icon(crate::app_icon::PNG)
         .assets(crate::embed::assets())
@@ -512,8 +513,8 @@ pub(crate) fn run() -> ExitCode {
         .native("sheprd_load", move || load.clone())
         .native("sheprd_new_worktree", move || new_worktree.clone())
         .native("sheprd_theme", move || theme.clone())
-        .view("worktree_window", |init, _, _| {
-            new_worktree::Lifecycle::new(init)
+        .view("worktree_window", move |init, _, _| {
+            new_worktree::Lifecycle::new(init, worktree_host.borrow().host.clone())
         })
         .view("sheprd", move |init: &ViewInit, window, cx| {
             SheprdRegion::new(init, &shared, window, cx)

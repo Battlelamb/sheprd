@@ -234,12 +234,16 @@ fn same_second_snapshots_undo_in_strict_lifo_order() {
     let cfg = BotConfig::new(BotSlug::parse("undo-order").unwrap(), "Undo", 10);
     let home = BotHome::create_in(tmp.path(), &cfg, None).unwrap();
 
-    home.save_memory_snapshot("state-0\n", 1_700_000_000)
+    let s0 = home
+        .save_memory_snapshot("state-0\n", 1_700_000_000)
         .unwrap();
-    home.save_memory_snapshot("state-1\n", 1_700_000_000)
+    let s1 = home
+        .save_memory_snapshot("state-1\n", 1_700_000_000)
         .unwrap();
-    home.save_memory_snapshot("state-2\n", 1_700_000_000)
+    let s2 = home
+        .save_memory_snapshot("state-2\n", 1_700_000_000)
         .unwrap();
+    assert!(s0.id < s1.id && s1.id < s2.id);
 
     assert_eq!(home.undo_last_memory_snapshot().unwrap(), "state-2\n");
     assert_eq!(home.undo_last_memory_snapshot().unwrap(), "state-1\n");

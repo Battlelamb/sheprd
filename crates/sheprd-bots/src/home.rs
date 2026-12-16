@@ -8,11 +8,9 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 use uuid::Uuid;
 
-static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
 const CONFIG_LOCK_FILE: &str = ".config.lock";
 const MEMORY_LOCK_FILE: &str = ".memory.lock";
 
@@ -348,17 +346,20 @@ impl BotHome {
     }
 
     /// Save a pre-mutation `MEMORY.md` snapshot under `memory/history/` for 1-click Undo.
-    /// Uses a monotonic timestamp + sequence key so snapshots saved within the same
-    /// second always sort in strict creation order.
+    /// Uses a deterministic per-timestamp sequence number derived from existing
+    /// snapshots so snapshots saved within the same second always sort in strict
+    /// creation order (callers hold [`Self::with_memory_lock`]).
     pub fn save_memory_snapshot(&self, before: &str, now: i64) -> Result<MemorySnapshot> {
         let dir = self.root.join(MEMORY_DIR).join(HISTORY_DIR);
         create_private_dir(&dir)?;
-        let subsec_nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
-            .unwrap_or(0);
-        let seq = SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed) % 1_000_000;
-        let id = format!("{now:012}-{subsec_nanos:09}-{seq:06}");
+        let prefix = format!("{:012}-", now.max(0));
+        let next_seq = self
+            .list_snapshots()?
+            .into_iter()
+            .filter_map(|s| s.id.strip_prefix(&prefix)?.parse::<u64>().ok())
+            .max()
+            .map_or(0, |seq| seq.saturating_add(1));
+        let id = format!("{prefix}{next_seq:012}");
         let path = dir.join(format!("{id}.md"));
         atomic_write(&path, before.as_bytes())?;
         prune_old_snapshots(&dir)?;

@@ -7,15 +7,20 @@ use std::{
 };
 
 use serde_json::json;
+use sheprd_chat_protocol::{EndpointId, thread::ThreadId};
 use sheprd_daemon::{
     boot::BootId,
-    protocol::{Spaces, StateSnapshot},
+    protocol::{BootPolicy, RunState, Spaces, StateSnapshot, TerminalId, TerminalRecord},
 };
 
 use crate::terminal_ux::{
-    attach_pty::{Osc52Filter, dedup_early_live_output},
-    commands::resolve_path_against,
-    switcher::{model::SwitcherModel, target_workspace_and_cwd},
+    WaitCondition,
+    attach_pty::{Osc52Filter, TERMINAL_MODE_RESET, dedup_early_live_output},
+    commands::{resolve_path_against, validate_wait_condition},
+    switcher::{
+        model::{SessionTarget, SwitcherModel},
+        target_workspace_and_cwd,
+    },
 };
 
 #[test]
@@ -127,4 +132,85 @@ fn v3_stream_pair_closes_on_drop() {
         flag.store(true, Ordering::Release);
     }
     assert!(closed.load(Ordering::Acquire));
+}
+
+#[test]
+fn terminal_wait_rejects_unsupported_idle_and_blocked_conditions() {
+    let term = SessionTarget::Terminal(TerminalId::new("t-1").unwrap());
+    assert!(validate_wait_condition(&term, WaitCondition::Exit).is_ok());
+    assert!(validate_wait_condition(&term, WaitCondition::Idle).is_err());
+    assert!(validate_wait_condition(&term, WaitCondition::Blocked).is_err());
+
+    let chat = SessionTarget::Chat {
+        thread_id: ThreadId::random(),
+        endpoint_id: EndpointId::random(),
+    };
+    assert!(validate_wait_condition(&chat, WaitCondition::Exit).is_ok());
+    assert!(validate_wait_condition(&chat, WaitCondition::Idle).is_ok());
+    assert!(validate_wait_condition(&chat, WaitCondition::Blocked).is_ok());
+}
+
+#[test]
+fn terminal_mode_reset_leaves_alt_screen_disables_mouse_paste_and_shows_cursor() {
+    let reset = std::str::from_utf8(TERMINAL_MODE_RESET).unwrap();
+    assert!(reset.contains("\x1b[?1049l"));
+    assert!(reset.contains("\x1b[?1000l"));
+    assert!(reset.contains("\x1b[?1006l"));
+    assert!(reset.contains("\x1b[?2004l"));
+    assert!(reset.contains("\x1b[?25h"));
+    assert!(reset.contains("\x1b[0m"));
+}
+
+#[test]
+fn switcher_select_target_preserves_workspace_and_cwd_for_prefix_c() {
+    let spaces = Spaces::from_value(json!({
+        "format": 1,
+        "workspaces": [
+            { "id": "ws-a", "label": "alpha", "custom": true, "cwd": "/work/alpha" },
+            { "id": "ws-b", "label": "beta", "custom": true, "cwd": "/work/beta" }
+        ],
+        "tabs": []
+    }))
+    .unwrap();
+    let term_a = TerminalRecord {
+        id: TerminalId::new("t-alpha").unwrap(),
+        workspace_id: Some("ws-a".to_owned()),
+        label: Some("alpha-sh".to_owned()),
+        cwd: "/work/alpha".to_owned(),
+        argv: Vec::new(),
+        env: Vec::new(),
+        cols: 80,
+        rows: 24,
+        title: None,
+        osc7577: None,
+        boot_policy: BootPolicy::Shell,
+        run_state: RunState::Running,
+        last_boot_id: None,
+        holder_pid: Some(1),
+        exit_code: None,
+        updated_at: 100,
+        closed: false,
+    };
+    let term_b = TerminalRecord {
+        id: TerminalId::new("t-beta").unwrap(),
+        workspace_id: Some("ws-b".to_owned()),
+        label: Some("beta-sh".to_owned()),
+        cwd: "/work/beta/sub".to_owned(),
+        ..term_a.clone()
+    };
+    let snapshot = StateSnapshot {
+        seq: 3,
+        boot_id: BootId::new("boot-1").unwrap(),
+        spaces_version: 1,
+        spaces,
+        terminals: vec![term_a, term_b.clone()],
+        chats: Vec::new(),
+    };
+    let mut model = SwitcherModel::new(snapshot, false);
+    // Default selection is ws-a; pre-selecting term_b keeps ws-b and /work/beta/sub.
+    assert!(model.select_target(&SessionTarget::Terminal(term_b.id)));
+    assert_eq!(
+        target_workspace_and_cwd(&model, true),
+        (Some("ws-b".to_owned()), "/work/beta/sub".to_owned())
+    );
 }

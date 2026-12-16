@@ -24,6 +24,7 @@ fn in_process_holder_roundtrip_via_pty_holder_client() {
     let boot_id = BootId::new("boot-client-1").unwrap();
 
     let cfg = HolderConfig {
+        announce_ready: false,
         argv: vec!["/bin/sh".to_owned(), "+m".to_owned(), "-s".to_owned()],
         boot_id: boot_id.clone(),
         cols: 80,

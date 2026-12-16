@@ -43,6 +43,12 @@ const STDIN_BUF_SIZE: usize = 8192;
 /// straight through to the outer terminal (`SHEPRD_ALLOW_OSC52=1`).
 pub(crate) const ALLOW_OSC52_ENV: &str = "SHEPRD_ALLOW_OSC52";
 
+/// Escape sequence written on every attach exit path (after stopping the
+/// holder output reader) to leave alternate screen, disable mouse/focus/paste
+/// reporting, reset SGR attributes, and restore the visible cursor.
+pub(crate) const TERMINAL_MODE_RESET: &[u8] =
+    b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?1004l\x1b[?2004l\x1b[?1049l\x1b[0m\x1b[?25h";
+
 enum ReaderStatus {
     Exited {
         code: Option<i32>,
@@ -81,11 +87,30 @@ impl PauseBuffer {
         true
     }
 
-    fn resume_take(&mut self) -> (Vec<u8>, bool) {
-        self.paused = false;
-        let overflowed = self.overflowed;
+    fn is_overflowed(&self) -> bool {
+        self.overflowed
+    }
+
+    /// Replays buffered output (or a pre-fetched sanitized capture on overflow)
+    /// while holding the pause lock so live writes can never reorder ahead of it,
+    /// then clears `paused`.
+    fn flush_and_resume(&mut self, capture_override: Option<&[u8]>) -> io::Result<()> {
+        let result = if let Some(capture) = capture_override {
+            let mut out = io::stdout().lock();
+            out.write_all(b"\x1b[2J\x1b[H")?;
+            if !capture.is_empty() {
+                out.write_all(capture)?;
+            }
+            out.flush()
+        } else if !self.buffered.is_empty() {
+            write_raw_stdout(&self.buffered)
+        } else {
+            Ok(())
+        };
+        self.buffered.clear();
         self.overflowed = false;
-        (std::mem::take(&mut self.buffered), overflowed)
+        self.paused = false;
+        result
     }
 }
 
@@ -210,7 +235,7 @@ pub(crate) fn run(
 
     let paused_ref = Arc::clone(&pause_buffer);
     let stop_flag = Arc::clone(&reader_stop);
-    thread::Builder::new()
+    let reader_thread = thread::Builder::new()
         .name(format!("attach-pty-{}", terminal_id.as_str()))
         .spawn(move || {
             holder_output_loop(reader, paused_ref, stop_flag, osc52_filter, status_tx);
@@ -221,13 +246,17 @@ pub(crate) fn run(
     let mut prefix_sm = PrefixStateMachine::new(prefix);
     let mut stdin_buf = [0u8; STDIN_BUF_SIZE];
 
-    let outcome = loop {
+    let outcome_result: Result<AttachOutcome> = 'attach: loop {
         match status_rx.try_recv() {
             Ok(ReaderStatus::Exited { code, signal }) => {
-                break AttachOutcome::SessionEnded(format_exit_notice(code, signal));
+                break Ok(AttachOutcome::SessionEnded(format_exit_notice(
+                    code, signal,
+                )));
             }
             Ok(ReaderStatus::Disconnected) | Err(TryRecvError::Disconnected) => {
-                break AttachOutcome::SessionEnded("PTY holder disconnected".to_owned());
+                break Ok(AttachOutcome::SessionEnded(
+                    "PTY holder disconnected".to_owned(),
+                ));
             }
             Err(TryRecvError::Empty) => {}
         }
@@ -255,9 +284,14 @@ pub(crate) fn run(
             });
         }
 
-        match poll_read_stdin(&mut stdin_buf, STDIN_POLL_TIMEOUT)? {
+        let stdin_read = match poll_read_stdin(&mut stdin_buf, STDIN_POLL_TIMEOUT) {
+            Ok(read) => read,
+            Err(err) => break Err(err.into()),
+        };
+
+        match stdin_read {
             StdinRead::Timeout => continue,
-            StdinRead::Eof => break AttachOutcome::Detached,
+            StdinRead::Eof => break Ok(AttachOutcome::Detached),
             StdinRead::Bytes(n) => {
                 let mut exit_outcome = None;
                 for output in prefix_sm.feed_bytes(&stdin_buf[..n]) {
@@ -303,15 +337,29 @@ pub(crate) fn run(
                                     .pause();
                                 raw_guard.pause();
                                 let _ = scrollback_view::run(host, terminal_id);
-                                raw_guard.resume()?;
-                                let (buffered, overflowed) = pause_buffer
+                                if let Err(err) = raw_guard.resume() {
+                                    pause_buffer
+                                        .lock()
+                                        .unwrap_or_else(PoisonError::into_inner)
+                                        .paused = false;
+                                    break 'attach Err(err);
+                                }
+                                // If the copy-mode buffer overflowed, fetch a fresh
+                                // sanitized capture while output is still paused so
+                                // live output cannot interleave or reorder ahead of it.
+                                let overflowed = pause_buffer
                                     .lock()
                                     .unwrap_or_else(PoisonError::into_inner)
-                                    .resume_take();
-                                if overflowed {
-                                    replay_capture_refresh(host, terminal_id);
-                                } else if !buffered.is_empty() {
-                                    let _ = write_raw_stdout(&buffered);
+                                    .is_overflowed();
+                                let capture = if overflowed {
+                                    fetch_filtered_capture(host, terminal_id)
+                                } else {
+                                    None
+                                };
+                                {
+                                    let mut guard =
+                                        pause_buffer.lock().unwrap_or_else(PoisonError::into_inner);
+                                    let _ = guard.flush_and_resume(capture.as_deref());
                                 }
                                 // Re-send size so fullscreen programs repaint cleanly.
                                 last_size = send_current_size(&mut writer, host, terminal_id);
@@ -320,14 +368,15 @@ pub(crate) fn run(
                     }
                 }
                 if let Some(done) = exit_outcome {
-                    break done;
+                    break Ok(done);
                 }
             }
         }
     };
 
+    // Stop the holder output reader BEFORE resetting terminal modes so no
+    // late PTY bytes can re-enable alt-screen, mouse tracking, or paste mode.
     reader_stop.store(true, Ordering::Release);
-    // Inform holder to cleanly detach ONLY this client, keeping the shell alive!
     let _ = write_to_holder(
         &mut writer,
         &DaemonToHolder::Shutdown {
@@ -335,8 +384,10 @@ pub(crate) fn run(
         },
     );
     close_guard.close_now();
+    let _ = reader_thread.join();
+    let _ = write_raw_stdout(TERMINAL_MODE_RESET);
     drop(raw_guard);
-    Ok(outcome)
+    outcome_result
 }
 
 fn holder_output_loop(
@@ -356,9 +407,10 @@ fn holder_output_loop(
                 if filtered.is_empty() {
                     continue;
                 }
+                // Hold `pause_buffer` across the stdout write so live output
+                // is strictly serialized with copy-mode replay and resume.
                 let mut guard = pause_buffer.lock().unwrap_or_else(PoisonError::into_inner);
                 if !guard.push_if_paused(&filtered) {
-                    drop(guard);
                     let _ = write_raw_stdout(&filtered);
                 }
             }
@@ -375,20 +427,15 @@ fn holder_output_loop(
     }
 }
 
-fn replay_capture_refresh(host: &mut HostClient, terminal_id: &TerminalId) {
-    if let Ok(ReplyBody::Capture { bytes }) = host.call(Op::CaptureTerminal {
+fn fetch_filtered_capture(host: &mut HostClient, terminal_id: &TerminalId) -> Option<Vec<u8>> {
+    let Ok(ReplyBody::Capture { bytes }) = host.call(Op::CaptureTerminal {
         id: terminal_id.clone(),
         max_bytes: Some(INITIAL_SCROLLBACK_BYTES),
-    }) {
-        let mut filter = Osc52Filter::from_env();
-        let filtered = filter.filter(&bytes);
-        let mut out = io::stdout().lock();
-        let _ = out.write_all(b"\x1b[2J\x1b[H");
-        if !filtered.is_empty() {
-            let _ = out.write_all(&filtered);
-        }
-        let _ = out.flush();
-    }
+    }) else {
+        return None;
+    };
+    let mut filter = Osc52Filter::from_env();
+    Some(filter.filter(&bytes))
 }
 
 /// Drops any live `Output { seq, bytes }` frames already covered by the

@@ -208,6 +208,18 @@ impl SwitcherModel {
         self.items.get(idx)
     }
 
+    pub(crate) fn select_target(&mut self, target: &SessionTarget) -> bool {
+        if let Some(pos) = self
+            .matched_indices
+            .iter()
+            .position(|&idx| &self.items[idx].target == target)
+        {
+            self.selected = pos;
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn move_next(&mut self) {
         if !self.matched_indices.is_empty() {
             self.selected = (self.selected + 1) % self.matched_indices.len();

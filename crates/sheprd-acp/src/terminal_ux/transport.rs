@@ -223,6 +223,16 @@ enum TransportBackend {
     },
 }
 
+/// Outcome of polling Stream 0 for the next sequenced [`Event`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NextEvent {
+    Event(Event),
+    Timeout,
+    /// Transport dropped and reconnected cleanly; callers should refresh state
+    /// to avoid missing transitions that occurred outside retained event history.
+    Reconnected,
+}
+
 /// High-level client for talking to a local or SSH-tunneled `sheprd-acp daemon`.
 pub(crate) struct HostClient {
     backend: TransportBackend,
@@ -325,18 +335,18 @@ impl HostClient {
 
     /// Waits up to `timeout` for the next sequenced Stream 0 [`Event`],
     /// automatically reconnecting with `after_seq` catch-up if the transport drops.
-    pub(crate) fn next_event(&mut self, timeout: Duration) -> Result<Option<Event>> {
+    pub(crate) fn next_event(&mut self, timeout: Duration) -> Result<NextEvent> {
         match self.stream0.next_event(timeout) {
             Ok(Some(event)) => {
                 if event.seq > self.last_seq {
                     self.last_seq = event.seq;
                 }
-                Ok(Some(event))
+                Ok(NextEvent::Event(event))
             }
-            Ok(None) => Ok(None),
+            Ok(None) => Ok(NextEvent::Timeout),
             Err(err) => {
                 if self.reconnect_with_backoff().is_ok() {
-                    Ok(None)
+                    Ok(NextEvent::Reconnected)
                 } else {
                     Err(err)
                 }

@@ -206,13 +206,17 @@ fn run_attach_entry(host: &mut HostClient, target: Option<&str>) -> Result<()> {
         }
         None => ActiveView::Switcher {
             start_in_new_picker: false,
+            preferred_target: None,
         },
     };
     run_interactive_loop(host, initial)
 }
 
 enum ActiveView {
-    Switcher { start_in_new_picker: bool },
+    Switcher {
+        start_in_new_picker: bool,
+        preferred_target: Option<SessionTarget>,
+    },
     Attach(SessionTarget),
 }
 
@@ -222,7 +226,8 @@ fn run_interactive_loop(host: &mut HostClient, mut view: ActiveView) -> Result<(
         match view {
             ActiveView::Switcher {
                 start_in_new_picker,
-            } => match switcher::run(host, prefix, start_in_new_picker)? {
+                preferred_target,
+            } => match switcher::run(host, prefix, start_in_new_picker, preferred_target)? {
                 SwitcherOutcome::Attach(target) => {
                     view = ActiveView::Attach(target);
                 }
@@ -256,11 +261,13 @@ fn run_interactive_loop(host: &mut HostClient, mut view: ActiveView) -> Result<(
                     AttachOutcome::OpenSwitcher => {
                         view = ActiveView::Switcher {
                             start_in_new_picker: false,
+                            preferred_target: Some(target),
                         };
                     }
                     AttachOutcome::NewSession => {
                         view = ActiveView::Switcher {
                             start_in_new_picker: true,
+                            preferred_target: Some(target),
                         };
                     }
                     AttachOutcome::NextSession => {

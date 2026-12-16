@@ -25,7 +25,7 @@ use super::{
         SessionTarget, SwitcherModel, badge_for_chat, badge_for_terminal, render_terminal_lines,
         resolve_target, terminal_display_name, workspace_for_cwd,
     },
-    transport::HostClient,
+    transport::{HostClient, NextEvent},
 };
 
 const DEFAULT_CAPTURE_MAX_BYTES: usize = 256 * 1024;
@@ -268,6 +268,7 @@ pub(crate) fn run_wait(host: &mut HostClient, options: &WaitOptions) -> Result<(
     let snapshot = host.list_state()?;
     let target = resolve_target(&snapshot, &options.target, false)
         .ok_or_else(|| anyhow!("no session matching `{}`", options.target))?;
+    validate_wait_condition(&target, options.until)?;
 
     let deadline = options
         .timeout_secs
@@ -295,8 +296,36 @@ pub(crate) fn run_wait(host: &mut HostClient, options: &WaitOptions) -> Result<(
                 .min(WAIT_POLL_SLICE),
             None => WAIT_POLL_SLICE,
         };
-        let Some(event) = host.next_event(slice)? else {
-            continue;
+        let event = match host.next_event(slice)? {
+            NextEvent::Timeout => continue,
+            NextEvent::Reconnected => {
+                // Re-fetch full state after reconnect so transitions missed
+                // during disconnect or daemon restart are never lost.
+                let fresh = host.list_state()?;
+                match current_state_for_target(&fresh, &target) {
+                    Some(state) if condition_matches(options.until, state) => {
+                        return print_wait_result(&target, options.until, state, options.json);
+                    }
+                    Some(_) => continue,
+                    None if options.until == WaitCondition::Exit => {
+                        return print_wait_result(
+                            &target,
+                            options.until,
+                            RunState::Exited,
+                            options.json,
+                        );
+                    }
+                    None => {
+                        bail!(
+                            "{} `{}` was removed before reaching `{}`",
+                            target.kind_str(),
+                            target.id_str(),
+                            options.until.as_str()
+                        );
+                    }
+                }
+            }
+            NextEvent::Event(event) => event,
         };
         match (&target, event.kind) {
             (SessionTarget::Terminal(id), EventKind::TerminalUpserted(record))
@@ -578,6 +607,19 @@ pub(crate) fn entries_to_preview_lines(
         out.drain(..start);
     }
     out
+}
+
+pub(crate) fn validate_wait_condition(
+    target: &SessionTarget,
+    condition: WaitCondition,
+) -> Result<()> {
+    if matches!(target, SessionTarget::Terminal(_)) && condition != WaitCondition::Exit {
+        bail!(
+            "`wait --until {}` is only supported for chats; terminals only support `--until exit`",
+            condition.as_str()
+        );
+    }
+    Ok(())
 }
 
 pub(crate) fn condition_matches(condition: WaitCondition, state: RunState) -> bool {

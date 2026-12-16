@@ -13,7 +13,11 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifier
 use sheprd_chat_protocol::Agent;
 use sheprd_daemon::protocol::{EventKind, Op, ReplyBody};
 
-use super::{commands::read_chat_preview_lines, prefix::PrefixKey, transport::HostClient};
+use super::{
+    commands::read_chat_preview_lines,
+    prefix::PrefixKey,
+    transport::{HostClient, NextEvent},
+};
 use model::{
     SessionTarget, SwitcherModel, format_chat_preview, render_terminal_lines, workspace_for_cwd,
 };
@@ -41,14 +45,22 @@ pub(crate) enum SwitcherOutcome {
 }
 
 /// Runs the interactive fuzzy switcher TUI over `host`.
+///
+/// When `preferred_target` is provided (e.g. after `Prefix + s` or `Prefix + c`
+/// from an attached session), that session is pre-selected so new chats/shells
+/// inherit its workspace and working directory.
 pub(crate) fn run(
     host: &mut HostClient,
     prefix: PrefixKey,
     start_in_new_picker: bool,
+    preferred_target: Option<SessionTarget>,
 ) -> Result<SwitcherOutcome> {
     let snapshot = host.list_state()?;
     let detect_git = !host.is_remote();
     let mut model = SwitcherModel::new(snapshot, detect_git);
+    if let Some(target) = &preferred_target {
+        model.select_target(target);
+    }
     let mut mode = if start_in_new_picker {
         SwitcherMode::PickAgent {
             agents: build_agent_list(!host.is_remote()),
@@ -69,16 +81,25 @@ pub(crate) fn run(
     let outcome = loop {
         // Drain live Stream 0 state events without blocking the UI loop.
         let mut state_dirty = false;
-        while let Ok(Some(ev)) = host.next_event(Duration::ZERO) {
-            if matches!(
-                ev.kind,
-                EventKind::SpacesUpdated { .. }
-                    | EventKind::TerminalUpserted(_)
-                    | EventKind::TerminalRemoved { .. }
-                    | EventKind::ChatUpserted(_)
-                    | EventKind::ChatRemoved { .. }
-            ) {
-                state_dirty = true;
+        loop {
+            match host.next_event(Duration::ZERO) {
+                Ok(NextEvent::Event(ev)) => {
+                    if matches!(
+                        ev.kind,
+                        EventKind::SpacesUpdated { .. }
+                            | EventKind::TerminalUpserted(_)
+                            | EventKind::TerminalRemoved { .. }
+                            | EventKind::ChatUpserted(_)
+                            | EventKind::ChatRemoved { .. }
+                    ) {
+                        state_dirty = true;
+                    }
+                }
+                Ok(NextEvent::Reconnected) => {
+                    state_dirty = true;
+                    break;
+                }
+                Ok(NextEvent::Timeout) | Err(_) => break,
             }
         }
         if state_dirty && let Ok(fresh) = host.list_state() {

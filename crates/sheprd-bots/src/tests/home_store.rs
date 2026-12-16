@@ -511,3 +511,44 @@ fn pending_delivery_claims_prevent_double_dispatch_and_recover_after_release_or_
     store.mark_delivery_sent(id, 2_000).unwrap();
     assert!(store.claim_next_pending_delivery(9_999).unwrap().is_none());
 }
+
+#[test]
+fn list_items_always_returns_needs_you_ahead_of_newer_closed_items() {
+    let dir = tempdir().unwrap();
+    let slug = BotSlug::parse("order-bot").unwrap();
+    let home =
+        BotHome::create_in(dir.path(), &BotConfig::new(slug, "Order Bot", 10), None).unwrap();
+    let mut store = home.store().unwrap();
+
+    // Create one old NeedsYou item at t=100.
+    let old_needs = store
+        .add_item(
+            NewItem {
+                title: "Old unanswered decision".to_owned(),
+                status: ItemStatus::NeedsYou,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+
+    // Create 10 newer closed items at t=200..210.
+    for i in 0..10 {
+        let _ = store
+            .add_item(
+                NewItem {
+                    title: format!("Closed item {i}"),
+                    status: ItemStatus::Done,
+                    ..Default::default()
+                },
+                200 + i,
+            )
+            .unwrap();
+    }
+
+    // Even with a small limit (5) and include_closed = true, NeedsYou is first.
+    let listed = store.list_items(true, 5).unwrap();
+    assert_eq!(listed.len(), 5);
+    assert_eq!(listed[0].number, old_needs.number);
+    assert_eq!(listed[0].status, ItemStatus::NeedsYou);
+}

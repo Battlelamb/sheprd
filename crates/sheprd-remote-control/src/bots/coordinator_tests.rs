@@ -412,6 +412,22 @@ fn coordinator_suggestions_triggers_and_waits() -> Result<()> {
     })?;
     assert_eq!(accepted.coordinators[0].open_suggestions_count, 1);
 
+    // Accepting queues the suggestion's ask for bot delivery (idempotent on repeat).
+    let pending_after_accept = home.store()?.list_pending_deliveries(10)?;
+    assert_eq!(pending_after_accept.len(), 1);
+    assert_eq!(pending_after_accept[0].kind, "suggestion");
+    assert!(
+        pending_after_accept[0]
+            .prompt
+            .contains("Update rust-toolchain.toml and run CI")
+    );
+    let _ = h.owner(Owner::CoordinatorSetSuggestion {
+        slug: "ops-bot".into(),
+        id: s1.id,
+        state: SuggestionState::Accepted,
+    })?;
+    assert_eq!(home.store()?.list_pending_deliveries(10)?.len(), 1);
+
     let dismissed = h.owner(Owner::CoordinatorSetSuggestion {
         slug: "ops-bot".into(),
         id: s2.id,

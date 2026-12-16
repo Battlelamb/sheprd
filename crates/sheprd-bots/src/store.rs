@@ -239,13 +239,24 @@ impl Store {
         Ok(item)
     }
 
-    /// List items, optionally including closed (`done`/`canceled`) ones, newest updated first.
+    /// List items, optionally including closed (`done`/`canceled`) ones.
+    /// Always returns `needs_you` and other open items ahead of closed items so
+    /// unanswered cards never fall off the list behind newer closed work.
     pub fn list_items(&self, include_closed: bool, limit: usize) -> Result<Vec<Item>> {
         let sql = if include_closed {
             "SELECT number, title, description, done_means, status, origin_json, thread_id,
                     question_json, wait_note, close_note, snoozed_until, version,
                     created_at, updated_at, closed_at
-             FROM items ORDER BY updated_at DESC, number DESC LIMIT ?1"
+             FROM items
+             ORDER BY CASE status
+                          WHEN 'needs_you' THEN 0
+                          WHEN 'working' THEN 1
+                          WHEN 'waiting' THEN 2
+                          WHEN 'planned' THEN 3
+                          ELSE 4
+                      END,
+                      updated_at DESC, number DESC
+             LIMIT ?1"
         } else {
             "SELECT number, title, description, done_means, status, origin_json, thread_id,
                     question_json, wait_note, close_note, snoozed_until, version,

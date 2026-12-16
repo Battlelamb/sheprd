@@ -57,6 +57,57 @@ pub trait BotExecutor {
     ) -> Result<String, String>;
 }
 
+/// Sentinel reply returned when a prompt was delivered directly to an open
+/// live Home Chat (where the interactive transcript already holds the reply).
+pub(crate) const LIVE_HOME_CHAT_DELIVERED: &str = "delivered to live Home Chat";
+/// Maximum characters of a headless trigger/wait report archived in the bot journal.
+const MAX_REPORT_JOURNAL_CHARS: usize = 4_000;
+/// Maximum characters of a headless trigger/wait report surfaced in `background_runs.summary`.
+const MAX_REPORT_SUMMARY_CHARS: usize = 400;
+
+/// Persist a non-quiet headless trigger/wait report into the bot's monthly
+/// journal (`memory/journal/<YYYY-MM>.md`) and return a compact excerpt for
+/// `background_runs.summary` (plus the bounded full report for item comments).
+///
+/// Returns `None` when the reply is empty, `__SHEPRD_QUIET__`, or was already
+/// delivered to a live Home Chat.
+pub(crate) fn persist_headless_report(
+    home: &BotHome,
+    kind: &str,
+    name: &str,
+    reply: &str,
+    now: i64,
+) -> Option<(String, String)> {
+    let trimmed = reply.trim();
+    if trimmed.is_empty()
+        || trimmed == sheprd_bots::QUIET_MARKER
+        || trimmed == LIVE_HOME_CHAT_DELIVERED
+    {
+        return None;
+    }
+    let bounded_full = truncate_report_chars(trimmed, MAX_REPORT_JOURNAL_CHARS);
+    let compact_summary = truncate_report_chars(
+        &trimmed.split_whitespace().collect::<Vec<_>>().join(" "),
+        MAX_REPORT_SUMMARY_CHARS,
+    );
+    let ts = jiff::Timestamp::from_second(now).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    let year_month = ts.strftime("%Y-%m").to_string();
+    let stamp = ts.strftime("%Y-%m-%d %H:%M UTC").to_string();
+    let entry = format!("- [{stamp}] [{kind}: {name}] {bounded_full}");
+    let _ = home.append_journal(&year_month, &entry);
+    Some((compact_summary, bounded_full))
+}
+
+fn truncate_report_chars(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let out: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{out}…")
+    } else {
+        out
+    }
+}
+
 /// Default production executor: delivers to the bot's live `sheprd-acp` Home
 /// Chat when reachable, or runs a bounded headless agent turn in the bot's home
 /// folder with `bot-mcp` (full tools for triggers/waits, tool-free for dreaming,
@@ -77,7 +128,7 @@ impl BotExecutor for LiveBotExecutor {
             config.home_endpoint_id.as_deref(),
             prompt,
         ) {
-            return Ok("delivered to live Home Chat".to_owned());
+            return Ok(LIVE_HOME_CHAT_DELIVERED.to_owned());
         }
 
         // 2. Otherwise run a headless agent turn in the bot home with `bot-mcp`.

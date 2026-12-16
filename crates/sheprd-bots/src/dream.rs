@@ -406,12 +406,18 @@ fn validate_and_apply_dream_locked(
 
         let after_facts = parse_facts(&next_memory);
         let after_keys: HashSet<String> = after_facts.iter().map(|f| f.key.clone()).collect();
+        let after_undated_keys: HashSet<String> = after_facts
+            .iter()
+            .filter(|f| f.date.is_none())
+            .map(|f| f.key.clone())
+            .collect();
 
-        // Preserve every undated owner rule.
+        // Preserve every undated owner rule AND require it to remain undated so a
+        // dream cannot re-date a standing rule and remove it on the next run.
         for fact in &before_facts {
-            if fact.date.is_none() && !after_keys.contains(&fact.key) {
+            if fact.date.is_none() && !after_undated_keys.contains(&fact.key) {
                 return Err(Error::DreamRefused(format!(
-                    "cannot remove undated owner rule: {}",
+                    "cannot remove or date undated owner rule: {}",
                     fact.raw
                 )));
             }

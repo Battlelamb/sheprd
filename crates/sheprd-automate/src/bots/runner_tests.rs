@@ -241,3 +241,114 @@ fn run_command_capture_does_not_hang_when_grandchild_holds_stdout_open() {
         start.elapsed()
     );
 }
+
+#[test]
+fn headless_trigger_and_wait_reports_persist_to_journal_runs_and_item_comments() {
+    use super::triggers;
+    use sheprd_bots::{BackgroundRunKind, ItemActor, NewItem, NewTrigger, TriggerSchedule};
+
+    struct ReportExecutor(&'static str);
+    impl BotExecutor for ReportExecutor {
+        fn run_prompt(&self, _: &BotHome, _: &BotConfig, _: &str) -> Result<String, String> {
+            Ok(self.0.to_owned())
+        }
+        fn run_dream(&self, _: &BotHome, _: &BotConfig, _: &str) -> Result<String, String> {
+            Ok("MEMORY.md unchanged".to_owned())
+        }
+        fn run_look_around(&self, _: &BotHome, _: &BotConfig, _: &str) -> Result<String, String> {
+            Ok("__SHEPRD_QUIET__".to_owned())
+        }
+    }
+
+    let tmp = tempdir().unwrap();
+    let cfg = BotConfig::new(BotSlug::parse("report-bot").unwrap(), "Report Bot", 1_000);
+    let home = BotHome::create_in(tmp.path(), &cfg, None).unwrap();
+    let mut store = home.store().unwrap();
+
+    // 1. Trigger with non-quiet headless report persists to summary + journal.
+    let _ = store
+        .add_trigger(
+            NewTrigger {
+                name: "ci-digest".to_owned(),
+                schedule: TriggerSchedule::Every {
+                    interval: "1m".to_owned(),
+                },
+                prompt: "Check CI and report back".to_owned(),
+                precheck: None,
+                thread_id: None,
+                enabled: true,
+            },
+            1_000,
+        )
+        .unwrap();
+    let trigger_exec = ReportExecutor("All 3 CI pipelines failed on lint step.");
+    let trig_summary = triggers::evaluate_triggers(&home, &cfg, &mut store, &trigger_exec, 1_100);
+    assert_eq!(trig_summary.fired, 1);
+    let trig_runs = store
+        .recent_background_runs(Some(BackgroundRunKind::Trigger), 5)
+        .unwrap();
+    assert!(
+        trig_runs[0]
+            .summary
+            .contains("All 3 CI pipelines failed on lint step.")
+    );
+
+    // 2. Wait linked to an item persists report to summary, journal, AND item comments.
+    let item = store
+        .add_item(
+            NewItem {
+                title: "Watch PR 88".to_owned(),
+                ..Default::default()
+            },
+            1_000,
+        )
+        .unwrap();
+    let wait = store
+        .add_wait(
+            NewWait {
+                name: "pr-88".to_owned(),
+                kind: WaitKind::At { fire_at: 1_100 },
+                prompt: "Summarize PR 88".to_owned(),
+                item_number: Some(item.number),
+                thread_id: None,
+                deadline_at: None,
+            },
+            1_000,
+        )
+        .unwrap();
+    let wait_exec = ReportExecutor("PR #88 is green and ready to merge.");
+    waits::fire_wait(
+        &home,
+        &cfg,
+        &mut store,
+        &wait_exec,
+        &wait,
+        "scheduled",
+        1_200,
+    )
+    .unwrap();
+
+    let wait_runs = store
+        .recent_background_runs(Some(BackgroundRunKind::Wait), 5)
+        .unwrap();
+    assert!(
+        wait_runs[0]
+            .summary
+            .contains("PR #88 is green and ready to merge.")
+    );
+    let events = store.list_item_events(item.number, 10).unwrap();
+    assert!(events.iter().any(|e| {
+        e.actor == ItemActor::Bot && e.body.contains("PR #88 is green and ready to merge.")
+    }));
+
+    // Verify monthly journal file recorded both reports.
+    let journal = std::fs::read_to_string(
+        home.path()
+            .join("memory")
+            .join("journal")
+            .join("1970-01.md"),
+    )
+    .unwrap();
+    assert!(journal.contains("All 3 CI pipelines failed on lint step."));
+    assert!(journal.contains("PR #88 is green and ready to merge."));
+}

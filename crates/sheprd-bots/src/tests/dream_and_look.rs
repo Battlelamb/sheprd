@@ -173,6 +173,20 @@ fn dream_preserves_undated_owner_rules() {
     let err2 =
         validate_and_apply_dream(&home, before, &fp, &archive_rule, 1_700_002_001).unwrap_err();
     assert!(matches!(err2, Error::DreamRefused(_)));
+
+    // Converting an undated owner rule into a dated fact must also be refused,
+    // otherwise the rule would lose protection and become removable on the next dream.
+    let date_rule = DreamDraft {
+        unchanged: false,
+        memory: Some(
+            "- 2026-12-16 Never merge without owner approval\n- 2026-12-01 Dated fact\n".to_owned(),
+        ),
+        topic_additions: Vec::new(),
+        replaced: Vec::new(),
+    };
+    let err3 = validate_and_apply_dream(&home, before, &fp, &date_rule, 1_700_002_002).unwrap_err();
+    assert!(matches!(err3, Error::DreamRefused(_)));
+    assert_eq!(home.read_memory().unwrap(), before);
 }
 
 #[test]

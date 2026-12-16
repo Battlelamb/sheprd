@@ -79,6 +79,16 @@ pub fn evaluate_triggers(
                         }
                         let note = if reply.trim() == QUIET_MARKER {
                             format!("trigger '{}' completed quietly", trigger.name)
+                        } else if let Some((excerpt, _full)) =
+                            super::runner::persist_headless_report(
+                                home,
+                                "trigger",
+                                &trigger.name,
+                                &reply,
+                                now,
+                            )
+                        {
+                            format!("trigger '{}' ran: {excerpt}", trigger.name)
                         } else {
                             format!("trigger '{}' ran", trigger.name)
                         };

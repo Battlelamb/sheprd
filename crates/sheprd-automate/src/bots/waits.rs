@@ -241,18 +241,27 @@ pub(super) fn fire_wait(
          BEGIN wait_reason\n{fenced_reason}\nEND wait_reason\n\n{}",
         wait.prompt
     );
-    if let Err(err) = executor.run_prompt(home, config, &prompt) {
-        let note = format!("{reason} (delivery failed: {err})");
-        let _ = store.record_background_run(
-            BackgroundRunKind::Wait,
-            Some(&wait.id.to_string()),
-            now,
-            Some(now),
-            false,
-            &note,
-        );
-        return Err(err);
-    }
+    let reply = match executor.run_prompt(home, config, &prompt) {
+        Ok(reply) => reply,
+        Err(err) => {
+            let note = format!("{reason} (delivery failed: {err})");
+            let _ = store.record_background_run(
+                BackgroundRunKind::Wait,
+                Some(&wait.id.to_string()),
+                now,
+                Some(now),
+                false,
+                &note,
+            );
+            return Err(err);
+        }
+    };
+
+    let report = super::runner::persist_headless_report(home, "wait", &wait.name, &reply, now);
+    let summary = match &report {
+        Some((excerpt, _)) => format!("{reason} — {excerpt}"),
+        None => reason.to_owned(),
+    };
 
     store
         .mark_wait_fired(wait.id, now)
@@ -264,11 +273,14 @@ pub(super) fn fire_wait(
             now,
             Some(now),
             true,
-            reason,
+            &summary,
         )
         .map_err(|e| e.to_string())?;
     if let Some(item_number) = wait.item_number {
         let _ = store.comment_item(item_number, ItemActor::System, reason, now);
+        if let Some((_, full_report)) = report {
+            let _ = store.comment_item(item_number, ItemActor::Bot, &full_report, now);
+        }
     }
     Ok(())
 }

@@ -5,6 +5,7 @@ pub(crate) mod client;
 mod error;
 pub(crate) mod holder;
 pub(crate) mod host;
+pub(crate) mod input_queue;
 pub(crate) mod osc;
 pub(crate) mod revive;
 #[cfg(unix)]
@@ -25,6 +26,7 @@ pub(crate) const EXEC_SUBCOMMAND: &str = "pty-exec";
 /// Parsed CLI options for `sheprd-acp pty-holder`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HolderOptions {
+    pub announce_ready: bool,
     pub argv: Vec<String>,
     pub boot_id: Option<BootId>,
     pub cols: u16,
@@ -70,6 +72,7 @@ pub(crate) fn run_holder(options: HolderOptions) -> Result<()> {
     let session_helper = std::env::current_exe().ok();
 
     holder::run(holder::HolderConfig {
+        announce_ready: options.announce_ready,
         argv: options.argv,
         boot_id,
         cols: options.cols,

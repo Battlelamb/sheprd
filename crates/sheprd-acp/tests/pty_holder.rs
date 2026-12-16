@@ -445,6 +445,35 @@ fn pty_holder_survives_daemon_disconnect_and_preserves_state_and_scrollback() {
         "client3 did not observe simultaneous broadcast `{expected}`"
     );
 
+    // Verify duplicate pty-holder on an already-listening socket exits non-zero
+    // without printing READY or disrupting the live holder.
+    let dup = sheprd_client::new_command(BIN)
+        .arg("pty-holder")
+        .arg("--id")
+        .arg(id.as_str())
+        .arg("--socket")
+        .arg(&holder.socket_path)
+        .arg("--scrollback-dir")
+        .arg(paths.scrollback_dir(&id).unwrap())
+        .arg("--boot-id")
+        .arg(boot.as_str())
+        .arg("--cwd")
+        .arg(&root_cwd)
+        .arg("--announce-ready")
+        .arg("--")
+        .arg("/bin/sh")
+        .output()
+        .unwrap();
+    assert!(
+        !dup.status.success(),
+        "duplicate pty-holder should fail when socket is already active"
+    );
+    assert!(
+        dup.stdout.is_empty(),
+        "failed duplicate holder must not announce READY: {:?}",
+        String::from_utf8_lossy(&dup.stdout)
+    );
+
     // Cleanly terminate holder with `preserve_shell: false`.
     client2.send(&DaemonToHolder::Shutdown {
         preserve_shell: false,
@@ -618,4 +647,42 @@ fn simulated_reboot_revival_restores_sanitized_scrollback_cwd_and_command() {
     });
     let _ = cmd_holder.wait_exit();
     cmd_client.close();
+}
+
+#[test]
+fn large_paste_into_non_reading_process_does_not_block_control_shutdown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DaemonPaths::from_root(tmp.path().join("state"));
+    let cwd = tmp.path().to_path_buf();
+    let id = TerminalId::new("term-paste").unwrap();
+    let boot = BootId::new("boot-paste-1").unwrap();
+
+    // Start a foreground process that never reads stdin so the kernel TTY input
+    // buffer fills quickly during a large paste.
+    let mut holder = HolderGuard::spawn(
+        &paths,
+        &id,
+        &boot,
+        &cwd,
+        80,
+        24,
+        &["/bin/sh", "-c", "sleep 30"],
+    );
+    let mut client = TestClient::connect(&holder.socket_path);
+
+    // Send 300 chunks of 4 KiB (~1.2 MiB, exceeding kernel TTY input buffer and old 256-frame cap).
+    let payload = vec![b'A'; 4096];
+    for _ in 0..300 {
+        client.send(&DaemonToHolder::Input {
+            bytes: payload.clone(),
+        });
+    }
+
+    // Immediately follow with Shutdown on the SAME client connection: control
+    // frames must reach the coordinator promptly without wedging on the paste.
+    client.send(&DaemonToHolder::Shutdown {
+        preserve_shell: false,
+    });
+    let _ = holder.wait_exit();
+    client.close();
 }

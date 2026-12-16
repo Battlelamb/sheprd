@@ -149,3 +149,47 @@ fn prepare_revived_scrollback_sanitizes_prior_history_and_appends_divider() {
         .expect("divider present");
     assert!(reset_pos < divider_pos);
 }
+
+#[test]
+fn prepare_revived_scrollback_handles_multi_segment_rotation_and_preserves_history_on_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("scrollback");
+
+    // Force multiple rotations so both `a.log` and `b.log` exist with high generations.
+    {
+        let mut ring = RingLog::open_with_segment_size(&dir, 64).unwrap();
+        for idx in 0..8 {
+            ring.append(format!("line-{idx:02}-payload\r\n").as_bytes())
+                .unwrap();
+        }
+        ring.flush().unwrap();
+    }
+    assert!(dir.join("a.log").exists());
+    assert!(dir.join("b.log").exists());
+    let before = RingLog::open_with_segment_size(&dir, 64)
+        .unwrap()
+        .read_all()
+        .unwrap();
+
+    // A failing revival (`segment_bytes == 0`) must leave saved history untouched.
+    let record = sample_record();
+    let plan = build_revival_plan(&record, true, &["/bin/sh".to_owned()]);
+    assert!(prepare_revived_scrollback_with_segment_size(&dir, &plan, 0).is_err());
+    let after_err = RingLog::open_with_segment_size(&dir, 64)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    assert_eq!(before, after_err);
+
+    // Succeeding revival with a larger segment replaces rotated multi-segment history cleanly.
+    prepare_revived_scrollback_with_segment_size(&dir, &plan, 4096).unwrap();
+    assert!(dir.join("a.log").exists());
+    assert!(!dir.join("b.log").exists());
+    let revived = RingLog::open_with_segment_size(&dir, 4096)
+        .unwrap()
+        .read_all()
+        .unwrap();
+    let text = String::from_utf8_lossy(&revived);
+    assert!(text.contains("line-07-payload"));
+    assert!(text.contains("── restored after reboot · /work/app ──"));
+}

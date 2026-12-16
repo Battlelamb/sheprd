@@ -190,11 +190,12 @@ pub(crate) fn prepare_revived_scrollback_with_segment_size(
     let sanitized = sanitize_replay(&prior_raw);
     sheprd_daemon::paths::ensure_private_dir(scrollback_dir)?;
 
-    // Write and flush the replacement segments in a sibling staging directory
-    // before touching the original history so a write failure or crash cannot
-    // erase the saved scrollback.
-    let staging_dir = scrollback_dir.join(format!(".revive-{}", uuid::Uuid::new_v4().simple()));
-    let _staging_guard = StagingDirGuard(staging_dir.clone());
+    // Write and sync the replacement segments in a sibling staging directory
+    // before replacing the existing segment files in place so a write failure
+    // or crash never leaves the scrollback directory empty or erases history.
+    let staging_dir =
+        scrollback_dir.join(format!(".revive-stage-{}", uuid::Uuid::new_v4().simple()));
+    let _staging_guard = TempDirGuard(staging_dir.clone());
 
     let seq = {
         let mut staged = RingLog::open_with_segment_size(&staging_dir, segment_bytes)?;
@@ -208,21 +209,7 @@ pub(crate) fn prepare_revived_scrollback_with_segment_size(
         staged.ring_seq()
     };
 
-    let staged_a = staging_dir.join(SEGMENT_NAMES[0]);
-    let staged_b = staging_dir.join(SEGMENT_NAMES[1]);
-    let target_a = scrollback_dir.join(SEGMENT_NAMES[0]);
-    let target_b = scrollback_dir.join(SEGMENT_NAMES[1]);
-    let has_staged_b = staged_b.exists();
-
-    if has_staged_b {
-        fs::rename(&staged_b, &target_b)?;
-    }
-    if staged_a.exists() {
-        fs::rename(&staged_a, &target_a)?;
-    }
-    if !has_staged_b {
-        remove_if_exists(&target_b)?;
-    }
+    replace_segments_in_place(scrollback_dir, &staging_dir)?;
     Ok(seq)
 }
 
@@ -260,12 +247,48 @@ pub(crate) fn revive_terminal_holder(
     Ok((plan, handle))
 }
 
-struct StagingDirGuard(PathBuf);
+struct TempDirGuard(PathBuf);
 
-impl Drop for StagingDirGuard {
+impl Drop for TempDirGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// Syncs staged segment files and atomically renames them directly over
+/// `scrollback_dir`'s `a.log`/`b.log` in place without ever deleting or moving
+/// the original history away first.
+fn replace_segments_in_place(scrollback_dir: &Path, staging_dir: &Path) -> Result<()> {
+    let staged_a = staging_dir.join(SEGMENT_NAMES[0]);
+    let staged_b = staging_dir.join(SEGMENT_NAMES[1]);
+    let target_a = scrollback_dir.join(SEGMENT_NAMES[0]);
+    let target_b = scrollback_dir.join(SEGMENT_NAMES[1]);
+    let has_staged_a = staged_a.exists();
+    let has_staged_b = staged_b.exists();
+
+    if has_staged_a {
+        sync_file(&staged_a)?;
+    }
+    if has_staged_b {
+        sync_file(&staged_b)?;
+    }
+
+    if has_staged_a {
+        fs::rename(&staged_a, &target_a)?;
+    }
+    if has_staged_b {
+        fs::rename(&staged_b, &target_b)?;
+    } else if has_staged_a {
+        // Only remove a stale second segment after the new `a.log` is already
+        // atomically in place.
+        remove_if_exists(&target_b)?;
+    }
+    Ok(())
+}
+
+fn sync_file(path: &Path) -> Result<()> {
+    fs::File::open(path)?.sync_data()?;
+    Ok(())
 }
 
 fn remove_if_exists(path: &Path) -> Result<()> {

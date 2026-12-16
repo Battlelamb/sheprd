@@ -15,6 +15,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
     let mut cwd: Option<PathBuf> = None;
     let mut cols = DEFAULT_COLS;
     let mut rows = DEFAULT_ROWS;
+    let mut announce_ready = false;
     let mut detach = true;
     let mut env = Vec::new();
     let mut restore_banner: Option<String> = None;
@@ -74,6 +75,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
                 }
                 env.push((key.to_owned(), value.to_owned()));
             }
+            Some("--announce-ready") => announce_ready = true,
             Some("--no-detach") => detach = false,
             Some("--restore-banner") => {
                 restore_banner = Some(utf8(args.next(), "--restore-banner")?);
@@ -90,6 +92,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
 
     let terminal_id = terminal_id.ok_or(Error::MissingValue("--id"))?;
     Ok(Parsed::PtyHolder(HolderOptions {
+        announce_ready,
         argv,
         boot_id,
         cols,

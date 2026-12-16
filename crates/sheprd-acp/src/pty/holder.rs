@@ -8,7 +8,7 @@
 //! `ptys/<terminal_id>.sock` and continues streaming + reading scrollback.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, select};
 use sheprd_client::private_endpoint::{Closer, Connection, Listener, release};
 use sheprd_daemon::{
     boot::BootId,
@@ -30,6 +30,7 @@ use sheprd_daemon::{
 use super::{
     Error, Result,
     host::{PtyExitStatus, PtyHost, PtySpawnConfig, generate_osc7577_token, normalize_dimensions},
+    input_queue::{InputQueueError, PtyInputQueue},
     osc::{OscEvent, OscScanner},
 };
 
@@ -53,8 +54,10 @@ const SCROLLBACK_CHUNK_BYTES: usize = 256 * 1024;
 const MAX_SCROLLBACK_READ: usize = (DEFAULT_SEGMENT_BYTES as usize) * MAX_SEGMENTS;
 /// Bounded coordinator event queue capacity.
 const EVENT_QUEUE: usize = 256;
-/// Bounded PTY input queue capacity (prevents large pastes from blocking coordinator).
-const PTY_INPUT_QUEUE: usize = 256;
+/// Maximum queued OSC 7501 capability replies awaiting PTY writer space.
+const MAX_PENDING_REPLIES: usize = 32;
+/// Readiness line prefix printed to stdout when `--announce-ready` is set.
+pub(crate) const READY_PREFIX: &str = "READY ";
 /// Bounded per-client outbound frame queue capacity.
 const CLIENT_QUEUE: usize = 512;
 /// Maximum consecutive frames batched before flushing a client writer.
@@ -65,6 +68,8 @@ static NEXT_CLIENT_ID: AtomicU64 = AtomicU64::new(1);
 /// Runtime configuration for a `pty-holder` server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HolderConfig {
+    /// Emit `READY <pty_pid>\n` on stdout once scrollback, PTY, and listener are ready.
+    pub announce_ready: bool,
     pub argv: Vec<String>,
     pub boot_id: BootId,
     pub cols: u16,
@@ -87,6 +92,7 @@ enum OutboundFrame {
 
 enum HolderEvent {
     ClientCommand {
+        ack: Option<Sender<()>>,
         client_id: u64,
         command: DaemonToHolder,
     },
@@ -167,16 +173,24 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let _socket_guard = SocketGuard(config.socket_path.clone());
 
     let (events_tx, events_rx) = bounded::<HolderEvent>(EVENT_QUEUE);
-    let (pty_input_tx, pty_input_rx) = bounded::<Vec<u8>>(PTY_INPUT_QUEUE);
+    let pty_input = PtyInputQueue::default();
+    let (shutdown_tx, shutdown_rx) = bounded::<()>(0);
 
     #[cfg(unix)]
     install_signal_watcher(events_tx.clone());
 
     let pty_reader = host.try_clone_reader()?;
     let pty_writer = host.try_clone_writer()?;
+    let pty_pid = host.pid();
     spawn_pty_reader(pty_reader, events_tx.clone())?;
-    spawn_pty_writer(pty_writer, pty_input_rx)?;
-    spawn_accept_loop(listener, events_tx)?;
+    spawn_pty_writer(pty_writer, pty_input.clone())?;
+    spawn_accept_loop(listener, events_tx, pty_input.clone(), shutdown_rx)?;
+
+    if config.announce_ready {
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "{READY_PREFIX}{pty_pid}");
+        let _ = stdout.flush();
+    }
 
     let initial_cwd = config.cwd.to_string_lossy().into_owned();
     let initial_os_cwd = host
@@ -197,10 +211,12 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         latest_osc7577: None,
         latest_title: None,
         osc: OscScanner::new(Some(osc_token)),
-        pty_input_tx,
+        pending_replies: VecDeque::new(),
+        pty_input,
         ring_dirty: false,
         ring_log,
         rows,
+        shutdown_tx: Some(shutdown_tx),
         terminal_id: config.terminal_id,
     };
 
@@ -221,10 +237,13 @@ struct HolderState {
     latest_osc7577: Option<ResumeReport>,
     latest_title: Option<String>,
     osc: OscScanner,
-    pty_input_tx: Sender<Vec<u8>>,
+    pending_replies: VecDeque<Vec<u8>>,
+    pty_input: PtyInputQueue,
     ring_dirty: bool,
     ring_log: RingLog,
     rows: u16,
+    /// Dropped on exit to unblock any client reader threads waiting on PTY input backpressure.
+    shutdown_tx: Option<Sender<()>>,
     terminal_id: TerminalId,
 }
 
@@ -251,6 +270,10 @@ impl HolderState {
                 }
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+            }
+
+            if !self.pending_replies.is_empty() {
+                self.flush_pending_replies();
             }
 
             if self.ring_dirty && self.last_flush.elapsed() >= FLUSH_INTERVAL {
@@ -305,11 +328,21 @@ impl HolderState {
                 }
                 true
             }
-            HolderEvent::ClientCommand { client_id, command } => {
-                self.handle_command(client_id, command)
+            HolderEvent::ClientCommand {
+                ack,
+                client_id,
+                command,
+            } => {
+                let keep_running = self.handle_command(client_id, command);
+                if let Some(ack) = ack {
+                    let _ = ack.try_send(());
+                }
+                keep_running
             }
             HolderEvent::Terminate => {
                 self.flush_ring_log();
+                self.pty_input.close();
+                let _ = self.shutdown_tx.take();
                 self.disconnect_all_clients();
                 false
             }
@@ -330,8 +363,11 @@ impl HolderState {
 
         let scanned = self.osc.feed(&bytes);
         for reply in &scanned.replies {
-            let _ = self.pty_input_tx.try_send(reply.clone());
+            if self.pending_replies.len() < MAX_PENDING_REPLIES {
+                self.pending_replies.push_back(reply.clone());
+            }
         }
+        self.flush_pending_replies();
 
         let mut should_poll_os = false;
         for event in &scanned.events {
@@ -365,9 +401,13 @@ impl HolderState {
 
     fn handle_command(&mut self, client_id: u64, command: DaemonToHolder) -> bool {
         match command {
+            // `DaemonToHolder::Input` is delivered directly by each client reader
+            // thread with lossless backpressure; this arm only handles direct
+            // internal invocations if any.
             DaemonToHolder::Input { bytes } => {
-                if !bytes.is_empty() {
-                    let _ = self.pty_input_tx.try_send(bytes);
+                if !bytes.is_empty() && self.pending_replies.len() < MAX_PENDING_REPLIES {
+                    self.pending_replies.push_back(bytes);
+                    self.flush_pending_replies();
                 }
                 true
             }
@@ -566,11 +606,28 @@ impl HolderState {
 
     fn finish_with_exit(&mut self, exit: PtyExitStatus) {
         self.flush_ring_log();
+        self.pty_input.close();
+        let _ = self.shutdown_tx.take();
         self.broadcast(HolderToDaemon::Exited {
             code: exit.code,
             signal: exit.signal,
         });
         self.drain_and_close_clients();
+    }
+
+    fn flush_pending_replies(&mut self) {
+        while let Some(reply) = self.pending_replies.front() {
+            match self.pty_input.push(reply.clone()) {
+                Ok(()) => {
+                    let _ = self.pending_replies.pop_front();
+                }
+                Err(InputQueueError::Full) => break,
+                Err(InputQueueError::Closed) => {
+                    self.pending_replies.clear();
+                    break;
+                }
+            }
+        }
     }
 
     fn flush_ring_log(&mut self) {
@@ -657,12 +714,13 @@ fn spawn_pty_reader(mut reader: Box<dyn Read + Send>, tx: Sender<HolderEvent>) -
     Ok(())
 }
 
-fn spawn_pty_writer(mut writer: Box<dyn Write + Send>, rx: Receiver<Vec<u8>>) -> Result<()> {
+fn spawn_pty_writer(mut writer: Box<dyn Write + Send>, queue: PtyInputQueue) -> Result<()> {
     thread::Builder::new()
         .name("pty-holder-pty-in".to_owned())
         .spawn(move || {
-            while let Ok(bytes) = rx.recv() {
+            while let Some(bytes) = queue.pop() {
                 if writer.write_all(&bytes).is_err() {
+                    queue.close();
                     return;
                 }
             }
@@ -670,12 +728,18 @@ fn spawn_pty_writer(mut writer: Box<dyn Write + Send>, rx: Receiver<Vec<u8>>) ->
     Ok(())
 }
 
-fn spawn_accept_loop(listener: Listener, tx: Sender<HolderEvent>) -> Result<()> {
+fn spawn_accept_loop(
+    listener: Listener,
+    tx: Sender<HolderEvent>,
+    pty_input: PtyInputQueue,
+    shutdown_rx: Receiver<()>,
+) -> Result<()> {
     thread::Builder::new()
         .name("pty-holder-accept".to_owned())
         .spawn(move || {
             while let Ok(connection) = listener.accept() {
-                if spawn_client_io(connection, &tx).is_err() {
+                if spawn_client_io(connection, &tx, pty_input.clone(), shutdown_rx.clone()).is_err()
+                {
                     continue;
                 }
             }
@@ -683,7 +747,12 @@ fn spawn_accept_loop(listener: Listener, tx: Sender<HolderEvent>) -> Result<()> 
     Ok(())
 }
 
-fn spawn_client_io(connection: Connection, events: &Sender<HolderEvent>) -> Result<()> {
+fn spawn_client_io(
+    connection: Connection,
+    events: &Sender<HolderEvent>,
+    pty_input: PtyInputQueue,
+    shutdown_rx: Receiver<()>,
+) -> Result<()> {
     let (reader, writer, closer) = connection.split()?;
     let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
     let (out_tx, out_rx) = bounded::<OutboundFrame>(CLIENT_QUEUE);
@@ -740,11 +809,56 @@ fn spawn_client_io(connection: Connection, events: &Sender<HolderEvent>) -> Resu
         .spawn(move || {
             let mut reader = BufReader::new(reader);
             while let Ok(Some(command)) = read_from_daemon(&mut reader) {
-                if events_for_reader
-                    .send(HolderEvent::ClientCommand { client_id, command })
-                    .is_err()
-                {
-                    break;
+                match command {
+                    DaemonToHolder::Input { bytes } => {
+                        if bytes.is_empty() {
+                            continue;
+                        }
+                        // Enqueue into the bounded non-blocking PTY writer queue so
+                        // subsequent `Signal` / `Shutdown` control frames on this
+                        // connection remain responsive during large pastes. If the
+                        // sender overflows the 16 MiB / 1024-chunk safety cap,
+                        // disconnect cleanly rather than silently dropping bytes.
+                        if pty_input.push(bytes).is_err() {
+                            break;
+                        }
+                    }
+                    command @ DaemonToHolder::Resize { .. } => {
+                        // Synchronize resize with the coordinator before reading
+                        // any subsequent `Input` so geometry updates stay FIFO.
+                        let (ack_tx, ack_rx) = bounded::<()>(1);
+                        let queued = select! {
+                            send(events_for_reader, HolderEvent::ClientCommand {
+                                ack: Some(ack_tx),
+                                client_id,
+                                command,
+                            }) -> res => res.is_ok(),
+                            recv(shutdown_rx) -> _ => false,
+                        };
+                        if !queued {
+                            break;
+                        }
+                        let acked = select! {
+                            recv(ack_rx) -> res => res.is_ok(),
+                            recv(shutdown_rx) -> _ => false,
+                        };
+                        if !acked {
+                            break;
+                        }
+                    }
+                    command => {
+                        let queued = select! {
+                            send(events_for_reader, HolderEvent::ClientCommand {
+                                ack: None,
+                                client_id,
+                                command,
+                            }) -> res => res.is_ok(),
+                            recv(shutdown_rx) -> _ => false,
+                        };
+                        if !queued {
+                            break;
+                        }
+                    }
                 }
             }
             let _ = events_for_reader.send(HolderEvent::ClientDisconnected(client_id));

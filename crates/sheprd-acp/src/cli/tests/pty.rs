@@ -23,6 +23,7 @@ fn parses_pty_holder_with_options_and_command() {
         "40",
         "--env",
         "FOO=bar=baz",
+        "--announce-ready",
         "--no-detach",
         "--restore-banner",
         "── restored after reboot ──",
@@ -36,6 +37,7 @@ fn parses_pty_holder_with_options_and_command() {
     let Parsed::PtyHolder(opts) = parsed else {
         panic!("expected PtyHolder, got {parsed:?}");
     };
+    assert!(opts.announce_ready);
     assert_eq!(opts.terminal_id, TerminalId::new("term-42").unwrap());
     assert_eq!(opts.state_dir, Some(PathBuf::from("/tmp/state")));
     assert_eq!(

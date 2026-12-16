@@ -92,7 +92,7 @@ fn session_vectors() {
         Initiator::session_fixed(&dialer, &identity, &ROUTE, &fixed_dialer).unwrap();
     let pending = Responder::new(&listener, Mode::Session, &ROUTE, None, &fixed_listener)
         .unwrap()
-        .read(&listener, &first)
+        .read(&first)
         .unwrap();
     let (answer, mut listening, listener_hash) = pending.accept().unwrap();
     let (mut dialing, hash) = initiator.finish(&answer).unwrap();
@@ -103,11 +103,11 @@ fn session_vectors() {
         "session",
         &json!({
             "protocol": crate::PROTOCOL,
-            "dialer_static": hex(&dialer_x25519),
+            "dialer_static": hex(&dialer_x25519[..]),
             "dialer_public": hex(&dialer.identity().x25519()),
             "dialer_ephemeral": hex(&DIALER_EPHEMERAL),
-            "listener_static": hex(&listener_x25519),
-            "listener_mlkem_seed": hex(&listener_seed),
+            "listener_static": hex(&listener_x25519[..]),
+            "listener_mlkem_seed": hex(&listener_seed[..]),
             "listener_ephemeral": hex(&LISTENER_EPHEMERAL),
             "listener_identity": hex(&identity.to_bytes()),
             "listener_fingerprint": hex(&identity.fingerprint()),
@@ -115,7 +115,7 @@ fn session_vectors() {
             "prologue": hex(&prologue(Mode::Session, &ROUTE, &identity.fingerprint())),
             "encapsulation_randomness": hex(&ENCAPSULATION),
             "mlkem_ciphertext": hex(&ciphertext),
-            "mlkem_shared": hex(&shared),
+            "mlkem_shared": hex(&shared[..]),
             "first": hex(&first),
             "answer": hex(&answer),
             "handshake_hash": hex(&hash),
@@ -152,7 +152,7 @@ fn pairing_vectors() {
         &fixed_listener,
     )
     .unwrap()
-    .read(&listener, &first)
+    .read(&first)
     .unwrap();
     let (answer, mut listening, _) = pending.accept().unwrap();
     let (mut dialing, hash) = initiator.finish(&answer).unwrap();
@@ -160,14 +160,14 @@ fn pairing_vectors() {
     check(
         "pairing",
         &json!({
-            "dialer_static": hex(&dialer_x25519),
+            "dialer_static": hex(&dialer_x25519[..]),
             "dialer_ephemeral": hex(&DIALER_EPHEMERAL),
             "listener_public": hex(&identity.x25519()),
             "listener_fingerprint": hex(&identity.fingerprint()),
             "listener_ephemeral": hex(&LISTENER_EPHEMERAL),
             "route": hex(&ROUTE),
             "secret": hex(&SECRET),
-            "psk": hex(&pairing_psk(&SECRET)),
+            "psk": hex(&pairing_psk(&SECRET)[..]),
             "prologue": hex(&prologue(Mode::Pairing, &ROUTE, &identity.fingerprint())),
             "first": hex(&first),
             "answer": hex(&answer),

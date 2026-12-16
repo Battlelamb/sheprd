@@ -69,8 +69,10 @@ without starting or stopping the agent. See the [CLI guide](cli.md#existing-agen
 ## Chat timeline and worktree history
 
 With Moonframe tools on, click a tick to the left of the conversation to jump
-to its prompt. The accent marks your reading position. A green dot marks a turn
-with a linked worktree change. Hover to preview the prompt and reply, then use
+to its prompt. The accent follows your reading position. Hover over the timeline
+to spread nearby ticks and see green dots on turns with linked worktree changes.
+Scroll over the ticks to browse longer conversations. Hover over a tick to
+preview the prompt and reply, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
 [`sheprd checkpoint diff`](cli.md).
@@ -953,17 +955,24 @@ desktop and mobile.
 
 On desktop, click **+** to attach files, open automations when offered, or open
 the **Commands**, **Text shortcuts**, and **Skills** submenus beside the menu,
-like macOS menus. Hover or click a category (or use **↑**, **↓**, and **→**) to
+like macOS menus. Above **Attach files**, up to three rows show the commands,
+skills, and text shortcuts you picked most recently from **+** or `/` during
+this desktop session. Your most-used text shortcuts fill any remaining spots.
+Only choices available in the current chat appear there.
+
+Hover or click a category (or use **↑**, **↓**, and **→**) to
 open its searchable submenu, **←** on an empty search to return, and **Escape**
-to dismiss. Type `/` at the start of a draft for grouped suggestions; use **↑**
-and **↓** to select, **Tab**, **Enter** or a click to choose, and **Escape**
-to dismiss. In long form, **Enter** still inserts a newline. A text shortcut
+to dismiss. Type `/` at the start of a draft for a scrollable completion list
+with category filter tabs (**All**, **Commands**, **Text shortcuts**, and
+**Skills**); use **↑** and **↓** to select, **Tab**, **Enter** or a click to
+choose, and **Escape** to dismiss. In long form, **Enter** still inserts a newline. A text shortcut
 sends immediately when nothing else is drafted and no files are attached, and
 otherwise joins the draft. Commands and skills go before the draft for editing,
 and a choice from slash completion replaces the query. Next chips send in one
 click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
-keeps the **+** menu open; Cmd/Ctrl-Enter does the same in the submenu's search
-field. When the agent offers a model picker and no `/model` command, that row
+keeps the **+** menu open. Cmd/Ctrl-Enter does the same for a selected shortcut
+above **Attach files** or in the **Text shortcuts** submenu.
+When the agent offers a model picker and no `/model` command, that row
 opens the native picker while idle.
 
 Add, pin, choose **Most used** or **Manual** order, reorder, edit, and

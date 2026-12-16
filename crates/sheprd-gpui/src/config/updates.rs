@@ -15,7 +15,7 @@ pub struct UpdatesConfig {
 impl Default for UpdatesConfig {
     fn default() -> Self {
         Self {
-            auto_update: true,
+            auto_update: false,
             auto_update_clis: true,
             channel: UpdateChannel::default(),
         }

@@ -376,7 +376,10 @@ struct BotsView: View {
 
     private func start(_ host: String, _ p: BotProfile) {
         let text = "You are \(p.name). \(p.instructions)\n\(p.skill)\n\(p.memory)\n\n\(taskText)"
-        let request = NewWorkspaceRequest(cwd: folder, agent: agent, prompt: text, title: p.name, separate: true)
+        let request = NewWorkspaceRequest(
+            cwd: folder, agent: agent, prompt: text, title: p.name, separate: true,
+            origin: .phoneApp(shortcuts: model.shortcuts.hints)
+        )
         busy = true
         Task {
             defer { busy = false }

@@ -9,6 +9,7 @@ use ml_kem::{
 use sha2::{Digest, Sha256};
 use std::fmt;
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// An X25519 key's length, public or secret.
 pub const X25519_LEN: usize = 32;
@@ -24,7 +25,20 @@ pub const IDENTITY_LEN: usize = X25519_LEN + MLKEM_PUBLIC_LEN;
 /// What an identity's fingerprint hashes ahead of its keys.
 const FINGERPRINT_CONTEXT: &[u8] = b"sheprd-tunnel/identity/v1\0";
 
+/// Reject points that give an all-zero shared secret for every clamped scalar.
+pub fn validate_x25519(key: &[u8; X25519_LEN]) -> Result<()> {
+    let probe = StaticSecret::from([0; X25519_LEN]);
+    if !probe
+        .diffie_hellman(&PublicKey::from(*key))
+        .was_contributory()
+    {
+        return Err(Error::Identity);
+    }
+    Ok(())
+}
+
 /// One side's static keys: X25519 for Noise, ML-KEM-768 for the hybrid.
+#[derive(ZeroizeOnDrop)]
 pub struct Keys {
     mlkem: DecapsulationKey,
     mlkem_seed: [u8; MLKEM_SEED_LEN],
@@ -43,29 +57,38 @@ impl fmt::Debug for Keys {
 impl Keys {
     /// Fresh keys.
     pub fn generate() -> Result<Self> {
-        let mut x25519 = [0; X25519_LEN];
-        let mut seed = [0; MLKEM_SEED_LEN];
-        getrandom::fill(&mut x25519).map_err(Error::Random)?;
-        getrandom::fill(&mut seed).map_err(Error::Random)?;
-        Ok(Self::from_secrets(x25519, seed))
+        let mut x25519 = Zeroizing::new([0; X25519_LEN]);
+        let mut seed = Zeroizing::new([0; MLKEM_SEED_LEN]);
+        getrandom::fill(&mut *x25519).map_err(Error::Random)?;
+        getrandom::fill(&mut *seed).map_err(Error::Random)?;
+        Ok(Self::from_secrets(*x25519, *seed))
     }
 
     /// The keys these secrets make: an X25519 secret, and an ML-KEM-768
     /// seed. Every value is a valid key.
     #[must_use]
-    pub fn from_secrets(x25519: [u8; X25519_LEN], mlkem_seed: [u8; MLKEM_SEED_LEN]) -> Self {
-        Self {
+    pub fn from_secrets(
+        mut x25519: [u8; X25519_LEN],
+        mut mlkem_seed: [u8; MLKEM_SEED_LEN],
+    ) -> Self {
+        let keys = Self {
             mlkem: DecapsulationKey::from_seed(Seed::from(mlkem_seed)),
             mlkem_seed,
             x25519: StaticSecret::from(x25519),
-        }
+        };
+        x25519.zeroize();
+        mlkem_seed.zeroize();
+        keys
     }
 
     /// The secrets to keep, for [`Keys::from_secrets`]. Keep them as a
     /// private key: whoever holds them is this side.
     #[must_use]
-    pub fn secrets(&self) -> ([u8; X25519_LEN], [u8; MLKEM_SEED_LEN]) {
-        (self.x25519.to_bytes(), self.mlkem_seed)
+    pub fn secrets(&self) -> (Zeroizing<[u8; X25519_LEN]>, Zeroizing<[u8; MLKEM_SEED_LEN]>) {
+        (
+            Zeroizing::new(self.x25519.to_bytes()),
+            Zeroizing::new(self.mlkem_seed),
+        )
     }
 
     /// What the other side pins.
@@ -79,18 +102,18 @@ impl Keys {
         }
     }
 
-    pub(crate) fn x25519_secret(&self) -> [u8; X25519_LEN] {
-        self.x25519.to_bytes()
+    pub(crate) fn x25519_secret(&self) -> &[u8; X25519_LEN] {
+        self.x25519.as_bytes()
     }
 
     /// The shared secret in `ciphertext`, which a dialer encapsulated to
     /// this side's ML-KEM key. A ciphertext that is not one gives a secret
     /// no dialer knows (FIPS 203's implicit rejection), so the handshake
     /// fails at its next step rather than here.
-    pub(crate) fn decapsulate(&self, ciphertext: &[u8]) -> Result<[u8; 32]> {
+    pub(crate) fn decapsulate(&self, ciphertext: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
         use ml_kem::Decapsulate as _;
         let ciphertext = Ciphertext::try_from(ciphertext).map_err(|_| Error::Malformed)?;
-        Ok(self.mlkem.decapsulate(&ciphertext).into())
+        Ok(Zeroizing::new(self.mlkem.decapsulate(&ciphertext).into()))
     }
 }
 
@@ -111,7 +134,7 @@ impl fmt::Debug for Identity {
 }
 
 impl Identity {
-    /// Reads [`Identity::to_bytes`]' encoding, checking the ML-KEM key.
+    /// Reads [`Identity::to_bytes`]' encoding, checking both keys.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.len() != IDENTITY_LEN {
             return Err(Error::Identity);
@@ -123,6 +146,7 @@ impl Identity {
         encapsulation_key(&key)?;
         let mut x = [0; X25519_LEN];
         x.copy_from_slice(x25519);
+        validate_x25519(&x)?;
         Ok(Self {
             mlkem: Box::new(key),
             x25519: x,
@@ -157,12 +181,12 @@ impl Identity {
     pub(crate) fn encapsulate(
         &self,
         randomness: &[u8; 32],
-    ) -> Result<([u8; MLKEM_CIPHERTEXT_LEN], [u8; 32])> {
+    ) -> Result<([u8; MLKEM_CIPHERTEXT_LEN], Zeroizing<[u8; 32]>)> {
         let key = encapsulation_key(&self.mlkem)?;
-        let (ciphertext, shared) = key.encapsulate_deterministic(&B32::from(*randomness));
+        let (ciphertext, shared) = key.encapsulate_deterministic(<&B32>::from(randomness));
         let mut bytes = [0; MLKEM_CIPHERTEXT_LEN];
         bytes.copy_from_slice(&ciphertext);
-        Ok((bytes, shared.into()))
+        Ok((bytes, Zeroizing::new(shared.into())))
     }
 }
 

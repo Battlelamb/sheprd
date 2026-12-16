@@ -18,16 +18,17 @@ tokio = ["dep:tokio"]
 chacha20poly1305.workspace = true
 getrandom.workspace = true
 hkdf.workspace      = true
-ml-kem.workspace    = true
+ml-kem              = { features = ["zeroize"], workspace = true }
 sha2.workspace      = true
 snow.workspace      = true
 thiserror.workspace = true
 x25519-dalek.workspace = true
-tokio               = { features = ["io-util", "rt"], optional = true, workspace = true }
+tokio               = { features = ["io-util", "rt", "sync", "time"], optional = true, workspace = true }
+zeroize             = { features = ["derive"], workspace = true }
 
 [dev-dependencies]
 serde_json.workspace = true
-tokio                = { features = ["io-util", "macros", "rt"], workspace = true }
+tokio                = { features = ["io-util", "macros", "rt", "test-util"], workspace = true }
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 snow = { workspace = true, features = ["std"] }

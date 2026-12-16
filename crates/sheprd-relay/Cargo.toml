@@ -1,11 +1,20 @@
 [package]
-description            = "Joins two peers' end-to-end encrypted streams when no direct path exists, seeing only ciphertext"
+categories             = ["asynchronous", "network-programming"]
+description            = "Self-hosted QUIC and WebSocket relay and Rust clients for peers without a direct network path"
+documentation          = "https://docs.rs/sheprd-relay"
 edition.workspace      = true
+include                = ["/LICENSE", "/PROTOCOL.md", "/README.md", "/diagrams/", "/examples/", "/src/", "/vectors/"]
+keywords               = ["networking", "quic", "relay", "websocket"]
 license.workspace      = true
 name                   = "sheprd-relay"
-publish.workspace      = true
+publish                = ["crates-io"]
+readme                 = "README.md"
+repository             = "https://github.com/sheprd-labs/sheprd"
 rust-version.workspace = true
-version.workspace      = true
+version                = "0.1.0"
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true
@@ -61,6 +70,14 @@ name              = "sheprd-relay"
 required-features = ["server"]
 
 [[example]]
+name              = "encrypted_echo"
+required-features = ["client-ws", "testing"]
+
+[[example]]
+name              = "local_relay"
+required-features = ["client-ws", "testing"]
+
+[[example]]
 name              = "probe"
 required-features = ["client"]
 
@@ -99,8 +116,9 @@ ureq                     = { optional = true, workspace = true }
 [dev-dependencies]
 anyhow.workspace            = true
 http-body-util.workspace    = true
-serde_json.workspace        = true
 rcgen.workspace             = true
+serde_json.workspace        = true
+snow                        = { features = ["std"], workspace = true }
 time.workspace              = true
 tokio                       = { features = ["test-util"], workspace = true }
 tokio-rustls.workspace      = true

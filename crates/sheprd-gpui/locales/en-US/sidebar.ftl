@@ -173,3 +173,22 @@ sidebar-older-worktrees = { $count ->
     [one] 1 older worktree
    *[other] { $count } older worktrees
 }
+
+# The Workspaces/Groups header popover and its controls in Moonframe layouts.
+sidebar-view-section = SIDEBAR VIEW
+sidebar-view-workspaces-desc = All hosts, repositories & worktrees
+sidebar-view-project-groups = Project Groups
+sidebar-view-project-groups-desc = Custom folders & multi-repo agents
+sidebar-view-switch-tooltip = Switch sidebar view or host grouping
+sidebar-host-grouping-section = HOST GROUPING
+sidebar-host-grouping-by-host-desc = Grouped under each device
+sidebar-host-grouping-merged = Merged by project
+sidebar-host-grouping-merged-desc = Same repo combined across hosts
+sidebar-host-grouping-hide-host = Hide host headings
+sidebar-host-grouping-hide-host-desc = Flat worktrees directly under repos
+sidebar-project-group-new = New project group
+sidebar-project-group-placeholder = Group name
+sidebar-project-group-remove = Remove group
+sidebar-project-group-cancel = Cancel
+sidebar-project-group-ungrouped = Ungrouped
+sidebar-project-group-empty = No project groups yet. Click + to group repos together.

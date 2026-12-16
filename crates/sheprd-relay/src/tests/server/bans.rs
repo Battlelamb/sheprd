@@ -80,7 +80,7 @@ async fn a_ban_ends_open_sessions_and_listeners_at_once() {
     hub.sweep();
     assert_eq!(close_code(&mut dialer).await, Some(code::BANNED));
     assert_eq!(close_code(&mut accepted).await, Some(code::BANNED));
-    assert!(close_code(&mut listener).await.is_some());
+    assert_eq!(close_code(&mut listener).await, Some(code::BANNED));
     assert_eq!(hub.metrics.read(Gauge::Listeners), 0);
 }
 

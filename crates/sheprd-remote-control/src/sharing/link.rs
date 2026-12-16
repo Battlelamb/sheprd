@@ -62,8 +62,8 @@ pub fn encode(
 /// Seal the envelope under a fresh secret, for a relay that holds
 /// invitations; [`Sealed::link`] makes the short link that opens it.
 pub fn seal(relay: &Endpoint, invite: &Invitation, offer: &Offer) -> Result<Sealed> {
-    let secret = SecretBox::new(Box::new(sealed::secret()?));
-    let boxed = sealed::seal(secret.expose_secret(), &envelope(relay, invite, offer)?)?;
+    let (secret, boxed) = sealed::seal(&envelope(relay, invite, offer)?)?;
+    let secret = SecretBox::new(Box::new(*secret));
     if boxed.len() > MAX_INVITATION {
         return Err(Error::Limit);
     }

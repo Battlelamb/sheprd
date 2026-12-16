@@ -49,10 +49,19 @@ const MIN_TOKEN: usize = 16;
 pub fn app(options: &Options, quic: Option<QuicInfo>) -> Result<(Router, Arc<Hub>)> {
     let share_viewer = options.share_viewer && options.public_host.is_some() && quic.is_some();
     let access = access(options)?;
+    if options.install_links && !access.requires_token() {
+        return Err(Error::InstallNeedsToken);
+    }
+    tracing::info!(
+        listen_token = access.requires_token(),
+        "relay access policy"
+    );
     let mut limits = options.limits;
     limits.max_static_share_duration =
         options.resolved_static_share_duration(share_viewer, access.requires_token());
-    let hub = Arc::new(Hub::new(limits, access).with_web_zone(options.web_zone.clone()));
+    let mut hub = Hub::new(limits, access).with_web_zone(options.web_zone.clone());
+    hub.share_viewer = share_viewer;
+    let hub = Arc::new(hub);
     let shared = Shared {
         share_viewer,
         hub: Arc::clone(&hub),
@@ -218,18 +227,22 @@ async fn watch_token_file(hub: Arc<Hub>, file: std::path::PathBuf) {
 
 /// One look at the listen token file: when it changed since `last`, its
 /// tokens replace the hub's and a revoked token's listeners close. An
-/// empty or deleted file revokes them all; one that does not parse, or
-/// cannot be read for another reason, keeps the tokens already loaded.
+/// empty file must persist across two polls. Read errors keep the last tokens.
 pub(crate) fn reload_token_file(hub: &Hub, file: &std::path::Path, last: &mut Option<String>) {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => {
+            *last = None;
             tracing::warn!(%error, "could not read the listen token file; keeping its last tokens");
             return;
         }
     };
-    if last.as_ref() == Some(&text) {
+    if text.trim().is_empty() {
+        if last.as_ref() != Some(&text) {
+            *last = Some(text);
+            return;
+        }
+    } else if last.as_ref() == Some(&text) {
         return;
     }
     match hub.access.replace(&text) {
@@ -356,16 +369,29 @@ pub async fn serve(options: Options) -> Result<()> {
     });
     let idle = options.limits.idle_timeout;
     let listener = Capped::new(listener, total, per_caller, idle).tap_io(|_| ());
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(stopped())
-    .await
-    .map_err(Error::Serve)?;
+    let (stop, stopping) = tokio::sync::oneshot::channel();
+    let http = IntoFuture::into_future(
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = stopping.await;
+        }),
+    );
+    tokio::pin!(http);
+    tokio::select! {
+        result = &mut http => result.map_err(Error::Serve)?,
+        () = stopped() => {
+            let _ = stop.send(());
+            if let Ok(result) = tokio::time::timeout(std::time::Duration::from_secs(3), http).await {
+                result.map_err(Error::Serve)?;
+            }
+        }
+    }
     if let Some((endpoint, _)) = quic {
         endpoint.close(quinn::VarInt::from_u32(crate::wire::code::SHUTDOWN), b"");
-        endpoint.wait_idle().await;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), endpoint.wait_idle()).await;
     }
     Ok(())
 }

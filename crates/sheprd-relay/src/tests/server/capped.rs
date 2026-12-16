@@ -35,6 +35,24 @@ async fn a_full_listener_waits_for_room_before_accepting() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn partial_writes_do_not_extend_the_flush_deadline() {
+    use tokio::io::AsyncWriteExt;
+    let mut listener = capped(1).await;
+    let _client = TcpStream::connect(listener.local_addr().unwrap())
+        .await
+        .unwrap();
+    let (mut held, _) = listener.accept().await;
+    held.write_all(b"first").await.unwrap();
+    tokio::time::advance(Duration::from_secs(20)).await;
+    held.write_all(b"more").await.unwrap();
+    tokio::time::advance(Duration::from_secs(11)).await;
+    assert_eq!(
+        held.write_all(b"last").await.unwrap_err().kind(),
+        std::io::ErrorKind::TimedOut
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_connection_that_sends_nothing_is_dropped() {
     let mut listener = capped(4).await;
     let address = listener.local_addr().unwrap();

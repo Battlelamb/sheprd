@@ -39,7 +39,7 @@ public struct RelayDialer: Sendable {
 
     public init(
         address: RelayAddress,
-        session: URLSession = .shared,
+        session: URLSession = URLSession(configuration: .ephemeral),
         maximumMessageSize: Int = 1 << 20,
         maximumFrameSize: Int = RelayConnection.defaultFrameSize
     ) {
@@ -56,6 +56,12 @@ public struct RelayDialer: Sendable {
         let socket = session.webSocketTask(with: URLRequest(url: address.dial(route: route)))
         socket.maximumMessageSize = maximumMessageSize
         socket.resume()
+        // Bound the entire challenge and status exchange, not session reads.
+        let deadline = Task {
+            try await Task.sleep(nanoseconds: 30_000_000_000)
+            socket.cancel(with: .goingAway, reason: nil)
+        }
+        defer { deadline.cancel() }
         let proofName = address.proofName
         let maximumFrameSize = maximumFrameSize
         return try await withTaskCancellationHandler {

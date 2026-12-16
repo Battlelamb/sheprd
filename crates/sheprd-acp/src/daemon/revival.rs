@@ -616,23 +616,11 @@ fn attempt_chat_auto_continue(
                 &pending_recovery,
                 |text| live_handle.send_prompt_await_ack(text),
             ) {
-                recovery_queue::DeliveryOutcome::Completed => {
-                    let boot = current_boot.clone();
-                    let _ = daemon.update_revived_chat_if_active(
-                        &claimed_record.thread_id,
-                        move |rec| {
-                            rec.run_state = RunState::Working;
-                            rec.last_boot_id = Some(boot);
-                            rec.updated_at = now_unix_ms();
-                        },
-                    );
-                    return true;
-                }
-                recovery_queue::DeliveryOutcome::Deferred => {
-                    // The woken live worker is healthy (e.g. returned QueueFull);
-                    // keep it running so neither accepted prompts nor the user's
-                    // live queue are lost. Remaining saved prompts retry once
-                    // queue space opens or the worker goes idle.
+                recovery_queue::DeliveryOutcome::Completed
+                | recovery_queue::DeliveryOutcome::Deferred => {
+                    // Leave the live worker's reported `run_state` intact so
+                    // newer `Blocked` or `Idle` observer updates are never
+                    // clobbered, and keep the healthy worker alive on QueueFull.
                     let boot = current_boot.clone();
                     let _ = daemon.update_revived_chat_if_active(
                         &claimed_record.thread_id,

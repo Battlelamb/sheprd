@@ -17,7 +17,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::Rejection;
 use sheprd_daemon::{
-    protocol::{EndpointId, RunState, ShutdownKind, ThreadId},
+    protocol::{EndpointId, RunState, ThreadId},
     store::Store,
 };
 
@@ -25,7 +25,7 @@ use super::{
     Result,
     chat::{ChatWorkerHandle, build_handoff_fallback},
     revival::build_reboot_continue_prompt,
-    server::{SharedDaemon, now_unix_ms},
+    server::SharedDaemon,
 };
 
 const META_PENDING_RECOVERY_PROMPTS: &str = "pending_recovery_prompts";
@@ -132,6 +132,14 @@ pub(crate) fn has(store: &Store, thread_id: &ThreadId) -> bool {
     load_map(store)
         .get(thread_id)
         .is_some_and(|pending| !pending.is_empty())
+}
+
+/// Returns `true` when startup recovery has already approved and claimed this
+/// turn's delivery and deferred prompts remain waiting for worker queue space.
+pub(crate) fn has_claimed(store: &Store, thread_id: &ThreadId) -> bool {
+    load_map(store)
+        .get(thread_id)
+        .is_some_and(|pending| pending.continuation_claimed && !pending.prompts.is_empty())
 }
 
 /// Marks an existing stashed prompt list as having claimed this turn's
@@ -273,6 +281,9 @@ pub(crate) fn spawn_deferred_flush(
     thread_id: ThreadId,
     live_handle: Arc<ChatWorkerHandle>,
 ) {
+    if !daemon.auto_continue_on_reboot {
+        return;
+    }
     {
         let mut active = ACTIVE_RECOVERY_FLUSHES
             .lock()
@@ -285,7 +296,7 @@ pub(crate) fn spawn_deferred_flush(
         .name(format!("daemon-flush-recovery-{thread_id}"))
         .spawn(move || {
             let _slot = FlushSlotGuard(thread_id);
-            if daemon.is_shutting_down() {
+            if daemon.is_shutting_down() || !daemon.auto_continue_on_reboot {
                 return;
             }
             let _launch_guard = daemon.claim_chat_launch(thread_id);
@@ -310,7 +321,7 @@ pub(crate) fn spawn_deferred_flush(
                     return;
                 };
                 let pending = get(&state.store, &thread_id);
-                if pending.is_empty() {
+                if !pending.continuation_claimed || pending.prompts.is_empty() {
                     return;
                 }
                 (record, pending)
@@ -325,16 +336,22 @@ pub(crate) fn spawn_deferred_flush(
                 None => true,
             };
             let handoff_ctx = if needs_handoff {
-                build_handoff_fallback(&record.thread_id, record.agent, None)
+                build_handoff_fallback(
+                    &record.thread_id,
+                    record.agent,
+                    daemon.threads_dir.as_deref(),
+                )
             } else {
                 None
             };
             let reboot_prompt = build_reboot_continue_prompt(
-                ShutdownKind::Unexpected,
+                daemon.previous_shutdown_kind,
                 &record,
                 handoff_ctx.as_deref(),
             );
-            let outcome = deliver_and_record(
+            // Leave the live worker's reported `run_state` untouched; the
+            // running `ChatObserver` streams its authoritative state updates.
+            let _ = deliver_and_record(
                 &daemon,
                 thread_id,
                 live_worker.clone(),
@@ -343,12 +360,6 @@ pub(crate) fn spawn_deferred_flush(
                 &pending,
                 |text| live_handle.send_prompt_await_ack(text),
             );
-            if outcome == DeliveryOutcome::Completed {
-                let _ = daemon.update_revived_chat_if_active(&thread_id, |rec| {
-                    rec.run_state = RunState::Working;
-                    rec.updated_at = now_unix_ms();
-                });
-            }
         })
         .is_err()
     {

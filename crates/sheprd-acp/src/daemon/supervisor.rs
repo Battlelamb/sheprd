@@ -181,9 +181,10 @@ fn handle_chat_event(daemon: &Arc<SharedDaemon>, event: ChatEvent) {
                     let space_opened = record.run_state == RunState::Idle
                         || record.queued_prompts.len() < prev_queued_len;
                     let can_flush = space_opened
+                        && daemon.auto_continue_on_reboot
                         && record.auto_continue
                         && record.run_state != RunState::Blocked
-                        && recovery_queue::has(&state.store, &record.thread_id);
+                        && recovery_queue::has_claimed(&state.store, &record.thread_id);
                     let _ = state.store.upsert_chat(&record);
                     let ev = state
                         .events

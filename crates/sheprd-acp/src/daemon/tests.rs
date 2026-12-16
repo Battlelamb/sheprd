@@ -1,6 +1,7 @@
 //! Shared headless test fixtures for `sheprd-acp daemon` tests.
 
 mod reboot;
+mod recovery_queue;
 mod restart;
 mod rpc;
 mod rpc_recovery;

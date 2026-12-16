@@ -63,11 +63,18 @@ private struct CreationCapsule: View {
         .padding(.horizontal, Tokens.Space.xl).padding(.bottom, Tokens.Space.m)
     }
 
-    /// Fraction through the known creation steps, matching Android's CreationTracker.
+    /// Fraction through the known creation steps, matching the server's step sequence.
     private var progress: Double {
         var steps: [CreationStep] = []
-        if case .pull = item.request.source { steps.append(.fetching) }
-        steps.append(item.request.branch.isEmpty && item.request.source == nil ? .opening : .checkingOut)
+        switch item.request.source {
+        case .pull:
+            steps.append(.fetching)
+            steps.append(.checkingOut)
+        case .checkout:
+            steps.append(.opening)
+        case nil:
+            steps.append(item.request.branch.isEmpty ? .opening : .checkingOut)
+        }
         steps.append(.startingChat)
         guard let index = steps.firstIndex(of: item.step) else { return 0.1 }
         return (Double(index) + 0.5) / (Double(steps.count) + 0.5)

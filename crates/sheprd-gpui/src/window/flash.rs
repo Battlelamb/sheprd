@@ -183,12 +183,18 @@ impl SheprdWindow {
     /// Replaces whatever flash is up, so the newest gesture is the one answered.
     /// A flash already up takes the new text where it is, without fading again.
     pub(crate) fn show_flash(&mut self, flash: Flash, cx: &mut Context<Self>) {
-        let expires = Instant::now() + flash.duration();
-        if self.flash.is_none() {
+        let duration = flash.duration();
+        let expires = Instant::now() + duration;
+        let replacing_active = self.flash.is_some();
+        if !replacing_active {
             self.flash_motion.since = Some(motion::now());
+            self.flash_motion.clear_hover();
+        } else if self.flash_motion.hovered {
+            // The pointer is already over the pill; keep it paused for the new
+            // flash until the pointer leaves.
+            self.flash_motion.paused_remaining = (!flash.sticky).then_some(duration);
         }
         self.flash_motion.leaving = None;
-        self.flash_motion.clear_hover();
         self.flash = Some((flash, expires));
         cx.notify();
     }

@@ -120,33 +120,40 @@ fn an_image_decodes_at_its_pixel_size() {
 
 #[test]
 fn gif_keeps_composited_frames_delays_and_original_bytes() {
-    use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+    use image::Delay;
 
-    let mut bytes = Vec::new();
-    {
-        let mut encoder = GifEncoder::new(&mut bytes);
-        // No repeat extension. The chat still passes all frames to GPUI.
-        for (color, ms) in [
-            ([255, 0, 0, 255], 40),
-            ([0, 0, 255, 255], 120),
-            ([0, 255, 0, 255], 0),
-        ] {
-            encoder
-                .encode_frame(Frame::from_parts(
-                    RgbaImage::from_pixel(2, 1, Rgba(color)),
-                    0,
-                    0,
-                    Delay::from_numer_denom_ms(ms, 1),
-                ))
-                .unwrap();
-        }
-    }
-    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    // The image crate's GIF encoder always disposes to background and
+    // ignores offsets. This 3x1 GIF89a fixture has no repeat extension.
+    #[rustfmt::skip]
+    const GIF: &[u8] = &[
+        // Screen and global palette (transparent, red, blue, green).
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 3, 0, 1, 0, 0x81, 0, 0,
+        0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 255, 0,
+        // Keep all three red pixels.
+        0x21, 0xf9, 4, 0x04, 4, 0, 0, 0,
+        0x2c, 0, 0, 0, 0, 3, 0, 1, 0, 0, 2, 3, 0x0c, 0xc3, 0x14, 0,
+        // At x=1 draw blue and transparent, then restore the previous canvas.
+        0x21, 0xf9, 4, 0x0d, 12, 0, 0, 0,
+        0x2c, 1, 0, 0, 0, 2, 0, 1, 0, 0, 2, 2, 0x14, 0x51, 0,
+        // Only change the left pixel to green. The center must be red again.
+        0x21, 0xf9, 4, 0x04, 0, 0, 0, 0,
+        0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x5c, 0x01, 0, 0x3b,
+    ];
+    let data = base64::engine::general_purpose::STANDARD.encode(GIF);
     let drawn = visual::decode(&Image::new("image/gif", data).unwrap()).unwrap();
-    assert_eq!((drawn.width, drawn.height), (2., 1.));
+    assert_eq!((drawn.width, drawn.height), (3., 1.));
     assert_eq!(drawn.texture.frame_count(), 3);
-    assert_eq!(&drawn.texture.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
-    assert_eq!(&drawn.texture.as_bytes(1).unwrap()[..4], &[255, 0, 0, 255]);
+    // GPUI stores BGRA pixels.
+    let red = [0, 0, 255, 255];
+    let blue = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let expected = [[red, red, red], [red, blue, red], [green, red, red]];
+    for (index, pixels) in expected.iter().enumerate() {
+        assert_eq!(
+            drawn.texture.as_bytes(index).unwrap(),
+            pixels.as_flattened()
+        );
+    }
     for (index, ms) in [40, 120, 100].into_iter().enumerate() {
         assert_eq!(
             drawn.texture.delay(index),
@@ -155,7 +162,7 @@ fn gif_keeps_composited_frames_delays_and_original_bytes() {
     }
     let encoded = drawn.encoded.unwrap();
     assert_eq!(encoded.extension(), "gif");
-    assert_eq!(encoded.bytes, bytes);
+    assert_eq!(encoded.bytes, GIF);
 }
 
 #[test]

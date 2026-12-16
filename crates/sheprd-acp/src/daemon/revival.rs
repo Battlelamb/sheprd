@@ -4,10 +4,7 @@
 use std::{
     net::ToSocketAddrs,
     path::PathBuf,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -17,16 +14,18 @@ use sheprd_daemon::{
     boot::BootId,
     paths::DaemonPaths,
     protocol::{
-        BootPolicy, ChatRecord, EventKind, RevivalStatus, RunState, ShutdownKind, TerminalRecord,
+        BootPolicy, ChatRecord, EndpointId, EventKind, RevivalStatus, RunState, ShutdownKind,
+        TerminalRecord,
     },
 };
 
 use super::{
     chat::{
-        ChatEvent, ChatWorkerHandle, REBOOT_CONTINUE_MARKER, SpawnChatSpec, build_handoff_fallback,
+        ChatEvent, ChatWorkerHandle, REBOOT_CONTINUE_MARKER, SessionOpenOutcome, SpawnChatSpec,
+        build_handoff_fallback,
     },
     pty::{HolderEvent, HolderHandle, SpawnPtySpec},
-    server::{SharedDaemon, now_unix_ms},
+    server::{SharedDaemon, ShutdownSignal, now_unix_ms},
 };
 
 /// Maximum number of concurrent PTY holder spawns during post-reboot revival.
@@ -90,19 +89,20 @@ pub(crate) fn default_network_probe() -> bool {
 }
 
 /// Waits with bounded exponential backoff until `probe()` succeeds, the wait
-/// budget expires, or `shutting_down` is raised.
+/// budget expires, or `shutdown_signal` is triggered (waking immediately on
+/// daemon shutdown).
 pub(crate) fn wait_for_network(
     probe: &NetworkProbe,
     max_wait: Duration,
     initial_backoff: Duration,
     max_backoff: Duration,
-    shutting_down: &AtomicBool,
+    shutdown_signal: &ShutdownSignal,
 ) -> bool {
     let deadline = Instant::now() + max_wait;
     let mut delay = initial_backoff.max(Duration::from_millis(1));
     let cap = max_backoff.max(delay);
     loop {
-        if shutting_down.load(Ordering::Acquire) {
+        if shutdown_signal.wait_timeout(Duration::ZERO) {
             return false;
         }
         if probe() {
@@ -113,7 +113,9 @@ pub(crate) fn wait_for_network(
             return false;
         }
         let sleep_for = delay.min(deadline.saturating_duration_since(now));
-        thread::sleep(sleep_for);
+        if shutdown_signal.wait_timeout(sleep_for) {
+            return false;
+        }
         delay = delay.saturating_mul(2).min(cap);
     }
 }
@@ -334,17 +336,23 @@ fn reattach_same_boot_terminals(
             Ok(Some(attached)) => {
                 let hello = attached.hello.clone();
                 if let Ok(handle) = HolderHandle::attach(attached, holder_events.clone()) {
-                    let mut updated = terminal.clone();
-                    updated.holder_pid = Some(hello.pid);
-                    updated.cols = hello.cols;
-                    updated.rows = hello.rows;
-                    if !hello.cwd.is_empty() {
-                        updated.cwd = hello.cwd;
-                    }
-                    updated.run_state = RunState::Running;
-                    updated.last_boot_id = Some(current_boot.clone());
-                    updated.updated_at = now_unix_ms();
-                    daemon.register_holder(updated, handle);
+                    let boot = current_boot.clone();
+                    let _ = daemon.register_revived_holder(
+                        &terminal.id,
+                        move |rec| {
+                            rec.holder_pid = Some(hello.pid);
+                            rec.cols = hello.cols;
+                            rec.rows = hello.rows;
+                            if !hello.cwd.is_empty() {
+                                rec.cwd = hello.cwd;
+                            }
+                            rec.run_state = RunState::Running;
+                            rec.last_boot_id = Some(boot);
+                            rec.updated_at = now_unix_ms();
+                        },
+                        handle,
+                        false,
+                    );
                 }
             }
             Ok(None) | Err(_) => {
@@ -352,23 +360,31 @@ fn reattach_same_boot_terminals(
                 if terminal.run_state == RunState::Crashed {
                     continue;
                 }
-                let mut crashed = terminal.clone();
-                crashed.run_state = RunState::Crashed;
-                crashed.holder_pid = None;
-                crashed.updated_at = now_unix_ms();
-                daemon.persist_terminal_and_emit(crashed);
+                if !daemon.update_revived_terminal_if_active(&terminal.id, |rec| {
+                    rec.run_state = RunState::Crashed;
+                    rec.holder_pid = None;
+                    rec.updated_at = now_unix_ms();
+                }) {
+                    continue;
+                }
 
                 if let Ok(spec) = select_reboot_terminal_spec(&daemon.paths, current_boot, terminal)
                     && let Ok(attached) = daemon.pty_launcher.spawn(&spec)
                 {
                     let pid = attached.hello.pid;
                     if let Ok(handle) = HolderHandle::attach(attached, holder_events.clone()) {
-                        let mut revived = terminal.clone();
-                        revived.holder_pid = Some(pid);
-                        revived.run_state = RunState::Running;
-                        revived.last_boot_id = Some(current_boot.clone());
-                        revived.updated_at = now_unix_ms();
-                        daemon.register_holder(revived, handle);
+                        let boot = current_boot.clone();
+                        let _ = daemon.register_revived_holder(
+                            &terminal.id,
+                            move |rec| {
+                                rec.holder_pid = Some(pid);
+                                rec.run_state = RunState::Running;
+                                rec.last_boot_id = Some(boot);
+                                rec.updated_at = now_unix_ms();
+                            },
+                            handle,
+                            true,
+                        );
                     }
                 }
             }
@@ -390,13 +406,26 @@ fn reattach_same_boot_chats(
         match daemon.chat_launcher.probe_and_attach(&chat.endpoint_id) {
             Ok(Some(attached)) => {
                 let pid = attached.pid.or(chat.worker_pid);
-                if let Ok(handle) =
-                    ChatWorkerHandle::attach(chat.thread_id, attached, chat_events.clone())
+                if let Ok(handshaken) =
+                    ChatWorkerHandle::connect_and_snapshot(chat.thread_id, attached, false)
                 {
-                    let mut updated = chat.clone();
-                    updated.worker_pid = pid;
-                    updated.updated_at = now_unix_ms();
-                    daemon.register_chat_worker(updated, handle);
+                    let initial_state = handshaken.initial_state;
+                    let registered = daemon.register_revived_chat(
+                        &chat.thread_id,
+                        &chat.endpoint_id,
+                        move |rec| {
+                            // Apply the worker's live Snapshot so reattachment
+                            // never overwrites current state with stale DB rows.
+                            initial_state.apply_to(rec);
+                            rec.worker_pid = pid.or(rec.worker_pid);
+                            rec.updated_at = now_unix_ms();
+                        },
+                        Arc::clone(&handshaken.handle),
+                        false,
+                    );
+                    if registered {
+                        let _ = handshaken.observer.start(chat_events.clone());
+                    }
                 }
             }
             Ok(None) | Err(_) => {
@@ -418,15 +447,13 @@ fn reattach_same_boot_chats(
                         chat_events,
                     );
                 } else {
-                    let mut updated = chat.clone();
-                    updated.worker_pid = None;
-                    if updated.run_state == RunState::Working
-                        || updated.run_state == RunState::Resuming
-                    {
-                        updated.run_state = RunState::Crashed;
-                    }
-                    updated.updated_at = now_unix_ms();
-                    daemon.persist_chat_and_emit(updated);
+                    let _ = daemon.update_revived_chat_if_active(&chat.thread_id, |rec| {
+                        rec.worker_pid = None;
+                        if matches!(rec.run_state, RunState::Working | RunState::Resuming) {
+                            rec.run_state = RunState::Crashed;
+                        }
+                        rec.updated_at = now_unix_ms();
+                    });
                 }
             }
         }
@@ -485,15 +512,30 @@ fn revive_one_terminal(
     current_boot: &BootId,
     holder_events: &Sender<HolderEvent>,
 ) -> bool {
+    // Re-check before spawning so a terminal closed right after startup is skipped.
+    let still_active = {
+        let state = daemon.lock_state();
+        state
+            .store
+            .get_terminal(&terminal.id)
+            .ok()
+            .flatten()
+            .is_some_and(|rec| !rec.closed)
+    };
+    if !still_active {
+        return true;
+    }
+
     let spec = match select_reboot_terminal_spec(&daemon.paths, current_boot, terminal) {
         Ok(spec) => spec,
         Err(_) => {
-            let mut failed = terminal.clone();
-            failed.run_state = RunState::Crashed;
-            failed.holder_pid = None;
-            failed.last_boot_id = Some(current_boot.clone());
-            failed.updated_at = now_unix_ms();
-            daemon.persist_terminal_and_emit(failed);
+            let boot = current_boot.clone();
+            let _ = daemon.update_revived_terminal_if_active(&terminal.id, move |rec| {
+                rec.run_state = RunState::Crashed;
+                rec.holder_pid = None;
+                rec.last_boot_id = Some(boot);
+                rec.updated_at = now_unix_ms();
+            });
             return false;
         }
     };
@@ -502,33 +544,41 @@ fn revive_one_terminal(
             let pid = attached.hello.pid;
             match HolderHandle::attach(attached, holder_events.clone()) {
                 Ok(handle) => {
-                    let mut updated = terminal.clone();
-                    updated.holder_pid = Some(pid);
-                    updated.run_state = RunState::Running;
-                    updated.last_boot_id = Some(current_boot.clone());
-                    updated.exit_code = None;
-                    updated.updated_at = now_unix_ms();
-                    daemon.register_holder(updated, handle);
+                    let boot = current_boot.clone();
+                    let _ = daemon.register_revived_holder(
+                        &terminal.id,
+                        move |rec| {
+                            rec.holder_pid = Some(pid);
+                            rec.run_state = RunState::Running;
+                            rec.last_boot_id = Some(boot);
+                            rec.exit_code = None;
+                            rec.updated_at = now_unix_ms();
+                        },
+                        handle,
+                        true,
+                    );
                     true
                 }
                 Err(_) => {
-                    let mut failed = terminal.clone();
-                    failed.run_state = RunState::Crashed;
-                    failed.holder_pid = None;
-                    failed.last_boot_id = Some(current_boot.clone());
-                    failed.updated_at = now_unix_ms();
-                    daemon.persist_terminal_and_emit(failed);
+                    let boot = current_boot.clone();
+                    let _ = daemon.update_revived_terminal_if_active(&terminal.id, move |rec| {
+                        rec.run_state = RunState::Crashed;
+                        rec.holder_pid = None;
+                        rec.last_boot_id = Some(boot);
+                        rec.updated_at = now_unix_ms();
+                    });
                     false
                 }
             }
         }
         Err(_) => {
-            let mut failed = terminal.clone();
-            failed.run_state = RunState::Crashed;
-            failed.holder_pid = None;
-            failed.last_boot_id = Some(current_boot.clone());
-            failed.updated_at = now_unix_ms();
-            daemon.persist_terminal_and_emit(failed);
+            let boot = current_boot.clone();
+            let _ = daemon.update_revived_terminal_if_active(&terminal.id, move |rec| {
+                rec.run_state = RunState::Crashed;
+                rec.holder_pid = None;
+                rec.last_boot_id = Some(boot);
+                rec.updated_at = now_unix_ms();
+            });
             false
         }
     }
@@ -551,21 +601,23 @@ fn revive_reboot_chats(
         if chat.run_state == RunState::Blocked {
             // Safety rail: NEVER auto-continue a blocked chat. Resume as idle
             // with an explicit interrupted-approval notice.
-            let mut updated = chat;
-            let notice = match updated.blocked_reason.take() {
-                Some(reason)
-                    if !reason.is_empty() && !reason.starts_with(INTERRUPTED_APPROVAL_NOTICE) =>
-                {
-                    format!("{INTERRUPTED_APPROVAL_NOTICE} ({reason})")
-                }
-                _ => INTERRUPTED_APPROVAL_NOTICE.to_owned(),
-            };
-            updated.run_state = RunState::Idle;
-            updated.blocked_reason = Some(notice);
-            updated.worker_pid = None;
-            updated.last_boot_id = Some(current_boot.clone());
-            updated.updated_at = now_unix_ms();
-            daemon.persist_chat_and_emit(updated);
+            let boot = current_boot.clone();
+            let _ = daemon.update_revived_chat_if_active(&chat.thread_id, move |rec| {
+                let notice = match rec.blocked_reason.take() {
+                    Some(reason)
+                        if !reason.is_empty()
+                            && !reason.starts_with(INTERRUPTED_APPROVAL_NOTICE) =>
+                    {
+                        format!("{INTERRUPTED_APPROVAL_NOTICE} ({reason})")
+                    }
+                    _ => INTERRUPTED_APPROVAL_NOTICE.to_owned(),
+                };
+                rec.run_state = RunState::Idle;
+                rec.blocked_reason = Some(notice);
+                rec.worker_pid = None;
+                rec.last_boot_id = Some(boot);
+                rec.updated_at = now_unix_ms();
+            });
             bump_progress(daemon, progress, true);
             continue;
         }
@@ -574,12 +626,13 @@ fn revive_reboot_chats(
         if needs_continue && config.auto_continue_on_reboot && chat.auto_continue {
             auto_continue_queue.push(chat);
         } else {
-            let mut updated = chat;
-            updated.run_state = RunState::Idle;
-            updated.worker_pid = None;
-            updated.last_boot_id = Some(current_boot.clone());
-            updated.updated_at = now_unix_ms();
-            daemon.persist_chat_and_emit(updated);
+            let boot = current_boot.clone();
+            let _ = daemon.update_revived_chat_if_active(&chat.thread_id, move |rec| {
+                rec.run_state = RunState::Idle;
+                rec.worker_pid = None;
+                rec.last_boot_id = Some(boot);
+                rec.updated_at = now_unix_ms();
+            });
             bump_progress(daemon, progress, true);
         }
     }
@@ -594,15 +647,17 @@ fn revive_reboot_chats(
         config.network_max_wait,
         config.network_initial_backoff,
         config.network_max_backoff,
-        &daemon.shutting_down,
+        &daemon.shutdown_signal,
     );
     if !network_ready {
-        for mut chat in auto_continue_queue {
-            chat.run_state = RunState::Idle;
-            chat.worker_pid = None;
-            chat.last_boot_id = Some(current_boot.clone());
-            chat.updated_at = now_unix_ms();
-            daemon.persist_chat_and_emit(chat);
+        for chat in auto_continue_queue {
+            let boot = current_boot.clone();
+            let _ = daemon.update_revived_chat_if_active(&chat.thread_id, move |rec| {
+                rec.run_state = RunState::Idle;
+                rec.worker_pid = None;
+                rec.last_boot_id = Some(boot);
+                rec.updated_at = now_unix_ms();
+            });
             bump_progress(daemon, progress, false);
         }
         return;
@@ -647,53 +702,91 @@ fn attempt_chat_auto_continue(
             .unwrap_or(false)
     };
     if !claimed {
-        // Loop breaker (or disabled/blocked) prevented a second auto-resume.
-        let mut idle = {
-            let state = daemon.lock_state();
-            state
-                .store
-                .get_chat(&chat.thread_id)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| chat.clone())
-        };
-        idle.run_state = RunState::Idle;
-        idle.worker_pid = None;
-        idle.last_boot_id = Some(current_boot.clone());
-        idle.updated_at = now_unix_ms();
-        daemon.persist_chat_and_emit(idle);
+        // Loop breaker (or disabled/blocked/deleted) prevented auto-resume.
+        // Only update if the record still exists and is active (never recreate deleted chats!).
+        let boot = current_boot.clone();
+        let _ = daemon.update_revived_chat_if_active(&chat.thread_id, move |rec| {
+            rec.run_state = RunState::Idle;
+            rec.worker_pid = None;
+            rec.last_boot_id = Some(boot);
+            rec.updated_at = now_unix_ms();
+        });
         return true;
     }
 
-    // Re-read the claimed record so `auto_resume_turn_id` and `auto_resume_count` stay intact.
-    let claimed_record = {
+    // Re-read the live record so `auto_resume_turn_id`/`auto_resume_count` stay intact
+    // and we abort cleanly if the user deleted/archived it concurrently.
+    let Some(claimed_record) = ({
         let state = daemon.lock_state();
         state
             .store
             .get_chat(&chat.thread_id)
             .ok()
             .flatten()
-            .unwrap_or_else(|| chat.clone())
+            .filter(|rec| !rec.archived)
+    }) else {
+        return true;
     };
     daemon.emit_event(EventKind::ChatUpserted(Box::new(claimed_record.clone())));
 
-    let continue_prompt =
-        build_reboot_continue_prompt(previous_shutdown_kind, &claimed_record, None);
-    let spec = SpawnChatSpec {
-        thread_id: claimed_record.thread_id,
-        endpoint_id: claimed_record.endpoint_id.clone(),
-        cwd: claimed_record.cwd.clone(),
-        agent: claimed_record.agent,
-        adapter: claimed_record.adapter,
-        resume_session_id: claimed_record.session_id.clone(),
-        title: claimed_record.title.clone(),
+    // Try native resume when `session_id` is available, waiting for a confirmed
+    // session-open result (not just socket accept) so post-Welcome `session/load`
+    // failures also fall back cleanly to saved handoff history.
+    let native_attempt = if claimed_record.session_id.is_some() {
+        let spec = SpawnChatSpec {
+            thread_id: claimed_record.thread_id,
+            endpoint_id: claimed_record.endpoint_id.clone(),
+            cwd: claimed_record.cwd.clone(),
+            agent: claimed_record.agent,
+            adapter: claimed_record.adapter,
+            resume_session_id: claimed_record.session_id.clone(),
+            title: claimed_record.title.clone(),
+        };
+        match daemon.chat_launcher.spawn(&spec) {
+            Ok(attached) => {
+                let pid = attached.pid;
+                match ChatWorkerHandle::connect_and_snapshot(
+                    claimed_record.thread_id,
+                    attached,
+                    true,
+                ) {
+                    Ok(handshaken) if handshaken.open_outcome == SessionOpenOutcome::Opened => {
+                        let prompt = build_reboot_continue_prompt(
+                            previous_shutdown_kind,
+                            &claimed_record,
+                            None,
+                        );
+                        Some((handshaken, claimed_record.endpoint_id.clone(), prompt))
+                    }
+                    Ok(failed_worker) => {
+                        // Native session/load failed after Welcome: stop the failed
+                        // worker before launching the handoff fallback.
+                        failed_worker.handle.detach_preserving_worker();
+                        daemon
+                            .chat_launcher
+                            .stop_worker(pid, &claimed_record.endpoint_id);
+                        None
+                    }
+                    Err(_) => {
+                        daemon
+                            .chat_launcher
+                            .stop_worker(pid, &claimed_record.endpoint_id);
+                        None
+                    }
+                }
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
     };
 
-    // Attempt native resume first; if native resume fails, fall back to a
-    // fresh session seeded with `sheprd_chat_protocol::handoff` transcript context.
-    let (attached, final_prompt) = match daemon.chat_launcher.spawn(&spec) {
-        Ok(attached) => (attached, continue_prompt),
-        Err(_) if spec.resume_session_id.is_some() => {
+    // Whenever native resume is unavailable (`session_id` is None) OR failed
+    // (either at spawn time or during post-Welcome `session/load`), launch a
+    // fresh worker seeded with saved thread handoff history!
+    let (handshaken, active_endpoint, final_prompt) = match native_attempt {
+        Some(ok) => ok,
+        None => {
             let handoff_ctx = build_handoff_fallback(
                 &claimed_record.thread_id,
                 claimed_record.agent,
@@ -704,58 +797,86 @@ fn attempt_chat_auto_continue(
                 &claimed_record,
                 handoff_ctx.as_deref(),
             );
-            let mut fallback_spec = spec;
-            fallback_spec.resume_session_id = None;
-            match daemon.chat_launcher.spawn(&fallback_spec) {
-                Ok(attached) => (attached, fallback_prompt),
+            let fallback_endpoint = if claimed_record.session_id.is_some() {
+                EndpointId::random()
+            } else {
+                claimed_record.endpoint_id.clone()
+            };
+            let fallback_spec = SpawnChatSpec {
+                thread_id: claimed_record.thread_id,
+                endpoint_id: fallback_endpoint.clone(),
+                cwd: claimed_record.cwd.clone(),
+                agent: claimed_record.agent,
+                adapter: claimed_record.adapter,
+                resume_session_id: None,
+                title: claimed_record.title.clone(),
+            };
+            let Ok(attached) = daemon.chat_launcher.spawn(&fallback_spec) else {
+                mark_revival_chat_crashed(daemon, &claimed_record.thread_id, current_boot);
+                return false;
+            };
+            let pid = attached.pid;
+            match ChatWorkerHandle::connect_and_snapshot(claimed_record.thread_id, attached, true) {
+                Ok(handshaken) if handshaken.open_outcome == SessionOpenOutcome::Opened => {
+                    (handshaken, fallback_endpoint, fallback_prompt)
+                }
+                Ok(failed_worker) => {
+                    failed_worker.handle.detach_preserving_worker();
+                    daemon.chat_launcher.stop_worker(pid, &fallback_endpoint);
+                    mark_revival_chat_crashed(daemon, &claimed_record.thread_id, current_boot);
+                    return false;
+                }
                 Err(_) => {
-                    let mut failed = claimed_record;
-                    failed.run_state = RunState::Crashed;
-                    failed.worker_pid = None;
-                    failed.last_boot_id = Some(current_boot.clone());
-                    failed.updated_at = now_unix_ms();
-                    daemon.persist_chat_and_emit(failed);
+                    daemon.chat_launcher.stop_worker(pid, &fallback_endpoint);
+                    mark_revival_chat_crashed(daemon, &claimed_record.thread_id, current_boot);
                     return false;
                 }
             }
         }
-        Err(_) => {
-            let mut failed = claimed_record;
-            failed.run_state = RunState::Crashed;
-            failed.worker_pid = None;
-            failed.last_boot_id = Some(current_boot.clone());
-            failed.updated_at = now_unix_ms();
-            daemon.persist_chat_and_emit(failed);
-            return false;
-        }
     };
 
-    let pid = attached.pid;
-    let handle =
-        match ChatWorkerHandle::attach(claimed_record.thread_id, attached, chat_events.clone()) {
-            Ok(handle) => handle,
-            Err(_) => {
-                let mut failed = claimed_record;
-                failed.run_state = RunState::Crashed;
-                failed.worker_pid = None;
-                failed.last_boot_id = Some(current_boot.clone());
-                failed.updated_at = now_unix_ms();
-                daemon.persist_chat_and_emit(failed);
-                return false;
-            }
-        };
-
-    // Deliver the attributed RebootContinue prompt, then preserve queued user prompts in order.
-    let _ = handle.send_prompt(final_prompt);
-    for queued in &claimed_record.queued_prompts {
-        let _ = handle.send_prompt(queued.clone());
+    let pid = handshaken.handle.pid;
+    let initial_state = handshaken.initial_state;
+    let boot = current_boot.clone();
+    let endpoint_for_record = active_endpoint.clone();
+    let registered = daemon.register_revived_chat(
+        &claimed_record.thread_id,
+        &active_endpoint,
+        move |rec| {
+            initial_state.apply_to(rec);
+            rec.endpoint_id = endpoint_for_record;
+            rec.run_state = RunState::Working;
+            rec.worker_pid = pid;
+            rec.last_boot_id = Some(boot);
+            rec.updated_at = now_unix_ms();
+        },
+        Arc::clone(&handshaken.handle),
+        true,
+    );
+    if !registered {
+        // User deleted or archived the chat while launch was in flight; worker was stopped.
+        return true;
     }
 
-    let mut updated = claimed_record;
-    updated.run_state = RunState::Working;
-    updated.worker_pid = pid;
-    updated.last_boot_id = Some(current_boot.clone());
-    updated.updated_at = now_unix_ms();
-    daemon.register_chat_worker(updated, handle);
+    // Deliver the attributed RebootContinue prompt, then preserve queued user prompts in order.
+    let _ = handshaken.handle.send_prompt(final_prompt);
+    for queued in &claimed_record.queued_prompts {
+        let _ = handshaken.handle.send_prompt(queued.clone());
+    }
+    let _ = handshaken.observer.start(chat_events.clone());
     true
+}
+
+fn mark_revival_chat_crashed(
+    daemon: &SharedDaemon,
+    thread_id: &sheprd_daemon::protocol::ThreadId,
+    current_boot: &BootId,
+) {
+    let boot = current_boot.clone();
+    let _ = daemon.update_revived_chat_if_active(thread_id, move |rec| {
+        rec.run_state = RunState::Crashed;
+        rec.worker_pid = None;
+        rec.last_boot_id = Some(boot);
+        rec.updated_at = now_unix_ms();
+    });
 }

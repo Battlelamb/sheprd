@@ -262,6 +262,7 @@ struct Entry {
     credit: u32,
     outstanding: u32,
     grant: u32,
+    priority: Priority,
     remote: Option<CloseReason>,
 }
 
@@ -272,15 +273,71 @@ impl Default for Entry {
             credit: WINDOW,
             outstanding: 0,
             grant: 0,
+            priority: Priority::High,
             remote: None,
         }
+    }
+}
+
+/// Three-lane outbound frame queue honoring [`Features::PRIORITY`]:
+/// control (and Stream 0 daemon frames) > High-priority streams > Background streams.
+#[derive(Default)]
+struct OutQueue {
+    control: VecDeque<Frame>,
+    high: VecDeque<Frame>,
+    background: VecDeque<Frame>,
+}
+
+impl OutQueue {
+    fn push_control(&mut self, frame: Frame) {
+        self.control.push_back(frame);
+    }
+
+    fn push_data(&mut self, priority: Priority, frame: Frame) {
+        match priority {
+            Priority::High => self.high.push_back(frame),
+            Priority::Background => self.background.push_back(frame),
+        }
+    }
+
+    fn pop_next(&mut self) -> Option<Frame> {
+        self.control
+            .pop_front()
+            .or_else(|| self.high.pop_front())
+            .or_else(|| self.background.pop_front())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.control.is_empty() && self.high.is_empty() && self.background.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.control.clear();
+        self.high.clear();
+        self.background.clear();
+    }
+
+    fn reprioritize(&mut self, stream: StreamId, priority: Priority) {
+        let (from, to) = match priority {
+            Priority::High => (&mut self.background, &mut self.high),
+            Priority::Background => (&mut self.high, &mut self.background),
+        };
+        let mut kept = VecDeque::with_capacity(from.len());
+        while let Some(frame) = from.pop_front() {
+            if matches!(&frame, Frame::Data { stream: id, .. } if *id == stream) {
+                to.push_back(frame);
+            } else {
+                kept.push_back(frame);
+            }
+        }
+        *from = kept;
     }
 }
 
 struct State {
     role: Role,
     streams: HashMap<StreamId, Entry>,
-    out: VecDeque<Frame>,
+    out: OutQueue,
     accepted: VecDeque<(StreamId, OpenTarget)>,
     last_id: StreamId,
     max_streams: usize,
@@ -330,8 +387,8 @@ impl V3Mux {
         let mut streams = HashMap::new();
         // Stream 0 is pre-opened for `sheprd_daemon::protocol` (control RPC + events).
         streams.insert(0, Entry::default());
-        let mut out = VecDeque::new();
-        out.push_back(Frame::Hello(Hello {
+        let mut out = OutQueue::default();
+        out.push_control(Frame::Hello(Hello {
             version: MULTIPLEX_V3,
             max_streams: u32::try_from(max_streams).unwrap_or(u32::MAX),
             features: Features::PRIORITY,
@@ -362,7 +419,7 @@ impl V3Mux {
                 state: Mutex::new(State {
                     role: Role::Client,
                     streams,
-                    out: VecDeque::new(),
+                    out: OutQueue::default(),
                     accepted: VecDeque::new(),
                     last_id: 0,
                     max_streams: MAX_STREAMS,
@@ -418,7 +475,7 @@ impl V3Mux {
         let id = state.last_id.checked_add(1).ok_or(Error::Limit)?;
         state.last_id = id;
         state.streams.insert(id, Entry::default());
-        state.out.push_back(Frame::Open { stream: id, target });
+        state.out.push_control(Frame::Open { stream: id, target });
         drop(state);
         self.shared.changed.notify_all();
         Ok(V3Stream {
@@ -456,7 +513,7 @@ impl V3Mux {
                     if state.ended.is_some() {
                         return Ok(());
                     }
-                    if let Some(frame) = state.out.pop_front() {
+                    if let Some(frame) = state.out.pop_next() {
                         break frame;
                     }
                     state = self.shared.wait(state);
@@ -520,7 +577,7 @@ impl V3Mux {
                 state.last_id = stream;
                 let open_count = state.streams.keys().filter(|id| **id != 0).count();
                 if open_count >= state.max_streams {
-                    state.out.push_back(Frame::Close {
+                    state.out.push_control(Frame::Close {
                         stream,
                         reason: CloseReason::Limit,
                     });
@@ -556,7 +613,18 @@ impl V3Mux {
                     entry.remote.get_or_insert(reason);
                 }
             }
-            Frame::SetPriority { .. } => {}
+            Frame::SetPriority { stream, priority } => {
+                if role != Role::Host {
+                    return Err(Error::Unexpected(SET_PRIORITY_KIND));
+                }
+                if stream > 0
+                    && let Some(entry) = state.streams.get_mut(&stream)
+                    && entry.priority != priority
+                {
+                    entry.priority = priority;
+                    state.out.reprioritize(stream, priority);
+                }
+            }
         }
         drop(state);
         self.shared.changed.notify_all();
@@ -565,6 +633,18 @@ impl V3Mux {
 
     pub(crate) fn shutdown(&self) {
         self.end(End::Clean);
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn pop_queued_data_order_for_test(&self) -> Vec<StreamId> {
+        let mut state = self.shared.lock();
+        let mut order = Vec::new();
+        while let Some(frame) = state.out.pop_next() {
+            if let Frame::Data { stream, .. } = frame {
+                order.push(stream);
+            }
+        }
+        order
     }
 
     fn end(&self, end: End) {
@@ -578,6 +658,30 @@ impl V3Mux {
 }
 
 impl V3Stream {
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
+    pub(crate) fn set_priority(&self, priority: Priority) {
+        if self.id == 0 {
+            return;
+        }
+        let mut state = self.shared.lock();
+        let Some(entry) = state.streams.get_mut(&self.id) else {
+            return;
+        };
+        if entry.priority == priority {
+            return;
+        }
+        entry.priority = priority;
+        state.out.reprioritize(self.id, priority);
+        if state.role == Role::Client && state.ended.is_none() {
+            state.out.push_control(Frame::SetPriority {
+                stream: self.id,
+                priority,
+            });
+        }
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
     pub(crate) fn close(&self) {
         self.close_with(CloseReason::Ended);
     }
@@ -588,7 +692,7 @@ impl V3Stream {
             return;
         };
         if entry.remote.is_none() && state.ended.is_none() {
-            state.out.push_back(Frame::Close {
+            state.out.push_control(Frame::Close {
                 stream: self.id,
                 reason,
             });
@@ -620,7 +724,7 @@ impl Read for V3Stream {
                 if entry.grant >= CREDIT_THRESHOLD && ended.is_none() {
                     let bytes = std::mem::take(&mut entry.grant);
                     entry.outstanding = entry.outstanding.saturating_sub(bytes);
-                    state.out.push_back(Frame::Credit {
+                    state.out.push_control(Frame::Credit {
                         stream: self.id,
                         bytes,
                     });
@@ -660,15 +764,21 @@ impl Write for V3Stream {
                 state = self.shared.wait(state);
                 continue;
             }
+            let priority = entry.priority;
             let len = buffer
                 .len()
                 .min(MAX_DATA)
                 .min(usize::try_from(entry.credit).unwrap_or(usize::MAX));
             entry.credit -= u32::try_from(len).unwrap_or(entry.credit);
-            state.out.push_back(Frame::Data {
+            let frame = Frame::Data {
                 stream: self.id,
                 bytes: buffer[..len].to_vec(),
-            });
+            };
+            if self.id == 0 {
+                state.out.push_control(frame);
+            } else {
+                state.out.push_data(priority, frame);
+            }
             drop(state);
             self.shared.changed.notify_all();
             return Ok(len);

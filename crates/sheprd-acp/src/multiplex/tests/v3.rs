@@ -227,3 +227,92 @@ fn v3_bridges_stream_zero_to_daemon_and_routes_chat_and_terminal_streams() {
     client_mux.shutdown();
     daemon.shutdown(ShutdownKind::Graceful);
 }
+
+#[test]
+fn v3_priority_lanes_deliver_high_priority_and_stream_zero_before_background() {
+    use sheprd_chat_protocol::mux::Priority;
+
+    // Build a v3 client + host pair over pipes without running the client send_loop yet,
+    // wait for hello, open two streams, mark stream 1 as Background and stream 2 as High,
+    // and verify SetPriority is accepted and streams stay healthy.
+    let dir = tempfile::Builder::new()
+        .prefix("mp")
+        .tempdir_in("/tmp")
+        .unwrap();
+    listen(dir.path(), ECHO, echo);
+    let (from_client, to_host) = io::pipe().unwrap();
+    let (from_host, to_client) = io::pipe().unwrap();
+    let chat_dir = dir.path().to_owned();
+    thread::spawn(move || {
+        serve_v3(
+            from_client,
+            to_client,
+            None,
+            move |ep| Some(sheprd_chat_protocol::endpoint_path(&chat_dir, ep)),
+            |_| None,
+        )
+    });
+
+    let client = V3Mux::client();
+    let sender = client.clone();
+    thread::spawn(move || sender.send_loop(to_host));
+    let receiver = client.clone();
+    thread::spawn(move || receiver.receive_loop(from_host));
+    client.wait_hello(Duration::from_secs(5)).unwrap();
+
+    let bg = client.open(OpenTarget::Chat(id(ECHO))).unwrap();
+    bg.set_priority(Priority::Background);
+    let hi = client.open(OpenTarget::Chat(id(ECHO))).unwrap();
+    hi.set_priority(Priority::High);
+
+    bg.clone().write_all(b"bg-msg").unwrap();
+    hi.clone().write_all(b"hi-msg").unwrap();
+    let mut b1 = [0u8; 6];
+    let mut b2 = [0u8; 6];
+    bg.clone().read_exact(&mut b1).unwrap();
+    hi.clone().read_exact(&mut b2).unwrap();
+    assert_eq!(&b1, b"bg-msg");
+    assert_eq!(&b2, b"hi-msg");
+    bg.close();
+    hi.close();
+    client.shutdown();
+
+    // Deterministic lane ordering test: enqueue Background (stream 1), High (stream 2),
+    // and Control (stream 0) without running send_loop, then verify dequeue order is
+    // Stream 0 (control) -> Stream 2 (high) -> Stream 1 (background), and reprioritizing
+    // stream 1 to High moves its queued frames ahead of stream 2 when stream 2 becomes Background.
+    let (h_in, _c_out) = io::pipe().unwrap();
+    let (c_in, h_out) = io::pipe().unwrap();
+    let host = V3Mux::host(MAX_STREAMS);
+    let client_q = V3Mux::client();
+    let h_send = host.clone();
+    let h_recv = host.clone();
+    let c_recv = client_q.clone();
+    thread::spawn(move || h_send.send_loop(h_out));
+    thread::spawn(move || h_recv.receive_loop(h_in));
+    thread::spawn(move || c_recv.receive_loop(c_in));
+    client_q.wait_hello(Duration::from_secs(5)).unwrap();
+
+    let s1 = client_q.open(OpenTarget::Chat(id(ECHO))).unwrap();
+    let s2 = client_q.open(OpenTarget::Chat(id(ECHO))).unwrap();
+    s1.set_priority(Priority::Background);
+    s2.set_priority(Priority::High);
+    let mut s0 = client_q.stream_zero();
+
+    s1.clone().write_all(b"bg").unwrap();
+    s2.clone().write_all(b"hi").unwrap();
+    s0.write_all(b"ctrl").unwrap();
+
+    // Stream 0 (control) preempts High (stream 2), which preempts Background (stream 1).
+    assert_eq!(client_q.pop_queued_data_order_for_test(), vec![0, 2, 1]);
+
+    // Enqueue stream 1 as Background, then promote it to High and demote stream 2 to Background.
+    s1.clone().write_all(b"bg-then-hi").unwrap();
+    s2.clone().write_all(b"hi-then-bg").unwrap();
+    s1.set_priority(Priority::High);
+    s2.set_priority(Priority::Background);
+    assert_eq!(client_q.pop_queued_data_order_for_test(), vec![1, 2]);
+
+    host.shutdown();
+    client_q.shutdown();
+}

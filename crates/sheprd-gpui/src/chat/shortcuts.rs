@@ -522,7 +522,10 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.modifiers.modified() {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        let stage = key == "enter" && modifiers == crate::keymap::secondary_key();
+        if modifiers.modified() && !stage {
             return;
         }
         let Some(pane) = self.chats.pane(pane_id) else {
@@ -542,8 +545,14 @@ impl SheprdWindow {
         if items.is_empty() {
             return;
         }
-        let key = event.keystroke.key.as_str();
         match key {
+            "enter" if stage => {
+                if let Some(RootItem::Quick(index)) = pane.palette.root_selected
+                    && matches!(pane.palette.quick.get(index), Some(Choice::Shortcut(_)))
+                {
+                    self.pick_palette_choice(pane_id, Pick::Quick(index), true, window, cx);
+                }
+            }
             "escape" => {
                 self.toggle_chat_shortcuts(pane_id, window, cx);
             }

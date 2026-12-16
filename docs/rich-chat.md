@@ -968,8 +968,9 @@ sends immediately when nothing else is drafted and no files are attached, and
 otherwise joins the draft. Commands and skills go before the draft for editing,
 and a choice from slash completion replaces the query. Next chips send in one
 click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
-keeps the **+** menu open; Cmd/Ctrl-Enter does the same in the submenu's search
-field. When the agent offers a model picker and no `/model` command, that row
+keeps the **+** menu open. Cmd/Ctrl-Enter does the same for a selected shortcut
+above **Attach files** or in the **Text shortcuts** submenu.
+When the agent offers a model picker and no `/model` command, that row
 opens the native picker while idle.
 
 Add, pin, choose **Most used** or **Manual** order, reorder, edit, and

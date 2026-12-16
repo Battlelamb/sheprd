@@ -445,6 +445,35 @@ fn pty_holder_survives_daemon_disconnect_and_preserves_state_and_scrollback() {
         "client3 did not observe simultaneous broadcast `{expected}`"
     );
 
+    // Verify duplicate pty-holder on an already-listening socket exits non-zero
+    // without printing READY or disrupting the live holder.
+    let dup = sheprd_client::new_command(BIN)
+        .arg("pty-holder")
+        .arg("--id")
+        .arg(id.as_str())
+        .arg("--socket")
+        .arg(&holder.socket_path)
+        .arg("--scrollback-dir")
+        .arg(paths.scrollback_dir(&id).unwrap())
+        .arg("--boot-id")
+        .arg(boot.as_str())
+        .arg("--cwd")
+        .arg(&root_cwd)
+        .arg("--announce-ready")
+        .arg("--")
+        .arg("/bin/sh")
+        .output()
+        .unwrap();
+    assert!(
+        !dup.status.success(),
+        "duplicate pty-holder should fail when socket is already active"
+    );
+    assert!(
+        dup.stdout.is_empty(),
+        "failed duplicate holder must not announce READY: {:?}",
+        String::from_utf8_lossy(&dup.stdout)
+    );
+
     // Cleanly terminate holder with `preserve_shell: false`.
     client2.send(&DaemonToHolder::Shutdown {
         preserve_shell: false,

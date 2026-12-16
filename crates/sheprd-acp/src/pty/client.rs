@@ -136,16 +136,17 @@ pub(crate) fn spawn_detached_holder(spec: DetachedHolderSpec) -> Result<Detached
         .arg(&spec.scrollback_dir)
         .arg("--boot-id")
         .arg(spec.boot_id.as_str())
-        .arg("--cwd")
-        .arg(&spec.cwd)
         .arg("--cols")
         .arg(spec.cols.to_string())
         .arg("--rows")
         .arg(spec.rows.to_string())
-        .arg("--announce-ready");
+        .arg("--announce-ready")
+        .current_dir(&spec.cwd);
 
+    // Pass terminal environment through the child process's private environ
+    // (restricted to the owning user) rather than argv (`/proc/<pid>/cmdline`).
     for (key, value) in &spec.env {
-        command.arg("--env").arg(format!("{key}={value}"));
+        command.env(key, value);
     }
     if !spec.argv.is_empty() {
         command.arg("--").args(&spec.argv);

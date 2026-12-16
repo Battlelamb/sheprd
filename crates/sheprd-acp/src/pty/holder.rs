@@ -136,6 +136,16 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let (cols, rows) = normalize_dimensions(config.cols, config.rows);
     prepare_socket_path(&config.socket_path)?;
 
+    // Claim the endpoint BEFORE modifying scrollback or spawning the child
+    // command so a bind race or invalid socket path never runs the command.
+    // The accept loop starts only after scrollback and PTY startup succeed, so
+    // no client receives HolderHello from a failed launch.
+    let listener = Listener::bind(&config.socket_path).map_err(|source| Error::Bind {
+        path: config.socket_path.clone(),
+        source,
+    })?;
+    let _socket_guard = SocketGuard(config.socket_path.clone());
+
     if let Some(banner) = &config.restore_banner {
         super::revive::prepare_revived_scrollback_with_banner(&config.scrollback_dir, banner)?;
     }
@@ -144,8 +154,7 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let osc_token = generate_osc7577_token();
 
     // Spawn the PTY child BEFORE blocking SIGTERM/SIGHUP so the child shell
-    // inherits the standard unblocked signal mask, and BEFORE binding the
-    // listening socket so clients never connect to an uninitialized holder.
+    // inherits the standard unblocked signal mask.
     let host = super::host::spawn(PtySpawnConfig {
         argv: config.argv,
         cols,
@@ -157,12 +166,6 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         rows,
         session_helper: config.session_helper,
     })?;
-
-    let listener = Listener::bind(&config.socket_path).map_err(|source| Error::Bind {
-        path: config.socket_path.clone(),
-        source,
-    })?;
-    let _socket_guard = SocketGuard(config.socket_path.clone());
 
     let (events_tx, events_rx) = bounded::<HolderEvent>(EVENT_QUEUE);
     let pty_input = PtyInputQueue::default();

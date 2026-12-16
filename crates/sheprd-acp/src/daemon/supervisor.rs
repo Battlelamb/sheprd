@@ -16,7 +16,7 @@ use sheprd_daemon::{
 use super::{
     Result,
     chat::ChatEvent,
-    pty::HolderEvent,
+    pty::{HolderEvent, HolderHandle},
     server::{SharedDaemon, now_unix_ms},
 };
 
@@ -128,8 +128,66 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
                 return;
             }
             state.holders.remove(&id);
-            if !clean_detach
+            let should_probe = !clean_detach
                 && !daemon.is_shutting_down()
+                && state
+                    .store
+                    .get_terminal(&id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|record| !record.closed && record.run_state == RunState::Running);
+            drop(state);
+
+            if !should_probe {
+                return;
+            }
+
+            // Re-probe the holder socket before marking the shell crashed: a
+            // live holder can disconnect an individual client (e.g. on input
+            // queue overflow) while the shell itself continues running.
+            let reattached = daemon
+                .paths
+                .pty_socket_path(&id)
+                .ok()
+                .and_then(|socket_path| daemon.pty_launcher.probe_and_attach(&socket_path).ok())
+                .flatten()
+                .and_then(|attached| {
+                    let pid = attached.hello.pid;
+                    HolderHandle::attach(attached, daemon.holder_events_tx.clone())
+                        .ok()
+                        .map(|handle| (pid, handle))
+                });
+
+            if let Some((pid, handle)) = reattached {
+                let mut state = daemon.lock_state();
+                match state.store.get_terminal(&id) {
+                    Ok(Some(mut record)) if !record.closed && !state.holders.contains_key(&id) => {
+                        state.holders.insert(id, handle);
+                        if record.holder_pid != Some(pid) {
+                            record.holder_pid = Some(pid);
+                            record.updated_at = now_unix_ms();
+                            let _ = state.store.upsert_terminal(&record);
+                            let ev = state
+                                .events
+                                .publish(EventKind::TerminalUpserted(Box::new(record)));
+                            let _ = state.store.set_event_seq(ev.seq);
+                        }
+                    }
+                    Ok(Some(record)) if record.closed => {
+                        drop(state);
+                        handle.kill();
+                    }
+                    _ => {
+                        drop(state);
+                        handle.detach_preserving_shell();
+                    }
+                }
+                return;
+            }
+
+            let mut state = daemon.lock_state();
+            if !daemon.is_shutting_down()
+                && !state.holders.contains_key(&id)
                 && let Ok(Some(mut record)) = state.store.get_terminal(&id)
                 && !record.closed
                 && record.run_state == RunState::Running

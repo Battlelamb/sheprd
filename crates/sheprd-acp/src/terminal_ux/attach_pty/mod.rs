@@ -7,6 +7,9 @@
 //! machine. Untrusted OSC 52 clipboard writes from session output are stripped
 //! by default unless `SHEPRD_ALLOW_OSC52=1` is set.
 
+mod filter;
+mod screen;
+
 use std::{
     io::{self, BufReader, BufWriter, Read, Write},
     sync::{
@@ -23,10 +26,14 @@ use sheprd_daemon::{
     holder_protocol::{
         DaemonToHolder, HolderToDaemon, read_from_holder, read_hello, write_to_holder,
     },
-    protocol::{Op, ReplyBody, TerminalId},
+    protocol::{Op, TerminalId},
     scrollback::REPLAY_RESET_SUFFIX,
 };
 
+pub(crate) use self::{
+    filter::Osc52Filter,
+    screen::{ShadowScreen, TERMINAL_MODE_RESET},
+};
 use super::{
     AttachOutcome,
     prefix::{PrefixAction, PrefixKey, PrefixOutput, PrefixStateMachine},
@@ -36,19 +43,9 @@ use super::{
 
 const INITIAL_SCROLLBACK_BYTES: usize = 512 * 1024;
 const COPY_MODE_BUFFER_LIMIT: usize = 2 * 1024 * 1024;
-const MAX_OSC52_DROP_BYTES: usize = 4 * 1024 * 1024;
 const STDIN_POLL_TIMEOUT: Duration = Duration::from_millis(50);
 const STDIN_BUF_SIZE: usize = 8192;
-
-/// Environment variable that opts into passing session OSC 52 clipboard writes
-/// straight through to the outer terminal (`SHEPRD_ALLOW_OSC52=1`).
-pub(crate) const ALLOW_OSC52_ENV: &str = "SHEPRD_ALLOW_OSC52";
-
-/// Escape sequence written on every attach exit path (after stopping the
-/// holder output reader) to leave alternate screen, disable mouse/focus/paste
-/// reporting, reset SGR attributes, and restore the visible cursor.
-pub(crate) const TERMINAL_MODE_RESET: &[u8] =
-    b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?1004l\x1b[?2004l\x1b[?1049l\x1b[0m\x1b[?25h";
+const RESIZE_BOUNCE_DELAY: Duration = Duration::from_millis(20);
 
 enum ReaderStatus {
     Exited {
@@ -58,67 +55,33 @@ enum ReaderStatus {
     Disconnected,
 }
 
-/// Tracks whether the attached PTY is currently using the alternate screen
-/// buffer (`?1049h` / `?1047h` / `?47h` vs `l`) so returning from local copy
-/// mode restores fullscreen apps (`vim`, `less`, `htop`) onto the alternate
-/// screen and forces a repaint.
-#[derive(Default)]
-pub(crate) struct AltScreenTracker {
-    active: bool,
-    tail: Vec<u8>,
-}
-
-impl AltScreenTracker {
-    pub(crate) fn feed(&mut self, bytes: &[u8]) {
-        const ENTER_SEQS: [&[u8]; 3] = [b"\x1b[?1049h", b"\x1b[?1047h", b"\x1b[?47h"];
-        const LEAVE_SEQS: [&[u8]; 3] = [b"\x1b[?1049l", b"\x1b[?1047l", b"\x1b[?47l"];
-        const MAX_SEQ_LEN: usize = 8;
-
-        let mut scan = Vec::with_capacity(self.tail.len() + bytes.len());
-        scan.extend_from_slice(&self.tail);
-        scan.extend_from_slice(bytes);
-
-        let mut i = 0;
-        while i < scan.len() {
-            if scan[i] == 0x1b {
-                let rem = &scan[i..];
-                if let Some(seq) = ENTER_SEQS.iter().find(|s| rem.starts_with(s)) {
-                    self.active = true;
-                    i += seq.len();
-                    continue;
-                }
-                if let Some(seq) = LEAVE_SEQS.iter().find(|s| rem.starts_with(s)) {
-                    self.active = false;
-                    i += seq.len();
-                    continue;
-                }
-            }
-            i += 1;
-        }
-
-        let keep = scan.len().min(MAX_SEQ_LEN - 1);
-        self.tail.clear();
-        self.tail.extend_from_slice(&scan[scan.len() - keep..]);
-    }
-
-    pub(crate) const fn is_active(&self) -> bool {
-        self.active
-    }
-}
-
 /// Buffers live PTY output arriving while the user is viewing local copy mode
-/// (`Prefix + [`) so commands finishing during copy mode are never hidden.
-#[derive(Default)]
+/// (`Prefix + [`) and maintains a lightweight shadow viewport emulator so
+/// returning to fullscreen apps (`vim`, `less`, `htop`) faithfully rebuilds
+/// the alternate screen, cursor, and active terminal modes immediately.
 struct PauseBuffer {
     paused: bool,
     buffered: Vec<u8>,
     overflowed: bool,
-    alt_screen: AltScreenTracker,
+    screen: ShadowScreen,
 }
 
 impl PauseBuffer {
+    fn new(cols: u16, rows: u16) -> Self {
+        Self {
+            paused: false,
+            buffered: Vec::new(),
+            overflowed: false,
+            screen: ShadowScreen::new(cols, rows),
+        }
+    }
+
     fn observe_output(&mut self, bytes: &[u8]) {
-        self.alt_screen.feed(bytes);
+        self.screen.feed(bytes);
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) {
+        self.screen.resize(cols, rows);
     }
 
     fn pause(&mut self) {
@@ -141,41 +104,37 @@ impl PauseBuffer {
         true
     }
 
-    fn is_overflowed(&self) -> bool {
-        self.overflowed
-    }
-
     fn is_alt_screen(&self) -> bool {
-        self.alt_screen.is_active()
+        self.screen.is_alt_screen()
     }
 
-    /// Replays buffered output (or a pre-fetched sanitized capture on overflow)
-    /// while holding the pause lock so live writes can never reorder ahead of it,
-    /// restores the alternate screen when a fullscreen app was active, then
-    /// clears `paused`. Returns `true` when the caller should force a SIGWINCH
-    /// resize bounce so fullscreen apps repaint immediately.
-    fn flush_and_resume(&mut self, capture_override: Option<&[u8]>) -> io::Result<bool> {
-        let was_alt = self.alt_screen.is_active();
-        let result = if was_alt {
-            // `ratatui::restore()` left the alternate screen; re-enter it so
-            // fullscreen apps (`vim`, `less`, etc.) stay on the alternate buffer.
-            let mut out = io::stdout().lock();
-            out.write_all(b"\x1b[?1049h")?;
-            if !self.buffered.is_empty() {
-                out.write_all(&self.buffered)?;
-            }
-            out.flush()
-        } else if let Some(capture) = capture_override {
-            let mut out = io::stdout().lock();
-            out.write_all(b"\x1b[2J\x1b[H")?;
-            if !capture.is_empty() {
-                out.write_all(capture)?;
-            }
-            out.flush()
-        } else if !self.buffered.is_empty() {
-            write_raw_stdout(&self.buffered)
+    /// Restores the attached terminal screen and active input modes while
+    /// holding the pause lock so live output can never reorder ahead of it,
+    /// then clears `paused`. Returns `true` when the active session is on the
+    /// alternate screen so the caller can also trigger a `SIGWINCH` bounce.
+    fn flush_and_resume(&mut self) -> io::Result<bool> {
+        let was_alt = self.screen.is_alt_screen();
+        let result = if was_alt || self.overflowed {
+            // `self.screen` already absorbed every byte that arrived during
+            // copy mode, so rebuilding from the shadow frame restores the
+            // exact fullscreen screen, cursor, and modes immediately even for
+            // idle apps that ignore SIGWINCH.
+            let restore = self.screen.render_restore_sequence();
+            write_raw_stdout(&restore)
         } else {
-            Ok(())
+            let modes = self.screen.render_modes_only();
+            if modes.is_empty() && self.buffered.is_empty() {
+                Ok(())
+            } else {
+                let mut out = io::stdout().lock();
+                if !modes.is_empty() {
+                    out.write_all(&modes)?;
+                }
+                if !self.buffered.is_empty() {
+                    out.write_all(&self.buffered)?;
+                }
+                out.flush()
+            }
         };
         self.buffered.clear();
         self.overflowed = false;
@@ -281,8 +240,9 @@ pub(crate) fn run(
     }
 
     let tail_live = dedup_early_live_output(scrollback_end_seq, &early_live_output);
+    let (init_cols, init_rows) = crossterm::terminal::size().unwrap_or((120, 40));
+    let mut pause_state = PauseBuffer::new(init_cols.max(1), init_rows.max(1));
 
-    let mut pause_state = PauseBuffer::default();
     // Clear screen cleanly before replaying sanitized scrollback and non-overlapping live tail.
     let initial_alt_screen = {
         let filtered_scrollback = osc52_filter.filter(&scrollback_bytes);
@@ -296,20 +256,24 @@ pub(crate) fn run(
         pause_state.observe_output(scrollback_body);
         pause_state.observe_output(&filtered_tail);
         let was_alt = pause_state.is_alt_screen();
-        let mut out = io::stdout().lock();
-        let _ = out.write_all(b"\x1b[2J\x1b[H");
-        if !filtered_scrollback.is_empty() {
-            let _ = out.write_all(&filtered_scrollback);
-        }
         if was_alt {
-            // Re-enter the alternate screen so an already-running fullscreen app
-            // (`vim`, `less`, `htop`) repaints on its own buffer.
-            let _ = out.write_all(b"\x1b[?1049h");
+            let restore = pause_state.screen.render_restore_sequence();
+            let _ = write_raw_stdout(&restore);
+        } else {
+            let modes = pause_state.screen.render_modes_only();
+            let mut out = io::stdout().lock();
+            let _ = out.write_all(b"\x1b[2J\x1b[H");
+            if !filtered_scrollback.is_empty() {
+                let _ = out.write_all(&filtered_scrollback);
+            }
+            if !filtered_tail.is_empty() {
+                let _ = out.write_all(&filtered_tail);
+            }
+            if !modes.is_empty() {
+                let _ = out.write_all(&modes);
+            }
+            let _ = out.flush();
         }
-        if !filtered_tail.is_empty() {
-            let _ = out.write_all(&filtered_tail);
-        }
-        let _ = out.flush();
         was_alt
     };
 
@@ -318,6 +282,7 @@ pub(crate) fn run(
     } else {
         send_current_size(&mut writer, host, terminal_id)
     };
+    pause_state.resize(last_size.0, last_size.1);
 
     let pause_buffer = Arc::new(Mutex::new(pause_state));
     let reader_stop = Arc::new(AtomicBool::new(false));
@@ -358,6 +323,10 @@ pub(crate) fn run(
             && current_size.1 > 0
         {
             last_size = current_size;
+            pause_buffer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .resize(current_size.0, current_size.1);
             let _ = write_to_holder(
                 &mut writer,
                 &DaemonToHolder::Resize {
@@ -419,6 +388,10 @@ pub(crate) fn run(
                             }
                             PrefixAction::ClaimSize => {
                                 last_size = send_current_size(&mut writer, host, terminal_id);
+                                pause_buffer
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .resize(last_size.0, last_size.1);
                             }
                             PrefixAction::ScrollbackMode => {
                                 pause_buffer
@@ -434,26 +407,18 @@ pub(crate) fn run(
                                         .paused = false;
                                     break 'attach Err(err);
                                 }
-                                // If the copy-mode buffer overflowed, fetch a fresh
-                                // sanitized capture while output is still paused so
-                                // live output cannot interleave or reorder ahead of it.
-                                let (overflowed, alt_active) = {
-                                    let guard =
-                                        pause_buffer.lock().unwrap_or_else(PoisonError::into_inner);
-                                    (guard.is_overflowed(), guard.is_alt_screen())
-                                };
-                                let capture = if overflowed && !alt_active {
-                                    fetch_filtered_capture(host, terminal_id)
-                                } else {
-                                    None
-                                };
+                                let (cols, rows) = crossterm::terminal::size().unwrap_or(last_size);
                                 let needs_sigwinch_bounce = {
                                     let mut guard =
                                         pause_buffer.lock().unwrap_or_else(PoisonError::into_inner);
-                                    guard.flush_and_resume(capture.as_deref()).unwrap_or(false)
+                                    if cols > 0 && rows > 0 && (cols, rows) != last_size {
+                                        guard.resize(cols, rows);
+                                    }
+                                    guard.flush_and_resume().unwrap_or(false)
                                 };
-                                // Force a SIGWINCH bounce when returning to a fullscreen app
-                                // so `vim`/`less`/`htop` redraws its entire alternate screen.
+                                // Shadow screen already rebuilt the fullscreen view
+                                // immediately; also trigger a SIGWINCH bounce so
+                                // fullscreen apps refresh if dimensions changed.
                                 if needs_sigwinch_bounce {
                                     last_size =
                                         bounce_resize_for_repaint(&mut writer, host, terminal_id);
@@ -505,7 +470,7 @@ fn holder_output_loop(
                     continue;
                 }
                 // Hold `pause_buffer` across the stdout write so live output
-                // is strictly serialized with copy-mode replay and resume.
+                // is strictly serialized with copy-mode repaint and resume.
                 let mut guard = pause_buffer.lock().unwrap_or_else(PoisonError::into_inner);
                 guard.observe_output(&filtered);
                 if !guard.push_if_paused(&filtered) {
@@ -523,17 +488,6 @@ fn holder_output_loop(
             }
         }
     }
-}
-
-fn fetch_filtered_capture(host: &mut HostClient, terminal_id: &TerminalId) -> Option<Vec<u8>> {
-    let Ok(ReplyBody::Capture { bytes }) = host.call(Op::CaptureTerminal {
-        id: terminal_id.clone(),
-        max_bytes: Some(INITIAL_SCROLLBACK_BYTES),
-    }) else {
-        return None;
-    };
-    let mut filter = Osc52Filter::from_env();
-    Some(filter.filter(&bytes))
 }
 
 /// Drops any live `Output { seq, bytes }` frames already covered by the
@@ -554,162 +508,6 @@ pub(crate) fn dedup_early_live_output(
         out.extend_from_slice(&bytes[skip..]);
     }
     out
-}
-
-/// Streaming, bounded filter stripping untrusted OSC 52 clipboard escape
-/// sequences (`ESC ] 52 ; ... BEL/ST` or C1 `0x9d 52 ; ...`) while leaving
-/// truecolor, kitty graphics, mouse, and all other escapes untouched.
-#[derive(Debug)]
-pub(crate) struct Osc52Filter {
-    allow: bool,
-    state: Osc52State,
-}
-
-#[derive(Debug)]
-enum Osc52State {
-    Ground {
-        utf8_remaining: u8,
-    },
-    /// Saw UTF-8 lead byte `0xC2`; check whether the continuation byte forms
-    /// U+009D (`0xC2 0x9D`, UTF-8-encoded C1 OSC introducer).
-    Utf8C2,
-    Esc,
-    OscPrefix(Vec<u8>),
-    DropOsc52 {
-        esc_seen: bool,
-        c2_seen: bool,
-        dropped: usize,
-    },
-}
-
-impl Osc52Filter {
-    pub(crate) fn from_env() -> Self {
-        let allow = std::env::var(ALLOW_OSC52_ENV)
-            .ok()
-            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"));
-        Self::new(allow)
-    }
-
-    pub(crate) const fn new(allow: bool) -> Self {
-        Self {
-            allow,
-            state: Osc52State::Ground { utf8_remaining: 0 },
-        }
-    }
-
-    pub(crate) fn filter(&mut self, input: &[u8]) -> Vec<u8> {
-        if self.allow || input.is_empty() {
-            return input.to_vec();
-        }
-        let mut out = Vec::with_capacity(input.len());
-        for &byte in input {
-            let state =
-                std::mem::replace(&mut self.state, Osc52State::Ground { utf8_remaining: 0 });
-            self.state = match state {
-                Osc52State::Ground { utf8_remaining } => {
-                    if utf8_remaining > 0 && (byte & 0xC0) == 0x80 {
-                        // Valid UTF-8 continuation byte inside a 3/4-byte char
-                        // (e.g. `0x9d` inside `”` = `e2 80 9d`): pass through.
-                        out.push(byte);
-                        Osc52State::Ground {
-                            utf8_remaining: utf8_remaining - 1,
-                        }
-                    } else {
-                        ground_byte(byte, &mut out)
-                    }
-                }
-                Osc52State::Utf8C2 => match byte {
-                    // `0xC2 0x9D` is UTF-8 for U+009D (C1 OSC introducer).
-                    0x9d => Osc52State::OscPrefix(vec![0xc2, 0x9d]),
-                    b if (b & 0xC0) == 0x80 => {
-                        out.push(0xc2);
-                        out.push(b);
-                        Osc52State::Ground { utf8_remaining: 0 }
-                    }
-                    other => {
-                        out.push(0xc2);
-                        ground_byte(other, &mut out)
-                    }
-                },
-                Osc52State::Esc => match byte {
-                    b']' => Osc52State::OscPrefix(vec![0x1b, b']']),
-                    0x1b => {
-                        out.push(0x1b);
-                        Osc52State::Esc
-                    }
-                    _ => {
-                        out.push(0x1b);
-                        ground_byte(byte, &mut out)
-                    }
-                },
-                Osc52State::OscPrefix(mut buf) => {
-                    let intro_len = if buf.first() == Some(&0x9d) { 1 } else { 2 };
-                    let target = b"52;";
-                    let matched_so_far = buf.len().saturating_sub(intro_len);
-                    if matched_so_far < target.len() && byte == target[matched_so_far] {
-                        buf.push(byte);
-                        if matched_so_far + 1 == target.len() {
-                            Osc52State::DropOsc52 {
-                                esc_seen: false,
-                                c2_seen: false,
-                                dropped: 0,
-                            }
-                        } else {
-                            Osc52State::OscPrefix(buf)
-                        }
-                    } else {
-                        out.extend_from_slice(&buf);
-                        ground_byte(byte, &mut out)
-                    }
-                }
-                Osc52State::DropOsc52 {
-                    esc_seen,
-                    c2_seen,
-                    dropped,
-                } => {
-                    if byte == 0x07
-                        || byte == 0x9c
-                        || (esc_seen && byte == b'\\')
-                        || (c2_seen && byte == 0x9c)
-                        || dropped >= MAX_OSC52_DROP_BYTES
-                    {
-                        Osc52State::Ground { utf8_remaining: 0 }
-                    } else {
-                        Osc52State::DropOsc52 {
-                            esc_seen: byte == 0x1b,
-                            c2_seen: byte == 0xc2,
-                            dropped: dropped.saturating_add(1),
-                        }
-                    }
-                }
-            };
-        }
-        out
-    }
-}
-
-fn ground_byte(byte: u8, out: &mut Vec<u8>) -> Osc52State {
-    match byte {
-        0x1b => Osc52State::Esc,
-        0x9d => Osc52State::OscPrefix(vec![0x9d]),
-        0xC2 => Osc52State::Utf8C2,
-        0xC3..=0xDF => {
-            out.push(byte);
-            Osc52State::Ground { utf8_remaining: 1 }
-        }
-        0xE0..=0xEF => {
-            out.push(byte);
-            Osc52State::Ground { utf8_remaining: 2 }
-        }
-        0xF0..=0xF4 => {
-            out.push(byte);
-            Osc52State::Ground { utf8_remaining: 3 }
-        }
-        _ => {
-            out.push(byte);
-            Osc52State::Ground { utf8_remaining: 0 }
-        }
-    }
 }
 
 /// Forces a real `SIGWINCH` delivery by transiently resizing by 1 cell before
@@ -739,6 +537,7 @@ fn bounce_resize_for_repaint(
             pixel_h: 0,
         },
     );
+    thread::sleep(RESIZE_BOUNCE_DELAY);
     send_current_size(writer, host, terminal_id)
 }
 

@@ -72,6 +72,18 @@ impl AttachedHolder {
             closer,
         })
     }
+
+    /// Sends a non-preserving shutdown command to a probed live holder and
+    /// closes the socket without spawning a supervision reader thread.
+    pub(crate) fn shutdown_and_close(mut self) {
+        let _ = write_to_holder(
+            &mut self.writer,
+            &DaemonToHolder::Shutdown {
+                preserve_shell: false,
+            },
+        );
+        self.closer.close();
+    }
 }
 
 /// Asynchronous updates pushed from a [`HolderHandle`] reader thread back to the daemon.

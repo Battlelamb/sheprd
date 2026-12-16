@@ -102,12 +102,35 @@ struct StreamZero {
     replies: Receiver<Reply>,
     events: Receiver<Event>,
     disconnected: Arc<AtomicBool>,
+    events_dropped: Arc<AtomicBool>,
     _guard: StreamCloseGuard,
     welcome: Welcome,
 }
 
+enum HandshakeError {
+    /// Daemon closed Stream 0 before sending `Welcome` while a non-`None`
+    /// `after_seq` cursor was requested (expired or out-of-range cursor).
+    ClosedBeforeWelcome(anyhow::Error),
+    Other(anyhow::Error),
+}
+
+impl HandshakeError {
+    fn into_anyhow(self) -> anyhow::Error {
+        match self {
+            Self::ClosedBeforeWelcome(err) | Self::Other(err) => err,
+        }
+    }
+}
+
 impl StreamZero {
     fn handshake(pair: StreamPair, after_seq: Option<u64>) -> Result<Self> {
+        Self::handshake_with_kind(pair, after_seq).map_err(HandshakeError::into_anyhow)
+    }
+
+    fn handshake_with_kind(
+        pair: StreamPair,
+        after_seq: Option<u64>,
+    ) -> std::result::Result<Self, HandshakeError> {
         let (reader, writer, guard) = pair.into_parts();
         let mut writer = BufWriter::new(writer);
         let hello = ClientFrame::Hello(Hello {
@@ -116,34 +139,53 @@ impl StreamZero {
             revision: PROTOCOL_REVISION,
             after_seq,
         });
-        write_frame(&mut writer, &hello).context("failed to send Stream 0 Hello")?;
+        write_frame(&mut writer, &hello)
+            .context("failed to send Stream 0 Hello")
+            .map_err(HandshakeError::Other)?;
 
         let mut reader = BufReader::new(reader);
-        let welcome = match read_frame::<_, ServerFrame>(&mut reader)
-            .context("failed to read Stream 0 Welcome")?
-        {
-            Some(ServerFrame::Welcome(welcome)) => welcome,
-            _ => bail!("daemon closed connection before sending Welcome"),
+        let welcome = match read_frame::<_, ServerFrame>(&mut reader) {
+            Ok(Some(ServerFrame::Welcome(welcome))) => welcome,
+            Ok(_) => {
+                let err = anyhow!("daemon closed connection before sending Welcome");
+                return Err(if after_seq.is_some() {
+                    HandshakeError::ClosedBeforeWelcome(err)
+                } else {
+                    HandshakeError::Other(err)
+                });
+            }
+            Err(err) => {
+                let err = anyhow::Error::from(err).context("failed to read Stream 0 Welcome");
+                return Err(if after_seq.is_some() {
+                    HandshakeError::ClosedBeforeWelcome(err)
+                } else {
+                    HandshakeError::Other(err)
+                });
+            }
         };
 
         let (reply_tx, reply_rx) = bounded::<Reply>(REPLY_QUEUE);
         let (event_tx, event_rx) = bounded::<Event>(EVENT_QUEUE);
         let disconnected = Arc::new(AtomicBool::new(false));
+        let events_dropped = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&disconnected);
+        let dropped_flag = Arc::clone(&events_dropped);
 
         thread::Builder::new()
             .name("client-stream0-read".to_owned())
             .spawn(move || {
-                read_stream_zero_loop(reader, reply_tx, event_tx);
+                read_stream_zero_loop(reader, reply_tx, event_tx, dropped_flag);
                 flag.store(true, Ordering::Release);
             })
-            .context("failed to spawn Stream 0 reader thread")?;
+            .context("failed to spawn Stream 0 reader thread")
+            .map_err(HandshakeError::Other)?;
 
         Ok(Self {
             writer: Mutex::new(writer),
             replies: reply_rx,
             events: event_rx,
             disconnected,
+            events_dropped,
             _guard: guard,
             welcome,
         })
@@ -187,15 +229,27 @@ impl StreamZero {
         }
     }
 
+    fn take_events_dropped(&self) -> bool {
+        if self.events_dropped.swap(false, Ordering::AcqRel) {
+            // Drain pre-overflow queued events so a caller's fresh ListState
+            // snapshot is not followed by stale buffered notifications.
+            while self.events.try_recv().is_ok() {}
+            true
+        } else {
+            false
+        }
+    }
+
     fn is_disconnected(&self) -> bool {
         self.disconnected.load(Ordering::Acquire)
     }
 }
 
-fn read_stream_zero_loop(
+pub(crate) fn read_stream_zero_loop(
     mut reader: BufReader<Box<dyn Read + Send>>,
     reply_tx: Sender<Reply>,
     event_tx: Sender<Event>,
+    events_dropped: Arc<AtomicBool>,
 ) {
     while let Ok(Some(frame)) = read_frame::<_, ServerFrame>(&mut reader) {
         match frame {
@@ -205,8 +259,12 @@ fn read_stream_zero_loop(
                 }
             }
             ServerFrame::Event(event) => {
-                // Drop oldest event if consumer is temporarily behind, keeping stream alive.
-                let _ = event_tx.try_send(event);
+                // Keep Stream 0 alive when the consumer falls behind, but
+                // flag that events were dropped so the next poll forces a
+                // full `ListState` resync instead of leaving waits stalled.
+                if event_tx.try_send(event).is_err() {
+                    events_dropped.store(true, Ordering::Release);
+                }
             }
             ServerFrame::Welcome(_) => {}
         }
@@ -238,6 +296,7 @@ pub(crate) struct HostClient {
     backend: TransportBackend,
     stream0: StreamZero,
     last_seq: u64,
+    needs_resync: bool,
     host_label: String,
 }
 
@@ -260,6 +319,7 @@ impl HostClient {
             backend: TransportBackend::Local { paths },
             stream0,
             last_seq,
+            needs_resync: false,
             host_label: "local".to_owned(),
         })
     }
@@ -275,8 +335,30 @@ impl HostClient {
             backend: TransportBackend::Remote { options, conn },
             stream0,
             last_seq,
+            needs_resync: false,
             host_label,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connect_local_existing_socket_for_test(paths: DaemonPaths) -> Result<Self> {
+        let socket_path = paths.daemon_socket_path()?;
+        let conn = Connection::connect(&socket_path, CONNECT_TIMEOUT)?;
+        let pair = StreamPair::from_connection(conn)?;
+        let stream0 = StreamZero::handshake(pair, None)?;
+        let last_seq = stream0.welcome.seq;
+        Ok(Self {
+            backend: TransportBackend::Local { paths },
+            stream0,
+            last_seq,
+            needs_resync: false,
+            host_label: "local".to_owned(),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_last_seq_for_test(&mut self, seq: u64) {
+        self.last_seq = seq;
     }
 
     pub(crate) fn host_label(&self) -> &str {
@@ -327,6 +409,7 @@ impl HostClient {
                 if snapshot.seq > self.last_seq {
                     self.last_seq = snapshot.seq;
                 }
+                self.needs_resync = false;
                 Ok(*snapshot)
             }
             other => bail!("unexpected reply to ListState: {other:?}"),
@@ -334,8 +417,13 @@ impl HostClient {
     }
 
     /// Waits up to `timeout` for the next sequenced Stream 0 [`Event`],
-    /// automatically reconnecting with `after_seq` catch-up if the transport drops.
+    /// automatically reconnecting with `after_seq` catch-up (and cursorless
+    /// fallback on expired cursors) if the transport drops, or signalling a
+    /// snapshot resync whenever the bounded event queue overflowed.
     pub(crate) fn next_event(&mut self, timeout: Duration) -> Result<NextEvent> {
+        if self.stream0.take_events_dropped() || std::mem::take(&mut self.needs_resync) {
+            return Ok(NextEvent::Reconnected);
+        }
         match self.stream0.next_event(timeout) {
             Ok(Some(event)) => {
                 if event.seq > self.last_seq {
@@ -346,6 +434,7 @@ impl HostClient {
             Ok(None) => Ok(NextEvent::Timeout),
             Err(err) => {
                 if self.reconnect_with_backoff().is_ok() {
+                    self.needs_resync = false;
                     Ok(NextEvent::Reconnected)
                 } else {
                     Err(err)
@@ -406,60 +495,71 @@ impl HostClient {
 
     /// Reconnects the underlying Stream 0 transport with exponential backoff and
     /// `after_seq` catch-up so sequence gaps are avoided across transient drops.
+    /// If the daemon rejects an expired or out-of-range cursor before `Welcome`,
+    /// immediately retries without a cursor and flags a full state resync.
     pub(crate) fn reconnect_with_backoff(&mut self) -> Result<()> {
-        let after_seq = Some(self.last_seq);
+        let mut after_seq = Some(self.last_seq);
         let mut last_error = anyhow!("reconnect failed");
         for attempt in 0..MAX_RECONNECT_ATTEMPTS {
             if attempt > 0 {
                 thread::sleep(backoff_delay(attempt - 1));
             }
-            match &mut self.backend {
-                TransportBackend::Local { paths } => {
-                    if let Err(err) = crate::daemon::ensure_running(paths) {
-                        last_error = err.into();
-                        continue;
-                    }
-                    let socket = match paths.daemon_socket_path() {
-                        Ok(path) => path,
-                        Err(err) => {
-                            last_error = err.into();
-                            continue;
-                        }
-                    };
-                    match Connection::connect(&socket, CONNECT_TIMEOUT)
-                        .map_err(anyhow::Error::from)
-                        .and_then(|c| Ok(StreamPair::from_connection(c)?))
-                        .and_then(|pair| StreamZero::handshake(pair, after_seq))
-                    {
+            match self.try_connect_stream0(after_seq) {
+                Ok(stream0) => {
+                    self.install_reconnected_stream0(stream0, after_seq.is_none());
+                    return Ok(());
+                }
+                Err(HandshakeError::ClosedBeforeWelcome(_)) if after_seq.is_some() => {
+                    // The daemon rejected an expired or out-of-range `after_seq`
+                    // cursor before sending `Welcome`: immediately retry without
+                    // a cursor so callers recover via `ListState`.
+                    after_seq = None;
+                    match self.try_connect_stream0(None) {
                         Ok(stream0) => {
-                            if stream0.welcome.seq > self.last_seq {
-                                self.last_seq = stream0.welcome.seq;
-                            }
-                            self.stream0 = stream0;
+                            self.install_reconnected_stream0(stream0, true);
                             return Ok(());
                         }
-                        Err(err) => last_error = err,
+                        Err(retry_err) => last_error = retry_err.into_anyhow(),
                     }
                 }
-                TransportBackend::Remote { options, conn } => {
-                    match SshConnection::spawn(options).and_then(|new_conn| {
-                        let pair = StreamPair::from_v3(new_conn.stream_zero());
-                        let stream0 = StreamZero::handshake(pair, after_seq)?;
-                        Ok((new_conn, stream0))
-                    }) {
-                        Ok((new_conn, stream0)) => {
-                            if stream0.welcome.seq > self.last_seq {
-                                self.last_seq = stream0.welcome.seq;
-                            }
-                            *conn = new_conn;
-                            self.stream0 = stream0;
-                            return Ok(());
-                        }
-                        Err(err) => last_error = err,
-                    }
-                }
+                Err(err) => last_error = err.into_anyhow(),
             }
         }
         Err(last_error)
+    }
+
+    fn install_reconnected_stream0(&mut self, stream0: StreamZero, cursor_reset: bool) {
+        if cursor_reset || stream0.welcome.seq > self.last_seq {
+            self.last_seq = stream0.welcome.seq;
+        }
+        self.stream0 = stream0;
+        self.needs_resync = true;
+    }
+
+    fn try_connect_stream0(
+        &mut self,
+        after_seq: Option<u64>,
+    ) -> std::result::Result<StreamZero, HandshakeError> {
+        match &mut self.backend {
+            TransportBackend::Local { paths } => {
+                crate::daemon::ensure_running(paths)
+                    .map_err(|err| HandshakeError::Other(err.into()))?;
+                let socket = paths
+                    .daemon_socket_path()
+                    .map_err(|err| HandshakeError::Other(err.into()))?;
+                let conn = Connection::connect(&socket, CONNECT_TIMEOUT)
+                    .map_err(|err| HandshakeError::Other(err.into()))?;
+                let pair = StreamPair::from_connection(conn)
+                    .map_err(|err| HandshakeError::Other(err.into()))?;
+                StreamZero::handshake_with_kind(pair, after_seq)
+            }
+            TransportBackend::Remote { options, conn } => {
+                let new_conn = SshConnection::spawn(options).map_err(HandshakeError::Other)?;
+                let pair = StreamPair::from_v3(new_conn.stream_zero());
+                let stream0 = StreamZero::handshake_with_kind(pair, after_seq)?;
+                *conn = new_conn;
+                Ok(stream0)
+            }
+        }
     }
 }

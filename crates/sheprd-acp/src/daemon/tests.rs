@@ -44,6 +44,7 @@ use super::{
 pub(super) struct FakeHolderState {
     pub alive: AtomicBool,
     pub connections_accepted: AtomicUsize,
+    pub disconnect_on_next_input: AtomicBool,
     pub inputs: Mutex<Vec<Vec<u8>>>,
     pub resizes: Mutex<Vec<(u16, u16)>>,
     pub scrollback: Mutex<Vec<u8>>,
@@ -54,6 +55,7 @@ impl FakeHolderState {
         Self {
             alive: AtomicBool::new(true),
             connections_accepted: AtomicUsize::new(0),
+            disconnect_on_next_input: AtomicBool::new(false),
             inputs: Mutex::new(Vec::new()),
             resizes: Mutex::new(Vec::new()),
             scrollback: Mutex::new(scrollback),
@@ -165,6 +167,9 @@ impl PtyLauncher for FakePtyLauncher {
                     while let Ok(Some(msg)) = read_from_daemon(&mut reader) {
                         match msg {
                             DaemonToHolder::Input { bytes } => {
+                                if st.disconnect_on_next_input.swap(false, Ordering::SeqCst) {
+                                    break;
+                                }
                                 st.inputs.lock().unwrap().push(bytes);
                             }
                             DaemonToHolder::Resize { cols, rows, .. } => {

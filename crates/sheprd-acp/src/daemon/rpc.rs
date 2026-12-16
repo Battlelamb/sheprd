@@ -401,6 +401,13 @@ impl SharedDaemon {
         };
         if let Some(holder) = holder {
             holder.kill();
+        } else if let Ok(socket_path) = self.paths.pty_socket_path(id)
+            && let Ok(Some(live)) = self.pty_launcher.probe_and_attach(&socket_path)
+        {
+            // Fallback for a live holder whose daemon supervision socket was
+            // transiently dropped (e.g. after an input queue overflow): probe
+            // and shut it down directly so `kill` never leaves an orphan shell.
+            live.shutdown_and_close();
         }
         Ok(ReplyBody::Ok)
     }

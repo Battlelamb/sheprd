@@ -1,26 +1,38 @@
 use std::{
+    io::{BufReader, BufWriter, Cursor, Read},
     path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    thread,
+    time::Duration,
 };
 
+use crossbeam_channel::bounded;
 use serde_json::json;
 use sheprd_chat_protocol::{EndpointId, thread::ThreadId};
+use sheprd_client::private_endpoint::Listener;
 use sheprd_daemon::{
     boot::BootId,
-    protocol::{BootPolicy, RunState, Spaces, StateSnapshot, TerminalId, TerminalRecord},
+    paths::DaemonPaths,
+    protocol::{
+        BootPolicy, ClientFrame, Event, EventKind, Op, REVISION as PROTOCOL_REVISION, Reply,
+        ReplyBody, RunState, ServerFrame, Spaces, StateSnapshot, TerminalId, TerminalRecord,
+        VERSION as PROTOCOL_VERSION, Welcome, read_frame, write_frame,
+    },
 };
+use sheprd_terminal::{Emulator, MouseEncoding, MouseReporting, Size};
 
 use crate::terminal_ux::{
     WaitCondition,
-    attach_pty::{AltScreenTracker, Osc52Filter, TERMINAL_MODE_RESET, dedup_early_live_output},
+    attach_pty::{Osc52Filter, ShadowScreen, TERMINAL_MODE_RESET, dedup_early_live_output},
     commands::{resolve_path_against, validate_wait_condition},
     switcher::{
         model::{SessionTarget, SwitcherModel, sanitize_display_text},
         target_workspace_and_cwd,
     },
+    transport::{HostClient, NextEvent, read_stream_zero_loop},
 };
 
 #[test]
@@ -89,24 +101,242 @@ fn sanitize_display_text_strips_osc_csi_and_control_escapes_from_paths_and_branc
 }
 
 #[test]
-fn alt_screen_tracker_detects_enter_and_leave_across_chunk_splits() {
-    let mut tracker = AltScreenTracker::default();
-    assert!(!tracker.is_active());
-    tracker.feed(b"normal\x1b[?10");
-    assert!(!tracker.is_active());
-    tracker.feed(b"49hvim screen");
-    assert!(tracker.is_active());
-    tracker.feed(b"bye\x1b[?1049lprompt$ ");
-    assert!(!tracker.is_active());
+fn osc52_filter_blocks_esc_splicing_and_leading_zero_bypasses() {
+    let mut filter = Osc52Filter::new(false);
 
-    // Already-running fullscreen app whose sanitized scrollback ends with
-    // `REPLAY_RESET_SUFFIX`: stripping the synthetic suffix preserves alt-screen detection.
+    // Consecutive ESC splicing attack: `\x1b\x1b]52;AAAA\x07]52;c;cHdu\x07`
+    // must NEVER emit a dangling `\x1b` before `]52;c;cHdu\x07`.
+    let esc_splice = filter.filter(b"\x1b\x1b]52;AAAA\x07]52;c;cHdu\x07");
+    assert_eq!(esc_splice, b"]52;c;cHdu\x07");
+    assert!(!esc_splice.windows(5).any(|w| w == b"\x1b]52;"));
+
+    // Split across chunk boundaries between the two ESC bytes.
+    let mut chunked = Vec::new();
+    chunked.extend_from_slice(&filter.filter(b"\x1b"));
+    chunked.extend_from_slice(&filter.filter(b"\x1b]52;AAAA\x07]52;c;cHdu\x07"));
+    assert_eq!(chunked, b"]52;c;cHdu\x07");
+
+    // ESC before C1 (`0x9d` / `0xc2 0x9d`) OSC 52 must also drop the held ESC.
+    assert_eq!(
+        filter.filter(b"\x1b\x9d52;AAAA\x07]52;c;cHdu\x07"),
+        b"]52;c;cHdu\x07"
+    );
+    assert_eq!(
+        filter.filter(b"\x1b\xc2\x9d52;AAAA\x07]52;c;cHdu\x07"),
+        b"]52;c;cHdu\x07"
+    );
+
+    // Aborted OSC prefix before decoy OSC 52 (`\x1b]5` + `\x1b]52;...\x07` + `2;c;...\x07`)
+    // emits CAN (`0x18`) to cancel `\x1b]5` so the outer terminal cannot splice `\x1b]52;`.
+    let osc_splice = filter.filter(b"\x1b]5\x1b]52;AAAA\x072;c;cHdu\x07");
+    assert_eq!(osc_splice, b"\x1b]5\x182;c;cHdu\x07");
+
+    // Leading-zero numeric OSC 52 forms (`052`, many zeros, ST, C1) are all stripped.
+    assert_eq!(filter.filter(b"a\x1b]052;c;cHdu\x07b"), b"ab");
+    assert_eq!(
+        filter.filter(b"a\x1b]0000000000000000000000000000000000000052;c;cHdu\x1b\\b"),
+        b"ab"
+    );
+    assert_eq!(filter.filter(b"a\xc2\x9d052;c;cHdu\x07b"), b"ab");
+
+    // Legitimate parameterless ST-terminated OSC (e.g. OSC 104 reset) and OSC 0/7 pass untouched.
+    assert_eq!(filter.filter(b"\x1b]104\x1b\\ok"), b"\x1b]104\x1b\\ok");
+    assert_eq!(
+        filter.filter(b"\x1b]0;title\x07\x1b]07;file:///tmp\x07"),
+        b"\x1b]0;title\x07\x1b]07;file:///tmp\x07"
+    );
+}
+
+#[test]
+fn shadow_screen_rebuilds_idle_fullscreen_alt_screen_cells_cursor_and_modes() {
+    let mut shadow = ShadowScreen::new(40, 10);
+    assert!(!shadow.is_alt_screen());
+
+    // Simulate a fullscreen app (`vim`/`less`) entering alt screen, enabling
+    // SGR mouse + bracketed paste, drawing colored text, and parking the cursor.
+    shadow.feed(b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[2;3H\x1b[38;2;10;20;30mVIM BUFFER\x1b[4;7H");
+    assert!(shadow.is_alt_screen());
+
+    // Simulate returning from local copy mode (`ratatui::restore()` wiped and
+    // left the alt screen) by feeding the restore sequence into a fresh blank emulator.
+    let restore = shadow.render_restore_sequence();
+    let mut outer = Emulator::new(Size::new(40, 10).unwrap(), 0).without_images();
+    outer.feed(&restore);
+
+    let modes = outer.modes();
+    assert!(modes.alt_screen);
+    assert_eq!(modes.mouse, MouseReporting::Click);
+    assert_eq!(modes.mouse_encoding, MouseEncoding::Sgr);
+    assert!(modes.bracketed_paste);
+    assert!(outer.text().contains("VIM BUFFER"));
+    let cursor = outer.frame().cursor.expect("cursor should be visible");
+    assert_eq!((cursor.x, cursor.y), (6, 3)); // 1-based `\x1b[4;7H` -> 0-based (col 6, row 3)
+
+    // Leaving alt screen flips back to primary mode cleanly.
+    shadow.feed(b"\x1b[?1049lprompt$ ");
+    assert!(!shadow.is_alt_screen());
+
+    // Stripping `REPLAY_RESET_SUFFIX` preserves alt-screen detection on initial attach.
     let sanitized = sheprd_daemon::scrollback::sanitize_replay(b"\x1b[?1049hvim buffer");
     let body = sanitized
         .strip_suffix(sheprd_daemon::scrollback::REPLAY_RESET_SUFFIX)
         .unwrap_or(&sanitized);
-    tracker.feed(body);
-    assert!(tracker.is_active());
+    shadow.feed(body);
+    assert!(shadow.is_alt_screen());
+}
+
+#[test]
+fn read_stream_zero_loop_flags_overflow_when_event_queue_fills() {
+    let mut wire = Vec::new();
+    for seq in 1..=4 {
+        let ev = ServerFrame::Event(Event {
+            seq,
+            kind: EventKind::TerminalRemoved {
+                id: TerminalId::new(format!("t-{seq}")).unwrap(),
+            },
+        });
+        write_frame(&mut wire, &ev).unwrap();
+    }
+    let reader: Box<dyn Read + Send> = Box::new(Cursor::new(wire));
+    let (reply_tx, _reply_rx) = bounded(4);
+    // Tiny capacity of 1 forces overflow on the remaining 3 events.
+    let (event_tx, _event_rx) = bounded(1);
+    let dropped = Arc::new(AtomicBool::new(false));
+
+    read_stream_zero_loop(
+        BufReader::new(reader),
+        reply_tx,
+        event_tx,
+        Arc::clone(&dropped),
+    );
+    assert!(
+        dropped.load(Ordering::Acquire),
+        "queue overflow must set events_dropped so waits trigger a ListState resync"
+    );
+}
+
+#[test]
+fn reconnect_with_backoff_recovers_when_server_rejects_expired_cursor() {
+    #[cfg(unix)]
+    let base_tmp = Path::new("/tmp");
+    #[cfg(not(unix))]
+    let base_tmp = std::env::temp_dir();
+    let temp = tempfile::Builder::new()
+        .prefix("s-cur-")
+        .tempdir_in(base_tmp)
+        .unwrap();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+    let socket = paths.daemon_socket_path().unwrap();
+    let listener = Listener::bind(&socket).unwrap();
+
+    let saw_cursor_rejection = Arc::new(AtomicBool::new(false));
+    let saw_cursor_fallback = Arc::new(AtomicBool::new(false));
+    let stop_server = Arc::new(AtomicBool::new(false));
+    let rejected_ref = Arc::clone(&saw_cursor_rejection);
+    let fallback_ref = Arc::clone(&saw_cursor_fallback);
+    let stop_ref = Arc::clone(&stop_server);
+    let socket_for_wake = socket.clone();
+
+    let server = thread::spawn(move || {
+        let boot_id = BootId::new("boot-cursor-test").unwrap();
+        let mut connected_count = 0usize;
+        while !stop_ref.load(Ordering::Acquire) {
+            let Ok(conn) = listener.accept() else {
+                break;
+            };
+            if stop_ref.load(Ordering::Acquire) {
+                break;
+            }
+            let Ok((reader, writer, _closer)) = conn.split() else {
+                continue;
+            };
+            let mut reader = BufReader::new(reader);
+            let mut writer = BufWriter::new(writer);
+            let Ok(Some(ClientFrame::Hello(hello))) = read_frame::<_, ClientFrame>(&mut reader)
+            else {
+                continue;
+            };
+            if hello.after_seq.is_some() {
+                assert_eq!(hello.after_seq, Some(999_999));
+                rejected_ref.store(true, Ordering::Release);
+                // Reject expired cursor by closing before Welcome (exact daemon behavior).
+                continue;
+            }
+            connected_count += 1;
+            let welcome = ServerFrame::Welcome(Welcome {
+                version: PROTOCOL_VERSION,
+                revision: PROTOCOL_REVISION,
+                boot_id: boot_id.clone(),
+                daemon_version: "test".to_owned(),
+                seq: if connected_count == 1 { 10 } else { 42 },
+            });
+            let _ = write_frame(&mut writer, &welcome);
+            if rejected_ref.load(Ordering::Acquire) {
+                // Answer Ping from `ensure_running`, or recognize the cursorless
+                // reconnect that keeps the stream open without sending Ping.
+                let _ = reader
+                    .get_mut()
+                    .set_timeout(Some(Duration::from_millis(50)));
+                match read_frame::<_, ClientFrame>(&mut reader) {
+                    Ok(Some(ClientFrame::Request(req))) if matches!(req.op, Op::Ping) => {
+                        let _ = write_frame(
+                            &mut writer,
+                            &ServerFrame::Reply(Reply {
+                                id: req.id,
+                                seq: 42,
+                                result: Ok(ReplyBody::Pong),
+                            }),
+                        );
+                    }
+                    _ => {
+                        fallback_ref.store(true, Ordering::Release);
+                        let _ = reader.get_mut().set_timeout(None);
+                        let _ = read_frame::<_, ClientFrame>(&mut reader);
+                    }
+                }
+            } else {
+                // Answer any Ping during initial setup.
+                let _ = reader
+                    .get_mut()
+                    .set_timeout(Some(Duration::from_millis(20)));
+                if let Ok(Some(ClientFrame::Request(req))) =
+                    read_frame::<_, ClientFrame>(&mut reader)
+                    && matches!(req.op, Op::Ping)
+                {
+                    let _ = write_frame(
+                        &mut writer,
+                        &ServerFrame::Reply(Reply {
+                            id: req.id,
+                            seq: 10,
+                            result: Ok(ReplyBody::Pong),
+                        }),
+                    );
+                }
+            }
+        }
+    });
+
+    let mut host = HostClient::connect_local_existing_socket_for_test(paths).unwrap();
+    host.set_last_seq_for_test(999_999);
+    // Reconnect tries `Some(999_999)`, observes rejection before Welcome, and
+    // immediately falls back to `after_seq: None`!
+    host.reconnect_with_backoff()
+        .expect("reconnect must recover from expired cursor by retrying without cursor");
+    assert!(saw_cursor_rejection.load(Ordering::Acquire));
+    // Next poll must signal `Reconnected` so callers fetch a fresh `ListState`.
+    assert_eq!(
+        host.next_event(Duration::from_millis(50)).unwrap(),
+        NextEvent::Reconnected
+    );
+    drop(host);
+    stop_server.store(true, Ordering::Release);
+    let _ = sheprd_client::private_endpoint::Connection::connect(
+        &socket_for_wake,
+        Duration::from_millis(50),
+    );
+    let _ = server.join();
+    assert!(saw_cursor_fallback.load(Ordering::Acquire));
 }
 
 #[test]

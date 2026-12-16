@@ -15,6 +15,7 @@ use base64::Engine as _;
 use gpui::RenderImage;
 use image::{ImageFormat, ImageReader, Limits};
 use sheprd_chat_protocol::{Image, ImageType};
+mod gif;
 pub(crate) mod media_cache;
 mod remote;
 pub(crate) mod thumbnail;
@@ -205,10 +206,9 @@ impl Output {
     /// Bytes of its texture; code has none.
     fn texture_bytes(&self) -> usize {
         match self {
-            Self::Image(drawn) => drawn
-                .texture
-                .as_bytes(0)
-                .map_or(usize::MAX, |bytes| bytes.len()),
+            Self::Image(drawn) => drawn.texture.as_bytes(0).map_or(usize::MAX, |bytes| {
+                bytes.len().saturating_mul(drawn.texture.frame_count())
+            }),
             Self::Thumbnail(preview) => preview
                 .image
                 .as_ref()
@@ -337,15 +337,24 @@ pub(crate) fn decode_file(bytes: Vec<u8>) -> Result<Drawn> {
 /// Decodes `bytes` of `format` within the pixel and memory caps. When
 /// `keep_encoded` is true, retains the validated original bytes for copy/save.
 fn decode_bytes(bytes: Vec<u8>, format: ImageFormat, keep_encoded: bool) -> Result<Drawn> {
-    let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_IMAGE_SIDE);
     limits.max_image_height = Some(MAX_IMAGE_SIDE);
     limits.max_alloc = Some(MAX_DECODE_BYTES);
-    reader.limits(limits);
-    let pixels = reader.decode().map_err(Error::Decode)?.into_rgba8();
-    let (width, height) = pixels.dimensions();
-    let texture = crate::terminal_painter::texture(crate::terminal_painter::fit_bgra(pixels));
+    let ((width, height), texture) = if format == ImageFormat::Gif
+        && let Some((size, frames)) = gif::frames(&bytes, limits.clone())
+    {
+        (size, RenderImage::new(frames))
+    } else {
+        // An oversized animation or a broken later frame can still have a
+        // usable first frame. Keep the same limits as any other still.
+        let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
+        reader.limits(limits);
+        let pixels = reader.decode().map_err(Error::Decode)?.into_rgba8();
+        let size = pixels.dimensions();
+        let pixels = crate::terminal_painter::fit_bgra(pixels);
+        (size, crate::terminal_painter::texture(pixels))
+    };
     let encoded = keep_encoded
         .then(|| gpui_format(format).map(|format| Arc::new(EncodedImage { bytes, format })))
         .flatten();

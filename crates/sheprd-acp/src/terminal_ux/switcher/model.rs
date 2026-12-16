@@ -741,7 +741,7 @@ pub(crate) fn detect_git_branch(start: &Path) -> Option<String> {
             Some(dot_git.join("HEAD"))
         } else if dot_git.is_file() {
             // Worktree `.git` file contains `gitdir: <path>`.
-            std::fs::read_to_string(&dot_git).ok().and_then(|content| {
+            read_small_utf8_file(&dot_git).and_then(|content| {
                 let raw = content.trim().strip_prefix("gitdir:")?.trim();
                 let resolved = Path::new(raw);
                 let git_dir = if resolved.is_absolute() {
@@ -755,7 +755,7 @@ pub(crate) fn detect_git_branch(start: &Path) -> Option<String> {
             None
         };
         if let Some(head) = head_path
-            && let Ok(text) = std::fs::read_to_string(head)
+            && let Some(text) = read_small_utf8_file(&head)
         {
             let trimmed = text.trim();
             if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
@@ -764,8 +764,11 @@ pub(crate) fn detect_git_branch(start: &Path) -> Option<String> {
                     return Some(clean);
                 }
             }
-            if trimmed.len() >= 7 {
-                let clean = sanitize_display_text(&trimmed[..7]);
+            // Detached HEAD: take up to 7 Unicode scalar values cleanly (never
+            // slicing mid-UTF-8 codepoint on untrusted `.git/HEAD` content).
+            let short_sha: String = trimmed.chars().take(7).collect();
+            if short_sha.chars().count() == 7 {
+                let clean = sanitize_display_text(&short_sha);
                 if !clean.is_empty() {
                     return Some(clean);
                 }
@@ -774,6 +777,14 @@ pub(crate) fn detect_git_branch(start: &Path) -> Option<String> {
         current = dir.parent();
     }
     None
+}
+
+fn read_small_utf8_file(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(4096).read_to_end(&mut buf).ok()?;
+    String::from_utf8(buf).ok()
 }
 
 /// Strips ANSI/OSC/CSI escape sequences and control characters from untrusted

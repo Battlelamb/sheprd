@@ -32,7 +32,10 @@ use crate::terminal_ux::{
     },
     commands::{resolve_path_against, sanitize_capture_lines, validate_wait_condition},
     switcher::{
-        model::{SessionTarget, SwitcherModel, render_terminal_lines, sanitize_display_text},
+        model::{
+            SessionTarget, SwitcherModel, detect_git_branch, render_terminal_lines,
+            sanitize_display_text,
+        },
         target_workspace_and_cwd,
     },
     transport::{HostClient, NextEvent, read_stream_zero_loop},
@@ -134,12 +137,21 @@ fn osc52_filter_blocks_esc_splicing_and_leading_zero_bypasses() {
     let osc_splice = filter.filter(b"\x1b]5\x1b]52;AAAA\x072;c;cHdu\x07");
     assert_eq!(osc_splice, b"\x1b]5\x182;c;cHdu\x07");
 
-    // Leading-zero numeric OSC 52 forms (`052`, many zeros, ST, C1) are all stripped.
+    // Leading-zero, overflowing (2^32 + 52, 2^64 + 52), trailing-space (`52 ;`),
+    // and leading-space/plus (` 52;`, `+52;`) OSC 52 forms are all stripped.
     assert_eq!(filter.filter(b"a\x1b]052;c;cHdu\x07b"), b"ab");
     assert_eq!(
         filter.filter(b"a\x1b]0000000000000000000000000000000000000052;c;cHdu\x1b\\b"),
         b"ab"
     );
+    assert_eq!(filter.filter(b"a\x1b]4294967348;c;cHdu\x07b"), b"ab");
+    assert_eq!(
+        filter.filter(b"a\x1b]18446744073709551668;c;cHdu\x07b"),
+        b"ab"
+    );
+    assert_eq!(filter.filter(b"a\x1b]52 ;c;cHdu\x07b"), b"ab");
+    assert_eq!(filter.filter(b"a\x1b] 52;c;cHdu\x07b"), b"ab");
+    assert_eq!(filter.filter(b"a\x1b]+52;c;cHdu\x07b"), b"ab");
     assert_eq!(filter.filter(b"a\xc2\x9d052;c;cHdu\x07b"), b"ab");
 
     // Legitimate parameterless ST-terminated OSC (e.g. OSC 104 reset) and OSC 0/7 pass untouched.
@@ -279,6 +291,20 @@ fn sanitize_capture_lines_strips_osc52_and_terminal_escapes_from_chat_capture() 
     assert_eq!(safe, "agent: safe text\nline red ok");
     assert!(!safe.contains('\x1b'));
     assert!(!safe.contains('\u{009d}'));
+}
+
+#[test]
+fn detect_git_branch_handles_multibyte_utf8_head_without_panicking() {
+    let temp = tempfile::tempdir().unwrap();
+    let git_dir = temp.path().join(".git");
+    std::fs::create_dir_all(&git_dir).unwrap();
+    // 8 bytes where byte index 7 falls inside the third `é` (UTF-8 `c3 a9`).
+    std::fs::write(git_dir.join("HEAD"), "abééé\n").unwrap();
+    assert_eq!(detect_git_branch(temp.path()), None);
+
+    // 7+ multi-byte scalar values also slice safely without panicking.
+    std::fs::write(git_dir.join("HEAD"), "abéééééé\n").unwrap();
+    assert_eq!(detect_git_branch(temp.path()), Some("abééééé".to_owned()));
 }
 
 #[test]

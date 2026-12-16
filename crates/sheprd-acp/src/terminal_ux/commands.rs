@@ -725,8 +725,9 @@ pub(crate) fn resolve_path_against(base: &Path, cwd: Option<&Path>) -> PathBuf {
 }
 
 fn short_display_id(id: &str) -> String {
-    if id.len() > 14 {
-        format!("{}…", &id[..13])
+    if id.chars().count() > 14 {
+        let prefix: String = id.chars().take(13).collect();
+        format!("{prefix}…")
     } else {
         id.to_owned()
     }

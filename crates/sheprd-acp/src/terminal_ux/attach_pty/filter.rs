@@ -284,25 +284,35 @@ fn handle_osc_prefix(
         };
     }
 
-    let is_osc52 = saw_digit && code == Some(52);
-    match byte {
-        b';' if is_osc52 => {
-            if had_prior_osc {
-                out.push(CAN_BYTE);
-            }
-            Osc52State::DropOsc52 {
-                esc_seen: false,
-                c2_seen: false,
-                dropped: 0,
-            }
+    // Leading whitespace or `+` before the OSC code can be accepted by C
+    // `atoi`/`strtol` parsers (`\x1b] 52;...`, `\x1b]+52;...`): keep parsing
+    // digits rather than bailing early.
+    if !saw_digit && matches!(byte, b' ' | b'\t' | b'+') {
+        if raw.len() < MAX_OSC_RAW_DIGITS {
+            raw.push(byte);
         }
-        0x07 | 0x9c | 0x18 | 0x1a if is_osc52 => {
+        return Osc52State::OscPrefix {
+            leading_escs,
+            intro,
+            code,
+            saw_digit,
+            raw: std::mem::take(raw),
+            had_prior_osc,
+        };
+    }
+
+    // Treat both explicit OSC 52 (`52`, `052`, `52 `, etc.) and overflowing
+    // numeric OSC codes (e.g. `4294967348 == 2^32 + 52` that wrap back to 52 in
+    // 32/64-bit terminal parsers) as unsafe clipboard sequences and drop them.
+    let drop_osc = saw_digit && matches!(code, Some(52) | None);
+    match byte {
+        0x07 | 0x9c | 0x18 | 0x1a if drop_osc => {
             if had_prior_osc {
                 out.push(CAN_BYTE);
             }
             Osc52State::Ground { utf8_remaining: 0 }
         }
-        0x1b if is_osc52 => {
+        0x1b if drop_osc => {
             if had_prior_osc {
                 out.push(CAN_BYTE);
             }
@@ -312,7 +322,7 @@ fn handle_osc_prefix(
                 dropped: 0,
             }
         }
-        0x9d if is_osc52 => {
+        0x9d if drop_osc => {
             if had_prior_osc {
                 out.push(CAN_BYTE);
             }
@@ -325,13 +335,26 @@ fn handle_osc_prefix(
                 had_prior_osc: false,
             }
         }
-        0xc2 if is_osc52 => {
+        0xc2 if drop_osc => {
             if had_prior_osc {
                 out.push(CAN_BYTE);
             }
             Osc52State::Utf8C2 {
                 leading_escs: 0,
                 had_prior_osc: false,
+            }
+        }
+        _ if drop_osc => {
+            // Drop any non-digit separator/payload (`;`, ` `, etc.) through the
+            // OSC terminator so `atoi`-style parsers cannot honor `\x1b]52 ;...`
+            // or overflowing codes like `\x1b]4294967348;...`.
+            if had_prior_osc {
+                out.push(CAN_BYTE);
+            }
+            Osc52State::DropOsc52 {
+                esc_seen: false,
+                c2_seen: false,
+                dropped: 0,
             }
         }
         b';' | 0x07 | 0x9c => {

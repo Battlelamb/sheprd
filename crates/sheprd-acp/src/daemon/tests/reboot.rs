@@ -727,3 +727,83 @@ fn concurrent_wake_chat_during_reboot_recovery_preserves_worker_and_delivers_con
     client.close();
     daemon.shutdown(ShutdownKind::Graceful);
 }
+
+#[test]
+fn delete_chat_during_reboot_network_wait_never_signals_stale_pre_reboot_pid() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let mut chat = make_chat(
+        "boot-stale-pid-1",
+        RunState::Working,
+        true,
+        None,
+        Some("cargo check"),
+        vec!["queued"],
+    );
+    chat.worker_pid = Some(99_999);
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        store
+            .set_boot_id(&BootId::new("boot-stale-pid-1").unwrap())
+            .unwrap();
+        store.upsert_chat(&chat).unwrap();
+    }
+
+    let net_ready = Arc::new(AtomicBool::new(false));
+    let net_gate = Arc::clone(&net_ready);
+    let revival_cfg = RevivalConfig {
+        auto_continue_on_reboot: true,
+        max_concurrent_spawns: 6,
+        network_max_wait: Duration::from_secs(5),
+        network_initial_backoff: Duration::from_millis(10),
+        network_max_backoff: Duration::from_millis(20),
+        network_probe: Arc::new(move || net_gate.load(Ordering::Acquire)),
+        threads_dir: None,
+    };
+
+    let pty = FakePtyLauncher::new();
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    let mut daemon = DaemonHandle::start(DaemonConfig {
+        paths: paths.clone(),
+        boot_id: BootId::new("boot-stale-pid-2").unwrap(),
+        pty_launcher: pty,
+        chat_launcher: chat_launcher.clone(),
+        revival: revival_cfg,
+        in_process: true,
+    })
+    .unwrap();
+
+    // While revival is waiting on network, ListState must already show the
+    // stale pre-reboot PID cleared, and DeleteChat must NEVER invoke stop_worker!
+    let mut client = connect_client(&paths, None);
+    let ReplyBody::State(snap) = client.call(Op::ListState).unwrap().result.unwrap() else {
+        panic!("expected State");
+    };
+    assert_eq!(snap.chats.len(), 1);
+    assert_eq!(snap.chats[0].worker_pid, None);
+
+    assert_eq!(
+        client
+            .call(Op::DeleteChat {
+                thread_id: chat.thread_id,
+            })
+            .unwrap()
+            .result,
+        Ok(ReplyBody::Ok)
+    );
+    assert_eq!(
+        chat_launcher.stop_call_count(),
+        0,
+        "DeleteChat must never signal a stale pre-reboot PID"
+    );
+
+    net_ready.store(true, Ordering::Release);
+    daemon.wait_for_revival();
+    assert_eq!(chat_launcher.spawn_count(), 0);
+    assert_eq!(chat_launcher.stop_call_count(), 0);
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}

@@ -55,8 +55,13 @@ fn osc52_filter_strips_clipboard_writes_across_chunks_and_preserves_other_escape
     out.extend_from_slice(&filter.filter(b"\x1b\\world"));
     assert_eq!(out, b"helloworld");
 
-    // C1 OSC 52 (`0x9d`) is also stripped when not inside a UTF-8 sequence.
+    // C1 OSC 52 (`0x9d`) and UTF-8-encoded C1 OSC 52 (`0xc2 0x9d` = U+009D) are stripped.
     assert_eq!(filter.filter(b"a\x9d52;c;eA==\x9cb"), b"ab");
+    assert_eq!(filter.filter(b"x\xc2\x9d52;c;cHdu\x07y"), b"xy");
+    assert_eq!(filter.filter(b"p\xc2\x9d52;c;cHdu\xc2\x9cq"), b"pq");
+    // Legitimate U+00A0..U+00BF (`0xc2 0xa0..0xbf`) passes through untouched.
+    let nbsp = "a\u{00a0}52;ok".as_bytes();
+    assert_eq!(filter.filter(nbsp), nbsp);
 
     // Valid UTF-8 containing continuation byte `0x9d` (e.g. `”` = e2 80 9d)
     // followed by `52;` must NEVER be mistaken for C1 OSC 52!
@@ -93,6 +98,15 @@ fn alt_screen_tracker_detects_enter_and_leave_across_chunk_splits() {
     assert!(tracker.is_active());
     tracker.feed(b"bye\x1b[?1049lprompt$ ");
     assert!(!tracker.is_active());
+
+    // Already-running fullscreen app whose sanitized scrollback ends with
+    // `REPLAY_RESET_SUFFIX`: stripping the synthetic suffix preserves alt-screen detection.
+    let sanitized = sheprd_daemon::scrollback::sanitize_replay(b"\x1b[?1049hvim buffer");
+    let body = sanitized
+        .strip_suffix(sheprd_daemon::scrollback::REPLAY_RESET_SUFFIX)
+        .unwrap_or(&sanitized);
+    tracker.feed(body);
+    assert!(tracker.is_active());
 }
 
 #[test]

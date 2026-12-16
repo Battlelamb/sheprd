@@ -24,6 +24,7 @@ use sheprd_daemon::{
         DaemonToHolder, HolderToDaemon, read_from_holder, read_hello, write_to_holder,
     },
     protocol::{Op, ReplyBody, TerminalId},
+    scrollback::REPLAY_RESET_SUFFIX,
 };
 
 use super::{
@@ -283,23 +284,40 @@ pub(crate) fn run(
 
     let mut pause_state = PauseBuffer::default();
     // Clear screen cleanly before replaying sanitized scrollback and non-overlapping live tail.
-    {
+    let initial_alt_screen = {
         let filtered_scrollback = osc52_filter.filter(&scrollback_bytes);
         let filtered_tail = osc52_filter.filter(&tail_live);
-        pause_state.observe_output(&filtered_scrollback);
+        // `ReadScrollback` appends `REPLAY_RESET_SUFFIX` (which ends with `?1049l`)
+        // to sanitize historical scrollback; strip that synthetic trailer before
+        // tracking whether an already-running fullscreen app owns the alt screen.
+        let scrollback_body = filtered_scrollback
+            .strip_suffix(REPLAY_RESET_SUFFIX)
+            .unwrap_or(&filtered_scrollback);
+        pause_state.observe_output(scrollback_body);
         pause_state.observe_output(&filtered_tail);
+        let was_alt = pause_state.is_alt_screen();
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[2J\x1b[H");
         if !filtered_scrollback.is_empty() {
             let _ = out.write_all(&filtered_scrollback);
         }
+        if was_alt {
+            // Re-enter the alternate screen so an already-running fullscreen app
+            // (`vim`, `less`, `htop`) repaints on its own buffer.
+            let _ = out.write_all(b"\x1b[?1049h");
+        }
         if !filtered_tail.is_empty() {
             let _ = out.write_all(&filtered_tail);
         }
         let _ = out.flush();
-    }
+        was_alt
+    };
 
-    let mut last_size = send_current_size(&mut writer, host, terminal_id);
+    let mut last_size = if initial_alt_screen {
+        bounce_resize_for_repaint(&mut writer, host, terminal_id)
+    } else {
+        send_current_size(&mut writer, host, terminal_id)
+    };
 
     let pause_buffer = Arc::new(Mutex::new(pause_state));
     let reader_stop = Arc::new(AtomicBool::new(false));
@@ -549,10 +567,19 @@ pub(crate) struct Osc52Filter {
 
 #[derive(Debug)]
 enum Osc52State {
-    Ground { utf8_remaining: u8 },
+    Ground {
+        utf8_remaining: u8,
+    },
+    /// Saw UTF-8 lead byte `0xC2`; check whether the continuation byte forms
+    /// U+009D (`0xC2 0x9D`, UTF-8-encoded C1 OSC introducer).
+    Utf8C2,
     Esc,
     OscPrefix(Vec<u8>),
-    DropOsc52 { esc_seen: bool, dropped: usize },
+    DropOsc52 {
+        esc_seen: bool,
+        c2_seen: bool,
+        dropped: usize,
+    },
 }
 
 impl Osc52Filter {
@@ -581,8 +608,8 @@ impl Osc52Filter {
             self.state = match state {
                 Osc52State::Ground { utf8_remaining } => {
                     if utf8_remaining > 0 && (byte & 0xC0) == 0x80 {
-                        // Valid UTF-8 continuation byte (e.g. `0x9d` inside `”`):
-                        // never treat as a C1 control introducer.
+                        // Valid UTF-8 continuation byte inside a 3/4-byte char
+                        // (e.g. `0x9d` inside `”` = `e2 80 9d`): pass through.
                         out.push(byte);
                         Osc52State::Ground {
                             utf8_remaining: utf8_remaining - 1,
@@ -591,6 +618,19 @@ impl Osc52Filter {
                         ground_byte(byte, &mut out)
                     }
                 }
+                Osc52State::Utf8C2 => match byte {
+                    // `0xC2 0x9D` is UTF-8 for U+009D (C1 OSC introducer).
+                    0x9d => Osc52State::OscPrefix(vec![0xc2, 0x9d]),
+                    b if (b & 0xC0) == 0x80 => {
+                        out.push(0xc2);
+                        out.push(b);
+                        Osc52State::Ground { utf8_remaining: 0 }
+                    }
+                    other => {
+                        out.push(0xc2);
+                        ground_byte(other, &mut out)
+                    }
+                },
                 Osc52State::Esc => match byte {
                     b']' => Osc52State::OscPrefix(vec![0x1b, b']']),
                     0x1b => {
@@ -611,6 +651,7 @@ impl Osc52Filter {
                         if matched_so_far + 1 == target.len() {
                             Osc52State::DropOsc52 {
                                 esc_seen: false,
+                                c2_seen: false,
                                 dropped: 0,
                             }
                         } else {
@@ -621,16 +662,22 @@ impl Osc52Filter {
                         ground_byte(byte, &mut out)
                     }
                 }
-                Osc52State::DropOsc52 { esc_seen, dropped } => {
+                Osc52State::DropOsc52 {
+                    esc_seen,
+                    c2_seen,
+                    dropped,
+                } => {
                     if byte == 0x07
                         || byte == 0x9c
                         || (esc_seen && byte == b'\\')
+                        || (c2_seen && byte == 0x9c)
                         || dropped >= MAX_OSC52_DROP_BYTES
                     {
                         Osc52State::Ground { utf8_remaining: 0 }
                     } else {
                         Osc52State::DropOsc52 {
                             esc_seen: byte == 0x1b,
+                            c2_seen: byte == 0xc2,
                             dropped: dropped.saturating_add(1),
                         }
                     }
@@ -645,7 +692,8 @@ fn ground_byte(byte: u8, out: &mut Vec<u8>) -> Osc52State {
     match byte {
         0x1b => Osc52State::Esc,
         0x9d => Osc52State::OscPrefix(vec![0x9d]),
-        0xC2..=0xDF => {
+        0xC2 => Osc52State::Utf8C2,
+        0xC3..=0xDF => {
             out.push(byte);
             Osc52State::Ground { utf8_remaining: 1 }
         }

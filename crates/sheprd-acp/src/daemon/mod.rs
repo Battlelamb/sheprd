@@ -10,6 +10,7 @@ pub(crate) mod revival;
 pub(crate) mod rpc;
 pub(crate) mod server;
 pub(crate) mod service;
+mod supervisor;
 
 use std::{path::PathBuf, sync::Arc};
 

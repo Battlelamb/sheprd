@@ -1,4 +1,4 @@
-//! The popover's notice for a workspace on a shared main checkout: what that
+//! The popover's notice for a workspace on a shared checkout: what that
 //! means, and a way out, the new worktree dialog, so the work gets a folder
 //! of its own. The sidebar marks the same rows with a pill.
 
@@ -22,8 +22,41 @@ impl SheprdWindow {
         Some((mark.sharing, mark.partner.clone()))
     }
 
+    /// Look again on every draw, including after a dirty refusal. The
+    /// confirmation is for this path, independent of sidebar folding.
+    pub(super) fn shared_removal_warning(&self, path: &str) -> Option<Div> {
+        let target = self.menu.target.as_ref()?;
+        let sessions = self.sessions(self.selected_endpoint);
+        let mut others =
+            crate::shared_checkout::other_spaces(&sessions, target.keeper, &target.id, path);
+        let first = others.next()?;
+        let count = 1 + others.count();
+        let warning = if count == 1 {
+            let label = crate::sidebar::workspace_label(first, true);
+            let mut name: String = label
+                .chars()
+                .take(40)
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect();
+            if name.len() < label.len() {
+                name.push('…');
+            }
+            fl!("workspace-dialog-shared-worktree", workspace = name)
+        } else {
+            fl!("workspace-dialog-shared-worktrees", count = count)
+        };
+        Some(
+            div()
+                .debug_selector(|| "dialog-shared-worktree".into())
+                .whitespace_normal()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(self.theme.ink(self.theme.palette[3])))
+                .child(warning),
+        )
+    }
+
     /// The notice under the popover's header, when its workspace shares its
-    /// main checkout with another one.
+    /// checkout with another one.
     pub(in crate::menu) fn render_shared_checkout_notice(
         &self,
         items: &[(WorkspaceMenuAction, super::popover::Label)],

@@ -26,6 +26,20 @@ impl SheprdWindow {
     ) -> Result<Action, Skip> {
         let action = decide_status(candidate, report, status, focused)?;
         self.check_merged_activity(candidate, cx)?;
+        // Unattended cleanup and bulk sweeps bypass the per-checkout
+        // warning. Leave a shared folder for explicit removal instead.
+        if action == Action::Remove {
+            let sessions = self.sessions(self.selected_endpoint);
+            let space = sessions
+                .workspace(&candidate.workspace)
+                .ok_or(Skip::HeadMoved)?;
+            if crate::shared_checkout::other_spaces(&sessions, space.keeper, &space.id, &space.cwd)
+                .next()
+                .is_some()
+            {
+                return Err(Skip::SharedCheckout);
+            }
+        }
         Ok(action)
     }
 

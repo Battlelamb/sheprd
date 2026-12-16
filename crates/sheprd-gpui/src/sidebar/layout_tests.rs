@@ -79,6 +79,8 @@ mod hub_worktree_depth;
 #[cfg(test)]
 mod layouts;
 #[cfg(test)]
+mod linked_spaces;
+#[cfg(test)]
 mod listening_ports;
 #[cfg(test)]
 mod local_counts_chip;
@@ -630,7 +632,7 @@ fn snapshot_with_repo_key(workspace_count: usize, repo_key: &str) -> ClientShell
         "workspaces": (0..workspace_count).map(|i| serde_json::json!({
             "workspace_id": format!("w{i}"), "active_tab_id": "t0",
             // The main checkout's shell stands in its repository, as Herdr opens it.
-            "new_workspace_cwd": if i == 3 { repo_key.trim_end_matches("/.git") } else { "/tmp" },
+            "new_workspace_cwd": match i { 3 => repo_key.trim_end_matches("/.git"), 4 => "/trees/sidebar-child", 5 => "/trees/long", _ => "/tmp" },
             "number": i + 1,
             "label": match i { 0 => "herdr", 1 => "herdr-gpui-sidebar-rendering-regression-investigation", 3..=5 => "agent-launcher", _ => "another workspace" },
             "custom_label": false,

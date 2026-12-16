@@ -11,7 +11,11 @@ build dependency and has not been modified.
 2. Send `worktree.list` with `workspace_id` and `trust_repository: false`.
    Require a unique linked, non-bare entry whose `open_workspace_id` matches the
    clicked workspace; show its daemon-supplied path, not the terminal's cwd.
-3. Require one explicit confirmation of the modal, matching the Herdr TUI.
+3. Check the removal path against other open spaces on the same host across
+   both keepers, including spaces inside subdirectories. Show a warning in the
+   ordinary and force dialogs. This uses reported paths and does not resolve
+   symlinks or discover spaces outside the current host sessions.
+   Require one explicit confirmation of the modal, matching the Herdr TUI.
    Revalidate the clicked workspace ID, boot and worktree metadata against the
    latest snapshot before sending `worktree.remove` with `workspace_id`,
    `force: false`, `trust_repository: false`.

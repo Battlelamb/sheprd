@@ -1,20 +1,16 @@
-//! Workspaces open on the same main checkout of a repository. Only one
-//! checkout of a repository is not a linked worktree, so two workspaces with
-//! the same repository key that are both not linked work in the same folder:
-//! the same files, the same index, and the same branch. The first in daemon
-//! order stands for the checkout, as the only one did; each later one is
-//! listed under it, like a linked worktree, and marked as sharing it. Marks
-//! look across a host's sessions, since Herdr 1 and the app's own workspaces
-//! can open the same folder.
+//! Checkout sharing is local to one host, across both keepers. The repository
+//! key identifies its main checkout. Linked worktrees also need the folder
+//! because every checkout in a repository shares the same Git directory.
 
 use sheprd_client::protocol::AgentStatus;
 use sheprd_session::{Session, Workspace};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// What a row says about the checkout it shares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sharing {
-    /// A later workspace on a checkout another one already stands for.
+    /// A workspace sharing files without simultaneous agent activity.
     Quiet,
     /// Agents work in this workspace and in another one on the same
     /// checkout at once, so their changes can overwrite each other's.
@@ -31,36 +27,90 @@ impl Sharing {
     }
 }
 
-/// Whether `workspace` stands on a repository's main checkout, as the key it
-/// shares with every workspace there.
-fn main_checkout(workspace: &Workspace) -> Option<&str> {
-    let tree = workspace.worktree.as_ref()?;
-    // A shell that left the checkout shares none of its files.
-    (!tree.linked && !sheprd_github::checkout::left_checkout(&tree.key, &workspace.cwd))
-        .then_some(tree.key.as_str())
+/// Compare paths on the endpoint without accessing the client's filesystem.
+fn folder(path: &str) -> Option<Cow<'_, str>> {
+    if path.starts_with('/') {
+        let path = path.trim_end_matches('/');
+        return (!path.is_empty()).then_some(Cow::Borrowed(path));
+    }
+    if path.starts_with(r"\\") || path.as_bytes().get(1) == Some(&b':') {
+        let path = path.trim_end_matches(['/', '\\']).replace('\\', "/");
+        return Some(Cow::Owned(path.to_lowercase()));
+    }
+    None
 }
 
-/// The later workspaces on shared main checkouts among one list of
-/// workspaces, which the sidebar lists under the first one there. The
-/// sidebar lays out both of a host's sessions as one list; [`HostSharing`]
-/// marks rows across sessions for readers that walk them apart.
+/// The removal path is authoritative even while Git metadata loads or
+/// another shell is in a subdirectory. Never match a sibling by prefix.
+pub(crate) fn other_spaces<'a>(
+    sessions: &'a crate::session_model::Sessions,
+    keeper: sheprd_session::Keeper,
+    id: &'a str,
+    path: &'a str,
+) -> impl Iterator<Item = &'a Workspace> {
+    let root = folder(path);
+    sessions.workspaces().filter(move |space| {
+        if space.keeper == keeper && space.id == id {
+            return false;
+        }
+        let (Some(root), Some(cwd)) = (root.as_deref(), folder(&space.cwd)) else {
+            return false;
+        };
+        cwd == root
+            || cwd
+                .strip_prefix(root)
+                .is_some_and(|tail| tail.starts_with('/'))
+    })
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum Checkout<'a> {
+    Main(&'a str),
+    Linked(&'a str, Cow<'a, str>),
+}
+
+fn checkout(workspace: &Workspace) -> Option<Checkout<'_>> {
+    let tree = workspace.worktree.as_ref()?;
+    if tree.linked {
+        return Some(Checkout::Linked(&tree.key, folder(&workspace.cwd)?));
+    }
+    (!sheprd_github::checkout::left_checkout(&tree.key, &workspace.cwd))
+        .then_some(Checkout::Main(&tree.key))
+}
+
+/// Rows on the main checkout nest under the repository. Rows on a linked
+/// checkout nest under its first space, even with no main checkout open.
 #[derive(Debug, Default)]
 pub(crate) struct SharedCheckouts {
     later: HashSet<usize>,
+    linked: HashMap<usize, Vec<usize>>,
 }
 
 impl SharedCheckouts {
     pub(crate) fn of(workspaces: &[Workspace]) -> Self {
-        let mut first = HashSet::<&str>::new();
-        let later = workspaces
-            .iter()
-            .enumerate()
-            .filter_map(|(index, workspace)| {
-                let key = main_checkout(workspace)?;
-                (!first.insert(key)).then_some(index)
-            })
-            .collect();
-        Self { later }
+        let mut first = HashMap::new();
+        let mut shared = Self::default();
+        for (index, workspace) in workspaces.iter().enumerate() {
+            let Some(key) = checkout(workspace) else {
+                continue;
+            };
+            let head = *first.entry(key).or_insert(index);
+            if head != index {
+                shared.later.insert(index);
+                if crate::worktree_identity::is_linked(workspace) {
+                    shared.linked.entry(head).or_default().push(index);
+                }
+            }
+        }
+        shared
+    }
+
+    pub(crate) fn has_linked_groups(&self) -> bool {
+        !self.linked.is_empty()
+    }
+
+    pub(crate) fn linked_followers(&self, index: usize) -> &[usize] {
+        self.linked.get(&index).map_or(&[], Vec::as_slice)
     }
 
     /// Whether `index` is a later workspace on a checkout another one already
@@ -76,7 +126,7 @@ impl SharedCheckouts {
 pub(crate) struct Mark {
     pub(crate) sharing: Sharing,
     /// For a contended row, another workspace whose agent works there now;
-    /// otherwise the first workspace on the checkout.
+    /// otherwise a different space on the checkout.
     pub(crate) partner: String,
 }
 
@@ -97,10 +147,10 @@ impl HostSharing {
     pub(crate) fn of_sessions<'a>(sessions: impl IntoIterator<Item = &'a Session>) -> Self {
         let sessions: Vec<&Session> = sessions.into_iter().collect();
         // Each checkout's workspaces, as (session, index), first to last.
-        let mut checkouts = HashMap::<&str, Vec<(usize, usize)>>::new();
+        let mut checkouts = HashMap::<Checkout<'_>, Vec<(usize, usize)>>::new();
         for (number, session) in sessions.iter().enumerate() {
             for (index, workspace) in session.workspaces.iter().enumerate() {
-                if let Some(key) = main_checkout(workspace) {
+                if let Some(key) = checkout(workspace) {
                     checkouts.entry(key).or_default().push((number, index));
                 }
             }
@@ -117,13 +167,16 @@ impl HostSharing {
                 })
         };
         let name = |member: (usize, usize)| {
-            crate::sidebar::workspace_label(workspace(member), false).to_owned()
+            crate::sidebar::workspace_label(workspace(member), true).to_owned()
         };
         let mut marks: Vec<Vec<Option<Mark>>> = sessions
             .iter()
             .map(|session| vec![None; session.workspaces.len()])
             .collect();
-        for members in checkouts.values().filter(|members| members.len() > 1) {
+        for (key, members) in checkouts
+            .into_iter()
+            .filter(|(_, members)| members.len() > 1)
+        {
             let busy: Vec<(usize, usize)> = members
                 .iter()
                 .copied()
@@ -136,9 +189,13 @@ impl HostSharing {
                         sharing: Sharing::Contended,
                         partner: name(other),
                     }),
-                    None => (position > 0).then(|| Mark {
+                    None => (position > 0 || matches!(key, Checkout::Linked(..))).then(|| Mark {
                         sharing: Sharing::Quiet,
-                        partner: name(members[0]),
+                        partner: name(if position == 0 {
+                            members[1]
+                        } else {
+                            members[0]
+                        }),
                     }),
                 };
                 marks[member.0][member.1] = mark;

@@ -41,6 +41,8 @@ workspace-dialog-its-daemon-chooses = 其守护进程会选择检出目录。
 
 workspace-dialog-merged = 拉取请求 #{ $number } 已合并。
 workspace-dialog-force-removes = 将强制移除以下检出目录：
+workspace-dialog-shared-worktree = “{ $workspace }” 也在使用此工作树。删除后，两个空间都将失去这些文件。
+workspace-dialog-shared-worktrees = 另有 { $count } 个空间正在使用此工作树。删除后，所有这些空间都将失去这些文件。
 workspace-dialog-removes = 将移除以下检出目录：
 workspace-dialog-path-pending = 正在等待守护进程确定检出目录…
 workspace-dialog-force-note = 已修改和未跟踪的文件（包括子模块中的内容）将被丢弃。分支会保留，对应的 Herdr 工作区会关闭。

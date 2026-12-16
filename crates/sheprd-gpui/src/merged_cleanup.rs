@@ -76,6 +76,8 @@ pub(crate) enum Skip {
     HeadMoved,
     /// An agent in the workspace is working or waiting on a prompt.
     AgentBusy,
+    /// A second space would lose its folder without seeing a warning.
+    SharedCheckout,
     /// The archive script runs in a tab after a trust prompt, which only the
     /// dialog can offer.
     ArchiveScript,

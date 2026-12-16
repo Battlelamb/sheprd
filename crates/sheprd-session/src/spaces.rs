@@ -91,7 +91,8 @@ pub struct Tab {
 /// One change to a document. Each names only what it changes, so two
 /// clients changing different things at once both keep their change when
 /// the later one applies its edit again to the newer document.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Edit {
     /// Closes a tab; one already gone is no change.
     CloseTab { id: String },

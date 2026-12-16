@@ -133,7 +133,7 @@ pub struct TerminalInfo {
 }
 
 /// A process the backend's host runs for a terminal.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Process {
     pub argv: Vec<String>,
     /// Its name as the OS has it, such as `node` or `claude`.

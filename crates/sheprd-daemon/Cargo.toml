@@ -1,0 +1,33 @@
+[package]
+description            = "Shared session daemon core for sheprd-acp (protocol, SQLite state, boot ID, scrollback)"
+edition.workspace      = true
+license.workspace      = true
+name                   = "sheprd-daemon"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rusqlite.workspace             = true
+serde.workspace                = true
+serde_json.workspace           = true
+sheprd-backend.workspace       = true
+sheprd-chat-protocol.workspace = true
+sheprd-client.workspace        = true
+sheprd-session.workspace       = true
+thiserror.workspace            = true
+uuid.workspace                 = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-registry.workspace = true
+windows-result.workspace   = true
+windows-sys                = { features = ["Win32_Foundation"], workspace = true }

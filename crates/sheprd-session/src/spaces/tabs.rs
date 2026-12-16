@@ -4,10 +4,12 @@
 
 use super::{Error, MAX_ENTRIES, Spaces, Tab};
 use crate::panes::{Axis, Panes};
+use serde::{Deserialize, Serialize};
 use sheprd_backend::TerminalId;
 
 /// One change to one tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TabEdit {
     /// Moves it to another workspace.
     Move { workspace_id: String },

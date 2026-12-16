@@ -52,11 +52,15 @@ fn an_unread_row_keeps_its_text_clear_of_the_dot(cx: &mut gpui::TestAppContext) 
             let mut view = fixture_window(window, cx);
             let mut listing = snapshot(1);
             listing.agents.truncate(1);
-            listing.agents[0].agent_status = AgentStatus::Idle;
+            listing.agents[0].agent_status = AgentStatus::Working;
             listing.agents[0].display_agent = Some("an agent with a very long name ".repeat(8));
             view.live.snapshot = Some(Arc::new(listing));
             view.live.status = ConnectionStatus::Connected;
             view.agent_read = Arc::new(Sets::unread(&[(crate::endpoint::LOCAL, &["p0"])]));
+            // The row ends in its status word, the text the dot once covered.
+            view.config.sidebar_layout.agents =
+                toml::from_str("rows = [[\"state_text\"]]").unwrap();
+            view.config.usage.inline = false;
             view
         });
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
@@ -73,5 +77,12 @@ fn an_unread_row_keeps_its_text_clear_of_the_dot(cx: &mut gpui::TestAppContext) 
     assert!(
         column.right() <= dot.left(),
         "the text ends before the dot: {column:?} {dot:?}"
+    );
+    let status = cx
+        .debug_bounds("status-agent-p0")
+        .expect("the row shows its status word");
+    assert!(
+        status.right() <= dot.left(),
+        "the status ends before the dot: {status:?} {dot:?}"
     );
 }

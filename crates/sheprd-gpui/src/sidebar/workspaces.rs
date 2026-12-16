@@ -271,7 +271,20 @@ fn workspace_entries_with(
             entries.extend(children.into_iter().map(|i| (i, true)));
         }
     }
-    entries
+    if !shared.has_linked_groups() {
+        return entries;
+    }
+    // Place every linked checkout at its first space. Keep the repository
+    // child flag here so a standalone checkout cannot claim unrelated rows.
+    let mut ordered = Vec::with_capacity(entries.len());
+    for (index, child) in entries {
+        if shared.is_later(index) && crate::worktree_identity::is_linked(&workspaces[index]) {
+            continue;
+        }
+        ordered.push((index, child));
+        ordered.extend(shared.linked_followers(index).iter().map(|&i| (i, child)));
+    }
+    ordered
 }
 
 /// Visible rows as `(index, child, group)`: `group` names the repository a
@@ -281,10 +294,10 @@ fn workspace_entries_with(
 /// Each parent's linked worktrees, in the order `workspace_entries` lays them
 /// out: a parent's rows follow it, so a hub that claims the parent claims
 /// these with it.
-fn linked_by_parent(workspaces: &[Workspace]) -> HashMap<usize, Vec<usize>> {
+fn linked_by_parent(entries: &[(usize, bool)]) -> HashMap<usize, Vec<usize>> {
     let mut linked = HashMap::<usize, Vec<usize>>::new();
     let mut parent = None;
-    for (index, child) in workspace_entries(workspaces) {
+    for &(index, child) in entries {
         if child {
             if let Some(parent) = parent {
                 linked.entry(parent).or_default().push(index);
@@ -308,9 +321,8 @@ pub(super) fn visible_workspace_entries(
 }
 
 /// [`visible_workspace_entries`] with each row's depth instead of whether it
-/// is a child: 0 for a top-level row, 1 for a child, and 2 for a linked
-/// worktree of a repository that is itself a folder hub's child, so it sits
-/// under its own checkout rather than beside it.
+/// is a child. A folder hub, repository, linked checkout and another space
+/// sharing that checkout can occupy up to four levels (depths 0 through 3).
 pub(super) fn visible_workspace_rows(
     workspaces: &[Workspace],
     collapsed: &HashSet<String>,
@@ -330,7 +342,8 @@ pub(super) fn visible_workspace_rows(
     };
     // Each parent's linked worktrees, in the order `workspace_entries` lays
     // them out, so a parent claimed by a folder keeps them under its row.
-    let linked = linked_by_parent(workspaces);
+    let ordered = workspace_entries_with(workspaces, &grouped, &shared);
+    let linked = linked_by_parent(&ordered);
     let folders = folder_groups(workspaces, workspace_groups);
     let folder_head = folders
         .iter()
@@ -375,7 +388,7 @@ pub(super) fn visible_workspace_rows(
             }
         }
     };
-    for (index, child) in workspace_entries(workspaces) {
+    for (index, child) in ordered {
         if placed.contains(&index)
             || hub_linked.contains(&index)
             || folder_child.contains_key(&index)
@@ -411,6 +424,13 @@ pub(super) fn visible_workspace_rows(
         }
         let group = key.filter(|_| !child).map(str::to_owned);
         entries.push((index, u8::from(child), group));
+    }
+    if shared.has_linked_groups() {
+        for (index, depth, _) in &mut entries {
+            if shared.is_later(*index) && crate::worktree_identity::is_linked(&workspaces[*index]) {
+                *depth += 1;
+            }
+        }
     }
     entries
 }
@@ -617,7 +637,7 @@ impl FolderStatuses {
         let heads = if building {
             // A folded hub hides its children and the linked worktrees those
             // children keep, so the hub's row speaks for all of their work.
-            let linked = linked_by_parent(workspaces);
+            let linked = linked_by_parent(&workspace_entries(workspaces));
             folder_groups(workspaces, workspace_groups)
                 .into_iter()
                 .filter(|group| collapsed.contains(&group.key))

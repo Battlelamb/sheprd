@@ -46,7 +46,7 @@ struct Place<'a> {
     /// The status its dot shows: a folded group's most urgent, when the
     /// config shows statuses inline, as the window's own row does.
     status: sheprd_client::protocol::AgentStatus,
-    /// The main checkout it shares with another workspace, if it does.
+    /// The checkout it shares with another workspace, if it does.
     shared: Option<SharedMark>,
 }
 
@@ -506,7 +506,7 @@ impl SheprdWindow {
             "repo_tile": tile,
             "repo_key": tree.map(|tree| tree.key.clone()),
             "teleported": badge.as_ref().is_some_and(|badge| badge.teleported),
-            // On a main checkout another workspace shares: `checkout`, or
+            // On a checkout another workspace shares: `checkout`, or
             // `contended` while agents work in both, with the other's name.
             "shared_checkout": place.shared.as_ref().map(|shared| shared.sharing.name()),
             "shared_with": place.shared.as_ref().map(|shared| shared.partner.as_str()),

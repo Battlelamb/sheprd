@@ -5,12 +5,13 @@
 
 use crate::sidebar::row::RowTree;
 
-/// One row's guides: its own, and whether the trunk of the depth-1 row above
-/// it carries on through it. Only a depth-2 row ever has the second.
+/// A space under a shared worktree inside a folder hub can have both
+/// the hub and repository guides passing through its row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Place {
     pub(super) tree: RowTree,
     pub(super) passing: bool,
+    pub(super) inner_passing: bool,
 }
 
 /// Each row's place, for rows at `depths` in display order. A row ends its
@@ -20,6 +21,7 @@ pub(super) fn places(depths: &[u8]) -> Vec<Place> {
     // Whether the depth-1 row the current depth-2 rows hang from has a later
     // sibling, so its trunk runs on past them.
     let mut parent_continues = false;
+    let mut inner_continues = false;
     for (position, &depth) in depths.iter().enumerate() {
         let tree = if depth == 0 {
             RowTree::None
@@ -31,7 +33,11 @@ pub(super) fn places(depths: &[u8]) -> Vec<Place> {
         if depth <= 1 {
             parent_continues = tree == RowTree::Child;
         }
+        if depth <= 2 {
+            inner_continues = depth == 2 && tree == RowTree::Child;
+        }
         places.push(Place {
+            inner_passing: depth == 3 && inner_continues,
             tree,
             passing: depth >= 2 && parent_continues,
         });
@@ -46,6 +52,36 @@ fn closes(after: &[u8], depth: u8) -> bool {
         .is_none_or(|&next| next < depth)
 }
 
+impl Place {
+    /// Continue each ancestor's guide through the space and its details.
+    pub(super) fn trunks(
+        self,
+        rows: &dyn crate::sidebar::cell::RowLayout,
+        parent: &crate::sidebar::cell::RowContext<'_>,
+        endpoint: &str,
+        workspace: &str,
+        suffix: &str,
+    ) -> (Option<gpui::Div>, Option<gpui::Div>) {
+        let outer = if self.passing {
+            let key = format!("pass-{endpoint}-{workspace}{suffix}");
+            rows.trunk_below(&key, RowTree::Child, parent)
+        } else {
+            None
+        };
+        let inner = if self.inner_passing {
+            let key = format!("inner-pass-{endpoint}-{workspace}{suffix}");
+            let nested = crate::sidebar::cell::RowContext {
+                nest: parent.nest + rows.child_step(parent),
+                ..*parent
+            };
+            rows.trunk_below(&key, RowTree::Child, &nested)
+        } else {
+            None
+        };
+        (outer, inner)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +91,13 @@ mod tests {
             .into_iter()
             .map(|place| (place.tree, place.passing))
             .collect()
+    }
+
+    #[test]
+    fn shared_worktree_continues_both_ancestor_guides_until_the_last_sibling() {
+        let rows = places(&[0, 1, 2, 3, 2, 3, 1]);
+        assert!(rows[3].passing && rows[3].inner_passing);
+        assert!(rows[5].passing && !rows[5].inner_passing);
     }
 
     #[test]

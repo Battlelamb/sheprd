@@ -37,6 +37,7 @@ mod sandbox_dispatch;
 ))]
 mod sandbox_images;
 mod scripts;
+mod shared_removal;
 mod targets;
 mod tiles;
 mod worktree_create;

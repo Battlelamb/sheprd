@@ -130,11 +130,14 @@ impl PtyLauncher for ProcessPtyLauncher {
             command.arg("--restore-banner").arg(banner);
         }
         for (key, value) in &spec.env {
-            command.env(key, value);
+            command.arg("--env").arg(format!("{key}={value}"));
         }
         if !spec.argv.is_empty() {
             command.arg("--").args(&spec.argv);
         }
+        // On Unix, `pty-holder` itself calls `setsid()` to create a detached
+        // session; calling `process_group(0)` here would prevent `setsid()`.
+        #[cfg(not(unix))]
         detach_process_group(&mut command);
         let _child = command
             .spawn()

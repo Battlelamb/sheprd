@@ -33,6 +33,7 @@ mod pictures;
 mod pod;
 mod process;
 mod project;
+mod pty;
 mod pull_requests;
 mod rail_mcp;
 mod relay;
@@ -44,16 +45,30 @@ mod session_helpers;
 mod signing;
 mod steer_hook;
 mod t3;
+mod terminal_ux;
 mod thread_mcp;
 mod traces;
 mod tui;
 
-use std::process::ExitCode;
+use std::{io::IsTerminal, process::ExitCode};
 
 pub(crate) use error::{Error, Result};
 
 fn main() -> ExitCode {
-    match cli::parse(std::env::args_os().skip(1)) {
+    let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if raw_args.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        return match terminal_ux::run(terminal_ux::ClientCommand::Attach {
+            target: None,
+            state_dir: None,
+        }) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    match cli::parse(raw_args) {
         Ok(cli::Parsed::Help) => {
             print!("{}", cli::HELP);
             #[cfg(feature = "integration-test")]
@@ -67,6 +82,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(cli::Parsed::Daemon(command)) => match daemon::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::Client(command)) => match terminal_ux::run(command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("sheprd-acp: {error:#}");
@@ -213,6 +235,14 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Ok(cli::Parsed::PtyHolder(options)) => match pty::run_holder(options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::PtyExec { program, args }) => pty::run_exec(&program, &args),
         #[cfg(feature = "integration-test")]
         Ok(cli::Parsed::Mockup { file, headless }) => {
             mockup_result(mockup::launch(&file, headless))

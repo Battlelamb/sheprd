@@ -4,11 +4,13 @@ use super::*;
 
 mod briefs;
 mod choose;
+mod client;
 mod connect;
 mod daemon;
 mod find;
 mod library;
 mod mirror;
+mod pty;
 mod restore;
 mod session_helpers;
 mod t3;

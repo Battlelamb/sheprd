@@ -351,6 +351,7 @@ impl SettingsWindow {
             Section::Sound => self.render_sound(cx),
             Section::Voice => self.render_voice(cx),
             Section::TextShortcuts => self.render_text_shortcuts(cx),
+            Section::Browser => self.render_browser(cx),
             #[cfg(feature = "mcp")]
             Section::Mcp => self.render_gateway(cx),
             Section::Labs => self.render_labs(cx),

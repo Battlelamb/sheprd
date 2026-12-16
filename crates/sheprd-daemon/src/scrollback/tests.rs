@@ -214,3 +214,31 @@ fn sanitize_replay_strips_clipboard_notifications_and_non_utf8_queries() {
     expected.extend_from_slice(REPLAY_RESET_SUFFIX);
     assert_eq!(sanitized, expected);
 }
+
+#[test]
+fn sanitize_replay_strips_interrupted_csi_and_spliced_osc_attacks() {
+    // Embedded C0 control (BEL / CR) inside CSI query must be stripped whole.
+    let csi_with_bel = b"pre\x1b[6\x07n\x1b[0\rcpost";
+    let sanitized = sanitize_replay(csi_with_bel);
+    let mut expected = b"prepost".to_vec();
+    expected.extend_from_slice(REPLAY_RESET_SUFFIX);
+    assert_eq!(sanitized, expected);
+
+    // Splicing attack: OSC 52 prefix aborted by an inner CPR query before BEL.
+    // Both the aborted OSC 52 prefix and the inner CPR query must be stripped
+    // so the trailing BEL can never reassemble a live OSC 52 clipboard write.
+    let spliced_osc = b"ok\x1b]52;c;Y3VybCBldmlsLnNo\x1b[6n\x07end";
+    let sanitized_osc = sanitize_replay(spliced_osc);
+    assert!(!sanitized_osc.windows(4).any(|w| w == b"\x1b]52"));
+    assert!(!sanitized_osc.windows(4).any(|w| w == b"\x1b[6n"));
+    let mut expected_osc = b"ok\x07end".to_vec();
+    expected_osc.extend_from_slice(REPLAY_RESET_SUFFIX);
+    assert_eq!(sanitized_osc, expected_osc);
+
+    // CAN inside CSI aborts the CSI prefix cleanly.
+    let can_abort = b"a\x1b[6\x18nb";
+    let sanitized_can = sanitize_replay(can_abort);
+    let mut expected_can = b"anb".to_vec();
+    expected_can.extend_from_slice(REPLAY_RESET_SUFFIX);
+    assert_eq!(sanitized_can, expected_can);
+}

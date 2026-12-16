@@ -136,14 +136,23 @@ fn unix_socket_paths_respect_sun_path_limits_for_max_length_ids() {
 #[cfg(unix)]
 #[test]
 fn unix_pty_socket_for_64_byte_id_actually_binds() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("state").join("sheprd").join("daemon");
+    // Anchor under `/tmp` rather than `TMPDIR` because macOS's default
+    // `/var/folders/...` temporary path is already ~60 bytes long.
+    let tmp = tempfile::Builder::new()
+        .prefix("sd")
+        .tempdir_in("/tmp")
+        .unwrap();
+    // Choose a root length (~38 bytes) where the direct 64-byte ID path
+    // exceeds `MAX_UNIX_SOCKET_PATH_BYTES` (103) while the compact hashed
+    // `@<24-hex>.sock` fallback stays well within it on both Linux and macOS.
+    let root = tmp.path().join("state-sheprd-daemon-root");
     let paths = DaemonPaths::from_root(&root);
     paths.ensure_layout().unwrap();
 
     let id = TerminalId::new("t".repeat(MAX_PATH_ID_LEN)).unwrap();
     let sock = paths.pty_socket_path(&id).unwrap();
     assert!(unix_path_byte_len(&sock) <= MAX_UNIX_SOCKET_PATH_BYTES);
+    assert!(sock.file_name().unwrap().to_str().unwrap().starts_with('@'));
 
     let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
     drop(listener);

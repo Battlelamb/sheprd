@@ -26,7 +26,10 @@ use sheprd_terminal::{Emulator, MouseEncoding, MouseReporting, Size};
 
 use crate::terminal_ux::{
     WaitCondition,
-    attach_pty::{Osc52Filter, ShadowScreen, TERMINAL_MODE_RESET, dedup_early_live_output},
+    attach_pty::{
+        Osc52Filter, ShadowScreen, TERMINAL_MODE_RESET, dedup_early_live_output,
+        initial_attach_replay_for_test,
+    },
     commands::{resolve_path_against, validate_wait_condition},
     switcher::{
         model::{SessionTarget, SwitcherModel, sanitize_display_text},
@@ -144,6 +147,105 @@ fn osc52_filter_blocks_esc_splicing_and_leading_zero_bypasses() {
     assert_eq!(
         filter.filter(b"\x1b]0;title\x07\x1b]07;file:///tmp\x07"),
         b"\x1b]0;title\x07\x1b]07;file:///tmp\x07"
+    );
+
+    // VT500 C0/DEL interleaving inside Escape and OscString (`\x1b\x00]52;...`,
+    // `\x1b\x7f]52;...`, `\x1b]5\x002;...`, `\x1b]5\x7f2;...`, `\x1b\x07]52;...`)
+    // and every splicing attack must never produce a clipboard write in a real
+    // VT500 parser (tested both whole and byte-by-byte).
+    let adversarial_payloads: &[&[u8]] = &[
+        b"\x1b\x1b]52;AAAA\x07]52;c;cHdu\x07",
+        b"\x1b\x9d52;AAAA\x07]52;c;cHdu\x07",
+        b"\x1b\xc2\x9d52;AAAA\x07]52;c;cHdu\x07",
+        b"\x1b]5\x1b]52;AAAA\x072;c;cHdu\x07",
+        b"\x1b]\x1b]52;AAAA\x0752;c;cHdu\x07",
+        b"\x1b]052;c;cHdu\x07",
+        b"\x1b]00000052;c;cHdu\x1b\\",
+        b"\x1b\x00]52;c;cHdu\x07",
+        b"\x1b\x7f]52;c;cHdu\x07",
+        b"\x1b\x07]52;c;cHdu\x07",
+        b"\x1b\x00\x1b]52;AAAA\x07]52;c;cHdu\x07",
+        b"\x1b]5\x002;c;cHdu\x07",
+        b"\x1b]5\x7f2;c;cHdu\x07",
+        b"\x1b]52\x00;c;cHdu\x07",
+        b"\xc2\x9d052;c;cHdu\x07",
+        b"\x9d5\x002;c;cHdu\x9c",
+    ];
+    for payload in adversarial_payloads {
+        for byte_by_byte in [false, true] {
+            let mut f = Osc52Filter::new(false);
+            let mut filtered = Vec::new();
+            if byte_by_byte {
+                for b in *payload {
+                    filtered.extend_from_slice(&f.filter(&[*b]));
+                }
+            } else {
+                filtered = f.filter(payload);
+            }
+            let mut emu = Emulator::new(Size::new(40, 10).unwrap(), 0).without_images();
+            emu.feed(&filtered);
+            let clipboard_events: Vec<_> = emu
+                .take_events()
+                .into_iter()
+                .filter(|ev| matches!(ev, sheprd_terminal::Event::Clipboard(_)))
+                .collect();
+            assert!(
+                clipboard_events.is_empty(),
+                "OSC 52 bypassed filter (byte_by_byte={byte_by_byte}) for payload {payload:?}, filtered={filtered:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shadow_screen_restore_does_not_push_unmatched_kitty_keyboard_stack_entry() {
+    let mut outer = Emulator::new(Size::new(40, 10).unwrap(), 0).without_images();
+    let mut shadow = ShadowScreen::new(40, 10);
+
+    // Fullscreen app enters alt screen and pushes kitty keyboard mode flags = 1.
+    let app_enter = b"\x1b[?1049h\x1b[>1uhello";
+    outer.feed(app_enter);
+    shadow.feed(app_enter);
+    assert_eq!(outer.modes().kitty_keyboard, 1);
+
+    // Repeat copy-mode open/close twice: restore must keep flags = 1 without
+    // pushing extra entries onto the kitty keyboard stack.
+    for _ in 0..2 {
+        let restore = shadow.render_restore_sequence();
+        assert!(
+            !std::str::from_utf8(&restore).unwrap().contains("\x1b[>"),
+            "restore must use `CSI = flags ; 1 u` instead of pushing with `CSI >`"
+        );
+        outer.feed(&restore);
+        assert_eq!(outer.modes().kitty_keyboard, 1);
+    }
+
+    // When the app later pops its single original push (`CSI < u`) and leaves
+    // alt screen, enhanced keyboard mode must return cleanly to 0!
+    outer.feed(b"\x1b[<u\x1b[?1049l");
+    assert_eq!(outer.modes().kitty_keyboard, 0);
+}
+
+#[test]
+fn initial_fullscreen_attach_replay_preserves_saved_kitty_graphics() {
+    let kitty_img = b"\x1b_Ga=T,f=24,s=1,v=1;////\x1b\\";
+    let mut raw = Vec::new();
+    raw.extend_from_slice(b"\x1b[?1049h");
+    raw.extend_from_slice(kitty_img);
+    raw.extend_from_slice(b"Image viewer");
+    let sanitized = sheprd_daemon::scrollback::sanitize_replay(&raw);
+
+    let (replay, was_alt) = initial_attach_replay_for_test(&sanitized, b"", 80, 24);
+    assert!(was_alt);
+    assert!(
+        replay.windows(kitty_img.len()).any(|w| w == kitty_img),
+        "fullscreen initial attach must preserve saved kitty graphics APC sequences"
+    );
+    assert!(
+        !replay
+            .windows(sheprd_daemon::scrollback::REPLAY_RESET_SUFFIX.len())
+            .any(|w| w == sheprd_daemon::scrollback::REPLAY_RESET_SUFFIX),
+        "fullscreen initial attach must omit the trailing `?1049l` replay reset suffix"
     );
 }
 

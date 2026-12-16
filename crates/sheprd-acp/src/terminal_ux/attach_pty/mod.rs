@@ -243,39 +243,13 @@ pub(crate) fn run(
     let (init_cols, init_rows) = crossterm::terminal::size().unwrap_or((120, 40));
     let mut pause_state = PauseBuffer::new(init_cols.max(1), init_rows.max(1));
 
-    // Clear screen cleanly before replaying sanitized scrollback and non-overlapping live tail.
-    let initial_alt_screen = {
-        let filtered_scrollback = osc52_filter.filter(&scrollback_bytes);
-        let filtered_tail = osc52_filter.filter(&tail_live);
-        // `ReadScrollback` appends `REPLAY_RESET_SUFFIX` (which ends with `?1049l`)
-        // to sanitize historical scrollback; strip that synthetic trailer before
-        // tracking whether an already-running fullscreen app owns the alt screen.
-        let scrollback_body = filtered_scrollback
-            .strip_suffix(REPLAY_RESET_SUFFIX)
-            .unwrap_or(&filtered_scrollback);
-        pause_state.observe_output(scrollback_body);
-        pause_state.observe_output(&filtered_tail);
-        let was_alt = pause_state.is_alt_screen();
-        if was_alt {
-            let restore = pause_state.screen.render_restore_sequence();
-            let _ = write_raw_stdout(&restore);
-        } else {
-            let modes = pause_state.screen.render_modes_only();
-            let mut out = io::stdout().lock();
-            let _ = out.write_all(b"\x1b[2J\x1b[H");
-            if !filtered_scrollback.is_empty() {
-                let _ = out.write_all(&filtered_scrollback);
-            }
-            if !filtered_tail.is_empty() {
-                let _ = out.write_all(&filtered_tail);
-            }
-            if !modes.is_empty() {
-                let _ = out.write_all(&modes);
-            }
-            let _ = out.flush();
-        }
-        was_alt
-    };
+    let (init_replay, initial_alt_screen) = build_initial_attach_replay(
+        &mut osc52_filter,
+        &mut pause_state,
+        &scrollback_bytes,
+        &tail_live,
+    );
+    let _ = write_raw_stdout(&init_replay);
 
     let mut last_size = if initial_alt_screen {
         bounce_resize_for_repaint(&mut writer, host, terminal_id)
@@ -488,6 +462,52 @@ fn holder_output_loop(
             }
         }
     }
+}
+
+/// Builds the initial attach replay payload while populating `pause_state`'s
+/// shadow viewport. When an existing fullscreen alternate-screen app is active,
+/// replays the sanitized scrollback without the trailing `REPLAY_RESET_SUFFIX`
+/// (`?1049l`) plus non-overlapping live tail so saved kitty graphics, colors,
+/// and terminal modes reach the outer terminal verbatim.
+fn build_initial_attach_replay(
+    osc52_filter: &mut Osc52Filter,
+    pause_state: &mut PauseBuffer,
+    scrollback_bytes: &[u8],
+    tail_live: &[u8],
+) -> (Vec<u8>, bool) {
+    let filtered_scrollback = osc52_filter.filter(scrollback_bytes);
+    let filtered_tail = osc52_filter.filter(tail_live);
+    let scrollback_body = filtered_scrollback
+        .strip_suffix(REPLAY_RESET_SUFFIX)
+        .unwrap_or(&filtered_scrollback);
+    pause_state.observe_output(scrollback_body);
+    pause_state.observe_output(&filtered_tail);
+    let was_alt = pause_state.is_alt_screen();
+
+    let mut out = Vec::with_capacity(filtered_scrollback.len() + filtered_tail.len() + 64);
+    out.extend_from_slice(b"\x1b[2J\x1b[H");
+    if was_alt {
+        out.extend_from_slice(scrollback_body);
+        out.extend_from_slice(&filtered_tail);
+    } else {
+        let modes = pause_state.screen.render_modes_only();
+        out.extend_from_slice(&filtered_scrollback);
+        out.extend_from_slice(&filtered_tail);
+        out.extend_from_slice(&modes);
+    }
+    (out, was_alt)
+}
+
+#[cfg(test)]
+pub(crate) fn initial_attach_replay_for_test(
+    scrollback_bytes: &[u8],
+    tail_live: &[u8],
+    cols: u16,
+    rows: u16,
+) -> (Vec<u8>, bool) {
+    let mut filter = Osc52Filter::new(false);
+    let mut pause = PauseBuffer::new(cols, rows);
+    build_initial_attach_replay(&mut filter, &mut pause, scrollback_bytes, tail_live)
 }
 
 /// Drops any live `Output { seq, bytes }` frames already covered by the

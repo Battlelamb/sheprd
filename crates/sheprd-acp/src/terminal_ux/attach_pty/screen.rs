@@ -246,6 +246,9 @@ fn write_modes_restore(modes: &Modes, out: &mut String) {
         MouseEncoding::Sgr => out.push_str("\x1b[?1006h"),
     }
     if modes.kitty_keyboard > 0 {
-        let _ = write!(out, "\x1b[>{}u", modes.kitty_keyboard);
+        // Use `CSI = flags ; 1 u` (replace current flags) rather than
+        // `CSI > flags u` (push) so returning from copy mode never adds an
+        // unmatched stack entry that would outlive the program's own `CSI < u`.
+        let _ = write!(out, "\x1b[={};1u", modes.kitty_keyboard);
     }
 }

@@ -146,6 +146,24 @@ impl Osc52Filter {
                         count: count.saturating_add(1).min(MAX_HELD_ESCS),
                         had_prior_osc,
                     },
+                    // Per VT500, C0 controls (except CAN/SUB/ESC) execute and
+                    // DEL is ignored without leaving the `Escape` state, so
+                    // hold pending ESCs across them to block `\x1b\x00]52;...`.
+                    0x00 | 0x7f => Osc52State::Esc {
+                        count,
+                        had_prior_osc,
+                    },
+                    0x01..=0x17 | 0x19 | 0x1c..=0x1f => {
+                        out.push(byte);
+                        Osc52State::Esc {
+                            count,
+                            had_prior_osc,
+                        }
+                    }
+                    0x18 | 0x1a => {
+                        out.push(byte);
+                        Osc52State::Ground { utf8_remaining: 0 }
+                    }
                     b']' => Osc52State::OscPrefix {
                         leading_escs: count.saturating_sub(1),
                         intro: OscIntro::EscBracket,
@@ -195,11 +213,19 @@ impl Osc52Filter {
                 } => {
                     if byte == 0x07
                         || byte == 0x9c
+                        || byte == 0x18
+                        || byte == 0x1a
                         || (esc_seen && byte == b'\\')
                         || (c2_seen && byte == 0x9c)
                         || dropped >= MAX_OSC52_DROP_BYTES
                     {
                         Osc52State::Ground { utf8_remaining: 0 }
+                    } else if esc_seen && matches!(byte, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f) {
+                        Osc52State::DropOsc52 {
+                            esc_seen: true,
+                            c2_seen: false,
+                            dropped: dropped.saturating_add(1),
+                        }
                     } else {
                         Osc52State::DropOsc52 {
                             esc_seen: byte == 0x1b,
@@ -244,6 +270,20 @@ fn handle_osc_prefix(
         };
     }
 
+    // Per VT500, `OscString` ignores C0 controls (except BEL/CAN/SUB/ESC) and
+    // DEL without leaving OSC parsing; keep accumulating the OSC code so
+    // `\x1b]5\x002;...` or `\x1b]5\x7f2;...` cannot bypass the filter.
+    if matches!(byte, 0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f) {
+        return Osc52State::OscPrefix {
+            leading_escs,
+            intro,
+            code,
+            saw_digit,
+            raw: std::mem::take(raw),
+            had_prior_osc,
+        };
+    }
+
     let is_osc52 = saw_digit && code == Some(52);
     match byte {
         b';' if is_osc52 => {
@@ -256,7 +296,7 @@ fn handle_osc_prefix(
                 dropped: 0,
             }
         }
-        0x07 | 0x9c if is_osc52 => {
+        0x07 | 0x9c | 0x18 | 0x1a if is_osc52 => {
             if had_prior_osc {
                 out.push(CAN_BYTE);
             }

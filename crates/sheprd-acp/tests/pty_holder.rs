@@ -98,7 +98,8 @@ impl HolderGuard {
             thread::sleep(Duration::from_millis(20));
         }
         let _ = self.child.kill();
-        self.child.wait().unwrap()
+        let _ = self.child.wait();
+        panic!("timed out waiting for pty-holder to exit cleanly");
     }
 }
 
@@ -683,6 +684,10 @@ fn large_paste_into_non_reading_process_does_not_block_control_shutdown() {
     client.send(&DaemonToHolder::Shutdown {
         preserve_shell: false,
     });
-    let _ = holder.wait_exit();
+    let status = holder.wait_exit();
+    assert!(
+        status.success(),
+        "pty-holder should exit cleanly on Shutdown, got {status}"
+    );
     client.close();
 }

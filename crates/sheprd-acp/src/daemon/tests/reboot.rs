@@ -653,3 +653,77 @@ fn shutdown_wakes_network_wait_immediately_without_timeout() {
         "shutdown blocked on network wait sleep for {elapsed:?}"
     );
 }
+
+#[test]
+fn concurrent_wake_chat_during_reboot_recovery_preserves_worker_and_delivers_continuation() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let chat = make_chat(
+        "boot-wk1",
+        RunState::Working,
+        true,
+        None,
+        Some("cargo check"),
+        vec!["queued follow-up"],
+    );
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        store
+            .set_boot_id(&BootId::new("boot-wk1").unwrap())
+            .unwrap();
+        store.upsert_chat(&chat).unwrap();
+    }
+
+    let net_ready = Arc::new(AtomicBool::new(false));
+    let net_gate = Arc::clone(&net_ready);
+    let revival_cfg = RevivalConfig {
+        auto_continue_on_reboot: true,
+        max_concurrent_spawns: 6,
+        network_max_wait: Duration::from_secs(5),
+        network_initial_backoff: Duration::from_millis(10),
+        network_max_backoff: Duration::from_millis(20),
+        network_probe: Arc::new(move || net_gate.load(Ordering::Acquire)),
+        threads_dir: None,
+    };
+
+    let pty = FakePtyLauncher::new();
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    let mut daemon = DaemonHandle::start(DaemonConfig {
+        paths: paths.clone(),
+        boot_id: BootId::new("boot-wk2").unwrap(),
+        pty_launcher: pty,
+        chat_launcher: chat_launcher.clone(),
+        revival: revival_cfg,
+        in_process: true,
+    })
+    .unwrap();
+
+    // WakeChat opens the chat concurrently while reboot recovery is waiting on network!
+    let mut client = connect_client(&paths, None);
+    let wake_reply = client
+        .call(Op::WakeChat {
+            thread_id: chat.thread_id,
+        })
+        .unwrap();
+    assert!(matches!(wake_reply.result, Ok(ReplyBody::Chat(_))));
+
+    // Now release the network gate so revival runs against the already-woken chat.
+    net_ready.store(true, Ordering::Release);
+    daemon.wait_for_revival();
+
+    // Exactly ONE worker spawned (no duplicate, and never killed!), and it received
+    // BOTH the RebootContinue prompt and the queued follow-up prompt!
+    assert_eq!(chat_launcher.spawn_count(), 1);
+    thread::sleep(Duration::from_millis(40));
+    let worker = chat_launcher.worker_state(&chat.endpoint_id).unwrap();
+    assert!(worker.alive.load(Ordering::Acquire));
+    let prompts = worker.received_prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("[Sheprd RebootContinue]"));
+    assert_eq!(prompts[1], "queued follow-up");
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}

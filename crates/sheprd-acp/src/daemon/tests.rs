@@ -471,7 +471,7 @@ pub(super) fn fast_revival_config() -> RevivalConfig {
 }
 
 pub(super) fn connect_client(paths: &DaemonPaths, after_seq: Option<u64>) -> DaemonClient {
-    DaemonClient::connect(&paths.daemon_socket_path(), after_seq)
+    DaemonClient::connect(&paths.daemon_socket_path().unwrap(), after_seq)
         .unwrap()
         .1
 }

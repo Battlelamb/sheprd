@@ -91,3 +91,36 @@ pub(crate) fn send_sigterm(pid: u32) -> Result<()> {
     rustix::process::kill_process(pid, rustix::process::Signal::TERM)
         .map_err(|err| Error::Io(io::Error::from(err)))
 }
+
+/// Sends `SIGTERM` to `pid` and waits briefly for it to exit (escalating to
+/// `SIGKILL` after half of `timeout`) so file locks such as `<thread>.lock`
+/// are released before a replacement worker starts.
+#[cfg(unix)]
+pub(crate) fn stop_process_and_wait(pid: u32, timeout: std::time::Duration) {
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+    let Ok(raw) = i32::try_from(pid) else {
+        return;
+    };
+    let Some(pid) = Pid::from_raw(raw) else {
+        return;
+    };
+    if kill_process(pid, Signal::TERM).is_err() {
+        return;
+    }
+    let start = std::time::Instant::now();
+    let kill_at = start + timeout / 2;
+    let deadline = start + timeout;
+    let mut escalated = false;
+    while std::time::Instant::now() < deadline {
+        match test_kill_process(pid) {
+            Err(rustix::io::Errno::SRCH) => return,
+            Ok(()) | Err(_) => {
+                if !escalated && std::time::Instant::now() >= kill_at {
+                    let _ = kill_process(pid, Signal::KILL);
+                    escalated = true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        }
+    }
+}

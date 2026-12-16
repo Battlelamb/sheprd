@@ -667,6 +667,7 @@ pub(crate) fn cycle_session_in_workspace(
 pub(crate) fn render_terminal_lines(
     raw_bytes: &[u8],
     cols: u16,
+    rows: u16,
     max_lines: Option<usize>,
 ) -> Vec<String> {
     if raw_bytes.is_empty() {
@@ -684,7 +685,8 @@ pub(crate) fn render_terminal_lines(
         .strip_suffix(REPLAY_RESET_SUFFIX)
         .unwrap_or(&sanitized);
     let width = cols.clamp(20, 400);
-    let Ok(size) = Size::new(width, 40) else {
+    let height = rows.clamp(1, 200);
+    let Ok(size) = Size::new(width, height) else {
         return Vec::new();
     };
     let mut emulator = Emulator::new(size, 10_000).without_images();

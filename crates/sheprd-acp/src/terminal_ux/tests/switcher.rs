@@ -255,7 +255,7 @@ fn badges_and_preview_formatting_render_cleanly() {
     );
 
     let raw_ansi = b"\x1b[32mline one\x1b[0m\r\nline two\r\n\x1b[1mline three\x1b[0m\r\n";
-    let lines = render_terminal_lines(raw_ansi, 80, Some(2));
+    let lines = render_terminal_lines(raw_ansi, 80, 24, Some(2));
     assert_eq!(lines, vec!["line two".to_owned(), "line three".to_owned()]);
 
     let snapshot = sample_snapshot();

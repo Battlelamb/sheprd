@@ -157,12 +157,12 @@ pub(crate) fn run_capture(host: &mut HostClient, options: &CaptureOptions) -> Re
     match target {
         SessionTarget::Terminal(id) => {
             let max_bytes = options.max_bytes.unwrap_or(DEFAULT_CAPTURE_MAX_BYTES);
-            let cols = snapshot
+            let (cols, rows) = snapshot
                 .terminals
                 .iter()
                 .find(|t| t.id == id)
-                .map(|t| t.cols)
-                .unwrap_or(120);
+                .map(|t| (t.cols, t.rows))
+                .unwrap_or((120, 40));
             let reply = host.call(Op::CaptureTerminal {
                 id: id.clone(),
                 max_bytes: Some(max_bytes),
@@ -170,7 +170,7 @@ pub(crate) fn run_capture(host: &mut HostClient, options: &CaptureOptions) -> Re
             let ReplyBody::Capture { bytes } = reply else {
                 bail!("unexpected reply to CaptureTerminal: {reply:?}");
             };
-            let lines = render_terminal_lines(&bytes, cols, options.lines);
+            let lines = render_terminal_lines(&bytes, cols, rows, options.lines);
             let text = lines.join("\n");
             if options.json {
                 let value = json!({

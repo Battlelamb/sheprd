@@ -423,13 +423,13 @@ fn fetch_preview(host: &mut HostClient, model: &SwitcherModel) -> (String, Vec<S
     let title = format!("{} · {}", row.display_name, row.badge_text);
     match &row.target {
         SessionTarget::Terminal(id) => {
-            let cols = model
+            let (cols, rows) = model
                 .snapshot()
                 .terminals
                 .iter()
                 .find(|t| &t.id == id)
-                .map(|t| t.cols)
-                .unwrap_or(100);
+                .map(|t| (t.cols, t.rows))
+                .unwrap_or((100, 40));
             let bytes = match host.call(Op::CaptureTerminal {
                 id: id.clone(),
                 max_bytes: Some(PREVIEW_MAX_BYTES),
@@ -442,7 +442,12 @@ fn fetch_preview(host: &mut HostClient, model: &SwitcherModel) -> (String, Vec<S
                 format!("CWD:   {}", sanitize_display_text(&row.cwd)),
                 "────────────────────────".to_owned(),
             ];
-            lines.extend(render_terminal_lines(&bytes, cols, Some(PREVIEW_MAX_LINES)));
+            lines.extend(render_terminal_lines(
+                &bytes,
+                cols,
+                rows,
+                Some(PREVIEW_MAX_LINES),
+            ));
             (title, lines)
         }
         SessionTarget::Chat {

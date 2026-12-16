@@ -30,8 +30,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(30);
 /// Opens interactive scrollback / copy mode for `terminal_id`.
 pub(crate) fn run(host: &mut HostClient, terminal_id: &TerminalId) -> Result<()> {
     let raw = load_scrollback_bytes(host, terminal_id);
-    let (cols, _) = crossterm::terminal::size().unwrap_or((120, 40));
-    let lines = render_terminal_lines(&raw, cols, None);
+    let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
+    let lines = render_terminal_lines(&raw, cols, rows, None);
 
     let mut state = ScrollbackState::new(lines);
     let mut terminal = ratatui::try_init()?;

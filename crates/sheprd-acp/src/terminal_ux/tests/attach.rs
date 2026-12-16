@@ -268,7 +268,7 @@ fn render_terminal_lines_shows_active_fullscreen_alt_screen_text() {
     // already carry `REPLAY_RESET_SUFFIX`.
     let already_sanitized = sheprd_daemon::scrollback::sanitize_replay(raw);
     for input in [raw.as_slice(), already_sanitized.as_slice()] {
-        let lines = render_terminal_lines(input, 80, None);
+        let lines = render_terminal_lines(input, 80, 24, None);
         let joined = lines.join("\n");
         assert!(
             joined.contains("VIM ACTIVE SCREEN"),
@@ -279,6 +279,15 @@ fn render_terminal_lines_shows_active_fullscreen_alt_screen_text() {
             "fullscreen capture/preview must not revert to underlying primary screen, got: {joined:?}"
         );
     }
+
+    // Tall (>40-row) fullscreen terminals preserve rows below line 40 without clamping/overwriting.
+    let tall_raw = b"\x1b[?1049h\x1b[2J\x1b[40;1HROW_FORTY\x1b[58;1HROW_FIFTY_EIGHT";
+    let tall_lines = render_terminal_lines(tall_raw, 100, 60, None);
+    let tall_joined = tall_lines.join("\n");
+    assert!(
+        tall_joined.contains("ROW_FORTY") && tall_joined.contains("ROW_FIFTY_EIGHT"),
+        "tall 60-row capture must keep both row 40 and row 58 intact, got: {tall_joined:?}"
+    );
 }
 
 #[test]

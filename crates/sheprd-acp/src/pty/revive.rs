@@ -303,7 +303,8 @@ fn replace_segments_in_place(scrollback_dir: &Path, staging_dir: &Path) -> Resul
 }
 
 fn sync_file(path: &Path) -> Result<()> {
-    fs::File::open(path)?.sync_data()?;
+    // Windows requires write access for `FlushFileBuffers` (`sync_data`).
+    fs::OpenOptions::new().write(true).open(path)?.sync_data()?;
     Ok(())
 }
 

@@ -582,3 +582,59 @@ fn workspace_backend_names_match_the_desktop() {
         assert_eq!(request.backend, Some(backend));
     }
 }
+
+#[test]
+fn creation_requests_carry_prompt_origin_for_next_step_suggestions() {
+    use crate::web::TypedFrom;
+    use sheprd_chat_protocol::{Device, Origin, Via};
+
+    let device = DeviceId("phone-1".into());
+    let typed = Origin::new(Device::PhoneApp, Via::Relay);
+
+    let ws: crate::native::create::NewWorkspace = serde_json::from_value(json!({
+        "cwd": "/tmp",
+        "agent": "antigravity",
+        "prompt": "Fix the bug",
+        "origin": {
+            "device": "desktop",
+            "via": "local",
+            "suggests": true,
+            "shortcuts": [{"id": "commit-1", "title": "Commit"}]
+        }
+    }))
+    .unwrap();
+    let ws_origin = TypedFrom::prompt(typed.clone(), ws.origin.as_ref(), &device);
+    assert_eq!(ws_origin.device, Device::PhoneApp);
+    assert_eq!(ws_origin.via, Via::Relay);
+    assert_eq!(ws_origin.phone.as_deref(), Some("phone-1"));
+    assert!(ws_origin.suggests);
+    assert_eq!(ws_origin.shortcuts.len(), 1);
+    assert_eq!(ws_origin.shortcuts[0].id, "commit-1");
+
+    let chat: crate::native::create::NewChat = serde_json::from_value(json!({
+        "agent": "antigravity",
+        "prompt": "Fix the bug",
+        "origin": {
+            "device": "phone_app",
+            "via": "other",
+            "spoken": true,
+            "suggests": true,
+            "shortcuts": [{"id": "bad id", "title": "Dropped"}, {"id": "pr-1", "title": "PR"}]
+        }
+    }))
+    .unwrap();
+    let chat_origin = TypedFrom::prompt(typed.clone(), chat.origin.as_ref(), &device);
+    assert!(chat_origin.spoken);
+    assert!(chat_origin.suggests);
+    assert_eq!(chat_origin.shortcuts.len(), 1);
+    assert_eq!(chat_origin.shortcuts[0].id, "pr-1");
+
+    // Older clients omit origin; deserialization still succeeds without suggestions.
+    let legacy_ws: crate::native::create::NewWorkspace =
+        serde_json::from_value(json!({"cwd": "/tmp", "agent": "antigravity"})).unwrap();
+    let legacy_chat: crate::native::create::NewChat =
+        serde_json::from_value(json!({"agent": "antigravity"})).unwrap();
+    assert!(legacy_ws.origin.is_none());
+    assert!(legacy_chat.origin.is_none());
+    assert!(!TypedFrom::prompt(typed, legacy_ws.origin.as_ref(), &device).suggests);
+}

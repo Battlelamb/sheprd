@@ -158,7 +158,7 @@ async fn until(agent: &Agent, wanted: impl Fn(&RelayState) -> bool) {
 
 /// A session's plaintext end, and the QUIC connection that carries it.
 struct Session {
-    io: tokio::io::DuplexStream,
+    io: stream::TunnelIo,
     /// The handshake's hash, which a member's proof signs.
     hash: [u8; 32],
     _connection: quinn::Connection,
@@ -182,7 +182,7 @@ async fn dial(running: &Running, desktop: &Desktop) -> sheprd_tunnel::Result<Ses
     })
 }
 
-async fn greeting(io: &mut tokio::io::DuplexStream) -> Vec<u8> {
+async fn greeting(io: &mut stream::TunnelIo) -> Vec<u8> {
     let mut greeting = vec![0; 14];
     tokio::time::timeout(Duration::from_secs(5), io.read_exact(&mut greeting))
         .await
@@ -200,8 +200,15 @@ async fn an_authorized_desktop_reaches_the_ssh_server_end_to_end() {
 
     let mut session = dial(&running, &desktop).await.unwrap();
     let io = &mut session.io;
-    assert_eq!(greeting(io).await, b"SSH-2.0-test\r\n");
+    // The stand-in greets every TCP connection immediately. A handshake
+    // without application data must not cause a connection.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), io.read_u8())
+            .await
+            .is_err()
+    );
     io.write_all(b"ping").await.unwrap();
+    assert_eq!(greeting(io).await, b"SSH-2.0-test\r\n");
     let mut echo = [0; 4];
     io.read_exact(&mut echo).await.unwrap();
     assert_eq!(&echo, b"ping");
@@ -248,6 +255,7 @@ async fn removing_a_desktop_ends_its_session() {
     let running = start(dir.path()).await;
     let mut session = dial(&running, &desktop).await.unwrap();
     let io = &mut session.io;
+    io.write_u8(b'S').await.unwrap();
     greeting(io).await;
 
     authorize(dir.path(), &[&other]);
@@ -257,6 +265,7 @@ async fn removing_a_desktop_ends_its_session() {
     assert!(ended.is_ok(), "the session outlived its desktop");
     // The other desktop still gets through.
     let mut session = dial(&running, &other).await.unwrap();
+    session.io.write_u8(b'S').await.unwrap();
     assert_eq!(greeting(&mut session.io).await, b"SSH-2.0-test\r\n");
 }
 

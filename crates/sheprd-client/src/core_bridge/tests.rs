@@ -41,6 +41,30 @@ fn local(home: &std::path::Path) -> Command {
 }
 
 #[test]
+fn the_core_inherits_more_descriptors_on_macos_without_changing_the_hard_limit() {
+    let root = home("file-limit");
+    crate::test_executable::write(
+        root.join(".local/bin/herdr-core"),
+        "#!/bin/sh\nulimit -Sn\nulimit -Hn\n",
+        0o700,
+    )
+    .unwrap();
+    // Lower both limits in the child only. The kernel ceiling on macOS
+    // exceeds this hard limit, so trying it unclamped would leave us at 64.
+    let bridge = format!(
+        "set -eu\nUSER=test\nulimit -Sn 64\nulimit -Hn 128\n{}",
+        script()
+    );
+    let output = local(&root).arg(bridge).output().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let soft = if cfg!(target_os = "macos") { 128 } else { 64 };
+    let ready = String::from_utf8_lossy(ssh::READY);
+    assert_eq!(output.stdout, format!("\n{ready}{soft}\n128\n").as_bytes());
+}
+
+#[test]
 fn the_bridge_runs_the_installed_core_as_connect_after_the_banner() {
     let root = home("connect");
     crate::test_executable::write(

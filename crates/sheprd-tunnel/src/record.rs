@@ -6,10 +6,10 @@
 //! short reply look alike from outside. A sender sets [`REKEY`] on the
 //! record after which it rekeys (every [`REKEY_RECORDS`] records or
 //! [`REKEY_AFTER`]); the receiver rekeys after opening it, so both stay in
-//! step without a message of their own. [`CLOSE`] ends the tunnel, so a
+//! step without a message of their own. [`CLOSE`] ends one direction, so a
 //! relay cutting the stream is told apart from the other side leaving.
 
-use crate::{Error, MAX_MESSAGE, Result};
+use crate::{Error, Result};
 use snow::TransportState;
 use std::time::Duration;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -27,18 +27,20 @@ pub const REKEY: u8 = 0b01;
 pub const CLOSE: u8 = 0b10;
 /// Records sent between rekeys, at most.
 pub const REKEY_RECORDS: u64 = 1 << 20;
-/// Time between rekeys, at most.
+/// Sender checks elapsed monotonic time only on data records; the receiver
+/// follows the flag, not its clock. Sleep may not advance this clock.
 pub const REKEY_AFTER: Duration = Duration::from_secs(10 * 60);
 /// The flags, then the data's length.
 const HEADER: usize = 3;
 /// Poly1305's tag.
 const TAG: usize = 16;
+pub(crate) const MAX_RECORD: usize = (HEADER + MAX_DATA).div_ceil(PAD) * PAD + TAG;
 
 /// What one record held.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Opened {
     Data(Vec<u8>),
-    /// The other side closed the tunnel.
+    /// The other side finished sending.
     Closed,
 }
 
@@ -50,6 +52,8 @@ pub struct Transport {
     /// Records sent since then.
     sent: u64,
     state: TransportState,
+    sending: bool,
+    receiving: bool,
 }
 
 impl Transport {
@@ -58,6 +62,8 @@ impl Transport {
             rekeyed: None,
             sent: 0,
             state,
+            sending: true,
+            receiving: true,
         }
     }
 
@@ -82,12 +88,17 @@ impl Transport {
         Ok(record)
     }
 
-    /// Seals the record that closes the tunnel.
+    /// Seals the final outgoing record. The peer may still send.
     pub fn seal_close(&mut self) -> Result<Vec<u8>> {
-        self.seal_flags(CLOSE, &[])
+        let close = self.seal_flags(CLOSE, &[])?;
+        self.sending = false;
+        Ok(close)
     }
 
     fn seal_flags(&mut self, flags: u8, data: &[u8]) -> Result<Vec<u8>> {
+        if !self.sending {
+            return Err(Error::Closed);
+        }
         let length = u16::try_from(data.len()).map_err(|_| Error::FrameTooLong)?;
         let padded = (HEADER + data.len()).div_ceil(PAD) * PAD;
         let mut plain = Vec::with_capacity(padded);
@@ -107,7 +118,24 @@ impl Transport {
     /// Opens one record. Anything changed, replayed, reordered, or padded
     /// with other than zeros is refused, and the tunnel is then unusable.
     pub fn open(&mut self, record: &[u8]) -> Result<Opened> {
-        if record.len() > MAX_MESSAGE || record.len() < TAG + PAD {
+        if !self.receiving {
+            self.sending = false;
+            return Err(Error::Closed);
+        }
+        let result = self.open_record(record);
+        match result {
+            Ok(Opened::Data(_)) => (),
+            Ok(Opened::Closed) => self.receiving = false,
+            Err(_) => {
+                self.receiving = false;
+                self.sending = false;
+            }
+        }
+        result
+    }
+
+    fn open_record(&mut self, record: &[u8]) -> Result<Opened> {
+        if !(TAG + PAD..=MAX_RECORD).contains(&record.len()) {
             return Err(Error::Malformed);
         }
         let mut plain = vec![0; record.len()];

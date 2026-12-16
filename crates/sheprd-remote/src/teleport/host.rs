@@ -203,6 +203,8 @@ export PATH
     /// a core session, as the app resolves the core it joins, so a launch
     /// from the desktop never reaches another session's core.
     fn core_cli(&self) -> String {
+        // Both `connect` and `run` may start the host's first core.
+        let limits = sheprd_client::core_bridge::CORE_FILE_LIMIT;
         if !self.is_local() {
             // Found where the app's own bridge finds it, so a core that
             // opens Herdr 2 tabs there also takes the moved ones. `$USER`
@@ -213,6 +215,7 @@ export PATH
 set +u
 {locate}
 [ -n "$herdr_core" ] || {{ echo "herdr-core: not installed" >&2; exit 127; }}
+{limits}
 exec "$herdr_core" "$@"
 )"#
             );
@@ -230,7 +233,7 @@ exec "$herdr_core" "$@"
         };
         let exports = self.core_exports();
         // A subshell keeps the exports to the core's CLI.
-        format!("core_cli() ( {exports}{program} )")
+        format!("core_cli() (\n{limits}\n{exports}{program}\n)")
     }
 
     fn core_exports(&self) -> String {

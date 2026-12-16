@@ -2,6 +2,7 @@
 //! and a read cancelled midway losing nothing.
 
 use super::*;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 async fn pair(relay: &TestRelay, seed: u8, config: Config) -> (Session, Session) {
     let phone = key(seed + 1);
@@ -13,6 +14,31 @@ async fn pair(relay: &TestRelay, seed: u8, config: Config) -> (Session, Session)
     });
     let Incoming { session, .. } = accepted(&mut listener).await;
     (dial.await.unwrap().unwrap(), session)
+}
+
+#[tokio::test]
+async fn shutdown_preserves_tail_during_upload() {
+    let relay = TestRelay::start().unwrap();
+    let (reader, mut writer) = pair(&relay, 30, Config::default()).await;
+    let (mut input, mut upload) = tokio::io::split(reader);
+    let task = tokio::spawn(async move {
+        while upload.write_all(&[1; 16384]).await.is_ok() {
+            tokio::task::yield_now().await;
+        }
+    });
+    let send = tokio::spawn(async move {
+        writer.write_all(&vec![2; 204800]).await.unwrap();
+        writer.shutdown().await.unwrap();
+    });
+    let mut bytes = Vec::new();
+    tokio::time::timeout(Duration::from_secs(6), input.read_to_end(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    task.abort();
+    send.await.unwrap();
+    assert_eq!(bytes.len(), 204800);
+    assert!(bytes.iter().all(|b| *b == 2));
 }
 
 #[tokio::test]

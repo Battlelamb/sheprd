@@ -12,9 +12,8 @@ pub fn encode(message: &[u8]) -> Result<Vec<u8>> {
     Ok([&length.to_be_bytes()[..], message].concat())
 }
 
-/// Collects bytes as they arrive and gives back whole frames. It holds at
-/// most one frame and what arrived after it, so a peer sending without
-/// pause cannot grow it past what the caller reads at once.
+/// Collects at most one maximum frame plus one frame-sized read. Drain whole
+/// frames before pushing more, or read only [`Decoder::wanted`] bytes.
 #[derive(Debug, Default)]
 pub struct Decoder {
     buffer: Vec<u8>,
@@ -22,8 +21,12 @@ pub struct Decoder {
 
 impl Decoder {
     /// Adds bytes read from the stream.
-    pub fn push(&mut self, bytes: &[u8]) {
+    pub fn push(&mut self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > 2 * MAX_FRAME - self.buffer.len() {
+            return Err(Error::FrameTooLong);
+        }
         self.buffer.extend_from_slice(bytes);
+        Ok(())
     }
 
     /// The next whole frame, if one has arrived.

@@ -30,7 +30,6 @@ pub(crate) fn secondary(modifiers: &Modifiers) -> bool {
 }
 
 /// [`Modifiers`] with only the platform's primary modifier held.
-#[cfg(test)]
 pub(crate) fn secondary_key() -> Modifiers {
     if matches!(HOST_OS, OperatingSystem::Mac) {
         Modifiers::command()

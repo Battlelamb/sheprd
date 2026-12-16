@@ -55,7 +55,7 @@ pub fn limits() -> Limits {
 }
 
 /// How to start a test relay.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
     /// Where to listen: `127.0.0.1:0` picks a free port. Pass a stopped
     /// relay's [`TestRelay::address`] to start it again where clients
@@ -65,6 +65,14 @@ pub struct Config {
     /// Listen tokens, one per line, as `--listen-token-file` takes them;
     /// `None` lets anyone listen.
     pub listen_tokens: Option<String>,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("has_tokens", &self.listen_tokens.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Config {

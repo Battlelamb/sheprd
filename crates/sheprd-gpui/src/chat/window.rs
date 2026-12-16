@@ -284,6 +284,9 @@ impl SheprdWindow {
                             if let Some(pane) = this.chats.pane_mut(&pane_id) {
                                 pane.palette.dismissed = false;
                                 if pane.menu.is_none() {
+                                    if !pane.has_slash_query(cx) {
+                                        pane.palette.inline_category = None;
+                                    }
                                     pane.reset_palette_selection();
                                 }
                             }
@@ -721,12 +724,20 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane(pane_id) else {
             return;
         };
-        // The menu's search field takes its own keys.
-        if pane
-            .menu_search
-            .as_ref()
-            .is_some_and(|(search, _)| search.read(cx).focus.is_focused(window))
+        // The menu's search field takes its own keys, except Left on an empty
+        // submenu search which steps back to the parent + menu.
+        if let Some((search, _)) = pane.menu_search.as_ref()
+            && search.read(cx).focus.is_focused(window)
         {
+            if pane.menu == Some(chats::Menu::Shortcuts)
+                && event.keystroke.key == "left"
+                && !search.read(cx).is_composing()
+                && search.read(cx).text().is_empty()
+                && self.chat_palette_key(pane_id, "left", false, window, cx)
+            {
+                cx.stop_propagation();
+                window.prevent_default();
+            }
             return;
         }
         let Some(input) = pane.composer.clone() else {

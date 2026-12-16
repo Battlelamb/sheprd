@@ -19,6 +19,8 @@ pub enum Error {
     Dashboard(#[from] crate::ops::Error),
     #[error(transparent)]
     Endpoint(#[from] crate::endpoint::Error),
+    #[error("install links require a listen token")]
+    InstallNeedsToken,
     #[error("{name} is not valid: {value:?}")]
     Invalid { name: &'static str, value: OsString },
     #[cfg(feature = "quic-server")]

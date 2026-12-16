@@ -55,6 +55,7 @@ pub(super) struct Invitations {
 
 #[derive(Debug)]
 struct Held {
+    source: std::net::IpAddr,
     expires: Instant,
     generation: u64,
     route: RouteId,
@@ -106,13 +107,14 @@ impl Hub {
         lifetime: Duration,
     ) -> bool {
         let mut state = self.state();
-        if state
+        let Some(listener) = state
             .listeners
             .get(&route)
-            .is_none_or(|listener| listener.generation != generation)
-        {
+            .filter(|l| l.generation == generation)
+        else {
             return false;
-        }
+        };
+        let source = crate::bucket::source_key(listener.address);
         let (per_listener, budget) = kind.limits();
         let now = Instant::now();
         if kind == Kind::Card && state.snapshots.has_card(&id, now) {
@@ -121,6 +123,15 @@ impl Hub {
         let store = state.store(kind);
         store.retain(|held| held.expires > now);
         let mine = |held: &Held| held.route == route && held.generation == generation;
+        let used: usize = store
+            .held
+            .iter()
+            .filter(|(key, item)| **key != id && item.source == source)
+            .map(|(_, item)| item.bytes.len())
+            .sum();
+        if used + bytes.len() > budget / 16 {
+            return false;
+        }
         match store.held.get(&id) {
             Some(held) if mine(held) => {
                 store.bytes -= held.bytes.len();
@@ -137,6 +148,7 @@ impl Hub {
         store.held.insert(
             id,
             Held {
+                source,
                 expires: now + lifetime,
                 generation,
                 route,

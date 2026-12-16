@@ -11,19 +11,22 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 /// Drafts kept; the least recently edited go first beyond this.
-const MAX_DRAFTS: usize = 64;
+pub(super) const MAX_DRAFTS: usize = 64;
 /// Bytes of one draft's text; a longer one keeps its beginning.
 const MAX_TEXT_BYTES: usize = 32 * 1024;
 /// Bytes of a host, pane, or chat id. A longer one keeps no draft.
 const MAX_FIELD_BYTES: usize = 1024;
+/// Bytes of a display label saved with a draft.
+const MAX_META_BYTES: usize = 256;
 /// Room for the most drafts kept, each as large as accepted: JSON escapes a
 /// control character in six bytes, plus field names and punctuation.
 const MAX_FILE_BYTES: u64 =
-    (MAX_DRAFTS * (6 * (MAX_TEXT_BYTES + 3 * MAX_FIELD_BYTES) + 128) + 64) as u64;
+    (MAX_DRAFTS * (6 * (MAX_TEXT_BYTES + 5 * MAX_FIELD_BYTES) + 256) + 64) as u64;
 const FILE: &str = "chat-drafts.json";
 /// How long typing must pause before the drafts are written.
 const SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
+pub(crate) mod navigate;
 pub(crate) mod shared;
 
 /// The pane a draft was typed in, named so the sidebar can find its row for
@@ -53,15 +56,30 @@ impl Place {
 /// The places holding a draft, which the sidebar marks.
 pub(crate) type Marks = BTreeSet<Place>;
 
+/// Optional display context captured when a draft is saved, used as a fallback
+/// when the chat's host is offline or its pane has been closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DraftMeta {
+    pub(crate) agent: Option<String>,
+    pub(crate) workspace: Option<String>,
+    pub(crate) updated_ms: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Draft {
-    place: Place,
+pub(crate) struct Draft {
+    pub(crate) place: Place,
     /// The chat's endpoint id, so another chat in the pane does not get it.
-    chat: String,
-    text: String,
+    pub(crate) chat: String,
+    pub(crate) text: String,
     /// Which edit this is, so a composer that never saw it cannot clear it.
     #[serde(default)]
-    version: u64,
+    pub(crate) version: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) updated_ms: Option<u64>,
 }
 
 impl Draft {
@@ -71,6 +89,14 @@ impl Draft {
             && self.chat.len() <= MAX_FIELD_BYTES
             && self.text.len() <= MAX_TEXT_BYTES
             && !self.text.trim().is_empty()
+            && self
+                .agent
+                .as_deref()
+                .is_none_or(|agent| agent.len() <= MAX_FIELD_BYTES)
+            && self
+                .workspace
+                .as_deref()
+                .is_none_or(|workspace| workspace.len() <= MAX_FIELD_BYTES)
     }
 }
 
@@ -91,16 +117,26 @@ fn parse(bytes: &[u8]) -> crate::Result<Vec<Draft>> {
     Ok(drafts)
 }
 
-/// `text` within [`MAX_TEXT_BYTES`], cut at a character boundary.
-fn bounded(text: &str) -> &str {
-    if text.len() <= MAX_TEXT_BYTES {
+/// `text` within `limit`, cut at a character boundary.
+fn bounded_to(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
         return text;
     }
-    let mut end = MAX_TEXT_BYTES;
+    let mut end = limit;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
     &text[..end]
+}
+
+/// `text` within [`MAX_TEXT_BYTES`], cut at a character boundary.
+fn bounded(text: &str) -> &str {
+    bounded_to(text, MAX_TEXT_BYTES)
+}
+
+fn bounded_meta(text: Option<&str>) -> Option<String> {
+    let text = text?.trim();
+    (!text.is_empty()).then(|| bounded_to(text, MAX_META_BYTES).to_owned())
 }
 
 /// What a composer holds of the stored draft at its place: the version it
@@ -223,24 +259,51 @@ impl Drafts {
     /// Keeps `text` as the draft of `chat` at `place`, replacing whatever
     /// that place held; blank text removes it, if `seen` is the version
     /// stored. Returns the version the composer now holds.
+    #[cfg(test)]
     fn set(&mut self, place: &Place, chat: &str, text: &str, seen: Seen) -> Seen {
+        self.set_with_meta(place, chat, text, seen, DraftMeta::default())
+    }
+
+    fn set_with_meta(
+        &mut self,
+        place: &Place,
+        chat: &str,
+        text: &str,
+        seen: Seen,
+        meta: DraftMeta,
+    ) -> Seen {
         if !place.valid() || chat.is_empty() || chat.len() > MAX_FIELD_BYTES {
             return None;
         }
         if let Some(held) = self.unchanged(place, chat, text, seen) {
             return held;
         }
+        let previous = self
+            .drafts
+            .iter()
+            .find(|draft| draft.place == *place && draft.chat == chat)
+            .cloned();
         self.drafts.retain(|draft| draft.place != *place);
         let text = bounded(text);
         let held = if text.trim().is_empty() {
             None
         } else {
             self.version += 1;
+            let agent = bounded_meta(meta.agent.as_deref())
+                .or_else(|| previous.as_ref().and_then(|draft| draft.agent.clone()));
+            let workspace = bounded_meta(meta.workspace.as_deref())
+                .or_else(|| previous.as_ref().and_then(|draft| draft.workspace.clone()));
+            let updated_ms = meta
+                .updated_ms
+                .or_else(|| previous.as_ref().and_then(|draft| draft.updated_ms));
             self.drafts.push(Draft {
                 place: place.clone(),
                 chat: chat.to_owned(),
                 text: text.to_owned(),
                 version: self.version,
+                agent,
+                workspace,
+                updated_ms,
             });
             if self.drafts.len() > MAX_DRAFTS {
                 let excess = self.drafts.len() - MAX_DRAFTS;
@@ -248,6 +311,24 @@ impl Drafts {
             }
             Some(self.version)
         };
+        self.refresh_marks();
+        self.dirty = true;
+        held
+    }
+
+    /// Removes the draft at `place`, returning whether one existed.
+    fn remove_place(&mut self, place: &Place) -> bool {
+        let before = self.drafts.len();
+        self.drafts.retain(|draft| draft.place != *place);
+        if self.drafts.len() == before {
+            return false;
+        }
+        self.refresh_marks();
+        self.dirty = true;
+        true
+    }
+
+    fn refresh_marks(&mut self) {
         // A new set only when a pencil comes or goes, not with each key.
         let marks: Marks = self
             .drafts
@@ -257,8 +338,6 @@ impl Drafts {
         if marks != *self.marks {
             self.marks = Arc::new(marks);
         }
-        self.dirty = true;
-        held
     }
 
     /// Hands the drafts to the writer, if anything changed since.
@@ -319,6 +398,81 @@ impl Drafts {
             .unwrap_or_default()
     }
 
+    /// All kept drafts, most recently edited first.
+    pub(crate) fn list(cx: &App) -> Vec<Draft> {
+        cx.try_global::<Self>()
+            .map(|drafts| drafts.drafts.iter().rev().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Atomically moves `source` into `dest_place` with `text` when `text` can
+    /// be persisted in full, freeing `source`'s slot before saving so recovery
+    /// at [`MAX_DRAFTS`] never evicts an unrelated draft. If `text` would be
+    /// truncated or `dest_place`/`chat` is invalid, `source` is kept intact.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn recover_into(
+        cx: &mut App,
+        source: &Place,
+        dest_place: &Place,
+        dest_chat: &str,
+        text: &str,
+        seen: Seen,
+        meta: DraftMeta,
+    ) -> Seen {
+        let can_persist_full = text.len() <= MAX_TEXT_BYTES
+            && !text.trim().is_empty()
+            && dest_place.valid()
+            && !dest_chat.is_empty()
+            && dest_chat.len() <= MAX_FIELD_BYTES;
+        if !can_persist_full {
+            return Self::record_with_meta(cx, dest_place, dest_chat, text, seen, meta);
+        }
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        let held = cx
+            .global_mut::<Self>()
+            .move_draft(source, dest_place, dest_chat, text, seen, meta);
+        Self::save_soon(cx);
+        held
+    }
+
+    fn move_draft(
+        &mut self,
+        source: &Place,
+        dest_place: &Place,
+        dest_chat: &str,
+        text: &str,
+        seen: Seen,
+        meta: DraftMeta,
+    ) -> Seen {
+        let removed_source = if source != dest_place {
+            let before = self.drafts.len();
+            self.drafts.retain(|draft| draft.place != *source);
+            self.drafts.len() != before
+        } else {
+            false
+        };
+        let held = self.set_with_meta(dest_place, dest_chat, text, seen, meta);
+        if removed_source {
+            self.refresh_marks();
+            self.dirty = true;
+        }
+        held
+    }
+
+    /// Removes the draft at `place`, scheduling a write if one was removed.
+    pub(crate) fn remove(cx: &mut App, place: &Place) -> bool {
+        if !cx.has_global::<Self>() {
+            return false;
+        }
+        let removed = cx.global_mut::<Self>().remove_place(place);
+        if removed {
+            Self::save_soon(cx);
+        }
+        removed
+    }
+
     /// The draft to show in a new composer for `chat` at `place`, with its
     /// version. A draft another chat left in that place is dropped, so its
     /// pencil goes.
@@ -335,6 +489,17 @@ impl Drafts {
     /// windows are not told of every key that leaves the draft as it was.
     /// Creates an unsaved store for fixtures that never installed one.
     pub(super) fn record(cx: &mut App, place: &Place, chat: &str, text: &str, seen: Seen) -> Seen {
+        Self::record_with_meta(cx, place, chat, text, seen, DraftMeta::default())
+    }
+
+    pub(super) fn record_with_meta(
+        cx: &mut App,
+        place: &Place,
+        chat: &str,
+        text: &str,
+        seen: Seen,
+        meta: DraftMeta,
+    ) -> Seen {
         if let Some(held) = cx
             .try_global::<Self>()
             .and_then(|drafts| drafts.unchanged(place, chat, text, seen))
@@ -344,7 +509,9 @@ impl Drafts {
         if !cx.has_global::<Self>() {
             cx.set_global(Self::default());
         }
-        let held = cx.global_mut::<Self>().set(place, chat, text, seen);
+        let held = cx
+            .global_mut::<Self>()
+            .set_with_meta(place, chat, text, seen, meta);
         Self::save_soon(cx);
         held
     }
@@ -360,12 +527,19 @@ impl Drafts {
 
 impl SheprdWindow {
     /// Follows the drafts every window keeps, redrawing the sidebar only
-    /// when a pencil comes or goes.
+    /// when a pencil comes or goes, or while a chat's drafts popover is open.
     pub(crate) fn observe_chat_drafts(cx: &mut Context<Self>) -> Subscription {
         cx.observe_global::<Drafts>(|this, cx| {
             let marks = Drafts::current(cx);
-            if !Arc::ptr_eq(&marks, &this.chat_drafts) {
+            let marks_changed = !Arc::ptr_eq(&marks, &this.chat_drafts);
+            let popover_open = this
+                .chats
+                .panes()
+                .any(|pane| pane.menu == Some(super::chats::Menu::Drafts));
+            if marks_changed {
                 this.chat_drafts = marks;
+            }
+            if marks_changed || popover_open {
                 cx.notify();
             }
         })
@@ -373,7 +547,7 @@ impl SheprdWindow {
 
     /// Where the chat for `target` keeps its draft: its Herdr 1 pane on the
     /// host this window shows, or its herdr-core terminal.
-    fn chat_draft_place(&self, target: &super::Target) -> Option<Place> {
+    pub(super) fn chat_draft_place(&self, target: &super::Target) -> Option<Place> {
         match target.surface {
             super::Surface::Herdr => Some(Place::Herdr {
                 endpoint: self.endpoints.get(self.selected_endpoint)?.id.clone(),
@@ -412,7 +586,12 @@ impl SheprdWindow {
             composer.read(cx).text().to_owned()
         };
         let chat = pane.target.endpoint.as_str().to_owned();
-        let seen = Drafts::record(cx, &place, &chat, &text, pane.draft_seen);
+        let meta = DraftMeta {
+            agent: Some(pane.session.agent().to_owned()),
+            workspace: self.draft_workspace_label(&place, cx),
+            updated_ms: Some(super::now_ms()),
+        };
+        let seen = Drafts::record_with_meta(cx, &place, &chat, &text, pane.draft_seen, meta);
         if let Some(pane) = self.chats.pane_mut(pane_id) {
             pane.draft_seen = seen;
         }

@@ -12,6 +12,7 @@ use chacha20poly1305::{
 };
 use hkdf::Hkdf;
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 use crate::{Error, Result};
 
@@ -25,13 +26,6 @@ pub const OVERHEAD: usize = 16;
 const ID_INFO: &[u8] = b"sheprd-sealed/v1/id";
 const KEY_INFO: &[u8] = b"sheprd-sealed/v1/key";
 
-/// A fresh random secret.
-pub fn secret() -> Result<[u8; SECRET_LEN]> {
-    let mut secret = [0; SECRET_LEN];
-    getrandom::fill(&mut secret).map_err(Error::Random)?;
-    Ok(secret)
-}
-
 /// The public ID a box sealed under `secret` is filed under.
 #[must_use]
 pub fn id(secret: &[u8; SECRET_LEN]) -> [u8; ID_LEN] {
@@ -40,10 +34,12 @@ pub fn id(secret: &[u8; SECRET_LEN]) -> [u8; ID_LEN] {
     id
 }
 
-/// Seals `message` under `secret`, which must seal nothing else.
-pub fn seal(secret: &[u8; SECRET_LEN], message: &[u8]) -> Result<Vec<u8>> {
-    let id = id(secret);
-    cipher(secret)
+/// Generates a new one-time secret for every message, so the fixed nonce is safe.
+pub fn seal(message: &[u8]) -> Result<(Zeroizing<[u8; SECRET_LEN]>, Vec<u8>)> {
+    let mut secret = Zeroizing::new([0; SECRET_LEN]);
+    getrandom::fill(&mut *secret).map_err(Error::Random)?;
+    let id = id(&secret);
+    let sealed = cipher(&secret)
         .encrypt(
             &Default::default(),
             Payload {
@@ -51,7 +47,8 @@ pub fn seal(secret: &[u8; SECRET_LEN], message: &[u8]) -> Result<Vec<u8>> {
                 aad: &id,
             },
         )
-        .map_err(|_| Error::Sealed)
+        .map_err(|_| Error::Sealed)?;
+    Ok((secret, sealed))
 }
 
 /// Opens a box sealed under `secret`.
@@ -69,9 +66,9 @@ pub fn open(secret: &[u8; SECRET_LEN], sealed: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn cipher(secret: &[u8; SECRET_LEN]) -> ChaCha20Poly1305 {
-    let mut key = [0; 32];
-    expand(secret, KEY_INFO, &mut key);
-    ChaCha20Poly1305::new(&key.into())
+    let mut key = Zeroizing::new([0; 32]);
+    expand(secret, KEY_INFO, &mut *key);
+    ChaCha20Poly1305::new((&*key).into())
 }
 
 fn expand(secret: &[u8; SECRET_LEN], info: &[u8], out: &mut [u8]) {
@@ -86,8 +83,9 @@ mod tests {
 
     #[test]
     fn a_box_opens_only_with_its_secret_and_unchanged() {
-        let secret = secret().unwrap();
-        let sealed = seal(&secret, b"invitation").unwrap();
+        let (secret, sealed) = seal(b"invitation").unwrap();
+        let (next, _) = seal(b"invitation").unwrap();
+        assert_ne!(id(&secret), id(&next));
         assert_eq!(sealed.len(), b"invitation".len() + OVERHEAD);
         assert_eq!(open(&secret, &sealed).unwrap(), b"invitation");
         assert!(matches!(open(&[7; 32], &sealed), Err(Error::Sealed)));

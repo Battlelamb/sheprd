@@ -598,6 +598,7 @@ impl SheprdWindow {
                 let (width, height) = (drawn.width * scale, drawn.height * scale);
                 img(drawn.texture.clone())
                     .debug_selector(|| "chat-viewer-picture".into())
+                    .id(("chat-viewer-image", drawn.texture.id.0))
                     .rounded(px(corners::CONTROL))
                     .shadow_lg()
                     .with_animation(

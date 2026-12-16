@@ -44,6 +44,7 @@ workspace-dialog-path-pending = 데몬이 체크아웃 이름을 정하기를 �
 workspace-dialog-force-note = 하위 모듈 내용을 포함해 수정한 파일과 추적 안 하는 파일을 버립니다. 브랜치는 지우지 않습니다. Herdr 워크스페이스는 닫힙니다.
 workspace-dialog-delete-note = 브랜치는 지우지 않습니다. Herdr 워크스페이스는 닫힙니다.
 workspace-dialog-archive-checking = 보관 스크립트를 확인하는 중...
+workspace-dialog-archive-none = 확인 완료: 보관 스크립트가 없습니다.
 workspace-dialog-archive-failed = 보관 스크립트를 실행할 수 없습니다: { $error }
 workspace-dialog-archive-trusted = 저장소의 보관 스크립트를 먼저 새 탭에서 실행합니다. 성공해야만 체크아웃을 제거합니다.
 workspace-dialog-archive-untrusted = 저장소에 보관 스크립트가 있습니다. 실행하기 전에 검토할 수 있습니다.

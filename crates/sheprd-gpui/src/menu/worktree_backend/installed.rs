@@ -61,12 +61,20 @@ pub(in crate::menu) struct Probe {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 impl Probe {
     pub(in crate::menu) fn fixture(target: ConnectTarget, core: bool) -> Self {
+        Self::fixture_with_sheprd(target, core, false)
+    }
+
+    pub(in crate::menu) fn fixture_with_sheprd(
+        target: ConnectTarget,
+        core: bool,
+        sheprd: bool,
+    ) -> Self {
         Self {
             target,
             cancelled: Arc::default(),
             found: Some(Installed {
                 core: Some(core),
-                sheprd: false,
+                sheprd,
                 t3: false,
                 tmux: false,
             }),

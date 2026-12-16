@@ -128,8 +128,14 @@ impl CoreTerminals {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn sheprd_connected(&self, host: &Host) -> bool {
         self.sheprd_backend_of(host).is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sheprd_hub_idle(&self) -> bool {
+        self.sheprd_hub.is_idle()
     }
 
     /// Whether `host`'s core is connected now.

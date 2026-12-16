@@ -45,6 +45,11 @@ impl SheprdHub {
         matches!(self.state, SheprdHubState::Ready(_))
     }
 
+    #[cfg(test)]
+    pub(super) fn is_idle(&self) -> bool {
+        matches!(self.state, SheprdHubState::Idle)
+    }
+
     pub(super) fn unavailable_error(&self) -> Option<Arc<Error>> {
         match &self.state {
             SheprdHubState::Unavailable(error, _) => Some(Arc::clone(error)),

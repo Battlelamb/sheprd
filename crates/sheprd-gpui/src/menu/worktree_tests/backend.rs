@@ -9,7 +9,11 @@ fn worktree_backend_clicks_are_scoped_to_the_dialog(cx: &mut gpui::TestAppContex
     open_dialog(&view, cx, false, Tab::New);
     let selected = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).worktree_backend());
     assert_eq!(selected(cx), Backend::CORE);
-    let mut expected = vec![Backend::CORE, Backend::T3];
+    let mut expected = vec![Backend::CORE];
+    if cfg!(unix) {
+        expected.push(Backend::SHEPRD);
+    }
+    expected.push(Backend::T3);
     if cfg!(feature = "tmux") {
         expected.push(Backend::TMUX);
     }
@@ -18,16 +22,24 @@ fn worktree_backend_clicks_are_scoped_to_the_dialog(cx: &mut gpui::TestAppContex
     assert!(cx.debug_bounds("worktree-backend-Herdr 1").is_none());
     assert!(cx.debug_bounds("worktree-backend-Herdr 2").is_none());
     assert!(cx.debug_bounds("worktree-backend-hint").is_none());
+    assert_eq!(
+        cx.debug_bounds("worktree-backend-Sheprd").is_some(),
+        cfg!(unix)
+    );
     // A build without tmux does not show the choice at all.
     assert_eq!(
         cx.debug_bounds("worktree-backend-tmux").is_some(),
         cfg!(feature = "tmux")
     );
     for (choice, selector) in [
+        (Backend::SHEPRD, "worktree-backend-Sheprd"),
         (Backend::T3, "worktree-backend-T3 Code"),
         (Backend::TMUX, "worktree-backend-tmux"),
         (Backend::CORE, "worktree-backend-Herdr"),
     ] {
+        if choice == Backend::SHEPRD && !cfg!(unix) {
+            continue;
+        }
         if choice == Backend::TMUX && !cfg!(feature = "tmux") {
             continue;
         }
@@ -198,4 +210,67 @@ fn cli_worktree_backend_prefers_newer_space_backend_while_preserving_t3(
             }
         });
     });
+}
+
+#[gpui::test]
+fn sheprd_backend_is_offered_locally_without_starting_the_daemon(cx: &mut gpui::TestAppContext) {
+    use crate::core_terminals::Host;
+    use sheprd_backend::TerminalBackend;
+
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
+
+    // Offering Sheprd in the local Create Worktree picker must not require
+    // terminal_backend == Sheprd or a pre-connected daemon, and must leave
+    // sheprd_hub strictly Idle while populating or interacting with the picker.
+    for default_backend in [TerminalBackend::Core, TerminalBackend::Herdr] {
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.config.terminal_backend = default_backend;
+            });
+        });
+        open_dialog(&view, cx, false, Tab::New);
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(view.core_terminals.sheprd_hub_idle());
+            assert!(!view.core_terminals.sheprd_connected(&Host::Local));
+            let offered: Vec<_> = view.dialog_backends().collect();
+            assert_eq!(offered.contains(&Backend::SHEPRD), cfg!(unix));
+        });
+
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            use crate::menu::worktree_backend::installed::Probe;
+
+            let tile = cx.debug_bounds("worktree-backend-Sheprd").unwrap();
+            cx.simulate_click(tile.center(), gpui::Modifiers::none());
+            draw(cx);
+            cx.update(|_, cx| {
+                let view = view.read(cx);
+                assert_eq!(view.worktree_backend(), Backend::SHEPRD);
+                assert_eq!(view.config.terminal_backend, default_backend);
+                assert!(
+                    view.core_terminals.sheprd_hub_idle(),
+                    "selecting Sheprd in the dialog must not start the daemon before creation"
+                );
+            });
+
+            // Respect the read-only installed probe: hide Sheprd when sheprd-acp is absent,
+            // and offer it when present while keeping the daemon hub Idle.
+            cx.update(|_, cx| {
+                view.update(cx, |view, _| {
+                    let target = view.endpoints[0].connection.target.clone();
+                    let form = view.menu.worktree.as_mut().unwrap();
+                    form.backend_probe =
+                        Some(Probe::fixture_with_sheprd(target.clone(), true, false));
+                    assert!(!view.dialog_backends().any(|b| b == Backend::SHEPRD));
+
+                    let form = view.menu.worktree.as_mut().unwrap();
+                    form.backend_probe = Some(Probe::fixture_with_sheprd(target, true, true));
+                    assert!(view.dialog_backends().any(|b| b == Backend::SHEPRD));
+                    assert!(view.core_terminals.sheprd_hub_idle());
+                });
+            });
+        }
+    }
 }

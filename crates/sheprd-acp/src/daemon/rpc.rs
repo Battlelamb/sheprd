@@ -753,8 +753,16 @@ impl SharedDaemon {
         if let Err(error) = handshaken.observer.start(self.chat_events_tx.clone()) {
             {
                 let mut state = self.lock_state();
-                state.chats.remove(&thread_id);
+                if state
+                    .chats
+                    .get(&thread_id)
+                    .is_some_and(|h| h.connection_id == handshaken.handle.connection_id)
+                {
+                    state.chats.remove(&thread_id);
+                }
                 let _ = state.store.delete_chat(&thread_id);
+                let event = state.events.publish(EventKind::ChatRemoved { thread_id });
+                let _ = state.store.set_event_seq(event.seq);
             }
             handshaken.handle.detach_preserving_worker();
             return Err(RpcError::new(RpcErrorCode::Internal, error.to_string()));

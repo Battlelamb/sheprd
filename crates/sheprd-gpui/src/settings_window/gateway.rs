@@ -1,16 +1,14 @@
 //! MCP gateway preferences. All store, process and network work runs off the UI thread.
-use super::{
-    SettingsWindow,
-    providers::{action_row, clickable_button, feedback_banner, labeled_input, provider_input},
-    ui,
-};
+mod render;
+
+use super::{SettingsWindow, providers::provider_input};
 use crate::{
     cli::control::McpClient, control::protocol::app::McpAction, i18n::fl, search_input::SearchInput,
 };
 use gpui::{prelude::*, *};
 use secrecy::SecretString;
-use sheprd_mcp::gateway::review::{Action as ReviewAction, Change as ReviewChange, Review, Stage};
-use sheprd_mcp::gateway::{Auth, Config, Error, Record, Server, Settings};
+use sheprd_mcp::gateway::review::{Review, Stage};
+use sheprd_mcp::gateway::{Auth, Config, Error, Preset, Record, Server, Settings};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -18,22 +16,26 @@ use std::sync::{
 
 #[derive(Default)]
 pub(super) struct Page {
-    phone: Option<Review>,
-    settings: Settings,
-    signed: Vec<String>,
-    connections: sheprd_mcp::gateway::Connections,
-    fields: Vec<Entity<SearchInput>>,
-    auth: Auth,
-    workspace: bool,
-    editing: Option<Record>,
-    confirm: Option<Record>,
-    review: Option<(String, McpAction)>,
-    imports: Vec<Server>,
-    busy: bool,
-    status: Option<String>,
-    error: Option<String>,
-    cancel: Option<Arc<AtomicBool>>,
+    pub(super) phone: Option<Review>,
+    pub(super) settings: Settings,
+    pub(super) signed: Vec<String>,
+    pub(super) connections: sheprd_mcp::gateway::Connections,
+    pub(super) npx_available: Option<bool>,
+    pub(super) playwright_headless: bool,
+    pub(super) selected_preset: Option<Preset>,
+    pub(super) fields: Vec<Entity<SearchInput>>,
+    pub(super) auth: Auth,
+    pub(super) workspace: bool,
+    pub(super) editing: Option<Record>,
+    pub(super) confirm: Option<Record>,
+    pub(super) review: Option<(String, McpAction)>,
+    pub(super) imports: Vec<Server>,
+    pub(super) busy: bool,
+    pub(super) status: Option<String>,
+    pub(super) error: Option<String>,
+    pub(super) cancel: Option<Arc<AtomicBool>>,
 }
+
 impl Drop for Page {
     fn drop(&mut self) {
         if let Some(cancel) = &self.cancel {
@@ -41,7 +43,8 @@ impl Drop for Page {
         }
     }
 }
-enum Task {
+
+pub(super) enum Task {
     Accept(Review),
     Decline(Review),
     Load,
@@ -54,16 +57,19 @@ enum Task {
     Login(Record),
     Copy(McpClient),
 }
+
 struct Loaded {
     phone: Option<Review>,
     settings: Settings,
     signed: Vec<String>,
     connections: sheprd_mcp::gateway::Connections,
+    npx_available: bool,
     imports: Option<Vec<Server>>,
     store_error: Option<String>,
     count: Option<(String, usize)>,
     copy: Option<String>,
 }
+
 fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
     let c = Config::local()?;
     let mut imports = None;
@@ -108,9 +114,11 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
     } else {
         Default::default()
     };
+    let npx_available = sheprd_mcp::gateway::command_available("npx");
     Ok(Loaded {
         phone: sheprd_mcp::gateway::review::pending(&c).ok().flatten(),
         connections,
+        npx_available,
         store_error,
         settings,
         signed,
@@ -119,6 +127,39 @@ fn load(task: Task) -> sheprd_mcp::gateway::Result<Loaded> {
         copy,
     })
 }
+
+pub(super) fn server_target_summary(server: &Server) -> String {
+    if let Some(url) = &server.url {
+        return url.clone();
+    }
+    let Some(command) = &server.command else {
+        return String::new();
+    };
+    if server.args.is_empty() {
+        return command.clone();
+    }
+    let full = format!("{command} {}", server.args.join(" "));
+    if full.chars().count() > 96 {
+        let truncated: String = full.chars().take(95).collect();
+        format!("{truncated}…")
+    } else {
+        full
+    }
+}
+
+pub(super) fn labels() -> [String; 8] {
+    [
+        fl!("settings-mcp-name"),
+        fl!("settings-mcp-target"),
+        fl!("settings-mcp-args"),
+        fl!("settings-mcp-agents"),
+        fl!("settings-mcp-tools"),
+        fl!("settings-mcp-header"),
+        fl!("settings-mcp-secret"),
+        fl!("settings-mcp-search"),
+    ]
+}
+
 impl SettingsWindow {
     pub(super) fn open_gateway(&mut self, cx: &mut Context<Self>) {
         if self.gateway.fields.is_empty() {
@@ -141,6 +182,7 @@ impl SettingsWindow {
         }
         self.gateway_task(Task::Load, cx)
     }
+
     pub(super) fn review_gateway(
         &mut self,
         name: String,
@@ -153,7 +195,70 @@ impl SettingsWindow {
         self.gateway.review = Some((name, action));
         cx.notify();
     }
-    fn gateway_task(&mut self, task: Task, cx: &mut Context<Self>) {
+
+    pub(super) fn gateway_preset_record(&self, preset: Preset) -> Option<&Record> {
+        self.gateway
+            .settings
+            .active()
+            .find(|r| preset.matches_server(&r.server))
+    }
+
+    pub(super) fn gateway_add_preset(
+        &mut self,
+        preset: Preset,
+        headless: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut server = preset.to_server();
+        if headless && !server.args.iter().any(|arg| arg == "--headless") {
+            server.args.push("--headless".into());
+        }
+        self.gateway_task(Task::Put(None, Box::new(Record::new(server))), cx);
+    }
+
+    pub(super) fn gateway_toggle_enabled(&mut self, record: Record, cx: &mut Context<Self>) {
+        let mut next = record.clone();
+        next.server.enabled = !next.server.enabled;
+        self.gateway_task(Task::Put(Some(record), Box::new(next)), cx);
+    }
+
+    pub(super) fn gateway_toggle_headless(&mut self, record: Record, cx: &mut Context<Self>) {
+        let mut next = record.clone();
+        if next.server.args.iter().any(|arg| arg == "--headless") {
+            next.server.args.retain(|arg| arg != "--headless");
+        } else {
+            next.server.args.push("--headless".into());
+        }
+        self.gateway_task(Task::Put(Some(record), Box::new(next)), cx);
+    }
+
+    pub(super) fn gateway_probe(&mut self, record: Record, cx: &mut Context<Self>) {
+        self.gateway_task(Task::Probe(record), cx);
+    }
+
+    pub(super) fn gateway_request_remove(&mut self, record: Record, cx: &mut Context<Self>) {
+        if self.gateway.confirm.as_ref() == Some(&record) {
+            let mut deleted = record.clone();
+            deleted.deleted = true;
+            self.gateway.confirm = None;
+            self.gateway_task(Task::Put(Some(record), Box::new(deleted)), cx);
+        } else {
+            self.gateway.confirm = Some(record);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn gateway_open_in_mcp(
+        &mut self,
+        record: Record,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_section(super::Section::Mcp, window, cx);
+        self.fill_gateway(Some(record.clone()), record.server, None, cx);
+    }
+
+    pub(super) fn gateway_task(&mut self, task: Task, cx: &mut Context<Self>) {
         if self.gateway.busy || !self.reads_provider_credentials(cx) {
             return;
         }
@@ -251,6 +356,7 @@ impl SettingsWindow {
                     Ok(data) => {
                         state.phone = data.phone;
                         state.settings = data.settings;
+                        state.npx_available = Some(data.npx_available);
                         state.error = data.store_error;
                         if state.settings.sync && state.settings.member.is_empty() {
                             state.status = Some(fl!("settings-mcp-sync-pending"));
@@ -283,6 +389,7 @@ impl SettingsWindow {
                                     auth: Auth::Oauth,
                                     ..Server::default()
                                 },
+                                None,
                                 cx,
                             );
                         }
@@ -294,15 +401,27 @@ impl SettingsWindow {
         })
         .detach();
     }
-    fn fill_gateway(&mut self, editing: Option<Record>, server: Server, cx: &mut Context<Self>) {
+
+    pub(super) fn fill_gateway(
+        &mut self,
+        editing: Option<Record>,
+        server: Server,
+        preset: Option<Preset>,
+        cx: &mut Context<Self>,
+    ) {
         let options = server
             .header
             .or(server.client_id)
             .unwrap_or_else(|| server.secret_env.join(","));
+        let args = if server.args.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(&server.args).unwrap_or_default()
+        };
         let values = [
             server.name,
             server.url.or(server.command).unwrap_or_default(),
-            serde_json::to_string(&server.args).unwrap_or_default(),
+            args,
             server.agents.into_iter().collect::<Vec<_>>().join(","),
             server.tools.into_iter().collect::<Vec<_>>().join(","),
             options,
@@ -312,12 +431,14 @@ impl SettingsWindow {
             field.update(cx, |input, cx| input.set_text_quiet(&value, cx));
         }
         self.gateway.editing = editing;
+        self.gateway.selected_preset = preset;
         self.gateway.auth = server.auth;
         self.gateway.workspace = server.workspace;
         self.gateway.error = None;
         cx.notify()
     }
-    fn gateway_server(&self, cx: &Context<Self>) -> Option<Server> {
+
+    pub(super) fn gateway_server(&self, cx: &App) -> Option<Server> {
         let state = &self.gateway;
         let text = |i: usize| state.fields[i].read(cx).text().trim().to_owned();
         let list = |i| {
@@ -359,7 +480,8 @@ impl SettingsWindow {
         }
         Some(s)
     }
-    fn gateway_save(&mut self, cx: &mut Context<Self>) {
+
+    pub(super) fn gateway_save(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.gateway_server(cx) else {
             self.gateway.error = Some(fl!("settings-mcp-args"));
             cx.notify();
@@ -369,504 +491,5 @@ impl SettingsWindow {
         let mut next = old.clone().unwrap_or_else(|| Record::new(s.clone()));
         next.server = s;
         self.gateway_task(Task::Put(old, Box::new(next)), cx);
-    }
-}
-fn labels() -> [String; 8] {
-    [
-        fl!("settings-mcp-name"),
-        fl!("settings-mcp-target"),
-        fl!("settings-mcp-args"),
-        fl!("settings-mcp-agents"),
-        fl!("settings-mcp-tools"),
-        fl!("settings-mcp-header"),
-        fl!("settings-mcp-secret"),
-        fl!("settings-mcp-search"),
-    ]
-}
-
-impl SettingsWindow {
-    fn gateway_button(
-        &self,
-        id: impl Into<SharedString>,
-        text: impl Into<SharedString>,
-        cx: &mut Context<Self>,
-        f: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        clickable_button(
-            &self.theme,
-            id,
-            text,
-            !self.gateway.busy,
-            cx.listener(move |view, _, _, cx| f(view, cx)),
-        )
-        .into_any_element()
-    }
-    pub(super) fn render_gateway(&self, cx: &mut Context<Self>) -> Div {
-        let theme = &self.theme;
-        let state = &self.gateway;
-        let mut installed = ui::SectionCard::new(theme, &fl!("settings-mcp-installed"))
-            .debug_selector(|| "mcp-servers".into());
-        if let Some(banner) =
-            feedback_banner(theme, state.status.as_deref(), state.error.as_deref())
-        {
-            installed = installed.child(banner)
-        }
-        if let Some(cancel) = state.cancel.clone() {
-            installed = installed.child(clickable_button(
-                theme,
-                "mcp-cancel",
-                fl!("settings-mcp-cancel"),
-                true,
-                cx.listener(move |_, _, _, _| cancel.store(true, Ordering::Relaxed)),
-            ));
-        }
-        if let Some(item) = &state.phone {
-            let yes = item.clone();
-            let no = item.clone();
-            let summary = match &item.change {
-                ReviewChange::Add { .. } => fl!("settings-mcp-phone-add"),
-                ReviewChange::Sync { enabled: true, .. } => fl!("settings-mcp-phone-sync"),
-                ReviewChange::Sync { enabled: false, .. } => fl!("settings-mcp-phone-pause"),
-                ReviewChange::Update { action, .. } => match action {
-                    ReviewAction::Approve => fl!("settings-mcp-phone-approve"),
-                    ReviewAction::Share => fl!("settings-mcp-phone-share"),
-                    ReviewAction::Login => fl!("settings-mcp-phone-login"),
-                    ReviewAction::Access { .. } => fl!("settings-mcp-phone-access"),
-                },
-            };
-            installed = installed
-                .child(fl!("settings-mcp-phone-review"))
-                .child(summary);
-            for line in item.description().lines() {
-                // Break long untrusted arguments so the complete command is visible.
-                for chunk in line.as_bytes().chunks(64) {
-                    installed =
-                        installed.child(div().child(String::from_utf8_lossy(chunk).into_owned()));
-                }
-            }
-            installed = installed.child(action_row(vec![
-                self.gateway_button(
-                    "mcp-phone-no",
-                    fl!("settings-mcp-decline"),
-                    cx,
-                    move |v, c| v.gateway_task(Task::Decline(no.clone()), c),
-                ),
-                self.gateway_button(
-                    "mcp-phone-yes",
-                    fl!("settings-mcp-accept"),
-                    cx,
-                    move |v, c| v.gateway_task(Task::Accept(yes.clone()), c),
-                ),
-            ]));
-        }
-        if let Some((name, action)) = &state.review {
-            let name = name.clone();
-            let action = action.clone();
-            let label = match &action {
-                McpAction::Add { .. } => fl!("settings-mcp-add"),
-                McpAction::Enable => fl!("settings-mcp-enable"),
-                McpAction::Disable => fl!("settings-mcp-disable"),
-                McpAction::Remove => fl!("settings-mcp-remove"),
-                McpAction::SignIn => fl!("settings-mcp-in"),
-                McpAction::SignOut => fl!("settings-mcp-out"),
-                McpAction::Share => fl!("settings-mcp-share"),
-            };
-            installed = installed
-                .child(fl!("settings-mcp-review"))
-                .child(self.gateway_button(
-                    "mcp-review",
-                    format!("{label} · {name}"),
-                    cx,
-                    move |view, cx| {
-                        view.gateway.review = None;
-                        if let McpAction::Add { target, args } = &action {
-                            let mut s = Server {
-                                name: name.clone(),
-                                args: args.clone(),
-                                ..Server::default()
-                            };
-                            if target.contains("://") {
-                                s.url = Some(target.clone());
-                                s.auth = Auth::Oauth
-                            } else {
-                                s.command = Some(target.clone())
-                            }
-                            view.fill_gateway(None, s, cx);
-                        } else if let Ok(r) = view.gateway.settings.find(&name).cloned() {
-                            // Only a local review of the complete form can approve
-                            // a previously unknown execution target.
-                            if !view.gateway.settings.trusted(&r) {
-                                view.fill_gateway(Some(r.clone()), r.server.clone(), cx);
-                                return;
-                            }
-                            match action {
-                                McpAction::Enable | McpAction::Disable | McpAction::Share => {
-                                    let mut next = r.clone();
-                                    if matches!(action, McpAction::Share) {
-                                        next.shared = true;
-                                    } else {
-                                        next.server.enabled = matches!(action, McpAction::Enable);
-                                    }
-                                    view.gateway_task(Task::Put(Some(r), Box::new(next)), cx);
-                                }
-                                McpAction::SignIn if r.server.auth == Auth::Oauth => {
-                                    view.gateway_task(Task::Login(r), cx)
-                                }
-                                McpAction::SignOut => view.gateway_task(Task::Forget(r), cx),
-                                McpAction::Remove => {
-                                    view.gateway.confirm = Some(r);
-                                    cx.notify();
-                                }
-                                _ => view.fill_gateway(Some(r.clone()), r.server.clone(), cx),
-                            }
-                        } else {
-                            view.gateway.error = Some(Error::Changed.to_string());
-                            cx.notify();
-                        }
-                    },
-                ));
-        }
-        if state.settings.active().next().is_none() {
-            installed = installed.child(fl!("settings-mcp-empty"))
-        }
-        for r in state.settings.active() {
-            let server = &r.server;
-            let trusted = state.settings.trusted(r);
-            let signed = state.signed.contains(&server.name);
-            let status = if !trusted {
-                fl!("settings-mcp-untrusted")
-            } else if !server.enabled {
-                fl!("settings-mcp-off")
-            } else if !server.requires_secret() {
-                fl!("settings-mcp-ready")
-            } else if signed {
-                fl!("settings-mcp-signed")
-            } else if server.auth == Auth::Oauth && r.shared && r.home != state.settings.member {
-                fl!("settings-mcp-waiting")
-            } else {
-                fl!("settings-mcp-needed")
-            };
-            let mut details = format!("{} · {status}", server.name);
-            if let Some(policy) = state.settings.policies.get(&r.id) {
-                if !policy.future || !policy.folders.is_empty() {
-                    details.push_str(" · ");
-                    details.push_str(&fl!("settings-mcp-local-folders"));
-                }
-                if policy.separate {
-                    details.push_str(" · ");
-                    details.push_str(&fl!("settings-mcp-separate-sessions"));
-                }
-            }
-            if let Some(count) = state.connections.local.get(&server.name) {
-                details.push_str(" · ");
-                details.push_str(&fl!("settings-mcp-connected", count = count.to_string()));
-            }
-            if r.shared
-                && let Ok(key) = r.key()
-                && let Some(peers) = state.connections.peers.get(&key)
-            {
-                details.push_str(" · ");
-                details.push_str(&fl!("settings-mcp-hosts", hosts = peers.join(", ")));
-            }
-            let mut buttons = vec![];
-            let id = r.id;
-            let item = r.clone();
-            buttons.push(self.gateway_button(
-                format!("mcp-edit-{id}"),
-                fl!("settings-mcp-edit"),
-                cx,
-                move |v, c| v.fill_gateway(Some(item.clone()), item.server.clone(), c),
-            ));
-            if trusted {
-                if server.enabled {
-                    let item = r.clone();
-                    buttons.push(self.gateway_button(
-                        format!("mcp-probe-{id}"),
-                        fl!("settings-mcp-probe"),
-                        cx,
-                        move |v, c| v.gateway_task(Task::Probe(item.clone()), c),
-                    ));
-                }
-                let item = r.clone();
-                buttons.push(self.gateway_button(
-                    format!("mcp-enable-{id}"),
-                    if server.enabled {
-                        fl!("settings-mcp-disable")
-                    } else {
-                        fl!("settings-mcp-enable")
-                    },
-                    cx,
-                    move |v, c| {
-                        let mut new = item.clone();
-                        new.server.enabled = !new.server.enabled;
-                        v.gateway_task(Task::Put(Some(item.clone()), Box::new(new)), c)
-                    },
-                ));
-                if server.auth == Auth::Oauth {
-                    let item = r.clone();
-                    buttons.push(self.gateway_button(
-                        format!("mcp-in-{id}"),
-                        if r.shared && r.home != state.settings.member {
-                            fl!("settings-mcp-move")
-                        } else {
-                            fl!("settings-mcp-in")
-                        },
-                        cx,
-                        move |v, c| v.gateway_task(Task::Login(item.clone()), c),
-                    ));
-                }
-                if signed {
-                    let item = r.clone();
-                    buttons.push(self.gateway_button(
-                        format!("mcp-out-{id}"),
-                        fl!("settings-mcp-out"),
-                        cx,
-                        move |v, c| v.gateway_task(Task::Forget(item.clone()), c),
-                    ));
-                }
-                if state.settings.sync && !state.settings.member.is_empty() && !r.shared {
-                    let item = r.clone();
-                    buttons.push(self.gateway_button(
-                        format!("mcp-share-{id}"),
-                        fl!("settings-mcp-share"),
-                        cx,
-                        move |v, c| {
-                            let mut new = item.clone();
-                            new.shared = true;
-                            v.gateway_task(Task::Put(Some(item.clone()), Box::new(new)), c)
-                        },
-                    ));
-                }
-            }
-            let item = r.clone();
-            let confirm = state.confirm.as_ref() == Some(r);
-            buttons.push(self.gateway_button(
-                format!("mcp-remove-{id}"),
-                if confirm {
-                    fl!("settings-mcp-confirm")
-                } else {
-                    fl!("settings-mcp-remove")
-                },
-                cx,
-                move |v, c| {
-                    if confirm {
-                        let mut deleted = item.clone();
-                        deleted.deleted = true;
-                        v.gateway.confirm = None;
-                        v.gateway_task(Task::Put(Some(item.clone()), Box::new(deleted)), c)
-                    } else {
-                        v.gateway.confirm = Some(item.clone());
-                        c.notify();
-                    }
-                },
-            ));
-            installed = installed.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(details)
-                    .child(
-                        div().text_color(rgb(theme.muted)).child(
-                            server
-                                .url
-                                .clone()
-                                .or_else(|| server.command.clone())
-                                .unwrap_or_default(),
-                        ),
-                    )
-                    .child(action_row(buttons)),
-            );
-        }
-        installed = installed
-            .child(action_row(vec![
-                self.gateway_button("mcp-refresh", fl!("settings-mcp-refresh"), cx, |v, c| {
-                    v.gateway_task(Task::Load, c)
-                }),
-                self.gateway_button(
-                    "mcp-sync",
-                    if state.settings.sync {
-                        fl!("settings-mcp-stop")
-                    } else {
-                        fl!("settings-mcp-sync")
-                    },
-                    cx,
-                    |v, c| v.gateway_task(Task::Sync, c),
-                ),
-            ]))
-            .child(fl!("settings-mcp-sync-note"));
-        let mut add = ui::SectionCard::new(theme, &fl!("settings-mcp-add"));
-        let mut catalog = Vec::new();
-        let mut query = String::new();
-        if let Some(search) = state.fields.get(7) {
-            query = search.read(cx).text().trim().to_ascii_lowercase();
-            add = add.child(labeled_input(
-                theme,
-                fl!("settings-mcp-search"),
-                None,
-                search.clone(),
-            ));
-        }
-        for &(name, url) in sheprd_mcp::gateway::RECOMMENDED {
-            if !name.to_ascii_lowercase().contains(&query) && !url.contains(&query) {
-                continue;
-            }
-            catalog.push(
-                self.gateway_button(format!("mcp-{name}"), name, cx, move |v, c| {
-                    v.fill_gateway(
-                        None,
-                        Server {
-                            name: name.to_ascii_lowercase(),
-                            auth: Auth::Oauth,
-                            url: Some(url.into()),
-                            ..Server::default()
-                        },
-                        c,
-                    )
-                }),
-            );
-        }
-        catalog.push(
-            self.gateway_button("mcp-import", fl!("settings-mcp-import"), cx, |v, c| {
-                v.gateway_task(Task::Import, c)
-            }),
-        );
-        for (index, s) in state.imports.iter().cloned().enumerate() {
-            if !s.name.to_ascii_lowercase().contains(&query) {
-                continue;
-            }
-            catalog.push(self.gateway_button(
-                format!("mcp-import-{index}"),
-                s.name.clone(),
-                cx,
-                move |v, c| v.fill_gateway(None, s.clone(), c),
-            ));
-        }
-        add = add
-            .child(fl!("settings-mcp-recommended"))
-            .child(action_row(catalog));
-        for (field, label) in state.fields.iter().zip(labels()).take(6) {
-            add = add.child(labeled_input(theme, label, None, field.clone()));
-        }
-        if let Some(record) = &state.editing
-            && !record.server.env.is_empty()
-        {
-            add = add.child(format!("env = {:?}", record.server.env));
-        }
-        let mut auth = vec![];
-        for (kind, name) in [
-            (Auth::Oauth, "OAuth".to_owned()),
-            (Auth::Bearer, fl!("settings-mcp-bearer")),
-            (Auth::Header, fl!("settings-mcp-header-auth")),
-            (Auth::None, fl!("settings-mcp-no-auth")),
-        ] {
-            auth.push(self.gateway_button(
-                format!("mcp-auth-{name}"),
-                if state.auth == kind {
-                    format!("✓ {name}")
-                } else {
-                    name
-                },
-                cx,
-                move |v, c| {
-                    v.gateway.auth = kind;
-                    c.notify()
-                },
-            ));
-        }
-        auth.push(self.gateway_button(
-            "mcp-workspace",
-            if state.workspace {
-                fl!("settings-mcp-home")
-            } else {
-                fl!("settings-mcp-workspace")
-            },
-            cx,
-            |v, c| {
-                v.gateway.workspace = !v.gateway.workspace;
-                c.notify()
-            },
-        ));
-        add = add.child(action_row(auth));
-        let mut save = vec![
-            self.gateway_button(
-                "mcp-save",
-                if state
-                    .editing
-                    .as_ref()
-                    .is_some_and(|r| !state.settings.trusted(r))
-                {
-                    fl!("settings-mcp-approve")
-                } else {
-                    fl!("settings-mcp-save")
-                },
-                cx,
-                Self::gateway_save,
-            ),
-        ];
-        if state.editing.is_some() {
-            save.push(
-                self.gateway_button("mcp-reset", fl!("settings-mcp-cancel"), cx, |v, c| {
-                    v.fill_gateway(
-                        None,
-                        Server {
-                            auth: Auth::Oauth,
-                            ..Server::default()
-                        },
-                        c,
-                    )
-                }),
-            );
-        }
-        add = add.child(action_row(save));
-        if let Some(r) = state.editing.clone().filter(|r| {
-            state.settings.trusted(r) && r.server.requires_secret() && r.server.auth != Auth::Oauth
-        }) && let Some(secret) = state.fields.get(6)
-        {
-            add = add
-                .child(labeled_input(
-                    theme,
-                    fl!("settings-mcp-secret"),
-                    None,
-                    secret.clone(),
-                ))
-                .child(self.gateway_button(
-                    "mcp-token",
-                    fl!("settings-mcp-in"),
-                    cx,
-                    move |v, c| {
-                        if v.gateway_server(c).as_ref() != Some(&r.server) {
-                            v.gateway.error = Some(Error::Changed.to_string());
-                            c.notify();
-                            return;
-                        }
-                        let secret = SecretString::from(
-                            v.gateway.fields[6].read(c).text().trim().to_owned(),
-                        );
-                        v.gateway_task(Task::Secret(r.clone(), secret), c)
-                    },
-                ));
-        }
-        let clients = McpClient::ALL
-            .iter()
-            .copied()
-            .map(|client| {
-                self.gateway_button(
-                    format!("mcp-copy-{}", client.key()),
-                    client.key(),
-                    cx,
-                    move |v, c| v.gateway_task(Task::Copy(client), c),
-                )
-            })
-            .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(installed)
-            .child(add)
-            .child(
-                ui::SectionCard::new(theme, &fl!("settings-mcp-copy")).child(action_row(clients)),
-            )
     }
 }

@@ -80,6 +80,8 @@ pub(crate) enum Preference {
     SidebarLoad(status_bar::Detail),
     AgentCheckpoints(bool),
     ShowListeningPorts(bool),
+    /// `open_links_in`: whether web links open in the system browser or a Sheprd browser tab.
+    OpenLinksIn(LinkTarget),
     ShowAgentsHeader(bool),
     ShowChangesPanel(bool),
     /// The terminal backend used when creating a tab.
@@ -364,6 +366,17 @@ impl Config {
                 Preference::ShowListeningPorts(value) => {
                     (None, "show_listening_ports", Some(value.into()))
                 }
+                Preference::OpenLinksIn(target) => (
+                    None,
+                    "open_links_in",
+                    Some(
+                        match target {
+                            LinkTarget::System => "system",
+                            LinkTarget::BrowserTab => "browser-tab",
+                        }
+                        .into(),
+                    ),
+                ),
                 Preference::ShowAgentsHeader(value) => {
                     (None, "show_agents_header", Some(value.into()))
                 }

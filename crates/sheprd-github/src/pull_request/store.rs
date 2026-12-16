@@ -40,6 +40,9 @@ pub(super) struct StoredPullRequest {
     pub(super) url: String,
     pub(super) value: PullRequest,
     pub(super) checked: Instant,
+    /// Another device reported it rather than a lookup here reading GitHub:
+    /// it carries no checks or reviews (see [`super::reported`]).
+    pub(super) reported: bool,
 }
 
 /// The most recently read of `list` at the canonical address `key`.
@@ -169,20 +172,53 @@ impl Store {
     }
 
     /// The freshest cached pull request at `url` across views, else the
-    /// last one dropped within [`RECENT_FOR`].
+    /// last one dropped within [`RECENT_FOR`]. A lookup's own read beats a
+    /// fresher report of an open pull request, whose checks a report leaves
+    /// out, but not one saying it merged or closed.
     pub(super) fn by_url(&self, url: &str) -> Option<&PullRequest> {
         let key = canonical_url(url)?;
-        freshest(&self.pull_requests, &key)
+        let newest = freshest(&self.pull_requests, &key);
+        let read = self
+            .pull_requests
+            .iter()
+            .filter(|stored| stored.url == key && !stored.reported)
+            .max_by_key(|stored| stored.checked);
+        let chosen = match (newest, read) {
+            (Some(newest), Some(read))
+                if newest.reported
+                    && !matches!(newest.value.state, State::Merged | State::Closed) =>
+            {
+                Some(read)
+            }
+            _ => newest,
+        };
+        chosen
             .or_else(|| {
                 freshest(&self.recent, &key).filter(|stored| stored.checked.elapsed() < RECENT_FOR)
             })
             .map(|stored| &stored.value)
     }
 
-    /// Whether a checkout's lookup holds the pull request at `url` now,
-    /// rather than only [`Self::recent`] remembering it.
+    /// Whether a checkout's lookup here holds the pull request at `url` now,
+    /// read from GitHub with its checks, rather than only [`Self::recent`]
+    /// remembering it or another device reporting how it stands.
     pub(super) fn live_by_url(&self, url: &str) -> bool {
-        canonical_url(url).is_some_and(|key| freshest(&self.pull_requests, &key).is_some())
+        canonical_url(url).is_some_and(|key| {
+            self.pull_requests
+                .iter()
+                .any(|stored| stored.url == key && !stored.reported)
+        })
+    }
+
+    /// Marks `view`'s stored pull requests as another device's report.
+    pub(super) fn mark_reported(&mut self, view: &View) {
+        for stored in self
+            .pull_requests
+            .iter_mut()
+            .filter(|stored| stored.view == *view)
+        {
+            stored.reported = true;
+        }
     }
 
     /// Whether a branch ending at `head` has work no pull request carries.
@@ -224,6 +260,7 @@ impl Store {
         {
             stored.value = pr;
             stored.checked = now;
+            stored.reported = false;
         } else {
             self.pull_requests.push(StoredPullRequest {
                 view: view.clone(),
@@ -231,6 +268,7 @@ impl Store {
                 url: url.clone(),
                 value: pr,
                 checked: now,
+                reported: false,
             });
         }
         EntryValue::Url(url)

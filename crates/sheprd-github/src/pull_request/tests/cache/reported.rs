@@ -83,3 +83,54 @@ fn a_devices_reported_answers_show_without_asking_github() {
     ));
     assert!(peer.cache.get(&first).is_none());
 }
+
+/// A pull request only another device reports carries no checks, so the chat
+/// rail must read it from GitHub itself rather than treat the report as a
+/// live lookup; and a lookup's own read wins over a fresher report.
+#[test]
+fn a_report_is_not_a_live_lookup_and_yields_to_one() {
+    let now = Instant::now();
+    let mut peer = Peer::new();
+    let url = "https://github.com/acme/api/pull/7";
+    let view = View {
+        origin: Origin::Ssh("studio".into()),
+        login: "@host".into(),
+    };
+    peer.cache.report(
+        &view,
+        vec![(input("feature"), Some(reported(7, Tone::Waiting)))],
+        now,
+    );
+    assert!(!peer.cache.has_live(url), "a report is not a lookup");
+    assert_eq!(
+        peer.cache.by_url(url).map(|pr| pr.title.clone()),
+        Some("Reported".into()),
+        "with nothing better, the report still answers"
+    );
+
+    let mut read = reported(7, Tone::Ready);
+    read.title = "Read".into();
+    peer.cache.seed(input("feature"), read, now);
+    // Reported again after the read: fresher, but without checks.
+    peer.cache.report(
+        &view,
+        vec![(input("feature"), Some(reported(7, Tone::Waiting)))],
+        now + Duration::from_secs(5),
+    );
+    assert!(peer.cache.has_live(url));
+    assert_eq!(
+        peer.cache.by_url(url).map(|pr| pr.title.clone()),
+        Some("Read".into())
+    );
+
+    // A fresher report that it merged is news the read cannot have yet.
+    peer.cache.report(
+        &view,
+        vec![(input("feature"), Some(reported(7, Tone::Merged)))],
+        now + Duration::from_secs(10),
+    );
+    assert_eq!(
+        peer.cache.by_url(url).map(|pr| pr.state),
+        Some(State::Merged)
+    );
+}

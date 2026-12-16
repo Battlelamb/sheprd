@@ -169,7 +169,7 @@ show_network_quality = false
 # always get whole rows. Also under Settings > General.
 smooth_scroll = true
 # Resting width of vertical scrollbar thumbs in logical pixels (2–12).
-# Hovering or dragging doubles the width up to 12. Config only.
+# On hover or drag, 6 expands to 11. Other widths double up to 12. Config only.
 scrollbar_width = 6
 # Hover and grab area for vertical scrollbars in logical pixels (8–48).
 # Always fits the hover thumb plus its 2 px inset. Excludes terminal panes.

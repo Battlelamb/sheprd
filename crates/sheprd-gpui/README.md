@@ -971,12 +971,12 @@ scrollbar_width = 6        # Resting width, 2–12
 scrollbar_grab_width = 24  # Hover and drag area, 8–48 (default 16)
 ```
 
-The thumb defaults to 6 pixels and doubles in width on hover or drag, up to
-12 pixels. Increase `scrollbar_grab_width` to make it easier to catch without
-changing its appearance. The grab area always covers at least the expanded
-thumb and its 2-pixel outer margin. This applies to chat, orchestrator,
-review and Settings. Terminal scrollbars keep a one-column grab area to
-preserve text selection. Update notes display only the resting thumb.
+The default thumb widens from 6 to 11 pixels on hover or drag. Other resting
+widths double up to 12 pixels. Increase `scrollbar_grab_width` to make the thumb
+easier to catch without changing its appearance. The grab area always covers
+at least the expanded thumb and its 2-pixel outer margin. This applies to
+chat, orchestrator, review and Settings. Terminal scrollbars keep a one-column
+grab area to preserve text selection. Update notes display only the resting thumb.
 
 Settings opens a separate, reusable native window with **Appearance, Fonts,
 Indicators, Sound, Notifications, Integrations, Plugins, Code, and General** in

@@ -174,6 +174,51 @@ fn slash_escape_dismisses_even_on_an_empty_filtered_tab_and_resets_filter(cx: &m
 }
 
 #[gpui::test]
+fn slash_empty_filtered_tab_consumes_enter_and_long_form_uses_tab_hints(cx: &mut TestAppContext) {
+    hold_many_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, with_commands_and_skills(), cx);
+
+    cx.simulate_input("/");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-completion-action-enter").is_some());
+    assert!(cx.debug_bounds("chat-completion-action-tab").is_none());
+
+    // Filter to Skills, then type a command-only query so the tab is empty.
+    click(cx, "chat-completions-tab-skills");
+    poll(&view, &program, cx);
+    cx.simulate_input("goal");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-completions-empty").is_some());
+
+    // Pressing Enter or Tab while the empty filtered popover is open must not submit `/goal`.
+    cx.simulate_keystrokes("enter tab");
+    poll(&view, &program, cx);
+    assert_eq!(draft(&view, cx), "/goal");
+    assert!(cx.debug_bounds("chat-completions").is_some());
+    assert!(cx.debug_bounds("chat-completions-empty").is_some());
+
+    // In long form, Enter on an empty filtered tab still inserts a newline, and matching rows
+    // advertise Tab instead of Enter.
+    click(cx, "chat-long-form");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-completions-empty").is_some());
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert_eq!(draft(&view, cx), "/goal\n");
+
+    let field = view.read_with(cx, |v, _| {
+        v.chats.pane("w1:p1").unwrap().composer.clone().unwrap()
+    });
+    field.update(cx, |field, cx| field.clear(cx));
+    cx.simulate_input("/");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-completion-action-tab").is_some());
+    assert!(cx.debug_bounds("chat-completion-action-enter").is_none());
+}
+
+#[gpui::test]
 fn slash_keyboard_scrolls_long_filtered_and_all_lists(cx: &mut TestAppContext) {
     hold_many_shortcuts(cx);
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
@@ -192,13 +237,41 @@ fn slash_keyboard_scrolls_long_filtered_and_all_lists(cx: &mut TestAppContext) {
 
     cx.simulate_input("/");
     poll(&view, &program, cx);
+
+    // First verify All view scrolling across category headings (25 commands + 6 shortcuts + 3 skills).
+    for _ in 0..25 {
+        cx.simulate_keystrokes("down");
+    }
+    poll(&view, &program, cx);
+    let rows = cx.debug_bounds("chat-completions-rows").unwrap();
+    let first_shortcut = cx.debug_bounds("chat-shortcut-completion-0").unwrap();
+    assert!(
+        rows.contains(&first_shortcut.center()),
+        "All view shortcut row out of view: {rows:?} vs {first_shortcut:?}"
+    );
+
+    for _ in 0..7 {
+        cx.simulate_keystrokes("down");
+    }
+    poll(&view, &program, cx);
+    let rows = cx.debug_bounds("chat-completions-rows").unwrap();
+    let second_skill = cx.debug_bounds("chat-skill-1").unwrap();
+    assert!(
+        rows.contains(&second_skill.center()),
+        "All view skill row out of view: {rows:?} vs {second_skill:?}"
+    );
+
+    // Then verify filtered Commands view scrolling without section headings.
     click(cx, "chat-completions-tab-commands");
     poll(&view, &program, cx);
     for _ in 0..18 {
         cx.simulate_keystrokes("down");
     }
     poll(&view, &program, cx);
-    let popover = cx.debug_bounds("chat-completions").unwrap();
+    let rows = cx.debug_bounds("chat-completions-rows").unwrap();
     let row = cx.debug_bounds("chat-completion-18").unwrap();
-    assert!(popover.contains(&row.center()), "{popover:?} vs {row:?}");
+    assert!(
+        rows.contains(&row.center()),
+        "Filtered view row out of view: {rows:?} vs {row:?}"
+    );
 }

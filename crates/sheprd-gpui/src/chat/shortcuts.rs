@@ -730,15 +730,21 @@ impl SheprdWindow {
         let rows = pane.palette_rows(&list.shortcuts, resume, cx);
         if rows.is_empty() {
             if !browser
-                && key == "escape"
                 && !pane
                     .inline_palette_all(&list.shortcuts, resume, cx)
                     .is_empty()
             {
-                pane.palette.dismissed = true;
-                pane.palette.inline_category = None;
-                cx.notify();
-                return true;
+                return match key {
+                    "escape" => {
+                        pane.palette.dismissed = true;
+                        pane.palette.inline_category = None;
+                        cx.notify();
+                        true
+                    }
+                    "enter" if !pane.long_form.open => true,
+                    "tab" => true,
+                    _ => false,
+                };
             }
             return browser;
         }

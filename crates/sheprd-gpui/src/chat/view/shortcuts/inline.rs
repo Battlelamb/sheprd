@@ -241,6 +241,7 @@ impl SheprdWindow {
                     .child(
                         div()
                             .id("chat-shortcuts-rows")
+                            .debug_selector(|| "chat-completions-rows".into())
                             .min_h_0()
                             .flex()
                             .flex_col()

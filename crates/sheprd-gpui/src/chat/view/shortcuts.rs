@@ -242,14 +242,35 @@ impl SheprdWindow {
         } else {
             Some(match row {
                 Completion::Shortcut(_) if sends_shortcut => {
-                    fl!("chat-shortcuts-palette-action-send")
+                    if chat.long_form.open {
+                        (
+                            "chat-completion-action-tab",
+                            fl!("chat-shortcuts-palette-action-tab-send"),
+                        )
+                    } else {
+                        (
+                            "chat-completion-action-enter",
+                            fl!("chat-shortcuts-palette-action-send"),
+                        )
+                    }
                 }
                 Completion::Shortcut(_) | Completion::Command(_) => {
-                    fl!("chat-shortcuts-palette-action-insert")
+                    if chat.long_form.open {
+                        (
+                            "chat-completion-action-tab",
+                            fl!("chat-shortcuts-palette-action-tab-insert"),
+                        )
+                    } else {
+                        (
+                            "chat-completion-action-enter",
+                            fl!("chat-shortcuts-palette-action-insert"),
+                        )
+                    }
                 }
-                Completion::Resume | Completion::Suggestions | Completion::Model(_) => {
-                    fl!("chat-shortcuts-palette-action-open")
-                }
+                Completion::Resume | Completion::Suggestions | Completion::Model(_) => (
+                    "chat-completion-action-open",
+                    fl!("chat-shortcuts-palette-action-open"),
+                ),
             })
         };
         let trailing = if disabled || inline_action.is_some() {
@@ -334,9 +355,10 @@ impl SheprdWindow {
                         }),
                 )
             })
-            .when_some(inline_action, |row, action| {
+            .when_some(inline_action, |row, (action_selector, action)| {
                 row.child(
                     div()
+                        .debug_selector(move || action_selector.into())
                         .flex_none()
                         .px(px(6.))
                         .py(px(1.))

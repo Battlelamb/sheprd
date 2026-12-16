@@ -296,6 +296,11 @@ impl PtyHost for WindowsPtyHost {
         Ok(Box::new(WindowsPtyReader(dup)))
     }
 
+    fn try_clone_writer(&self) -> Result<Box<dyn Write + Send>> {
+        let dup = self.input_write.try_clone()?;
+        Ok(Box::new(dup))
+    }
+
     fn read_output(&mut self, buf: &mut [u8]) -> Result<usize> {
         loop {
             match self.output_read.read(buf) {

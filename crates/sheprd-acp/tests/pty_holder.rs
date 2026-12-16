@@ -322,11 +322,11 @@ fn pty_holder_survives_daemon_disconnect_and_preserves_state_and_scrollback() {
 
     let mut holder = HolderGuard::spawn(&paths, &id, &boot, &root_cwd, 80, 24, &["/bin/sh"]);
 
-    // 1. First client (simulating the original daemon) mutates shell state and prints output.
+    // 1. First client (simulating the original daemon) mutates shell state, sets title + OSC 7577, and prints output.
     let mut client1 = TestClient::connect(&holder.socket_path);
     let original_pid = client1.hello.pid;
     let setup_cmd = format!(
-        "export SHEPRD_SURVIVE=alive_after_reconnect; cd '{}'; printf 'BEFORE_DAEMON_KILL_MARKER\\n'\n",
+        "export SHEPRD_SURVIVE=alive_after_reconnect; cd '{}'; printf 'TOK=%s\\n' \"$OSC7577_TOKEN\"\n",
         sub_cwd_real.display()
     );
     client1.send(&DaemonToHolder::Input {
@@ -334,6 +334,31 @@ fn pty_holder_survives_daemon_disconnect_and_preserves_state_and_scrollback() {
     });
 
     let mut seen = Vec::new();
+    let mut token = None;
+    let deadline = Instant::now() + WAIT_LIMIT;
+    while Instant::now() < deadline && token.is_none() {
+        if let Some(HolderToDaemon::Output { bytes, .. }) = client1.read() {
+            seen.extend_from_slice(&bytes);
+            for line in String::from_utf8_lossy(&seen).lines() {
+                if let Some(rest) = line.strip_prefix("TOK=") {
+                    let cleaned = rest.trim();
+                    if cleaned.len() >= 22 && !cleaned.contains('$') {
+                        token = Some(cleaned.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let token = token.expect("shell should receive OSC7577_TOKEN");
+
+    let argv_b64 = STANDARD.encode("my-resumed-app");
+    let valid_resume = sign_osc7577(&format!("pid=77:time=900:argv={argv_b64}"), &token);
+    let emit_cmd =
+        format!("printf '\\033]2;survive-title\\007{valid_resume}BEFORE_DAEMON_KILL_MARKER\\n'\n");
+    client1.send(&DaemonToHolder::Input {
+        bytes: emit_cmd.into_bytes(),
+    });
+
     let deadline = Instant::now() + WAIT_LIMIT;
     while Instant::now() < deadline {
         if let Some(HolderToDaemon::Output { bytes, .. }) = client1.read() {
@@ -356,6 +381,22 @@ fn pty_holder_survives_daemon_disconnect_and_preserves_state_and_scrollback() {
     let mut client2 = TestClient::connect(&holder.socket_path);
     assert_eq!(client2.hello.pid, original_pid);
     assert!(client2.hello.ring_seq > 0);
+
+    // Reconnecting client must receive retained title + OSC 7577 resume metadata right after HolderHello.
+    let retained = match client2.read() {
+        Some(HolderToDaemon::Meta(meta)) => meta,
+        other => panic!("expected retained Meta snapshot on reconnect, got {other:?}"),
+    };
+    assert_eq!(retained.title.as_deref(), Some("survive-title"));
+    assert_eq!(
+        retained.osc7577,
+        Some(ResumeReport::Set(ResumeCommand {
+            argv: vec!["my-resumed-app".to_owned()],
+            cwd: None,
+            pid: 77,
+            time: 900,
+        }))
+    );
 
     // Request prior scrollback from disk ring-log.
     let scrollback = client2.read_scrollback(65536);

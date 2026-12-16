@@ -4,7 +4,11 @@
 //! Windows uses ConPTY (`pty/windows.rs` + `pty/windows/conpty.rs`), sharing
 //! the detached `pty-holder` and `holder_protocol` wire framing unchanged.
 
-use std::{ffi::OsString, io::Read, path::PathBuf};
+use std::{
+    ffi::OsString,
+    io::{Read, Write},
+    path::PathBuf,
+};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sheprd_daemon::holder_protocol::Process;
@@ -68,11 +72,16 @@ pub(crate) trait PtyHost: Send {
     /// dedicated reader thread can stream bytes without locking writes/resizes.
     fn try_clone_reader(&self) -> Result<Box<dyn Read + Send>>;
 
+    /// Clones a blocking writer handle over the PTY input stream so a dedicated
+    /// writer thread can absorb large pastes without stalling the holder loop.
+    fn try_clone_writer(&self) -> Result<Box<dyn Write + Send>>;
+
     /// Reads raw bytes emitted by the PTY child (`Ok(0)` on clean EOF).
     #[allow(dead_code)]
     fn read_output(&mut self, buf: &mut [u8]) -> Result<usize>;
 
     /// Writes raw user input or terminal replies into the PTY child.
+    #[allow(dead_code)]
     fn write_input(&mut self, bytes: &[u8]) -> Result<()>;
 
     /// Updates the PTY window geometry (`TIOCSWINSZ` on Unix, ConPTY resize on Windows).
@@ -139,6 +148,7 @@ pub(crate) fn osc7577_token_is_valid(token: &str) -> bool {
 
 /// Resolves the effective `OSC7577_TOKEN` for a spawn configuration, keeping a
 /// caller-provided valid token or generating a fresh random one.
+#[cfg_attr(not(any(unix, windows, test)), allow(dead_code))]
 pub(crate) fn resolve_osc7577_token(requested: Option<String>) -> String {
     requested
         .filter(|token| osc7577_token_is_valid(token))

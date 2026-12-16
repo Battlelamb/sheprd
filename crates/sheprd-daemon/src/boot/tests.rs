@@ -85,3 +85,116 @@ fn error_preserves_sources_and_diagnostics() {
     let schema_err = Error::NewerSchema { found: 9, known: 1 };
     assert!(schema_err.to_string().contains('9'));
 }
+
+#[test]
+fn volatile_boot_id_reuses_valid_existing_value_without_writing() {
+    use std::cell::Cell;
+
+    assert_eq!(WINDOWS_VOLATILE_ENV_KEY, "Volatile Environment");
+    assert_eq!(WINDOWS_BOOT_ID_VALUE, "SHEPRD_BOOT_ID");
+
+    let writes = Cell::new(0usize);
+    let id = resolve_volatile_boot_id(
+        || Ok(Some("  win-boot-1234\r\n".to_owned())),
+        |_| {
+            writes.set(writes.get() + 1);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(id.as_str(), "win-boot-1234");
+    assert_eq!(writes.get(), 0);
+}
+
+#[test]
+fn volatile_boot_id_creates_and_persists_when_missing_or_corrupt() {
+    use std::cell::RefCell;
+
+    let store: RefCell<Option<String>> = RefCell::new(None);
+    let created = resolve_volatile_boot_id(
+        || Ok(store.borrow().clone()),
+        |value| {
+            *store.borrow_mut() = Some(value.to_owned());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(store.borrow().as_deref(), Some(created.as_str()));
+
+    // A second call returns the persisted boot ID unchanged.
+    let reused = resolve_volatile_boot_id(
+        || Ok(store.borrow().clone()),
+        |_| panic!("should not rewrite a valid volatile boot id"),
+    )
+    .unwrap();
+    assert_eq!(reused, created);
+
+    // A corrupted/whitespace value is replaced with a fresh valid boot ID.
+    *store.borrow_mut() = Some("   bad value with spaces\x00".to_owned());
+    let healed = resolve_volatile_boot_id(
+        || Ok(store.borrow().clone()),
+        |value| {
+            *store.borrow_mut() = Some(value.to_owned());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_ne!(healed, created);
+    assert_eq!(store.borrow().as_deref(), Some(healed.as_str()));
+}
+
+#[test]
+fn volatile_boot_id_converges_when_concurrent_writer_wins_race() {
+    use std::cell::Cell;
+
+    let read_calls = Cell::new(0usize);
+    let written = std::cell::RefCell::new(String::new());
+    let winner = "550e8400-e29b-41d4-a716-446655440000";
+
+    let resolved = resolve_volatile_boot_id(
+        || {
+            let n = read_calls.get();
+            read_calls.set(n + 1);
+            if n == 0 {
+                Ok(None)
+            } else {
+                Ok(Some(winner.to_owned()))
+            }
+        },
+        |value| {
+            *written.borrow_mut() = value.to_owned();
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    assert_ne!(written.borrow().as_str(), winner);
+    assert_eq!(resolved.as_str(), winner);
+}
+
+#[test]
+fn volatile_boot_id_propagates_read_and_write_errors() {
+    let read_err = resolve_volatile_boot_id(
+        || {
+            Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "access denied",
+            )))
+        },
+        |_| panic!("must not write after a hard read failure"),
+    )
+    .unwrap_err();
+    assert!(read_err.to_string().contains("access denied"));
+
+    let write_err = resolve_volatile_boot_id(
+        || Ok(None),
+        |_| {
+            Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "readonly key",
+            )))
+        },
+    )
+    .unwrap_err();
+    assert!(write_err.to_string().contains("readonly key"));
+}

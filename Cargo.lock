@@ -12183,6 +12183,7 @@ dependencies = [
  "crossterm",
  "image",
  "nix 0.32.0",
+ "percent-encoding",
  "ratatui",
  "rustix",
  "serde",
@@ -12198,6 +12199,7 @@ dependencies = [
  "sheprd-memory",
  "sheprd-mods",
  "sheprd-t3",
+ "sheprd-terminal",
  "sheprd-tmux",
  "sheprd-traces",
  "sysinfo 0.39.6",
@@ -12207,6 +12209,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

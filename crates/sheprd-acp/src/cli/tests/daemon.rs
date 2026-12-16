@@ -46,5 +46,41 @@ fn daemon_subcommands_parse_cleanly() {
         parse(args(&["daemon", "uninstall-service"])).unwrap(),
         Parsed::Daemon(Command::UninstallService)
     );
+    assert_eq!(
+        parse(args(&["daemon", "shell-init", "powershell"])).unwrap(),
+        Parsed::Daemon(Command::ShellInit(
+            crate::daemon::shell_init::ShellKind::PowerShell
+        ))
+    );
+    assert_eq!(
+        parse(args(&["daemon", "shell-init", "pwsh"])).unwrap(),
+        Parsed::Daemon(Command::ShellInit(
+            crate::daemon::shell_init::ShellKind::PowerShell
+        ))
+    );
+    assert_eq!(
+        parse(args(&["daemon", "shell-init", "bash"])).unwrap(),
+        Parsed::Daemon(Command::ShellInit(
+            crate::daemon::shell_init::ShellKind::Bash
+        ))
+    );
+    assert_eq!(
+        parse(args(&["daemon", "shell-init", "zsh"])).unwrap(),
+        Parsed::Daemon(Command::ShellInit(
+            crate::daemon::shell_init::ShellKind::Zsh
+        ))
+    );
+    assert_eq!(
+        parse(args(&["daemon", "shell-init", "fish"])).unwrap(),
+        Parsed::Daemon(Command::ShellInit(
+            crate::daemon::shell_init::ShellKind::Fish
+        ))
+    );
+    assert!(parse(args(&["daemon", "shell-init"])).is_err());
+    assert!(parse(args(&["daemon", "shell-init", "cmd"])).is_err());
+    assert_eq!(
+        parse(args(&["daemon", "shell-init", "--help"])).unwrap(),
+        Parsed::Help
+    );
     assert_eq!(parse(args(&["daemon", "--help"])).unwrap(), Parsed::Help);
 }

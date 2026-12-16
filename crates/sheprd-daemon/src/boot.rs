@@ -128,56 +128,96 @@ fn detect_boot_id() -> Result<BootId> {
     )
 }
 
+/// Windows registry subkey under `HKCU` cleared automatically by the OS on
+/// user logoff or reboot.
+pub const WINDOWS_VOLATILE_ENV_KEY: &str = "Volatile Environment";
+/// Registry value name under [`WINDOWS_VOLATILE_ENV_KEY`] holding the current
+/// Windows logon/boot session [`BootId`].
+pub const WINDOWS_BOOT_ID_VALUE: &str = "SHEPRD_BOOT_ID";
+
+/// Pure state machine behind Windows `HKCU\Volatile Environment\SHEPRD_BOOT_ID`
+/// resolution (compiled on every platform so Linux/macOS CI exercises all
+/// missing, corrupt, error, and concurrent-writer paths).
+#[cfg(any(windows, test))]
+pub(crate) fn resolve_volatile_boot_id(
+    mut read: impl FnMut() -> Result<Option<String>>,
+    mut write: impl FnMut(&str) -> Result<()>,
+) -> Result<BootId> {
+    if let Some(existing) = read()?
+        && let Ok(boot_id) = BootId::new(existing)
+    {
+        return Ok(boot_id);
+    }
+
+    let generated = BootId::random();
+    write(generated.as_str())?;
+
+    // Re-read once so concurrent processes starting right after Windows logon
+    // converge on the value that won the registry write race.
+    if let Ok(Some(stored)) = read()
+        && let Ok(boot_id) = BootId::new(stored)
+    {
+        return Ok(boot_id);
+    }
+    Ok(generated)
+}
+
 #[cfg(windows)]
 fn detect_boot_id() -> Result<BootId> {
     boot_id_in(windows_registry::CURRENT_USER)
 }
 
 #[cfg(windows)]
-const VOLATILE_ENV_KEY: &str = "Volatile Environment";
-#[cfg(windows)]
-const BOOT_ID_VALUE: &str = "SHEPRD_BOOT_ID";
-
-#[cfg(windows)]
 fn boot_id_in(root: &windows_registry::Key) -> Result<BootId> {
-    match root
-        .open(VOLATILE_ENV_KEY)
-        .and_then(|key| key.get_string(BOOT_ID_VALUE))
-    {
-        Ok(existing) => {
-            if let Ok(boot_id) = BootId::new(existing) {
-                return Ok(boot_id);
-            }
-        }
-        Err(error) if is_registry_missing(&error) => {}
-        Err(source) => {
-            return Err(Error::Registry {
+    resolve_volatile_boot_id(
+        || match root
+            .open(WINDOWS_VOLATILE_ENV_KEY)
+            .and_then(|key| key.get_string(WINDOWS_BOOT_ID_VALUE))
+        {
+            Ok(existing) => Ok(Some(existing)),
+            Err(error) if is_registry_missing_or_corrupt(&error) => Ok(None),
+            Err(source) => Err(Error::Registry {
                 operation: "read",
                 source,
-            });
-        }
-    }
-
-    let generated = BootId::random();
-    let key = root
-        .create(VOLATILE_ENV_KEY)
-        .map_err(|source| Error::Registry {
-            operation: "create",
-            source,
-        })?;
-    key.set_string(BOOT_ID_VALUE, generated.as_str())
-        .map_err(|source| Error::Registry {
-            operation: "write",
-            source,
-        })?;
-    Ok(generated)
+            }),
+        },
+        |value| {
+            // Request `REG_OPTION_VOLATILE` when creating so the key is never
+            // persisted across OS reboots if `Volatile Environment` is absent.
+            let key = root
+                .options()
+                .read()
+                .write()
+                .create()
+                .volatile()
+                .open(WINDOWS_VOLATILE_ENV_KEY)
+                .map_err(|source| Error::Registry {
+                    operation: "create",
+                    source,
+                })?;
+            key.set_string(WINDOWS_BOOT_ID_VALUE, value)
+                .map_err(|source| Error::Registry {
+                    operation: "write",
+                    source,
+                })
+        },
+    )
 }
 
 #[cfg(windows)]
-fn is_registry_missing(error: &windows_result::Error) -> bool {
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
-    windows_result::WIN32_ERROR::from_error(error)
-        .is_some_and(|code| [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].contains(&code.0))
+fn is_registry_missing_or_corrupt(error: &windows_result::Error) -> bool {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_INVALID_DATA, ERROR_PATH_NOT_FOUND, ERROR_UNSUPPORTED_TYPE,
+    };
+    windows_result::WIN32_ERROR::from_error(error).is_some_and(|code| {
+        [
+            ERROR_FILE_NOT_FOUND,
+            ERROR_PATH_NOT_FOUND,
+            ERROR_INVALID_DATA,
+            ERROR_UNSUPPORTED_TYPE,
+        ]
+        .contains(&code.0)
+    })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

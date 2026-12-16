@@ -113,7 +113,7 @@ impl PtyLauncher for ProcessPtyLauncher {
             .arg(spec.terminal_id.as_str())
             .arg("--socket")
             .arg(&spec.socket_path)
-            .arg("--scrollback")
+            .arg("--scrollback-dir")
             .arg(&spec.scrollback_dir)
             .arg("--boot-id")
             .arg(spec.boot_id.as_str())
@@ -135,10 +135,7 @@ impl PtyLauncher for ProcessPtyLauncher {
         if !spec.argv.is_empty() {
             command.arg("--").args(&spec.argv);
         }
-        detach_process_group(&mut command);
-        let _child = command
-            .spawn()
-            .map_err(|source| Error::PtyLaunch { source })?;
+        let _child = spawn_detached(&mut command).map_err(|source| Error::PtyLaunch { source })?;
         wait_and_connect_holder(&spec.socket_path, HOLDER_CONNECT_TIMEOUT)
     }
 
@@ -152,14 +149,7 @@ impl PtyLauncher for ProcessPtyLauncher {
 pub(crate) fn probe_holder_socket(socket_path: &Path) -> Result<Option<AttachedHolder>> {
     let connection = match Connection::connect(socket_path, Duration::from_millis(300)) {
         Ok(connection) => connection,
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) =>
-        {
-            return Ok(None);
-        }
+        Err(error) if is_endpoint_unavailable(&error) => return Ok(None),
         Err(error) => return Err(Error::Io(error)),
     };
     AttachedHolder::from_connection(connection).map(Some)
@@ -183,9 +173,28 @@ pub(crate) fn wait_and_connect_holder(
                     socket_path.display()
                 )));
             }
+            Err(Error::Io(ref err)) if is_pipe_busy(err) && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(15));
+            }
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Returns `true` when `error` indicates a local socket or Windows named pipe
+/// has no live listener accepting connections.
+pub(crate) fn is_endpoint_unavailable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::BrokenPipe
+    )
+}
+
+/// Returns `true` when `error` is Windows `ERROR_PIPE_BUSY` (`231`), indicating
+/// all named-pipe instances are momentarily occupied during a reconnect race.
+pub(crate) fn is_pipe_busy(error: &io::Error) -> bool {
+    const WINDOWS_ERROR_PIPE_BUSY: i32 = 231;
+    error.raw_os_error() == Some(WINDOWS_ERROR_PIPE_BUSY)
 }
 
 type ScrollbackWaiter = Arc<Mutex<Option<Sender<Result<Vec<u8>>>>>>;
@@ -350,6 +359,19 @@ impl HolderHandle {
     }
 }
 
+/// Windows `CreateProcessW` creation flags for fully detached background
+/// holders and workers: new process group, no inherited console, breakaway from
+/// the parent's Job Object (so stopping/upgrading the daemon or Task Scheduler
+/// job never kills live shells or chats), and no console window.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) const WINDOWS_DETACHED_FLAGS: u32 =
+    0x0000_0200 | 0x0000_0008 | 0x0100_0000 | 0x0800_0000;
+
+/// Fallback Windows creation flags used when the parent's Job Object disallows
+/// `CREATE_BREAKAWAY_FROM_JOB` (`ERROR_ACCESS_DENIED`).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) const WINDOWS_DETACHED_FALLBACK_FLAGS: u32 = 0x0000_0200 | 0x0000_0008 | 0x0800_0000;
+
 /// Puts `command` in its own detached process group/session so killing or
 /// upgrading `sheprd-acp daemon` never terminates the child.
 pub(crate) fn detach_process_group(command: &mut std::process::Command) {
@@ -359,11 +381,36 @@ pub(crate) fn detach_process_group(command: &mut std::process::Command) {
     }
     #[cfg(windows)]
     {
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        std::os::windows::process::CommandExt::creation_flags(
-            command,
-            CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
-        );
+        std::os::windows::process::CommandExt::creation_flags(command, WINDOWS_DETACHED_FLAGS);
+    }
+}
+
+/// Spawns `command` detached from the parent process group / Windows Job Object.
+///
+/// On Windows, first spawns with [`WINDOWS_DETACHED_FLAGS`] (including
+/// `CREATE_BREAKAWAY_FROM_JOB`). If the parent runs inside a restricted Job
+/// Object that denies breakaway (`ERROR_ACCESS_DENIED`), retries once with
+/// [`WINDOWS_DETACHED_FALLBACK_FLAGS`].
+pub(crate) fn spawn_detached(
+    command: &mut std::process::Command,
+) -> io::Result<std::process::Child> {
+    detach_process_group(command);
+    #[cfg(windows)]
+    {
+        match command.spawn() {
+            Ok(child) => Ok(child),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                std::os::windows::process::CommandExt::creation_flags(
+                    command,
+                    WINDOWS_DETACHED_FALLBACK_FLAGS,
+                );
+                command.spawn()
+            }
+            Err(error) => Err(error),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        command.spawn()
     }
 }

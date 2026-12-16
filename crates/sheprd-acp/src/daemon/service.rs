@@ -1,5 +1,8 @@
 //! Stream 0 blocking client, daemon auto-start, `status`/`stop`, and
-//! OS user service management (`systemd --user` on Linux, `launchd` on macOS).
+//! OS user service management (`systemd --user` on Linux, `launchd` on macOS,
+//! Windows Task Scheduler on Windows).
+
+pub(crate) mod windows;
 
 use std::{
     collections::VecDeque,
@@ -21,7 +24,10 @@ use sheprd_daemon::{
     },
 };
 
-use super::{Error, Result, pty::detach_process_group};
+use super::{
+    Error, Result,
+    pty::{is_endpoint_unavailable, spawn_detached},
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const AUTO_START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -31,6 +37,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 pub(crate) struct DaemonClient {
     reader: BufReader<Reader>,
     writer: BufWriter<Writer>,
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     closer: Closer,
     buffered_events: VecDeque<Event>,
 }
@@ -39,10 +46,7 @@ impl DaemonClient {
     /// Connects to `socket_path`, sends `Hello`, and returns `(Welcome, DaemonClient)`.
     pub(crate) fn connect(socket_path: &Path, after_seq: Option<u64>) -> Result<(Welcome, Self)> {
         let connection = Connection::connect(socket_path, CONNECT_TIMEOUT).map_err(|error| {
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) {
+            if is_endpoint_unavailable(&error) {
                 Error::NotRunning
             } else {
                 Error::Io(error)
@@ -103,7 +107,7 @@ impl DaemonClient {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn next_event(&mut self, timeout: Duration) -> Result<Option<Event>> {
         if let Some(event) = self.buffered_events.pop_front() {
             return Ok(Some(event));
@@ -134,7 +138,7 @@ impl DaemonClient {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn close(self) {
         self.closer.close();
     }
@@ -158,8 +162,7 @@ pub(crate) fn ensure_running(paths: &DaemonPaths) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    detach_process_group(&mut command);
-    let _child = command.spawn()?;
+    let _child = spawn_detached(&mut command)?;
 
     let deadline = Instant::now() + AUTO_START_TIMEOUT;
     while Instant::now() < deadline {
@@ -247,6 +250,13 @@ fn print_human_status(paths: &DaemonPaths, info: &DaemonInfoSnapshot) {
             revival.completed, revival.total, revival.failed
         );
     }
+    #[cfg(windows)]
+    if windows::windows_service_installed(paths.root()) {
+        println!(
+            "  service:   Windows logon task \"{}\" (installed)",
+            windows::WINDOWS_TASK_NAME
+        );
+    }
 }
 
 /// Implements `sheprd-acp daemon stop`, gracefully shutting down the daemon
@@ -295,16 +305,16 @@ pub(crate) fn stop_daemon(paths: &DaemonPaths) -> Result<()> {
 // User Service Management (systemd --user on Linux, launchd on macOS)
 // -----------------------------------------------------------------------------
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 pub(crate) const SYSTEMD_UNIT_NAME: &str = "sheprd-daemon.service";
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 pub(crate) const LAUNCHD_LABEL: &str = "com.sheprd.daemon";
 
 /// Renders the Linux `systemd --user` unit file for `sheprd-acp daemon`.
 ///
 /// Uses `KillMode=process` so stopping or restarting the daemon leaves detached
 /// `pty-holder` and chat worker processes running uninterrupted.
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 pub(crate) fn render_systemd_unit(exe: &Path) -> String {
     let quoted = systemd_quote_path(exe);
     format!(
@@ -324,7 +334,7 @@ pub(crate) fn render_systemd_unit(exe: &Path) -> String {
     )
 }
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 fn systemd_quote_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
@@ -335,7 +345,7 @@ fn systemd_quote_path(path: &Path) -> String {
 ///
 /// Sets `AbandonProcessGroup = true` so detached `pty-holder` and chat worker
 /// processes survive daemon upgrades and restarts.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 pub(crate) fn render_launchd_plist(exe: &Path) -> String {
     let escaped = xml_escape(&exe.to_string_lossy());
     format!(
@@ -363,8 +373,7 @@ pub(crate) fn render_launchd_plist(exe: &Path) -> String {
     )
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
-fn xml_escape(input: &str) -> String {
+pub(super) fn xml_escape(input: &str) -> String {
     input
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -373,7 +382,7 @@ fn xml_escape(input: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 pub(crate) fn systemd_unit_path(config_dir: &Path) -> PathBuf {
     config_dir
         .join("systemd")
@@ -381,7 +390,7 @@ pub(crate) fn systemd_unit_path(config_dir: &Path) -> PathBuf {
         .join(SYSTEMD_UNIT_NAME)
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 pub(crate) fn launchd_plist_path(home_dir: &Path) -> PathBuf {
     home_dir
         .join("Library")
@@ -428,7 +437,11 @@ pub(crate) fn install_service() -> Result<()> {
         println!("Installed and started {}", plist_path.display());
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        windows::install_windows_service()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         Err(Error::ServiceUnsupportedPlatform)
     }
@@ -473,14 +486,18 @@ pub(crate) fn uninstall_service() -> Result<()> {
         println!("Removed {}", plist_path.display());
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        windows::uninstall_windows_service()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         Err(Error::ServiceUnsupportedPlatform)
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn run_service_cmd(command: &'static str, args: &[&str]) -> Result<()> {
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(super) fn run_service_cmd(command: &'static str, args: &[&str]) -> Result<()> {
     let output = sheprd_client::new_command(command).args(args).output()?;
     if output.status.success() {
         return Ok(());

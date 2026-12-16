@@ -11,6 +11,7 @@ use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 mod daemon;
 mod display;
 mod library;
+mod pty;
 mod session_helpers;
 mod traces;
 
@@ -118,6 +119,13 @@ pub(crate) enum Parsed {
     SteerPop(crate::steer_hook::PopOptions),
     /// Install or remove this host's hook-based steering integration.
     SteerInstall(crate::steer_hook::InstallOptions),
+    /// Detached native PTY holder serving one shell over `private_endpoint`.
+    PtyHolder(crate::pty::HolderOptions),
+    /// Internal Unix session-leader exec shim for `pty-holder`.
+    PtyExec {
+        program: OsString,
+        args: Vec<OsString>,
+    },
     Help,
     Version,
 }
@@ -246,7 +254,7 @@ Usage:
                          (Sheprd runs this over SSH for remote chats)
   sheprd-acp multiplex    Carry many chats' connections over stdin and stdout
                          at once (Sheprd runs this over one SSH channel)
-  sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service]
+  sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service | shell-init powershell|bash|zsh|fish]
                         Run or manage the native Sheprd session daemon.
   sheprd-acp display list [--json]
                         List this host's desktop displays and ADB Android devices.
@@ -270,6 +278,11 @@ Usage:
   sheprd-acp observe codex|claude SESSION_ID PID START_TICKS [--pane ID]
                         Render the existing Linux agent over stdin/stdout.
                         Starts no agent; input stays in its original terminal.
+  sheprd-acp pty-holder --id ID [--state-dir DIR] [--socket PATH]
+                        [--scrollback-dir DIR] [--cwd DIR] [--cols N] [--rows N]
+                        [--boot-id ID] [--env KEY=VAL]... [-- COMMAND [ARGS...]]
+                        Run a detached PTY holder owning one shell and its
+                        rotating disk scrollback ring-log.
   sheprd-acp pod [status | groups | plan PATH [SYMBOL] | staged] [--json]
                         Enable Virtual pods in Settings → Labs first.
                         List automatic pods or recent activity across hosts,
@@ -559,6 +572,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("observe") => {
             args.next();
             return observe(args);
+        }
+        Some(crate::pty::HOLDER_SUBCOMMAND) => {
+            args.next();
+            return pty::parse_holder(args);
+        }
+        Some(crate::pty::EXEC_SUBCOMMAND) => {
+            args.next();
+            return pty::parse_exec(args);
         }
         _ => {}
     }

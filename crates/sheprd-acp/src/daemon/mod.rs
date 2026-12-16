@@ -10,6 +10,7 @@ pub(crate) mod revival;
 pub(crate) mod rpc;
 pub(crate) mod server;
 pub(crate) mod service;
+pub(crate) mod shell_init;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -33,6 +34,7 @@ pub(crate) enum Command {
     },
     InstallService,
     UninstallService,
+    ShellInit(shell_init::ShellKind),
 }
 
 /// Executes a `sheprd-acp daemon` CLI command.
@@ -75,6 +77,10 @@ pub(crate) fn run(command: Command) -> anyhow::Result<()> {
         }
         Command::UninstallService => {
             service::uninstall_service()?;
+            Ok(())
+        }
+        Command::ShellInit(shell) => {
+            print!("{}", shell_init::render(shell));
             Ok(())
         }
     }

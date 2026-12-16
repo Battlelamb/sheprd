@@ -304,6 +304,7 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     fn wait_for<'a>(&self, state: MutexGuard<'a, State>, time: Duration) -> MutexGuard<'a, State> {
         self.changed
             .wait_timeout(state, time)
@@ -352,7 +353,7 @@ impl V3Mux {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn client() -> Self {
         let mut streams = HashMap::new();
         streams.insert(0, Entry::default());
@@ -381,7 +382,7 @@ impl V3Mux {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn wait_hello(&self, timeout: Duration) -> Result<Hello> {
         let deadline = Instant::now() + timeout;
         let mut state = self.shared.lock();
@@ -400,7 +401,7 @@ impl V3Mux {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn open(&self, target: OpenTarget) -> Result<V3Stream> {
         let mut state = self.shared.lock();
         if state.ended.is_some() {

@@ -30,7 +30,10 @@ use sheprd_chat_protocol::{
 use sheprd_client::private_endpoint::{Closer, Connection, Writer};
 use sheprd_daemon::protocol::{RunState, ThreadId};
 
-use super::{Error, Result, pty::detach_process_group};
+use super::{
+    Error, Result,
+    pty::{is_endpoint_unavailable, is_pipe_busy, spawn_detached},
+};
 
 const CHAT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const CHAT_WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -44,7 +47,7 @@ pub(crate) struct SpawnChatSpec {
     pub agent: Agent,
     pub adapter: u32,
     pub resume_session_id: Option<String>,
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub title: Option<String>,
 }
 
@@ -122,11 +125,8 @@ impl ChatLauncher for ProcessChatLauncher {
                 .arg(spec.thread_id.to_string());
         }
         command.arg(spec.agent.name());
-        detach_process_group(&mut command);
 
-        let child = command
-            .spawn()
-            .map_err(|source| Error::ChatLaunch { source })?;
+        let child = spawn_detached(&mut command).map_err(|source| Error::ChatLaunch { source })?;
         let pid = child.id();
 
         let address = self
@@ -153,14 +153,7 @@ impl ChatLauncher for ProcessChatLauncher {
                 pid: None,
                 connection,
             })),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) =>
-            {
-                Ok(None)
-            }
+            Err(error) if is_endpoint_unavailable(&error) => Ok(None),
             Err(error) => Err(Error::Io(error)),
         }
     }
@@ -170,7 +163,11 @@ impl ChatLauncher for ProcessChatLauncher {
         if let Some(pid) = pid {
             let _ = super::lock::send_sigterm(pid);
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        if let Some(pid) = pid {
+            crate::pty::windows::terminate_pid(pid);
+        }
+        #[cfg(not(any(unix, windows)))]
         let _ = pid;
     }
 }
@@ -181,10 +178,8 @@ fn wait_for_chat_socket(address: &Path, timeout: Duration) -> Result<Connection>
         match Connection::connect(address, Duration::from_millis(300)) {
             Ok(connection) => return Ok(connection),
             Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) && Instant::now() < deadline =>
+                if (is_endpoint_unavailable(&error) || is_pipe_busy(&error))
+                    && Instant::now() < deadline =>
             {
                 thread::sleep(Duration::from_millis(20));
             }

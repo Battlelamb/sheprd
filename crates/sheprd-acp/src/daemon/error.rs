@@ -46,7 +46,10 @@ pub enum Error {
         status: Option<i32>,
         stderr: String,
     },
-    #[cfg_attr(any(target_os = "linux", target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(
+        any(target_os = "linux", target_os = "macos", windows),
+        allow(dead_code)
+    )]
     #[error("user service installation is not supported on this platform yet")]
     ServiceUnsupportedPlatform,
     #[error("timed out waiting for `sheprd-acp daemon` to become ready")]

@@ -48,6 +48,8 @@ pub enum Error {
     NoEndpointDir,
     #[error(transparent)]
     Observe(#[from] crate::observe::Error),
+    #[error(transparent)]
+    Pty(#[from] crate::pty::Error),
     #[error("could not hold the chat's automatic recovery while it switches agents")]
     RecoveryHold(#[source] sheprd_core_client::Error),
     #[error("session is already being resumed or cannot be locked")]

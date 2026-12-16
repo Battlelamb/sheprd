@@ -30,7 +30,7 @@ pub use checkout::Checkout;
 pub use error::{Error, Result};
 pub use location::{path, path_in};
 pub use model::{Added, Entry, Index, KINDS, Kind, New, Scope};
-pub use safety::Unsafe;
+pub use safety::{Unsafe, check as check_text};
 pub use store::{
     MAX_DETAILS, MAX_ENTRIES, MAX_LIMIT, MAX_NAME, MAX_PINNED, MAX_TEXT, Memory, SCHEMA_VERSION,
     validate,

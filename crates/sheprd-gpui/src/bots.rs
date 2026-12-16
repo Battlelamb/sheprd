@@ -1,27 +1,37 @@
 //! The Bots activity panel uses the same locked host store as the phone API.
 //! Never execute shared turns in the workspace or show them in owner history.
 
+mod coordinator;
 mod render;
+mod render_coordinator;
+#[cfg(test)]
+mod tests;
 
 use crate::{
-    SheprdWindow, chat::brief::Brief, multiline_input::MultilineInput, sidebar::ActivityPanel,
+    SheprdWindow, chat::brief::Brief, core_terminals::Purpose, multiline_input::MultilineInput,
+    sidebar::ActivityPanel, window::Flash,
 };
 use gpui::*;
+use sheprd_bots::{BotSlug, ItemStatus, default_bots_root, preamble};
+use sheprd_chat_protocol::Agent;
 use sheprd_remote_control::{
     bots::{self, Backend, Chat, Owner, Profile, View as BotView},
     control,
 };
+use std::{collections::HashMap, path::PathBuf};
 use uuid::Uuid;
 
 #[derive(Clone, PartialEq)]
 struct Destination {
     scope: crate::browser::Scope,
     workspace: String,
-    folder: std::path::PathBuf,
+    folder: PathBuf,
 }
 
 #[derive(Default)]
 pub(crate) struct State {
+    mode: coordinator::PanelMode,
+    coordinator: coordinator::CoordinatorState,
     inputs: Vec<Entity<MultilineInput>>,
     data: BotView,
     backend: Backend,
@@ -52,7 +62,7 @@ enum Action {
     Agent(&'static str),
     CurrentFolder,
     Backend(Backend),
-    PickAcpAgent(sheprd_chat_protocol::Agent),
+    PickAcpAgent(Agent),
     SaveProviderKey,
     ClearProviderKey,
     Cancel,
@@ -140,7 +150,11 @@ fn format_command_tokens(tokens: &[String]) -> String {
 
 impl SheprdWindow {
     pub(crate) fn ensure_bots(&mut self, cx: &mut Context<Self>) {
-        if self.activity_section() != Some(ActivityPanel::Bots) || !self.bots.inputs.is_empty() {
+        if self.activity_section() != Some(ActivityPanel::Bots) {
+            return;
+        }
+        self.ensure_coordinator_bots(cx);
+        if !self.bots.inputs.is_empty() {
             return;
         }
         for _ in 0..=PROVIDER_KEY {
@@ -150,7 +164,9 @@ impl SheprdWindow {
                 input
             }));
         }
-        self.bot_action(Action::List, cx);
+        if !crate::demo::active() {
+            self.bot_action(Action::List, cx);
+        }
     }
 
     // Match start_chat_here, including kept workspaces and a terminal that
@@ -183,7 +199,7 @@ impl SheprdWindow {
             if pane.workspace_id != workspace {
                 return None;
             }
-            std::path::PathBuf::from(pane.foreground_cwd.as_ref().or(pane.cwd.as_ref())?)
+            PathBuf::from(pane.foreground_cwd.as_ref().or(pane.cwd.as_ref())?)
         };
         folder.is_absolute().then_some(Destination {
             scope,
@@ -487,7 +503,7 @@ impl SheprdWindow {
     }
 
     fn bot_agent(&mut self, name: &str, folder: &str, prompt: String, cx: &mut Context<Self>) {
-        let Ok(agent) = name.parse::<sheprd_chat_protocol::Agent>() else {
+        let Ok(agent) = name.parse::<Agent>() else {
             self.bots.error = Some("Choose an installed agent ID.".into());
             return;
         };
@@ -530,27 +546,344 @@ impl SheprdWindow {
         })
         .detach();
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::{format_command_tokens, parse_command_tokens};
+    fn new_bot_input(&self, cx: &mut Context<Self>) -> Entity<MultilineInput> {
+        cx.new(|cx| {
+            let mut input = MultilineInput::new(cx);
+            input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            input
+        })
+    }
 
-    #[test]
-    fn command_tokens_handle_quotes_and_spaces() {
-        assert_eq!(
-            parse_command_tokens("my-acp --mode \"text only\" --flag"),
-            vec!["my-acp", "--mode", "text only", "--flag"]
+    fn ensure_coordinator_bots(&mut self, cx: &mut Context<Self>) {
+        if self.bots.coordinator.inputs.is_none() {
+            self.bots.coordinator.inputs = Some(coordinator::CoordinatorInputs {
+                new_name: self.new_bot_input(cx),
+                new_slug: self.new_bot_input(cx),
+                new_soul: self.new_bot_input(cx),
+                new_item_title: self.new_bot_input(cx),
+                soul_editor: self.new_bot_input(cx),
+                memory_editor: self.new_bot_input(cx),
+                add_repo_path: self.new_bot_input(cx),
+                reply_inputs: HashMap::new(),
+            });
+            self.bots.coordinator.new_agent = Agent::Claude.name().to_owned();
+        }
+        if crate::demo::active() {
+            self.bots.coordinator.set_demo_mode(true);
+            return;
+        }
+        if !self.bots.coordinator.loaded && self.bots.coordinator.pending.is_none() {
+            self.coordinator_action(coordinator::CoordinatorAction::Refresh, cx);
+        }
+    }
+
+    fn set_bot_panel_mode(&mut self, mode: coordinator::PanelMode, cx: &mut Context<Self>) {
+        if self.bots.mode == mode {
+            return;
+        }
+        self.bots.mode = mode;
+        if mode == coordinator::PanelMode::Coordinator {
+            self.ensure_coordinator_bots(cx);
+        }
+        cx.notify();
+    }
+
+    fn sync_detail_editors(&mut self, sync_docs: bool, cx: &mut Context<Self>) {
+        let Some(detail) = self.bots.coordinator.detail.clone() else {
+            return;
+        };
+        let needs_ids: Vec<i64> = detail
+            .items
+            .iter()
+            .filter(|i| i.status == ItemStatus::NeedsYou)
+            .map(|i| i.number)
+            .collect();
+        let missing: Vec<i64> = self
+            .bots
+            .coordinator
+            .inputs
+            .as_ref()
+            .map(|inputs| {
+                needs_ids
+                    .iter()
+                    .copied()
+                    .filter(|n| !inputs.reply_inputs.contains_key(n))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let created: Vec<_> = missing
+            .into_iter()
+            .map(|n| (n, self.new_bot_input(cx)))
+            .collect();
+        if let Some(inputs) = &mut self.bots.coordinator.inputs {
+            inputs.reply_inputs.extend(created);
+            inputs.reply_inputs.retain(|n, _| needs_ids.contains(n));
+            if sync_docs {
+                inputs
+                    .soul_editor
+                    .update(cx, |v, cx| v.set_text_quiet(&detail.soul, cx));
+                inputs
+                    .memory_editor
+                    .update(cx, |v, cx| v.set_text_quiet(&detail.memory, cx));
+            }
+        }
+    }
+
+    fn coord_open_home_chat(&mut self, extra_prompt: Option<String>, cx: &mut Context<Self>) {
+        let Some(detail) = self.bots.coordinator.detail.clone() else {
+            return;
+        };
+        if self
+            .bots
+            .coordinator
+            .begin_op(coordinator::PendingOp::OpeningHomeChat)
+            != coordinator::BeginOutcome::Started
+        {
+            return;
+        }
+        cx.notify();
+        let agent = detail
+            .config
+            .agent
+            .parse::<Agent>()
+            .ok()
+            .or_else(|| {
+                let offered = self.chat_agents();
+                offered
+                    .iter()
+                    .copied()
+                    .find(|a| *a == Agent::Claude)
+                    .or_else(|| offered.first().copied())
+            })
+            .unwrap_or(Agent::Claude);
+        let first_run = detail.config.home_thread_id.is_none() && detail.items.is_empty();
+        let mut prompt =
+            preamble::build_preamble(&detail.config, &detail.soul, &detail.memory, first_run);
+        if let Some(extra) = extra_prompt {
+            prompt.push_str("\n\n");
+            prompt.push_str(&extra);
+        }
+        let home_path = detail.home_path.clone();
+        let bot_name = detail.config.name.clone();
+        let work = cx
+            .background_executor()
+            .spawn(async move { Brief::write(&prompt, None) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.bots.coordinator.pending = None;
+                match result {
+                    Ok(brief) => {
+                        this.launch_coordinator_chat(agent, &bot_name, home_path, brief, cx);
+                    }
+                    Err(err) => this.bots.coordinator.finish_error(err.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn launch_coordinator_chat(
+        &mut self,
+        agent: Agent,
+        bot_name: &str,
+        home_path: PathBuf,
+        brief: Brief,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.chat_route(), Some(crate::chat::Route::Local))
+            && let Some((scope, workspace)) = self.browser_key()
+            && scope.is_local()
+        {
+            let fallback_brief = brief.clone();
+            self.chats.brief = Some(brief);
+            let started = self.start_core_chat_tab(
+                agent,
+                Purpose::Tab {
+                    focus: true,
+                    scope,
+                    workspace,
+                    group: None,
+                },
+                Some(home_path.clone()),
+                None,
+                cx,
+            );
+            self.chats.brief = None;
+            if started.is_ok() {
+                self.show_flash(
+                    Flash::success(format!(
+                        "Opened {bot_name} Home Chat in {}",
+                        home_path.display()
+                    )),
+                    cx,
+                );
+                return;
+            }
+            self.start_chat_with_brief(agent, fallback_brief, cx);
+            return;
+        }
+        self.start_chat_with_brief(agent, brief, cx);
+        self.show_flash(
+            Flash::hint(format!(
+                "Started {bot_name} chat (home folder: {})",
+                home_path.display()
+            )),
+            cx,
         );
-        let original = vec![
-            "my-acp".to_owned(),
-            "don't".to_owned(),
-            "say \"hi\"".to_owned(),
-            r"a\b".to_owned(),
-            "two words".to_owned(),
-            "--flag".to_owned(),
-        ];
-        let formatted = format_command_tokens(&original);
-        assert_eq!(parse_command_tokens(&formatted), original);
+    }
+
+    fn coord_refresh(&mut self, cx: &mut Context<Self>) {
+        if self
+            .bots
+            .coordinator
+            .begin_op(coordinator::PendingOp::LoadingList)
+            != coordinator::BeginOutcome::Started
+        {
+            return;
+        }
+        cx.notify();
+        let now = coordinator::now_epoch_secs();
+        let job = cx
+            .background_executor()
+            .spawn(async move { coordinator::load_bot_summaries_in(&default_bots_root()?, now) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(summaries) => {
+                    let next = this.bots.coordinator.apply_list(summaries);
+                    cx.notify();
+                    if let Some(slug) = next {
+                        this.coord_load_bot(slug, true, cx);
+                    }
+                }
+                Err(err) => {
+                    this.bots.coordinator.finish_error(err.to_string());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn coord_load_bot(&mut self, slug: BotSlug, sync_docs: bool, cx: &mut Context<Self>) {
+        if self
+            .bots
+            .coordinator
+            .begin_op(coordinator::PendingOp::LoadingBot(slug.clone()))
+            != coordinator::BeginOutcome::Started
+        {
+            return;
+        }
+        self.bots.coordinator.creating = false;
+        self.bots.coordinator.confirm_delete = false;
+        self.bots.coordinator.selected = Some(slug.clone());
+        cx.notify();
+        let job = cx
+            .background_executor()
+            .spawn(async move { coordinator::load_bot_detail_in(&default_bots_root()?, &slug) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(detail) => {
+                        this.bots.coordinator.apply_detail(detail);
+                        this.sync_detail_editors(sync_docs, cx);
+                    }
+                    Err(err) => this.bots.coordinator.finish_error(err.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn coord_create_bot(&mut self, cx: &mut Context<Self>) {
+        let Some(inputs) = &self.bots.coordinator.inputs else {
+            return;
+        };
+        let name = inputs.new_name.read(cx).text().trim().to_owned();
+        let raw_slug = inputs.new_slug.read(cx).text().trim().to_owned();
+        let soul = inputs.new_soul.read(cx).text().to_owned();
+        let agent = self.bots.coordinator.new_agent.clone();
+        let slug = match coordinator::resolve_new_bot_slug(&name, &raw_slug) {
+            Ok(slug) => slug,
+            Err(err) => {
+                self.bots.coordinator.error = Some(err.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        if self
+            .bots
+            .coordinator
+            .begin_op(coordinator::PendingOp::CreatingBot)
+            != coordinator::BeginOutcome::Started
+        {
+            return;
+        }
+        cx.notify();
+        let now = coordinator::now_epoch_secs();
+        let job = cx.background_executor().spawn(async move {
+            coordinator::create_bot_in(&default_bots_root()?, &name, slug, &agent, Some(&soul), now)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(detail) => {
+                        this.bots.coordinator.apply_detail(detail);
+                        this.bots.coordinator.tab = coordinator::CoordinatorTab::Home;
+                        if let Some(inputs) = &this.bots.coordinator.inputs {
+                            inputs.new_name.update(cx, |v, cx| v.clear(cx));
+                            inputs.new_slug.update(cx, |v, cx| v.clear(cx));
+                            inputs.new_soul.update(cx, |v, cx| v.clear(cx));
+                        }
+                        this.sync_detail_editors(true, cx);
+                    }
+                    Err(err) => this.bots.coordinator.finish_error(err.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn coord_delete_bot(&mut self, cx: &mut Context<Self>) {
+        let Some(slug) = self.bots.coordinator.selected.clone() else {
+            return;
+        };
+        if self
+            .bots
+            .coordinator
+            .begin_op(coordinator::PendingOp::DeletingBot(slug.clone()))
+            != coordinator::BeginOutcome::Started
+        {
+            return;
+        }
+        cx.notify();
+        let deleted = slug.clone();
+        let job = cx
+            .background_executor()
+            .spawn(async move { coordinator::delete_bot_in(&default_bots_root()?, &slug) });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    let next = this.bots.coordinator.apply_deleted(&deleted);
+                    cx.notify();
+                    if let Some(next_slug) = next {
+                        this.coord_load_bot(next_slug, true, cx);
+                    }
+                }
+                Err(err) => {
+                    this.bots.coordinator.finish_error(err.to_string());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }

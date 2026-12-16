@@ -12188,6 +12188,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
@@ -12254,11 +12255,14 @@ dependencies = [
  "sha2 0.11.3",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-memory",
  "sheprd-remote-control",
  "sheprd-tmux",
+ "sheprd-traces",
  "sheprd-usage",
  "sysinfo 0.39.6",
  "tempfile",
@@ -12291,6 +12295,22 @@ dependencies = [
  "serde_json",
  "sheprd-protocol",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sheprd-bots"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.38",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sheprd-memory",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "uuid",
 ]
 
 [[package]]
@@ -12536,6 +12556,7 @@ dependencies = [
  "sheprd-announcements",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-commands",
@@ -12968,6 +12989,7 @@ dependencies = [
  "sheprd-apns",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",

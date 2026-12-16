@@ -65,6 +65,8 @@ pub enum Error {
         names = crate::steer_hook::Target::NAMES
     )]
     InvalidSteerTarget(String),
+    #[error("`{0}` is not a valid bot slug")]
+    InvalidBotSlug(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -106,6 +108,10 @@ pub(crate) enum Parsed {
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
     /// Serve right-sidebar panel tools for a chat endpoint over MCP on stdio.
     RailMcp(sheprd_chat_protocol::EndpointId),
+    /// Serve coordinator-bot tools over MCP on stdio.
+    BotMcp(crate::bot_mcp::Options),
+    /// Print a coordinator bot's system preamble to stdout.
+    BotPreamble(crate::bot_mcp::PreambleOptions),
     Gateway(String),
     /// Pop any pending hook-steered prompts from the active chat endpoint.
     SteerPop(crate::steer_hook::PopOptions),
@@ -306,6 +312,11 @@ Usage:
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
+  sheprd-acp bot-mcp --bot SLUG [--root DIR]
+                        Serve coordinator bot SLUG's home and work store over
+                        MCP on stdin/stdout (uses SHEPRD_BOTS_ROOT if set).
+  sheprd-acp bot-preamble --bot SLUG [--root DIR] [--first-run]
+                        Print coordinator bot SLUG's system preamble to stdout.
   sheprd-acp steer-pop [--format antigravity|claude|copilot|gemini|plain] [--endpoint ID] [--session-id ID]
                         Pop pending steered prompts from SHEPRD_CHAT_ENDPOINT
                         for the active agent session and print hook output.
@@ -497,6 +508,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some(crate::rail_mcp::COMMAND) => {
             args.next();
             return crate::rail_mcp::parse(args).map(Parsed::RailMcp);
+        }
+        Some(crate::bot_mcp::COMMAND) => {
+            args.next();
+            return crate::bot_mcp::parse(args);
+        }
+        Some(crate::bot_mcp::PREAMBLE_COMMAND) => {
+            args.next();
+            return crate::bot_mcp::parse_preamble(args);
         }
         Some(crate::steer_hook::POP_COMMAND) => {
             args.next();

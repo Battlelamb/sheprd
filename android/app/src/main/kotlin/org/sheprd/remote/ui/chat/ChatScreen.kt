@@ -23,9 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
@@ -510,6 +512,83 @@ fun ChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
+            val hasActivityPanel = transcript?.hasActivityPanel == true
+            val overflowActions = buildList {
+                if (terminal != null) {
+                    add(
+                        ChatBarAction(
+                            label = "Open terminal",
+                            menuIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
+                            toolbarButton = {
+                                IconButton(onClick = { onOpenTerm(key, terminal.title) }) {
+                                    Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
+                                }
+                            },
+                            onClick = { onOpenTerm(key, terminal.title) },
+                        ),
+                    )
+                }
+                if (meta.devices.isNotEmpty()) {
+                    val count = meta.devices.size
+                    add(
+                        ChatBarAction(
+                            label = "Devices ($count)",
+                            menuIcon = { DeviceCount(count) },
+                            toolbarButton = {
+                                IconButton(onClick = { showDevices = true }) {
+                                    DeviceCount(count)
+                                }
+                            },
+                            onClick = { showDevices = true },
+                        ),
+                    )
+                }
+                if (activeMachine != null) {
+                    add(
+                        ChatBarAction(
+                            label = if (showLiveMachine) "Hide ${activeMachine.name}" else "Show ${activeMachine.name}",
+                            menuIcon = {
+                                Icon(
+                                    if (activeMachine.isAndroid) Icons.Default.Smartphone else Icons.Default.Computer,
+                                    contentDescription = null,
+                                )
+                            },
+                            toolbarButton = {
+                                LiveMachineToolbarAction(
+                                    machine = activeMachine,
+                                    active = showLiveMachine,
+                                    onClick = { showLiveMachine = !showLiveMachine },
+                                )
+                            },
+                            onClick = { showLiveMachine = !showLiveMachine },
+                        ),
+                    )
+                }
+                if (flatItems.isNotEmpty()) {
+                    add(
+                        ChatBarAction(
+                            label = if (promptsOnly) "Show all messages" else "Prompts only",
+                            menuIcon = {
+                                Icon(
+                                    Icons.Default.FilterList,
+                                    contentDescription = null,
+                                    tint = if (promptsOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            toolbarButton = {
+                                IconButton(onClick = { promptsOnly = !promptsOnly }) {
+                                    Icon(
+                                        Icons.Default.FilterList,
+                                        contentDescription = "Prompts only",
+                                        tint = if (promptsOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = { promptsOnly = !promptsOnly },
+                        ),
+                    )
+                }
+            }
             ChatTopBar(
                 title = title,
                 promptOpen = showPromptPanel.takeIf { titlePrompt != null },
@@ -531,39 +610,15 @@ fun ChatScreen(
                 onOpenSession = { showSessionSheet = true }.takeIf { transcript != null && terminal == null },
                 isFavorite = isFavorite,
                 onToggleFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
+                overflowActions = overflowActions,
+                pinnedActionCount = (if (hasActivityPanel) 1 else 0) + 1,
                 belowBar = {
                     workspace?.let {
                         org.sheprd.remote.ui.github.LinkedIssue(fleet, key.device, it, onOpenIssue)
                     }
                 },
                 actions = {
-                    if (terminal != null) {
-                        IconButton(onClick = { onOpenTerm(key, terminal.title) }) {
-                            Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
-                        }
-                    }
-                    if (meta.devices.isNotEmpty()) {
-                        IconButton(onClick = { showDevices = true }) {
-                            DeviceCount(meta.devices.size)
-                        }
-                    }
-                    if (activeMachine != null) {
-                        LiveMachineToolbarAction(
-                            machine = activeMachine,
-                            active = showLiveMachine,
-                            onClick = { showLiveMachine = !showLiveMachine },
-                        )
-                    }
-                    if (flatItems.isNotEmpty()) {
-                        IconButton(onClick = { promptsOnly = !promptsOnly }) {
-                            Icon(
-                                Icons.Default.FilterList,
-                                contentDescription = "Prompts only",
-                                tint = if (promptsOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (transcript?.hasActivityPanel == true) {
+                    if (hasActivityPanel) {
                         IconButton(onClick = { showActivityPanel = true }) {
                             Icon(Icons.Default.Layers, contentDescription = "Agent activity panel")
                         }

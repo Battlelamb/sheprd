@@ -94,9 +94,10 @@ internal fun PromptTitle(
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 )
-                // Open, the panel's session row says it.
-                if (!open && (subtitle.isNotEmpty() || answering || running > 0)) {
-                    ChatRibbonSubtitle(subtitle = subtitle, answering = answering, running = running)
+                // Open, the panel's session row replaces the subtitle, while live work indicators stay visible.
+                val shownSubtitle = if (open) "" else subtitle
+                if (shownSubtitle.isNotEmpty() || answering || running > 0) {
+                    ChatRibbonSubtitle(subtitle = shownSubtitle, answering = answering, running = running)
                 }
             }
             Icon(
@@ -187,7 +188,7 @@ private fun ChatRibbonSubtitle(subtitle: String, answering: Boolean, running: In
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
     ) {
-        if (answering) WorkingOrbit(size = Tokens.Icon.badge)
+        if (answering) WorkingOrbit(size = Tokens.Icon.badge, modifier = Modifier.testTag("chat-working-orbit"))
         if (subtitle.isNotEmpty()) {
             Text(
                 subtitle,

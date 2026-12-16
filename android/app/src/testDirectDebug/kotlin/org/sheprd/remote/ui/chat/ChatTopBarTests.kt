@@ -2,9 +2,12 @@ package org.sheprd.remote.ui.chat
 
 import android.app.Application
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -12,13 +15,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -135,6 +141,95 @@ class ChatTopBarTests {
 
         workspacePill.performClick()
         assertEquals(workspace, openedWorkspace)
+    }
+
+    @Test fun narrowBarFoldsOverflowActionsToKeepWorkspaceReadable() {
+        val workspace = Home.Workspace("w1", "sheprd-mobile-workspace", cwd = "/project")
+        var devicesOpened = 0
+        var displayToggled = 0
+        var filterToggled = 0
+        val extras = listOf(
+            ChatBarAction(
+                label = "Devices (2)",
+                menuIcon = { Icon(Icons.Default.Smartphone, contentDescription = null) },
+                toolbarButton = { IconButton(onClick = { devicesOpened += 1 }) { Icon(Icons.Default.Smartphone, contentDescription = "Devices") } },
+                onClick = { devicesOpened += 1 },
+            ),
+            ChatBarAction(
+                label = "Show studio",
+                menuIcon = { Icon(Icons.Default.Computer, contentDescription = null) },
+                toolbarButton = { IconButton(onClick = { displayToggled += 1 }) { Icon(Icons.Default.Computer, contentDescription = "Show studio") } },
+                onClick = { displayToggled += 1 },
+            ),
+            ChatBarAction(
+                label = "Prompts only",
+                menuIcon = { Icon(Icons.Default.FilterList, contentDescription = null) },
+                toolbarButton = { IconButton(onClick = { filterToggled += 1 }) { Icon(Icons.Default.FilterList, contentDescription = "Prompts only") } },
+                onClick = { filterToggled += 1 },
+            ),
+        )
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                Surface(modifier = Modifier.width(320.dp)) {
+                    ChatTopBar(
+                        title = "Narrow chat prompt",
+                        promptOpen = false,
+                        onTogglePrompt = {},
+                        answering = false,
+                        running = 0,
+                        workspace = workspace,
+                        onOpenWorkspace = {},
+                        onBack = {},
+                        overflowActions = extras,
+                        pinnedActionCount = 2,
+                    ) {
+                        IconButton(onClick = {}) { Icon(Icons.Default.Layers, contentDescription = "Activity") }
+                        IconButton(onClick = {}) { Icon(Icons.Default.Tune, contentDescription = "Session") }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("chat-workspace-pill")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(100.dp)
+        compose.onNodeWithTag("chat-bar-more").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Devices (2)").assertIsDisplayed().performClick()
+        assertEquals(1, devicesOpened)
+        assertEquals(0, displayToggled)
+        assertEquals(0, filterToggled)
+    }
+
+    @Test fun expandedPromptKeepsLiveWorkIndicatorsVisible() {
+        var expanded by mutableStateOf(false)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                Surface {
+                    ChatTopBar(
+                        title = "Fix the flaky test",
+                        promptOpen = expanded,
+                        onTogglePrompt = { expanded = !expanded },
+                        answering = true,
+                        running = 2,
+                        workspace = Home.Workspace("w1", "sheprd", cwd = "/project"),
+                        onOpenWorkspace = {},
+                        onBack = {},
+                        subtitle = "Claude · Opus 5.5 · Default",
+                    ) {}
+                }
+            }
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("Claude · Opus 5.5 · Default").assertIsDisplayed()
+        compose.onNodeWithTag("chat-working-orbit", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("2 running").assertIsDisplayed()
+
+        compose.onNodeWithTag("chat-prompt-title").performClick()
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals(true, expanded)
+        compose.onNodeWithText("Claude · Opus 5.5 · Default").assertDoesNotExist()
+        compose.onNodeWithTag("chat-working-orbit", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("2 running").assertIsDisplayed()
     }
 
     @Test fun namedChatWithoutWorkspaceHasNoNavigationLink() {

@@ -464,12 +464,12 @@ pub(super) fn handle(bots_root: &Path, action: Owner) -> Result<View> {
 /// user-private endpoint (Unix domain socket on Unix, DACL-verified named pipe
 /// on Windows). Returns `true` only after the chat replies `ServerMessage::Ack`
 /// with `rejected: None`.
+///
+/// Both reads and writes are strictly bounded (via per-I/O timeouts and an
+/// overall deadline watchdog that invokes `Closer::close()` / `CancelIoEx`) so
+/// one stalled Home Chat can never stall background workers or other bots.
 pub fn try_send_live_bot_prompt(home_endpoint_id: Option<&str>, prompt: &str) -> bool {
-    use sheprd_chat_protocol::{
-        ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, ServerMessage,
-        VERSION, endpoint_address, read_frame, write_frame,
-    };
-    use sheprd_client::private_endpoint::Connection;
+    use sheprd_chat_protocol::{EndpointId, endpoint_address};
     use std::time::Duration;
 
     let Some(raw) = home_endpoint_id else {
@@ -481,80 +481,116 @@ pub fn try_send_live_bot_prompt(home_endpoint_id: Option<&str>, prompt: &str) ->
     let Some(address) = endpoint_address(&endpoint) else {
         return false;
     };
-    let timeout = Duration::from_secs(2);
-    let Ok(conn) = Connection::connect(&address, timeout) else {
+    try_send_live_bot_prompt_to_address(&address, prompt, Duration::from_secs(2))
+}
+
+pub(super) fn try_send_live_bot_prompt_to_address(
+    address: &Path,
+    prompt: &str,
+    timeout: std::time::Duration,
+) -> bool {
+    use sheprd_chat_protocol::{
+        ClientKind, ClientMessage, Command, CommandId, REVISION, ServerMessage, VERSION,
+        read_frame, write_frame,
+    };
+    use sheprd_client::private_endpoint::Connection;
+    use std::{sync::mpsc, thread};
+
+    let Ok(conn) = Connection::connect(address, timeout) else {
         return false;
     };
     let Ok((mut reader, mut writer, closer)) = conn.split() else {
         return false;
     };
     let _ = reader.set_timeout(Some(timeout));
+    let _ = writer.set_timeout(Some(timeout));
+    let Ok(watchdog_closer) = closer.try_clone() else {
+        closer.close();
+        return false;
+    };
 
-    let result = (|| {
-        if write_frame(
-            &mut writer,
-            &ClientMessage::Hello {
-                version: VERSION,
-                revision: REVISION,
-                client: ClientKind::Cli,
-                since: None,
-                drafts: false,
-                auth: false,
-                initial_tail: 0,
-                lazy_media: false,
-                viewed: false,
-            },
-        )
-        .is_err()
-        {
-            return false;
-        }
-        let mut got_snapshot = false;
-        for _ in 0..8 {
-            match read_frame::<_, ServerMessage>(&mut reader) {
-                Ok(Some(ServerMessage::Welcome { .. })) => continue,
-                Ok(Some(ServerMessage::Snapshot { transcript, .. })) => {
-                    if transcript.read_only {
-                        return false;
-                    }
-                    got_snapshot = true;
-                    break;
+    let prompt = prompt.to_owned();
+    let (tx, rx) = mpsc::channel();
+    let spawned = thread::Builder::new()
+        .name("sheprd-bot-live-send".to_owned())
+        .spawn(move || {
+            let ok = (|| {
+                if write_frame(
+                    &mut writer,
+                    &ClientMessage::Hello {
+                        version: VERSION,
+                        revision: REVISION,
+                        client: ClientKind::Cli,
+                        since: None,
+                        drafts: false,
+                        auth: false,
+                        initial_tail: 0,
+                        lazy_media: false,
+                        viewed: false,
+                    },
+                )
+                .is_err()
+                {
+                    return false;
                 }
-                _ => return false,
-            }
-        }
-        if !got_snapshot {
-            return false;
-        }
-        let id = CommandId::random();
-        if write_frame(
-            &mut writer,
-            &ClientMessage::Command {
-                id,
-                command: Command::Prompt {
-                    text: prompt.to_owned(),
-                    attachments: Vec::new(),
-                    origin: None,
-                },
-            },
-        )
-        .is_err()
-        {
-            return false;
-        }
-        for _ in 0..16 {
-            match read_frame::<_, ServerMessage>(&mut reader) {
-                Ok(Some(ServerMessage::Ack {
-                    id: ack_id,
-                    rejected,
-                })) if ack_id == id => return rejected.is_none(),
-                Ok(Some(_)) => continue,
-                _ => return false,
-            }
-        }
-        false
-    })();
+                let mut got_snapshot = false;
+                for _ in 0..8 {
+                    match read_frame::<_, ServerMessage>(&mut reader) {
+                        Ok(Some(ServerMessage::Welcome { .. })) => continue,
+                        Ok(Some(ServerMessage::Snapshot { transcript, .. })) => {
+                            if transcript.read_only {
+                                return false;
+                            }
+                            got_snapshot = true;
+                            break;
+                        }
+                        _ => return false,
+                    }
+                }
+                if !got_snapshot {
+                    return false;
+                }
+                let id = CommandId::random();
+                if write_frame(
+                    &mut writer,
+                    &ClientMessage::Command {
+                        id,
+                        command: Command::Prompt {
+                            text: prompt,
+                            attachments: Vec::new(),
+                            origin: None,
+                        },
+                    },
+                )
+                .is_err()
+                {
+                    return false;
+                }
+                for _ in 0..16 {
+                    match read_frame::<_, ServerMessage>(&mut reader) {
+                        Ok(Some(ServerMessage::Ack {
+                            id: ack_id,
+                            rejected,
+                        })) if ack_id == id => return rejected.is_none(),
+                        Ok(Some(_)) => continue,
+                        _ => return false,
+                    }
+                }
+                false
+            })();
+            closer.close();
+            let _ = tx.send(ok);
+        });
+    if spawned.is_err() {
+        watchdog_closer.close();
+        return false;
+    }
 
-    closer.close();
-    result
+    match rx.recv_timeout(timeout.saturating_mul(2)) {
+        Ok(ok) => ok,
+        Err(_) => {
+            watchdog_closer.close();
+            false
+        }
+    }
 }

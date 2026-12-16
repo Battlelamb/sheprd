@@ -870,3 +870,43 @@ async fn http_recipient_rejects_coordinator_ops_and_enforces_body_limits() {
     let (huge_code, _, _) = send(&shared, huge_owner).await;
     assert_eq!(huge_code, StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[test]
+fn live_bot_prompt_send_bounds_stalled_writes_and_reads() {
+    use sheprd_client::private_endpoint::{Listener, release};
+    use std::time::{Duration, Instant};
+
+    let tmp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let address = tmp.path().join("stalled-bot.sock");
+    #[cfg(windows)]
+    let address = std::path::PathBuf::from(format!(
+        r"\\.\pipe\sheprd-bot-stall-test-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+
+    let listener = Listener::bind(&address).unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        // Accept and hold the connection open without reading or writing a byte.
+        let _conn = listener.accept();
+        let _ = done_rx.recv_timeout(Duration::from_secs(5));
+    });
+
+    let huge_prompt = "x".repeat(256 * 1024);
+    let start = Instant::now();
+    let sent = coordinator::try_send_live_bot_prompt_to_address(
+        &address,
+        &huge_prompt,
+        Duration::from_millis(250),
+    );
+    assert!(!sent);
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "live send stalled for {:?}",
+        start.elapsed()
+    );
+    let _ = done_tx.send(());
+    let _ = server.join();
+    release(&address);
+}

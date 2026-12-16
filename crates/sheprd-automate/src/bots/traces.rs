@@ -362,6 +362,7 @@ pub fn collect_bot_chats(
 ///
 /// Absolute paths only match exact/child paths or a verified shared Git common
 /// directory (for worktrees)—they NEVER fall through to basename matching.
+#[cfg(test)]
 pub fn cwd_matches_observed_repo(cwd: &str, observed: &str) -> bool {
     let cwd_common = Checkout::read(Path::new(cwd)).map(|c| c.common_dir);
     let obs_common = if is_absolute_repo_path(observed) {

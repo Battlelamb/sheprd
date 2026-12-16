@@ -449,37 +449,60 @@ fn check_sheprd(args: &[String]) -> Result<(), String> {
     let rest = &args[1..];
     match subcommand {
         "status" => {
-            if let Some(bad) = rest.iter().find(|a| !a.starts_with('-')) {
+            if let Some(bad) = first_positional_verb(rest, &["--window"]) {
                 return Err(format!(
                     "sheprd status does not allow positional argument '{bad}'"
                 ));
             }
             Ok(())
         }
-        "bot" => match rest.first().map(String::as_str) {
-            Some("list" | "ls" | "status" | "show") => Ok(()),
+        "bot" => match first_positional_verb(rest, &[]) {
+            Some("list" | "status" | "waits" | "triggers") => Ok(()),
             Some(verb) => Err(format!("sheprd bot verb '{verb}' is not read-only")),
-            None => Err("sheprd bot requires a read-only verb (list|status|show)".to_owned()),
+            None => {
+                Err("sheprd bot requires a read-only verb (list|status|waits|triggers)".to_owned())
+            }
         },
-        "worktree" => match rest.first().map(String::as_str) {
-            Some("list" | "ls" | "status") => Ok(()),
+        "worktree" => match first_positional_verb(rest, &["--window"]) {
+            None | Some("list" | "groups" | "status") => Ok(()),
             Some(verb) => Err(format!("sheprd worktree verb '{verb}' is not read-only")),
-            None => Err("sheprd worktree requires a read-only verb (list|status)".to_owned()),
         },
-        "memory" => match rest.first().map(String::as_str) {
-            Some("list" | "ls" | "show" | "read" | "search" | "status") => Ok(()),
-            Some(verb) => Err(format!("sheprd memory verb '{verb}' is not read-only")),
-            None => Err("sheprd memory requires a read-only verb".to_owned()),
-        },
-        "suggest" => match rest.first().map(String::as_str) {
-            Some("list" | "ls") => Ok(()),
+        "memory" => {
+            match first_positional_verb(rest, &["--limit", "--hours", "--chars", "--window"]) {
+                None | Some("list" | "search" | "index" | "get" | "recent") => Ok(()),
+                Some(verb) => Err(format!("sheprd memory verb '{verb}' is not read-only")),
+            }
+        }
+        "suggest" => match first_positional_verb(rest, &["--window"]) {
+            None | Some("list" | "show") => Ok(()),
             Some(verb) => Err(format!("sheprd suggest verb '{verb}' is not read-only")),
-            None => Err("sheprd suggest requires a read-only verb (list)".to_owned()),
         },
         other => Err(format!(
             "sheprd subcommand '{other}' is not allowed in read-only look-around"
         )),
     }
+}
+
+/// Find the first positional verb in `args`, skipping flags and their values
+/// when a flag is listed in `value_flags`.
+fn first_positional_verb<'a>(args: &'a [String], value_flags: &[&str]) -> Option<&'a str> {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return args.get(i + 1).map(String::as_str);
+        }
+        if value_flags.contains(&arg) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some(arg);
+    }
+    None
 }
 
 /// Whether proactive look-around is due at `now` (Unix seconds) in host local time.

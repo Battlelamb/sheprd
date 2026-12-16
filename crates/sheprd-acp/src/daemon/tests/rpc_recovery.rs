@@ -373,6 +373,9 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             auto_accept: false,
             prompt: Some("x".repeat(sheprd_chat_protocol::MAX_PROMPT_SIZE + 1)),
             title: None,
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
         })
         .unwrap()
         .result

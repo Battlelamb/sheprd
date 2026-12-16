@@ -22,15 +22,7 @@ impl SheprdWindow {
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        let secondary_only = crate::keymap::secondary(&modifiers)
-            && !modifiers.shift
-            && !modifiers.alt
-            && !modifiers.function
-            && if cfg!(target_os = "macos") {
-                !modifiers.control
-            } else {
-                !modifiers.platform
-            };
+        let secondary_only = modifiers == crate::keymap::secondary_key();
         if modifiers.modified() && !secondary_only {
             return;
         }

@@ -120,6 +120,7 @@ impl RowLayout for Minimal {
         // its own. The pull request's number is all that shows of its badge.
         let teleported = row.badge.as_ref().is_some_and(|badge| badge.teleported);
         let muted = row.badge.as_ref().is_some_and(|badge| badge.muted);
+        let shared = row.badge.as_ref().and_then(|badge| badge.shared.as_ref());
         let read_only = row.badge.as_ref().is_some_and(|badge| badge.read_only);
         let pr = row.badge.as_ref().and_then(|badge| badge.pr.as_ref());
         let mark = (line_height(cx.font) * 0.75).round();
@@ -188,6 +189,12 @@ impl RowLayout for Minimal {
                 line.fixed(
                     mark,
                     parts::first_line(mark, parts::read_only(row.label, mark, theme), cx),
+                )
+            })
+            .when_some(shared, |line, shared| {
+                line.fixed(
+                    mark,
+                    parts::first_line(mark, shared.element(row.label, mark, theme), cx),
                 )
             })
             .when(muted, |line| {

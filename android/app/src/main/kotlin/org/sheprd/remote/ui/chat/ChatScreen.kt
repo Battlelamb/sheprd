@@ -6,12 +6,6 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,11 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarOutline
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
@@ -73,7 +67,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -119,9 +112,7 @@ import org.sheprd.remote.ui.components.JumpToLatestFab
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.AnswerCard
 import org.sheprd.remote.ui.design.ComposerAction
-import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.design.rememberReduceMotion
-import org.sheprd.remote.ui.theme.SheprdColors
 
 private data class ChatScreenMeta(
     val item: ChatItem? = null,
@@ -506,7 +497,9 @@ fun ChatScreen(
     val lastPromptText = remember(transcript?.entries) { ChatTitle.latestPrompt(transcript?.entries.orEmpty()) }
     val titlePrompt = remember(title, lastPromptText) { lastPromptText?.takeIf { ChatTitle.repeats(title, it) } }
     var showPromptPanel by remember(key) { mutableStateOf(false) }
-    LaunchedEffect(titlePrompt == null) { if (titlePrompt == null) showPromptPanel = false }
+    LaunchedEffect(titlePrompt == null, hideSessionRibbon) {
+        if (titlePrompt == null || hideSessionRibbon) showPromptPanel = false
+    }
     var topBarHeight by remember { mutableIntStateOf(0) }
     val reduceMotion = rememberReduceMotion()
     fun revealPrompt(index: Int) {
@@ -519,6 +512,83 @@ fun ChatScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
+            val hasActivityPanel = transcript?.hasActivityPanel == true
+            val overflowActions = buildList {
+                if (terminal != null) {
+                    add(
+                        ChatBarAction(
+                            label = "Open terminal",
+                            menuIcon = { Icon(Icons.Default.Terminal, contentDescription = null) },
+                            toolbarButton = {
+                                IconButton(onClick = { onOpenTerm(key, terminal.title) }) {
+                                    Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
+                                }
+                            },
+                            onClick = { onOpenTerm(key, terminal.title) },
+                        ),
+                    )
+                }
+                if (meta.devices.isNotEmpty()) {
+                    val count = meta.devices.size
+                    add(
+                        ChatBarAction(
+                            label = "Devices ($count)",
+                            menuIcon = { DeviceCount(count) },
+                            toolbarButton = {
+                                IconButton(onClick = { showDevices = true }) {
+                                    DeviceCount(count)
+                                }
+                            },
+                            onClick = { showDevices = true },
+                        ),
+                    )
+                }
+                if (activeMachine != null) {
+                    add(
+                        ChatBarAction(
+                            label = if (showLiveMachine) "Hide ${activeMachine.name}" else "Show ${activeMachine.name}",
+                            menuIcon = {
+                                Icon(
+                                    if (activeMachine.isAndroid) Icons.Default.Smartphone else Icons.Default.Computer,
+                                    contentDescription = null,
+                                )
+                            },
+                            toolbarButton = {
+                                LiveMachineToolbarAction(
+                                    machine = activeMachine,
+                                    active = showLiveMachine,
+                                    onClick = { showLiveMachine = !showLiveMachine },
+                                )
+                            },
+                            onClick = { showLiveMachine = !showLiveMachine },
+                        ),
+                    )
+                }
+                if (flatItems.isNotEmpty()) {
+                    add(
+                        ChatBarAction(
+                            label = if (promptsOnly) "Show all messages" else "Prompts only",
+                            menuIcon = {
+                                Icon(
+                                    Icons.Default.FilterList,
+                                    contentDescription = null,
+                                    tint = if (promptsOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            toolbarButton = {
+                                IconButton(onClick = { promptsOnly = !promptsOnly }) {
+                                    Icon(
+                                        Icons.Default.FilterList,
+                                        contentDescription = "Prompts only",
+                                        tint = if (promptsOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = { promptsOnly = !promptsOnly },
+                        ),
+                    )
+                }
+            }
             ChatTopBar(
                 title = title,
                 promptOpen = showPromptPanel.takeIf { titlePrompt != null },
@@ -529,37 +599,26 @@ fun ChatScreen(
                 answering = transcript?.answering == true,
                 running = transcript?.runningActivities ?: 0,
                 workspace = workspace,
-                onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(key.device, it.id)) },
+                onOpenWorkspace = {
+                    showPromptPanel = false
+                    onOpenWorkspace(WorkspaceKey(key.device, it.id))
+                },
                 onBack = onBack.takeIf { showBack },
                 modifier = Modifier.onSizeChanged { topBarHeight = it.height },
+                subtitle = ribbonLine.orEmpty(),
+                showTitleRibbon = !hideSessionRibbon,
+                onOpenSession = { showSessionSheet = true }.takeIf { transcript != null && terminal == null },
+                isFavorite = isFavorite,
+                onToggleFavorite = ::toggleFavorite.takeIf { favoriteKey != null },
+                overflowActions = overflowActions,
+                pinnedActionCount = (if (hasActivityPanel) 1 else 0) + 1,
+                belowBar = {
+                    workspace?.let {
+                        org.sheprd.remote.ui.github.LinkedIssue(fleet, key.device, it, onOpenIssue)
+                    }
+                },
                 actions = {
-                    if (terminal != null) {
-                        IconButton(onClick = { onOpenTerm(key, terminal.title) }) {
-                            Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
-                        }
-                    }
-                    if (meta.devices.isNotEmpty()) {
-                        IconButton(onClick = { showDevices = true }) {
-                            DeviceCount(meta.devices.size)
-                        }
-                    }
-                    if (activeMachine != null) {
-                        LiveMachineToolbarAction(
-                            machine = activeMachine,
-                            active = showLiveMachine,
-                            onClick = { showLiveMachine = !showLiveMachine },
-                        )
-                    }
-                    if (flatItems.isNotEmpty()) {
-                        IconButton(onClick = { promptsOnly = !promptsOnly }) {
-                            Icon(
-                                Icons.Default.FilterList,
-                                contentDescription = "Prompts only",
-                                tint = if (promptsOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (transcript?.hasActivityPanel == true) {
+                    if (hasActivityPanel) {
                         IconButton(onClick = { showActivityPanel = true }) {
                             Icon(Icons.Default.Layers, contentDescription = "Agent activity panel")
                         }
@@ -571,46 +630,6 @@ fun ChatScreen(
                     )
                 },
             )
-
-            workspace?.let {
-                org.sheprd.remote.ui.github.LinkedIssue(fleet, key.device, it, onOpenIssue)
-            }
-            // Session subtitle ribbon ("Claude Opus · Default")
-            transcript?.let { tr ->
-                val ribbon = ribbonLine.orEmpty()
-                AnimatedVisibility(
-                    visible = !hideSessionRibbon && titlePrompt == null,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth().clickable { if (terminal == null) showSessionSheet = true },
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (tr.answering) WorkingOrbit(size = 11.dp)
-                            Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (tr.runningActivities > 0) {
-                                Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            }
-                            if (favoriteKey != null) {
-                                IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
-                                    Icon(
-                                        if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
-                                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                                        tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             ChatRefreshIndicator(meta.link, chatState.refreshing, chatState.problem.takeIf { transcript != null })
 

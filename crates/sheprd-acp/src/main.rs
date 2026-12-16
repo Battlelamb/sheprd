@@ -11,6 +11,7 @@ mod cli;
 mod codex;
 mod context;
 mod credit;
+mod daemon;
 mod display;
 mod error;
 mod files;
@@ -32,6 +33,7 @@ mod pictures;
 mod pod;
 mod process;
 mod project;
+mod pty;
 mod pull_requests;
 mod rail_mcp;
 mod relay;
@@ -65,6 +67,13 @@ fn main() -> ExitCode {
             println!("sheprd-acp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Ok(cli::Parsed::Daemon(command)) => match daemon::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Display(command)) => match display::run(command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -205,6 +214,14 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Ok(cli::Parsed::PtyHolder(options)) => match pty::run_holder(options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::PtyExec { program, args }) => pty::run_exec(&program, &args),
         #[cfg(feature = "integration-test")]
         Ok(cli::Parsed::Mockup { file, headless }) => {
             mockup_result(mockup::launch(&file, headless))

@@ -194,7 +194,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                         tree.branch.as_deref().unwrap_or("detached"),
                         tree.path
                     );
-                    // A fifth column only on a shared main checkout, so
+                    // A fifth column only on a shared checkout, so
                     // scripts reading four keep working.
                     match &tree.shared_checkout {
                         Some(shared) => format!("{line}\tshared:{shared}"),

@@ -244,7 +244,9 @@ impl SheprdWindow {
                 let caption_parts = caption.and_then(super::viewer::assets::split_caption);
                 let group =
                     SharedString::from(format!("chat-visual-{}-{}", picture.entry.0, picture.part));
+                // GPUI keeps the current GIF frame in the image's element state.
                 let image = img(drawn.texture.clone())
+                    .id(group.clone())
                     .w(px(width))
                     .h(px(height))
                     .max_w_full()

@@ -232,11 +232,11 @@ fn sidebar_layout_draft_survives_other_save_failure(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn browser_skill_general_card_tracks_choice_without_a_source(cx: &mut TestAppContext) {
+fn browser_skill_card_tracks_choice_without_a_source(cx: &mut TestAppContext) {
     cx.update(|cx| cx.set_global(AgentSkill::unasked()));
     let (view, cx) = cx.add_window_view(skill_fixture);
     cx.simulate_resize(size(px(960.), px(1200.)));
-    view.update(cx, |view, _| view.section = Section::General);
+    view.update(cx, |view, _| view.section = Section::Browser);
     for choice in [None, Some(Choice::Installed), Some(Choice::Declined)] {
         cx.update(|window, cx| {
             if let Some(choice) = choice {
@@ -249,11 +249,11 @@ fn browser_skill_general_card_tracks_choice_without_a_source(cx: &mut TestAppCon
             window.draw(cx).clear(cx);
         });
         assert_eq!(
-            cx.debug_bounds("general-browser-skill-install").is_some(),
+            cx.debug_bounds("browser-skill-install").is_some(),
             choice != Some(Choice::Installed)
         );
         assert_eq!(
-            cx.debug_bounds("general-browser-skill-remove").is_some(),
+            cx.debug_bounds("browser-skill-remove").is_some(),
             choice == Some(Choice::Installed)
         );
     }
@@ -263,7 +263,7 @@ fn browser_skill_general_card_tracks_choice_without_a_source(cx: &mut TestAppCon
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let button = cx.debug_bounds("general-browser-skill-install").unwrap();
+    let button = cx.debug_bounds("browser-skill-install").unwrap();
     cx.simulate_click(button.center(), Modifiers::default());
     view.update(cx, |view, cx| {
         assert_eq!(AgentSkill::choice(cx), Some(Choice::Declined));

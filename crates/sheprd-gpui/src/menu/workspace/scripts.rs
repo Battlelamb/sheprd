@@ -166,6 +166,27 @@ impl SheprdWindow {
         })
     }
 
+    /// A newly opened local folder may be another alias. Refresh the
+    /// warning before accepting a click or keypress for the old snapshot.
+    pub(super) fn refresh_removal_folders(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(deletion) = self.menu.deletion.as_ref().filter(|d| d.ready()) else {
+            return false;
+        };
+        if deletion
+            .local_folders
+            .as_ref()
+            .is_none_or(|folders| folders.covers(&self.sessions(self.selected_endpoint)))
+        {
+            return false;
+        }
+        if let Some(deletion) = self.menu.deletion.as_mut() {
+            deletion.archive = crate::worktree_scripts::ArchiveCheck::Unread;
+        }
+        self.read_archive_script(cx);
+        cx.notify();
+        true
+    }
+
     /// Reads the archive script of the checkout the delete dialog names, once
     /// the daemon has named it, so confirming knows whether one runs first.
     pub(in crate::menu) fn read_archive_script(&mut self, cx: &mut Context<Self>) {
@@ -191,6 +212,9 @@ impl SheprdWindow {
             .target
             .as_ref()
             .is_some_and(|target| target.keeper == sheprd_session::Keeper::App);
+        let folders = (!target.is_remote()).then(|| {
+            crate::shared_checkout::LocalFolders::capture(&self.sessions(self.selected_endpoint))
+        });
         let read = cx.background_executor().spawn(async move {
             let cancelled = std::sync::atomic::AtomicBool::new(false);
             let resolved = kept
@@ -201,8 +225,12 @@ impl SheprdWindow {
             let path = resolved
                 .as_ref()
                 .map_or(checkout.as_str(), |checkout| checkout.path.as_str());
-            let config = crate::worktree_scripts::read_config(&target, path, &cancelled)?;
-            Ok::<_, crate::Error>((config, resolved))
+            // Keep alias information even if an unreadable script still
+            // permits the daemon's ordinary deletion dialog.
+            let local =
+                folders.map(|folders| crate::shared_checkout::LocalFolders::resolve(path, folders));
+            let config = crate::worktree_scripts::read_config(&target, path, &cancelled);
+            Ok::<_, crate::Error>((local, config, resolved))
         });
         cx.spawn(async move |this, cx| {
             let result = read.await;
@@ -216,6 +244,10 @@ impl SheprdWindow {
                 if deletion.path.as_deref() == Some(expected.as_str())
                     && matches!(deletion.archive, ArchiveCheck::Reading)
                 {
+                    let result = result.and_then(|(local, config, resolved)| {
+                        deletion.local_folders = local;
+                        config.map(|config| (config, resolved))
+                    });
                     deletion.archive = match result {
                         Ok((config, resolved)) => {
                             if let Some(checkout) = resolved {

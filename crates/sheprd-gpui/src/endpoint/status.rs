@@ -5,7 +5,8 @@ use crate::{LiveState, i18n::fl};
 use sheprd_client::VersionMismatch;
 
 impl Endpoint {
-    pub(super) fn suspended(&self) -> bool {
+    /// Whether its container is suspended, so nothing should dial it.
+    pub(crate) fn suspended(&self) -> bool {
         #[cfg(feature = "container")]
         let suspended = crate::container::lifecycle::suspended(&self.connection.target);
         #[cfg(not(feature = "container"))]

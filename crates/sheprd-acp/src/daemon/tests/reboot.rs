@@ -807,3 +807,179 @@ fn delete_chat_during_reboot_network_wait_never_signals_stale_pre_reboot_pid() {
     client.close();
     daemon.shutdown(ShutdownKind::Graceful);
 }
+
+#[test]
+fn failed_wake_chat_resume_during_reboot_falls_back_to_saved_handoff() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+    let threads_dir = temp.path().join("threads");
+
+    let chat = make_chat(
+        "boot-wake-fail-1",
+        RunState::Working,
+        true,
+        Some("expired-wake-session"),
+        Some("cargo test"),
+        vec!["after wake fallback"],
+    );
+    {
+        let mut writer =
+            sheprd_chat_protocol::thread::file::Writer::open(&threads_dir, &chat.thread_id)
+                .unwrap();
+        let entry = sample_user_entry(1, "Saved context from wake-chat fallback test");
+        writer.append(&[&entry]).unwrap();
+    }
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        store
+            .set_boot_id(&BootId::new("boot-wake-fail-1").unwrap())
+            .unwrap();
+        store.upsert_chat(&chat).unwrap();
+    }
+
+    let net_ready = Arc::new(AtomicBool::new(false));
+    let net_gate = Arc::clone(&net_ready);
+    let revival_cfg = RevivalConfig {
+        auto_continue_on_reboot: true,
+        max_concurrent_spawns: 6,
+        network_max_wait: Duration::from_secs(5),
+        network_initial_backoff: Duration::from_millis(10),
+        network_max_backoff: Duration::from_millis(20),
+        network_probe: Arc::new(move || net_gate.load(Ordering::Acquire)),
+        threads_dir: Some(threads_dir),
+    };
+
+    let pty = FakePtyLauncher::new();
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    chat_launcher
+        .fail_post_welcome_resume_once
+        .store(true, Ordering::Release);
+
+    let mut daemon = DaemonHandle::start(DaemonConfig {
+        paths: paths.clone(),
+        boot_id: BootId::new("boot-wake-fail-2").unwrap(),
+        pty_launcher: pty,
+        chat_launcher: chat_launcher.clone(),
+        revival: revival_cfg,
+        in_process: true,
+    })
+    .unwrap();
+
+    // WakeChat spawns a native-resume worker whose post-Welcome session/load fails!
+    let mut client = connect_client(&paths, None);
+    let wake_reply = client
+        .call(Op::WakeChat {
+            thread_id: chat.thread_id,
+        })
+        .unwrap();
+    assert!(matches!(wake_reply.result, Ok(ReplyBody::Chat(_))));
+
+    // Release network gate: revival must wait for the failed worker to settle,
+    // stop it, and launch a fresh fallback worker with saved handoff history!
+    net_ready.store(true, Ordering::Release);
+    daemon.wait_for_revival();
+
+    let spawns = chat_launcher.spawns.lock().unwrap().clone();
+    assert!(
+        spawns.len() >= 2,
+        "expected failed WakeChat resume followed by fresh handoff fallback spawn, got {}",
+        spawns.len()
+    );
+    let fallback_spec = spawns.last().unwrap().clone();
+    assert_eq!(fallback_spec.resume_session_id, None);
+    thread::sleep(Duration::from_millis(40));
+    let worker = chat_launcher
+        .worker_state(&fallback_spec.endpoint_id)
+        .unwrap();
+    let prompts = worker.received_prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("[Sheprd RebootContinue]"));
+    assert!(
+        prompts[0].contains("Saved context from wake-chat fallback test"),
+        "expected saved handoff history in fallback prompt, got: {}",
+        prompts[0]
+    );
+    assert_eq!(prompts[1], "after wake fallback");
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn shutdown_during_opening_wake_chat_leaves_worker_alive_without_fallback() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let chat = make_chat(
+        "boot-sd-open-1",
+        RunState::Working,
+        true,
+        Some("opening-session"),
+        None,
+        Vec::new(),
+    );
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        store
+            .set_boot_id(&BootId::new("boot-sd-open-1").unwrap())
+            .unwrap();
+        store.upsert_chat(&chat).unwrap();
+    }
+
+    let net_ready = Arc::new(AtomicBool::new(false));
+    let net_gate = Arc::clone(&net_ready);
+    let revival_cfg = RevivalConfig {
+        auto_continue_on_reboot: true,
+        max_concurrent_spawns: 6,
+        network_max_wait: Duration::from_secs(5),
+        network_initial_backoff: Duration::from_millis(10),
+        network_max_backoff: Duration::from_millis(20),
+        network_probe: Arc::new(move || net_gate.load(Ordering::Acquire)),
+        threads_dir: None,
+    };
+
+    let pty = FakePtyLauncher::new();
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    chat_launcher
+        .stay_starting_once
+        .store(true, Ordering::Release);
+
+    let daemon = DaemonHandle::start(DaemonConfig {
+        paths: paths.clone(),
+        boot_id: BootId::new("boot-sd-open-2").unwrap(),
+        pty_launcher: pty,
+        chat_launcher: chat_launcher.clone(),
+        revival: revival_cfg,
+        in_process: true,
+    })
+    .unwrap();
+
+    // WakeChat opens the chat, whose worker stays in Status::Starting.
+    let mut client = connect_client(&paths, None);
+    let wake = client
+        .call(Op::WakeChat {
+            thread_id: chat.thread_id,
+        })
+        .unwrap();
+    assert!(matches!(wake.result, Ok(ReplyBody::Chat(_))));
+    assert_eq!(chat_launcher.spawn_count(), 1);
+
+    // Let revival enter `wait_until_settled`, then gracefully shut down the daemon.
+    net_ready.store(true, Ordering::Release);
+    thread::sleep(Duration::from_millis(40));
+    let started = std::time::Instant::now();
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "shutdown should return promptly without launching a fallback worker"
+    );
+
+    // The healthy opening detached worker MUST stay alive with 0 stops and 0 fallback spawns!
+    assert_eq!(chat_launcher.spawn_count(), 1);
+    assert_eq!(chat_launcher.stop_call_count(), 0);
+    let worker = chat_launcher.worker_state(&chat.endpoint_id).unwrap();
+    assert!(worker.alive.load(Ordering::Acquire));
+}

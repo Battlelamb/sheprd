@@ -214,6 +214,7 @@ impl PtyLauncher for FakePtyLauncher {
 }
 
 pub(super) struct FakeChatWorkerState {
+    pub pid: u32,
     pub alive: AtomicBool,
     pub connections_accepted: AtomicUsize,
     pub received_prompts: Mutex<Vec<String>>,
@@ -223,8 +224,9 @@ pub(super) struct FakeChatWorkerState {
 }
 
 impl FakeChatWorkerState {
-    fn new(status: Status) -> Self {
+    fn new(pid: u32, status: Status) -> Self {
         Self {
+            pid,
             alive: AtomicBool::new(true),
             connections_accepted: AtomicUsize::new(0),
             received_prompts: Mutex::new(Vec::new()),
@@ -243,6 +245,7 @@ pub(super) struct FakeChatLauncher {
     pub workers: Mutex<HashMap<EndpointId, Arc<FakeChatWorkerState>>>,
     pub fail_native_resume_once: AtomicBool,
     pub fail_post_welcome_resume_once: AtomicBool,
+    pub stay_starting_once: AtomicBool,
 }
 
 impl FakeChatLauncher {
@@ -256,6 +259,7 @@ impl FakeChatLauncher {
             workers: Mutex::new(HashMap::new()),
             fail_native_resume_once: AtomicBool::new(false),
             fail_post_welcome_resume_once: AtomicBool::new(false),
+            stay_starting_once: AtomicBool::new(false),
         })
     }
 
@@ -300,12 +304,13 @@ impl ChatLauncher for FakeChatLauncher {
             && self
                 .fail_post_welcome_resume_once
                 .swap(false, Ordering::AcqRel);
-        let initial_status = if fail_after_welcome {
+        let stay_starting = self.stay_starting_once.swap(false, Ordering::AcqRel);
+        let initial_status = if fail_after_welcome || stay_starting {
             Status::Starting
         } else {
             Status::Idle
         };
-        let state = Arc::new(FakeChatWorkerState::new(initial_status));
+        let state = Arc::new(FakeChatWorkerState::new(pid, initial_status));
         self.workers
             .lock()
             .unwrap()
@@ -414,10 +419,10 @@ impl ChatLauncher for FakeChatLauncher {
     fn probe_and_attach(&self, endpoint_id: &EndpointId) -> Result<Option<AttachedChat>> {
         let sock = self.socket_path(endpoint_id);
         match Connection::connect(&sock, Duration::from_millis(200)) {
-            Ok(connection) => Ok(Some(AttachedChat {
-                pid: None,
-                connection,
-            })),
+            Ok(connection) => {
+                let pid = self.workers.lock().unwrap().get(endpoint_id).map(|w| w.pid);
+                Ok(Some(AttachedChat { pid, connection }))
+            }
             Err(error)
                 if matches!(
                     error.kind(),

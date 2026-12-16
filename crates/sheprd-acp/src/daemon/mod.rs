@@ -5,6 +5,7 @@ pub(crate) mod chat;
 mod error;
 pub(crate) mod events;
 pub(crate) mod lock;
+mod pending;
 pub(crate) mod pty;
 pub(crate) mod revival;
 pub(crate) mod rpc;

@@ -28,6 +28,8 @@ pub enum Error {
     Chat(#[from] sheprd_chat_protocol::Error),
     #[error(transparent)]
     Cli(#[from] crate::cli::Error),
+    #[error(transparent)]
+    Daemon(#[from] crate::daemon::Error),
     #[error("could not encode a message for the agent")]
     Encode(#[source] serde_json::Error),
     #[error(transparent)]

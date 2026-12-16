@@ -1,0 +1,50 @@
+use super::*;
+
+use crate::daemon::Command;
+
+#[test]
+fn daemon_subcommands_parse_cleanly() {
+    assert_eq!(
+        parse(args(&["daemon"])).unwrap(),
+        Parsed::Daemon(Command::Serve {
+            state_dir: None,
+            auto_continue_on_reboot: true,
+        })
+    );
+    assert_eq!(
+        parse(args(&[
+            "daemon",
+            "serve",
+            "--state-dir",
+            "/tmp/sd",
+            "--no-auto-continue"
+        ]))
+        .unwrap(),
+        Parsed::Daemon(Command::Serve {
+            state_dir: Some(PathBuf::from("/tmp/sd")),
+            auto_continue_on_reboot: false,
+        })
+    );
+    assert_eq!(
+        parse(args(&["daemon", "status", "--json"])).unwrap(),
+        Parsed::Daemon(Command::Status {
+            json: true,
+            state_dir: None,
+        })
+    );
+    assert_eq!(
+        parse(args(&["daemon", "stop", "--state-dir", "/tmp/sd"])).unwrap(),
+        Parsed::Daemon(Command::Stop {
+            state_dir: Some(PathBuf::from("/tmp/sd")),
+        })
+    );
+    assert_eq!(
+        parse(args(&["daemon", "install-service"])).unwrap(),
+        Parsed::Daemon(Command::InstallService)
+    );
+    assert_eq!(
+        parse(args(&["daemon", "uninstall-service"])).unwrap(),
+        Parsed::Daemon(Command::UninstallService)
+    );
+    assert_eq!(parse(args(&["daemon", "--help"])).unwrap(), Parsed::Help);
+}

@@ -1,0 +1,651 @@
+//! Stream 0 host server lifecycle, client accept/event fan-out, holder/chat
+//! supervision, and graceful shutdown.
+
+use std::{
+    collections::HashMap,
+    io::{BufReader, BufWriter, Write},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use crossbeam_channel::{Receiver, Sender, bounded};
+use sheprd_client::private_endpoint::{Connection, Listener, release};
+use sheprd_daemon::{
+    boot::BootId,
+    holder_protocol::ResumeReport,
+    paths::{DaemonInfo, DaemonPaths},
+    protocol::{
+        ChatRecord, ClientFrame, Event, EventKind, REVISION as PROTOCOL_REVISION, RevivalStatus,
+        RunState, ServerFrame, ShutdownKind, TerminalId, TerminalRecord, ThreadId,
+        VERSION as PROTOCOL_VERSION, Welcome, read_frame, write_frame, write_frame_buffered,
+    },
+    store::Store,
+};
+
+use super::{
+    Error, Result,
+    chat::{ChatEvent, ChatLauncher, ChatWorkerHandle},
+    events::EventBus,
+    lock::{DaemonLock, remove_info, write_info},
+    pty::{HolderEvent, HolderHandle, PtyLauncher},
+    revival::{RevivalConfig, run_startup_revival},
+};
+
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+const CLIENT_OUTBOX: usize = 512;
+const SUPERVISOR_QUEUE: usize = 512;
+
+/// Configuration for starting one daemon instance.
+pub(crate) struct DaemonConfig {
+    pub paths: DaemonPaths,
+    pub boot_id: BootId,
+    pub pty_launcher: Arc<dyn PtyLauncher>,
+    pub chat_launcher: Arc<dyn ChatLauncher>,
+    pub revival: RevivalConfig,
+    /// When `true`, skips installing process-wide OS signal handlers (used in tests).
+    pub in_process: bool,
+}
+
+/// Mutable state owned under one mutex so `Store`, `EventBus`, and live handle
+/// maps stay strictly serialized with no sequence gaps.
+pub(crate) struct DaemonState {
+    pub store: Store,
+    pub events: EventBus,
+    pub holders: HashMap<TerminalId, Arc<HolderHandle>>,
+    pub chats: HashMap<ThreadId, Arc<ChatWorkerHandle>>,
+    pub revival: Option<RevivalStatus>,
+    pub last_shutdown: Option<(ShutdownKind, i64)>,
+}
+
+/// Shared daemon kernel accessible to connection handlers, RPC dispatch,
+/// supervisor threads, and startup revival workers.
+pub(crate) struct SharedDaemon {
+    pub paths: DaemonPaths,
+    pub boot_id: BootId,
+    pub started_at: Instant,
+    pub pty_launcher: Arc<dyn PtyLauncher>,
+    pub chat_launcher: Arc<dyn ChatLauncher>,
+    pub shutting_down: AtomicBool,
+    pub shutdown_kind: Mutex<Option<ShutdownKind>>,
+    state: Mutex<DaemonState>,
+    pub(super) holder_events_tx: Sender<HolderEvent>,
+    pub(super) chat_events_tx: Sender<ChatEvent>,
+}
+
+impl SharedDaemon {
+    pub(crate) fn lock_state(&self) -> MutexGuard<'_, DaemonState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn request_shutdown(&self, kind: ShutdownKind) {
+        let mut slot = self
+            .shutdown_kind
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if slot.is_none() {
+            *slot = Some(kind);
+        }
+        drop(slot);
+        self.shutting_down.store(true, Ordering::Release);
+        // Unblock the accept loop immediately.
+        let _ = Connection::connect(&self.paths.daemon_socket_path(), Duration::from_millis(100));
+    }
+
+    pub(crate) fn emit_event(&self, kind: EventKind) -> Event {
+        let mut state = self.lock_state();
+        let event = state.events.publish(kind);
+        let _ = state.store.set_event_seq(event.seq);
+        event
+    }
+
+    pub(crate) fn set_revival_progress(&self, status: RevivalStatus) {
+        let mut state = self.lock_state();
+        state.revival = Some(status);
+        let event = state.events.publish(EventKind::RevivalProgress {
+            total: status.total,
+            completed: status.completed,
+            failed: status.failed,
+        });
+        let _ = state.store.set_event_seq(event.seq);
+    }
+
+    pub(crate) fn register_holder(&self, record: TerminalRecord, handle: Arc<HolderHandle>) {
+        let mut state = self.lock_state();
+        let _ = state.store.upsert_terminal(&record);
+        state.holders.insert(record.id.clone(), handle);
+        let event = state
+            .events
+            .publish(EventKind::TerminalUpserted(Box::new(record)));
+        let _ = state.store.set_event_seq(event.seq);
+    }
+
+    pub(crate) fn persist_terminal_and_emit(&self, record: TerminalRecord) {
+        let mut state = self.lock_state();
+        let _ = state.store.upsert_terminal(&record);
+        let event = state
+            .events
+            .publish(EventKind::TerminalUpserted(Box::new(record)));
+        let _ = state.store.set_event_seq(event.seq);
+    }
+
+    pub(crate) fn register_chat_worker(&self, record: ChatRecord, handle: Arc<ChatWorkerHandle>) {
+        let mut state = self.lock_state();
+        let _ = state.store.upsert_chat(&record);
+        state.chats.insert(record.thread_id, handle);
+        let event = state
+            .events
+            .publish(EventKind::ChatUpserted(Box::new(record)));
+        let _ = state.store.set_event_seq(event.seq);
+    }
+
+    pub(crate) fn persist_chat_and_emit(&self, record: ChatRecord) {
+        let mut state = self.lock_state();
+        let _ = state.store.upsert_chat(&record);
+        let event = state
+            .events
+            .publish(EventKind::ChatUpserted(Box::new(record)));
+        let _ = state.store.set_event_seq(event.seq);
+    }
+
+    /// Gracefully stamps shutdown metadata into SQLite and disconnects from
+    /// all detached holders/workers WITHOUT killing them.
+    pub(crate) fn finalize_shutdown(&self) {
+        let kind = self
+            .shutdown_kind
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or(ShutdownKind::Graceful);
+        let now = now_unix_ms();
+        let (holders, chats) = {
+            let mut state = self.lock_state();
+            let _ = state.store.record_shutdown(kind, now);
+            let _ = state.store.set_event_seq(state.events.current_seq());
+            let _ = state.store.wal_checkpoint_truncate();
+            let holders: Vec<Arc<HolderHandle>> = state.holders.drain().map(|(_, h)| h).collect();
+            let chats: Vec<Arc<ChatWorkerHandle>> = state.chats.drain().map(|(_, c)| c).collect();
+            (holders, chats)
+        };
+        for holder in holders {
+            holder.detach_preserving_shell();
+        }
+        for chat in chats {
+            chat.detach_preserving_worker();
+        }
+    }
+}
+
+/// Handle to a running daemon instance (used both by foreground `serve` and in-process tests).
+pub(crate) struct DaemonHandle {
+    pub shared: Arc<SharedDaemon>,
+    accept_thread: Option<JoinHandle<()>>,
+    supervisor_thread: Option<JoinHandle<()>>,
+    revival_thread: Option<JoinHandle<()>>,
+    _lock: DaemonLock,
+}
+
+impl DaemonHandle {
+    /// Starts the daemon server, acquires `daemon.lock`, writes `daemon.json`,
+    /// binds `daemon.sock`, and spawns supervisor + boot revival threads.
+    pub(crate) fn start(config: DaemonConfig) -> Result<Self> {
+        config.paths.ensure_layout()?;
+        let lock = DaemonLock::acquire(&config.paths.lock_path(), &config.paths.info_path())?;
+        let mut store = Store::open(&config.paths.db_path())?;
+
+        let previous_boot = store.boot_id()?;
+        let last_shutdown = store.last_shutdown()?;
+        let previous_shutdown_kind = last_shutdown
+            .map(|(kind, _)| kind)
+            .unwrap_or(ShutdownKind::Unexpected);
+        // Clear shutdown marker while live so an unexpected crash/power-loss
+        // leaves no graceful stamp on next boot.
+        if previous_boot.is_some() {
+            let _ = store.clear_shutdown_marker();
+        }
+        store.set_boot_id(&config.boot_id)?;
+        let initial_seq = store.event_seq()?;
+
+        let socket_path = config.paths.daemon_socket_path();
+        #[cfg(unix)]
+        if socket_path.exists() {
+            release(&socket_path);
+        }
+        let listener = Listener::bind(&socket_path).map_err(|source| Error::Bind {
+            path: socket_path.clone(),
+            source,
+        })?;
+
+        let info = DaemonInfo {
+            boot_id: config.boot_id.clone(),
+            pid: std::process::id(),
+            protocol_revision: PROTOCOL_REVISION,
+            protocol_version: PROTOCOL_VERSION,
+            started_at: now_unix_ms(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        };
+        write_info(&config.paths.info_path(), &info)?;
+
+        let (holder_tx, holder_rx) = bounded::<HolderEvent>(SUPERVISOR_QUEUE);
+        let (chat_tx, chat_rx) = bounded::<ChatEvent>(SUPERVISOR_QUEUE);
+
+        let shared = Arc::new(SharedDaemon {
+            paths: config.paths.clone(),
+            boot_id: config.boot_id.clone(),
+            started_at: Instant::now(),
+            pty_launcher: config.pty_launcher,
+            chat_launcher: config.chat_launcher,
+            shutting_down: AtomicBool::new(false),
+            shutdown_kind: Mutex::new(None),
+            state: Mutex::new(DaemonState {
+                store,
+                events: EventBus::new(initial_seq),
+                holders: HashMap::new(),
+                chats: HashMap::new(),
+                revival: None,
+                last_shutdown,
+            }),
+            holder_events_tx: holder_tx.clone(),
+            chat_events_tx: chat_tx.clone(),
+        });
+
+        // Block SIGTERM/SIGINT before spawning worker threads so every thread
+        // inherits the mask and only `daemon-signals` catches them cleanly.
+        #[cfg(unix)]
+        let blocked_signals = if config.in_process {
+            None
+        } else {
+            block_shutdown_signals()
+        };
+
+        let supervisor_thread = spawn_supervisor(Arc::clone(&shared), holder_rx, chat_rx)?;
+
+        let revival_thread = {
+            let daemon = Arc::clone(&shared);
+            let revival_cfg = config.revival;
+            thread::Builder::new()
+                .name("daemon-revival".to_owned())
+                .spawn(move || {
+                    run_startup_revival(
+                        daemon,
+                        revival_cfg,
+                        previous_shutdown_kind,
+                        holder_tx,
+                        chat_tx,
+                    );
+                })?
+        };
+
+        let accept_thread = {
+            let daemon = Arc::clone(&shared);
+            thread::Builder::new()
+                .name("daemon-accept".to_owned())
+                .spawn(move || {
+                    accept_loop(listener, daemon);
+                })?
+        };
+
+        #[cfg(unix)]
+        if let Some(signals) = blocked_signals {
+            spawn_signal_watcher(signals, Arc::clone(&shared));
+        }
+
+        Ok(Self {
+            shared,
+            accept_thread: Some(accept_thread),
+            supervisor_thread: Some(supervisor_thread),
+            revival_thread: Some(revival_thread),
+            _lock: lock,
+        })
+    }
+
+    /// Blocks until startup revival completes (useful in deterministic tests).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn wait_for_revival(&mut self) {
+        if let Some(handle) = self.revival_thread.take() {
+            let _ = handle.join();
+        }
+    }
+
+    /// Blocks until the daemon shuts down cleanly, then finalizes state and removes files.
+    pub(crate) fn wait_until_stopped(mut self) {
+        if let Some(handle) = self.accept_thread.take() {
+            let _ = handle.join();
+        }
+        self.cleanup();
+    }
+
+    /// Initiates graceful shutdown and waits for all background threads to finish.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn shutdown(mut self, kind: ShutdownKind) {
+        self.shared.request_shutdown(kind);
+        if let Some(handle) = self.accept_thread.take() {
+            let _ = handle.join();
+        }
+        self.cleanup();
+    }
+
+    /// Simulates an abrupt `SIGKILL` / daemon crash in tests: closes the accept
+    /// socket and drops lock WITHOUT recording `ShutdownKind::Graceful` and
+    /// WITHOUT killing detached holders/workers!
+    #[cfg(test)]
+    pub(crate) fn simulate_crash(mut self) {
+        self.shared.shutting_down.store(true, Ordering::Release);
+        let _ = Connection::connect(
+            &self.shared.paths.daemon_socket_path(),
+            Duration::from_millis(100),
+        );
+        if let Some(handle) = self.accept_thread.take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.revival_thread.take() {
+            let _ = handle.join();
+        }
+        let (holders, chats) = {
+            let mut state = self.shared.lock_state();
+            let h: Vec<_> = state.holders.drain().map(|(_, h)| h).collect();
+            let c: Vec<_> = state.chats.drain().map(|(_, c)| c).collect();
+            (h, c)
+        };
+        for h in holders {
+            h.detach_preserving_shell();
+        }
+        for c in chats {
+            c.detach_preserving_worker();
+        }
+        release(&self.shared.paths.daemon_socket_path());
+        remove_info(&self.shared.paths.info_path());
+    }
+
+    fn cleanup(&mut self) {
+        if let Some(handle) = self.revival_thread.take() {
+            let _ = handle.join();
+        }
+        self.shared.finalize_shutdown();
+        release(&self.shared.paths.daemon_socket_path());
+        remove_info(&self.shared.paths.info_path());
+        if let Some(handle) = self.supervisor_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn accept_loop(listener: Listener, daemon: Arc<SharedDaemon>) {
+    while !daemon.is_shutting_down() {
+        let Ok(connection) = listener.accept() else {
+            if daemon.is_shutting_down() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+            continue;
+        };
+        if daemon.is_shutting_down() {
+            break;
+        }
+        let daemon = Arc::clone(&daemon);
+        let _ = thread::Builder::new()
+            .name("daemon-client".to_owned())
+            .spawn(move || {
+                let _ = serve_client(connection, daemon);
+            });
+    }
+}
+
+fn serve_client(connection: Connection, daemon: Arc<SharedDaemon>) -> Result<()> {
+    let (mut reader, writer, closer) = connection.split()?;
+    reader.set_timeout(Some(HELLO_TIMEOUT))?;
+    let mut reader = BufReader::new(reader);
+    let mut writer = BufWriter::new(writer);
+
+    let hello = match read_frame::<_, ClientFrame>(&mut reader).map_err(Error::Core)? {
+        Some(ClientFrame::Hello(hello)) => hello,
+        _ => return Ok(()),
+    };
+    if hello.version != PROTOCOL_VERSION {
+        return Err(Error::Core(
+            sheprd_daemon::Error::UnsupportedProtocolVersion {
+                found: hello.version,
+                supported: PROTOCOL_VERSION,
+            },
+        ));
+    }
+    reader.get_mut().set_timeout(None)?;
+
+    let (sub_id, welcome_seq, event_rx) = {
+        let mut state = daemon.lock_state();
+        state.events.subscribe(hello.after_seq)
+    };
+
+    let welcome = ServerFrame::Welcome(Welcome {
+        version: PROTOCOL_VERSION,
+        revision: PROTOCOL_REVISION,
+        boot_id: daemon.boot_id.clone(),
+        daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
+        seq: welcome_seq,
+    });
+    write_frame(&mut writer, &welcome).map_err(Error::Core)?;
+
+    let (out_tx, out_rx) = bounded::<ServerFrame>(CLIENT_OUTBOX);
+    let writer_closer = closer.try_clone()?;
+    let writer_thread = thread::Builder::new()
+        .name("daemon-client-out".to_owned())
+        .spawn(move || {
+            let mut scratch = Vec::with_capacity(4096);
+            loop {
+                crossbeam_channel::select! {
+                    recv(out_rx) -> msg => match msg {
+                        Ok(frame) => {
+                            if write_frame_buffered(&mut writer, &frame, &mut scratch).is_err()
+                                || writer.flush().is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    },
+                    recv(event_rx) -> ev => match ev {
+                        Ok(event) => {
+                            let frame = ServerFrame::Event(event);
+                            if write_frame_buffered(&mut writer, &frame, &mut scratch).is_err()
+                                || writer.flush().is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    },
+                }
+            }
+            writer_closer.close();
+        })?;
+
+    while let Ok(Some(frame)) = read_frame::<_, ClientFrame>(&mut reader) {
+        let ClientFrame::Request(request) = frame else {
+            break;
+        };
+        let reply = daemon.handle_request(request);
+        if out_tx.send(ServerFrame::Reply(reply)).is_err() {
+            break;
+        }
+    }
+
+    daemon.lock_state().events.unsubscribe(sub_id);
+    drop(out_tx);
+    closer.close();
+    let _ = writer_thread.join();
+    Ok(())
+}
+
+fn spawn_supervisor(
+    daemon: Arc<SharedDaemon>,
+    holder_rx: Receiver<HolderEvent>,
+    chat_rx: Receiver<ChatEvent>,
+) -> Result<JoinHandle<()>> {
+    Ok(thread::Builder::new()
+        .name("daemon-supervisor".to_owned())
+        .spawn(move || {
+            let tick = crossbeam_channel::tick(Duration::from_millis(50));
+            loop {
+                if daemon.is_shutting_down() {
+                    break;
+                }
+                crossbeam_channel::select! {
+                    recv(holder_rx) -> msg => match msg {
+                        Ok(event) => handle_holder_event(&daemon, event),
+                        Err(_) => break,
+                    },
+                    recv(chat_rx) -> msg => match msg {
+                        Ok(event) => handle_chat_event(&daemon, event),
+                        Err(_) => break,
+                    },
+                    recv(tick) -> _ => {}
+                }
+            }
+        })?)
+}
+
+fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
+    let mut state = daemon.lock_state();
+    match event {
+        HolderEvent::Meta { id, meta } => {
+            if let Ok(Some(mut record)) = state.store.get_terminal(&id) {
+                if let Some(cwd) = meta.cwd {
+                    record.cwd = cwd;
+                }
+                if let Some(title) = meta.title {
+                    record.title = Some(title);
+                }
+                if let Some(report) = meta.osc7577 {
+                    record.osc7577 = match report {
+                        ResumeReport::Set(cmd) => Some(cmd),
+                        ResumeReport::Clear { .. } => None,
+                    };
+                }
+                record.updated_at = now_unix_ms();
+                let _ = state.store.upsert_terminal(&record);
+                let ev = state
+                    .events
+                    .publish(EventKind::TerminalUpserted(Box::new(record)));
+                let _ = state.store.set_event_seq(ev.seq);
+            }
+        }
+        HolderEvent::Exited { id, code, signal } => {
+            state.holders.remove(&id);
+            if let Ok(Some(mut record)) = state.store.get_terminal(&id) {
+                record.run_state = RunState::Exited;
+                record.exit_code = code.or_else(|| signal.map(|s| 128 + s));
+                record.holder_pid = None;
+                record.updated_at = now_unix_ms();
+                let _ = state.store.upsert_terminal(&record);
+                let ev = state
+                    .events
+                    .publish(EventKind::TerminalUpserted(Box::new(record)));
+                let _ = state.store.set_event_seq(ev.seq);
+            }
+        }
+        HolderEvent::Disconnected { id, clean_detach } => {
+            state.holders.remove(&id);
+            if !clean_detach
+                && !daemon.is_shutting_down()
+                && let Ok(Some(mut record)) = state.store.get_terminal(&id)
+                && record.run_state == RunState::Running
+            {
+                record.run_state = RunState::Crashed;
+                record.holder_pid = None;
+                record.updated_at = now_unix_ms();
+                let _ = state.store.upsert_terminal(&record);
+                let ev = state
+                    .events
+                    .publish(EventKind::TerminalUpserted(Box::new(record)));
+                let _ = state.store.set_event_seq(ev.seq);
+            }
+        }
+    }
+}
+
+fn handle_chat_event(daemon: &SharedDaemon, event: ChatEvent) {
+    let mut state = daemon.lock_state();
+    match event {
+        ChatEvent::State(update) => {
+            if let Some(turn_id) = &update.new_user_turn_id {
+                let _ = state.store.reset_auto_resume_for_new_turn(
+                    &update.thread_id,
+                    Some(turn_id),
+                    now_unix_ms(),
+                );
+            }
+            if let Ok(Some(mut record)) = state.store.get_chat(&update.thread_id) {
+                if update.session_id.is_some() {
+                    record.session_id = update.session_id;
+                }
+                if update.title.is_some() {
+                    record.title = update.title;
+                }
+                record.run_state = update.run_state;
+                record.last_tool = update.last_tool;
+                record.blocked_reason = update.blocked_reason;
+                record.queued_prompts = update.queued_prompts;
+                record.updated_at = now_unix_ms();
+                let _ = state.store.upsert_chat(&record);
+                let ev = state
+                    .events
+                    .publish(EventKind::ChatUpserted(Box::new(record)));
+                let _ = state.store.set_event_seq(ev.seq);
+            }
+        }
+        ChatEvent::Disconnected {
+            thread_id,
+            clean_detach,
+        } => {
+            state.chats.remove(&thread_id);
+            if !clean_detach
+                && !daemon.is_shutting_down()
+                && let Ok(Some(mut record)) = state.store.get_chat(&thread_id)
+            {
+                record.worker_pid = None;
+                if matches!(record.run_state, RunState::Working | RunState::Resuming) {
+                    record.run_state = RunState::Crashed;
+                }
+                record.updated_at = now_unix_ms();
+                let _ = state.store.upsert_chat(&record);
+                let ev = state
+                    .events
+                    .publish(EventKind::ChatUpserted(Box::new(record)));
+                let _ = state.store.set_event_seq(ev.seq);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn block_shutdown_signals() -> Option<nix::sys::signal::SigSet> {
+    use nix::sys::signal::{SigSet, Signal};
+    let mut signals = SigSet::empty();
+    signals.add(Signal::SIGINT);
+    signals.add(Signal::SIGTERM);
+    signals.thread_block().ok().map(|()| signals)
+}
+
+#[cfg(unix)]
+fn spawn_signal_watcher(signals: nix::sys::signal::SigSet, daemon: Arc<SharedDaemon>) {
+    let _ = thread::Builder::new()
+        .name("daemon-signals".to_owned())
+        .spawn(move || {
+            if signals.wait().is_ok() {
+                daemon.request_shutdown(ShutdownKind::Graceful);
+            }
+        });
+}
+
+pub(crate) fn now_unix_ms() -> i64 {
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+}

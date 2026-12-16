@@ -8,6 +8,7 @@ use std::{
 
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
+mod daemon;
 mod display;
 mod library;
 mod session_helpers;
@@ -90,6 +91,8 @@ pub(crate) enum Parsed {
     Observe(ObserveOptions),
     /// Follow and steer a T3 Code thread, without starting any agent.
     T3(T3Options),
+    /// Run or manage the native `sheprd-acp` session daemon.
+    Daemon(crate::daemon::Command),
     /// List or stream this host's desktop displays and attached ADB Android devices.
     Display(crate::display::Command),
     /// List the agents installed here, one name per line or as JSON with
@@ -243,6 +246,8 @@ Usage:
                          (Sheprd runs this over SSH for remote chats)
   sheprd-acp multiplex    Carry many chats' connections over stdin and stdout
                          at once (Sheprd runs this over one SSH channel)
+  sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service]
+                        Run or manage the native Sheprd session daemon.
   sheprd-acp display list [--json]
                         List this host's desktop displays and ADB Android devices.
   sheprd-acp display stream --target host[:ID]|android:SERIAL [--width W] [--quality Q] [--fps F]
@@ -428,6 +433,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                     headless,
                 }
             });
+        }
+        Some("daemon") => {
+            args.next();
+            return daemon::parse(args);
         }
         Some("display") => {
             args.next();

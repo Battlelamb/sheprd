@@ -1,0 +1,334 @@
+use super::*;
+
+use sheprd_daemon::{
+    protocol::{
+        Agent, BootPolicy, CommandId, Edit, EventKind, Op, ReplyBody, RpcErrorCode, RunState,
+        ShutdownKind,
+    },
+    scrollback::RingLog,
+};
+
+#[test]
+fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("chats"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-rpc-1",
+        Arc::clone(&pty),
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+
+    let (welcome, mut client) = DaemonClient::connect(&paths.daemon_socket_path(), None).unwrap();
+    assert_eq!(welcome.boot_id.as_str(), "boot-rpc-1");
+    assert_eq!(welcome.seq, 0);
+
+    // Ping & Info
+    let pong = client.call(Op::Ping).unwrap();
+    assert_eq!(pong.result, Ok(ReplyBody::Pong));
+
+    let info = client.call(Op::Info).unwrap();
+    let ReplyBody::Info(snapshot) = info.result.unwrap() else {
+        panic!("expected Info");
+    };
+    assert_eq!(snapshot.boot_id.as_str(), "boot-rpc-1");
+    assert_eq!(snapshot.terminal_count, 0);
+    assert_eq!(snapshot.chat_count, 0);
+
+    // EditSpaces with idempotency receipt replay
+    let space_cmd = CommandId::random();
+    let keep_ws: Edit = serde_json::from_value(serde_json::json!({
+        "keep_workspace": {
+            "id": "work",
+            "label": "Work",
+            "custom": true,
+            "cwd": "/tmp"
+        }
+    }))
+    .unwrap();
+    let edit_op = Op::EditSpaces {
+        edits: vec![keep_ws.clone()],
+    };
+    let reply1 = client.call_with_id(space_cmd, edit_op.clone()).unwrap();
+    let ReplyBody::Spaces { version: v1, .. } = reply1.result.clone().unwrap() else {
+        panic!("expected Spaces");
+    };
+    assert_eq!(v1, 1);
+
+    // Replaying the exact same CommandId returns the cached receipt with identical seq and version.
+    let reply2 = client.call_with_id(space_cmd, edit_op).unwrap();
+    assert_eq!(reply1, reply2);
+
+    // Sending the duplicate workspace under a *new* CommandId is rejected with SpacesRejected.
+    let dup_reply = client
+        .call(Op::EditSpaces {
+            edits: vec![keep_ws],
+        })
+        .unwrap();
+    assert_eq!(
+        dup_reply.result.unwrap_err().code,
+        RpcErrorCode::SpacesRejected
+    );
+
+    // SpawnTerminal with strict idempotency
+    let spawn_cmd = CommandId::random();
+    let spawn_op = Op::SpawnTerminal {
+        workspace_id: Some("work".to_owned()),
+        cwd: "/tmp".to_owned(),
+        argv: vec!["bash".to_owned()],
+        env: vec![("FOO".to_owned(), "bar".to_owned())],
+        cols: 120,
+        rows: 40,
+        boot_policy: BootPolicy::AutoRestart,
+        label: Some("dev".to_owned()),
+    };
+    let spawn_r1 = client.call_with_id(spawn_cmd, spawn_op.clone()).unwrap();
+    let spawn_r2 = client.call_with_id(spawn_cmd, spawn_op).unwrap();
+    assert_eq!(spawn_r1, spawn_r2);
+    assert_eq!(pty.spawn_count(), 1);
+    let ReplyBody::Terminal(term) = spawn_r1.result.unwrap() else {
+        panic!("expected Terminal");
+    };
+    assert_eq!(term.cols, 120);
+    assert_eq!(term.rows, 40);
+    assert_eq!(term.run_state, RunState::Running);
+
+    // Resize, UpdateTerminalMeta, SendTerminalInput, CaptureTerminal
+    let resize = client
+        .call(Op::ResizeTerminal {
+            id: term.id.clone(),
+            cols: 100,
+            rows: 30,
+        })
+        .unwrap();
+    let ReplyBody::Terminal(resized) = resize.result.unwrap() else {
+        panic!("expected Terminal");
+    };
+    assert_eq!((resized.cols, resized.rows), (100, 30));
+
+    let meta = client
+        .call(Op::UpdateTerminalMeta {
+            id: term.id.clone(),
+            boot_policy: Some(BootPolicy::Confirm),
+            label: Some(Some("renamed".to_owned())),
+        })
+        .unwrap();
+    let ReplyBody::Terminal(updated) = meta.result.unwrap() else {
+        panic!("expected Terminal");
+    };
+    assert_eq!(updated.boot_policy, BootPolicy::Confirm);
+    assert_eq!(updated.label.as_deref(), Some("renamed"));
+
+    let input_reply = client
+        .call(Op::SendTerminalInput {
+            id: term.id.clone(),
+            bytes: b"echo hi\n".to_vec(),
+        })
+        .unwrap();
+    assert_eq!(input_reply.result, Ok(ReplyBody::Ok));
+    thread::sleep(Duration::from_millis(30));
+    let holder_state = pty.holder_state(&term.id).unwrap();
+    assert_eq!(
+        *holder_state.inputs.lock().unwrap(),
+        vec![b"echo hi\n".to_vec()]
+    );
+    assert_eq!(*holder_state.resizes.lock().unwrap(), vec![(100, 30)]);
+
+    let capture = client
+        .call(Op::CaptureTerminal {
+            id: term.id.clone(),
+            max_bytes: Some(1024),
+        })
+        .unwrap();
+    let ReplyBody::Capture { bytes } = capture.result.unwrap() else {
+        panic!("expected Capture");
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        format!("scrollback-for-{}", term.id.as_str())
+    );
+
+    // CreateChat, SetChatAutoContinue, WakeChat, ArchiveChat, DeleteChat
+    let chat_cmd = CommandId::random();
+    let create_chat = Op::CreateChat {
+        workspace_id: Some("work".to_owned()),
+        cwd: "/tmp".to_owned(),
+        agent: Agent::Claude,
+        model: Some("sonnet".to_owned()),
+        mode: None,
+        auto_accept: true,
+        prompt: Some("hello agent".to_owned()),
+        title: Some("First chat".to_owned()),
+    };
+    let chat_r1 = client.call_with_id(chat_cmd, create_chat.clone()).unwrap();
+    let chat_r2 = client.call_with_id(chat_cmd, create_chat).unwrap();
+    assert_eq!(chat_r1, chat_r2);
+    assert_eq!(chat.spawn_count(), 1);
+    let ReplyBody::Chat(created_chat) = chat_r1.result.unwrap() else {
+        panic!("expected Chat");
+    };
+    assert!(created_chat.auto_continue);
+    assert_eq!(created_chat.run_state, RunState::Working);
+
+    let toggled = client
+        .call(Op::SetChatAutoContinue {
+            thread_id: created_chat.thread_id,
+            enabled: false,
+        })
+        .unwrap();
+    let ReplyBody::Chat(toggled_chat) = toggled.result.unwrap() else {
+        panic!("expected Chat");
+    };
+    assert!(!toggled_chat.auto_continue);
+
+    // ListState snapshot & event sequence continuity
+    let state_reply = client.call(Op::ListState).unwrap();
+    let ReplyBody::State(state) = state_reply.result.unwrap() else {
+        panic!("expected State");
+    };
+    assert_eq!(state.spaces_version, 1);
+    assert_eq!(state.terminals.len(), 1);
+    assert_eq!(state.chats.len(), 1);
+    let snapshot_seq = state.seq;
+
+    // Drain events received on client 1 and verify monotonic sequence with no gaps.
+    let mut seqs = Vec::new();
+    while let Some(ev) = client.next_event(Duration::from_millis(50)).unwrap() {
+        seqs.push(ev.seq);
+    }
+    assert_eq!(seqs.first().copied(), Some(1));
+    assert_eq!(seqs.last().copied(), Some(snapshot_seq));
+    for pair in seqs.windows(2) {
+        assert_eq!(pair[1], pair[0] + 1, "event sequence must be gapless");
+    }
+
+    // Second subscriber joining with `after_seq = Some(2)` catches up cleanly without gaps.
+    let (w2, mut client2) = DaemonClient::connect(&paths.daemon_socket_path(), Some(2)).unwrap();
+    assert_eq!(w2.seq, snapshot_seq);
+    let mut caught_up = Vec::new();
+    while let Some(ev) = client2.next_event(Duration::from_millis(50)).unwrap() {
+        caught_up.push(ev.seq);
+    }
+    let expected: Vec<u64> = (3..=snapshot_seq).collect();
+    assert_eq!(caught_up, expected);
+
+    // KillTerminal removes terminal and emits TerminalRemoved.
+    let kill = client
+        .call(Op::KillTerminal {
+            id: term.id.clone(),
+        })
+        .unwrap();
+    assert_eq!(kill.result, Ok(ReplyBody::Ok));
+    let removed_ev = client2
+        .next_event(Duration::from_millis(200))
+        .unwrap()
+        .unwrap();
+    assert_eq!(removed_ev.seq, snapshot_seq + 1);
+    assert_eq!(
+        removed_ev.kind,
+        EventKind::TerminalRemoved {
+            id: term.id.clone()
+        }
+    );
+
+    // ArchiveChat & DeleteChat
+    let archived = client
+        .call(Op::ArchiveChat {
+            thread_id: created_chat.thread_id,
+        })
+        .unwrap();
+    assert_eq!(archived.result, Ok(ReplyBody::Ok));
+    let deleted = client
+        .call(Op::DeleteChat {
+            thread_id: created_chat.thread_id,
+        })
+        .unwrap();
+    assert_eq!(deleted.result, Ok(ReplyBody::Ok));
+
+    // NotFound error for unknown terminal
+    let missing = client
+        .call(Op::KillTerminal {
+            id: TerminalId::new("missing-term").unwrap(),
+        })
+        .unwrap();
+    assert_eq!(missing.result.unwrap_err().code, RpcErrorCode::NotFound);
+
+    client.close();
+    client2.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn single_instance_lock_rejects_second_daemon_and_capture_falls_back_to_ring_log() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("chats"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-lock-1",
+        Arc::clone(&pty),
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+
+    // Second daemon on the same state dir must fail with AlreadyRunning.
+    let second = DaemonHandle::start(DaemonConfig {
+        paths: paths.clone(),
+        boot_id: BootId::new("boot-lock-1").unwrap(),
+        pty_launcher: pty.clone(),
+        chat_launcher: chat.clone(),
+        revival: fast_revival_config(),
+        in_process: true,
+    });
+    assert!(matches!(second, Err(Error::AlreadyRunning { .. })));
+
+    // Verify CaptureTerminal falls back to disk RingLog when holder is not attached.
+    let mut client = connect_client(&paths, None);
+    let term_id = TerminalId::new("disk-only-term").unwrap();
+    {
+        let dir = paths.scrollback_dir(&term_id).unwrap();
+        let mut ring = RingLog::open(&dir).unwrap();
+        ring.append(b"hello from disk ring\r\n").unwrap();
+        let state = daemon.shared.lock_state();
+        state
+            .store
+            .upsert_terminal(&sheprd_daemon::protocol::TerminalRecord {
+                id: term_id.clone(),
+                workspace_id: None,
+                label: None,
+                cwd: "/tmp".to_owned(),
+                argv: Vec::new(),
+                env: Vec::new(),
+                cols: 80,
+                rows: 24,
+                title: None,
+                osc7577: None,
+                boot_policy: BootPolicy::Shell,
+                run_state: RunState::Exited,
+                last_boot_id: Some(BootId::new("boot-lock-1").unwrap()),
+                holder_pid: None,
+                exit_code: Some(0),
+                updated_at: 1,
+                closed: false,
+            })
+            .unwrap();
+    }
+    let cap = client
+        .call(Op::CaptureTerminal {
+            id: term_id,
+            max_bytes: Some(4096),
+        })
+        .unwrap();
+    let ReplyBody::Capture { bytes } = cap.result.unwrap() else {
+        panic!("expected Capture");
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("hello from disk ring"));
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}

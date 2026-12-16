@@ -151,3 +151,148 @@ fn emulator_screen_read_honors_scroll_since_and_recent() {
     let recent = core::screen::read(&mut emu, &json!({"source": "recent", "lines": 5}), &lines);
     assert!(recent["read"]["text"].as_str().unwrap().contains("line-10"));
 }
+
+#[test]
+fn terminal_chat_endpoint_projects_as_chat_and_moved_tab_survives_old_workspace_close() {
+    let mut spaces = Spaces::default();
+    for (id, label, cwd) in [("w1", "Alpha", "/repo/a"), ("w2", "Beta", "/repo/b")] {
+        spaces
+            .apply(Edit::KeepWorkspace(SpaceWorkspace {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                custom: true,
+                cwd: cwd.to_owned(),
+            }))
+            .unwrap();
+    }
+    let moved_tid = TerminalId::new("sheprd-moved").unwrap();
+    let chat_tid = TerminalId::new("sheprd-autochat").unwrap();
+    let agent_tid = TerminalId::new("sheprd-agent").unwrap();
+    spaces
+        .apply(Edit::OpenTab(sheprd_session::spaces::Tab {
+            id: "tab-moved".to_owned(),
+            workspace_id: "w2".to_owned(),
+            title: String::new(),
+            panes: sheprd_session::panes::Panes::single(moved_tid.clone()),
+            name: Some("Moved".to_owned()),
+            names: BTreeMap::new(),
+            zoomed: None,
+        }))
+        .unwrap();
+
+    let chat_endpoint = EndpointId::random();
+    let mut chat_labels = BTreeMap::new();
+    chat_labels.insert(
+        sheprd_chat_protocol::TOKEN.to_owned(),
+        chat_endpoint.to_string(),
+    );
+    let snapshot = StateSnapshot {
+        seq: 5,
+        boot_id: BootId::new("boot-2").unwrap(),
+        spaces_version: 2,
+        spaces,
+        terminals: vec![
+            TerminalRecord {
+                id: moved_tid.clone(),
+                // Original workspace was w1, but its shared tab moved to w2.
+                workspace_id: Some("w1".to_owned()),
+                label: Some("moved-shell".to_owned()),
+                labels: BTreeMap::new(),
+                cwd: "/repo/a".to_owned(),
+                argv: Vec::new(),
+                env: Vec::new(),
+                cols: 80,
+                rows: 24,
+                title: None,
+                foreground: None,
+                reporter: None,
+                osc7577: None,
+                boot_policy: BootPolicy::Shell,
+                run_state: RunState::Running,
+                last_boot_id: None,
+                holder_pid: Some(101),
+                exit_code: None,
+                updated_at: 1,
+                closed: false,
+            },
+            TerminalRecord {
+                id: chat_tid.clone(),
+                workspace_id: Some("w1".to_owned()),
+                label: Some("Auto Chat".to_owned()),
+                labels: chat_labels,
+                cwd: "/repo/a".to_owned(),
+                argv: Vec::new(),
+                env: Vec::new(),
+                cols: 80,
+                rows: 24,
+                title: Some("Auto Chat".to_owned()),
+                foreground: Some(sheprd_backend::Process {
+                    pid: 102,
+                    name: "sheprd-acp".to_owned(),
+                    argv: vec!["sheprd-acp".to_owned()],
+                }),
+                reporter: Some("claude".to_owned()),
+                osc7577: None,
+                boot_policy: BootPolicy::Shell,
+                run_state: RunState::Working,
+                last_boot_id: None,
+                holder_pid: Some(102),
+                exit_code: None,
+                updated_at: 2,
+                closed: false,
+            },
+            TerminalRecord {
+                id: agent_tid.clone(),
+                workspace_id: Some("w1".to_owned()),
+                label: Some("Claude CLI".to_owned()),
+                labels: BTreeMap::new(),
+                cwd: "/repo/a".to_owned(),
+                argv: Vec::new(),
+                env: Vec::new(),
+                cols: 80,
+                rows: 24,
+                title: Some("claude".to_owned()),
+                foreground: None,
+                reporter: Some("claude".to_owned()),
+                osc7577: None,
+                boot_policy: BootPolicy::Shell,
+                run_state: RunState::Blocked,
+                last_boot_id: None,
+                holder_pid: Some(103),
+                exit_code: None,
+                updated_at: 3,
+                closed: false,
+            },
+        ],
+        chats: Vec::new(),
+    };
+
+    // 1. Terminal with TOKEN label projects as a phone ChatRow with endpoint + status,
+    //    and non-chat terminal with ProgramStatus populates TerminalAgent.
+    let layout = project_state_snapshot(&snapshot);
+    assert_eq!(layout.working, 1);
+    let w1 = layout.workspace("sheprd-ws:w1").unwrap();
+    assert_eq!(w1.chats.len(), 1);
+    assert_eq!(w1.chats[0].endpoint, chat_endpoint);
+    assert_eq!(w1.chats[0].pane, "sheprd:sheprd-autochat");
+    assert_eq!(w1.chats[0].status, AgentStatus::Working);
+    assert_eq!(w1.terminals.len(), 1);
+    assert_eq!(
+        w1.terminals[0].agent.as_ref().map(|a| a.status),
+        Some(AgentStatus::Blocked)
+    );
+
+    // 2. Closing w1 kills w1's own terminals (chat_tid + agent_tid) and forgets w1,
+    //    but NEVER kills moved_tid whose shared tab now lives in w2!
+    let (w1_terms, w1_chats, forget_w1) = workspace_close_targets(&snapshot, "sheprd-ws:w1");
+    assert!(!w1_terms.contains(&moved_tid));
+    assert!(w1_terms.contains(&chat_tid));
+    assert!(w1_terms.contains(&agent_tid));
+    assert!(w1_chats.is_empty());
+    assert_eq!(forget_w1.as_deref(), Some("w1"));
+
+    // 3. Closing w2 targets moved_tid.
+    let (w2_terms, _, forget_w2) = workspace_close_targets(&snapshot, "sheprd-ws:w2");
+    assert_eq!(w2_terms, vec![moved_tid]);
+    assert_eq!(forget_w2.as_deref(), Some("w2"));
+}

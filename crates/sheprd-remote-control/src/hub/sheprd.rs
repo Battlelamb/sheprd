@@ -16,13 +16,13 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use sheprd_backend::{Backend, Role, Size, SurfaceUpdate, Terminal, TerminalId};
-use sheprd_chat_protocol::{Agent, ClientKind, thread::ThreadId};
+use sheprd_backend::{AgentStatus, Backend, Role, Size, SurfaceUpdate, Terminal, TerminalId};
+use sheprd_chat_protocol::{Agent, ClientKind, EndpointId, thread::ThreadId};
 use sheprd_client::herdr::worktree;
 use sheprd_daemon::{
     client::{
         ConnectOptions, CreateChatRequest, DaemonClient, SheprdBackend, SpawnTerminalRequest,
-        chat_run_state_to_agent_status,
+        chat_run_state_to_agent_status, record_to_terminal_info,
     },
     paths::DaemonPaths,
     protocol::{BootPolicy, ChatRecord, StateSnapshot, TerminalRecord},
@@ -32,9 +32,9 @@ use tokio::sync::watch;
 
 use super::{
     ApiMethod, ChatRow as Chat, CreatedWorkspace, Error, Hub, Layout, Result,
-    Terminal as LayoutTerminal, TerminalPane, Workspace, core,
+    Terminal as LayoutTerminal, TerminalAgent, TerminalPane, Workspace, core,
     launcher::Continuation,
-    layout::{MAX_CHATS, SHEPRD_UNLISTED},
+    layout::{MAX_CHATS, SHEPRD_UNLISTED, urgency},
     new_workspace::{Landing, NewWorkspace},
 };
 
@@ -168,6 +168,30 @@ fn ensure_workspace(
     idx
 }
 
+fn terminal_chat_endpoint(
+    rec: &TerminalRecord,
+    info: &sheprd_backend::TerminalInfo,
+) -> Option<EndpointId> {
+    if let Some(endpoint) = sheprd_core_client::convert::chat_endpoint(info) {
+        return Some(endpoint);
+    }
+    if info.foreground.is_some() {
+        return None;
+    }
+    let endpoint = info
+        .labels
+        .get(sheprd_chat_protocol::TOKEN)?
+        .parse::<EndpointId>()
+        .ok()?;
+    let program = rec
+        .argv
+        .first()
+        .and_then(|arg| Path::new(arg).file_name())
+        .and_then(|name| name.to_str())
+        .map(|name| name.strip_suffix(".exe").unwrap_or(name));
+    matches!(program, Some("sheprd-acp" | "herdr-acp")).then_some(endpoint)
+}
+
 /// Projects a daemon [`StateSnapshot`] (shared `Spaces` + terminals + chats)
 /// into the phone/web [`Layout`] model. Pure and unit-testable.
 pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
@@ -190,16 +214,16 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
     }
 
     let mut unlisted_idx: Option<usize> = None;
-
+    let boot = snapshot.boot_id.as_str().to_owned();
+    let mut endpoints: HashSet<EndpointId> = HashSet::new();
     let mut working = 0usize;
-    for chat in snapshot
-        .chats
-        .iter()
-        .filter(|c| !c.archived)
-        .take(MAX_CHATS)
-    {
+
+    for chat in snapshot.chats.iter().filter(|c| !c.archived) {
+        if endpoints.len() >= MAX_CHATS || !endpoints.insert(chat.endpoint_id.clone()) {
+            continue;
+        }
         let status = chat_run_state_to_agent_status(chat.run_state);
-        if status == sheprd_client::protocol::AgentStatus::Working {
+        if status == AgentStatus::Working {
             working += 1;
         }
         let idx = ensure_workspace(
@@ -210,7 +234,7 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
             &chat.cwd,
         );
         let pane = format!("{CHAT_PANE_PREFIX}{}", chat.thread_id);
-        let tab = format!("{TAB_PREFIX}chat:{}", chat.thread_id);
+        let tab = format!("{CHAT_TAB_PREFIX}{}", chat.thread_id);
         workspaces[idx].chats.push(Chat {
             pane,
             tab,
@@ -225,25 +249,84 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
         });
     }
 
-    let term_by_id: HashMap<&TerminalId, &TerminalRecord> = snapshot
-        .terminals
+    let tab_placements: HashMap<&TerminalId, (&str, &str)> = snapshot
+        .spaces
+        .tabs()
         .iter()
-        .filter(|t| !t.closed)
-        .map(|t| (&t.id, t))
+        .flat_map(|tab| {
+            tab.panes
+                .terminals()
+                .into_iter()
+                .map(move |id| (id, (tab.workspace_id.as_str(), tab.id.as_str())))
+        })
         .collect();
+
+    let mut shell_terms: HashMap<&TerminalId, (&TerminalRecord, sheprd_backend::TerminalInfo)> =
+        HashMap::new();
+    for rec in snapshot.terminals.iter().filter(|t| !t.closed) {
+        let info = record_to_terminal_info(rec);
+        if let Some(endpoint) = terminal_chat_endpoint(rec, &info) {
+            if endpoints.len() >= MAX_CHATS || !endpoints.insert(endpoint.clone()) {
+                continue;
+            }
+            if info.agent == AgentStatus::Working {
+                working += 1;
+            }
+            let placed = tab_placements.get(&rec.id).copied();
+            let ws_id = placed.map(|(ws, _)| ws).or(rec.workspace_id.as_deref());
+            let idx = ensure_workspace(&mut workspaces, &by_id, &mut unlisted_idx, ws_id, &rec.cwd);
+            let pane = format!("{PANE_PREFIX}{}", rec.id.as_str());
+            let tab = placed.map_or_else(
+                || format!("{TAB_PREFIX}{}", rec.id.as_str()),
+                |(_, tab_id)| format!("{TAB_PREFIX}{tab_id}"),
+            );
+            let title = rec
+                .label
+                .clone()
+                .or_else(|| rec.title.clone())
+                .unwrap_or_default();
+            workspaces[idx].chats.push(Chat {
+                pane,
+                tab,
+                endpoint,
+                agent: info.reporter,
+                named: !title.trim().is_empty(),
+                title,
+                status: info.agent,
+            });
+            continue;
+        }
+        if info.agent == AgentStatus::Working {
+            working += 1;
+        }
+        shell_terms.insert(&rec.id, (rec, info));
+    }
+
     let mut placed_terminals: HashSet<TerminalId> = HashSet::new();
 
     for tab in snapshot.spaces.tabs() {
         let mut panes = Vec::new();
+        let mut agents = Vec::new();
         let mut first_cwd = None;
         for id in tab.panes.terminals() {
-            if let Some(rec) = term_by_id.get(id) {
+            if let Some((rec, info)) = shell_terms.get(id) {
                 placed_terminals.insert(rec.id.clone());
                 if first_cwd.is_none() && !rec.cwd.is_empty() {
                     first_cwd = Some(rec.cwd.clone());
                 }
+                let pane_id = format!("{PANE_PREFIX}{}", rec.id.as_str());
+                if info.agent != AgentStatus::Unknown {
+                    agents.push(TerminalAgent {
+                        boot: boot.clone(),
+                        name: info.reporter.clone(),
+                        status: info.agent,
+                        pane: pane_id.clone(),
+                        title: rec.title.clone(),
+                        changed_ms: None,
+                    });
+                }
                 panes.push(TerminalPane {
-                    pane: format!("{PANE_PREFIX}{}", rec.id.as_str()),
+                    pane: pane_id,
                     label: rec.label.clone().or_else(|| rec.title.clone()),
                     cwd: (!rec.cwd.is_empty()).then(|| rec.cwd.clone()),
                     focused: panes.is_empty(),
@@ -261,6 +344,10 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
             Some(tab.workspace_id.as_str()),
             first_cwd.as_deref().unwrap_or(""),
         );
+        let agent = agents
+            .iter()
+            .max_by_key(|agent| urgency(agent.status))
+            .cloned();
         workspaces[idx].terminals.push(LayoutTerminal {
             tab: format!("{TAB_PREFIX}{}", tab.id),
             label: tab
@@ -271,8 +358,8 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
             cwd: first_cwd,
             panes,
             zoomed: tab.zoomed.is_some(),
-            agent: None,
-            agents: Vec::new(),
+            agent,
+            agents,
             convert: None,
         });
     }
@@ -281,6 +368,9 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
         if placed_terminals.contains(&rec.id) {
             continue;
         }
+        let Some((_, info)) = shell_terms.get(&rec.id) else {
+            continue;
+        };
         let idx = ensure_workspace(
             &mut workspaces,
             &by_id,
@@ -294,6 +384,15 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
             .clone()
             .or_else(|| rec.title.clone())
             .unwrap_or_else(|| "shell".to_owned());
+        let agent = (info.agent != AgentStatus::Unknown).then(|| TerminalAgent {
+            boot: boot.clone(),
+            name: info.reporter.clone(),
+            status: info.agent,
+            pane: pane_id.clone(),
+            title: rec.title.clone(),
+            changed_ms: None,
+        });
+        let agents = agent.iter().cloned().collect();
         workspaces[idx].terminals.push(LayoutTerminal {
             tab: format!("{TAB_PREFIX}{}", rec.id.as_str()),
             label: label.clone(),
@@ -306,15 +405,15 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
                 job: None,
             }],
             zoomed: false,
-            agent: None,
-            agents: Vec::new(),
+            agent,
+            agents,
             convert: None,
         });
     }
 
     Layout {
         connected: true,
-        boot: snapshot.boot_id.as_str().to_owned(),
+        boot,
         working,
         workspaces,
     }
@@ -738,13 +837,19 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
                 .flat_map(|t| t.panes.iter())
                 .filter_map(|p| parse_terminal_pane(&p.pane).ok())
                 .collect();
-            let chats: Vec<ThreadId> = layout
+            let mut chats: Vec<ThreadId> = Vec::new();
+            for chat in layout
                 .workspaces
                 .iter()
                 .flat_map(|ws| ws.chats.iter())
                 .filter(|c| c.tab == tab)
-                .filter_map(|c| parse_chat_pane(&c.pane))
-                .collect();
+            {
+                if let Some(thread_id) = parse_chat_pane(&chat.pane) {
+                    chats.push(thread_id);
+                } else if let Ok(tid) = parse_terminal_pane(&chat.pane) {
+                    ids.push(tid);
+                }
+            }
             let raw_tab = tab.strip_prefix(TAB_PREFIX);
             if ids.is_empty()
                 && chats.is_empty()
@@ -776,62 +881,8 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
             if !is_workspace(ws) {
                 return Err(Error::UnknownChat);
             }
-            let raw_ws = raw_workspace_id(ws);
             let snapshot = client.list_state()?;
-            let kept_ids: HashSet<&str> = snapshot
-                .spaces
-                .workspaces()
-                .iter()
-                .map(|w| w.id.as_str())
-                .collect();
-            let mut term_ids: Vec<TerminalId> = Vec::new();
-            let mut seen_terms: HashSet<TerminalId> = HashSet::new();
-            if let Some(ws_id) = raw_ws.as_deref() {
-                for tab in snapshot.spaces.tabs() {
-                    if tab.workspace_id == ws_id {
-                        for id in tab.panes.terminals() {
-                            if seen_terms.insert(id.clone()) {
-                                term_ids.push(id.clone());
-                            }
-                        }
-                    }
-                }
-            }
-            let placed_in_kept: HashSet<&TerminalId> = snapshot
-                .spaces
-                .tabs()
-                .iter()
-                .filter(|tab| kept_ids.contains(tab.workspace_id.as_str()))
-                .flat_map(|tab| tab.panes.terminals())
-                .collect();
-            for rec in snapshot.terminals.iter().filter(|t| !t.closed) {
-                let belongs = match raw_ws.as_deref() {
-                    Some(ws_id) => rec.workspace_id.as_deref() == Some(ws_id),
-                    None => {
-                        !placed_in_kept.contains(&rec.id)
-                            && !rec
-                                .workspace_id
-                                .as_deref()
-                                .is_some_and(|id| kept_ids.contains(id))
-                    }
-                };
-                if belongs && seen_terms.insert(rec.id.clone()) {
-                    term_ids.push(rec.id.clone());
-                }
-            }
-            let chat_ids: Vec<ThreadId> = snapshot
-                .chats
-                .iter()
-                .filter(|c| !c.archived)
-                .filter(|c| match raw_ws.as_deref() {
-                    Some(ws_id) => c.workspace_id.as_deref() == Some(ws_id),
-                    None => !c
-                        .workspace_id
-                        .as_deref()
-                        .is_some_and(|id| kept_ids.contains(id)),
-                })
-                .map(|c| c.thread_id)
-                .collect();
+            let (term_ids, chat_ids, forget_ws) = workspace_close_targets(&snapshot, ws);
             for id in term_ids {
                 screen::evict(&id);
                 client.kill_terminal(&id)?;
@@ -839,15 +890,75 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
             for thread_id in chat_ids {
                 client.delete_chat(thread_id)?;
             }
-            if let Some(ws_id) = raw_ws
-                && kept_ids.contains(ws_id.as_str())
-            {
+            if let Some(ws_id) = forget_ws {
                 client.spaces_edit(&[Edit::ForgetWorkspace { id: ws_id }])?;
             }
             Ok(json!({}))
         }
         _ => Err(Error::Response),
     }
+}
+
+/// Computes the terminals to kill, chats to delete, and optional kept workspace
+/// id to forget when closing `ws`. A terminal placed in a shared `Spaces` tab
+/// follows that tab's current `workspace_id`, so moving a tab from workspace A
+/// to B never causes closing A to kill the moved terminal.
+fn workspace_close_targets(
+    snapshot: &StateSnapshot,
+    ws: &str,
+) -> (Vec<TerminalId>, Vec<ThreadId>, Option<String>) {
+    let raw_ws = raw_workspace_id(ws);
+    let kept_ids: HashSet<&str> = snapshot
+        .spaces
+        .workspaces()
+        .iter()
+        .map(|w| w.id.as_str())
+        .collect();
+    let placed_tab_ws: HashMap<&TerminalId, &str> = snapshot
+        .spaces
+        .tabs()
+        .iter()
+        .flat_map(|tab| {
+            tab.panes
+                .terminals()
+                .into_iter()
+                .map(move |id| (id, tab.workspace_id.as_str()))
+        })
+        .collect();
+
+    let term_ids: Vec<TerminalId> = snapshot
+        .terminals
+        .iter()
+        .filter(|t| !t.closed)
+        .filter(|rec| {
+            let effective_ws = placed_tab_ws
+                .get(&rec.id)
+                .copied()
+                .or(rec.workspace_id.as_deref());
+            match raw_ws.as_deref() {
+                Some(ws_id) => effective_ws == Some(ws_id),
+                None => !effective_ws.is_some_and(|id| kept_ids.contains(id)),
+            }
+        })
+        .map(|rec| rec.id.clone())
+        .collect();
+
+    let chat_ids: Vec<ThreadId> = snapshot
+        .chats
+        .iter()
+        .filter(|c| !c.archived)
+        .filter(|c| match raw_ws.as_deref() {
+            Some(ws_id) => c.workspace_id.as_deref() == Some(ws_id),
+            None => !c
+                .workspace_id
+                .as_deref()
+                .is_some_and(|id| kept_ids.contains(id)),
+        })
+        .map(|c| c.thread_id)
+        .collect();
+
+    let forget_ws = raw_ws.filter(|ws_id| kept_ids.contains(ws_id.as_str()));
+    (term_ids, chat_ids, forget_ws)
 }
 
 #[cfg(test)]

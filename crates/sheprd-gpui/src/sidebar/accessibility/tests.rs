@@ -65,7 +65,7 @@ fn a_workspace_names_its_status_and_a_remote_device() {
             false,
             None
         ),
-        "relay fix, shares a main checkout with a working agent, working"
+        "relay fix, shares a checkout with a working agent, working"
     );
 }
 

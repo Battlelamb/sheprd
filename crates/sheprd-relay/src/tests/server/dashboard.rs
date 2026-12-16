@@ -186,6 +186,27 @@ async fn the_live_stream_sends_snapshots() {
 }
 
 #[tokio::test]
+async fn logout_stops_an_open_live_stream() {
+    let router = router();
+    let pair = cookie_pair(&login_from(&router, HOME, TOKEN).await);
+    let mut body = get(&router, "/dashboard/api/live", Some(&pair))
+        .await
+        .into_body();
+    assert!(body.frame().await.is_some());
+    let request = Request::post("/dashboard/logout")
+        .header(header::COOKIE, pair)
+        .body(Body::empty())
+        .unwrap();
+    router.oneshot(request).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), body.frame())
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn live_streams_are_capped() {
     let router = router();
     let pair = cookie_pair(&login_from(&router, HOME, TOKEN).await);
@@ -261,7 +282,8 @@ fn a_client_ip_header_names_the_caller() {
     };
     let peer = SocketAddr::from(([10, 0, 0, 1], 1));
     let mut headers = axum::http::HeaderMap::new();
-    headers.insert("do-connecting-ip", "203.0.113.9".parse().unwrap());
+    headers.insert("do-connecting-ip", "203.0.113.8".parse().unwrap());
+    headers.append("do-connecting-ip", "203.0.113.9".parse().unwrap());
     headers.insert("x-forwarded-for", "198.51.100.1, 10.0.0.1".parse().unwrap());
     let header = Source::Header(axum::http::HeaderName::from_static("do-connecting-ip"));
     assert_eq!(

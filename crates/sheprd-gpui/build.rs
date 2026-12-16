@@ -3,6 +3,8 @@
 
 mod build_identity;
 mod locales;
+#[cfg(feature = "moondata")]
+mod moondata;
 mod release_version;
 mod windows_resource;
 
@@ -14,6 +16,8 @@ mod windows_resource;
 enum BuildError {
     MissingManifestDir,
     MissingOutDir,
+    #[cfg(feature = "moondata")]
+    Moondata(std::io::Error),
     Locales(locales::Error),
     InvalidPrNumber,
     PrNumberEncoding(std::env::VarError),
@@ -27,6 +31,8 @@ impl std::fmt::Display for BuildError {
         match self {
             Self::MissingManifestDir => f.write_str("CARGO_MANIFEST_DIR is not set"),
             Self::MissingOutDir => f.write_str("OUT_DIR is not set"),
+            #[cfg(feature = "moondata")]
+            Self::Moondata(error) => write!(f, "could not stage Moondata layout: {error}"),
             Self::Locales(error) => write!(f, "invalid messages: {error}"),
             Self::InvalidPrNumber => {
                 f.write_str("HERDR_BUILD_PR_NUMBER must be empty or a positive decimal integer")
@@ -48,6 +54,8 @@ impl std::error::Error for BuildError {
         match self {
             Self::PrNumberEncoding(error) => Some(error),
             Self::WindowsResource(error) => Some(error),
+            #[cfg(feature = "moondata")]
+            Self::Moondata(error) => Some(error),
             Self::Locales(error) => Some(error),
             Self::MissingManifestDir
             | Self::MissingOutDir
@@ -70,6 +78,8 @@ fn main() -> Result<(), BuildError> {
     );
     let out =
         std::path::PathBuf::from(std::env::var_os("OUT_DIR").ok_or(BuildError::MissingOutDir)?);
+    #[cfg(feature = "moondata")]
+    moondata::stage(&manifest, &out).map_err(BuildError::Moondata)?;
     locales::generate(&manifest, &out).map_err(BuildError::Locales)?;
     let identity = build_identity::detect(&manifest);
     windows_resource::embed(&manifest, identity.worktree).map_err(BuildError::WindowsResource)?;

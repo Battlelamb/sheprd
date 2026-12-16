@@ -11,6 +11,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
     let mut state_dir: Option<PathBuf> = None;
     let mut socket_path: Option<PathBuf> = None;
     let mut scrollback_dir: Option<PathBuf> = None;
+    let mut restore_banner: Option<String> = None;
     let mut boot_id: Option<BootId> = None;
     let mut cwd: Option<PathBuf> = None;
     let mut cols = DEFAULT_COLS;
@@ -18,7 +19,6 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
     let mut announce_ready = false;
     let mut detach = true;
     let mut env = Vec::new();
-    let mut restore_banner: Option<String> = None;
     let mut argv = Vec::new();
 
     while let Some(arg) = args.next() {
@@ -40,7 +40,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
             Some("--socket") => {
                 socket_path = Some(args.next().ok_or(Error::MissingValue("--socket"))?.into());
             }
-            Some("--scrollback-dir" | "--scrollback") => {
+            Some("--scrollback" | "--scrollback-dir") => {
                 scrollback_dir = Some(
                     args.next()
                         .ok_or(Error::MissingValue("--scrollback-dir"))?

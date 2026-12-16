@@ -554,13 +554,19 @@ impl SharedDaemon {
             ));
         }
         let cwd = resolve_daemon_cwd(&cwd);
-        if let Some(text) = prompt.as_deref()
-            && text.trim().is_empty()
-        {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidRequest,
-                "prompt must be non-empty when provided",
-            ));
+        if let Some(text) = prompt.as_deref() {
+            if text.trim().is_empty() {
+                return Err(RpcError::new(
+                    RpcErrorCode::InvalidRequest,
+                    "prompt must be non-empty when provided",
+                ));
+            }
+            if text.len() > sheprd_chat_protocol::MAX_PROMPT_SIZE {
+                return Err(RpcError::new(
+                    RpcErrorCode::InvalidRequest,
+                    "prompt exceeds maximum allowed size",
+                ));
+            }
         }
         let (mut claim, recovered_claim) = {
             let state = self.lock_state();
@@ -723,11 +729,24 @@ impl SharedDaemon {
             record.run_state = RunState::Working;
         }
         self.register_chat_worker(record.clone(), Arc::clone(&handshaken.handle));
+        if let Err(error) = handshaken.observer.start(self.chat_events_tx.clone()) {
+            {
+                let mut state = self.lock_state();
+                if state
+                    .chats
+                    .get(&thread_id)
+                    .is_some_and(|h| h.connection_id == handshaken.handle.connection_id)
+                {
+                    state.chats.remove(&thread_id);
+                }
+                let _ = state.store.delete_chat(&thread_id);
+                let event = state.events.publish(EventKind::ChatRemoved { thread_id });
+                let _ = state.store.set_event_seq(event.seq);
+            }
+            handshaken.handle.detach_preserving_worker();
+            return Err(RpcError::new(RpcErrorCode::Internal, error.to_string()));
+        }
         abort_guard.armed = false;
-        handshaken
-            .observer
-            .start(self.chat_events_tx.clone())
-            .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
         Ok(ReplyBody::Chat(Box::new(record)))
     }
 

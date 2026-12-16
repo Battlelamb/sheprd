@@ -174,24 +174,27 @@ pub(crate) fn prepare_revived_scrollback(scrollback_dir: &Path, plan: &RevivalPl
     prepare_revived_scrollback_with_segment_size(scrollback_dir, plan, DEFAULT_SEGMENT_BYTES)
 }
 
+/// Rewrites `scrollback_dir`'s ring-log so pre-reboot output is sanitized via
+/// [`sanitize_replay`] and followed by a dim ANSI-formatted `raw_banner` line.
+pub(crate) fn prepare_revived_scrollback_with_banner(
+    scrollback_dir: &Path,
+    raw_banner: &str,
+) -> Result<u64> {
+    let clean = strip_control(raw_banner);
+    let formatted = (!clean.is_empty()).then(|| format!("\r\n\x1b[2m{clean}\x1b[0m\r\n"));
+    prepare_revived_scrollback_raw(scrollback_dir, formatted.as_deref(), DEFAULT_SEGMENT_BYTES)
+}
+
 /// [`prepare_revived_scrollback`] with a custom segment size cap (for tests).
 pub(crate) fn prepare_revived_scrollback_with_segment_size(
     scrollback_dir: &Path,
     plan: &RevivalPlan,
     segment_bytes: u64,
 ) -> Result<u64> {
-    rewrite_scrollback_with_banner(scrollback_dir, plan.banner.as_deref(), segment_bytes)
+    prepare_revived_scrollback_raw(scrollback_dir, plan.banner.as_deref(), segment_bytes)
 }
 
-/// Sanitizes any pre-existing scrollback in `scrollback_dir` and appends a dim
-/// restore banner atomically before a revived `pty-holder` opens the ring-log.
-pub(crate) fn apply_restore_banner(scrollback_dir: &Path, banner: &str) -> Result<u64> {
-    let clean = strip_control(banner);
-    let formatted = (!clean.is_empty()).then(|| format!("\r\n\x1b[2m{clean}\x1b[0m\r\n"));
-    rewrite_scrollback_with_banner(scrollback_dir, formatted.as_deref(), DEFAULT_SEGMENT_BYTES)
-}
-
-fn rewrite_scrollback_with_banner(
+fn prepare_revived_scrollback_raw(
     scrollback_dir: &Path,
     banner: Option<&str>,
     segment_bytes: u64,

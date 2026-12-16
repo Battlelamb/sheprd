@@ -98,7 +98,7 @@ async fn pass(running: &Running, desktop: &Desktop, ops: Vec<Vec<u8>>) -> Messag
 }
 
 /// Whether the session ends without a word, within five seconds.
-pub(super) async fn closes(io: &mut tokio::io::DuplexStream) -> bool {
+pub(super) async fn closes(io: &mut stream::TunnelIo) -> bool {
     let mut rest = Vec::new();
     tokio::time::timeout(Duration::from_secs(5), io.read_to_end(&mut rest))
         .await
@@ -177,6 +177,7 @@ async fn a_desktop_enrolled_one_by_one_keeps_its_session_beside_the_fleet() {
     );
     // No purpose byte: the session is SSH from the first byte.
     let mut session = dial(&running, &desktop).await.unwrap();
+    session.io.write_u8(b'S').await.unwrap();
     assert_eq!(greeting(&mut session.io).await, b"SSH-2.0-test\r\n");
 }
 

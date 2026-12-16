@@ -1,7 +1,7 @@
 //! One dial: the end-to-end tunnel, admitting only a desktop's or a fleet
 //! member's tunnel key, then what the session is for.
 //!
-//! A desktop enrolled one by one is spliced to the SSH server at once. A
+//! A desktop reaches SSH only after its first authenticated bytes. A
 //! fleet member's session starts with a purpose byte (`removal`): SSH,
 //! spliced only when the member may reach SSH here, or a removal
 //! exchange, which suspends its targets (`fleet::Held::suspend`). A member
@@ -45,12 +45,9 @@ async fn serve(agent: &Arc<Agent>, pending: Pending, route: RouteId) -> Result<(
     let io = join(incoming.recv, incoming.send);
     let accepted = {
         let admits = |remote: &[u8; 32]| admitted.borrow().peer(&dial, remote).is_some();
-        tokio::time::timeout(
-            HANDSHAKE,
-            stream::accept(io, tunnel_keys, responder, admits),
-        )
-        .await
-        .map_err(|_| sheprd_tunnel::Error::Closed)??
+        tokio::time::timeout(HANDSHAKE, stream::accept(io, responder, admits))
+            .await
+            .map_err(|_| sheprd_tunnel::Error::Closed)??
     };
     let (remote, hash) = (accepted.remote, accepted.hash);
     let Some(peer) = admitted.borrow().peer(&dial, &remote) else {

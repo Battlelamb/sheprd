@@ -6,7 +6,6 @@ settings-general-section-interface = インターフェイス
 settings-general-section-features = 機能
 settings-general-section-clipboard = クリップボード
 settings-general-section-worktrees = ワークツリー
-settings-general-section-browser-skill = ブラウザスキル
 settings-general-section-startup = 起動
 settings-general-section-updates = アップデート
 

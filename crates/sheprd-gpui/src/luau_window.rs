@@ -267,6 +267,16 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
         .or_else(|| flag("toggle_merge_hosts").map(|_| Action::ToggleMergeHosts))
+        .or_else(|| {
+            text("set_merge_hosts")
+                .and_then(|mode| match mode.as_str() {
+                    "by_host" => Some(crate::config::MergeHosts::ByHost),
+                    "merged" => Some(crate::config::MergeHosts::Merged),
+                    "hide_host" => Some(crate::config::MergeHosts::HideHost),
+                    _ => None,
+                })
+                .map(Action::SetMergeHosts)
+        })
         .or_else(|| flag("three_pane").map(Action::SetThreePane))
         .or_else(|| {
             text("reveal_workspace").map(|workspace| Action::RevealWorkspace {
@@ -480,12 +490,15 @@ pub(crate) fn run() -> ExitCode {
         // user's copies, never the release's own files.
         .keep(["feedback"]);
     // The sources, so saving reloads and the agent edits them in place.
-    #[cfg(feature = "moonframe-studio")]
+    #[cfg(feature = "moondata")]
+    let moonframe = moonframe.app_dir(concat!(env!("OUT_DIR"), "/moondata-app"));
+    #[cfg(all(feature = "moonframe-studio", not(feature = "moondata")))]
     let moonframe = moonframe.app_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/moonframe/app"));
     #[cfg(not(feature = "moonframe-studio"))]
     let moonframe = moonframe
         .project_dir(env!("CARGO_MANIFEST_DIR"))
         .embedded_app::<Layout>();
+    let worktree_host = shared.clone();
     moonframe
         .icon(crate::app_icon::PNG)
         .assets(crate::embed::assets())
@@ -502,8 +515,8 @@ pub(crate) fn run() -> ExitCode {
         .native("sheprd_load", move || load.clone())
         .native("sheprd_new_worktree", move || new_worktree.clone())
         .native("sheprd_theme", move || theme.clone())
-        .view("worktree_window", |init, _, _| {
-            new_worktree::Lifecycle::new(init)
+        .view("worktree_window", move |init, _, _| {
+            new_worktree::Lifecycle::new(init, worktree_host.borrow().host.clone())
         })
         .view("sheprd", move |init: &ViewInit, window, cx| {
             SheprdRegion::new(init, &shared, window, cx)
@@ -539,6 +552,11 @@ impl SheprdRegion {
             Some("activity") => Some(Region::ActivityBar),
             Some("activity_editor") => Some(Region::ActivityBarWithEditor),
             Some("worktree_listing") => Some(Region::WorktreeListing),
+            Some("worktrees")
+                if init.props().get("hosted_header").and_then(Data::as_bool) == Some(true) =>
+            {
+                Some(Region::WorktreesHostedHeader)
+            }
             Some("worktrees") => Some(Region::Worktrees),
             Some("agents") => Some(Region::Agents),
             Some("sidebar_actions") => Some(Region::SidebarActions),

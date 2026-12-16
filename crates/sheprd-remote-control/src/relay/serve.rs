@@ -71,12 +71,9 @@ async fn serve(relays: &Relays, incoming: Incoming, route: RouteId, served: Serv
                 .as_ref()
                 .is_some_and(|fleet| crate::fleet::grants::peer(fleet, remote).is_some())
     };
-    let accepted = tokio::time::timeout(
-        HANDSHAKE,
-        stream::accept(io, tunnel_keys, responder, paired),
-    )
-    .await
-    .map_err(|_| sheprd_tunnel::Error::Closed)??;
+    let accepted = tokio::time::timeout(HANDSHAKE, stream::accept(io, responder, paired))
+        .await
+        .map_err(|_| sheprd_tunnel::Error::Closed)??;
     // A paired phone's key reaches the API whatever a fleet bundle names:
     // keys are public, and a member must not be able to divert a phone's
     // sessions by naming its key.

@@ -20,6 +20,10 @@ impl ScrollbarWidth {
     }
 
     pub(crate) fn hover(self) -> f32 {
+        if self == Self::default() {
+            // Safari's expanded thumb is 22 physical pixels at 2×.
+            return 11.;
+        }
         f32::from((self.0 * 2).min(Self::MAX))
     }
 }

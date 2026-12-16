@@ -6,6 +6,7 @@
 
 use super::{Error, Result, files};
 use p256::ecdsa::SigningKey;
+use secrecy::zeroize::Zeroizing;
 use sheprd_client::relay_host::{IDENTITY, directory};
 use std::{
     path::{Path, PathBuf},
@@ -35,7 +36,11 @@ impl Keys {
     pub(crate) fn load_or_create(state_dir: &Path) -> Result<Self> {
         let path = directory(state_dir).join(FILE);
         if let Some(bytes) = files::read_bounded(&path, LEN as u64)? {
-            let bytes: [u8; LEN] = bytes.try_into().map_err(|_| Error::RecordFormat)?;
+            let bytes = Zeroizing::new(bytes);
+            let bytes: &[u8; LEN] = bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| Error::RecordFormat)?;
             let (dial, rest) = bytes.split_at(DIAL_LEN);
             let (x25519, seed) = rest.split_at(X25519_LEN);
             let dial = SigningKey::from_slice(dial).map_err(|_| Error::RecordFormat)?;
@@ -46,17 +51,18 @@ impl Keys {
                 tunnel: sheprd_tunnel::Keys::from_secrets(x25519, seed),
             });
         }
-        let mut secret = [0; DIAL_LEN];
+        let mut secret = Zeroizing::new([0; DIAL_LEN]);
         // A scalar out of range is drawn again; vanishingly rare.
         let dial = loop {
-            getrandom::fill(&mut secret).map_err(|_| Error::RecordFormat)?;
-            if let Ok(key) = SigningKey::from_slice(&secret) {
+            getrandom::fill(&mut *secret).map_err(|_| Error::RecordFormat)?;
+            if let Ok(key) = SigningKey::from_slice(&secret[..]) {
                 break key;
             }
         };
         let tunnel = sheprd_tunnel::Keys::generate()?;
         let (x25519, seed) = tunnel.secrets();
-        files::write_private(&path, &[&secret[..], &x25519, &seed].concat())?;
+        let bytes = Zeroizing::new([&secret[..], &x25519[..], &seed[..]].concat());
+        files::write_private(&path, &bytes)?;
         Ok(Self { dial, tunnel })
     }
 }

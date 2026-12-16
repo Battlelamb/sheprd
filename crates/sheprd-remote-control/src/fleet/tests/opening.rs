@@ -67,10 +67,10 @@ async fn a_shared_record_without_the_opening_starts_with_ssh() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let (_connection, mut tunnel) = opened.expect("never let through");
+    tunnel.io.write_all(b"ping").await.unwrap();
     let mut greeting = [0; 14];
     tunnel.io.read_exact(&mut greeting).await.unwrap();
     // The SSH server echoes: the first bytes back are ours, no opening.
-    tunnel.io.write_all(b"ping").await.unwrap();
     let mut echoed = [0; 4];
     tunnel.io.read_exact(&mut echoed).await.unwrap();
     assert_eq!(&echoed, b"ping");

@@ -77,6 +77,7 @@ pub(crate) struct HolderConfig {
     /// Detach into a fresh OS session on startup (true for normal `pty-holder` runs).
     pub detach: bool,
     pub env: Vec<(String, String)>,
+    /// Optional post-reboot restore banner to append after sanitizing existing scrollback.
     pub restore_banner: Option<String>,
     pub rows: u16,
     pub scrollback_dir: PathBuf,
@@ -135,16 +136,25 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let (cols, rows) = normalize_dimensions(config.cols, config.rows);
     prepare_socket_path(&config.socket_path)?;
 
-    if let Some(banner) = config.restore_banner.as_deref().filter(|b| !b.is_empty()) {
-        super::revive::apply_restore_banner(&config.scrollback_dir, banner)?;
+    // Claim the endpoint BEFORE modifying scrollback or spawning the child
+    // command so a bind race or invalid socket path never runs the command.
+    // The accept loop starts only after scrollback and PTY startup succeed, so
+    // no client receives HolderHello from a failed launch.
+    let listener = Listener::bind(&config.socket_path).map_err(|source| Error::Bind {
+        path: config.socket_path.clone(),
+        source,
+    })?;
+    let _socket_guard = SocketGuard(config.socket_path.clone());
+
+    if let Some(banner) = &config.restore_banner {
+        super::revive::prepare_revived_scrollback_with_banner(&config.scrollback_dir, banner)?;
     }
 
     let ring_log = RingLog::open(&config.scrollback_dir)?;
     let osc_token = generate_osc7577_token();
 
     // Spawn the PTY child BEFORE blocking SIGTERM/SIGHUP so the child shell
-    // inherits the standard unblocked signal mask, and BEFORE binding the
-    // listening socket so clients never connect to an uninitialized holder.
+    // inherits the standard unblocked signal mask.
     let host = super::host::spawn(PtySpawnConfig {
         argv: config.argv,
         cols,
@@ -156,12 +166,6 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         rows,
         session_helper: config.session_helper,
     })?;
-
-    let listener = Listener::bind(&config.socket_path).map_err(|source| Error::Bind {
-        path: config.socket_path.clone(),
-        source,
-    })?;
-    let _socket_guard = SocketGuard(config.socket_path.clone());
 
     let (events_tx, events_rx) = bounded::<HolderEvent>(EVENT_QUEUE);
     let pty_input = PtyInputQueue::default();

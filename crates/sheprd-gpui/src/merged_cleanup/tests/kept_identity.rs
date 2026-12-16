@@ -59,7 +59,8 @@ fn kept_cleanup_checks_its_folder_even_when_the_cached_branch_moves_elsewhere() 
     let path = linked.to_str().unwrap();
     let cancelled = AtomicBool::new(false);
     assert_eq!(candidate.input.checkout.as_deref(), Some(path));
-    assert!(verify_kept_removal(&candidate, path, &cancelled).is_ok());
+    let root = git(&linked, &["rev-parse", "--show-toplevel"]);
+    assert!(verify_kept_removal(&candidate, &root, &cancelled).is_ok());
     // Same HEAD, another branch: HEAD comparison alone is insufficient.
     git(&linked, &["switch", "-c", "unmerged"]);
     git(
@@ -67,20 +68,22 @@ fn kept_cleanup_checks_its_folder_even_when_the_cached_branch_moves_elsewhere() 
         &["worktree", "add", other.to_str().unwrap(), "feature"],
     );
     assert!(probe(&candidate.input, &cancelled).is_err());
-    assert!(verify_kept_removal(&candidate, path, &cancelled).is_err());
+    assert!(verify_kept_removal(&candidate, &root, &cancelled).is_err());
+    assert!(verify_kept_removal(&candidate, other.to_str().unwrap(), &cancelled).is_err());
+    assert!(linked.exists());
+    git(&other, &["switch", "--detach"]);
+    git(&linked, &["switch", "feature"]);
+    // With the saved branch valid again, only the removal root is stale.
     assert!(matches!(
         verify_kept_removal(&candidate, other.to_str().unwrap(), &cancelled),
         Err(crate::Error::StaleWorkspace)
     ));
-    assert!(linked.exists());
-    git(&other, &["switch", "--detach"]);
-    git(&linked, &["switch", "feature"]);
     git(
         &linked,
         &["commit", "--allow-empty", "-m", "new unmerged work"],
     );
     assert!(matches!(
-        verify_kept_removal(&candidate, path, &cancelled),
+        verify_kept_removal(&candidate, &root, &cancelled),
         Err(crate::Error::StaleWorkspace)
     ));
 }
@@ -120,6 +123,10 @@ fn a_kept_subfolder_cannot_hide_its_checkout_roots_archive_script() {
     };
     let cancelled = AtomicBool::new(false);
     let report = probe(&candidate.input, &cancelled).unwrap();
+    assert_eq!(
+        report.checkout,
+        git(&linked, &["rev-parse", "--show-toplevel"])
+    );
     assert!(!report.dirty);
     assert!(report.archive);
     assert_eq!(
@@ -127,7 +134,7 @@ fn a_kept_subfolder_cannot_hide_its_checkout_roots_archive_script() {
         Err(Skip::ArchiveScript)
     );
     assert!(matches!(
-        verify_kept_removal(&candidate, path, &cancelled),
+        verify_kept_removal(&candidate, &report.checkout, &cancelled),
         Err(crate::Error::StaleWorkspace)
     ));
     assert!(linked.exists());

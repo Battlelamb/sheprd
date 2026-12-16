@@ -1,4 +1,4 @@
-//! The mark a row on a shared main checkout wears among its other marks: a
+//! The mark a row on a shared checkout wears among its other marks: a
 //! quiet link on a later workspace there, turning to a warning while agents
 //! work in two of them at once. Hovering it says what that means.
 

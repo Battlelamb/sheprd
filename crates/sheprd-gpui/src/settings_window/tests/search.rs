@@ -76,6 +76,7 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             Section::TextShortcuts => entry.id.starts_with("text-shortcuts-"),
             Section::StatusBar => entry.id.starts_with("status-"),
             Section::Code => entry.id.starts_with("code-"),
+            Section::Browser => entry.id.starts_with("browser-"),
             Section::Integrations => entry.id.starts_with("integrations-"),
             Section::Plugins => entry.id.starts_with("plugins-"),
             #[cfg(feature = "mcp")]

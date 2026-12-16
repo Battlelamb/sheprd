@@ -226,7 +226,7 @@ pub(crate) async fn start(
                 .map(|task| task.request.as_str()),
         )
         .map_err(|Refused::Busy| ApiError::Invalid("too many workspaces are being created"))?;
-    let origin = TypedFrom::authenticated(origin, &device.0);
+    let origin = TypedFrom::prompt(origin, checked.request.origin.as_ref(), &device.0);
     let (task_state, task_id) = (state.clone(), id.clone());
     tokio::spawn(async move {
         let started = Instant::now();

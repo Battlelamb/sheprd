@@ -91,8 +91,18 @@ fn long_notes_show_a_scrollbar_that_follows_them(cx: &mut gpui::TestAppContext) 
     let line = cx.debug_bounds("app-update-notes-line-0").unwrap();
     assert!(line.right() <= top.left(), "{line:?} under {top:?}");
 
+    // Grabbing near the bottom keeps that point under the pointer.
+    let from = point(top.center().x, top.bottom() - px(2.));
+    let to = from + point(px(0.), px(60.));
+    cx.simulate_mouse_down(from, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(to, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(to, gpui::MouseButton::Left, Default::default());
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let moved = drawn_thumb(cx, &view).unwrap();
+    assert!((moved.top() - top.top() - px(60.)).abs() <= px(1.));
+
     cx.simulate_event(ScrollEvent {
-        position: body.center(),
+        position: moved.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-1_000_000.))),
         ..Default::default()
     });

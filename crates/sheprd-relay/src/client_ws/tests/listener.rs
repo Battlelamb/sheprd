@@ -56,7 +56,8 @@ async fn new_dial_keys_revoke_a_key_left_out() {
     tokio::time::timeout(Duration::from_secs(5), session.read_to_end(&mut rest))
         .await
         .unwrap()
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(session.close_code(), Some(crate::socket::code::REVOKED));
     let again = dial(relay.endpoint(), &route, &old).await;
     assert!(
         matches!(again, Err(Error::Refused(Status::Offline))),
@@ -135,10 +136,12 @@ async fn a_wrong_listen_token_is_unreachable_not_fatal() {
         ..testing::Config::default()
     })
     .unwrap();
-    let listener = Listener::spawn(ListenerConfig {
+    let config = ListenerConfig {
         token: Some("the wrong token, also long".into()),
         ..listener_config(&relay, key(31))
-    });
+    };
+    assert!(!format!("{config:?}").contains("the wrong token"));
+    let listener = Listener::spawn(config);
     let mut status = listener.status();
     let reached = until(&mut status, |now| {
         matches!(now, ListenerStatus::Unreachable(_))
@@ -148,6 +151,11 @@ async fn a_wrong_listen_token_is_unreachable_not_fatal() {
         reached,
         ListenerStatus::Unreachable(Unreachable::Closed(Some(crate::socket::code::REFUSED)))
     );
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(10)).await;
+    tokio::task::yield_now().await;
+    assert!(!status.has_changed().unwrap());
+    tokio::time::resume();
     let right = Listener::spawn(ListenerConfig {
         token: Some("a listen token of enough length".into()),
         ..listener_config(&relay, key(32))

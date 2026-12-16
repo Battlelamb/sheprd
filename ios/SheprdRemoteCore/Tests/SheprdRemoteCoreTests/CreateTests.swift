@@ -261,6 +261,30 @@ import Testing
         #expect(decoded.start?.thoughtLevel == "high")
     }
 
+    @Test func creationRequestsEncodePromptOriginWithSuggestionsAndShortcuts() throws {
+        let hint = try #require(ShortcutHint(id: "commit-1", title: "Commit"))
+        let ws = NewWorkspaceRequest(cwd: "/repo", agent: "antigravity", prompt: "Fix it")
+            .withOrigin(.phoneApp(shortcuts: [hint]))
+        let wsBody = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ws)) as? [String: Any]
+        let wsOrigin = try #require(wsBody?["origin"] as? [String: Any])
+        #expect(wsOrigin["device"] as? String == "phone_app")
+        #expect(wsOrigin["via"] as? String == "other")
+        #expect(wsOrigin["suggests"] as? Bool == true)
+        #expect(wsOrigin["spoken"] == nil)
+        let shortcuts = try #require(wsOrigin["shortcuts"] as? [[String: String]])
+        #expect(shortcuts == [["id": "commit-1", "title": "Commit"]])
+        // An existing origin is preserved by withOrigin.
+        #expect(ws.withOrigin(.phoneApp()).origin == ws.origin)
+
+        let chat = NewChatRequest(agent: "antigravity", prompt: "Fix it").withOrigin(.phoneApp())
+        let chatBody = try JSONSerialization.jsonObject(with: JSONEncoder().encode(chat)) as? [String: Any]
+        let chatOrigin = try #require(chatBody?["origin"] as? [String: Any])
+        #expect(chatOrigin["device"] as? String == "phone_app")
+        #expect(chatOrigin["via"] as? String == "other")
+        #expect(chatOrigin["suggests"] as? Bool == true)
+        #expect(chatOrigin["shortcuts"] == nil)
+    }
+
     @Test func worktreeSearchMatchesPrNumbersBranchesAndMultiTokens() {
         let matches: (String) -> Bool = { query in
             ShareWorktreeSearch.matches(

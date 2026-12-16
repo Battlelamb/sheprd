@@ -107,13 +107,27 @@ impl SheprdWindow {
                 }
                 pane.error = None;
                 pane.attachments.clear();
-                if pane.menu == Some(chats::Menu::Shortcuts) {
+                if matches!(
+                    pane.menu,
+                    Some(chats::Menu::Shortcuts | chats::Menu::Drafts)
+                ) {
+                    let now = crate::motion::now();
                     pane.menu = None;
                     pane.menu_search = None;
-                    pane.shortcuts.set(false, crate::motion::now(), false);
+                    pane.shortcuts.set(false, now, false);
+                    pane.drafts_menu.set(false, now, false);
                 }
                 let used = std::mem::take(&mut pane.pending_shortcut_uses);
-                // A sent message folds the long-form editor back.
+                let empty_field = input
+                    .read(cx)
+                    .single_line_height()
+                    .max(self.chat_text_size() * 1.6);
+                let Some(pane) = self.chats.pane_mut(pane_id) else {
+                    return;
+                };
+                // A sent message folds the long-form editor back to the empty
+                // one-line composer height.
+                pane.long_form.adjust_collapsed_height(empty_field);
                 pane.long_form.close();
                 input.update(cx, |input, cx| {
                     input.clear(cx);

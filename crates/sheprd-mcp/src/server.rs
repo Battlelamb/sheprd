@@ -40,20 +40,52 @@ where
     R: BufRead + Send + 'static,
     W: Write + Send + 'static,
 {
-    serve_with_clock(info, input, output, handler, Instant::now)
+    serve_with_clock_and_limit(info, input, output, handler, Instant::now, MAX_MESSAGE)
 }
 
+#[cfg(feature = "gateway")]
+pub(crate) fn serve_with_limit<R, W>(
+    info: ServerInfo,
+    input: R,
+    output: W,
+    handler: impl Handler,
+    max_message: usize,
+) -> Result<()>
+where
+    R: BufRead + Send + 'static,
+    W: Write + Send + 'static,
+{
+    serve_with_clock_and_limit(info, input, output, handler, Instant::now, max_message)
+}
+
+#[cfg(test)]
 pub(crate) fn serve_with_clock<R, W>(
     info: ServerInfo,
     input: R,
     output: W,
-    mut handler: impl Handler,
+    handler: impl Handler,
     now: impl Fn() -> Instant,
 ) -> Result<()>
 where
     R: BufRead + Send + 'static,
     W: Write + Send + 'static,
 {
+    serve_with_clock_and_limit(info, input, output, handler, now, MAX_MESSAGE)
+}
+
+fn serve_with_clock_and_limit<R, W>(
+    info: ServerInfo,
+    input: R,
+    output: W,
+    mut handler: impl Handler,
+    now: impl Fn() -> Instant,
+    max_message: usize,
+) -> Result<()>
+where
+    R: BufRead + Send + 'static,
+    W: Write + Send + 'static,
+{
+    let limit = max_message.max(MAX_MESSAGE);
     let output = Arc::new(Mutex::new(output));
     let pending = Arc::new(Mutex::new(Pending::default()));
     let (requests, queue) = mpsc::sync_channel(QUEUE);
@@ -62,10 +94,10 @@ where
         let pending = Arc::clone(&pending);
         thread::Builder::new()
             .name("mcp-input".into())
-            .spawn(move || read(input, &output, &pending, &requests))
+            .spawn(move || read(input, &output, &pending, &requests, limit))
             .map_err(Error::Spawn)?
     };
-    let mut session = Session::new(info);
+    let mut session = Session::with_limit(info, limit);
     let mut revision = handler.tools_revision();
     let interval = Duration::from_secs(1);
     let mut next_poll = now() + interval;
@@ -116,15 +148,16 @@ fn read<W: Write>(
     output: &Mutex<W>,
     pending: &Mutex<Pending>,
     requests: &mpsc::SyncSender<Request>,
+    max_message: usize,
 ) -> Result<()> {
     let mut buffer = Vec::new();
     loop {
-        let message = match line::read(&mut input, &mut buffer, MAX_MESSAGE).map_err(Error::Read)? {
+        let message = match line::read(&mut input, &mut buffer, max_message).map_err(Error::Read)? {
             Line::End => return Ok(()),
             Line::TooLong => {
                 let failure = Failure::new(
                     INVALID_REQUEST,
-                    format!("A message exceeds {MAX_MESSAGE} bytes"),
+                    format!("A message exceeds {max_message} bytes"),
                 );
                 write(output, &jsonrpc::error(None, &failure))?;
                 continue;

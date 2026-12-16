@@ -78,6 +78,28 @@ impl Drop for Permit {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Removal {
+    Banned,
+    Revoked,
+}
+
+impl Hub {
+    pub(super) fn remove_listeners(
+        &self,
+        state: &mut super::State,
+        routes: Vec<RouteId>,
+        reason: Removal,
+    ) {
+        for route in routes {
+            if let Some(listener) = state.remove_listener(&route) {
+                let _ = listener.removed.send(reason);
+                self.metrics.lower(Gauge::Listeners);
+            }
+        }
+    }
+}
+
 /// A route's listener, until dropped or replaced.
 #[derive(Debug)]
 pub struct Registration {
@@ -87,6 +109,7 @@ pub struct Registration {
     hub: Arc<Hub>,
     /// Dials for this listener; ends when another replaces it.
     pub incoming: mpsc::Receiver<Incoming>,
+    pub(crate) removed: oneshot::Receiver<Removal>,
     /// Its messages about who may dial, limited.
     messages: Mutex<(Limiter<()>, Instant)>,
     pub route: RouteId,
@@ -96,7 +119,7 @@ impl Registration {
     pub(super) fn new(
         hub: Arc<Hub>,
         (generation, address): (u64, IpAddr),
-        incoming: mpsc::Receiver<Incoming>,
+        (incoming, removed): (mpsc::Receiver<Incoming>, oneshot::Receiver<Removal>),
         route: RouteId,
     ) -> Self {
         Self {
@@ -104,6 +127,7 @@ impl Registration {
             generation,
             hub,
             incoming,
+            removed,
             messages: Mutex::new((Limiter::bounded(MESSAGES, 1), Instant::now())),
             route,
         }

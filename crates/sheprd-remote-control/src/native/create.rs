@@ -142,6 +142,10 @@ pub(crate) struct NewWorkspace {
     /// What the first pane runs.
     #[serde(default)]
     opens: Opens,
+    /// What the phone claims about the first prompt (`spoken`, `suggests`,
+    /// `shortcuts`), kept through [`TypedFrom::prompt`]; older clients omit it.
+    #[serde(default)]
+    pub(super) origin: Option<Origin>,
     /// The workspace's name; empty names it for its folder or branch.
     #[serde(default)]
     title: String,
@@ -201,6 +205,10 @@ pub(crate) struct NewChat {
     /// Opaque upload ids from `POST /api/v2/uploads`, attached to the first prompt.
     #[serde(default)]
     attachments: Vec<String>,
+    /// What the phone claims about the first prompt (`spoken`, `suggests`,
+    /// `shortcuts`), kept through [`TypedFrom::prompt`]; older clients omit it.
+    #[serde(default)]
+    pub(super) origin: Option<Origin>,
     #[serde(default)]
     prompt: String,
     #[serde(default)]
@@ -389,7 +397,7 @@ pub(crate) async fn create_workspace(
     Json(request): Json<NewWorkspace>,
 ) -> Result<Json<CreatedWorkspace>, ApiError> {
     let checked = check(&state, request).await?;
-    let origin = TypedFrom::authenticated(origin, &device.0);
+    let origin = TypedFrom::prompt(origin, checked.request.origin.as_ref(), &device.0);
     Ok(Json(checked.create(&state, origin, |_| {}).await?))
 }
 
@@ -624,7 +632,7 @@ pub(crate) async fn start_chat(
         request.start,
         request.prompt,
         attachments,
-        TypedFrom::authenticated(origin, &device.0),
+        TypedFrom::prompt(origin, request.origin.as_ref(), &device.0),
     )
     .await;
     Ok(Json(CreatedChat {

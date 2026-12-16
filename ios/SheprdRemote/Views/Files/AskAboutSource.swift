@@ -88,7 +88,12 @@ struct AskAboutSource: View {
                 }
                 if newChat {
                     let name = agents.first { $0.id == agent }?.name ?? agent
-                    let request = NewChatRequest(agent: agent, prompt: prompt, start: model.startChoice(for: name).start)
+                    let request = NewChatRequest(
+                        agent: agent,
+                        prompt: prompt,
+                        start: model.startChoice(for: name).start,
+                        origin: .phoneApp(shortcuts: model.shortcuts.hints)
+                    )
                     let created = try await model.fleet.call(key.device) { client, token in
                         try await client.startChat(request, workspace: key.workspace, bearer: token)
                     }

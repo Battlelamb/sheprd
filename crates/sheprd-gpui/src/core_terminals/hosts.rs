@@ -649,6 +649,14 @@ impl SheprdWindow {
                 hub.connect(super::Start::Join);
             }
         }
+        // A host whose spaces hold Herdr 2 tabs is joined from the start, as
+        // a Herdr 1 host connects, so it shows online with its load before
+        // one of its tabs is opened. A failed join waits its retry.
+        for host in self.saved_core_hosts(cx) {
+            if let Some(hub) = self.core_hub(&host) {
+                hub.connect(super::Start::Join);
+            }
+        }
         let scrollback = self.config.herdr_2_scrollback;
         for host in self.core_terminals.hosts() {
             let Some(hub) = self.core_terminals.hub_of_mut(&host) else {
@@ -690,6 +698,39 @@ impl SheprdWindow {
             self.start_core_shell();
             cx.notify();
         }
+    }
+
+    /// The enabled remote hosts with a saved tab of herdr-core terminals,
+    /// whose core the window joins without waiting for that tab to show.
+    pub(super) fn saved_core_hosts(&self, cx: &gpui::App) -> Vec<Host> {
+        let Some(store) = cx.try_global::<crate::browser::Store>() else {
+            return Vec::new();
+        };
+        self.endpoints
+            .iter()
+            .filter(|endpoint| {
+                endpoint.enabled
+                    && !endpoint.suspended()
+                    && endpoint.connection.target.is_remote()
+                    && !matches!(
+                        endpoint.connection.target,
+                        ConnectTarget::Socket(_) | ConnectTarget::Demo { .. }
+                    )
+            })
+            .map(crate::browser::scope)
+            .filter(|scope| {
+                store.in_scope(scope).any(|tab| {
+                    matches!(
+                        &tab.location,
+                        Some(crate::browser::Location::CoreTerminal { panes, .. })
+                            if panes.terminals().iter().any(|terminal| {
+                                !terminal.is_tmux() && !terminal.is_rex()
+                            })
+                    )
+                })
+            })
+            .map(Host::Remote)
+            .collect()
     }
 
     /// Marks every Herdr 2 view of `host`, the stand-in shell's included, as

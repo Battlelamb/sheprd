@@ -113,6 +113,17 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Div, AnyElement) {
+        self.sidebar_worktrees_with_header(indicators, width, false, window, cx)
+    }
+
+    pub(crate) fn sidebar_worktrees_with_header(
+        &self,
+        indicators: Indicators,
+        width: f32,
+        hosted_header: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, AnyElement) {
         let look = layout::for_config(&self.config, self.fill()).fit(width);
         let rows = layout_for(self.config.layout.mode);
         // The row a workspace menu was opened for keeps looking hovered while
@@ -416,27 +427,22 @@ impl SheprdWindow {
                     continue;
                 }
                 let indented = depth > 0 || extract_main;
-                let nesting::Place { tree, passing } = places[position];
-                let tree = if extract_main { RowTree::Child } else { tree };
-                // A hub child's worktree steps in one more indent, under
-                // its own checkout; the hub's trunk passes it to the next.
+                let place = places[position];
+                let tree = if extract_main {
+                    RowTree::Child
+                } else {
+                    place.tree
+                };
                 let parent_cx = &row_cx;
                 let row_cx = RowContext {
                     nest: parent_cx.nest
-                        + if depth > 1 {
-                            rows.child_step(parent_cx)
-                        } else {
-                            0.
-                        },
+                        + f32::from(depth.saturating_sub(1)) * rows.child_step(parent_cx),
                     ..*parent_cx
                 };
-                let pass = |suffix: &str| {
-                    let key = format!("pass-{endpoint_id}-{}{suffix}", workspaces[index].id);
-                    passing
-                        .then(|| rows.trunk_below(&key, RowTree::Child, parent_cx))
-                        .flatten()
-                };
-                let (pass_row, pass_below) = (pass(""), pass("-below"));
+                let pass =
+                    |suffix| place.trunks(rows, parent_cx, &endpoint_id, &workspace.id, suffix);
+                let (pass_row, inner_row) = pass("");
+                let (pass_below, inner_below) = pass("-below");
                 let linked = crate::worktree_identity::is_linked(workspace);
                 let focused = selected
                     && crate::session_model::Sessions::front_of(
@@ -704,6 +710,7 @@ impl SheprdWindow {
                 })
                 .row()
                 .when_some(pass_row, |row, pass| row.relative().child(pass))
+                .when_some(inner_row, |row, pass| row.relative().child(pass))
                 .when(picked, |row| {
                     let mark =
                         super::space_selection::picked_mark(&endpoint_id, &id, theme.primary());
@@ -903,7 +910,8 @@ impl SheprdWindow {
                                 // not hide it, as a row draws its guide over
                                 // its own fill.
                                 .children(trunk)
-                                .children(pass_below),
+                                .children(pass_below)
+                                .children(inner_below),
                         )
                         .children(workspace_bounds)
                         .into_any_element()
@@ -956,6 +964,7 @@ impl SheprdWindow {
                 headed,
                 searchable,
                 tree_search,
+                hosted_header,
                 look,
             },
             spaces,

@@ -344,7 +344,7 @@ class ReleaseTargets(unittest.TestCase):
             # A called workflow checks out in its own file, checked above.
             if "    uses: ./" not in job:
                 self.assertIn("persist-credentials: false", job)
-        for name in ("audit", "validate", "ci-gate", "nix", "sign", "windows-sign", "attest", "publish", "homebrew", "winget"):
+        for name in ("audit", "validate", "ci-gate", "nix", "sign", "windows-sign", "attest", "publish", "homebrew", "winget", "msstore"):
             for condition in ("github.repository == 'sheprd-labs/sheprd'",
                               "startsWith(github.ref, 'refs/heads/release/')",
                               "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
@@ -352,7 +352,7 @@ class ReleaseTargets(unittest.TestCase):
             # Main publishes only a merge's beta: a dispatch there is refused,
             # and the stable-only jobs never run on it.
             condition = re.search(r"^    if: >-\n((?:      .*\n)+)", jobs[name], re.M)[1]
-            if name in ("homebrew", "winget"):
+            if name in ("homebrew", "winget", "msstore"):
                 self.assertNotIn("refs/heads/main", condition, name)
             else:
                 self.assertIn("((github.event_name == 'push' && github.ref == 'refs/heads/main') ||\n"
@@ -365,8 +365,9 @@ class ReleaseTargets(unittest.TestCase):
             self.assertIn("    environment: release\n", jobs[name])
         self.assertIn("    environment: homebrew\n", jobs["homebrew"])
         self.assertIn("    environment: winget\n", jobs["winget"])
+        self.assertIn("    environment: msstore\n", jobs["msstore"])
         self.assertEqual([name for name, job in jobs.items() if "environment:" in job],
-                         ["windows-sign", "sign", "attest", "publish", "homebrew", "winget"])
+                         ["windows-sign", "sign", "attest", "publish", "homebrew", "winget", "msstore"])
         self.assertEqual(re.findall(r"^  (\w+):", workflow.split("permissions:", 1)[0], re.M),
                          ["push", "workflow_dispatch"])
 
@@ -408,7 +409,7 @@ class ReleaseTargets(unittest.TestCase):
         self.assertNotIn("< <(", jobs["changelog"])
 
         promote, promotion = jobs_of("promote.yml")
-        self.assertEqual(list(promotion), ["audit", "validate", "promote", "homebrew", "winget"])
+        self.assertEqual(list(promotion), ["audit", "validate", "promote", "homebrew", "winget", "msstore"])
         self.assertEqual(re.findall(r"^  (\w+):", promote.split("permissions:", 1)[0], re.M),
                          ["workflow_dispatch"])
         self.assertIn("group: manual-release\n", promote)
@@ -416,7 +417,7 @@ class ReleaseTargets(unittest.TestCase):
             for condition in ("github.repository == 'sheprd-labs/sheprd'", "github.ref == 'refs/heads/main'",
                               "github.actor == 'penso'", "github.triggering_actor == 'penso'"):
                 self.assertIn(condition, job, name)
-            if name not in ("homebrew", "winget"):
+            if name not in ("homebrew", "winget", "msstore"):
                 self.assertNotIn("secrets.", job)
         validate = promotion["validate"]
         self.assertIn('[[ "$VERSION" =~ ^[1-9][0-9]{7}\\.[1-9][0-9]*$ ]]', validate)
@@ -427,20 +428,15 @@ class ReleaseTargets(unittest.TestCase):
         # Nothing is rebuilt, re-signed or re-uploaded on promotion.
         for word in ("cargo ", "upload", "gh release create", "SIGNING_KEY", "id-token"):
             self.assertNotIn(word, promote)
-        # One winget policy too, and betas never reach it.
-        self.assertIn("needs.validate.outputs.channel == 'stable'", jobs["winget"])
-        self.assertEqual(promotion["winget"].replace("    needs: [validate, promote]\n", ""),
-                         jobs["winget"].replace(" &&\n      needs.validate.outputs.channel == 'stable'", "")
-                         .replace("    needs: [validate, publish]\n", "")
-                         # Promotion runs on main; a release on its release/<sha> branch.
-                         .replace("startsWith(github.ref, 'refs/heads/release/')",
-                                  "github.ref == 'refs/heads/main'"))
-        # One tap update policy: the promoted job is the release job minus its channel gate.
-        self.assertEqual(promotion["homebrew"].replace("    needs: [validate, promote]\n", ""),
-                         jobs["homebrew"].replace(" &&\n      needs.validate.outputs.channel == 'stable'", "")
-                         .replace("    needs: [validate, publish]\n", "")
-                         .replace("startsWith(github.ref, 'refs/heads/release/')",
-                                  "github.ref == 'refs/heads/main'"))
+        # One winget and Microsoft Store policy too, and betas never reach them.
+        for channel_job in ("winget", "msstore", "homebrew"):
+            self.assertIn("needs.validate.outputs.channel == 'stable'", jobs[channel_job], channel_job)
+            self.assertEqual(promotion[channel_job].replace("    needs: [validate, promote]\n", ""),
+                             jobs[channel_job].replace(" &&\n      needs.validate.outputs.channel == 'stable'", "")
+                             .replace("    needs: [validate, publish]\n", "")
+                             # Promotion runs on main; a release on its release/<sha> branch.
+                             .replace("startsWith(github.ref, 'refs/heads/release/')",
+                                      "github.ref == 'refs/heads/main'"), channel_job)
 
     def test_updater_signing_boundary(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
@@ -565,6 +561,16 @@ class WindowsTrust(unittest.TestCase):
         self.assertIn('winget.py submit "$VERSION" final/SHA256SUMS', winget)
         for name, job in self.jobs.items():
             self.assertEqual(job.count("secrets.WINGET_TOKEN"), int(name == "winget"), name)
+
+    def test_msstore_gets_only_published_stable_installers(self):
+        msstore = self.jobs["msstore"]
+        self.assertIn("    needs: [validate, publish]\n", msstore)
+        self.assertIn("needs.validate.outputs.windows_signed == 'true'", msstore)
+        self.assertIn(".isDraft == false and .isPrerelease == false", msstore)
+        self.assertIn('gh release download "v$VERSION" --dir final --pattern SHA256SUMS', msstore)
+        self.assertIn('msstore.py submit "$VERSION" final/SHA256SUMS', msstore)
+        for name, job in self.jobs.items():
+            self.assertEqual(job.count("secrets.MSSTORE_CLIENT_SECRET"), int(name == "msstore"), name)
 
 
 class SbomMerge(unittest.TestCase):

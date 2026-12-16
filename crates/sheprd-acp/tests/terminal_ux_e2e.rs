@@ -55,11 +55,20 @@ impl Drop for DaemonCleanup {
     }
 }
 
+fn short_tempdir() -> tempfile::TempDir {
+    // macOS limits Unix domain socket paths to 104 bytes (`SUN_LEN`); `$TMPDIR`
+    // under `/var/folders/...` easily exceeds that with `ptys/t-<uuid>.sock`.
+    tempfile::Builder::new()
+        .prefix("s-")
+        .tempdir_in("/tmp")
+        .unwrap_or_else(|_| tempfile::tempdir().unwrap())
+}
+
 #[test]
 fn cli_end_to_end_new_send_capture_ls_pin_kill_against_real_daemon_and_pty_holder() {
-    let tmp = tempfile::tempdir().unwrap();
-    let state_dir = tmp.path().join("state");
-    let work_dir = tmp.path().join("work");
+    let tmp = short_tempdir();
+    let state_dir = tmp.path().join("d");
+    let work_dir = tmp.path().join("w");
     std::fs::create_dir_all(&work_dir).unwrap();
     let _cleanup = DaemonCleanup {
         state_dir: state_dir.clone(),

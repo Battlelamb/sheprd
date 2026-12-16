@@ -38,8 +38,11 @@ docker buildx build "${build[@]}" --load -t "$check" . >&2
 
 # The image runs as the deploy files run it: read-only, no capabilities.
 docker run --rm "$check" --help >/dev/null
+# Like Compose, allow Docker to reach metrics on the container interface
+# but publish the test ports only on host loopback.
 container=$(docker run -d --read-only --cap-drop ALL \
-  -e RELAY_PUBLIC_HOST=relay.test -p 127.0.0.1::8080 -p 127.0.0.1::9090 "$check")
+  -e RELAY_PUBLIC_HOST=relay.test -e RELAY_METRICS=0.0.0.0:9090 \
+  -p 127.0.0.1::8080 -p 127.0.0.1::9090 "$check")
 trap 'docker rm -f "$container" >/dev/null' EXIT
 port=$(docker port "$container" 8080/tcp | head -n 1 | sed 's/.*://')
 for _ in $(seq 1 30); do
@@ -50,7 +53,7 @@ curl -fsS "http://127.0.0.1:$port/v1/info" \
   | jq -e '.protocol == 1 and .websocket and .quic.port > 0' >/dev/null
 if [[ -n $commit ]]; then
   metrics=$(docker port "$container" 9090/tcp | head -n 1 | sed 's/.*://')
-  curl -fsS "http://127.0.0.1:$metrics/metrics" | grep -qF "commit=\"$commit\"" \
+  curl -fsS "http://127.0.0.1:$metrics/metrics" | grep -F "commit=\"$commit\"" >/dev/null \
     || { echo "the $arch image does not name commit $commit" >&2; exit 1; }
 fi
 echo "$arch image starts and answers" >&2

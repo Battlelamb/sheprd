@@ -19,6 +19,8 @@ pub enum Error {
     Dashboard(#[from] crate::ops::Error),
     #[error(transparent)]
     Endpoint(#[from] crate::endpoint::Error),
+    #[error("install links require a listen token")]
+    InstallNeedsToken,
     #[error("{name} is not valid: {value:?}")]
     Invalid { name: &'static str, value: OsString },
     #[cfg(feature = "quic-server")]
@@ -36,8 +38,6 @@ pub enum Error {
     },
     #[error("the server failed")]
     Serve(#[source] io::Error),
-    #[error("install links require a listen token")]
-    InstallNeedsToken,
     #[error("the listen token file holds more than {max} tokens")]
     TooManyTokens { max: usize },
     #[error(

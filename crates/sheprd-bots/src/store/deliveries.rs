@@ -5,9 +5,14 @@
 //! transaction ensures at most one sender dispatches a given delivery at a time,
 //! while a bounded claim TTL (`DELIVERY_CLAIM_TTL_SECS`) guarantees crash recovery.
 
-use super::{Store, rows::row_to_delivery};
-use crate::{Error, PendingDelivery, Result};
+use super::{
+    Store,
+    rows::{row_to_delivery, row_to_suggestion},
+};
+use crate::{Error, PendingDelivery, Result, Suggestion, SuggestionState};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use std::str::FromStr;
+use uuid::Uuid;
 
 /// How long an in-flight delivery claim suppresses duplicate dispatch before
 /// becoming recoverable after a crash (exceeds the 300s headless prompt timeout).
@@ -157,5 +162,58 @@ impl Store {
             params![sent_at, id],
         )?;
         Ok(())
+    }
+
+    /// Atomically update a suggestion's state and, only on the transition into
+    /// `Accepted`, enqueue one fenced `pending_deliveries` row inside the same
+    /// `IMMEDIATE` SQLite transaction so concurrent acceptance requests can
+    /// never start the same work twice.
+    pub fn set_suggestion_state_and_enqueue(
+        &mut self,
+        id: Uuid,
+        state: SuggestionState,
+        now: i64,
+    ) -> Result<(Suggestion, Option<i64>)> {
+        let id_str = id.to_string();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (title, ask, prev_raw): (String, String, String) = tx
+            .query_row(
+                "SELECT title, ask, state FROM suggestions WHERE id = ?1",
+                params![&id_str],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("suggestion {id}")))?;
+        let prev_state = SuggestionState::from_str(&prev_raw)
+            .map_err(|e| Error::InvalidInput(format!("corrupt suggestion state: {e}")))?;
+
+        tx.execute(
+            "UPDATE suggestions SET state = ?1, updated_at = ?2 WHERE id = ?3",
+            params![state.as_str(), now, &id_str],
+        )?;
+
+        let delivery_id =
+            if state == SuggestionState::Accepted && prev_state != SuggestionState::Accepted {
+                let prompt = crate::look_around::format_accepted_suggestion_prompt(&title, &ask);
+                tx.execute(
+                    "INSERT INTO pending_deliveries (item_number, kind, prompt, created_at)
+                     VALUES (NULL, 'suggestion', ?1, ?2)",
+                    params![prompt, now],
+                )?;
+                Some(tx.last_insert_rowid())
+            } else {
+                None
+            };
+
+        let updated = tx.query_row(
+            "SELECT id, title, why, ask, link, state, created_at, updated_at
+             FROM suggestions WHERE id = ?1",
+            params![&id_str],
+            row_to_suggestion,
+        )?;
+        tx.commit()?;
+        Ok((updated, delivery_id))
     }
 }

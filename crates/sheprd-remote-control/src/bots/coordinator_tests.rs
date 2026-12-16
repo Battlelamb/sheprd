@@ -421,6 +421,11 @@ fn coordinator_suggestions_triggers_and_waits() -> Result<()> {
             .prompt
             .contains("Update rust-toolchain.toml and run CI")
     );
+    assert!(
+        pending_after_accept[0]
+            .prompt
+            .contains("BEGIN accepted_suggestion_ask")
+    );
     let _ = h.owner(Owner::CoordinatorSetSuggestion {
         slug: "ops-bot".into(),
         id: s1.id,

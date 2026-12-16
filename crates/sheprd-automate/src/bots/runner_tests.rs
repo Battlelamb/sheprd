@@ -261,7 +261,9 @@ fn headless_trigger_and_wait_reports_persist_to_journal_runs_and_item_comments()
     }
 
     let tmp = tempdir().unwrap();
-    let cfg = BotConfig::new(BotSlug::parse("report-bot").unwrap(), "Report Bot", 1_000);
+    let mut cfg = BotConfig::new(BotSlug::parse("report-bot").unwrap(), "Report Bot", 1_000);
+    cfg.dream.enabled = false;
+    cfg.look_around.enabled = false;
     let home = BotHome::create_in(tmp.path(), &cfg, None).unwrap();
     let mut store = home.store().unwrap();
 
@@ -341,7 +343,40 @@ fn headless_trigger_and_wait_reports_persist_to_journal_runs_and_item_comments()
         e.actor == ItemActor::Bot && e.body.contains("PR #88 is green and ready to merge.")
     }));
 
-    // Verify monthly journal file recorded both reports.
+    // 3. Headless suggestion delivery also persists its non-quiet report to
+    //    background_runs.summary and the monthly journal.
+    let sug = store
+        .add_suggestion(
+            sheprd_bots::NewSuggestion {
+                title: "Check nightly failure".to_owned(),
+                why: "Failed on arm64".to_owned(),
+                ask: "Inspect CI and report what failed".to_owned(),
+                link: None,
+            },
+            1_250,
+        )
+        .unwrap();
+    let (_, delivery_id) = store
+        .set_suggestion_state_and_enqueue(sug.id, sheprd_bots::SuggestionState::Accepted, 1_260)
+        .unwrap();
+    assert!(delivery_id.is_some());
+    drop(store);
+
+    let sug_exec = ReportExecutor("Nightly failed due to missing arm64 runner cache.");
+    let sug_tick = super::tick_bots_with(tmp.path(), None, None, false, 1_300, &sug_exec);
+    assert_eq!(sug_tick.deliveries_sent, 1);
+
+    let store = home.store().unwrap();
+    let sug_runs = store
+        .recent_background_runs(Some(BackgroundRunKind::LookAround), 5)
+        .unwrap();
+    assert!(
+        sug_runs[0]
+            .summary
+            .contains("Nightly failed due to missing arm64 runner cache.")
+    );
+
+    // Verify monthly journal file recorded trigger, wait, AND suggestion reports.
     let journal = std::fs::read_to_string(
         home.path()
             .join("memory")
@@ -351,4 +386,5 @@ fn headless_trigger_and_wait_reports_persist_to_journal_runs_and_item_comments()
     .unwrap();
     assert!(journal.contains("All 3 CI pipelines failed on lint step."));
     assert!(journal.contains("PR #88 is green and ready to merge."));
+    assert!(journal.contains("Nightly failed due to missing arm64 runner cache."));
 }

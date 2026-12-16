@@ -630,6 +630,13 @@ impl Store {
                 "suggestion title and ask are required".to_owned(),
             ));
         }
+        for (label, text) in [("title", title), ("why", why), ("ask", ask)] {
+            if !text.is_empty() && sheprd_memory::check_text(text).is_err() {
+                return Err(Error::InvalidInput(format!(
+                    "suggestion {label} contains disallowed secret or prompt markup"
+                )));
+            }
+        }
         if let Some(existing_id) = self
             .conn
             .query_row(

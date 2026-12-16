@@ -424,23 +424,14 @@ pub(super) fn handle(bots_root: &Path, action: Owner) -> Result<View> {
             let home = open_bot(bots_root, &slug)?;
             let config = home.read_config()?;
             let mut store = home.store()?;
-            let previous_state = store.get_suggestion(id)?.state;
-            let updated = store.set_suggestion_state(id, state, now)?;
-            if state == SuggestionState::Accepted && previous_state != SuggestionState::Accepted {
-                let prompt = format!(
-                    "Owner accepted suggestion \"{}\":\n{}",
-                    updated.title, updated.ask
-                );
-                let delivery_id = store.enqueue_delivery(None, "suggestion", &prompt, now)?;
-                if let Some(delivery) = store.claim_pending_delivery(delivery_id, now)? {
-                    if try_send_live_bot_prompt(
-                        config.home_endpoint_id.as_deref(),
-                        &delivery.prompt,
-                    ) {
-                        let _ = store.mark_delivery_sent(delivery.id, now);
-                    } else {
-                        let _ = store.release_delivery_claim(delivery.id);
-                    }
+            let (_updated, delivery_id) = store.set_suggestion_state_and_enqueue(id, state, now)?;
+            if let Some(delivery_id) = delivery_id
+                && let Some(delivery) = store.claim_pending_delivery(delivery_id, now)?
+            {
+                if try_send_live_bot_prompt(config.home_endpoint_id.as_deref(), &delivery.prompt) {
+                    let _ = store.mark_delivery_sent(delivery.id, now);
+                } else {
+                    let _ = store.release_delivery_claim(delivery.id);
                 }
             }
             detail_view(bots_root, &home, now)

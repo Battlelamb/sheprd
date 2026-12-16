@@ -787,9 +787,9 @@ impl SheprdWindow {
                             cx.write_to_clipboard(ClipboardItem::new_string(
                                 suggestion.ask.clone(),
                             ));
-                            let task = format!(
-                                "Owner accepted suggestion \"{}\":\n{}",
-                                suggestion.title, suggestion.ask
+                            let task = sheprd_bots::look_around::format_accepted_suggestion_prompt(
+                                &suggestion.title,
+                                &suggestion.ask,
                             );
                             this.bots.coordinator.status_notice =
                                 Some("Suggestion accepted and ask copied to clipboard.".to_owned());

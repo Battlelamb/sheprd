@@ -266,7 +266,37 @@ pub fn tick_bots_with(
                 }
             };
             match executor.run_prompt(&home, &config, &delivery.prompt) {
-                Ok(_) => {
+                Ok(reply) => {
+                    let label = delivery
+                        .item_number
+                        .map(|n| format!("item #{n}"))
+                        .unwrap_or_else(|| format!("delivery #{}", delivery.id));
+                    if let Some((excerpt, full_report)) =
+                        runner::persist_headless_report(&home, &delivery.kind, &label, &reply, now)
+                    {
+                        let run_kind = if delivery.kind == "suggestion" {
+                            BackgroundRunKind::LookAround
+                        } else {
+                            BackgroundRunKind::Wait
+                        };
+                        let summary = format!("{} ({label}): {excerpt}", delivery.kind);
+                        let _ = store.record_background_run(
+                            run_kind,
+                            Some(&delivery.id.to_string()),
+                            now,
+                            Some(now),
+                            true,
+                            &summary,
+                        );
+                        if let Some(item_number) = delivery.item_number {
+                            let _ = store.comment_item(
+                                item_number,
+                                sheprd_bots::ItemActor::Bot,
+                                &full_report,
+                                now,
+                            );
+                        }
+                    }
                     if let Err(err) = store.mark_delivery_sent(delivery.id, now) {
                         report
                             .errors

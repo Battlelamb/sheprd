@@ -104,6 +104,55 @@ fn the_day_bars_end_the_credit_line_in_every_layout(cx: &mut TestAppContext) {
             (bars.center().y - line.center().y).abs() <= gpui::px(2.),
             "{mode:?}: the bars sit on the line"
         );
-        assert_eq!(bars.size.width, gpui::px(24. * 4. + 23.), "{mode:?}");
+        assert_eq!(bars.size.width, gpui::px(24. * 5.), "{mode:?}");
+        // On the newest bar, and in the pixel between two bars, which
+        // belongs to the one before it. Older bars may be clipped when the
+        // line is short of room.
+        for x in [3., 5.5] {
+            let at = gpui::point(bars.right() - gpui::px(x), bars.center().y);
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("chat-credit-day-hovered").is_some(),
+                "{mode:?}: hovering {x} px from the bars' end names its hour"
+            );
+        }
+        cx.simulate_mouse_move(line.origin, None, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("chat-credit-day-hovered").is_none(),
+            "{mode:?}: leaving the bars brings the total back"
+        );
+    }
+}
+
+#[gpui::test]
+fn in_a_narrow_chat_the_day_bars_give_way_to_the_credit_text(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, idle(), cx);
+    poll(&view, &program, cx);
+    cx.update(|_, cx| crate::usage::credit::set(learned(500 * HOUR), cx));
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(700.)));
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    for &mode in ChatLayoutMode::ALL {
+        view.update(cx, |view, cx| {
+            view.set_chat_layout_with(mode, |_| Ok(()), cx);
+        });
+        cx.run_until_parked();
+        let line = cx.debug_bounds("chat-credit").expect("the credit line");
+        let slot = cx
+            .debug_bounds("chat-credit-day-slot")
+            .expect("the bars' slot");
+        let day = cx.debug_bounds("chat-credit-day").unwrap();
+        assert!(
+            slot.left() >= line.left() && slot.right() <= line.right(),
+            "{mode:?}: the slot stays inside the line ({slot:?} in {line:?})"
+        );
+        assert!(
+            slot.size.width < day.size.width,
+            "{mode:?}: the bars are clipped in a narrow chat ({slot:?}, {day:?})"
+        );
     }
 }

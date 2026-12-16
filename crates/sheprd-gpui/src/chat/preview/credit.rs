@@ -85,7 +85,8 @@ pub(super) fn apply(transcript: &mut Transcript) {
 }
 
 /// An estimate learned from three hours of Opus and Sonnet work, where an
-/// Opus dollar used 1.6% of the window and a Sonnet dollar 1.2%.
+/// Opus dollar used 1.6% of the window and a Sonnet dollar 1.2%, with
+/// earlier use across the day for the credit line's bars.
 pub(super) fn seed(cx: &mut App) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
@@ -124,6 +125,27 @@ pub(super) fn seed(cx: &mut App) {
         }
     }
     reads.push(read(start + 18 * 10 * 60_000, used, now));
+    // Earlier in the day, other chats with no plan reads: the day's bars
+    // price them, a quiet night between a morning and an afternoon.
+    for hour in 4..24_i64 {
+        let count =
+            [0, 0, 1, 3, 6, 9, 5, 2, 4, 8, 12, 7, 3, 0, 0, 0, 0, 0, 1, 2][hour as usize - 4];
+        for n in 0..count {
+            replies.push(Reply {
+                at: now - hour * HOUR + n * 4 * 60_000,
+                session: "credit-preview-earlier".into(),
+                model: "claude-opus-5-5".into(),
+                speed: Speed::Standard,
+                tokens: Tokens {
+                    input: 400,
+                    cache_read: 60_000,
+                    cache_write_5m: 3_000,
+                    output: 1_800,
+                    ..Tokens::default()
+                },
+            });
+        }
+    }
     // Halfway through the 7-day week with 75% used: 1.5× weekly pace, runs out in 1d 4h.
     let week_s = 7 * 86_400;
     reads.push(PlanRead {

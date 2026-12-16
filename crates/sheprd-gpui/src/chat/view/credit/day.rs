@@ -70,7 +70,10 @@ impl RenderOnce for DayBars {
             div()
                 .id(SharedString::from(format!("{}-{index}", self.id)))
                 .flex_none()
-                .w(px(BAR_WIDTH))
+                // The column takes the gap too, so the pointer is always on
+                // some hour while it crosses the bars.
+                .w(px(BAR_WIDTH + BAR_GAP))
+                .pr(px(BAR_GAP))
                 .h(px(HEIGHT))
                 .flex()
                 .items_end()
@@ -102,11 +105,13 @@ impl RenderOnce for DayBars {
                     .debug_selector(|| "chat-credit-day-bars".into())
                     .flex()
                     .items_end()
-                    .gap(px(BAR_GAP))
                     .children(bars),
             )
             .child(
                 div()
+                    .when(hovered.is_some(), |label| {
+                        label.debug_selector(|| "chat-credit-day-hovered".into())
+                    })
                     .w(self.text_size * LABEL_EMS)
                     .truncate()
                     .text_color(rgb(if hovered.is_some() {

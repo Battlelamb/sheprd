@@ -166,15 +166,13 @@ impl SheprdWindow {
         let (foreground, surface) = (self.theme.foreground, self.theme.surface);
         let subtext = self.theme.subtext();
         let hues = super::Hues::of(&self.theme);
-        let row = div()
-            .id("chat-credit")
-            .debug_selector(|| "chat-credit".into())
-            .px(px(4.))
+        // The tooltip belongs to the figures, not the day's bars, whose own
+        // label answers the pointer.
+        let summary = div()
+            .id("chat-credit-summary")
             .min_w_0()
             .flex()
             .items_center()
-            .text_size(self.chat_small_text())
-            .text_color(rgb(subtext))
             .child(div().min_w_0().truncate().child(line.parts.join(" · ")))
             .children(line.pace.map(|(pace_text, tone)| {
                 let color = match tone {
@@ -189,11 +187,34 @@ impl SheprdWindow {
                     .child(" · ")
                     .child(div().text_color(rgb(color)).child(pace_text))
             }))
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::menu::SettingsHint {
+                    text: text.clone(),
+                    foreground,
+                    surface,
+                })
+                .into()
+            });
+        let row = div()
+            .id("chat-credit")
+            .debug_selector(|| "chat-credit".into())
+            .px(px(4.))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .text_size(self.chat_small_text())
+            .text_color(rgb(subtext))
+            .child(summary)
             .children(credit.day.map(|day| {
                 let theme = &self.theme;
+                // The slot takes only the room the text leaves and clips
+                // the rest, so in a narrow chat the oldest hours give way
+                // rather than drawing over the text.
                 div()
+                    .debug_selector(|| "chat-credit-day-slot".into())
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .flex()
                     .justify_end()
                     .child(day::DayBars {
@@ -206,14 +227,7 @@ impl SheprdWindow {
                         hovered_label: foreground,
                     })
             }));
-        Some(row.tooltip(move |_, cx| {
-            cx.new(|_| crate::menu::SettingsHint {
-                text: text.clone(),
-                foreground,
-                surface,
-            })
-            .into()
-        }))
+        Some(row)
     }
 
     /// A factor beside a model or thinking level choice in its menu.

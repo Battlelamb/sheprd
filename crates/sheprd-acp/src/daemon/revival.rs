@@ -749,6 +749,11 @@ fn attempt_chat_auto_continue(
     if let Some(live_handle) = existing_live_handle {
         let settled_state =
             live_handle.wait_until_settled(SESSION_OPEN_TIMEOUT, &daemon.shutdown_signal);
+        if daemon.is_shutting_down() {
+            // Daemon is shutting down: leave the opening detached worker alive
+            // instead of treating the interrupted wait as a failed open.
+            return false;
+        }
         if matches!(
             settled_state,
             RunState::Resuming | RunState::Crashed | RunState::Exited | RunState::Lost
@@ -814,6 +819,10 @@ fn attempt_chat_auto_continue(
     }
     daemon.emit_event(EventKind::ChatUpserted(Box::new(claimed_record.clone())));
 
+    if daemon.is_shutting_down() {
+        return false;
+    }
+
     // Try native resume when `session_id` is available, waiting for a confirmed
     // session-open result (and matching session_id) so post-Welcome `session/load`
     // failures also fall back cleanly to saved handoff history.
@@ -874,6 +883,9 @@ fn attempt_chat_auto_continue(
     let (handshaken, active_endpoint, final_prompt) = match native_attempt {
         Some(ok) => ok,
         None => {
+            if daemon.is_shutting_down() {
+                return false;
+            }
             let handoff_ctx = build_handoff_fallback(
                 &claimed_record.thread_id,
                 claimed_record.agent,

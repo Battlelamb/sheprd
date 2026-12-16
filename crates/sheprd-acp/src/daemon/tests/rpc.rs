@@ -798,8 +798,10 @@ fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pi
                 "endpoint_id": orig_endpoint,
                 "worker_pid": expected_pid,
                 "boot_id": "boot-mid-launch",
-                "settings_sent": false,
-                "prompt_sent": false,
+                "auto_accept_acked": true,
+                "mode_acked": false,
+                "model_acked": false,
+                "prompt_acked": false,
             }
         })
         .to_string();
@@ -839,13 +841,13 @@ fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pi
     assert_eq!(retried.worker_pid, Some(expected_pid));
     assert_eq!(chat.spawn_count(), 1);
 
-    // Worker must have received BOTH initial settings AND the initial prompt!
-    thread::sleep(Duration::from_millis(40));
+    // Worker must skip the already-acked SetAutoAccept while delivering the
+    // remaining unacked settings (SetMode, SetOption) AND the initial prompt!
     let worker = chat.worker_state(&orig_endpoint).unwrap();
     let prompts = worker.received_prompts.lock().unwrap().clone();
     assert_eq!(prompts, vec!["finish the migration"]);
     let commands = worker.received_commands.lock().unwrap().clone();
-    assert!(commands.contains(&ChatCommand::SetAutoAccept { on: true }));
+    assert!(!commands.contains(&ChatCommand::SetAutoAccept { on: true }));
     assert!(commands.contains(&ChatCommand::SetMode {
         id: "plan".to_owned()
     }));

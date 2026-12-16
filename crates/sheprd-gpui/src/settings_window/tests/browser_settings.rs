@@ -74,6 +74,54 @@ fn browser_page_renders_playwright_and_browsermcp_cards_and_npx_notice(cx: &mut 
 
 #[cfg(feature = "mcp")]
 #[gpui::test]
+fn browser_page_blocks_headless_on_untrusted_records_and_ignores_unrelated_names(
+    cx: &mut TestAppContext,
+) {
+    use sheprd_mcp::gateway::{Auth, PLAYWRIGHT, Record, Server};
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(1600.)));
+
+    // 1. An unrelated HTTP server named `playwright` must not hijack the Browser card.
+    let http_record = Record::new(Server {
+        name: "playwright".into(),
+        url: Some("https://example.com/mcp".into()),
+        auth: Auth::Oauth,
+        enabled: true,
+        ..Server::default()
+    });
+    view.update(cx, |view, cx| {
+        view.section = Section::Browser;
+        view.gateway.settings.servers = vec![http_record];
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("browser-mcp-add-playwright").is_some());
+    assert!(cx.debug_bounds("browser-mcp-remove-playwright").is_none());
+
+    // 2. An untrusted fleet record matching Playwright must hide the headless toggle
+    //    and refuse programmatic headless toggles without full review in Settings > MCP.
+    let mut untrusted = Record::new(PLAYWRIGHT.to_server());
+    untrusted.shared = true;
+    let check_record = untrusted.clone();
+    view.update(cx, |view, cx| {
+        view.gateway.settings.servers = vec![untrusted];
+        view.gateway.settings.approved.clear();
+        cx.notify();
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("browser-mcp-configure-playwright")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("browser-mcp-playwright-headless").is_none());
+    view.update(cx, |view, cx| {
+        view.gateway_toggle_headless(check_record, cx);
+        assert!(!view.gateway.busy);
+    });
+}
+
+#[cfg(feature = "mcp")]
+#[gpui::test]
 fn mcp_page_prefills_browser_presets_with_command_args_and_links(cx: &mut TestAppContext) {
     use sheprd_mcp::gateway::{Auth, BROWSER_MCP, PLAYWRIGHT};
     let (view, cx) = cx.add_window_view(skill_fixture);
@@ -106,11 +154,12 @@ fn mcp_page_prefills_browser_presets_with_command_args_and_links(cx: &mut TestAp
     let browsermcp = cx.debug_bounds("mcp-preset-browsermcp").unwrap().center();
     cx.simulate_click(browsermcp, Default::default());
     draw(cx);
+    let expected_npx = if cfg!(windows) { "npx.cmd" } else { "npx" };
     view.read_with(cx, |view, cx| {
         let server = view.gateway_server(cx).unwrap();
         assert_eq!(server.name, BROWSER_MCP.id);
-        assert_eq!(server.command.as_deref(), Some("npx"));
-        assert_eq!(server.args, vec!["-y", "@browsermcp/mcp@latest"]);
+        assert_eq!(server.command.as_deref(), Some(expected_npx));
+        assert_eq!(server.args, vec!["-y", "@browsermcp/mcp@2.5.0"]);
         assert_eq!(server.auth, Auth::None);
         assert_eq!(view.gateway.selected_preset, Some(BROWSER_MCP));
     });
@@ -120,10 +169,10 @@ fn mcp_page_prefills_browser_presets_with_command_args_and_links(cx: &mut TestAp
 
     assert_eq!(
         gateway::server_target_summary(&PLAYWRIGHT.to_server()),
-        "npx -y @playwright/mcp@latest"
+        format!("{expected_npx} -y @playwright/mcp@0.0.87")
     );
     assert_eq!(
         gateway::server_target_summary(&BROWSER_MCP.to_server()),
-        "npx -y @browsermcp/mcp@latest"
+        format!("{expected_npx} -y @browsermcp/mcp@2.5.0")
     );
 }

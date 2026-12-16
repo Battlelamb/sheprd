@@ -388,7 +388,7 @@ impl SettingsWindow {
                 )
                 .into_any_element(),
             );
-            if preset.command_name() == Some("npx")
+            if preset.uses_npx()
                 && state.npx_available == Some(false)
                 && let Some(runtime_url) = preset.runtime_url
             {

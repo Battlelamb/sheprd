@@ -210,6 +210,16 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         let mut server = preset.to_server();
+        if self.gateway.settings.find(&server.name).is_ok() {
+            let base = server.name.clone();
+            let mut candidate = format!("{base}-mcp");
+            let mut suffix = 2usize;
+            while self.gateway.settings.find(&candidate).is_ok() {
+                candidate = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            server.name = candidate;
+        }
         if headless && !server.args.iter().any(|arg| arg == "--headless") {
             server.args.push("--headless".into());
         }
@@ -217,12 +227,18 @@ impl SettingsWindow {
     }
 
     pub(super) fn gateway_toggle_enabled(&mut self, record: Record, cx: &mut Context<Self>) {
+        if !self.gateway.settings.trusted(&record) {
+            return;
+        }
         let mut next = record.clone();
         next.server.enabled = !next.server.enabled;
         self.gateway_task(Task::Put(Some(record), Box::new(next)), cx);
     }
 
     pub(super) fn gateway_toggle_headless(&mut self, record: Record, cx: &mut Context<Self>) {
+        if !self.gateway.settings.trusted(&record) || record.server.command.is_none() {
+            return;
+        }
         let mut next = record.clone();
         if next.server.args.iter().any(|arg| arg == "--headless") {
             next.server.args.retain(|arg| arg != "--headless");

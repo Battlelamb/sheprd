@@ -55,17 +55,34 @@ impl Process {
     ) -> Result<Self> {
         r.server.check_command()?;
         let server = &r.server;
-        let mut cmd = sheprd_client::new_command(server.command.as_deref().ok_or(Error::Invalid)?);
+        let path = sheprd_client::local_path::local_path();
+        let raw_command = server.command.as_deref().ok_or(Error::Invalid)?;
+        // On Windows, bare `npx` (e.g. synced from macOS/Linux) needs `.cmd`/`.exe`
+        // resolution so `CreateProcessW` launches the wrapper cleanly.
+        #[cfg(windows)]
+        let resolved = if Path::new(raw_command).components().count() == 1 {
+            super::presets::resolve_command_in(raw_command, &path)
+        } else {
+            None
+        };
+        #[cfg(windows)]
+        let mut cmd = match &resolved {
+            Some(found) => sheprd_client::new_command(found),
+            None => sheprd_client::new_command(raw_command),
+        };
+        #[cfg(not(windows))]
+        let mut cmd = sheprd_client::new_command(raw_command);
         cmd.args(&server.args)
             .current_dir(cwd)
             .env_clear()
-            .env("PATH", sheprd_client::local_path::local_path());
+            .env("PATH", &path);
         for name in [
             "HOME",
             "USER",
             "TMPDIR",
             "LANG",
             "DISPLAY",
+            "XAUTHORITY",
             "WAYLAND_DISPLAY",
             "XDG_RUNTIME_DIR",
             "DBUS_SESSION_BUS_ADDRESS",

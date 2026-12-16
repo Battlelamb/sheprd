@@ -299,7 +299,10 @@ impl SettingsWindow {
             }
         }
 
-        if preset == PLAYWRIGHT {
+        // Never let a toggle save (and thereby approve) an untrusted fleet record
+        // without the user reviewing the full command in Settings > MCP first.
+        let allow_headless = existing.is_none_or(|record| state.settings.trusted(record));
+        if preset == PLAYWRIGHT && allow_headless {
             let headless = existing.map_or(state.playwright_headless, |r| {
                 r.server.args.iter().any(|arg| arg == "--headless")
             });

@@ -158,18 +158,22 @@ pub(crate) fn spawn_detached_holder(spec: DetachedHolderSpec) -> Result<Detached
 
     let deadline = Instant::now() + spec.ready_timeout;
     loop {
-        if let Ok(conn) = Connection::connect(&spec.socket_path, READY_POLL) {
-            drop(conn);
-            return Ok(DetachedHolderHandle {
-                child: Some(child),
-                pid,
-                socket_path: spec.socket_path,
-            });
-        }
         if let Some(status) = child.try_wait()? {
             return Err(Error::HolderExitedEarly {
                 status: status.code(),
             });
+        }
+        if let Ok(client) = PtyHolderClient::connect(&spec.socket_path, READY_POLL) {
+            let matches = client.hello().terminal_id == spec.terminal_id
+                && client.hello().boot_id == spec.boot_id;
+            client.close();
+            if matches && child.try_wait()?.is_none() {
+                return Ok(DetachedHolderHandle {
+                    child: Some(child),
+                    pid,
+                    socket_path: spec.socket_path,
+                });
+            }
         }
         if Instant::now() >= deadline {
             let _ = child.kill();

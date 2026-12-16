@@ -347,6 +347,7 @@ fn format_exit_notice(code: Option<i32>, signal: Option<i32>) -> String {
 enum StdinRead {
     Bytes(usize),
     Timeout,
+    #[cfg_attr(not(unix), allow(dead_code))]
     Eof,
 }
 
@@ -384,7 +385,7 @@ fn poll_read_stdin(buf: &mut [u8], timeout: Duration) -> io::Result<StdinRead> {
 
 #[cfg(not(unix))]
 fn poll_read_stdin(buf: &mut [u8], timeout: Duration) -> io::Result<StdinRead> {
-    use crossterm::event::{Event, KeyCode, KeyModifiers};
+    use crossterm::event::Event;
     if !crossterm::event::poll(timeout)? {
         return Ok(StdinRead::Timeout);
     }

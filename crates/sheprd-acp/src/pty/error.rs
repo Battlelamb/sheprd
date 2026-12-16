@@ -9,6 +9,7 @@ pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
+    #[cfg_attr(not(unix), allow(dead_code))]
     #[error("a live pty-holder is already listening at {}", path.display())]
     AlreadyListening { path: PathBuf },
     #[error("could not bind pty-holder endpoint at {}", path.display())]
@@ -29,6 +30,7 @@ pub enum Error {
     HolderExitedEarly { status: Option<i32> },
     #[error("timed out waiting for detached pty-holder at {}", path.display())]
     HolderReadyTimeout { path: PathBuf },
+    #[cfg_attr(not(unix), allow(dead_code))]
     #[error("invalid signal number: {sig}")]
     InvalidSignal { sig: i32 },
     #[error("PTY I/O failed")]

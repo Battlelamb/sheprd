@@ -21,8 +21,8 @@ use sheprd_client::private_endpoint::{Closer, Connection, Listener, release};
 use sheprd_daemon::{
     boot::BootId,
     holder_protocol::{
-        DaemonToHolder, HolderHello, HolderToDaemon, Process, TerminalId, TerminalMetaUpdate,
-        read_from_daemon, write_hello, write_to_daemon_unflushed,
+        DaemonToHolder, HolderHello, HolderToDaemon, Process, ResumeReport, TerminalId,
+        TerminalMetaUpdate, read_from_daemon, write_hello, write_to_daemon_unflushed,
     },
     scrollback::{DEFAULT_SEGMENT_BYTES, MAX_SEGMENTS, RingLog},
 };
@@ -41,6 +41,8 @@ const FLUSH_INTERVAL: Duration = Duration::from_millis(250);
 const META_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Maximum time to wait for a child exit code after PTY EOF.
 const EXIT_REAP_GRACE: Duration = Duration::from_secs(2);
+/// Maximum time to wait for trailing PTY output / EOF after child exit is detected.
+const EXIT_DRAIN_GRACE: Duration = Duration::from_millis(500);
 /// Maximum time to wait for client writer threads to flush `Exited`.
 const CLIENT_DRAIN_GRACE: Duration = Duration::from_millis(500);
 /// Raw PTY read chunk size (32 KiB).
@@ -51,6 +53,8 @@ const SCROLLBACK_CHUNK_BYTES: usize = 256 * 1024;
 const MAX_SCROLLBACK_READ: usize = (DEFAULT_SEGMENT_BYTES as usize) * MAX_SEGMENTS;
 /// Bounded coordinator event queue capacity.
 const EVENT_QUEUE: usize = 256;
+/// Bounded PTY input queue capacity (prevents large pastes from blocking coordinator).
+const PTY_INPUT_QUEUE: usize = 256;
 /// Bounded per-client outbound frame queue capacity.
 const CLIENT_QUEUE: usize = 512;
 /// Maximum consecutive frames batched before flushing a client writer.
@@ -95,6 +99,7 @@ enum HolderEvent {
     ClientDisconnected(u64),
     PtyEof,
     PtyOutput(Vec<u8>),
+    #[cfg_attr(not(unix), allow(dead_code))]
     Terminate,
 }
 
@@ -123,11 +128,6 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
 
     let (cols, rows) = normalize_dimensions(config.cols, config.rows);
     prepare_socket_path(&config.socket_path)?;
-    let listener = Listener::bind(&config.socket_path).map_err(|source| Error::Bind {
-        path: config.socket_path.clone(),
-        source,
-    })?;
-    let _socket_guard = SocketGuard(config.socket_path.clone());
 
     if let Some(banner) = config.restore_banner.as_deref().filter(|b| !b.is_empty()) {
         super::revive::apply_restore_banner(&config.scrollback_dir, banner)?;
@@ -137,7 +137,8 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let osc_token = generate_osc7577_token();
 
     // Spawn the PTY child BEFORE blocking SIGTERM/SIGHUP so the child shell
-    // inherits the standard unblocked signal mask.
+    // inherits the standard unblocked signal mask, and BEFORE binding the
+    // listening socket so clients never connect to an uninitialized holder.
     let host = super::host::spawn(PtySpawnConfig {
         argv: config.argv,
         cols,
@@ -150,13 +151,22 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         session_helper: config.session_helper,
     })?;
 
+    let listener = Listener::bind(&config.socket_path).map_err(|source| Error::Bind {
+        path: config.socket_path.clone(),
+        source,
+    })?;
+    let _socket_guard = SocketGuard(config.socket_path.clone());
+
     let (events_tx, events_rx) = bounded::<HolderEvent>(EVENT_QUEUE);
+    let (pty_input_tx, pty_input_rx) = bounded::<Vec<u8>>(PTY_INPUT_QUEUE);
 
     #[cfg(unix)]
     install_signal_watcher(events_tx.clone());
 
     let pty_reader = host.try_clone_reader()?;
+    let pty_writer = host.try_clone_writer()?;
     spawn_pty_reader(pty_reader, events_tx.clone())?;
+    spawn_pty_writer(pty_writer, pty_input_rx)?;
     spawn_accept_loop(listener, events_tx)?;
 
     let initial_cwd = config.cwd.to_string_lossy().into_owned();
@@ -175,7 +185,10 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         last_flush: Instant::now(),
         last_meta_poll: Instant::now(),
         last_os_cwd: initial_os_cwd,
+        latest_osc7577: None,
+        latest_title: None,
         osc: OscScanner::new(Some(osc_token)),
+        pty_input_tx,
         ring_dirty: false,
         ring_log,
         rows,
@@ -196,7 +209,10 @@ struct HolderState {
     last_flush: Instant,
     last_meta_poll: Instant,
     last_os_cwd: Option<String>,
+    latest_osc7577: Option<ResumeReport>,
+    latest_title: Option<String>,
     osc: OscScanner,
+    pty_input_tx: Sender<Vec<u8>>,
     ring_dirty: bool,
     ring_log: RingLog,
     rows: u16,
@@ -237,7 +253,7 @@ impl HolderState {
             }
 
             if let Ok(Some(exit)) = self.host.try_wait_exit() {
-                self.drain_pending_output(events);
+                self.drain_until_eof_bounded(events);
                 self.finish_with_exit(exit);
                 break;
             }
@@ -264,6 +280,10 @@ impl HolderState {
             } => {
                 let hello = self.hello();
                 if tx.try_send(OutboundFrame::Hello(hello)).is_ok() {
+                    if let Some(meta) = self.retained_meta_snapshot() {
+                        let _ = tx
+                            .try_send(OutboundFrame::Message(HolderToDaemon::Meta(Box::new(meta))));
+                    }
                     self.clients.insert(id, ClientSlot { closer, done, tx });
                 } else {
                     closer.close();
@@ -301,7 +321,7 @@ impl HolderState {
 
         let scanned = self.osc.feed(&bytes);
         for reply in &scanned.replies {
-            let _ = self.host.write_input(reply);
+            let _ = self.pty_input_tx.try_send(reply.clone());
         }
 
         let mut should_poll_os = false;
@@ -314,8 +334,14 @@ impl HolderState {
                         .foreground_cwd()
                         .map(|p| p.to_string_lossy().into_owned());
                 }
+                OscEvent::Title(title) => {
+                    self.latest_title = Some(title.clone());
+                }
+                OscEvent::Resume(report) => {
+                    self.latest_osc7577 = Some(report.clone());
+                }
                 OscEvent::Prompt(_) => should_poll_os = true,
-                OscEvent::Title(_) | OscEvent::Resume(_) | OscEvent::ProgramStatus(_) => {}
+                OscEvent::ProgramStatus(_) => {}
             }
         }
 
@@ -331,7 +357,9 @@ impl HolderState {
     fn handle_command(&mut self, client_id: u64, command: DaemonToHolder) -> bool {
         match command {
             DaemonToHolder::Input { bytes } => {
-                let _ = self.host.write_input(&bytes);
+                if !bytes.is_empty() {
+                    let _ = self.pty_input_tx.try_send(bytes);
+                }
                 true
             }
             DaemonToHolder::Resize {
@@ -480,10 +508,36 @@ impl HolderState {
         }
     }
 
+    fn retained_meta_snapshot(&self) -> Option<TerminalMetaUpdate> {
+        if self.latest_title.is_none() && self.latest_osc7577.is_none() {
+            return None;
+        }
+        Some(TerminalMetaUpdate {
+            title: self.latest_title.clone(),
+            osc7577: self.latest_osc7577.clone(),
+            ..TerminalMetaUpdate::default()
+        })
+    }
+
     fn drain_pending_output(&mut self, events: &Receiver<HolderEvent>) {
         while let Ok(event) = events.try_recv() {
             if let HolderEvent::PtyOutput(bytes) = event {
                 self.handle_pty_output(bytes);
+            }
+        }
+    }
+
+    fn drain_until_eof_bounded(&mut self, events: &Receiver<HolderEvent>) {
+        let deadline = Instant::now() + EXIT_DRAIN_GRACE;
+        while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            match events.recv_timeout(remaining) {
+                Ok(HolderEvent::PtyOutput(bytes)) => self.handle_pty_output(bytes),
+                Ok(HolderEvent::PtyEof) => {
+                    self.drain_pending_output(events);
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
             }
         }
     }
@@ -588,6 +642,19 @@ fn spawn_pty_reader(mut reader: Box<dyn Read + Send>, tx: Sender<HolderEvent>) -
                             return;
                         }
                     }
+                }
+            }
+        })?;
+    Ok(())
+}
+
+fn spawn_pty_writer(mut writer: Box<dyn Write + Send>, rx: Receiver<Vec<u8>>) -> Result<()> {
+    thread::Builder::new()
+        .name("pty-holder-pty-in".to_owned())
+        .spawn(move || {
+            while let Ok(bytes) = rx.recv() {
+                if writer.write_all(&bytes).is_err() {
+                    return;
                 }
             }
         })?;

@@ -69,8 +69,10 @@ without starting or stopping the agent. See the [CLI guide](cli.md#existing-agen
 ## Chat timeline and worktree history
 
 With Moonframe tools on, click a tick to the left of the conversation to jump
-to its prompt. The accent marks your reading position. A green dot marks a turn
-with a linked worktree change. Hover to preview the prompt and reply, then use
+to its prompt. The accent follows your reading position. Hover over the timeline
+to spread nearby ticks and see green dots on turns with linked worktree changes.
+Scroll over the ticks to browse longer conversations. Hover over a tick to
+preview the prompt and reply, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
 [`sheprd checkpoint diff`](cli.md).

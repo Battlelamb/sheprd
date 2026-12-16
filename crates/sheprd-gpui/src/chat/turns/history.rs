@@ -5,7 +5,7 @@ use crate::{
     chat::{
         Surface,
         chats::ChatPane,
-        turns::{Turn, TurnsStamp, reading, turns},
+        turns::{Turn, TurnsStamp, turns},
     },
     checkpoint::{self, Checkout, Checkpoint, TurnKey},
 };
@@ -26,9 +26,7 @@ pub(super) struct History {
     pub target: Target,
     pub links: BTreeMap<EntryId, Checkpoint>,
     pub rows: Vec<Turn>,
-    pub selected: Option<EntryId>,
     pub total: Option<usize>,
-    pub scroll: gpui::UniformListScrollHandle,
 }
 
 fn identity(chat: &ChatPane) -> Option<u128> {
@@ -130,7 +128,10 @@ impl SheprdWindow {
         };
         if let Some(old) = old
             && old.target == target
-            && old.stamp == stamp
+            // Scrolling and resizing move the ruler without changing its rows.
+            && old.stamp.pane == stamp.pane
+            && old.stamp.outline == stamp.outline
+            && old.stamp.revision == stamp.revision
             && linked.values().copied().eq(old.links.values())
         {
             return false;
@@ -148,28 +149,16 @@ impl SheprdWindow {
             entries,
             chat.session.outline().gap(entries),
         );
-        let selected = stamp
-            .seeking
-            .or_else(|| reading(&rows, stamp.top, stamp.following).map(|t| t.entry));
         let counted = chat.session.prompts_known()
             && rows
                 .iter()
                 .all(|t| t.hidden.is_none_or(|h| h.prompts.is_some()));
-        let previous = old.filter(|old| old.target == target);
-        let scroll = previous.map(|old| old.scroll.clone()).unwrap_or_default();
-        if previous.is_none_or(|old| old.selected != selected)
-            && let Some(index) = rows.iter().position(|t| Some(t.entry) == selected)
-        {
-            scroll.scroll_to_item(index, gpui::ScrollStrategy::Center);
-        }
         self.chat_turns.history = Some(Rc::new(History {
             target,
             stamp,
             links,
             rows,
-            selected,
             total: counted.then_some(total),
-            scroll,
         }));
         true
     }

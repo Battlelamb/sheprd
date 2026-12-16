@@ -166,15 +166,22 @@ impl ChatLauncher for ProcessChatLauncher {
             .map_err(|source| Error::ChatLaunch { source })?;
         let pid = child.id();
 
-        let address = self
-            .socket_path(&spec.endpoint_id)
-            .ok_or_else(|| Error::ChatLaunch {
+        let Some(address) = self.socket_path(&spec.endpoint_id) else {
+            self.stop_worker(Some(pid), &spec.endpoint_id);
+            return Err(Error::ChatLaunch {
                 source: io::Error::new(
                     io::ErrorKind::NotFound,
                     "no private chat endpoint directory available",
                 ),
-            })?;
-        let connection = wait_for_chat_socket(&address, CHAT_CONNECT_TIMEOUT)?;
+            });
+        };
+        let connection = match wait_for_chat_socket(&address, CHAT_CONNECT_TIMEOUT) {
+            Ok(connection) => connection,
+            Err(error) => {
+                self.stop_worker(Some(pid), &spec.endpoint_id);
+                return Err(error);
+            }
+        };
         Ok(AttachedChat {
             pid: Some(pid),
             connection,
@@ -204,11 +211,11 @@ impl ChatLauncher for ProcessChatLauncher {
     }
 
     fn stop_worker(&self, pid: Option<u32>, _endpoint_id: &EndpointId) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if let Some(pid) = pid {
             super::lock::stop_process_and_wait(pid, Duration::from_secs(2));
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         let _ = pid;
     }
 }

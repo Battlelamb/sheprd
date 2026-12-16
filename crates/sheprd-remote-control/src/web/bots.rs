@@ -94,7 +94,7 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new()
         .route(
             "/api/v2/bots",
-            post(owner).layer(DefaultBodyLimit::max(32 * 1024)),
+            post(owner).layer(DefaultBodyLimit::max(256 * 1024)),
         )
         .route("/api/v2/bots/challenge", post(challenge))
         .route(
@@ -110,6 +110,23 @@ fn refusal(error: Error) -> Failure {
         Error::Limit => StatusCode::TOO_MANY_REQUESTS,
         Error::Model | Error::Credentials | Error::Sandbox => StatusCode::BAD_GATEWAY,
         Error::Clock | Error::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        Error::Coordinator(ref inner) => match inner {
+            sheprd_bots::Error::NotFound(_) => StatusCode::NOT_FOUND,
+            sheprd_bots::Error::Conflict(_) | sheprd_bots::Error::DreamRefused(_) => {
+                StatusCode::CONFLICT
+            }
+            sheprd_bots::Error::Io { .. }
+            | sheprd_bots::Error::Sqlite(_)
+            | sheprd_bots::Error::Schema { .. }
+            | sheprd_bots::Error::NoHomeDir => StatusCode::INTERNAL_SERVER_ERROR,
+            sheprd_bots::Error::Json(_)
+            | sheprd_bots::Error::TomlDe(_)
+            | sheprd_bots::Error::TomlSer(_)
+            | sheprd_bots::Error::InvalidSlug(_)
+            | sheprd_bots::Error::InvalidTopic(_)
+            | sheprd_bots::Error::InvalidInput(_)
+            | sheprd_bots::Error::UnsafeMemory(_) => StatusCode::BAD_REQUEST,
+        },
         _ => StatusCode::BAD_REQUEST,
     };
     (code, Json(json!({"error":error.to_string()})))

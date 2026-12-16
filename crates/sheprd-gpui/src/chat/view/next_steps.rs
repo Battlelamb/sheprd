@@ -4,15 +4,61 @@
 //! one chip to continue with has no ✕: typing puts it away. A suggestion
 //! naming a text shortcut shows its title and sends its text.
 
+mod hover;
+
 use crate::chat::{
     chats::{ChatPane, Menu},
     next_steps::{Chip, current},
     view::shortcuts::TEXT_SHORTCUT_ICON,
 };
 use crate::i18n::fl;
-use crate::{SheprdWindow, config::corners, notifications::safe_text};
+use crate::{
+    SheprdWindow,
+    config::{corners, mix},
+    motion,
+    notifications::safe_text,
+};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Command, EntryId};
+
+#[derive(IntoElement)]
+struct NextButton {
+    button: Stateful<Div>,
+    index: usize,
+    fill: u32,
+    hovered: u32,
+    ink: u32,
+}
+
+impl RenderOnce for NextButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let hover = window.use_keyed_state(("next-hover", self.index), cx, |_, _| {
+            hover::Hover::default()
+        });
+        let (amount, offset, moving) = hover.read(cx).frame(motion::now(), cx.reduce_motion());
+        if moving {
+            window.request_animation_frame();
+        }
+        let fill = mix(self.fill, self.hovered, (amount * 100.).round() as u32);
+        self.button
+            .bg(rgb(fill))
+            .when(self.index == 0, |button| button.border_color(rgb(fill)))
+            .on_hover(move |inside, _, cx| {
+                hover.update(cx, |hover, cx| {
+                    hover.set(*inside, motion::now(), cx.reduce_motion());
+                    cx.notify();
+                });
+            })
+            .child(
+                svg()
+                    .flex_none()
+                    .path("icons/arrow-up.svg")
+                    .size(px(10.))
+                    .text_color(rgb(self.ink))
+                    .with_transformation(Transformation::translate(point(px(0.), px(offset)))),
+            )
+    }
+}
 
 impl SheprdWindow {
     /// The chips, while the chat offers suggestions and the composer is empty.
@@ -20,7 +66,7 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Option<Stateful<Div>> {
         if matches!(chat.menu, Some(Menu::Suggestions(_))) {
             return None;
         }
@@ -52,14 +98,14 @@ impl SheprdWindow {
         let continues = offer.continues;
         let chips = chips.into_iter().enumerate().map(|(index, chip)| {
             let main = index == 0;
-            let (fill, border, ink) = if main {
+            let (fill, hovered, ink) = if main {
                 let fill = theme.primary();
-                (fill, fill, theme.text_on(fill))
+                (fill, mix(fill, theme.foreground, 12), theme.text_on(fill))
             } else {
                 (theme.surface, theme.active, theme.foreground)
             };
             let pane_id = pane_id.clone();
-            div()
+            let button = div()
                 .id(("chat-next", index))
                 .debug_selector(move || format!("chat-next-{index}"))
                 .flex()
@@ -70,12 +116,10 @@ impl SheprdWindow {
                 .max_w(px(420.))
                 .rounded(px(corners::CONTROL))
                 .border_1()
-                .border_color(rgb(border))
-                .bg(rgb(fill))
+                .border_color(rgb(theme.active))
                 .text_size(small)
                 .text_color(rgb(ink))
                 .cursor_pointer()
-                .hover(|chip| chip.border_color(rgb(theme.primary())))
                 .when(chip.shortcut.is_some(), |button| {
                     button.child(
                         svg()
@@ -90,13 +134,6 @@ impl SheprdWindow {
                     )
                 })
                 .child(div().min_w_0().child(safe_text(&chip.label, 200)))
-                .child(
-                    svg()
-                        .flex_none()
-                        .path("icons/arrow-up.svg")
-                        .size(px(10.))
-                        .text_color(rgb(ink)),
-                )
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     cx.stop_propagation();
@@ -105,7 +142,14 @@ impl SheprdWindow {
                     } else {
                         this.send_chat_next_step(&pane_id, entry, &chip, cx);
                     }
-                }))
+                }));
+            NextButton {
+                button,
+                index,
+                fill,
+                hovered,
+                ink,
+            }
         });
         let dismiss = div()
             .id("chat-next-dismiss")
@@ -130,6 +174,10 @@ impl SheprdWindow {
                 this.dismiss_chat_next_steps(&dismissed_in, entry, &keys, cx);
             }));
         let row = div()
+            .id(SharedString::from(format!(
+                "next-steps-{pane_id}-{}",
+                entry.0
+            )))
             .debug_selector(|| "chat-next-steps".into())
             .flex()
             .flex_wrap()

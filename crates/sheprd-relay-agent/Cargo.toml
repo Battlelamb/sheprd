@@ -23,6 +23,7 @@ runtime = [
   "dep:tokio",
   "dep:tracing",
   "dep:tracing-subscriber",
+  "dep:zeroize",
   "sheprd-relay/client",
 ]
 
@@ -45,6 +46,7 @@ sheprd-tunnel      = { features = ["tokio"], optional = true, workspace = true }
 tokio              = { optional = true, workspace = true }
 tracing            = { optional = true, workspace = true }
 tracing-subscriber = { features = ["fmt"], optional = true, workspace = true }
+zeroize            = { optional = true, workspace = true }
 
 [dev-dependencies]
 axum.workspace               = true

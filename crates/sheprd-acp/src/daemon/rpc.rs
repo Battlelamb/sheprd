@@ -294,6 +294,7 @@ impl SharedDaemon {
                 "cwd must be non-empty and cols/rows must be > 0",
             ));
         }
+        let cwd = resolve_daemon_cwd(&cwd);
         let (terminal_id, recovered_claim, existing) = {
             let state = self.lock_state();
             let (id, recovered) = claim_pending_terminal(&state.store, command_id)?;
@@ -398,6 +399,13 @@ impl SharedDaemon {
         };
         if let Some(holder) = holder {
             holder.kill();
+        } else if let Ok(socket_path) = self.paths.pty_socket_path(id)
+            && let Ok(Some(live)) = self.pty_launcher.probe_and_attach(&socket_path)
+        {
+            // Fallback for a live holder whose daemon supervision socket was
+            // transiently dropped (e.g. after an input queue overflow): probe
+            // and shut it down directly so `kill` never leaves an orphan shell.
+            live.shutdown_and_close();
         }
         Ok(ReplyBody::Ok)
     }
@@ -558,13 +566,20 @@ impl SharedDaemon {
                 "cwd must be non-empty",
             ));
         }
-        if let Some(text) = prompt.as_deref()
-            && text.trim().is_empty()
-        {
-            return Err(RpcError::new(
-                RpcErrorCode::InvalidRequest,
-                "prompt must be non-empty when provided",
-            ));
+        let cwd = resolve_daemon_cwd(&cwd);
+        if let Some(text) = prompt.as_deref() {
+            if text.trim().is_empty() {
+                return Err(RpcError::new(
+                    RpcErrorCode::InvalidRequest,
+                    "prompt must be non-empty when provided",
+                ));
+            }
+            if text.len() > sheprd_chat_protocol::MAX_PROMPT_SIZE {
+                return Err(RpcError::new(
+                    RpcErrorCode::InvalidRequest,
+                    "prompt exceeds maximum allowed size",
+                ));
+            }
         }
         let (mut claim, recovered_claim) = {
             let state = self.lock_state();
@@ -727,11 +742,24 @@ impl SharedDaemon {
             record.run_state = RunState::Working;
         }
         self.register_chat_worker(record.clone(), Arc::clone(&handshaken.handle));
+        if let Err(error) = handshaken.observer.start(self.chat_events_tx.clone()) {
+            {
+                let mut state = self.lock_state();
+                if state
+                    .chats
+                    .get(&thread_id)
+                    .is_some_and(|h| h.connection_id == handshaken.handle.connection_id)
+                {
+                    state.chats.remove(&thread_id);
+                }
+                let _ = state.store.delete_chat(&thread_id);
+                let event = state.events.publish(EventKind::ChatRemoved { thread_id });
+                let _ = state.store.set_event_seq(event.seq);
+            }
+            handshaken.handle.detach_preserving_worker();
+            return Err(RpcError::new(RpcErrorCode::Internal, error.to_string()));
+        }
         abort_guard.armed = false;
-        handshaken
-            .observer
-            .start(self.chat_events_tx.clone())
-            .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
         Ok(ReplyBody::Chat(Box::new(record)))
     }
 
@@ -927,6 +955,16 @@ impl SharedDaemon {
     }
 }
 
+fn resolve_daemon_cwd(cwd: &str) -> String {
+    if cwd == "~" {
+        return std::env::home_dir()
+            .or_else(|| std::env::current_dir().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".to_owned());
+    }
+    cwd.to_owned()
+}
+
 struct StopChatOnAbort<'a> {
     daemon: &'a SharedDaemon,
     pid: Option<u32>,
@@ -943,7 +981,6 @@ impl Drop for StopChatOnAbort<'_> {
         }
     }
 }
-
 fn is_mutating(op: &Op) -> bool {
     !matches!(
         op,

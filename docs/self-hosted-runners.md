@@ -50,6 +50,19 @@ Android SDK, NDK, CMake and cargo-ndk. The guest keeps them, Gradle's local
 dependency and build caches, and Cargo's `target/` between jobs. The
 self-hosted job skips GitHub's Gradle cache transfers.
 
+To check cache persistence, compare the **first** Gradle step on successive
+runs on the same guest. The Android job summary reports whether the pinned
+Kotlin plugin JAR and (for unit tests) Robolectric SDK JAR were present in
+Gradle's dependency cache before the step. A miss after a version bump or on a
+new guest is expected. `FROM-CACHE` means a task reused its output, not that
+its Maven dependencies were cached.
+
+CI tries Google's Maven Central mirror before Central for plugins and libraries.
+The summary lists repositories that returned HTTP 429 in Gradle failure reports
+and the number of wrapper retries. A warning remains even if a retry succeeds.
+If limits recur, check for repeated cache misses before rerunning jobs:
+[Sonatype warns that repeated overuse can extend blocks](https://central.sonatype.org/faq/429-error/#how-long-do-blocks-last).
+
 [Tart supports nested virtualization only in Linux guests](https://tart.run/faq/).
 After the build, a GitHub-hosted Ubuntu runner downloads the Play debug and
 instrumentation APKs and runs them on an accelerated x86_64 emulator. It

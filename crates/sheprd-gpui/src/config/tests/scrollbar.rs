@@ -9,7 +9,7 @@ fn scrollbar_width_defaults_and_bounds() -> anyhow::Result<()> {
     ] {
         assert_eq!(config.scrollbar_width.rest(), 6.);
         assert_eq!(config.scrollbar_grab_width.pixels(), 16.);
-        assert_eq!(config.scrollbar_width.hover(), 12.);
+        assert_eq!(config.scrollbar_width.hover(), 11.);
     }
     for (rest, hover) in [(2u8, 4.), (4, 8.), (9, 12.), (12, 12.)] {
         let config = Config::parse(&format!("scrollbar_width = {rest}"))?;

@@ -225,6 +225,11 @@ impl SheprdWindow {
                 .min_h_0()
                 .child(self.render_new_worktree_form(destination, creating, cx)),
             WorkspaceAction::DeleteWorktree => body
+                .children(
+                    deletion
+                        .and_then(|d| d.path.as_deref())
+                        .and_then(|path| self.shared_removal_warning(path)),
+                )
                 .children(deletion.and_then(|deletion| deletion.merged.as_ref()).map(
                     |suggestion| {
                         let number = suggestion.candidate.number;

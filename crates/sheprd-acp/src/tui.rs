@@ -4,9 +4,9 @@
 
 mod dropped;
 mod lines;
-mod render;
+pub(crate) mod render;
 mod timeline;
-mod view;
+pub(crate) mod view;
 
 use std::{
     io::{Write, stdout},

@@ -26,6 +26,34 @@ impl SheprdWindow {
     ) -> Result<Action, Skip> {
         let action = decide_status(candidate, report, status, focused)?;
         self.check_merged_activity(candidate, cx)?;
+        // Unattended cleanup and bulk sweeps bypass the per-checkout
+        // warning. Leave a shared folder for explicit removal instead.
+        if action == Action::Remove {
+            let sessions = self.sessions(self.selected_endpoint);
+            let space = sessions
+                .workspace(&candidate.workspace)
+                .ok_or(Skip::HeadMoved)?;
+            if report.checkout.is_empty()
+                || report
+                    .local
+                    .as_ref()
+                    .is_some_and(|folders| !folders.root_known() || !folders.covers(&sessions))
+            {
+                return Err(Skip::HeadMoved);
+            }
+            if crate::shared_checkout::other_spaces(
+                &sessions,
+                space.keeper,
+                &space.id,
+                &report.checkout,
+                report.local.as_ref(),
+            )
+            .next()
+            .is_some()
+            {
+                return Err(Skip::SharedCheckout);
+            }
+        }
         Ok(action)
     }
 
@@ -187,7 +215,12 @@ impl Suggestion {
             });
         }
         if Instant::now() >= self.next {
-            self.probe = Some(Probe::start(self.candidate.clone(), target.clone(), cx));
+            self.probe = Some(Probe::start(
+                self.candidate.clone(),
+                target.clone(),
+                None,
+                cx,
+            ));
         }
         true
     }

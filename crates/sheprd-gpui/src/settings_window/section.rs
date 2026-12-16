@@ -11,6 +11,7 @@ pub(super) enum Pane {
     Workspace,
     Agents,
     Code,
+    Browser,
     #[cfg(feature = "mcp")]
     Mcp,
     Providers,
@@ -35,6 +36,7 @@ impl Pane {
         Self::Workspace,
         Self::Agents,
         Self::Code,
+        Self::Browser,
         #[cfg(feature = "mcp")]
         Self::Mcp,
         Self::Providers,
@@ -58,6 +60,7 @@ impl Pane {
             Self::Workspace => Section::Sidebar,
             Self::Agents => Section::Chat,
             Self::Code => Section::Code,
+            Self::Browser => Section::Browser,
             #[cfg(feature = "mcp")]
             Self::Mcp => Section::Mcp,
             Self::Providers => Section::Providers,
@@ -81,7 +84,12 @@ impl Pane {
             Self::General | Self::Appearance | Self::Workspace => 0,
             #[cfg(feature = "mcp")]
             Self::Mcp => 1,
-            Self::Agents | Self::Code | Self::Providers | Self::Notifications | Self::Sound => 1,
+            Self::Agents
+            | Self::Code
+            | Self::Browser
+            | Self::Providers
+            | Self::Notifications
+            | Self::Sound => 1,
             #[cfg(feature = "cloud")]
             Self::Cloud => 2,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -102,6 +110,7 @@ impl Pane {
             Self::Workspace => "settings-pane-workspace",
             Self::Agents => "settings-pane-agents",
             Self::Code => "settings-pane-code",
+            Self::Browser => "settings-browser-section",
             #[cfg(feature = "mcp")]
             Self::Mcp => "settings-section-mcp",
             Self::Providers => "settings-section-providers",
@@ -125,6 +134,7 @@ impl Pane {
             Self::Workspace => "icons/panel-left.svg",
             Self::Agents => "icons/chat.svg",
             Self::Code => "icons/vscode.svg",
+            Self::Browser => "icons/globe.svg",
             #[cfg(feature = "mcp")]
             Self::Mcp => "icons/link.svg",
             Self::Providers => "icons/plug.svg",
@@ -149,6 +159,7 @@ impl Pane {
             Self::Workspace => 0x0a84ff,
             Self::Agents => 0x5e5ce6,
             Self::Code => 0x0284c7,
+            Self::Browser => 0x2563eb,
             #[cfg(feature = "mcp")]
             Self::Mcp => 0x0e7490,
             Self::Providers => 0x059669,
@@ -207,6 +218,7 @@ pub(super) enum Section {
     Voice,
     TextShortcuts,
     Code,
+    Browser,
     Integrations,
     Plugins,
     #[cfg(feature = "mcp")]
@@ -228,6 +240,7 @@ pub(super) enum Section {
 impl Section {
     pub(super) fn name(self) -> &'static str {
         match self {
+            Self::Browser => "browser",
             Self::Fleet => "fleet",
             Self::ServerDeploy => "server-deploy",
             Self::Tabs => "tabs",
@@ -252,6 +265,7 @@ impl Section {
         Self::Voice,
         Self::TextShortcuts,
         Self::Code,
+        Self::Browser,
         Self::Integrations,
         Self::Plugins,
         #[cfg(feature = "mcp")]
@@ -278,6 +292,7 @@ impl Section {
             Self::Sidebar | Self::Tabs | Self::StatusBar | Self::Indicators => Pane::Workspace,
             Self::Chat | Self::Voice | Self::TextShortcuts => Pane::Agents,
             Self::Code | Self::Integrations | Self::Plugins => Pane::Code,
+            Self::Browser => Pane::Browser,
             #[cfg(feature = "mcp")]
             Self::Mcp => Pane::Mcp,
             Self::Providers => Pane::Providers,
@@ -315,6 +330,7 @@ impl Section {
             Self::Tabs => "settings-section-tabs-and-panes",
             Self::Chat => "settings-section-chat",
             Self::Code => "settings-section-code",
+            Self::Browser => "settings-browser-section",
             Self::Notifications => "settings-section-notifications",
             Self::Sound => "settings-section-sound",
             Self::Voice => "settings-section-voice",
@@ -346,6 +362,7 @@ impl Section {
             Self::StatusBar => "settings-lead-status-bar",
             Self::Chat => "settings-lead-chat",
             Self::Code => "settings-lead-code",
+            Self::Browser => "settings-browser-lead",
             Self::Integrations => "settings-lead-integrations",
             Self::Plugins => "settings-lead-plugins",
             #[cfg(feature = "mcp")]
@@ -379,6 +396,7 @@ impl Section {
             Self::Tabs => "icons/tabs.svg",
             Self::Chat => "icons/chat.svg",
             Self::Code => "icons/vscode.svg",
+            Self::Browser => "icons/globe.svg",
             Self::Notifications => "icons/bell.svg",
             Self::Sound => "icons/waveform.svg",
             Self::Voice => "icons/pulse.svg",

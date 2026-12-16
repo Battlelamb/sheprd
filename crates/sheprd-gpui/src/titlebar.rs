@@ -538,10 +538,14 @@ pub(super) fn render(
     leading: Option<AnyElement>,
     window: &Window,
 ) -> Stateful<Div> {
+    movable(bar_content(background, leading), window)
+}
+
+fn bar_content(background: Hsla, leading: Option<AnyElement>) -> Stateful<Div> {
     // AppKit keeps the traffic lights on the left whatever the app's own
     // language, so a mirrored bar clears them on its end instead.
     let rtl = crate::direction::is_rtl();
-    let bar = div()
+    div()
         .id("titlebar")
         .debug_selector(|| "titlebar".into())
         .row()
@@ -556,8 +560,7 @@ pub(super) fn render(
                 .w(px(if rtl { MARGIN } else { LEADING }))
                 .h_full(),
         )
-        .children(leading);
-    movable(bar, window)
+        .children(leading)
 }
 
 /// Makes `area` do a title bar's job: pressing it moves the window, and a
@@ -611,10 +614,20 @@ pub(crate) fn header(
     window: &Window,
     close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Option<Stateful<Div>> {
-    (cfg!(target_os = "macos") || decorations::client(window)).then(|| {
-        let buttons = controls(false, window, theme, close);
-        render(bar(theme.surface), None, window).children(buttons)
-    })
+    (cfg!(target_os = "macos") || decorations::client(window))
+        .then(|| custom_header(theme, window, close))
+}
+
+/// Moonframe can also hide the Windows title bar. GPUI still reports server
+/// decorations there, so supply the buttons and drag handler explicitly.
+pub(crate) fn custom_header(
+    theme: &crate::config::Theme,
+    window: &Window,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let buttons = controls(cfg!(windows), window, theme, close);
+    let content = bar_content(bar(theme.surface), None).children(buttons);
+    movable_with_controls(content, window, cfg!(windows))
 }
 
 /// Tall enough to clear the traffic lights at `options`' position.

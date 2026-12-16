@@ -96,7 +96,7 @@ impl Default for Backoff {
 }
 
 /// What a listener needs.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ListenerConfig {
     pub backoff: Backoff,
     pub endpoint: Endpoint,
@@ -112,6 +112,14 @@ pub struct ListenerConfig {
     pub silence: Duration,
     /// The relay's listen token, when it asks for one.
     pub token: Option<String>,
+}
+
+impl std::fmt::Debug for ListenerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ListenerConfig")
+            .field("has_token", &self.token.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ListenerConfig {
@@ -303,9 +311,17 @@ async fn run(mut task: Task) {
         };
         match ended {
             Ended::Lost(reason) => {
+                let delay = if matches!(
+                    reason,
+                    Unreachable::Closed(Some(crate::socket::code::REFUSED))
+                ) {
+                    wait.max(Duration::from_secs(120))
+                } else {
+                    wait
+                };
                 task.status
                     .send_replace(ListenerStatus::Unreachable(reason));
-                if !task.pause(jittered(wait)).await {
+                if !task.pause(jittered(delay)).await {
                     break;
                 }
                 wait = (wait * 2).min(task.config.backoff.max);

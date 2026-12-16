@@ -40,7 +40,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
             Some("--socket") => {
                 socket_path = Some(args.next().ok_or(Error::MissingValue("--socket"))?.into());
             }
-            Some("--scrollback-dir") => {
+            Some("--scrollback" | "--scrollback-dir") => {
                 scrollback_dir = Some(
                     args.next()
                         .ok_or(Error::MissingValue("--scrollback-dir"))?

@@ -226,6 +226,36 @@ public struct NewSources: Codable, Hashable, Sendable {
     }
 }
 
+/// What a phone claims about a first prompt (`sheprd_chat_protocol::Origin`):
+/// the daemon replaces `device` and `via`, keeping `spoken`, `suggests`,
+/// and `shortcuts`.
+public struct PromptOrigin: Codable, Hashable, Sendable {
+    public var device: String
+    public var via: String
+    public var spoken: Bool?
+    public var suggests: Bool
+    public var shortcuts: [ShortcutHint]?
+
+    public init(
+        device: String = "phone_app",
+        via: String = "other",
+        spoken: Bool? = nil,
+        suggests: Bool = true,
+        shortcuts: [ShortcutHint]? = nil
+    ) {
+        self.device = device
+        self.via = via
+        self.spoken = spoken == true ? true : nil
+        self.suggests = suggests
+        let capped = shortcuts.map { Array($0.prefix(ShortcutHint.maxCount)) }
+        self.shortcuts = capped?.isEmpty == false ? capped : nil
+    }
+
+    public static func phoneApp(spoken: Bool = false, shortcuts: [ShortcutHint] = []) -> Self {
+        Self(spoken: spoken ? true : nil, suggests: true, shortcuts: shortcuts)
+    }
+}
+
 /// `POST /api/v2/workspaces`: a workspace in `cwd`, on a worktree when
 /// `branch` is not empty (a local branch is checked out as it is) or
 /// `source` names one, with a chat running `agent` or a shell.
@@ -260,6 +290,8 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
     /// computer too old for it.
     public var find: Find?
     public var task: IssueTask?
+    /// What this app claims about the first prompt (`suggests`, `spoken`, `shortcuts`).
+    public var origin: PromptOrigin?
 
     public struct IssueTask: Codable, Hashable, Sendable {
         public let request: String
@@ -332,7 +364,7 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
     }
 
     public init(cwd: String, branch: String = "", agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil, separate: Bool? = nil, find: Find? = nil,
-                backend: WorktreeBackend? = nil, base: String? = nil, terminal: String? = nil) {
+                backend: WorktreeBackend? = nil, base: String? = nil, terminal: String? = nil, origin: PromptOrigin? = nil) {
         self.cwd = cwd
         self.branch = branch
         self.agent = agent
@@ -348,6 +380,15 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         self.terminal = terminal
         self.separate = separate
         self.find = find
+        self.origin = origin
+    }
+
+    /// Returns a copy carrying `origin` when none is already set.
+    public func withOrigin(_ origin: PromptOrigin) -> Self {
+        guard self.origin == nil else { return self }
+        var copy = self
+        copy.origin = origin
+        return copy
     }
 
     /// Keep the checkout budget, then allow 90s for agent readiness and 30s for delivery and polling.
@@ -447,12 +488,23 @@ public struct NewChatRequest: Codable, Hashable, Sendable {
     public var attachments: [String]?
     /// What the chat starts with, before the prompt goes.
     public var start: ChatStart?
+    /// What this app claims about the first prompt (`suggests`, `spoken`, `shortcuts`).
+    public var origin: PromptOrigin?
 
-    public init(agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil) {
+    public init(agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil, origin: PromptOrigin? = nil) {
         self.agent = agent
         self.prompt = prompt
         self.attachments = attachments
         self.start = start
+        self.origin = origin
+    }
+
+    /// Returns a copy carrying `origin` when none is already set.
+    public func withOrigin(_ origin: PromptOrigin) -> Self {
+        guard self.origin == nil else { return self }
+        var copy = self
+        copy.origin = origin
+        return copy
     }
 }
 

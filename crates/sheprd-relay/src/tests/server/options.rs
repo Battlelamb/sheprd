@@ -19,6 +19,24 @@ fn parse(arguments: &[&str], variables: &[(&str, &str)]) -> crate::Result<Option
 }
 
 #[test]
+fn flags_take_explicit_boolean_values() {
+    for value in ["1", "true", "on", "0", "false", "off"] {
+        let o = parse(
+            &[],
+            &[
+                ("RELAY_BEHIND_PROXY", value),
+                ("RELAY_WEB_ZONE_ISOLATED", value),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(o.behind_proxy, matches!(value, "1" | "true" | "on"));
+        assert_eq!(o.web_zone_isolated, o.behind_proxy);
+    }
+    assert!(parse(&[], &[("RELAY_BEHIND_PROXY", "disabled")]).is_err());
+}
+
+#[test]
 fn nothing_set_gives_safe_defaults() {
     let options = parse(&[], &[]).unwrap().unwrap();
     assert_eq!(options.listen.to_string(), "127.0.0.1:8080");
@@ -64,6 +82,26 @@ fn every_setting_is_read_from_its_variable() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("secret");
     std::fs::write(&file, "a secret of enough length\n").unwrap();
+    let path = file.to_str().unwrap();
+    let o = parse(
+        &[],
+        &[
+            ("RELAY_LISTEN_TOKEN_FILE", path),
+            ("RELAY_METRICS_TOKEN_FILE", path),
+            ("RELAY_LISTEN_TOKEN", ""),
+            ("RELAY_METRICS_TOKEN", "  "),
+        ],
+    )
+    .unwrap()
+    .unwrap();
+    assert!(o.metrics_token.is_some());
+    assert!(
+        crate::serve::app(&o, None)
+            .unwrap()
+            .1
+            .access
+            .requires_token()
+    );
     for (name, kind) in SETTINGS {
         let value = match kind {
             Kind::Address => "0.0.0.0:1",

@@ -492,6 +492,7 @@ struct NewWorkspaceSheet: View {
             do {
                 var withPictures = unsent
                 withPictures.attachments = try await upload(jpegs, to: device)
+                withPictures.origin = .phoneApp(shortcuts: model.shortcuts.hints)
                 let request = withPictures
                 // The computer accepts it at once and the toast follows it;
                 // one too old for that is waited for here.

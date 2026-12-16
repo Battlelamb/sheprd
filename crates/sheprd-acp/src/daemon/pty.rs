@@ -72,6 +72,18 @@ impl AttachedHolder {
             closer,
         })
     }
+
+    /// Sends a non-preserving shutdown command to a probed live holder and
+    /// closes the socket without spawning a supervision reader thread.
+    pub(crate) fn shutdown_and_close(mut self) {
+        let _ = write_to_holder(
+            &mut self.writer,
+            &DaemonToHolder::Shutdown {
+                preserve_shell: false,
+            },
+        );
+        self.closer.close();
+    }
 }
 
 /// Applies or clears a read timeout on a private-endpoint reader.
@@ -153,13 +165,24 @@ impl PtyLauncher for ProcessPtyLauncher {
         if let Some(banner) = &spec.restore_banner {
             command.arg("--restore-banner").arg(banner);
         }
+        // Pass session environment through the child's private process
+        // environment rather than argv (`--env`), so secrets never appear in
+        // world-readable process listings (`/proc/<pid>/cmdline`).
         for (key, value) in &spec.env {
             command.env(key, value);
         }
         if !spec.argv.is_empty() {
             command.arg("--").args(&spec.argv);
         }
+        // On Unix, `pty-holder` itself calls `setsid()` to create a detached
+        // session; calling `process_group(0)` here would prevent `setsid()`.
+        // On Windows, spawn with Job-Object breakaway + fallback flags.
+        #[cfg(windows)]
         let _child = spawn_detached(&mut command).map_err(|source| Error::PtyLaunch { source })?;
+        #[cfg(not(windows))]
+        let _child = command
+            .spawn()
+            .map_err(|source| Error::PtyLaunch { source })?;
         wait_and_connect_holder(&spec.socket_path, HOLDER_CONNECT_TIMEOUT)
     }
 

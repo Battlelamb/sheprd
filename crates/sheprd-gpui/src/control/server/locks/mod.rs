@@ -20,6 +20,7 @@ use crate::control::protocol::{
     Call, Caller, ErrorCode, Response,
     locks::{LockEntry, LockOp, LockProvenance, Reply},
 };
+use crate::core_terminals::Host;
 use gpui::App;
 use sheprd_backend::RunState;
 use sheprd_client::protocol::AgentStatus;
@@ -39,50 +40,8 @@ pub(crate) struct PendingUnlock {
     pub locks: Vec<LockEntry>,
 }
 
-/// Resolves the shared host identity for a lock request.
-///
-/// Local Herdr sessions (regardless of `daemon_socket`) and local `herdr-core`
-/// terminals share the same local filesystem, so they all resolve to `"local"`.
-/// Remote endpoints keep their distinct host scope while daemon socket identity
-/// stays on `OwnerKey::daemon` to distinguish owners across sessions.
-pub(super) fn endpoint_for(caller: &Caller, cx: &App) -> String {
-    if let Some(term_id) = caller.terminal_id.as_deref()
-        && let Some(store) = cx.try_global::<crate::browser::Store>()
-    {
-        for tab in store.tabs() {
-            if let Some(crate::browser::Location::CoreTerminal { panes, .. }) = &tab.location
-                && panes.terminals().iter().any(|t| t.as_str() == term_id)
-            {
-                return crate::core_terminals::Host::of(&tab.scope)
-                    .endpoint()
-                    .to_owned();
-            }
-        }
-    }
-    if let Some(daemon) = caller.daemon_socket.as_deref() {
-        for handle in main_windows(cx) {
-            let found = handle.read_with(cx, |view, _| {
-                view.endpoints.iter().find_map(|endpoint| {
-                    let path = endpoint.connection.target.socket_path().ok()?;
-                    if path.to_str() != Some(daemon) {
-                        return None;
-                    }
-                    if endpoint.connection.target.is_remote() {
-                        Some(endpoint.id.clone())
-                    } else {
-                        Some(crate::endpoint::LOCAL.to_owned())
-                    }
-                })
-            });
-            if let Ok(Some(host)) = found {
-                return host;
-            }
-        }
-    }
-    crate::endpoint::LOCAL.to_owned()
-}
-
-/// Snapshot of live owners and connected daemons/cores across all open windows.
+/// Only local owners can reach this control socket. Remote snapshots must
+/// never supply status or liveness for a local pane with the same ID.
 struct LiveOwners {
     /// Daemons whose Herdr 1 snapshot is currently connected & populated.
     connected_daemons: HashSet<String>,
@@ -109,6 +68,9 @@ fn collect_live_owners(cx: &App) -> LiveOwners {
     for handle in main_windows(cx) {
         let _ = handle.read_with(cx, |view, _| {
             for (index, endpoint) in view.endpoints.iter().enumerate() {
+                if endpoint.connection.target.is_remote() {
+                    continue;
+                }
                 let live = if index == view.selected_endpoint {
                     &view.live
                 } else {
@@ -168,23 +130,18 @@ fn collect_live_owners(cx: &App) -> LiveOwners {
                 }
             }
 
-            // Herdr 2 (herdr-core) terminals across all tabs in the Store.
             if let Some(store) = cx.try_global::<crate::browser::Store>() {
-                for tab in store.tabs() {
-                    let host = crate::core_terminals::Host::of(&tab.scope);
-                    let backend_live = view
-                        .core_terminals
-                        .host_backend(&host)
-                        .is_some_and(|b| !b.core().is_lost());
-                    if backend_live {
-                        core_connected = true;
-                    }
+                core_connected |= view
+                    .core_terminals
+                    .host_backend(&Host::Local)
+                    .is_some_and(|b| !b.core().is_lost());
+                for tab in store.tabs().filter(|tab| tab.scope.is_local()) {
                     let Some(crate::browser::Location::CoreTerminal { panes, .. }) = &tab.location
                     else {
                         continue;
                     };
                     for terminal in panes.terminals() {
-                        let info = view.core_terminals.reported(&host, terminal);
+                        let info = view.core_terminals.reported(&Host::Local, terminal);
                         let running = info
                             .map(|i| matches!(i.state, RunState::Running))
                             .unwrap_or(true);
@@ -200,14 +157,17 @@ fn collect_live_owners(cx: &App) -> LiveOwners {
                             pane: None,
                             terminal: Some(terminal.as_str().to_owned()),
                         };
-                        owners.insert(
-                            key,
-                            OwnerMeta {
-                                label,
-                                agent_status: Some(status_name(agent_status).to_owned()),
-                                blocked: agent_status == AgentStatus::Blocked,
-                            },
-                        );
+                        // The store is shared, but not every window has a core snapshot.
+                        if info.is_some() || !owners.contains_key(&key) {
+                            owners.insert(
+                                key,
+                                OwnerMeta {
+                                    label,
+                                    agent_status: Some(status_name(agent_status).to_owned()),
+                                    blocked: agent_status == AgentStatus::Blocked,
+                                },
+                            );
+                        }
                     }
                 }
             }
@@ -327,7 +287,10 @@ pub(super) fn serve(
         incoming.respond(Response::error(ErrorCode::InvalidRequest, message));
         return;
     }
-    let endpoint = endpoint_for(&caller, cx);
+    // The control socket and filesystem being canonicalized are local. A bare
+    // HC_TERMINAL_ID is unique only within this core, not across the SSH tabs
+    // in the window store. Daemon sockets distinguish owners, not filesystems.
+    let endpoint = crate::endpoint::LOCAL.to_owned();
     match op {
         LockOp::Claim {
             paths,

@@ -10,6 +10,8 @@ use sheprd_chat_protocol::{Command, SlashCommand};
 use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
 
+mod quick;
+
 fn hold_shortcuts(cx: &mut TestAppContext) {
     cx.update(|cx| {
         Store::hold(
@@ -112,6 +114,13 @@ fn click_with(cx: &mut VisualTestContext, selector: &'static str, modifiers: Mod
     cx.simulate_click(bounds.center(), modifiers);
 }
 
+fn hover(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing {selector}"));
+    cx.simulate_mouse_move(bounds.center(), None, Modifiers::none());
+}
+
 fn stage_enter_keystroke() -> &'static str {
     if cfg!(target_os = "macos") {
         "cmd-enter"
@@ -142,7 +151,7 @@ fn a_slash_lists_shortcuts_below_the_commands(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn tab_on_a_shortcut_drafts_it_in_place_of_the_slash(cx: &mut TestAppContext) {
+fn tab_on_a_shortcut_sends_it_in_place_of_the_slash(cx: &mut TestAppContext) {
     hold_shortcuts(cx);
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -150,15 +159,14 @@ fn tab_on_a_shortcut_drafts_it_in_place_of_the_slash(cx: &mut TestAppContext) {
     cx.simulate_input("/carry");
     poll(&view, &program, cx);
     cx.simulate_keystrokes("tab");
-    assert!(!draft(&view, cx).is_empty());
-    cx.simulate_keystrokes("enter");
     assert_eq!(next_command(&mut stream), prompt("Please continue"));
+    assert!(draft(&view, cx).is_empty());
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-completions").is_none());
 }
 
 #[gpui::test]
-fn clicking_a_slash_shortcut_drafts_it(cx: &mut TestAppContext) {
+fn clicking_a_slash_shortcut_sends_it(cx: &mut TestAppContext) {
     hold_shortcuts(cx);
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -166,16 +174,17 @@ fn clicking_a_slash_shortcut_drafts_it(cx: &mut TestAppContext) {
     cx.simulate_input("/");
     poll(&view, &program, cx);
     click(cx, "chat-shortcut-completion-1");
-    assert!(!draft(&view, cx).is_empty());
-    cx.simulate_keystrokes("enter");
     assert_eq!(
         next_command(&mut stream),
         prompt("Explain what you changed")
     );
+    assert!(draft(&view, cx).is_empty());
 }
 
 #[gpui::test]
-fn plus_offers_files_and_drafts_an_editable_shortcut(cx: &mut TestAppContext) {
+fn plus_lists_shortcuts_beside_cascading_submenus_and_sends_on_empty_draft(
+    cx: &mut TestAppContext,
+) {
     hold_shortcuts(cx);
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -189,16 +198,75 @@ fn plus_offers_files_and_drafts_an_editable_shortcut(cx: &mut TestAppContext) {
     for selector in [
         "chat-attach-files",
         "chat-all-commands",
-        "chat-all-shortcuts",
-        "chat-shortcuts-search",
+        "chat-shortcuts-heading",
         "chat-shortcut-0",
         "chat-shortcut-1",
         "chat-shortcuts-edit",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
+    // Shortcuts sit in the root menu itself, below the tools and above Edit.
+    assert!(cx.debug_bounds("chat-all-shortcuts").is_none());
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_none());
+    let first = cx.debug_bounds("chat-shortcut-0").unwrap();
+    assert!(cx.debug_bounds("chat-all-commands").unwrap().bottom() <= first.top());
+    assert!(
+        cx.debug_bounds("chat-shortcut-1").unwrap().bottom()
+            <= cx.debug_bounds("chat-shortcuts-edit").unwrap().top()
+    );
+    assert!(popover.contains(&first.center()));
+
+    // Hovering Commands previews its submenu beside the root menu without moving it.
+    hover(cx, "chat-all-commands");
+    poll(&view, &program, cx);
+    let submenu = cx.debug_bounds("chat-shortcuts-submenu").unwrap();
+    assert_eq!(cx.debug_bounds("chat-shortcuts-popover"), Some(popover));
+    assert!(
+        submenu.left() >= popover.right() - gpui::px(2.)
+            || submenu.right() <= popover.left() + gpui::px(2.),
+        "beside root: {popover:?} vs {submenu:?}"
+    );
+    assert!(cx.debug_bounds("chat-completion-0").is_some());
+
+    // Hovering a shortcut row closes the submenu.
+    hover(cx, "chat-shortcut-0");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_none());
+
+    // One click on a shortcut sends it when nothing else is drafted.
     click(cx, "chat-shortcut-0");
-    assert!(!draft(&view, cx).is_empty());
+    assert_eq!(next_command(&mut stream), prompt("Please continue"));
+    assert!(draft(&view, cx).is_empty());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_none());
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_none());
+}
+
+#[gpui::test]
+fn keyboard_navigates_root_menu_into_and_out_of_submenus(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+
+    // Down twice reaches Commands; Right opens and enters its submenu.
+    cx.simulate_keystrokes("down down right");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_some());
+    assert!(cx.debug_bounds("chat-completion-0").is_some());
+
+    // Left on an empty search closes the submenu back to the root menu.
+    cx.simulate_keystrokes("left");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_none());
+
+    // Down to the first shortcut; Enter sends it.
+    cx.simulate_keystrokes("down");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcut-0").is_some());
     cx.simulate_keystrokes("enter");
     assert_eq!(next_command(&mut stream), prompt("Please continue"));
     poll(&view, &program, cx);
@@ -216,32 +284,14 @@ fn a_shortcut_joins_a_draft_without_sending(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     click(cx, "chat-shortcut-1");
     poll(&view, &program, cx);
+    assert_eq!(
+        draft(&view, cx),
+        "Look at main.rs. Explain what you changed"
+    );
     cx.simulate_keystrokes("enter");
     assert_eq!(
         next_command(&mut stream),
         prompt("Look at main.rs. Explain what you changed")
-    );
-}
-
-#[gpui::test]
-fn the_popover_search_finds_and_enter_takes_the_first(cx: &mut TestAppContext) {
-    hold_shortcuts(cx);
-    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
-    let program = Program::new();
-    let mut stream = attach_with(&view, &program, with_commands(), cx);
-    click(cx, "chat-attach");
-    poll(&view, &program, cx);
-    // The search field holds the keyboard once the popover opens.
-    cx.simulate_input("explain");
-    poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-shortcut-0").is_some());
-    assert!(cx.debug_bounds("chat-shortcut-1").is_none());
-    cx.simulate_keystrokes("enter");
-    assert!(!draft(&view, cx).is_empty());
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        next_command(&mut stream),
-        prompt("Explain what you changed")
     );
 }
 
@@ -265,13 +315,14 @@ fn the_button_and_escape_close_the_popover(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn an_empty_list_says_so_in_the_popover(cx: &mut TestAppContext) {
+fn an_empty_list_leaves_only_edit_shortcuts_in_the_popover(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, with_commands(), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-shortcuts-none").is_some());
+    assert!(cx.debug_bounds("chat-shortcuts-heading").is_none());
+    assert!(cx.debug_bounds("chat-shortcut-0").is_none());
     assert!(cx.debug_bounds("chat-shortcuts-edit").is_some());
 }
 
@@ -282,12 +333,10 @@ fn using_a_shortcut_moves_the_most_used_to_the_top(cx: &mut TestAppContext) {
     let program = Program::new();
     let mut stream = attach_with(&view, &program, with_commands(), cx);
 
-    // Click the second shortcut in the slash list: it rises to the top.
+    // Click the second shortcut in the slash list: it sends and rises to the top.
     cx.simulate_input("/");
     poll(&view, &program, cx);
     click(cx, "chat-shortcut-completion-1");
-    assert!(!draft(&view, cx).is_empty());
-    cx.simulate_keystrokes("enter");
     assert_eq!(
         next_command(&mut stream),
         prompt("Explain what you changed")
@@ -303,14 +352,19 @@ fn using_a_shortcut_moves_the_most_used_to_the_top(cx: &mut TestAppContext) {
     };
     assert_eq!(ids(cx), [("b".into(), 1), ("a".into(), 0)]);
 
-    // Use `a` twice from the popover: it overtakes `b`.
+    // Use `a` twice from the + menu: it overtakes `b`.
     for _ in 0..2 {
         click(cx, "chat-attach");
         poll(&view, &program, cx);
-        cx.simulate_input("carry");
-        poll(&view, &program, cx);
-        cx.simulate_keystrokes("enter");
-        cx.simulate_keystrokes("enter");
+        let first = ids(cx)[0].0 == "a";
+        click(
+            cx,
+            if first {
+                "chat-shortcut-0"
+            } else {
+                "chat-shortcut-1"
+            },
+        );
         assert_eq!(next_command(&mut stream), prompt("Please continue"));
     }
     assert_eq!(ids(cx), [("a".into(), 2), ("b".into(), 1)]);
@@ -355,9 +409,7 @@ fn popover_shortcuts_stay_one_line_and_truncate_within_width(cx: &mut TestAppCon
     click(cx, "chat-attach");
     poll(&view, &program, cx);
 
-    let popover = cx.debug_bounds("chat-shortcuts-popover").unwrap();
-    click(cx, "chat-all-shortcuts");
-    poll(&view, &program, cx);
+    let menu = cx.debug_bounds("chat-shortcuts-popover").unwrap();
     // Pinned shortcuts sort first, followed by unpinned shortcuts in order.
     let long_titled = cx.debug_bounds("chat-shortcut-0").unwrap();
     let short = cx.debug_bounds("chat-shortcut-1").unwrap();
@@ -380,10 +432,10 @@ fn popover_shortcuts_stay_one_line_and_truncate_within_width(cx: &mut TestAppCon
             short.size.height
         );
         assert!(
-            row.right() <= popover.right(),
-            "{name} right {:?} overflowed popover {:?}",
+            row.right() <= menu.right(),
+            "{name} right {:?} overflowed the menu {:?}",
             row.right(),
-            popover.right()
+            menu.right()
         );
     }
 }
@@ -396,10 +448,9 @@ fn cmd_clicking_popover_shortcuts_stages_lines_without_sending_or_closing(cx: &m
     let mut stream = attach_with(&view, &program, with_commands(), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-shortcuts-stage-hint").is_some());
 
     // Cmd/Ctrl-clicking the second shortcut stages it with a trailing newline,
-    // keeps the popover open, marks the row, and leaves list order stable so
+    // keeps the menu open, marks the row, and leaves list order stable so
     // further clicks do not hit shifted rows.
     click_with(cx, "chat-shortcut-1", crate::keymap::secondary_key());
     poll(&view, &program, cx);
@@ -496,39 +547,6 @@ fn cmd_click_then_send_button_sends_and_closes_popover(cx: &mut TestAppContext) 
             .collect()
     });
     assert_eq!(uses, [("b".into(), 1), ("a".into(), 1)]);
-}
-
-#[gpui::test]
-fn cmd_enter_in_popover_search_stages_and_clears_search(cx: &mut TestAppContext) {
-    hold_shortcuts(cx);
-    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
-    let program = Program::new();
-    let mut stream = attach_with(&view, &program, with_commands(), cx);
-    click(cx, "chat-attach");
-    poll(&view, &program, cx);
-
-    cx.simulate_input("explain");
-    poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-shortcut-1").is_none());
-
-    cx.simulate_keystrokes(stage_enter_keystroke());
-    poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
-    // Search cleared so every shortcut is visible again for the next pick.
-    assert!(cx.debug_bounds("chat-shortcut-0").is_some());
-    assert!(cx.debug_bounds("chat-shortcut-1").is_some());
-
-    cx.simulate_input("carry");
-    poll(&view, &program, cx);
-    cx.simulate_keystrokes("enter");
-    poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-shortcuts-popover").is_none());
-
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        next_command(&mut stream),
-        prompt("Explain what you changed\nPlease continue")
-    );
 }
 
 #[gpui::test]
@@ -648,8 +666,9 @@ fn narrow_palette_browses_skills_and_preserves_files_and_draft(cx: &mut TestAppC
     click(cx, "chat-all-skills");
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-skill-2").is_some());
-    click(cx, "chat-shortcuts-palette-back");
+    cx.simulate_keystrokes("left");
     poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_none());
     click(cx, "chat-all-skills");
     poll(&view, &program, cx);
     cx.simulate_keystrokes("down down up tab");
@@ -688,6 +707,8 @@ fn standalone_codex_commands_keep_drafts_and_attachments(cx: &mut TestAppContext
     let _stream = attach_with(&view, &program, snapshot, cx);
     cx.simulate_input("Explain this");
     click(cx, "chat-attach");
+    poll(&view, &program, cx);
+    click(cx, "chat-all-commands");
     poll(&view, &program, cx);
     click(cx, "chat-completion-0");
     cx.simulate_keystrokes("enter escape");
@@ -758,10 +779,65 @@ fn keyboard_scrolls_to_offscreen_choices_and_search_resets_selection(cx: &mut Te
         cx.simulate_keystrokes("down");
     }
     poll(&view, &program, cx);
-    let panel = cx.debug_bounds("chat-shortcuts-popover").unwrap();
-    assert!(panel.contains(&cx.debug_bounds("chat-completion-20").unwrap().center()));
+    let submenu = cx.debug_bounds("chat-shortcuts-submenu").unwrap();
+    assert!(submenu.contains(&cx.debug_bounds("chat-completion-20").unwrap().center()));
     cx.simulate_input("Action 2");
     poll(&view, &program, cx);
     cx.simulate_keystrokes("enter");
     assert_eq!(draft(&view, cx), "/task-2 ");
+}
+
+#[gpui::test]
+fn hover_closing_submenu_restores_root_keys_end_and_scroll_bounds(cx: &mut TestAppContext) {
+    use crate::chat::shortcuts::RootItem;
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, with_skills(), cx);
+    click(cx, "chat-attach");
+    poll(&view, &program, cx);
+
+    // Click a category so its search field holds focus, then hover Attach Files.
+    click(cx, "chat-all-commands");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_some());
+    let attach = cx.debug_bounds("chat-attach-files").unwrap();
+    cx.simulate_mouse_move(attach.center(), None, Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-submenu").is_none());
+
+    // Root focus must be restored so arrow keys and End still work.
+    cx.simulate_keystrokes("down");
+    poll(&view, &program, cx);
+    let selected = view.read_with(cx, |v, _| {
+        v.chats.pane("w1:p1").unwrap().palette.root_selected
+    });
+    assert_ne!(selected, Some(RootItem::AttachFiles));
+
+    // Pressing End after a root item is selected must jump to EditShortcuts, not AttachFiles.
+    cx.simulate_keystrokes("end");
+    poll(&view, &program, cx);
+    let end_selected = view.read_with(cx, |v, _| {
+        v.chats.pane("w1:p1").unwrap().palette.root_selected
+    });
+    assert_eq!(end_selected, Some(RootItem::EditShortcuts));
+
+    // On a short viewport, root rows stay clipped inside the capped popover card
+    // and keyboard navigation scrolls the selected row into view.
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(340.)));
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("home");
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("end");
+    poll(&view, &program, cx);
+    let popover = cx.debug_bounds("chat-shortcuts-popover").unwrap();
+    let rows = cx.debug_bounds("chat-shortcuts-root-rows").unwrap();
+    assert!(
+        rows.bottom() <= popover.bottom(),
+        "root rows ({rows:?}) must stay within capped popover ({popover:?})"
+    );
+    assert!(
+        rows.contains(&cx.debug_bounds("chat-shortcuts-edit").unwrap().center()),
+        "End must scroll Edit Shortcuts into view inside the root scroll container"
+    );
 }

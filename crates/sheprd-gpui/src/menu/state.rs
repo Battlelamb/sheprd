@@ -240,6 +240,7 @@ pub(crate) struct MenuState {
 }
 
 pub(super) struct Deletion {
+    pub(super) local_folders: Option<crate::shared_checkout::LocalFolders>,
     pub(super) pending: Option<String>,
     pub(super) path: Option<String>,
     /// The repository's main checkout, for the archive script's environment.
@@ -255,6 +256,7 @@ impl Deletion {
     pub(super) fn new(pending: Option<String>, force: bool) -> Self {
         Self {
             pending,
+            local_folders: None,
             path: None,
             root: None,
             force,

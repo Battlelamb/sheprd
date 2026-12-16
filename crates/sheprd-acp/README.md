@@ -464,6 +464,9 @@ The same holds for two more agents, each through a translator of its own
   question cancels it. Forms that request data or a sign-in URL remain
   unsupported. A configured model the account does not offer gives way to
   Codex's default.
+  For new threads, Sheprd sets the Codex sidebar title from the first
+  accepted prompt, up to 80 characters. An attachment alone uses its display
+  name. Resumed and forked threads keep their existing names.
   `--load` shows earlier messages from Codex's own rollout log, as for Claude.
 - **pi** (`@earendil-works/pi-coding-agent`) runs as `--mode rpc`, the JSON
   lines pi's `docs/rpc.md` documents. Which pi-family program starts is the

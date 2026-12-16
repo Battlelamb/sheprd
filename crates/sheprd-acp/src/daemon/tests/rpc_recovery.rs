@@ -344,6 +344,24 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
     assert_eq!(blank_err.code, RpcErrorCode::InvalidRequest);
     assert_eq!(chat.spawn_count(), spawns_before);
 
+    // Oversized prompt is also rejected upfront before spawning any worker.
+    let oversized_err = client
+        .call(Op::CreateChat {
+            workspace_id: None,
+            cwd: "/tmp".to_owned(),
+            agent: Agent::Claude,
+            model: None,
+            mode: None,
+            auto_accept: false,
+            prompt: Some("x".repeat(sheprd_chat_protocol::MAX_PROMPT_SIZE + 1)),
+            title: None,
+        })
+        .unwrap()
+        .result
+        .unwrap_err();
+    assert_eq!(oversized_err.code, RpcErrorCode::InvalidRequest);
+    assert_eq!(chat.spawn_count(), spawns_before);
+
     // If a worker rejects the initial prompt after spawn, CreateChat stops the
     // unregistered worker instead of leaving an orphan running.
     chat.reject_prompt_once.store(true, Ordering::Release);

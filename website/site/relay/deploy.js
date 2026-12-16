@@ -24,8 +24,11 @@ function base64(text) {
 
 // create-droplet.sh's substitution: the placeholders, filled. Without a
 // listen token, its placeholder stays, and the relay is open.
-function render(cloudInit, compose, caddyfile, domain, listenToken) {
-  const text = cloudInit
+function render(cloudInit, compose, caddyfile, domain, listenToken, prefix = TAG, generic = false) {
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(prefix)) throw new Error('Use a lowercase resource prefix with letters, numbers and dashes.');
+  const template = generic ? cloudInit.split('\n').filter(line => !line.includes('sheprd://relay')).join('\n') : cloudInit;
+  const text = template
+    .split('sheprd-relay-login.txt').join(`${prefix}-login.txt`)
     .split('__COMPOSE_B64__').join(base64(compose))
     .split('__CADDYFILE_B64__').join(base64(caddyfile))
     .split('__RELAY_DOMAIN__').join(domain);
@@ -186,7 +189,7 @@ if (typeof document !== 'undefined') {
 
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-  async function follow(token, droplet, row, region, suffix, listen) {
+  async function follow(token, droplet, row, region, suffix, listen, prefix, generic) {
     let ip = '';
     for (let tries = 0; tries < 60 && !ip; tries++) {
       await pause(5000);
@@ -200,10 +203,8 @@ if (typeof document !== 'undefined') {
     }
     const address = relayAddress(ip, region, suffix);
     row.address(address);
-    if (listen) row.token(listen, addLink(address, listen));
-    row.more(listen
-      ? `Droplet ${droplet.name} at ${ip}. The listen token is shown only on this page and in /root/sheprd-relay-login.txt on the droplet, with the dashboard's access token.`
-      : `Droplet ${droplet.name} at ${ip}. The dashboard's access token is in /root/sheprd-relay-login.txt on it.`,
+    if (listen && !generic) row.token(listen, addLink(address, listen));
+    row.more(`Droplet ${droplet.name} at ${ip}. Find the ${listen ? 'listen and dashboard tokens' : 'dashboard token'} in /root/${prefix}-login.txt on the droplet.`,
       `https://cloud.digitalocean.com/droplets/${droplet.id}`);
     if (suffix) {
       row.state(`point ${region}.${suffix} at ${ip}; the relay answers once the name resolves.`);
@@ -218,7 +219,7 @@ if (typeof document !== 'undefined') {
       try {
         const response = await fetch(`${address}/healthz`, { cache: 'no-store' });
         if (response.ok && (await response.text()).trim() === 'ok') {
-          row.state('ready: add it in Sheprd.');
+          row.state(generic ? 'ready' : 'ready: add it in Sheprd.');
           return;
         }
       } catch {
@@ -246,6 +247,8 @@ if (typeof document !== 'undefined') {
       const keys = [...form.querySelectorAll('input[name="key"]:checked')].map(box => Number(box.value));
       const size = $('rd-size').value;
       const open = $('rd-open').checked;
+      const prefix = $('rd-prefix').value.trim();
+      const generic = $('rd-generic').checked;
       const created = [];
       for (const region of regions) {
         say(`Creating the droplet in ${region}…`);
@@ -255,18 +258,18 @@ if (typeof document !== 'undefined') {
           const body = await api(token, '/droplets', {
             method: 'POST',
             body: JSON.stringify({
-              name: `sheprd-relay-${region}`,
+              name: `${prefix}-${region}`,
               region,
               size,
               image: IMAGE,
               monitoring: true,
-              tags: [TAG],
+              tags: [prefix],
               ssh_keys: keys,
-              user_data: render(cloudInit, compose, caddyfile, suffix ? `${region}.${suffix}` : '', listen || 'open'),
+              user_data: render(cloudInit, compose, caddyfile, suffix ? `${region}.${suffix}` : '', listen || 'open', prefix, generic),
             }),
           });
           row.state('created, starting…');
-          created.push(follow(token, body.droplet, row, region, suffix, listen).catch(error => row.state(error.message)));
+          created.push(follow(token, body.droplet, row, region, suffix, listen, prefix, generic).catch(error => row.state(error.message)));
         } catch (error) {
           row.state(error.message);
         }
@@ -274,7 +277,9 @@ if (typeof document !== 'undefined') {
       say(created.length ? 'Droplets created. Keep this tab open to see when each relay answers.' : 'No droplet was created.',
         created.length ? '' : 'error');
       await Promise.all(created);
-      if (created.length) {
+      if (created.length && generic) {
+        say('Check each relay’s status above. Delete the DigitalOcean token if you made it for this.');
+      } else if (created.length) {
         say(open
           ? 'Done. Add each address in Sheprd under Settings > Remote control > Relays, then delete the token if you made it for this.'
           : 'Done. Open each relay\'s Add to Sheprd link on your computer, or add its address under Settings > Remote control > Relays and paste its listen token when asked. Then delete the DigitalOcean token if you made it for this.');
@@ -295,7 +300,8 @@ if (typeof document !== 'undefined') {
     try {
       const { cloudInit, compose, caddyfile } = await readSources();
       const listen = $('rd-open').checked ? null : listenToken();
-      $('rd-userdata').value = render(cloudInit, compose, caddyfile, suffix ? `${region}.${suffix}` : '', listen || 'open');
+      $('rd-userdata').value = render(cloudInit, compose, caddyfile, suffix ? `${region}.${suffix}` : '', listen || 'open',
+        $('rd-prefix').value.trim(), $('rd-generic').checked);
       $('rd-manual-token').hidden = !listen;
       $('rd-manual-token').querySelector('code').textContent = listen || '';
       $('rd-manual').hidden = false;

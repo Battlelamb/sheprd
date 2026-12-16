@@ -168,15 +168,22 @@ impl ChatLauncher for ProcessChatLauncher {
         let child = spawn_detached(&mut command).map_err(|source| Error::ChatLaunch { source })?;
         let pid = child.id();
 
-        let address = self
-            .socket_path(&spec.endpoint_id)
-            .ok_or_else(|| Error::ChatLaunch {
+        let Some(address) = self.socket_path(&spec.endpoint_id) else {
+            self.stop_worker(Some(pid), &spec.endpoint_id);
+            return Err(Error::ChatLaunch {
                 source: io::Error::new(
                     io::ErrorKind::NotFound,
                     "no private chat endpoint directory available",
                 ),
-            })?;
-        let connection = wait_for_chat_socket(&address, CHAT_CONNECT_TIMEOUT)?;
+            });
+        };
+        let connection = match wait_for_chat_socket(&address, CHAT_CONNECT_TIMEOUT) {
+            Ok(connection) => connection,
+            Err(error) => {
+                self.stop_worker(Some(pid), &spec.endpoint_id);
+                return Err(error);
+            }
+        };
         Ok(AttachedChat {
             pid: Some(pid),
             connection,

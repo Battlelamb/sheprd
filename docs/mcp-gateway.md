@@ -6,6 +6,11 @@ and switch between Claude, Codex and MCP-capable ACP agents. A tool called
 
 ## Connect a server
 
+For browser automation (**Playwright MCP** and **Browser MCP**), open
+**Settings > Browser** to add either preset, toggle Playwright headless mode,
+or open their extension and setup links. Both write to the same gateway
+configuration managed here.
+
 1. Pick a recommended provider, import a server, or enter a name and a
    Streamable HTTP endpoint or executable. Use letters, digits, hyphens and
    underscores in the name. Reserve `__` for the tool separator and avoid a

@@ -109,7 +109,7 @@ impl SheprdWindow {
         if self.menu.draft.is_some() {
             self.with_worktree(|this| this.update_checkout_dialog(window, cx));
         }
-        if self.dismiss_stale_suggestion(window, cx) {
+        if self.dismiss_stale_suggestion(window, cx) || self.refresh_removal_folders(cx) {
             return;
         }
         if let Some(check) = &mut self.menu.close_check
@@ -296,7 +296,9 @@ impl SheprdWindow {
         let Some(Page::Dialog(action)) = self.workspace_dialog_page() else {
             return;
         };
-        if action == WorkspaceAction::DeleteWorktree && self.dismiss_stale_suggestion(window, cx) {
+        if action == WorkspaceAction::DeleteWorktree
+            && (self.dismiss_stale_suggestion(window, cx) || self.refresh_removal_folders(cx))
+        {
             return;
         }
         if action == WorkspaceAction::Note {

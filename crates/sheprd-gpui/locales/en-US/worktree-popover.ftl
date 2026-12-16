@@ -71,10 +71,8 @@ worktree-popover-images-building = Building { $repository }'s images for { $prov
 worktree-popover-and = { $first } and { $second }
 worktree-popover-backend = Backend · { $backend }
 worktree-popover-mixed = Mixed
-# A notice in the popover of a workspace whose folder is a repository's main
-# checkout that an earlier workspace already works in; $workspace is that
-# workspace's name.
-worktree-popover-shared-checkout-title = Not a linked worktree
+# $workspace names another space using this checkout.
+worktree-popover-shared-checkout-title = Shared checkout
 worktree-popover-shared-checkout = This workspace works in the same folder as { $workspace }: both see the same files, index, and branch.
 # The same notice while agents work in both at once.
 worktree-popover-shared-checkout-contended = Agents work here and in { $workspace } at once, in the same folder: their changes and commits can overwrite each other's.

@@ -1,9 +1,10 @@
 //! Evaluation of one-shot bot waits (`wait_at` and `wait_pr`).
 
+use super::runner::BotExecutor;
 use crate::github::{self, Keep};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sheprd_bots::{BackgroundRunKind, ItemActor, Store, Wait, WaitKind};
+use sheprd_bots::{BackgroundRunKind, BotConfig, BotHome, ItemActor, Store, Wait, WaitKind};
 use sheprd_core_client::agent::Until;
 use std::{
     path::{Path, PathBuf},
@@ -52,8 +53,10 @@ pub struct WaitsTickSummary {
 /// `poll_prs` gates live GitHub polling for `wait_pr` (deadlines are always
 /// checked regardless of `poll_prs`).
 pub fn evaluate_waits(
+    home: &BotHome,
+    config: &BotConfig,
     store: &mut Store,
-    bot_home_dir: &Path,
+    executor: &dyn BotExecutor,
     gh: Option<&Path>,
     poll_prs: bool,
     now: i64,
@@ -77,7 +80,9 @@ pub fn evaluate_waits(
                     } else {
                         format!("wait '{}' reached deadline", wait.name)
                     };
-                    if let Err(error) = fire_wait(store, &wait, &reason, now) {
+                    if let Err(error) =
+                        fire_wait(home, config, store, executor, &wait, &reason, now)
+                    {
                         summary
                             .errors
                             .push(format!("fire wait '{}': {error}", wait.name));
@@ -90,7 +95,9 @@ pub fn evaluate_waits(
                 if wait.deadline_at.is_some_and(|d| now >= d) {
                     let reason =
                         format!("PR wait '{}' ({repo}#{number}) reached deadline", wait.name);
-                    if let Err(error) = fire_wait(store, &wait, &reason, now) {
+                    if let Err(error) =
+                        fire_wait(home, config, store, executor, &wait, &reason, now)
+                    {
                         summary
                             .errors
                             .push(format!("fire PR wait '{}': {error}", wait.name));
@@ -102,7 +109,7 @@ pub fn evaluate_waits(
                 if !poll_prs {
                     continue;
                 }
-                match fetch_pr_snapshot(bot_home_dir, repo, *number, gh) {
+                match fetch_pr_snapshot(home.path(), repo, *number, gh) {
                     Ok(snapshot) => {
                         let baseline: Option<PrSnapshot> = wait
                             .baseline_json
@@ -125,7 +132,9 @@ pub fn evaluate_waits(
                             PrWaitDecision::Fire(detail) => {
                                 let reason =
                                     format!("PR wait '{}' ({repo}#{number}): {detail}", wait.name);
-                                if let Err(error) = fire_wait(store, &wait, &reason, now) {
+                                if let Err(error) =
+                                    fire_wait(home, config, store, executor, &wait, &reason, now)
+                                {
                                     summary
                                         .errors
                                         .push(format!("fire PR wait '{}': {error}", wait.name));
@@ -215,16 +224,42 @@ fn is_conflicting(merge_state: Option<&str>) -> bool {
     matches!(merge_state, Some("CONFLICTING" | "DIRTY"))
 }
 
-fn fire_wait(store: &mut Store, wait: &Wait, reason: &str, now: i64) -> sheprd_bots::Result<()> {
-    store.mark_wait_fired(wait.id, now)?;
-    store.record_background_run(
-        BackgroundRunKind::Wait,
-        Some(&wait.id.to_string()),
-        now,
-        Some(now),
-        true,
-        reason,
-    )?;
+fn fire_wait(
+    home: &BotHome,
+    config: &BotConfig,
+    store: &mut Store,
+    executor: &dyn BotExecutor,
+    wait: &Wait,
+    reason: &str,
+    now: i64,
+) -> Result<(), String> {
+    let prompt = format!("[Sheprd wait triggered: {reason}]\n\n{}", wait.prompt);
+    if let Err(err) = executor.run_prompt(home, config, &prompt) {
+        let note = format!("{reason} (delivery failed: {err})");
+        let _ = store.record_background_run(
+            BackgroundRunKind::Wait,
+            Some(&wait.id.to_string()),
+            now,
+            Some(now),
+            false,
+            &note,
+        );
+        return Err(err);
+    }
+
+    store
+        .mark_wait_fired(wait.id, now)
+        .map_err(|e| e.to_string())?;
+    store
+        .record_background_run(
+            BackgroundRunKind::Wait,
+            Some(&wait.id.to_string()),
+            now,
+            Some(now),
+            true,
+            reason,
+        )
+        .map_err(|e| e.to_string())?;
     if let Some(item_number) = wait.item_number {
         let _ = store.comment_item(item_number, ItemActor::System, reason, now);
     }

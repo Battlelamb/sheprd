@@ -11,14 +11,19 @@ use super::{
         load_bot_detail_in, load_bot_summaries_in, resolve_new_bot_slug, save_memory_in,
         save_soul_in, set_suggestion_state_in, toggle_trigger_in, undo_memory_in, update_config_in,
     },
-    format_command_tokens, parse_command_tokens,
+    format_command_tokens,
+    home_chat::{
+        bot_mcp_server_json, compose_home_chat_prompt, home_chat_extra_args, model_carry_settings,
+    },
+    parse_command_tokens,
 };
 use sheprd_bots::{
-    BackgroundRunKind, BotConfig, BotHome, BotSlug, Item, ItemActor, ItemQuestion, ItemStatus,
-    ItemUpdate, NewItem, NewSuggestion, NewTrigger, NewWait, Origin, SuggestionState,
-    TriggerSchedule, WaitKind,
+    BackgroundRunKind, BotConfig, BotHome, BotSlug, Error as BotError, Item, ItemActor,
+    ItemQuestion, ItemStatus, ItemUpdate, NewItem, NewSuggestion, NewTrigger, NewWait, Origin,
+    PendingDelivery, SuggestionState, TriggerSchedule, WaitKind,
 };
-use std::path::PathBuf;
+use sheprd_chat_protocol::{Agent, OptionValue};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 fn slug(raw: &str) -> BotSlug {
@@ -332,8 +337,29 @@ fn worker_create_list_answer_needs_you_and_add_item() {
     assert_eq!(summaries.len(), 1);
     assert_eq!(summaries[0].needs_you_count, 1);
 
-    let after_answer =
-        answer_item_in(dir.path(), &bot_slug, item.number, "Ship now", 1_010).expect("answer");
+    // Stale question or stale version must be rejected before transitioning.
+    let stale_err = answer_item_in(
+        dir.path(),
+        &bot_slug,
+        item.number,
+        "Ship now",
+        Some(2),
+        Some("Wrong older question?"),
+        1_009,
+    );
+    assert!(matches!(stale_err, Err(BotError::Conflict(_))));
+
+    let (after_answer, delivered_live) = answer_item_in(
+        dir.path(),
+        &bot_slug,
+        item.number,
+        "Ship now",
+        Some(2),
+        Some("Ship v1.2 now?"),
+        1_010,
+    )
+    .expect("answer");
+    assert!(!delivered_live);
     let answered = after_answer
         .items
         .iter()
@@ -341,6 +367,27 @@ fn worker_create_list_answer_needs_you_and_add_item() {
         .expect("item present");
     assert_eq!(answered.status, ItemStatus::Working);
     assert!(answered.question.is_none());
+
+    // Offline answer is durably queued for background/Home Chat delivery.
+    let queued = home
+        .store()
+        .expect("store")
+        .list_pending_deliveries(10)
+        .expect("deliveries");
+    assert_eq!(queued.len(), 1);
+    assert!(queued[0].prompt.contains("Ship now"));
+
+    // Re-answering an already-working item is rejected.
+    let duplicate = answer_item_in(
+        dir.path(),
+        &bot_slug,
+        item.number,
+        "Hold",
+        Some(2),
+        None,
+        1_011,
+    );
+    assert!(matches!(duplicate, Err(BotError::Conflict(_))));
 
     let after_add = add_item_in(dir.path(), &bot_slug, "Check changelog", 1_015).expect("add item");
     assert!(
@@ -548,4 +595,101 @@ fn worker_triggers_and_waits_toggle_delete_cancel_and_delete_bot() {
             .expect("list")
             .is_empty()
     );
+}
+
+#[test]
+fn failed_bot_load_keeps_selection_aligned_with_displayed_detail() {
+    let mut state = CoordinatorState::default();
+    state.apply_list(vec![
+        summary("alpha", "Alpha", 0),
+        summary("beta", "Beta", 0),
+    ]);
+    state.apply_detail(sample_detail("alpha", "Alpha", false, 0));
+    assert_eq!(state.active_detail_slug(), Some(slug("alpha")));
+
+    // Starting a load for beta must not mutate `selected` before detail loads.
+    assert_eq!(
+        state.begin_op(PendingOp::LoadingBot(slug("beta"))),
+        BeginOutcome::Started
+    );
+    state.finish_error("permission denied");
+    assert_eq!(state.selected, Some(slug("alpha")));
+    assert_eq!(state.active_detail_slug(), Some(slug("alpha")));
+
+    // Even if `selected` ever diverged from `detail`, active_detail_slug refuses
+    // to target a different bot.
+    state.selected = Some(slug("beta"));
+    assert_eq!(state.active_detail_slug(), None);
+}
+
+#[test]
+fn home_chat_mcp_args_model_settings_and_resume_prompt_composition() {
+    let bot_slug = slug("release-bot");
+    let json =
+        bot_mcp_server_json(Path::new("/usr/local/bin/sheprd-acp"), &bot_slug).expect("mcp json");
+    let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid json");
+    assert_eq!(parsed["name"], "sheprd-bot");
+    assert_eq!(parsed["command"], "/usr/local/bin/sheprd-acp");
+    assert_eq!(
+        parsed["args"],
+        serde_json::json!(["bot-mcp", "--bot", "release-bot"])
+    );
+
+    let args_fresh = home_chat_extra_args(Path::new("/usr/local/bin/sheprd-acp"), &bot_slug, None)
+        .expect("fresh args");
+    assert_eq!(args_fresh.len(), 2);
+    assert_eq!(args_fresh[0], "--mcp-server");
+
+    let args_resumed = home_chat_extra_args(
+        Path::new("/usr/local/bin/sheprd-acp"),
+        &bot_slug,
+        Some("sess-12345"),
+    )
+    .expect("resumed args");
+    assert_eq!(args_resumed.len(), 4);
+    assert_eq!(args_resumed[2], "--load");
+    assert_eq!(args_resumed[3], "sess-12345");
+
+    assert!(model_carry_settings(Agent::Claude, "   ").is_none());
+    let settings = model_carry_settings(Agent::Claude, "claude-opus-4-6").expect("model settings");
+    assert_eq!(settings.agent, "claude");
+    assert_eq!(settings.options.len(), 1);
+    assert_eq!(settings.options[0].id, "model");
+    assert_eq!(
+        settings.options[0].value,
+        OptionValue::Choice {
+            id: "claude-opus-4-6".to_owned()
+        }
+    );
+
+    let detail = sample_detail("release-bot", "Release Bot", false, 0);
+    let delivery = PendingDelivery {
+        id: 1,
+        kind: "answer".to_owned(),
+        item_number: Some(3),
+        prompt: "Owner answered item #3: Ship it".to_owned(),
+        created_at: 100,
+        delivered_at: None,
+    };
+
+    // Resumed chat with no pending deliveries or extra prompt sends nothing.
+    assert!(compose_home_chat_prompt(&detail, true, &[], None).is_none());
+
+    // Resumed chat with pending delivery sends only the delivery (no duplicate preamble).
+    let resumed_prompt =
+        compose_home_chat_prompt(&detail, true, std::slice::from_ref(&delivery), None)
+            .expect("resumed prompt");
+    assert_eq!(resumed_prompt, "Owner answered item #3: Ship it");
+
+    // Fresh chat includes preamble + pending delivery + extra prompt.
+    let fresh_prompt = compose_home_chat_prompt(
+        &detail,
+        false,
+        std::slice::from_ref(&delivery),
+        Some("Also check CI"),
+    )
+    .expect("fresh prompt");
+    assert!(fresh_prompt.contains("Release Bot"));
+    assert!(fresh_prompt.contains("Owner answered item #3: Ship it"));
+    assert!(fresh_prompt.contains("Also check CI"));
 }

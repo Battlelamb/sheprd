@@ -310,36 +310,8 @@ pub(super) fn required_schedule(
     };
     let schedule: TriggerSchedule = serde_json::from_value(value.clone())
         .map_err(|error| ToolResult::error(format!("Invalid `{field}`: {error}")))?;
-    validate_schedule(&schedule)?;
+    schedule
+        .validate()
+        .map_err(|error| ToolResult::error(format!("Invalid `{field}`: {error}")))?;
     Ok(schedule)
-}
-
-fn validate_schedule(schedule: &TriggerSchedule) -> Result<(), ToolResult> {
-    match schedule {
-        TriggerSchedule::At { time, .. } => {
-            let trimmed = time.trim();
-            let valid = trimmed
-                .split_once(':')
-                .and_then(|(h, m)| Some((h.parse::<u8>().ok()?, m.parse::<u8>().ok()?)))
-                .is_some_and(|(h, m)| h < 24 && m < 60);
-            if !valid {
-                return Err(ToolResult::error(
-                    "`schedule.time` must be `HH:MM` in 24-hour format.",
-                ));
-            }
-        }
-        TriggerSchedule::Every { interval } => {
-            if interval.trim().is_empty() {
-                return Err(ToolResult::error("`schedule.interval` cannot be empty."));
-            }
-        }
-        TriggerSchedule::Cron { expr, .. } => {
-            if expr.split_whitespace().count() != 5 {
-                return Err(ToolResult::error(
-                    "`schedule.expr` must be a 5-field cron expression.",
-                ));
-            }
-        }
-    }
-    Ok(())
 }

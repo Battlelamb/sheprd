@@ -1,6 +1,8 @@
 use super::{
-    cli::{BotCommand, CliError, parse, run_in},
-    collect_bot_status, tick_bots_in,
+    cli::{BotCommand, CliError, parse, run_in_with},
+    collect_bot_status, run_dream_for_bot_with, run_look_around_for_bot_with,
+    runner::BotExecutor,
+    tick_bots_with,
     traces::{collect_workspace_snippets_from_path, cwd_matches_observed_repo},
     waits::{PrSnapshot, PrWaitDecision, evaluate_pr_transition, parse_gh_pr_view},
 };
@@ -9,8 +11,78 @@ use sheprd_bots::{
     BackgroundRunKind, BotConfig, BotHome, BotSlug, ItemActor, ItemStatus, NewItem, NewTrigger,
     NewWait, Origin, TriggerSchedule, WaitKind, WaitState,
 };
-use std::{ffi::OsString, process::ExitCode};
+use std::{ffi::OsString, process::ExitCode, sync::Mutex};
 use tempfile::tempdir;
+
+#[derive(Default)]
+struct FakeExecutor {
+    prompts: Mutex<Vec<String>>,
+    dream_reply: Mutex<Option<Result<String, String>>>,
+    prompt_err: Mutex<Option<String>>,
+    look_err: Mutex<Option<String>>,
+}
+
+impl FakeExecutor {
+    fn ok() -> Self {
+        Self {
+            prompts: Mutex::new(Vec::new()),
+            dream_reply: Mutex::new(Some(Ok("MEMORY.md unchanged".to_owned()))),
+            prompt_err: Mutex::new(None),
+            look_err: Mutex::new(None),
+        }
+    }
+
+    fn failing(msg: &str) -> Self {
+        Self {
+            prompts: Mutex::new(Vec::new()),
+            dream_reply: Mutex::new(Some(Err(msg.to_owned()))),
+            prompt_err: Mutex::new(Some(msg.to_owned())),
+            look_err: Mutex::new(Some(msg.to_owned())),
+        }
+    }
+}
+
+impl BotExecutor for FakeExecutor {
+    fn run_prompt(
+        &self,
+        _home: &BotHome,
+        _config: &BotConfig,
+        prompt: &str,
+    ) -> Result<String, String> {
+        self.prompts.lock().unwrap().push(prompt.to_owned());
+        if let Some(err) = self.prompt_err.lock().unwrap().clone() {
+            return Err(err);
+        }
+        Ok("ok".to_owned())
+    }
+
+    fn run_dream(
+        &self,
+        _home: &BotHome,
+        _config: &BotConfig,
+        prompt: &str,
+    ) -> Result<String, String> {
+        self.prompts.lock().unwrap().push(prompt.to_owned());
+        self.dream_reply
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| Ok("MEMORY.md unchanged".to_owned()))
+    }
+
+    fn run_look_around(
+        &self,
+        _home: &BotHome,
+        _config: &BotConfig,
+        prompt: &str,
+    ) -> Result<String, String> {
+        self.prompts.lock().unwrap().push(prompt.to_owned());
+        if let Some(err) = self.look_err.lock().unwrap().clone() {
+            return Err(err);
+        }
+        Ok("__SHEPRD_QUIET__".to_owned())
+    }
+}
 
 fn make_bot(root: &std::path::Path, slug: &str, name: &str, now: i64) -> BotHome {
     let mut cfg = BotConfig::new(BotSlug::parse(slug).unwrap(), name, now);
@@ -59,16 +131,18 @@ fn wait_at_fires_once_at_due_time_and_records_background_run() {
         .unwrap();
     drop(store);
 
+    let exec = FakeExecutor::ok();
     // Before fire_at: must remain active and not fire.
-    let early = tick_bots_in(tmp.path(), None, None, false, 1_999);
+    let early = tick_bots_with(tmp.path(), None, None, false, 1_999, &exec);
     assert_eq!(early.bots_scanned, 1);
     assert_eq!(early.waits_at_fired, 0);
     assert_eq!(home.store().unwrap().list_waits(true).unwrap().len(), 1);
 
-    // At fire_at: fires once, records BackgroundRun, comments linked item.
-    let due = tick_bots_in(tmp.path(), None, None, false, 2_000);
+    // At fire_at: fires once, executes prompt, records BackgroundRun, comments linked item.
+    let due = tick_bots_with(tmp.path(), None, None, false, 2_000, &exec);
     assert_eq!(due.waits_at_fired, 1);
     assert!(due.errors.is_empty());
+    assert_eq!(exec.prompts.lock().unwrap().len(), 1);
 
     let store = home.store().unwrap();
     let updated_wait = store.get_wait(wait.id).unwrap();
@@ -91,7 +165,7 @@ fn wait_at_fires_once_at_due_time_and_records_background_run() {
     drop(store);
 
     // Next tick: already fired, must not fire again.
-    let again = tick_bots_in(tmp.path(), None, None, false, 2_060);
+    let again = tick_bots_with(tmp.path(), None, None, false, 2_060, &exec);
     assert_eq!(again.waits_at_fired, 0);
 }
 
@@ -118,12 +192,13 @@ fn wait_pr_deadline_fires_and_transition_machine_baselines_then_fires() {
         .unwrap();
     drop(store);
 
+    let exec = FakeExecutor::ok();
     // Before deadline with poll_prs = false: does not fire.
-    let before = tick_bots_in(tmp.path(), None, None, false, 4_999);
+    let before = tick_bots_with(tmp.path(), None, None, false, 4_999, &exec);
     assert_eq!(before.waits_pr_fired, 0);
 
     // At deadline: fires cleanly even without calling gh.
-    let at_deadline = tick_bots_in(tmp.path(), None, None, false, 5_000);
+    let at_deadline = tick_bots_with(tmp.path(), None, None, false, 5_000, &exec);
     assert_eq!(at_deadline.waits_pr_fired, 1);
     assert_eq!(
         home.store().unwrap().get_wait(wait.id).unwrap().state,
@@ -264,13 +339,14 @@ fn trigger_precheck_skips_on_nonzero_and_fires_on_zero() {
         .unwrap();
     drop(store);
 
+    let exec = FakeExecutor::ok();
     // Before 10m elapsed (1000 + 599): neither trigger is due.
-    let early = tick_bots_in(tmp.path(), None, None, false, 1_599);
+    let early = tick_bots_with(tmp.path(), None, None, false, 1_599, &exec);
     assert_eq!(early.triggers_fired, 0);
     assert_eq!(early.triggers_skipped_precheck, 0);
 
     // At 10m elapsed (1000 + 600): one skips precheck, one passes and fires.
-    let due = tick_bots_in(tmp.path(), None, None, false, 1_600);
+    let due = tick_bots_with(tmp.path(), None, None, false, 1_600, &exec);
     assert_eq!(due.triggers_fired, 1);
     assert_eq!(due.triggers_skipped_precheck, 1);
     assert!(due.errors.is_empty());
@@ -294,7 +370,7 @@ fn trigger_precheck_skips_on_nonzero_and_fires_on_zero() {
     drop(store);
 
     // Immediately after (1605): neither re-runs.
-    let after = tick_bots_in(tmp.path(), None, None, false, 1_605);
+    let after = tick_bots_with(tmp.path(), None, None, false, 1_605, &exec);
     assert_eq!(after.triggers_fired, 0);
     assert_eq!(after.triggers_skipped_precheck, 0);
 }
@@ -369,12 +445,14 @@ fn traces_collector_reads_only_redacted_owner_prompts_for_observed_repos() {
     .unwrap();
     drop(conn);
 
-    let snippets = collect_workspace_snippets_from_path(
+    let collected = collect_workspace_snippets_from_path(
         &db_path,
         &["sheprd-labs/sheprd".to_owned()],
         Some(2_000),
         20,
     );
+    assert!(!collected.reached_cap);
+    let snippets = collected.snippets;
     assert_eq!(snippets.len(), 1);
     assert_eq!(snippets[0].repo, "sheprd-labs/sheprd");
     assert_eq!(
@@ -473,9 +551,10 @@ fn bot_status_and_cli_commands_report_text_and_json() {
         Err(CliError::UnknownSubcommand("bogus".to_owned()))
     );
 
+    let exec = FakeExecutor::ok();
     // Run `status --json`
     let mut buf = Vec::new();
-    let code = run_in(
+    let code = run_in_with(
         &BotCommand::Status {
             slug: Some("release-manager".to_owned()),
             json: true,
@@ -483,6 +562,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
         tmp.path(),
         None,
         2_000,
+        &exec,
         &mut buf,
     )
     .unwrap();
@@ -494,7 +574,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
 
     // Run `waits` and `triggers`
     buf.clear();
-    let code = run_in(
+    let code = run_in_with(
         &BotCommand::Waits {
             slug: None,
             all: false,
@@ -503,6 +583,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
         tmp.path(),
         None,
         2_000,
+        &exec,
         &mut buf,
     )
     .unwrap();
@@ -510,7 +591,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
     assert!(String::from_utf8(buf.clone()).unwrap().contains("ci-wait"));
 
     buf.clear();
-    let code = run_in(
+    let code = run_in_with(
         &BotCommand::Triggers {
             slug: None,
             json: false,
@@ -518,6 +599,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
         tmp.path(),
         None,
         2_000,
+        &exec,
         &mut buf,
     )
     .unwrap();
@@ -530,7 +612,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
 
     // Run `dream-now` and `look-now`
     buf.clear();
-    let code = run_in(
+    let code = run_in_with(
         &BotCommand::DreamNow {
             slug: "release-manager".to_owned(),
             json: true,
@@ -538,6 +620,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
         tmp.path(),
         None,
         2_500,
+        &exec,
         &mut buf,
     )
     .unwrap();
@@ -547,7 +630,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
     assert_eq!(home.read_config().unwrap().dream.last_run_at, Some(2_500));
 
     buf.clear();
-    let code = run_in(
+    let code = run_in_with(
         &BotCommand::LookNow {
             slug: "release-manager".to_owned(),
             json: true,
@@ -555,6 +638,7 @@ fn bot_status_and_cli_commands_report_text_and_json() {
         tmp.path(),
         None,
         2_600,
+        &exec,
         &mut buf,
     )
     .unwrap();
@@ -565,4 +649,166 @@ fn bot_status_and_cli_commands_report_text_and_json() {
         home.read_config().unwrap().look_around.last_run_at,
         Some(2_600)
     );
+}
+
+#[test]
+fn failed_execution_preserves_waits_triggers_and_dream_timestamps() {
+    let tmp = tempdir().unwrap();
+    let home = make_bot(tmp.path(), "retry-bot", "Retry Bot", 1_000);
+    let mut store = home.store().unwrap();
+    let wait = store
+        .add_wait(
+            NewWait {
+                name: "must-not-lose".to_owned(),
+                kind: WaitKind::At { fire_at: 2_000 },
+                prompt: "Follow up".to_owned(),
+                item_number: None,
+                thread_id: None,
+                deadline_at: None,
+            },
+            1_010,
+        )
+        .unwrap();
+    let trig = store
+        .add_trigger(
+            NewTrigger {
+                name: "daily-check".to_owned(),
+                schedule: TriggerSchedule::Every {
+                    interval: "10m".to_owned(),
+                },
+                prompt: "Check".to_owned(),
+                precheck: None,
+                thread_id: None,
+                enabled: true,
+            },
+            1_000,
+        )
+        .unwrap();
+    drop(store);
+
+    let fail_exec = FakeExecutor::failing("agent unavailable");
+    let report = tick_bots_with(tmp.path(), None, None, false, 2_000, &fail_exec);
+    assert_eq!(report.waits_at_fired, 0);
+    assert_eq!(report.triggers_fired, 0);
+    assert_eq!(report.errors.len(), 2);
+
+    // Wait must remain Active and trigger last_run_at must stay None.
+    let store = home.store().unwrap();
+    assert_eq!(store.get_wait(wait.id).unwrap().state, WaitState::Active);
+    assert_eq!(store.get_trigger(trig.id).unwrap().last_run_at, None);
+    drop(store);
+
+    // Failed dream and look-around must not advance timestamps.
+    assert!(run_dream_for_bot_with(&home, None, 2_500, &fail_exec).is_err());
+    assert!(run_look_around_for_bot_with(&home, 2_600, &fail_exec).is_err());
+    let cfg = home.read_config().unwrap();
+    assert_eq!(cfg.dream.last_run_at, None);
+    assert_eq!(cfg.look_around.last_run_at, None);
+}
+
+#[test]
+fn pending_owner_answers_drain_and_dream_applies_memory_draft() {
+    let tmp = tempdir().unwrap();
+    let home = make_bot(tmp.path(), "dream-bot", "Dream Bot", 1_000);
+    home.write_memory("- Always keep PRs small\n").unwrap();
+    let mut store = home.store().unwrap();
+    store
+        .enqueue_delivery(Some(1), "item_answer", "Owner replied: ship it", 1_100)
+        .unwrap();
+    drop(store);
+
+    let exec = FakeExecutor::ok();
+    *exec.dream_reply.lock().unwrap() = Some(Ok(
+        "BEGIN MEMORY.md\n- Always keep PRs small\n- 2026-12-15 Ship Android via OTA\nEND MEMORY.md\n"
+            .to_owned(),
+    ));
+
+    let tick = tick_bots_with(tmp.path(), None, None, false, 2_000, &exec);
+    assert_eq!(tick.deliveries_sent, 1);
+    assert!(
+        home.store()
+            .unwrap()
+            .list_pending_deliveries(10)
+            .unwrap()
+            .is_empty()
+    );
+
+    let summary = run_dream_for_bot_with(&home, None, 2_500, &exec).unwrap();
+    assert!(summary.summary.contains("+1 learned"));
+    assert!(home.read_memory().unwrap().contains("Ship Android via OTA"));
+}
+
+#[test]
+fn traces_paginate_past_200_events_and_absolute_paths_do_not_match_other_repos() {
+    // Absolute paths must NOT fall through to basename matching.
+    assert!(!cwd_matches_observed_repo(
+        "/work/personal/app",
+        "/work/company/app"
+    ));
+    assert!(!cwd_matches_observed_repo(
+        "/work/personal/app/sub",
+        "/work/company/app"
+    ));
+    assert!(cwd_matches_observed_repo(
+        "/work/company/app/sub",
+        "/work/company/app"
+    ));
+
+    let tmp = tempdir().unwrap();
+    let db_path = tmp.path().join("traces").join("traces.sqlite3");
+    let _traces = sheprd_traces::Store::open(&db_path).unwrap();
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute(
+        "INSERT INTO hosts (host_id, label, os, kind, last_seen_at) VALUES ('h1', 'local', 'linux', 'local', 9000000)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO sessions (session_id, host_id, agent, native_id, user, cwd, started_at, updated_at)
+         VALUES ('s-big', 'h1', 'claude', 'n1', 'owner', '/work/company/app', 1000000, 9000000)",
+        [],
+    )
+    .unwrap();
+    // Insert 250 assistant events first, then 5 owner prompts past the 200-event mark.
+    for seq in 1..=250 {
+        conn.execute(
+            "INSERT INTO events (session_id, seq, at, kind, text) VALUES ('s-big', ?1, ?2, 'assistant', 'reply')",
+            rusqlite::params![seq, 2_000_000 + seq * 1_000],
+        )
+        .unwrap();
+    }
+    for idx in 1..=5 {
+        let seq = 250 + idx;
+        conn.execute(
+            "INSERT INTO events (session_id, seq, at, kind, text) VALUES ('s-big', ?1, ?2, 'user', ?3)",
+            rusqlite::params![seq, 5_000_000 + idx * 10_000, format!("Prompt after 200 #{idx}")],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    // Cap at 3 snippets: must still find the prompts past seq 200 and stop progress at #3.
+    let first = collect_workspace_snippets_from_path(
+        &db_path,
+        &["/work/company/app".to_owned()],
+        Some(1_000),
+        3,
+    );
+    assert!(first.reached_cap);
+    assert_eq!(first.snippets.len(), 3);
+    assert_eq!(first.snippets[0].prompt, "Prompt after 200 #1");
+    assert_eq!(first.snippets[2].prompt, "Prompt after 200 #3");
+    assert_eq!(first.advanced_through_at, Some(5_030));
+
+    // Next pass starting from `advanced_through_at` picks up #4 and #5 without skipping!
+    let second = collect_workspace_snippets_from_path(
+        &db_path,
+        &["/work/company/app".to_owned()],
+        first.advanced_through_at,
+        3,
+    );
+    assert!(!second.reached_cap);
+    assert_eq!(second.snippets.len(), 2);
+    assert_eq!(second.snippets[0].prompt, "Prompt after 200 #4");
+    assert_eq!(second.snippets[1].prompt, "Prompt after 200 #5");
 }

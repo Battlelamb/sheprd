@@ -8,8 +8,12 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 use uuid::Uuid;
+
+static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
+const CONFIG_LOCK_FILE: &str = ".config.lock";
 
 const CONFIG_FILE: &str = "bot.toml";
 const SOUL_FILE: &str = "SOUL.md";
@@ -154,8 +158,37 @@ impl BotHome {
     }
 
     pub fn write_config(&self, config: &BotConfig) -> Result<()> {
+        let _lock = self.lock_config()?;
         let encoded = toml::to_string_pretty(config)?;
         atomic_write(&self.root.join(CONFIG_FILE), encoded.as_bytes())
+    }
+
+    /// Atomically read, mutate, and persist `bot.toml` under an exclusive advisory
+    /// file lock so concurrent background ticks never overwrite owner edits.
+    pub fn update_config<F>(&self, mutate: F) -> Result<BotConfig>
+    where
+        F: FnOnce(&mut BotConfig) -> Result<()>,
+    {
+        let _lock = self.lock_config()?;
+        let mut config = self.read_config()?;
+        mutate(&mut config)?;
+        let encoded = toml::to_string_pretty(&config)?;
+        atomic_write(&self.root.join(CONFIG_FILE), encoded.as_bytes())?;
+        Ok(config)
+    }
+
+    fn lock_config(&self) -> Result<fs::File> {
+        create_private_dir(&self.root)?;
+        let lock_path = self.root.join(CONFIG_LOCK_FILE);
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|e| Error::io(&lock_path, e))?;
+        file.lock().map_err(|e| Error::io(&lock_path, e))?;
+        Ok(file)
     }
 
     pub fn read_soul(&self) -> Result<String> {
@@ -286,11 +319,17 @@ impl BotHome {
     }
 
     /// Save a pre-mutation `MEMORY.md` snapshot under `memory/history/` for 1-click Undo.
+    /// Uses a monotonic timestamp + sequence key so snapshots saved within the same
+    /// second always sort in strict creation order.
     pub fn save_memory_snapshot(&self, before: &str, now: i64) -> Result<MemorySnapshot> {
         let dir = self.root.join(MEMORY_DIR).join(HISTORY_DIR);
         create_private_dir(&dir)?;
-        let short = &Uuid::new_v4().simple().to_string()[..8];
-        let id = format!("{now:012}-{short}");
+        let subsec_nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let seq = SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed) % 1_000_000;
+        let id = format!("{now:012}-{subsec_nanos:09}-{seq:06}");
         let path = dir.join(format!("{id}.md"));
         atomic_write(&path, before.as_bytes())?;
         prune_old_snapshots(&dir)?;

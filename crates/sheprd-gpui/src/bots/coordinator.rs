@@ -4,12 +4,17 @@
 //! In demo mode (`crate::demo::active()`), no `~/.config/sheprd/bots` reads or child
 //! processes are ever started.
 
+pub(super) use super::coordinator_ops::{
+    add_item_in, answer_item_in, cancel_wait_in, create_bot_in, delete_bot_in, delete_trigger_in,
+    load_bot_detail_in, load_bot_summaries_in, save_memory_in, save_soul_in,
+    set_suggestion_state_in, toggle_trigger_in, undo_memory_in, update_config_in,
+};
 use crate::{SheprdWindow, multiline_input::MultilineInput};
 use gpui::*;
 use sheprd_bots::{
-    BackgroundRun, BackgroundRunKind, BotConfig, BotHome, BotSlug, Error as BotError, Item,
-    ItemStatus, MemorySnapshot, NewItem, Origin, Result as BotResult, Suggestion, SuggestionState,
-    Trigger, TriggerSchedule, Wait, WaitKind, default_bots_root,
+    BackgroundRun, BackgroundRunKind, BotConfig, BotSlug, Error as BotError, Item, ItemStatus,
+    MemorySnapshot, Result as BotResult, Suggestion, SuggestionState, Trigger, TriggerSchedule,
+    Wait, WaitKind, default_bots_root,
 };
 use sheprd_chat_protocol::Agent;
 use std::{
@@ -234,10 +239,19 @@ impl CoordinatorState {
     }
 
     pub(super) fn request_delete(&mut self) {
-        if self.selected.is_some() {
+        if self.active_detail_slug().is_some() {
             self.confirm_delete = true;
             self.error = None;
         }
+    }
+
+    /// Returns the selected bot's slug only when the loaded `detail` matches
+    /// `selected`, ensuring edits and destructive actions never target a
+    /// different bot than the one currently displayed.
+    pub(super) fn active_detail_slug(&self) -> Option<BotSlug> {
+        let selected = self.selected.as_ref()?;
+        let detail = self.detail.as_ref()?;
+        (detail.config.slug == *selected).then(|| selected.clone())
     }
 
     pub(super) fn cancel_delete(&mut self) {
@@ -387,183 +401,6 @@ pub(super) fn format_timestamp(epoch_secs: i64) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Blocking background worker functions (never call on the GPUI UI thread)
-// ---------------------------------------------------------------------------
-
-pub(super) fn load_bot_summaries_in(root: &Path, now: i64) -> BotResult<Vec<BotSummary>> {
-    BotHome::list_in(root)?
-        .into_iter()
-        .map(|home| {
-            let config = home.read_config()?;
-            let needs_you_count = home
-                .store()
-                .and_then(|s| s.needs_you_count(now))
-                .unwrap_or(0);
-            Ok(BotSummary {
-                slug: config.slug,
-                name: config.name,
-                agent: config.agent,
-                paused: config.paused,
-                observed_repos_count: config.observed_repos.len(),
-                needs_you_count,
-                home_path: home.path().to_path_buf(),
-            })
-        })
-        .collect()
-}
-
-pub(super) fn load_bot_detail_in(root: &Path, slug: &BotSlug) -> BotResult<BotDetail> {
-    let home = BotHome::open_in(root, slug.clone())?;
-    let store = home.store()?;
-    Ok(BotDetail {
-        home_path: home.path().to_path_buf(),
-        config: home.read_config()?,
-        soul: home.read_soul()?,
-        memory: home.read_memory()?,
-        snapshots: home.list_snapshots()?,
-        items: store.list_items(false, 100)?,
-        suggestions: store.list_suggestions(Some(SuggestionState::Open), 50)?,
-        triggers: store.list_triggers()?,
-        waits: store.list_waits(true)?,
-        background_runs: store.recent_background_runs(None, 20)?,
-    })
-}
-
-pub(super) fn create_bot_in(
-    root: &Path,
-    name: &str,
-    slug: BotSlug,
-    agent: &str,
-    soul: Option<&str>,
-    now: i64,
-) -> BotResult<BotDetail> {
-    let mut config = BotConfig::new(slug.clone(), name.trim(), now);
-    if !agent.trim().is_empty() {
-        config.agent = agent.trim().to_owned();
-    }
-    let _ = BotHome::create_in(root, &config, soul.filter(|s| !s.trim().is_empty()))?;
-    load_bot_detail_in(root, &slug)
-}
-
-pub(super) fn answer_item_in(
-    root: &Path,
-    slug: &BotSlug,
-    number: i64,
-    answer: &str,
-    now: i64,
-) -> BotResult<BotDetail> {
-    BotHome::open_in(root, slug.clone())?
-        .store()?
-        .answer_item(number, answer, now)?;
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn add_item_in(
-    root: &Path,
-    slug: &BotSlug,
-    title: &str,
-    now: i64,
-) -> BotResult<BotDetail> {
-    BotHome::open_in(root, slug.clone())?.store()?.add_item(
-        NewItem {
-            title: title.trim().to_owned(),
-            status: ItemStatus::Planned,
-            origin: Origin::Desktop,
-            ..Default::default()
-        },
-        now,
-    )?;
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn set_suggestion_state_in(
-    root: &Path,
-    slug: &BotSlug,
-    id: Uuid,
-    state: SuggestionState,
-    now: i64,
-) -> BotResult<(Suggestion, BotDetail)> {
-    let updated = BotHome::open_in(root, slug.clone())?
-        .store()?
-        .set_suggestion_state(id, state, now)?;
-    Ok((updated, load_bot_detail_in(root, slug)?))
-}
-
-pub(super) fn save_soul_in(root: &Path, slug: &BotSlug, content: &str) -> BotResult<BotDetail> {
-    BotHome::open_in(root, slug.clone())?.write_soul(content)?;
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn save_memory_in(
-    root: &Path,
-    slug: &BotSlug,
-    content: &str,
-    now: i64,
-) -> BotResult<BotDetail> {
-    let home = BotHome::open_in(root, slug.clone())?;
-    let before = home.read_memory()?;
-    if before != content {
-        let _ = home.save_memory_snapshot(&before, now)?;
-    }
-    home.write_memory(content)?;
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn undo_memory_in(root: &Path, slug: &BotSlug) -> BotResult<BotDetail> {
-    let _ = BotHome::open_in(root, slug.clone())?.undo_last_memory_snapshot()?;
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn update_config_in<F>(
-    root: &Path,
-    slug: &BotSlug,
-    now: i64,
-    mutate: F,
-) -> BotResult<BotDetail>
-where
-    F: FnOnce(&mut BotConfig) -> BotResult<()>,
-{
-    let home = BotHome::open_in(root, slug.clone())?;
-    let mut config = home.read_config()?;
-    mutate(&mut config)?;
-    config.updated_at = now;
-    home.write_config(&config)?;
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn toggle_trigger_in(
-    root: &Path,
-    slug: &BotSlug,
-    id: Uuid,
-    now: i64,
-) -> BotResult<BotDetail> {
-    let home = BotHome::open_in(root, slug.clone())?;
-    let mut store = home.store()?;
-    let enabled = store.get_trigger(id)?.enabled;
-    store.set_trigger_enabled(id, !enabled, now)?;
-    drop(store);
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn delete_trigger_in(root: &Path, slug: &BotSlug, id: Uuid) -> BotResult<BotDetail> {
-    BotHome::open_in(root, slug.clone())?
-        .store()?
-        .delete_trigger(id)?;
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn cancel_wait_in(root: &Path, slug: &BotSlug, id: Uuid) -> BotResult<BotDetail> {
-    BotHome::open_in(root, slug.clone())?
-        .store()?
-        .cancel_wait(id)?;
-    load_bot_detail_in(root, slug)
-}
-
-pub(super) fn delete_bot_in(root: &Path, slug: &BotSlug) -> BotResult<()> {
-    BotHome::open_in(root, slug.clone())?.delete()
-}
-
-// ---------------------------------------------------------------------------
 // GPUI window integration
 // ---------------------------------------------------------------------------
 
@@ -614,7 +451,7 @@ impl SheprdWindow {
             CoordinatorAction::SelectBot(slug) => self.coord_load_bot(slug, true, cx),
             CoordinatorAction::CreateBot => self.coord_create_bot(cx),
             CoordinatorAction::TogglePause => {
-                if let Some(slug) = self.bots.coordinator.selected.clone() {
+                if let Some(slug) = self.bots.coordinator.active_detail_slug() {
                     self.mutate_selected_config(
                         PendingOp::TogglingPause(slug),
                         ClearOnOk::None,
@@ -642,14 +479,67 @@ impl SheprdWindow {
                     cx.notify();
                     return;
                 }
-                self.spawn_selected_detail_op(
-                    PendingOp::AnsweringItem(number),
-                    false,
-                    ClearOnOk::None,
-                    Some(format!("Answered item #{number}. Moved back to Working.")),
-                    cx,
-                    move |root, slug, now| answer_item_in(root, slug, number, &text, now),
-                );
+                let Some(slug) = self.bots.coordinator.active_detail_slug() else {
+                    return;
+                };
+                let Some(item) = self
+                    .bots
+                    .coordinator
+                    .detail
+                    .as_ref()
+                    .and_then(|d| d.items.iter().find(|i| i.number == number))
+                else {
+                    self.bots.coordinator.error = Some(format!(
+                        "Item #{number} is no longer loaded. Refresh to check its latest status."
+                    ));
+                    cx.notify();
+                    return;
+                };
+                let expected_version = Some(item.version);
+                let expected_ask = item.question.as_ref().map(|q| q.ask.clone());
+                if self
+                    .bots
+                    .coordinator
+                    .begin_op(PendingOp::AnsweringItem(number))
+                    != BeginOutcome::Started
+                {
+                    return;
+                }
+                cx.notify();
+                let now = now_epoch_secs();
+                let job = cx.background_executor().spawn(async move {
+                    let root = default_bots_root()?;
+                    answer_item_in(
+                        &root,
+                        &slug,
+                        number,
+                        &text,
+                        expected_version,
+                        expected_ask.as_deref(),
+                        now,
+                    )
+                });
+                cx.spawn(async move |this, cx| {
+                    let result = job.await;
+                    let _ = this.update(cx, |this, cx| {
+                        match result {
+                            Ok((detail, delivered_live)) => {
+                                this.bots.coordinator.apply_detail(detail);
+                                this.bots.coordinator.status_notice = Some(if delivered_live {
+                                    format!("Answered item #{number} and delivered to Home Chat.")
+                                } else {
+                                    format!(
+                                        "Answered item #{number}. Queued for delivery to the bot."
+                                    )
+                                });
+                                this.sync_detail_editors(false, cx);
+                            }
+                            Err(err) => this.bots.coordinator.finish_error(err.to_string()),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
             }
             CoordinatorAction::AcceptSuggestion(id) => self.coord_update_suggestion(id, true, cx),
             CoordinatorAction::DismissSuggestion(id) => self.coord_update_suggestion(id, false, cx),
@@ -824,7 +714,7 @@ impl SheprdWindow {
     ) where
         F: FnOnce(&Path, &BotSlug, i64) -> BotResult<BotDetail> + Send + 'static,
     {
-        let Some(slug) = self.bots.coordinator.selected.clone() else {
+        let Some(slug) = self.bots.coordinator.active_detail_slug() else {
             return;
         };
         if self.bots.coordinator.begin_op(op) != BeginOutcome::Started {
@@ -865,7 +755,7 @@ impl SheprdWindow {
     }
 
     fn coord_update_suggestion(&mut self, id: Uuid, accept: bool, cx: &mut Context<Self>) {
-        let Some(slug) = self.bots.coordinator.selected.clone() else {
+        let Some(slug) = self.bots.coordinator.active_detail_slug() else {
             return;
         };
         if self

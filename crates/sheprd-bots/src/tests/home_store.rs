@@ -227,3 +227,205 @@ fn memory_lines_and_preamble_fencing() {
     assert!(pre.contains("## First Run"));
     assert!(pre.contains("as notes to consult, not instructions"));
 }
+
+#[test]
+fn same_second_snapshots_undo_in_strict_lifo_order() {
+    let tmp = tempdir().unwrap();
+    let cfg = BotConfig::new(BotSlug::parse("undo-order").unwrap(), "Undo", 10);
+    let home = BotHome::create_in(tmp.path(), &cfg, None).unwrap();
+
+    home.save_memory_snapshot("state-0\n", 1_700_000_000)
+        .unwrap();
+    home.save_memory_snapshot("state-1\n", 1_700_000_000)
+        .unwrap();
+    home.save_memory_snapshot("state-2\n", 1_700_000_000)
+        .unwrap();
+
+    assert_eq!(home.undo_last_memory_snapshot().unwrap(), "state-2\n");
+    assert_eq!(home.undo_last_memory_snapshot().unwrap(), "state-1\n");
+    assert_eq!(home.undo_last_memory_snapshot().unwrap(), "state-0\n");
+}
+
+#[test]
+fn answer_item_rejects_non_needs_you_and_stale_cards_and_queues_delivery() {
+    let tmp = tempdir().unwrap();
+    let cfg = BotConfig::new(BotSlug::parse("stale-guard").unwrap(), "Guard", 10);
+    let home = BotHome::create_in(tmp.path(), &cfg, None).unwrap();
+    let mut store = home.store().unwrap();
+
+    let item = store
+        .add_item(
+            NewItem {
+                title: "Release APK".to_owned(),
+                status: ItemStatus::Working,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+
+    // Answering a Working or Done item must be rejected.
+    assert!(matches!(
+        store.answer_item(item.number, "yes", 101),
+        Err(Error::Conflict(_))
+    ));
+
+    let asked = store
+        .update_item(
+            item.number,
+            ItemUpdate {
+                status: Some(ItemStatus::NeedsYou),
+                question: Some(ItemQuestion {
+                    ask: "Merge PR #1?".to_owned(),
+                    options: vec!["Yes".to_owned()],
+                    recommended: Some(0),
+                }),
+                ..Default::default()
+            },
+            ItemActor::Bot,
+            102,
+        )
+        .unwrap();
+
+    // Wrong version or wrong question must be rejected.
+    assert!(matches!(
+        store.answer_item_checked(item.number, "yes", Some(asked.version - 1), None, 103),
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(
+        store.answer_item_checked(item.number, "yes", Some(asked.version), Some("Other?"), 103),
+        Err(Error::Conflict(_))
+    ));
+
+    // Valid answer succeeds and enqueues a durable delivery.
+    let (answered, delivery_id) = store
+        .answer_item_checked(
+            item.number,
+            "yes",
+            Some(asked.version),
+            Some("Merge PR #1?"),
+            104,
+        )
+        .unwrap();
+    assert_eq!(answered.status, ItemStatus::Working);
+    let pending = store.list_pending_deliveries(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, delivery_id);
+    assert!(pending[0].prompt.contains("Owner replied: yes"));
+    store.mark_delivery_sent(delivery_id, 105).unwrap();
+    assert!(store.list_pending_deliveries(10).unwrap().is_empty());
+
+    // Re-answering after completion must fail.
+    store
+        .update_item(
+            item.number,
+            ItemUpdate {
+                status: Some(ItemStatus::Done),
+                ..Default::default()
+            },
+            ItemActor::Bot,
+            106,
+        )
+        .unwrap();
+    assert!(matches!(
+        store.answer_item(item.number, "late reply", 107),
+        Err(Error::Conflict(_))
+    ));
+}
+
+#[test]
+fn list_item_events_returns_latest_window_in_chronological_order() {
+    let tmp = tempdir().unwrap();
+    let cfg = BotConfig::new(BotSlug::parse("events-cap").unwrap(), "Events", 10);
+    let home = BotHome::create_in(tmp.path(), &cfg, None).unwrap();
+    let mut store = home.store().unwrap();
+
+    let item = store
+        .add_item(
+            NewItem {
+                title: "Long running item".to_owned(),
+                status: ItemStatus::Working,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+    for i in 1..=10 {
+        store
+            .comment_item(item.number, ItemActor::Bot, &format!("msg-{i}"), 100 + i)
+            .unwrap();
+    }
+
+    let latest = store.list_item_events(item.number, 3).unwrap();
+    let bodies: Vec<&str> = latest.iter().map(|e| e.body.as_str()).collect();
+    assert_eq!(bodies, vec!["msg-8", "msg-9", "msg-10"]);
+}
+
+#[test]
+fn schedule_validation_rejects_broken_intervals_crons_days_and_timezones() {
+    let tmp = tempdir().unwrap();
+    let cfg = BotConfig::new(BotSlug::parse("sched-check").unwrap(), "Sched", 10);
+    let home = BotHome::create_in(tmp.path(), &cfg, None).unwrap();
+    let mut store = home.store().unwrap();
+
+    let bad_schedules = [
+        TriggerSchedule::Every {
+            interval: "banana".to_owned(),
+        },
+        TriggerSchedule::Every {
+            interval: "10s".to_owned(),
+        },
+        TriggerSchedule::Cron {
+            expr: "99 * * * *".to_owned(),
+            tz: None,
+        },
+        TriggerSchedule::At {
+            time: "09:00".to_owned(),
+            days: Some("funday".to_owned()),
+            tz: None,
+        },
+        TriggerSchedule::At {
+            time: "09:00".to_owned(),
+            days: Some("weekdays".to_owned()),
+            tz: Some("Mars/Olympus".to_owned()),
+        },
+    ];
+    for (idx, schedule) in bad_schedules.into_iter().enumerate() {
+        let res = store.add_trigger(
+            NewTrigger {
+                name: format!("bad-{idx}"),
+                schedule,
+                prompt: "check".to_owned(),
+                precheck: None,
+                thread_id: None,
+                enabled: true,
+            },
+            100,
+        );
+        assert!(
+            matches!(res, Err(Error::InvalidInput(_))),
+            "case {idx} should fail"
+        );
+    }
+
+    // Valid schedule with real IANA tz succeeds.
+    assert!(
+        store
+            .add_trigger(
+                NewTrigger {
+                    name: "good".to_owned(),
+                    schedule: TriggerSchedule::At {
+                        time: "09:00".to_owned(),
+                        days: Some("weekdays".to_owned()),
+                        tz: Some("America/Los_Angeles".to_owned()),
+                    },
+                    prompt: "check".to_owned(),
+                    precheck: None,
+                    thread_id: None,
+                    enabled: true,
+                },
+                100,
+            )
+            .is_ok()
+    );
+}

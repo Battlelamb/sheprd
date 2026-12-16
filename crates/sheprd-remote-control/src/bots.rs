@@ -20,7 +20,7 @@ mod store;
 mod tests;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-pub use coordinator::{CoordinatorDetail, CoordinatorSummary};
+pub use coordinator::{CoordinatorDetail, CoordinatorSummary, try_send_live_bot_prompt};
 use p256::ecdsa::VerifyingKey;
 #[cfg(any(feature = "server", test))]
 use p256::ecdsa::{Signature, signature::Verifier};
@@ -358,6 +358,10 @@ pub enum Owner {
         slug: String,
         number: i64,
         answer: String,
+        #[serde(default)]
+        expected_version: Option<i64>,
+        #[serde(default)]
+        expected_ask: Option<String>,
     },
     CoordinatorUpdateItem {
         slug: String,

@@ -198,6 +198,10 @@ pub struct BotConfig {
     #[serde(default)]
     pub home_thread_id: Option<Uuid>,
     #[serde(default)]
+    pub home_session_id: Option<String>,
+    #[serde(default)]
+    pub home_endpoint_id: Option<String>,
+    #[serde(default)]
     pub paused: bool,
     #[serde(default)]
     pub dream: DreamConfig,
@@ -218,6 +222,8 @@ impl BotConfig {
             model: String::new(),
             observed_repos: Vec::new(),
             home_thread_id: None,
+            home_session_id: None,
+            home_endpoint_id: None,
             paused: false,
             dream: DreamConfig::default(),
             look_around: LookAroundConfig::default(),
@@ -520,6 +526,24 @@ pub enum TriggerSchedule {
         #[serde(default)]
         tz: Option<String>,
     },
+}
+
+impl TriggerSchedule {
+    /// Validate that every schedule field can be compiled and executed by `sheprd-automate`.
+    pub fn validate(&self) -> Result<()> {
+        crate::schedule::validate_schedule(self)
+    }
+}
+
+/// A durable owner-answer or wakeup prompt queued for delivery to the bot's chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingDelivery {
+    pub id: i64,
+    pub item_number: Option<i64>,
+    pub kind: String,
+    pub prompt: String,
+    pub created_at: i64,
+    pub delivered_at: Option<i64>,
 }
 
 /// Recurring conversational trigger managed by a bot and executed by `sheprd-automate`.

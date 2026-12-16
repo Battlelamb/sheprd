@@ -2,17 +2,18 @@
 //! Never execute shared turns in the workspace or show them in owner history.
 
 mod coordinator;
+mod coordinator_ops;
+mod home_chat;
 mod render;
 mod render_coordinator;
 #[cfg(test)]
 mod tests;
 
 use crate::{
-    SheprdWindow, chat::brief::Brief, core_terminals::Purpose, multiline_input::MultilineInput,
-    sidebar::ActivityPanel, window::Flash,
+    SheprdWindow, chat::brief::Brief, multiline_input::MultilineInput, sidebar::ActivityPanel,
 };
 use gpui::*;
-use sheprd_bots::{BotSlug, ItemStatus, default_bots_root, preamble};
+use sheprd_bots::{BotSlug, ItemStatus, default_bots_root};
 use sheprd_chat_protocol::Agent;
 use sheprd_remote_control::{
     bots::{self, Backend, Chat, Owner, Profile, View as BotView},
@@ -628,111 +629,7 @@ impl SheprdWindow {
                     .update(cx, |v, cx| v.set_text_quiet(&detail.memory, cx));
             }
         }
-    }
-
-    fn coord_open_home_chat(&mut self, extra_prompt: Option<String>, cx: &mut Context<Self>) {
-        let Some(detail) = self.bots.coordinator.detail.clone() else {
-            return;
-        };
-        if self
-            .bots
-            .coordinator
-            .begin_op(coordinator::PendingOp::OpeningHomeChat)
-            != coordinator::BeginOutcome::Started
-        {
-            return;
-        }
-        cx.notify();
-        let agent = detail
-            .config
-            .agent
-            .parse::<Agent>()
-            .ok()
-            .or_else(|| {
-                let offered = self.chat_agents();
-                offered
-                    .iter()
-                    .copied()
-                    .find(|a| *a == Agent::Claude)
-                    .or_else(|| offered.first().copied())
-            })
-            .unwrap_or(Agent::Claude);
-        let first_run = detail.config.home_thread_id.is_none() && detail.items.is_empty();
-        let mut prompt =
-            preamble::build_preamble(&detail.config, &detail.soul, &detail.memory, first_run);
-        if let Some(extra) = extra_prompt {
-            prompt.push_str("\n\n");
-            prompt.push_str(&extra);
-        }
-        let home_path = detail.home_path.clone();
-        let bot_name = detail.config.name.clone();
-        let work = cx
-            .background_executor()
-            .spawn(async move { Brief::write(&prompt, None) });
-        cx.spawn(async move |this, cx| {
-            let result = work.await;
-            let _ = this.update(cx, |this, cx| {
-                this.bots.coordinator.pending = None;
-                match result {
-                    Ok(brief) => {
-                        this.launch_coordinator_chat(agent, &bot_name, home_path, brief, cx);
-                    }
-                    Err(err) => this.bots.coordinator.finish_error(err.to_string()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn launch_coordinator_chat(
-        &mut self,
-        agent: Agent,
-        bot_name: &str,
-        home_path: PathBuf,
-        brief: Brief,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(self.chat_route(), Some(crate::chat::Route::Local))
-            && let Some((scope, workspace)) = self.browser_key()
-            && scope.is_local()
-        {
-            let fallback_brief = brief.clone();
-            self.chats.brief = Some(brief);
-            let started = self.start_core_chat_tab(
-                agent,
-                Purpose::Tab {
-                    focus: true,
-                    scope,
-                    workspace,
-                    group: None,
-                },
-                Some(home_path.clone()),
-                None,
-                cx,
-            );
-            self.chats.brief = None;
-            if started.is_ok() {
-                self.show_flash(
-                    Flash::success(format!(
-                        "Opened {bot_name} Home Chat in {}",
-                        home_path.display()
-                    )),
-                    cx,
-                );
-                return;
-            }
-            self.start_chat_with_brief(agent, fallback_brief, cx);
-            return;
-        }
-        self.start_chat_with_brief(agent, brief, cx);
-        self.show_flash(
-            Flash::hint(format!(
-                "Started {bot_name} chat (home folder: {})",
-                home_path.display()
-            )),
-            cx,
-        );
+        self.sync_open_home_thread_id(cx);
     }
 
     fn coord_refresh(&mut self, cx: &mut Context<Self>) {
@@ -779,7 +676,8 @@ impl SheprdWindow {
         }
         self.bots.coordinator.creating = false;
         self.bots.coordinator.confirm_delete = false;
-        self.bots.coordinator.selected = Some(slug.clone());
+        // Do not overwrite `selected` until `load_bot_detail_in` succeeds so
+        // a failed switch can never leave Save/Delete pointing at another bot.
         cx.notify();
         let job = cx
             .background_executor()
@@ -852,7 +750,7 @@ impl SheprdWindow {
     }
 
     fn coord_delete_bot(&mut self, cx: &mut Context<Self>) {
-        let Some(slug) = self.bots.coordinator.selected.clone() else {
+        let Some(slug) = self.bots.coordinator.active_detail_slug() else {
             return;
         };
         if self

@@ -14,6 +14,7 @@ pub mod look_around;
 pub mod memory_lines;
 mod model;
 pub mod preamble;
+mod schedule;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -24,7 +25,7 @@ pub use model::{
     BackgroundRun, BackgroundRunKind, BotConfig, BotSlug, DreamConfig, DreamEvery, Item, ItemActor,
     ItemEvent, ItemLink, ItemLinkKind, ItemQuestion, ItemStatus, ItemUpdate, LookAroundConfig,
     MAX_QUESTION_CHARS, MAX_QUESTION_OPTIONS, NewItem, NewSuggestion, NewTrigger, NewWait, Origin,
-    QUIET_MARKER, Suggestion, SuggestionState, Trigger, TriggerSchedule, Wait, WaitKind, WaitState,
-    validate_topic_name,
+    PendingDelivery, QUIET_MARKER, Suggestion, SuggestionState, Trigger, TriggerSchedule, Wait,
+    WaitKind, WaitState, validate_topic_name,
 };
 pub use store::{SCHEMA_VERSION, Store, SuggestionHistory};

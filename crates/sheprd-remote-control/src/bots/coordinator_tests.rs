@@ -298,12 +298,43 @@ fn coordinator_items_needs_you_answer_and_update() -> Result<()> {
     assert_eq!(d_before.items[0].status, ItemStatus::NeedsYou);
     assert_eq!(d_before.recent_runs.len(), 1);
 
+    // Stale question text must be rejected before transitioning the item.
+    let wrong_ask = h.owner(Owner::CoordinatorAnswerItem {
+        slug: "triage-bot".into(),
+        number: item.number,
+        answer: "Wrong card".into(),
+        expected_version: Some(d_before.items[0].version),
+        expected_ask: Some("Different older question?".into()),
+    });
+    assert!(matches!(
+        wrong_ask,
+        Err(Error::Coordinator(sheprd_bots::Error::Conflict(_)))
+    ));
+
     // Answer the NeedsYou item via Owner::CoordinatorAnswerItem.
     let answered = h.owner(Owner::CoordinatorAnswerItem {
         slug: "triage-bot".into(),
         number: item.number,
         answer: "Yes, enable behind flag".into(),
+        expected_version: Some(d_before.items[0].version),
+        expected_ask: Some("Include experimental bots tab?".into()),
     })?;
+    // Answering again now that the item is Working must conflict (stale card).
+    let stale = h.owner(Owner::CoordinatorAnswerItem {
+        slug: "triage-bot".into(),
+        number: item.number,
+        answer: "Second late answer".into(),
+        expected_version: Some(d_before.items[0].version),
+        expected_ask: None,
+    });
+    assert!(matches!(
+        stale,
+        Err(Error::Coordinator(sheprd_bots::Error::Conflict(_)))
+    ));
+    // And the owner's answer was durably queued for bot delivery.
+    let pending = home.store().unwrap().list_pending_deliveries(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].prompt.contains("Yes, enable behind flag"));
     assert_eq!(answered.coordinators[0].needs_you_count, 0);
     assert_eq!(answered.coordinators[0].active_items_count, 1);
     let d_after = answered.coordinator.as_ref().expect("detail");

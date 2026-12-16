@@ -1,11 +1,16 @@
 //! SQLite WAL store (`items.sqlite3`) inside a bot's home folder.
 
+mod rows;
+
 use crate::{
     BackgroundRun, BackgroundRunKind, Error, Item, ItemActor, ItemEvent, ItemLink, ItemLinkKind,
-    ItemQuestion, ItemStatus, ItemUpdate, NewItem, NewSuggestion, NewTrigger, NewWait, Origin,
-    Result, Suggestion, SuggestionState, Trigger, TriggerSchedule, Wait, WaitKind, WaitState,
+    ItemStatus, ItemUpdate, NewItem, NewSuggestion, NewTrigger, NewWait, PendingDelivery, Result,
+    Suggestion, SuggestionState, Trigger, Wait,
 };
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rows::{
+    row_to_bg_run, row_to_delivery, row_to_item, row_to_suggestion, row_to_trigger, row_to_wait,
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{path::Path, str::FromStr, time::Duration};
 use uuid::Uuid;
 
@@ -107,6 +112,16 @@ CREATE TABLE IF NOT EXISTS background_runs (
     summary TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_bg_runs_kind ON background_runs(kind, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS pending_deliveries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_number INTEGER,
+    kind TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    delivered_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_pending_deliveries_open ON pending_deliveries(delivered_at, id);
 ";
 
 /// History buckets of suggestions for Look-around feedback loops.
@@ -249,7 +264,8 @@ impl Store {
         Ok(count.max(0) as usize)
     }
 
-    /// Update an item's status, question, wait note, snooze, or close note with optional version check.
+    /// Update an item's status, question, wait note, snooze, or close note atomically
+    /// inside an IMMEDIATE transaction with compare-and-swap on `version`.
     pub fn update_item(
         &mut self,
         number: i64,
@@ -260,7 +276,20 @@ impl Store {
         if let Some(ref question) = update.question {
             question.validate()?;
         }
-        let current = self.get_item(number)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = tx
+            .query_row(
+                "SELECT number, title, description, done_means, status, origin_json, thread_id,
+                        question_json, wait_note, close_note, snoozed_until, version,
+                        created_at, updated_at, closed_at
+                 FROM items WHERE number = ?1",
+                params![number],
+                row_to_item,
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("item #{number}")))?;
         if let Some(expected) = update.expected_version
             && current.version != expected
         {
@@ -302,12 +331,11 @@ impl Store {
             .transpose()?;
         let next_version = current.version + 1;
 
-        let tx = self.conn.transaction()?;
-        tx.execute(
+        let changed = tx.execute(
             "UPDATE items
              SET status = ?1, question_json = ?2, wait_note = ?3, close_note = ?4,
                  snoozed_until = ?5, version = ?6, updated_at = ?7, closed_at = ?8
-             WHERE number = ?9",
+             WHERE number = ?9 AND version = ?10",
             params![
                 next_status.as_str(),
                 question_json,
@@ -317,9 +345,15 @@ impl Store {
                 next_version,
                 now,
                 next_closed_at,
-                number
+                number,
+                current.version
             ],
         )?;
+        if changed != 1 {
+            return Err(Error::Conflict(format!(
+                "item #{number} changed concurrently"
+            )));
+        }
         let actor_json = serde_json::to_string(&actor)?;
         if update.status.is_some() && next_status != current.status {
             tx.execute(
@@ -341,26 +375,108 @@ impl Store {
         self.get_item(number)
     }
 
-    /// Record an owner's answer to a `NeedsYou` item and move it back to `Working`.
+    /// Record an owner's answer to a `NeedsYou` item, move it back to `Working`,
+    /// and durably queue a delivery prompt for the bot thread in the same transaction.
     pub fn answer_item(&mut self, number: i64, answer: &str, now: i64) -> Result<Item> {
+        self.answer_item_checked(number, answer, None, None, now)
+            .map(|(item, _)| item)
+    }
+
+    /// Checked variant of [`Self::answer_item`] that verifies the item is still in
+    /// `NeedsYou`, optionally verifies `expected_version` and `expected_ask`, and
+    /// returns both the updated item and the queued [`PendingDelivery`] id.
+    pub fn answer_item_checked(
+        &mut self,
+        number: i64,
+        answer: &str,
+        expected_version: Option<i64>,
+        expected_ask: Option<&str>,
+        now: i64,
+    ) -> Result<(Item, i64)> {
         let trimmed = answer.trim();
         if trimmed.is_empty() {
             return Err(Error::InvalidInput("answer cannot be empty".to_owned()));
         }
-        self.update_item(
-            number,
-            ItemUpdate {
-                status: Some(ItemStatus::Working),
-                comment: Some(trimmed.to_owned()),
-                question: None,
-                wait_note: None,
-                close_note: None,
-                snoozed_until: Some(None),
-                expected_version: None,
-            },
-            ItemActor::Owner,
-            now,
-        )
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = tx
+            .query_row(
+                "SELECT number, title, description, done_means, status, origin_json, thread_id,
+                        question_json, wait_note, close_note, snoozed_until, version,
+                        created_at, updated_at, closed_at
+                 FROM items WHERE number = ?1",
+                params![number],
+                row_to_item,
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("item #{number}")))?;
+
+        if current.status != ItemStatus::NeedsYou {
+            return Err(Error::Conflict(format!(
+                "item #{number} is no longer awaiting an answer (status: {})",
+                current.status.as_str()
+            )));
+        }
+        if let Some(expected) = expected_version
+            && current.version != expected
+        {
+            return Err(Error::Conflict(format!(
+                "item #{number} changed since this card was opened (expected version {expected}, found {})",
+                current.version
+            )));
+        }
+        if let Some(ask) = expected_ask {
+            let live_ask = current.question.as_ref().map(|q| q.ask.as_str());
+            if live_ask != Some(ask) {
+                return Err(Error::Conflict(format!(
+                    "item #{number} question changed since this card was opened"
+                )));
+            }
+        }
+
+        let changed = tx.execute(
+            "UPDATE items
+             SET status = 'working', question_json = NULL, wait_note = NULL,
+                 snoozed_until = NULL, version = version + 1, updated_at = ?1
+             WHERE number = ?2 AND status = 'needs_you' AND version = ?3",
+            params![now, number, current.version],
+        )?;
+        if changed != 1 {
+            return Err(Error::Conflict(format!(
+                "item #{number} was already answered or updated"
+            )));
+        }
+
+        let actor_json = serde_json::to_string(&ItemActor::Owner)?;
+        tx.execute(
+            "INSERT INTO item_events (item_number, actor_json, kind, body, created_at)
+             VALUES (?1, ?2, 'status', 'working', ?3)",
+            params![number, actor_json, now],
+        )?;
+        tx.execute(
+            "INSERT INTO item_events (item_number, actor_json, kind, body, created_at)
+             VALUES (?1, ?2, 'comment', ?3, ?4)",
+            params![number, actor_json, trimmed, now],
+        )?;
+
+        let question_line = current
+            .question
+            .as_ref()
+            .map(|q| format!("\nQuestion: {}", q.ask))
+            .unwrap_or_default();
+        let prompt = format!(
+            "[Sheprd item #{number}: {}]{question_line}\nOwner replied: {trimmed}\n\nPlease continue working on item #{number} using this decision.",
+            current.title
+        );
+        tx.execute(
+            "INSERT INTO pending_deliveries (item_number, kind, prompt, created_at)
+             VALUES (?1, 'item_answer', ?2, ?3)",
+            params![number, prompt, now],
+        )?;
+        let delivery_id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok((self.get_item(number)?, delivery_id))
     }
 
     /// Append a comment event to an item without changing its status.
@@ -445,11 +561,15 @@ impl Store {
         Ok(links)
     }
 
-    /// List chronological events on one item.
+    /// List the latest `limit` events on one item in chronological order.
     pub fn list_item_events(&self, number: i64, limit: usize) -> Result<Vec<ItemEvent>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, item_number, actor_json, kind, body, created_at
-             FROM item_events WHERE item_number = ?1 ORDER BY id ASC LIMIT ?2",
+             FROM (
+                 SELECT id, item_number, actor_json, kind, body, created_at
+                 FROM item_events WHERE item_number = ?1 ORDER BY id DESC LIMIT ?2
+             )
+             ORDER BY id ASC",
         )?;
         let rows = stmt.query_map(params![number, limit.clamp(1, 500) as i64], |r| {
             let id: i64 = r.get(0)?;
@@ -591,7 +711,7 @@ impl Store {
         })
     }
 
-    /// Create a recurring bot trigger.
+    /// Create a recurring bot trigger after validating its schedule.
     pub fn add_trigger(&mut self, input: NewTrigger, now: i64) -> Result<Trigger> {
         let name = input.name.trim();
         let prompt = input.prompt.trim();
@@ -600,6 +720,7 @@ impl Store {
                 "trigger name and prompt are required".to_owned(),
             ));
         }
+        input.schedule.validate()?;
         let id = Uuid::new_v4();
         let schedule_json = serde_json::to_string(&input.schedule)?;
         let thread = input.thread_id.map(|u| u.to_string());
@@ -815,128 +936,51 @@ impl Store {
         }
         Ok(out)
     }
-}
 
-fn parse_uuid_col(raw: String, col: usize) -> rusqlite::Result<Uuid> {
-    Uuid::parse_str(&raw).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Text, Box::new(e))
-    })
-}
+    /// Queue a durable prompt for delivery to the bot's chat thread.
+    pub fn enqueue_delivery(
+        &mut self,
+        item_number: Option<i64>,
+        kind: &str,
+        prompt: &str,
+        now: i64,
+    ) -> Result<i64> {
+        let trimmed = prompt.trim();
+        if trimmed.is_empty() {
+            return Err(Error::InvalidInput(
+                "delivery prompt cannot be empty".to_owned(),
+            ));
+        }
+        self.conn.execute(
+            "INSERT INTO pending_deliveries (item_number, kind, prompt, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![item_number, kind, trimmed, now],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
 
-fn parse_json_col<T: serde::de::DeserializeOwned>(raw: String, col: usize) -> rusqlite::Result<T> {
-    serde_json::from_str(&raw).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(col, rusqlite::types::Type::Text, Box::new(e))
-    })
-}
+    /// List undelivered prompts oldest first, bounded by `limit`.
+    pub fn list_pending_deliveries(&self, limit: usize) -> Result<Vec<PendingDelivery>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, item_number, kind, prompt, created_at, delivered_at
+             FROM pending_deliveries
+             WHERE delivered_at IS NULL
+             ORDER BY id ASC
+             LIMIT ?1",
+        )?;
+        let mut out = Vec::new();
+        for row in stmt.query_map(params![limit.clamp(1, 100) as i64], row_to_delivery)? {
+            out.push(row?);
+        }
+        Ok(out)
+    }
 
-fn row_to_item(r: &Row<'_>) -> rusqlite::Result<Item> {
-    let status_str: String = r.get(4)?;
-    let status = ItemStatus::from_str(&status_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(e))
-    })?;
-    let origin: Origin = parse_json_col(r.get(5)?, 5)?;
-    let thread_id = r
-        .get::<_, Option<String>>(6)?
-        .map(|s| parse_uuid_col(s, 6))
-        .transpose()?;
-    let question = r
-        .get::<_, Option<String>>(7)?
-        .map(|s| parse_json_col::<ItemQuestion>(s, 7))
-        .transpose()?;
-    Ok(Item {
-        number: r.get(0)?,
-        title: r.get(1)?,
-        description: r.get(2)?,
-        done_means: r.get(3)?,
-        status,
-        origin,
-        thread_id,
-        question,
-        wait_note: r.get(8)?,
-        close_note: r.get(9)?,
-        snoozed_until: r.get(10)?,
-        version: r.get(11)?,
-        created_at: r.get(12)?,
-        updated_at: r.get(13)?,
-        closed_at: r.get(14)?,
-        links: Vec::new(),
-    })
-}
-
-fn row_to_suggestion(r: &Row<'_>) -> rusqlite::Result<Suggestion> {
-    let state_str: String = r.get(5)?;
-    let state = SuggestionState::from_str(&state_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
-    })?;
-    Ok(Suggestion {
-        id: parse_uuid_col(r.get(0)?, 0)?,
-        title: r.get(1)?,
-        why: r.get(2)?,
-        ask: r.get(3)?,
-        link: r.get(4)?,
-        state,
-        created_at: r.get(6)?,
-        updated_at: r.get(7)?,
-    })
-}
-
-fn row_to_trigger(r: &Row<'_>) -> rusqlite::Result<Trigger> {
-    let schedule: TriggerSchedule = parse_json_col(r.get(2)?, 2)?;
-    let thread_id = r
-        .get::<_, Option<String>>(5)?
-        .map(|s| parse_uuid_col(s, 5))
-        .transpose()?;
-    Ok(Trigger {
-        id: parse_uuid_col(r.get(0)?, 0)?,
-        name: r.get(1)?,
-        schedule,
-        prompt: r.get(3)?,
-        precheck: r.get(4)?,
-        thread_id,
-        enabled: r.get::<_, i64>(6)? != 0,
-        last_run_at: r.get(7)?,
-        created_at: r.get(8)?,
-        updated_at: r.get(9)?,
-    })
-}
-
-fn row_to_wait(r: &Row<'_>) -> rusqlite::Result<Wait> {
-    let kind: WaitKind = parse_json_col(r.get(2)?, 2)?;
-    let thread_id = r
-        .get::<_, Option<String>>(5)?
-        .map(|s| parse_uuid_col(s, 5))
-        .transpose()?;
-    let state_str: String = r.get(8)?;
-    let state = WaitState::from_str(&state_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
-    })?;
-    Ok(Wait {
-        id: parse_uuid_col(r.get(0)?, 0)?,
-        name: r.get(1)?,
-        kind,
-        prompt: r.get(3)?,
-        item_number: r.get(4)?,
-        thread_id,
-        deadline_at: r.get(6)?,
-        baseline_json: r.get(7)?,
-        state,
-        created_at: r.get(9)?,
-        fired_at: r.get(10)?,
-    })
-}
-
-fn row_to_bg_run(r: &Row<'_>) -> rusqlite::Result<BackgroundRun> {
-    let kind_str: String = r.get(1)?;
-    let kind = BackgroundRunKind::from_str(&kind_str).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e))
-    })?;
-    Ok(BackgroundRun {
-        id: r.get(0)?,
-        kind,
-        ref_id: r.get(2)?,
-        started_at: r.get(3)?,
-        finished_at: r.get(4)?,
-        ok: r.get::<_, i64>(5)? != 0,
-        summary: r.get(6)?,
-    })
+    /// Mark a pending delivery as sent.
+    pub fn mark_delivery_sent(&mut self, id: i64, sent_at: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE pending_deliveries SET delivered_at = ?1 WHERE id = ?2 AND delivered_at IS NULL",
+            params![sent_at, id],
+        )?;
+        Ok(())
+    }
 }

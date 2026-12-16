@@ -1,8 +1,9 @@
 //! CLI subcommands under `sheprd-automate bot <list|status|waits|triggers|dream-now|look-now> [--json]`.
 
 use super::{
-    BotActionSummary, BotStatusReport, collect_bot_status, run_dream_for_bot,
-    run_look_around_for_bot,
+    BotActionSummary, BotStatusReport, collect_bot_status, run_dream_for_bot_with,
+    run_look_around_for_bot_with,
+    runner::{BotExecutor, LiveBotExecutor},
 };
 use crate::runner;
 use serde::Serialize;
@@ -180,6 +181,18 @@ pub fn run_in(
     now: i64,
     out: &mut impl Write,
 ) -> io::Result<ExitCode> {
+    run_in_with(command, bots_root, traces_db, now, &LiveBotExecutor, out)
+}
+
+/// Execute a parsed [`BotCommand`] with an injected [`BotExecutor`].
+pub fn run_in_with(
+    command: &BotCommand,
+    bots_root: &Path,
+    traces_db: Option<&Path>,
+    now: i64,
+    executor: &dyn BotExecutor,
+    out: &mut impl Write,
+) -> io::Result<ExitCode> {
     match command {
         BotCommand::Help => {
             out.write_all(BOT_HELP.as_bytes())?;
@@ -317,7 +330,7 @@ pub fn run_in(
                 Ok(home) => home,
                 Err(error) => return fail(error),
             };
-            let summary = match run_dream_for_bot(&home, traces_db, now) {
+            let summary = match run_dream_for_bot_with(&home, traces_db, now, executor) {
                 Ok(summary) => summary,
                 Err(error) => return fail(error),
             };
@@ -329,7 +342,7 @@ pub fn run_in(
                 Ok(home) => home,
                 Err(error) => return fail(error),
             };
-            let summary = match run_look_around_for_bot(&home, now) {
+            let summary = match run_look_around_for_bot_with(&home, now, executor) {
                 Ok(summary) => summary,
                 Err(error) => return fail(error),
             };

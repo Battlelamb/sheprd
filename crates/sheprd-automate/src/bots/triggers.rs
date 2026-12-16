@@ -1,8 +1,11 @@
 //! Evaluation of recurring bot triggers and optional zero-token shell prechecks.
 
+use super::runner::{BotExecutor, configure_process_group, kill_child_tree};
 use jiff::{Timestamp, tz::TimeZone};
 use sheprd_automation::{ClockTime, Cron, Days, Schedule, Zone, due, parse_duration};
-use sheprd_bots::{BackgroundRunKind, Store, Trigger, TriggerSchedule};
+use sheprd_bots::{
+    BackgroundRunKind, BotConfig, BotHome, QUIET_MARKER, Store, Trigger, TriggerSchedule,
+};
 use std::{
     path::Path,
     process::Stdio,
@@ -34,7 +37,13 @@ pub struct TriggersTickSummary {
 }
 
 /// Evaluate all enabled recurring triggers for one bot at timestamp `now`.
-pub fn evaluate_triggers(store: &mut Store, cwd: &Path, now: i64) -> TriggersTickSummary {
+pub fn evaluate_triggers(
+    home: &BotHome,
+    config: &BotConfig,
+    store: &mut Store,
+    executor: &dyn BotExecutor,
+    now: i64,
+) -> TriggersTickSummary {
     let mut summary = TriggersTickSummary::default();
     let triggers = match store.list_triggers() {
         Ok(triggers) => triggers,
@@ -50,38 +59,60 @@ pub fn evaluate_triggers(store: &mut Store, cwd: &Path, now: i64) -> TriggersTic
         }
 
         let outcome = match trigger.precheck.as_deref().map(str::trim) {
-            Some(cmd) if !cmd.is_empty() => run_precheck(cmd, cwd, PRECHECK_TIMEOUT),
+            Some(cmd) if !cmd.is_empty() => run_precheck(cmd, home.path(), PRECHECK_TIMEOUT),
             _ => PrecheckOutcome::Passed,
         };
 
-        // Always advance `last_run_at` once evaluated so a skipped or failed
-        // trigger waits until its next scheduled occurrence rather than looping.
-        if let Err(error) = store.mark_trigger_ran(trigger.id, now) {
-            summary
-                .errors
-                .push(format!("mark trigger '{}' ran: {error}", trigger.name));
-            continue;
-        }
-
         match outcome {
             PrecheckOutcome::Passed => {
-                let note = format!("trigger '{}' due", trigger.name);
-                if let Err(error) = store.record_background_run(
-                    BackgroundRunKind::Trigger,
-                    Some(&trigger.id.to_string()),
-                    now,
-                    Some(now),
-                    true,
-                    &note,
-                ) {
-                    summary
-                        .errors
-                        .push(format!("record trigger '{}': {error}", trigger.name));
-                } else {
-                    summary.fired += 1;
+                let prompt = format!(
+                    "[Sheprd scheduled trigger: {}]\n\n{}",
+                    trigger.name, trigger.prompt
+                );
+                match executor.run_prompt(home, config, &prompt) {
+                    Ok(reply) => {
+                        if let Err(error) = store.mark_trigger_ran(trigger.id, now) {
+                            summary
+                                .errors
+                                .push(format!("mark trigger '{}' ran: {error}", trigger.name));
+                            continue;
+                        }
+                        let note = if reply.trim() == QUIET_MARKER {
+                            format!("trigger '{}' completed quietly", trigger.name)
+                        } else {
+                            format!("trigger '{}' ran", trigger.name)
+                        };
+                        if let Err(error) = store.record_background_run(
+                            BackgroundRunKind::Trigger,
+                            Some(&trigger.id.to_string()),
+                            now,
+                            Some(now),
+                            true,
+                            &note,
+                        ) {
+                            summary
+                                .errors
+                                .push(format!("record trigger '{}': {error}", trigger.name));
+                        } else {
+                            summary.fired += 1;
+                        }
+                    }
+                    Err(reason) => {
+                        let note = format!("trigger '{}' execution failed: {reason}", trigger.name);
+                        let _ = store.record_background_run(
+                            BackgroundRunKind::Trigger,
+                            Some(&trigger.id.to_string()),
+                            now,
+                            Some(now),
+                            false,
+                            &note,
+                        );
+                        summary.errors.push(note);
+                    }
                 }
             }
             PrecheckOutcome::Skipped { code } => {
+                let _ = store.mark_trigger_ran(trigger.id, now);
                 let note = format!("trigger '{}' skipped (precheck exit {code})", trigger.name);
                 let _ = store.record_background_run(
                     BackgroundRunKind::Trigger,
@@ -94,6 +125,7 @@ pub fn evaluate_triggers(store: &mut Store, cwd: &Path, now: i64) -> TriggersTic
                 summary.skipped_precheck += 1;
             }
             PrecheckOutcome::Failed(reason) => {
+                let _ = store.mark_trigger_ran(trigger.id, now);
                 let note = format!("trigger '{}' precheck failed: {reason}", trigger.name);
                 let _ = store.record_background_run(
                     BackgroundRunKind::Trigger,
@@ -112,6 +144,7 @@ pub fn evaluate_triggers(store: &mut Store, cwd: &Path, now: i64) -> TriggersTic
 }
 
 /// Convert a [`TriggerSchedule`] into a `sheprd_automation::Schedule` and `TimeZone`.
+/// Unknown named time zones are rejected (returns `None`) instead of silently falling back to local time.
 pub fn compile_schedule(schedule: &TriggerSchedule) -> Option<(Schedule, TimeZone)> {
     match schedule {
         TriggerSchedule::At { time, days, tz } => {
@@ -120,21 +153,20 @@ pub fn compile_schedule(schedule: &TriggerSchedule) -> Option<(Schedule, TimeZon
                 Some(raw) if !raw.trim().is_empty() => Days::parse(raw)?,
                 _ => Days::ALL,
             };
-            let zone = resolve_zone(tz.as_deref());
+            let zone = resolve_zone(tz.as_deref())?;
             Some((Schedule::At { time: clock, days }, zone))
         }
         TriggerSchedule::Every { interval } => {
             let dur = parse_duration(interval)?;
-            Some((
-                Schedule::Every {
-                    seconds: dur.as_secs(),
-                },
-                TimeZone::system(),
-            ))
+            let secs = dur.as_secs();
+            if !(60..=30 * 86_400).contains(&secs) {
+                return None;
+            }
+            Some((Schedule::Every { seconds: secs }, TimeZone::system()))
         }
         TriggerSchedule::Cron { expr, tz } => {
             let cron = Cron::parse(expr).ok()?;
-            let zone = resolve_zone(tz.as_deref());
+            let zone = resolve_zone(tz.as_deref())?;
             Some((Schedule::Cron { cron }, zone))
         }
     }
@@ -161,7 +193,8 @@ pub fn is_trigger_due(trigger: &Trigger, now: i64) -> bool {
     due(&schedule, &zone, checked_ts, anchor, now_ts).is_some()
 }
 
-/// Execute a shell precheck command using `sheprd_client::new_command` with a bounded timeout.
+/// Execute a shell precheck command in its own process group with a bounded
+/// timeout, killing the entire process group / tree on timeout or wait error.
 pub fn run_precheck(cmd: &str, cwd: &Path, timeout: Duration) -> PrecheckOutcome {
     let mut command = if cfg!(windows) {
         let mut c = sheprd_client::new_command("cmd");
@@ -173,13 +206,14 @@ pub fn run_precheck(cmd: &str, cwd: &Path, timeout: Duration) -> PrecheckOutcome
         c
     };
 
-    let mut child = match command
+    command
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+        .stderr(Stdio::null());
+    configure_process_group(&mut command);
+
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return PrecheckOutcome::Failed(format!("spawn failed: {error}")),
     };
@@ -197,21 +231,22 @@ pub fn run_precheck(cmd: &str, cwd: &Path, timeout: Duration) -> PrecheckOutcome
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_child_tree(&mut child);
                     return PrecheckOutcome::Failed("timed out".to_owned());
                 }
                 thread::sleep(PRECHECK_POLL);
             }
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_child_tree(&mut child);
                 return PrecheckOutcome::Failed(format!("wait failed: {error}"));
             }
         }
     }
 }
 
-fn resolve_zone(tz: Option<&str>) -> TimeZone {
-    tz.and_then(Zone::named).unwrap_or(Zone::Local).time_zone()
+fn resolve_zone(tz: Option<&str>) -> Option<TimeZone> {
+    match tz.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Some(Zone::Local.time_zone()),
+        Some(raw) => Zone::named(raw).map(|z| z.time_zone()),
+    }
 }

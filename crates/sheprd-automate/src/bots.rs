@@ -1,9 +1,12 @@
-//! Coordinator bot scheduler in `sheprd-automate`: scans `~/.config/sheprd/bots`,
-//! fires due `wait_at` and `wait_pr` waits, evaluates recurring triggers with
-//! zero-token shell prechecks, collects redacted workspace prompts from
-//! `sheprd-traces`, and schedules nightly dreaming and proactive look-around.
+//! Coordinator bot scheduler in `sheprd-automate`: scans `~/.config/sheprd/bots`
+//! on a bounded background worker thread so the daemon's main loop never blocks,
+//! delivers queued owner answers, fires due `wait_at` and `wait_pr` waits,
+//! evaluates recurring triggers with zero-token shell prechecks, runs tool-free
+//! nightly dreaming (with redacted `sheprd-traces` prompts), and runs read-only
+//! proactive look-around passes.
 
 pub mod cli;
+pub mod runner;
 pub mod traces;
 pub mod triggers;
 pub mod waits;
@@ -14,31 +17,72 @@ mod tests;
 
 use crate::logbook::Logbook;
 use jiff::Timestamp;
+use runner::{BotExecutor, LiveBotExecutor};
 use serde::Serialize;
 use sheprd_bots::{
-    BackgroundRun, BackgroundRunKind, BotHome, default_bots_root, dream, look_around,
-    memory_lines::count_facts,
+    BackgroundRun, BackgroundRunKind, BotHome, Error as BotError, default_bots_root, dream,
+    look_around,
+    memory_lines::{count_facts, fingerprint},
 };
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+};
 
-/// Minimum seconds between bot scans inside the daemon's 2-second loop.
+/// Minimum seconds between bot sweeps dispatched from the daemon's 2-second loop.
 const BOT_TICK_INTERVAL_SECS: i64 = 10;
 /// Minimum seconds between live GitHub polls for active `wait_pr` waits.
 const BOT_PR_POLL_INTERVAL_SECS: i64 = 60;
 /// Maximum redacted workspace prompts included per dream run.
 const MAX_DREAM_WORKSPACE_SNIPPETS: usize = 40;
+/// Maximum queued owner answers drained per bot per sweep.
+const MAX_PENDING_DELIVERIES: usize = 20;
 
-/// Per-daemon scheduler state for coordinator bots.
-#[derive(Debug, Default)]
+/// Per-daemon non-blocking scheduler for coordinator bots.
+///
+/// At most one background sweep runs at a time; `tick` returns immediately so
+/// shell prechecks, GitHub polls, trace scans, and agent turns never stall the
+/// daemon's heartbeat or request handling.
+#[derive(Debug)]
 pub struct BotScheduler {
     next_tick: i64,
     next_pr_poll: i64,
+    in_flight: Arc<AtomicBool>,
+    done_tx: mpsc::Sender<BotTickReport>,
+    done_rx: mpsc::Receiver<BotTickReport>,
+}
+
+impl Default for BotScheduler {
+    fn default() -> Self {
+        let (done_tx, done_rx) = mpsc::channel();
+        Self {
+            next_tick: 0,
+            next_pr_poll: 0,
+            in_flight: Arc::new(AtomicBool::new(false)),
+            done_tx,
+            done_rx,
+        }
+    }
+}
+
+struct InFlightGuard(Arc<AtomicBool>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 /// Aggregated counters returned by one bot scheduler sweep.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BotTickReport {
     pub bots_scanned: usize,
+    pub deliveries_sent: usize,
     pub waits_at_fired: usize,
     pub waits_pr_fired: usize,
     pub waits_pr_baselined: usize,
@@ -83,9 +127,20 @@ pub struct BotActionSummary {
 }
 
 impl BotScheduler {
-    /// Run a rate-limited coordinator bot sweep from the daemon loop.
+    /// Non-blocking daemon tick: logs any completed background sweep and spawns
+    /// at most one bounded worker thread when the next sweep is due.
     pub fn tick(&mut self, paused_all: bool, gh: Option<&Path>, log: &Logbook, now: i64) {
+        while let Ok(report) = self.done_rx.try_recv() {
+            log_tick_report(log, &report);
+        }
         if paused_all || now < self.next_tick {
+            return;
+        }
+        if self
+            .in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
             return;
         }
         self.next_tick = now + BOT_TICK_INTERVAL_SECS;
@@ -98,41 +153,67 @@ impl BotScheduler {
         let root = match default_bots_root() {
             Ok(root) => root,
             Err(error) => {
+                self.in_flight.store(false, Ordering::Release);
                 log.warn(format!("bots: {error}"));
                 return;
             }
         };
 
-        let report = tick_bots_in(&root, None, gh, poll_prs, now);
-        for err in &report.errors {
-            log.warn(format!("bots: {err}"));
-        }
-        let events = report.waits_at_fired
-            + report.waits_pr_fired
-            + report.triggers_fired
-            + report.dreams_recorded
-            + report.look_arounds_recorded;
-        if events > 0 {
-            log.info(format!(
-                "bots: fired {} wait_at, {} wait_pr, {} trigger, {} dream, {} look-around",
-                report.waits_at_fired,
-                report.waits_pr_fired,
-                report.triggers_fired,
-                report.dreams_recorded,
-                report.look_arounds_recorded,
-            ));
+        let gh_owned: Option<PathBuf> = gh.map(Path::to_path_buf);
+        let in_flight = Arc::clone(&self.in_flight);
+        let tx = self.done_tx.clone();
+        if let Err(error) = thread::Builder::new()
+            .name("sheprd-automate-bots".to_owned())
+            .spawn(move || {
+                let _guard = InFlightGuard(in_flight);
+                let report = tick_bots_with(
+                    &root,
+                    None,
+                    gh_owned.as_deref(),
+                    poll_prs,
+                    now,
+                    &LiveBotExecutor,
+                );
+                let _ = tx.send(report);
+            })
+        {
+            self.in_flight.store(false, Ordering::Release);
+            log.warn(format!("bots: spawn worker failed: {error}"));
         }
     }
 }
 
-/// Scan every coordinator bot inside `bots_root`, evaluating waits, triggers,
-/// dreaming, and look-around windows at `now` (Unix seconds).
-pub fn tick_bots_in(
+fn log_tick_report(log: &Logbook, report: &BotTickReport) {
+    for err in &report.errors {
+        log.warn(format!("bots: {err}"));
+    }
+    let events = report.deliveries_sent
+        + report.waits_at_fired
+        + report.waits_pr_fired
+        + report.triggers_fired
+        + report.dreams_recorded
+        + report.look_arounds_recorded;
+    if events > 0 {
+        log.info(format!(
+            "bots: delivered {}, fired {} wait_at, {} wait_pr, {} trigger, {} dream, {} look-around",
+            report.deliveries_sent,
+            report.waits_at_fired,
+            report.waits_pr_fired,
+            report.triggers_fired,
+            report.dreams_recorded,
+            report.look_arounds_recorded,
+        ));
+    }
+}
+
+/// Scan every coordinator bot inside `bots_root` using an injected [`BotExecutor`].
+pub fn tick_bots_with(
     bots_root: &Path,
     traces_db: Option<&Path>,
     gh: Option<&Path>,
     poll_prs: bool,
     now: i64,
+    executor: &dyn BotExecutor,
 ) -> BotTickReport {
     let mut report = BotTickReport::default();
     let homes = match BotHome::list_in(bots_root) {
@@ -168,7 +249,34 @@ pub fn tick_bots_in(
             }
         };
 
-        let wait_summary = waits::evaluate_waits(&mut store, home.path(), gh, poll_prs, now);
+        // 1. Drain any pending owner answers queued for this bot.
+        if let Ok(pending) = store.list_pending_deliveries(MAX_PENDING_DELIVERIES) {
+            for delivery in pending {
+                match executor.run_prompt(&home, &config, &delivery.prompt) {
+                    Ok(_) => {
+                        if let Err(err) = store.mark_delivery_sent(delivery.id, now) {
+                            report
+                                .errors
+                                .push(format!("bot '{}': mark delivery: {err}", home.slug()));
+                        } else {
+                            report.deliveries_sent += 1;
+                        }
+                    }
+                    Err(err) => {
+                        report.errors.push(format!(
+                            "bot '{}': deliver pending #{}: {err}",
+                            home.slug(),
+                            delivery.id
+                        ));
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2. Evaluate due one-shot waits.
+        let wait_summary =
+            waits::evaluate_waits(&home, &config, &mut store, executor, gh, poll_prs, now);
         report.waits_at_fired += wait_summary.fired_at;
         report.waits_pr_fired += wait_summary.fired_pr;
         report.waits_pr_baselined += wait_summary.baselined_pr;
@@ -176,18 +284,19 @@ pub fn tick_bots_in(
             report.errors.push(format!("bot '{}': {err}", home.slug()));
         }
 
-        let trig_summary = triggers::evaluate_triggers(&mut store, home.path(), now);
+        // 3. Evaluate due recurring triggers.
+        let trig_summary = triggers::evaluate_triggers(&home, &config, &mut store, executor, now);
         report.triggers_fired += trig_summary.fired;
         report.triggers_skipped_precheck += trig_summary.skipped_precheck;
         for err in trig_summary.errors {
             report.errors.push(format!("bot '{}': {err}", home.slug()));
         }
 
-        // Release store borrow before dream/look-around helpers reopen/write cleanly.
         drop(store);
 
+        // 4. Run nightly dreaming if due.
         if dream::is_dream_due(&config.dream, &config.slug, now) {
-            match run_dream_for_bot(&home, traces_db, now) {
+            match run_dream_for_bot_with(&home, traces_db, now, executor) {
                 Ok(_) => report.dreams_recorded += 1,
                 Err(error) => report
                     .errors
@@ -195,8 +304,9 @@ pub fn tick_bots_in(
             }
         }
 
+        // 5. Run proactive read-only look-around if due.
         if look_around::is_look_around_due(&config.look_around, now) {
-            match run_look_around_for_bot(&home, now) {
+            match run_look_around_for_bot_with(&home, now, executor) {
                 Ok(_) => report.look_arounds_recorded += 1,
                 Err(error) => report
                     .errors
@@ -241,19 +351,23 @@ pub fn collect_bot_status(home: &BotHome, now: i64) -> sheprd_bots::Result<BotSt
     })
 }
 
-/// Prepare and record a dreaming run for `home`, collecting redacted workspace
-/// prompts from `sheprd-traces` and advancing `last_run_at` / `last_through_at`.
-pub fn run_dream_for_bot(
+/// Execute a tool-free dreaming pass: collect redacted workspace prompts, invoke
+/// `executor.run_dream`, validate and apply the resulting draft to `MEMORY.md`,
+/// and atomically advance only `dream.last_run_at` / `dream.last_through_at` via
+/// locked [`BotHome::update_config`].
+pub fn run_dream_for_bot_with(
     home: &BotHome,
     traces_db: Option<&Path>,
     now: i64,
+    executor: &dyn BotExecutor,
 ) -> sheprd_bots::Result<BotActionSummary> {
-    let mut config = home.read_config()?;
+    let config = home.read_config()?;
     let memory = home.read_memory()?;
+    let before_fp = fingerprint(&memory);
     let topics = home.list_topics()?;
     let archive = home.read_archive()?;
 
-    let snippets = if config.dream.include_observed_repos {
+    let collected = if config.dream.include_observed_repos {
         match traces_db {
             Some(path) => traces::collect_workspace_snippets_from_path(
                 path,
@@ -268,7 +382,7 @@ pub fn run_dream_for_bot(
             ),
         }
     } else {
-        Vec::new()
+        traces::TraceCollection::default()
     };
 
     let today = format_utc_date(now);
@@ -279,16 +393,71 @@ pub fn run_dream_for_bot(
         &topics,
         &archive,
         &[],
-        &snippets,
+        &collected.snippets,
     );
 
-    let facts = count_facts(&memory);
-    let summary = format!(
-        "dream recorded: {} memory fact(s), {} topic(s), {} workspace snippet(s)",
-        facts,
-        topics.len(),
-        snippets.len()
-    );
+    let reply = match executor.run_dream(home, &config, &prompt) {
+        Ok(reply) => reply,
+        Err(reason) => {
+            let mut store = home.store()?;
+            let _ = store.record_background_run(
+                BackgroundRunKind::Dream,
+                None,
+                now,
+                Some(now),
+                false,
+                &format!("dream execution failed: {reason}"),
+            );
+            return Err(BotError::DreamRefused(reason));
+        }
+    };
+
+    let Some(draft) = dream::parse_dream_draft(&reply) else {
+        let mut store = home.store()?;
+        let _ = store.record_background_run(
+            BackgroundRunKind::Dream,
+            None,
+            now,
+            Some(now),
+            false,
+            "dream reply contained no valid MEMORY.md block",
+        );
+        return Err(BotError::DreamRefused(
+            "dream reply contained no valid MEMORY.md block".to_owned(),
+        ));
+    };
+
+    let applied = match dream::validate_and_apply_dream(home, &memory, &before_fp, &draft, now) {
+        Ok(applied) => applied,
+        Err(err) => {
+            let mut store = home.store()?;
+            let _ = store.record_background_run(
+                BackgroundRunKind::Dream,
+                None,
+                now,
+                Some(now),
+                false,
+                &format!("dream refused: {err}"),
+            );
+            return Err(err);
+        }
+    };
+
+    let summary = if applied.changed {
+        format!(
+            "dream applied: +{} learned, -{} removed, {} filed, {} skipped ({} workspace snippet(s))",
+            applied.learned,
+            applied.removed,
+            applied.filed,
+            applied.skipped_unsafe,
+            collected.snippets.len()
+        )
+    } else {
+        format!(
+            "dream completed: MEMORY.md unchanged ({} workspace snippet(s))",
+            collected.snippets.len()
+        )
+    };
 
     let mut store = home.store()?;
     let run_id = store.record_background_run(
@@ -300,25 +469,40 @@ pub fn run_dream_for_bot(
         &summary,
     )?;
 
-    config.dream.last_run_at = Some(now);
-    config.dream.last_through_at = Some(now);
-    config.updated_at = now;
-    home.write_config(&config)?;
+    // Only advance `last_through_at` to the last consumed snippet when capped,
+    // so unread prompts beyond the cap are not permanently skipped.
+    let next_through = if collected.reached_cap {
+        collected
+            .advanced_through_at
+            .or(config.dream.last_through_at)
+    } else {
+        Some(now)
+    };
+    home.update_config(|cfg| {
+        cfg.dream.last_run_at = Some(now);
+        cfg.dream.last_through_at = next_through;
+        cfg.updated_at = now;
+        Ok(())
+    })?;
 
     Ok(BotActionSummary {
         slug: config.slug.as_str().to_owned(),
         action: "dream".to_owned(),
         run_id,
         prompt_bytes: prompt.len(),
-        workspace_snippets: snippets.len(),
+        workspace_snippets: collected.snippets.len(),
         summary,
     })
 }
 
-/// Prepare and record a read-only look-around run for `home`, advancing
-/// `look_around.last_run_at`.
-pub fn run_look_around_for_bot(home: &BotHome, now: i64) -> sheprd_bots::Result<BotActionSummary> {
-    let mut config = home.read_config()?;
+/// Execute a read-only proactive look-around pass and advance
+/// `look_around.last_run_at` only after the run succeeds, under [`BotHome::update_config`].
+pub fn run_look_around_for_bot_with(
+    home: &BotHome,
+    now: i64,
+    executor: &dyn BotExecutor,
+) -> sheprd_bots::Result<BotActionSummary> {
+    let config = home.read_config()?;
     let mut store = home.store()?;
     let open_items = store.list_items(false, 100)?;
     let history = store.suggestion_history(20)?;
@@ -330,8 +514,22 @@ pub fn run_look_around_for_bot(home: &BotHome, now: i64) -> sheprd_bots::Result<
         &history,
     );
 
+    if let Err(reason) = executor.run_look_around(home, &config, &prompt) {
+        let _ = store.record_background_run(
+            BackgroundRunKind::LookAround,
+            None,
+            now,
+            Some(now),
+            false,
+            &format!("look-around failed: {reason}"),
+        );
+        return Err(BotError::InvalidInput(format!(
+            "look-around failed: {reason}"
+        )));
+    }
+
     let summary = format!(
-        "look-around recorded: {} repo(s), {} open item(s)",
+        "look-around completed: {} repo(s), {} open item(s)",
         config.observed_repos.len(),
         open_items.len()
     );
@@ -345,9 +543,11 @@ pub fn run_look_around_for_bot(home: &BotHome, now: i64) -> sheprd_bots::Result<
         &summary,
     )?;
 
-    config.look_around.last_run_at = Some(now);
-    config.updated_at = now;
-    home.write_config(&config)?;
+    home.update_config(|cfg| {
+        cfg.look_around.last_run_at = Some(now);
+        cfg.updated_at = now;
+        Ok(())
+    })?;
 
     Ok(BotActionSummary {
         slug: config.slug.as_str().to_owned(),

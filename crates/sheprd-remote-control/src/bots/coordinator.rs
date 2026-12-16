@@ -310,41 +310,50 @@ pub(super) fn handle(bots_root: &Path, action: Owner) -> Result<View> {
             look_around,
         } => {
             let home = open_bot(bots_root, &slug)?;
-            let mut config = home.read_config()?;
-            if let Some(name) = name {
-                config.name = validate_name(&name)?;
+            let next_name = name.map(|n| validate_name(&n)).transpose()?;
+            let next_agent = agent.map(|a| validate_agent(&a)).transpose()?;
+            let next_model = model.map(|m| validate_model(&m)).transpose()?;
+            let next_repos = observed_repos.map(clean_observed_repos).transpose()?;
+            if let Some(ref d) = dream {
+                validate_dream(d)?;
             }
-            if let Some(agent) = agent {
-                config.agent = validate_agent(&agent)?;
+            if let Some(ref l) = look_around {
+                validate_look_around(l)?;
             }
-            if let Some(model) = model {
-                config.model = validate_model(&model)?;
-            }
-            if let Some(repos) = observed_repos {
-                config.observed_repos = clean_observed_repos(repos)?;
-            }
-            if let Some(paused) = paused {
-                config.paused = paused;
-            }
-            if let Some(mut dream) = dream {
-                validate_dream(&dream)?;
-                if dream.last_run_at.is_none() {
-                    dream.last_run_at = config.dream.last_run_at;
+            home.update_config(|config| {
+                if let Some(name) = next_name {
+                    config.name = name;
                 }
-                if dream.last_through_at.is_none() {
-                    dream.last_through_at = config.dream.last_through_at;
+                if let Some(agent) = next_agent {
+                    config.agent = agent;
                 }
-                config.dream = dream;
-            }
-            if let Some(mut look_around) = look_around {
-                validate_look_around(&look_around)?;
-                if look_around.last_run_at.is_none() {
-                    look_around.last_run_at = config.look_around.last_run_at;
+                if let Some(model) = next_model {
+                    config.model = model;
                 }
-                config.look_around = look_around;
-            }
-            config.updated_at = now;
-            home.write_config(&config)?;
+                if let Some(repos) = next_repos {
+                    config.observed_repos = repos;
+                }
+                if let Some(paused) = paused {
+                    config.paused = paused;
+                }
+                if let Some(mut dream) = dream {
+                    if dream.last_run_at.is_none() {
+                        dream.last_run_at = config.dream.last_run_at;
+                    }
+                    if dream.last_through_at.is_none() {
+                        dream.last_through_at = config.dream.last_through_at;
+                    }
+                    config.dream = dream;
+                }
+                if let Some(mut look_around) = look_around {
+                    if look_around.last_run_at.is_none() {
+                        look_around.last_run_at = config.look_around.last_run_at;
+                    }
+                    config.look_around = look_around;
+                }
+                config.updated_at = now;
+                Ok(())
+            })?;
             detail_view(bots_root, &home, now)
         }
         Owner::CoordinatorSaveSoul { slug, content } => {
@@ -379,10 +388,31 @@ pub(super) fn handle(bots_root: &Path, action: Owner) -> Result<View> {
             slug,
             number,
             answer,
+            expected_version,
+            expected_ask,
         } => {
             let home = open_bot(bots_root, &slug)?;
+            let config = home.read_config()?;
             let mut store = home.store()?;
-            let _ = store.answer_item(number, &answer, now)?;
+            let (_item, delivery_id) = store.answer_item_checked(
+                number,
+                &answer,
+                expected_version,
+                expected_ask.as_deref(),
+                now,
+            )?;
+            // Attempt immediate live delivery to the bot's open Home Chat; if
+            // unreachable right now, the durable pending_deliveries row stays
+            // queued for `sheprd-automate` or the next Home Chat open.
+            if let Some(prompt) = store
+                .list_pending_deliveries(20)?
+                .into_iter()
+                .find(|d| d.id == delivery_id)
+                .map(|d| d.prompt)
+                && try_send_live_bot_prompt(config.home_endpoint_id.as_deref(), &prompt)
+            {
+                let _ = store.mark_delivery_sent(delivery_id, now);
+            }
             detail_view(bots_root, &home, now)
         }
         Owner::CoordinatorUpdateItem {
@@ -433,4 +463,96 @@ pub(super) fn handle(bots_root: &Path, action: Owner) -> Result<View> {
         }
         _ => Err(Error::Invalid),
     }
+}
+
+#[cfg(unix)]
+pub fn try_send_live_bot_prompt(home_endpoint_id: Option<&str>, prompt: &str) -> bool {
+    use sheprd_chat_protocol::{
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, ServerMessage,
+        VERSION, endpoint_address, read_frame, write_frame,
+    };
+    use std::{os::unix::net::UnixStream, time::Duration};
+
+    let Some(raw) = home_endpoint_id else {
+        return false;
+    };
+    let Ok(endpoint) = raw.parse::<EndpointId>() else {
+        return false;
+    };
+    let Some(address) = endpoint_address(&endpoint) else {
+        return false;
+    };
+    let Ok(mut stream) = UnixStream::connect(&address) else {
+        return false;
+    };
+    let timeout = Some(Duration::from_secs(2));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+    if write_frame(
+        &mut stream,
+        &ClientMessage::Hello {
+            version: VERSION,
+            revision: REVISION,
+            client: ClientKind::Cli,
+            since: None,
+            drafts: false,
+            auth: false,
+            initial_tail: 0,
+            lazy_media: false,
+            viewed: false,
+        },
+    )
+    .is_err()
+    {
+        return false;
+    }
+    let mut got_snapshot = false;
+    for _ in 0..8 {
+        match read_frame::<_, ServerMessage>(&mut stream) {
+            Ok(Some(ServerMessage::Welcome { .. })) => continue,
+            Ok(Some(ServerMessage::Snapshot { transcript, .. })) => {
+                if transcript.read_only {
+                    return false;
+                }
+                got_snapshot = true;
+                break;
+            }
+            _ => return false,
+        }
+    }
+    if !got_snapshot {
+        return false;
+    }
+    let id = CommandId::random();
+    if write_frame(
+        &mut stream,
+        &ClientMessage::Command {
+            id,
+            command: Command::Prompt {
+                text: prompt.to_owned(),
+                attachments: Vec::new(),
+                origin: None,
+            },
+        },
+    )
+    .is_err()
+    {
+        return false;
+    }
+    for _ in 0..16 {
+        match read_frame::<_, ServerMessage>(&mut stream) {
+            Ok(Some(ServerMessage::Ack {
+                id: ack_id,
+                rejected,
+            })) if ack_id == id => return rejected.is_none(),
+            Ok(Some(_)) => continue,
+            _ => return false,
+        }
+    }
+    false
+}
+
+#[cfg(not(unix))]
+pub fn try_send_live_bot_prompt(_home_endpoint_id: Option<&str>, _prompt: &str) -> bool {
+    false
 }

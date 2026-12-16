@@ -655,6 +655,9 @@ pub(crate) struct Chats {
     /// The session the chat being started by the call in progress
     /// continues; set only around one start, as `brief` is.
     pub(crate) resume: Option<super::resume::Resume>,
+    /// Extra CLI flags (such as `--mcp-server` or `--load`) for the single
+    /// local chat start in progress; cleared immediately after launch.
+    pub(crate) extra_args: Vec<String>,
     /// The herdr-core agent moving into a chat, one at a time with the above.
     pub(crate) converting_core: Option<super::convert::CoreJob>,
     /// Last attachment decision logged for the daemon's focused pane.

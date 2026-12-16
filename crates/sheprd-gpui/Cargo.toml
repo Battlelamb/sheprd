@@ -31,6 +31,7 @@ gix.workspace                  = true
 # default features off, so no Luau is built here.
 sheprd-announcements.workspace  = true
 sheprd-automation.workspace     = true
+sheprd-bots.workspace           = true
 sheprd-chat-protocol.workspace  = true
 sheprd-backend.workspace        = true
 sheprd-client.workspace         = true

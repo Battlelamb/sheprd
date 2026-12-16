@@ -20,6 +20,7 @@ crossterm.workspace           = true
 image.workspace               = true
 percent-encoding.workspace    = true
 sheprd-backend = { optional = true, workspace = true }
+sheprd-bots.workspace          = true
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace        = true
 sheprd-core-client.workspace   = true

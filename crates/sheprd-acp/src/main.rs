@@ -5,6 +5,7 @@ mod agent_auth;
 mod agents;
 mod app;
 mod attach;
+mod bot_mcp;
 mod briefs;
 mod claude;
 mod cli;
@@ -173,6 +174,20 @@ fn main() -> ExitCode {
             }
         },
         Ok(cli::Parsed::RailMcp(id)) => match rail_mcp::run(id) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::BotMcp(options)) => match bot_mcp::run(options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::BotPreamble(options)) => match bot_mcp::run_preamble(options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("sheprd-acp: {error:#}");

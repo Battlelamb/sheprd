@@ -222,6 +222,7 @@ impl Daemon<'_> {
         self.recover_chats(true);
         let mut next_scan = 0;
         let mut last_checkpoint_at = 0;
+        let mut bots = crate::bots::BotScheduler::default();
         loop {
             let now = runner::now();
             self.store
@@ -260,6 +261,7 @@ impl Daemon<'_> {
             }
             self.watch_commits(paused_all, now);
             self.watch_prs(paused_all, now);
+            bots.tick(paused_all, self.settings.gh.as_deref(), &self.log, now);
             while let Ok((path, run, ended)) = finished.try_recv() {
                 self.live.remove(&path);
                 self.finish(&path, run, ended)?;

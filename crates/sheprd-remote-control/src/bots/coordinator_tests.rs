@@ -897,13 +897,14 @@ fn live_bot_prompt_send_bounds_stalled_writes_and_reads() {
     use sheprd_client::private_endpoint::{Listener, release};
     use std::time::{Duration, Instant};
 
-    let tmp = tempfile::tempdir().unwrap();
     #[cfg(unix)]
-    let address = tmp.path().join("stalled-bot.sock");
+    let _tmp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let address = _tmp.path().join("stalled-bot.sock");
     #[cfg(windows)]
     let address = std::path::PathBuf::from(format!(
         r"\\.\pipe\sheprd-bot-stall-test-{}",
-        uuid::Uuid::new_v4().simple()
+        Uuid::new_v4().simple()
     ));
 
     let listener = Listener::bind(&address).unwrap();

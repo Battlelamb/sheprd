@@ -284,6 +284,9 @@ impl SheprdWindow {
                             if let Some(pane) = this.chats.pane_mut(&pane_id) {
                                 pane.palette.dismissed = false;
                                 if pane.menu.is_none() {
+                                    if !pane.has_slash_query(cx) {
+                                        pane.palette.inline_category = None;
+                                    }
                                     pane.reset_palette_selection();
                                 }
                             }

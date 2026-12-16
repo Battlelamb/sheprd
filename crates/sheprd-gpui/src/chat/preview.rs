@@ -169,6 +169,7 @@ impl Options {
                 | "plus-menu"
                 | "plus-menu-commands"
                 | "plus-menu-shortcuts"
+                | "slash-menu"
                 | "progress"
                 | "progress-before"
                 | "pull-requests"
@@ -582,7 +583,7 @@ fn install(
     if options.case.starts_with("steps") {
         transcript.entries = steps::entries(super::now_ms());
     }
-    if options.case.starts_with("plus-menu") {
+    if options.case.starts_with("plus-menu") || options.case == "slash-menu" {
         plus_menu::apply(&mut transcript, cx);
     }
     if options.case.starts_with("progress") {
@@ -768,6 +769,8 @@ fn install(
             input.set_placeholder_with(|| "Preview only — no agent is connected".to_owned(), cx); // i18n: data
             if let Some(draft) = &options.draft {
                 input.set_text_at(draft, draft.len(), cx);
+            } else if options.case == "slash-menu" {
+                input.set_text_at("/", 1, cx);
             }
             input
         });
@@ -775,7 +778,7 @@ fn install(
             let text = options.draft.clone().unwrap_or_default();
             input.update(cx, |input, cx| input.set_fill(true, cx));
             if let Some(pane) = view.chats.pane_mut(PANE) {
-                pane.long_form.open = true;
+                pane.long_form.open_instant();
                 pane.long_form.preview = mode == "preview";
                 pane.long_form.more = mode == "more";
                 // The fixture keeps no drafts on disk; show the saved state.

@@ -301,7 +301,7 @@ impl SheprdWindow {
                         .flex()
                         .flex_col()
                         .child(
-                            self.chat_column_filling(
+                            self.chat_column_sized(
                                 div()
                                     .relative()
                                     .flex_1()
@@ -309,6 +309,7 @@ impl SheprdWindow {
                                     .w_full()
                                     .children(popovers),
                                 true,
+                                None,
                             ),
                         ),
                 )

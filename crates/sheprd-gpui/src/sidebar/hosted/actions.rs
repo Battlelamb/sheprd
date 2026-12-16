@@ -100,6 +100,8 @@ pub enum Action {
     ToggleAgentSort,
     /// Toggles `[sidebar] merge_hosts` across Classic and Moonframe layouts.
     ToggleMergeHosts,
+    /// Sets `[sidebar] merge_hosts` directly to a chosen grouping mode.
+    SetMergeHosts(crate::config::MergeHosts),
     /// Opens the usage panel of the provider with this id, as a click on
     /// its status bar segment does.
     Usage(String),
@@ -334,6 +336,11 @@ impl SheprdWindow {
             Action::ToggleMergeHosts => {
                 if self.config.features.moonframe_layouts {
                     self.toggle_merge_hosts(cx);
+                }
+            }
+            Action::SetMergeHosts(mode) => {
+                if self.config.features.moonframe_layouts {
+                    self.set_merge_hosts(mode, cx);
                 }
             }
             Action::ToggleDevice(id) => self.toggle_device(&id, cx),

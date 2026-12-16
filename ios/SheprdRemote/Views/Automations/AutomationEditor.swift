@@ -209,7 +209,11 @@ struct AutomationEditor: View {
     private func ask() {
         guard progress == nil else { return }
         progress = "Starting drafting chat…"
-        let request = NewChatRequest(agent: author, prompt: draft.authorPrompt)
+        let request = NewChatRequest(
+            agent: author,
+            prompt: draft.authorPrompt,
+            origin: .phoneApp(shortcuts: model.shortcuts.hints)
+        )
         let workspace = space
         Task {
             defer { progress = nil }

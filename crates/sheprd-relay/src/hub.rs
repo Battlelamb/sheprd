@@ -18,6 +18,7 @@ pub(crate) mod tally;
 mod web;
 
 pub use access::Access;
+pub(crate) use guards::Removal;
 pub use guards::{Buffer, Permit, Registration, Session, Slot, Unclaimed, Waiting};
 #[cfg(test)]
 pub(crate) use web::ACME_HOST_WINDOW;
@@ -88,6 +89,9 @@ pub struct Hub {
     /// QUIC listeners send them.
     #[cfg(feature = "quic-server")]
     reading: Arc<invitations::Reading>,
+    #[cfg(feature = "quic-server")]
+    pub(crate) uploads: Arc<invitations::Reading>,
+    pub(crate) share_viewer: bool,
     state: Mutex<State>,
     /// One throttle each way, as `total_bandwidth` promises.
     total: [Option<Throttle>; 2],
@@ -149,7 +153,7 @@ struct Buffered {
 
 /// One public address may hold this share of `max_buffer`, and its wide
 /// block twice that, so one caller cannot spend everyone's.
-const BUFFER_SHARE: u64 = 4;
+const BUFFER_SHARE: u64 = 16;
 
 impl State {
     /// Removes `route`'s listener, giving back its address's count.
@@ -189,6 +193,7 @@ struct Listener {
     /// The listen token that admitted it, closed with it when revoked.
     token: access::Admitted,
     incoming: mpsc::Sender<Incoming>,
+    removed: oneshot::Sender<Removal>,
     pairing: Vec<(Key, Instant)>,
     /// Whether browsers may reach its web shares.
     web: bool,
@@ -333,6 +338,9 @@ impl Hub {
             next: AtomicU64::new(1),
             #[cfg(feature = "quic-server")]
             reading: Arc::default(),
+            #[cfg(feature = "quic-server")]
+            uploads: Arc::default(),
+            share_viewer: false,
             state: Mutex::default(),
             total: [
                 Throttle::new(limits.total_bandwidth),
@@ -534,6 +542,7 @@ impl Hub {
         token: access::Admitted,
     ) -> Result<Registration, ListenRefusal> {
         let (sender, incoming) = mpsc::channel(INCOMING_QUEUE);
+        let (removed, reason) = oneshot::channel();
         let generation = self.next.fetch_add(1, Relaxed);
         let mut state = self.state();
         // Checked under the lock `sweep` takes: a ban either comes
@@ -584,6 +593,7 @@ impl Hub {
                 generation,
                 token,
                 incoming: sender,
+                removed,
                 pairing: Vec::new(),
                 web: false,
                 web_visits: (
@@ -601,7 +611,7 @@ impl Hub {
         Ok(Registration::new(
             Arc::clone(self),
             (generation, address),
-            incoming,
+            (incoming, reason),
             route,
         ))
     }
@@ -633,9 +643,6 @@ impl Hub {
             return;
         }
         let keys: HashSet<Key> = keys.iter().copied().take(MAX_DIAL_KEYS).collect();
-        if listener.dial_keys == keys {
-            return;
-        }
         listener.dial_keys = keys;
         let allowed = listener.dial_keys.clone();
         let Some(ids) = state.on_route.get(&route) else {
@@ -928,15 +935,8 @@ impl Hub {
             .filter(|(_, listener)| banned(listener.address))
             .map(|(route, _)| *route)
             .collect();
-        // A removed listener's channel closes, which ends its socket.
-        let removed = evicted
-            .iter()
-            .filter(|route| state.remove_listener(route).is_some())
-            .count();
+        self.remove_listeners(&mut state, evicted, Removal::Banned);
         drop(state);
-        for _ in 0..removed {
-            self.metrics.lower(Gauge::Listeners);
-        }
         // QUIC connections check their own address when told.
         let _ = self.bans.send(());
     }
@@ -960,14 +960,7 @@ impl Hub {
                 live.revoke.notify_one();
             }
         }
-        let removed = revoked
-            .iter()
-            .filter(|route| state.remove_listener(route).is_some())
-            .count();
-        drop(state);
-        for _ in 0..removed {
-            self.metrics.lower(Gauge::Listeners);
-        }
+        self.remove_listeners(&mut state, revoked, Removal::Revoked);
     }
 
     /// The busiest sessions, for the dashboard.

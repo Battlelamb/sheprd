@@ -14,6 +14,7 @@ mod credit;
 pub(crate) mod diagram;
 mod disclosure;
 mod display;
+mod drafts;
 mod earlier;
 mod effects;
 mod embeds;
@@ -58,6 +59,8 @@ pub(crate) mod viewer;
 mod widgets;
 mod working;
 
+#[cfg(test)]
+pub(super) use drafts::badge_label as draft_badge_label;
 pub(super) use settings::matching;
 #[cfg(test)]
 pub(super) use shortcuts::shortcut_mark;
@@ -115,33 +118,6 @@ fn text_ink(color: u32, background: u32) -> u32 {
 }
 
 impl SheprdWindow {
-    /// The configured reading width, or the entire available conversation
-    /// area, less a host's ruler on either side.
-    pub(super) fn chat_column(&self, content: impl IntoElement) -> Div {
-        self.chat_column_filling(content, false)
-    }
-
-    /// [`Self::chat_column`], filling the height it is given when `fill`.
-    pub(super) fn chat_column_filling(&self, content: impl IntoElement, fill: bool) -> Div {
-        let width = self.config.chat.max_width;
-        let ruler = self.chat_ruler().then_some(px(super::turns::MIN_GUTTER));
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            .when_some(ruler, Styled::px)
-            .when(fill, |column| column.flex_1().min_h_0())
-            .child(
-                div()
-                    .debug_selector(|| "chat-reading-column".into())
-                    .w_full()
-                    .min_w_0()
-                    .when(width != 0, |column| column.max_w(px(f32::from(width))))
-                    .when(fill, |column| column.min_h_0().flex().flex_col())
-                    .child(content),
-            )
-    }
-
     /// Messages use the terminal's configured size and follow its zoom controls.
     pub(in crate::chat) fn chat_text_size(&self) -> f32 {
         self.config.terminal.size
@@ -346,7 +322,19 @@ impl SheprdWindow {
         let pane_id = chat.target.pane_id.clone();
         chat.text_geometry.begin_frame();
         chat.prepared.visuals.begin_frame();
-        let long_form = chat.long_form.open && chat.input() == ChatInput::Composer;
+        let now = crate::motion::now();
+        let reduced = cx.reduce_motion();
+        let is_composer = chat.input() == ChatInput::Composer;
+        let long_form_shown = if is_composer {
+            chat.long_form.shown(now, reduced)
+        } else {
+            0.
+        };
+        let long_form_settled = is_composer && chat.long_form.open && long_form_shown >= 1.;
+        let long_form_height = is_composer
+            .then(|| chat.long_form.animated_height(long_form_shown).map(px))
+            .flatten();
+        let long_form_moving = is_composer && chat.long_form.moving(now, reduced);
         let home = chat.shows_home();
         let docking = chat.home_progress(cx);
         let listed = !(chat.session.synced() && chat.session.transcript().entries.is_empty());
@@ -494,15 +482,25 @@ impl SheprdWindow {
                             .min_w_0()
                             .flex()
                             .flex_col()
+                            .child(long_form::measure_height(chat.long_form.body_height()))
                             .child(
                                 div()
+                                    .relative()
                                     .flex()
                                     .flex_col()
                                     .flex_1()
                                     .min_h_0()
                                     // The long-form editor leaves the latest
                                     // lines of the conversation in view.
-                                    .when(long_form, |view| view.flex_none().h(relative(0.22)))
+                                    .when(long_form_settled, |view| {
+                                        view.flex_none()
+                                            .h(relative(super::long_form::TRANSCRIPT_SHARE))
+                                    })
+                                    .when(long_form_shown <= 0., |view| {
+                                        view.child(long_form::measure_height(
+                                            chat.long_form.transcript_height(),
+                                        ))
+                                    })
                                     .when_some(chat.text_focus.as_ref(), |view, focus| {
                                         view.track_focus(focus)
                                     })
@@ -551,10 +549,15 @@ impl SheprdWindow {
                                     chat,
                                     docking,
                                     bounds.size.height,
+                                    long_form_shown,
                                     cx,
                                 );
                                 view.pb(self.backend_label_height())
-                                    .child(self.chat_column_filling(composer, long_form))
+                                    .child(self.chat_column_sized(
+                                        composer,
+                                        long_form_settled,
+                                        long_form_height,
+                                    ))
                                     .when(home, |view| {
                                         view.child(self.chat_home_footer(
                                             chat,
@@ -564,6 +567,9 @@ impl SheprdWindow {
                                     })
                                     .when_some(docking, |view, progress| {
                                         view.child(home::spacer(progress))
+                                    })
+                                    .when(long_form_moving, |view| {
+                                        view.child(effects::next_frame())
                                     })
                             })
                             .children(self.chat_scrollbar(chat, listed, cx)),
@@ -693,9 +699,11 @@ impl SheprdWindow {
             && pane.menu.is_some()
         {
             let closing_shortcuts = pane.menu == Some(super::chats::Menu::Shortcuts);
+            let now = crate::motion::now();
             pane.menu = None;
             pane.menu_search = None;
-            pane.shortcuts.set(false, crate::motion::now(), false);
+            pane.shortcuts.set(false, now, false);
+            pane.drafts_menu.set(false, now, false);
             if closing_shortcuts {
                 self.flush_chat_shortcut_uses(pane_id, cx);
             }

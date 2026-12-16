@@ -194,6 +194,42 @@ fn long_lists_scroll_inside_the_dialog(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn dragging_the_recent_changes_thumb_scrolls_only_its_list(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, point};
+
+    let (view, cx) = window(cx);
+    cx.simulate_resize(size(px(720.), px(520.)));
+    let mut held = releases();
+    held[0].changes = (0..344)
+        .map(|i| Change {
+            kind: ChangeKind::Added,
+            text: format!("Change {i}"),
+        })
+        .collect();
+    cx.update(|_, cx| Changelog::hold(cx, held, "20261211.134", None));
+    draw_update_state(cx, &view, &State::Current);
+    let list = cx.debug_bounds("changelog-changes").unwrap();
+    let versions = cx.debug_bounds("changelog-versions").unwrap();
+    let first = cx.debug_bounds("changelog-version-0").unwrap();
+    let from = point(list.right() - px(5.), list.top() + px(4.));
+    let to = point(versions.center().x, list.bottom() + px(4.));
+    cx.simulate_mouse_down(from, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(to, MouseButton::Left, Default::default());
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let last = cx.debug_bounds("changelog-change-343").unwrap();
+    assert!(list.contains(&last.center()), "{last:?} outside {list:?}");
+    assert_eq!(cx.debug_bounds("changelog-version-0"), Some(first));
+
+    cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
+    // A new press in the text must not pick up the previous drag.
+    cx.simulate_mouse_down(list.center(), MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(from, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(from, MouseButton::Left, Default::default());
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert_eq!(cx.debug_bounds("changelog-change-343"), Some(last));
+}
+
+#[gpui::test]
 fn reading_shows_at_once_and_a_failure_keeps_the_updates_column(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
     cx.update(|_, cx| Changelog::hold_loading(cx));

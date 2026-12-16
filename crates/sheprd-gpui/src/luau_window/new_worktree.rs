@@ -6,8 +6,10 @@
 //! with the `key` the state lists; `tab` with its `key`; and `more_hosts`,
 //! `base_list`, `submit` and `cancel` alone.
 
-use crate::embed::{Action, NewWorktreeEdit};
-use gpui::{Context, IntoElement, Render, Subscription, Window, WindowId, div};
+use crate::embed::{Action, Host, NewWorktreeEdit};
+use gpui::{
+    Context, IntoElement, ParentElement, Render, Styled, Subscription, Window, WindowId, div,
+};
 use moonframe::{Data, HostView, Messenger, ViewInit};
 
 const MOD: &str = "new_worktree";
@@ -16,14 +18,17 @@ const MOD: &str = "new_worktree";
 /// Rebind on reopen, and identify the session so a delayed native close
 /// cannot discard a newer draft.
 pub(super) struct Lifecycle {
+    header: Option<Host>,
     messenger: Messenger,
     session: Data,
     watching: Option<(WindowId, Subscription)>,
 }
 
 impl Lifecycle {
-    pub(super) fn new(init: &ViewInit) -> Self {
+    pub(super) fn new(init: &ViewInit, host: Option<Host>) -> Self {
         Self {
+            // Saved mods still mount a zero-sized "lifecycle" view.
+            header: host.filter(|_| init.id() == "header"),
             messenger: init.messenger(),
             session: init.props().clone(),
             watching: None,
@@ -51,7 +56,12 @@ impl Render for Lifecycle {
             });
             self.watching = Some((id, subscription));
         }
-        div()
+        let header = self.header.as_ref().map(|host| {
+            crate::titlebar::custom_header(host.theme(cx), window, |window, _| {
+                window.remove_window()
+            })
+        });
+        div().size_full().overflow_hidden().children(header)
     }
 }
 

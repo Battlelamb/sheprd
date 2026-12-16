@@ -464,7 +464,8 @@ final class VoiceSession: Identifiable {
 
     private func launch(_ plan: VoicePlan.Workspace) async throws -> Launch? {
         let start = plan.agent.flatMap { model.startChoice(for: $0.name).unattendedStart }
-        guard let computer = plan.computer, let agent = plan.agent, let request = plan.request(start: start) else { return nil }
+        guard let computer = plan.computer, let agent = plan.agent, let raw = plan.request(start: start) else { return nil }
+        let request = raw.withOrigin(.phoneApp(shortcuts: model.shortcuts.hints))
         let created = try await model.fleet.call(computer.id) { client, token in
             try await client.createWorkspace(request, bearer: token)
         }

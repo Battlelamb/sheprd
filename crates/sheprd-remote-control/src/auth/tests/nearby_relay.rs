@@ -46,6 +46,15 @@ fn a_computer_without_relays_offers_none() {
 }
 
 #[test]
+fn a_low_order_tunnel_key_is_not_a_valid_claim_key() {
+    let keys = RelayKeys {
+        dial: encode(&sheprd_relay::client::public(&signing_key(7))),
+        tunnel: encode(&[0; 32]),
+    };
+    assert!(keys.tunnel_key().is_none());
+}
+
+#[test]
 fn the_relay_keys_a_phone_claims_with_are_stored_when_approved() {
     let dir = tempfile::tempdir().unwrap();
     let (mut auth, offer) = open(dir.path());

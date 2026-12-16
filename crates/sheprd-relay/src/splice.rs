@@ -76,8 +76,8 @@ struct Lane<'a> {
 /// side's bytes are charged to its hourly transfer budget.
 pub async fn splice(dialer: Peer, listener: Peer, session: Session) {
     let bounds = session.bounds();
-    let (from_dialer, mut to_dialer) = dialer.split();
-    let (from_listener, mut to_listener) = listener.split();
+    let (mut from_dialer, mut to_dialer) = dialer.split();
+    let (mut from_listener, mut to_listener) = listener.split();
     let last = AtomicU64::new(0);
     let ledger = Ledger::default();
     let started = Instant::now();
@@ -87,7 +87,7 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session) {
     let slow_down = Throttle::new(SLOW);
     let end = {
         let pump_up = pump(
-            from_dialer,
+            &mut from_dialer,
             &mut to_listener,
             Direction::FromDialer,
             Lane {
@@ -101,7 +101,7 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session) {
             bounds.chunk,
         );
         let pump_down = pump(
-            from_listener,
+            &mut from_listener,
             &mut to_dialer,
             Direction::FromListener,
             Lane {
@@ -123,17 +123,17 @@ pub async fn splice(dialer: Peer, listener: Peer, session: Session) {
         }
     };
     settle(&session, &ledger);
-    let _ = tokio::join!(
-        timeout(CLOSE_TIMEOUT, to_dialer.finish(end)),
-        timeout(CLOSE_TIMEOUT, to_listener.finish(end)),
-    );
     session.metrics().ended(end, session.started.elapsed());
+    let _ = tokio::join!(
+        timeout(CLOSE_TIMEOUT, to_dialer.finish(end, from_dialer)),
+        timeout(CLOSE_TIMEOUT, to_listener.finish(end, from_listener)),
+    );
 }
 
 /// Moves bytes from `from` to `to` until either side ends.
 #[allow(clippy::too_many_arguments)]
 async fn pump(
-    mut from: Source,
+    from: &mut Source,
     to: &mut Sink,
     direction: Direction,
     lane: Lane<'_>,
@@ -161,6 +161,7 @@ async fn pump(
                 heard();
                 continue;
             }
+            Next::DecodeError => return End::Protocol,
             Next::Violation => {
                 // Only the side that broke the protocol is counted.
                 let culprit = match direction {
@@ -192,6 +193,9 @@ async fn pump(
             }
         }
         if !to.send(bytes).await {
+            // STOP_SENDING need not mean EOF in the other direction. Keep
+            // polling the opposite pump (and revocation) for the last bytes.
+            tokio::time::sleep(CLOSE_TIMEOUT).await;
             return End::Closed;
         }
         counter.fetch_add(length as u64, Relaxed);

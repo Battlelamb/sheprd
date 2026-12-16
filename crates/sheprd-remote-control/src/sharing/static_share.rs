@@ -104,9 +104,9 @@ pub(crate) fn prepare(
     if json.len() + sealed::OVERHEAD > MAX_STATIC_SNAPSHOT_BYTES {
         return Err(Error::Limit);
     }
-    let secret = SecretBox::new(Box::new(sealed::secret()?));
-    let id = sealed::id(secret.expose_secret());
-    let boxed = sealed::seal(secret.expose_secret(), &json)?;
+    let (secret, boxed) = sealed::seal(&json)?;
+    let id = sealed::id(&secret);
+    let secret = SecretBox::new(Box::new(*secret));
     if boxed.len() > MAX_STATIC_SNAPSHOT_BYTES {
         return Err(Error::Limit);
     }

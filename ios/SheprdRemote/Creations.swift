@@ -126,6 +126,7 @@ extension AppModel {
         _ request: NewWorkspaceRequest, device: String, tabTitle: String, choices: RecentWorkspace.Made? = nil, moves: Int? = nil,
         question: Bool = false, pictures: [Data] = [], openAutomatically: Bool = true, issue: IssueRoute? = nil
     ) async throws -> Bool {
+        let request = request.withOrigin(.phoneApp(shortcuts: shortcuts.hints))
         let accepted: CreationAccepted
         let acknowledged: Bool
         do {

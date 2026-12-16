@@ -113,6 +113,17 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Div, AnyElement) {
+        self.sidebar_worktrees_with_header(indicators, width, false, window, cx)
+    }
+
+    pub(crate) fn sidebar_worktrees_with_header(
+        &self,
+        indicators: Indicators,
+        width: f32,
+        hosted_header: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, AnyElement) {
         let look = layout::for_config(&self.config, self.fill()).fit(width);
         let rows = layout_for(self.config.layout.mode);
         // The row a workspace menu was opened for keeps looking hovered while
@@ -956,6 +967,7 @@ impl SheprdWindow {
                 headed,
                 searchable,
                 tree_search,
+                hosted_header,
                 look,
             },
             spaces,

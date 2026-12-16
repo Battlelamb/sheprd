@@ -225,7 +225,8 @@ fn report_once(core: &Core, terminal: &str, agent: AgentKind, input: &[u8]) -> R
         return Err(Error::Evidence(sessions::Error::TooLarge).into());
     }
     let payload: serde_json::Value = serde_json::from_slice(input)?;
-    let mut selection = selection(agent, &payload)?;
+    let codex_thread = std::env::var("CODEX_THREAD_ID").ok();
+    let mut selection = select_session(agent, &payload, codex_thread.as_deref())?;
     let before = record(core, terminal, agent)?;
     let expected = identity(core, &before)?;
     if sequenced(agent)
@@ -306,9 +307,10 @@ fn report_once(core: &Core, terminal: &str, agent: AgentKind, input: &[u8]) -> R
     Ok(())
 }
 
-fn selection(
+fn select_session(
     agent: AgentKind,
     payload: &serde_json::Value,
+    codex_thread: Option<&str>,
 ) -> Result<Option<sheprd_client::herdr::snapshot::AgentSession>> {
     if matches!(agent, AgentKind::Pi | AgentKind::Omp) {
         return match payload.get("session_path") {
@@ -387,7 +389,7 @@ fn selection(
             .get("transcript_path")
             .and_then(serde_json::Value::as_str)
             .is_none_or(str::is_empty)
-            || std::env::var("CODEX_THREAD_ID").is_ok_and(|inherited| inherited != id))
+            || codex_thread.is_some_and(|inherited| inherited != id))
     {
         return Err(Error::Event.into());
     }

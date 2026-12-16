@@ -6,6 +6,32 @@ mod conversion;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod reporting;
 
+// Fixtures have no inherited thread unless the test supplies one explicitly.
+fn selection(
+    agent: AgentKind,
+    payload: &serde_json::Value,
+) -> Result<Option<sheprd_client::herdr::snapshot::AgentSession>> {
+    select_session(agent, payload, None)
+}
+
+#[test]
+fn only_codex_requires_a_match_with_the_inherited_thread() {
+    let event =
+        json!({"hook_event_name":"SessionStart", "session_id":"exact", "transcript_path":"/log"});
+    assert_eq!(
+        select_session(AgentKind::Codex, &event, Some("exact"))
+            .unwrap()
+            .unwrap()
+            .value,
+        "exact"
+    );
+    assert!(matches!(
+        select_session(AgentKind::Codex, &event, Some("other")),
+        Err(crate::Error::Sessions(Error::Event))
+    ));
+    assert!(select_session(AgentKind::Claude, &event, Some("other")).is_ok());
+}
+
 #[test]
 fn session_events_are_explicit_and_not_prompts() {
     for agent in [AgentKind::Claude, AgentKind::Codex, AgentKind::Copilot] {

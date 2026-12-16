@@ -62,7 +62,7 @@ fn now_secs() -> u64 {
 pub fn events(
     place: Place,
     expires: u64,
-    snapshot: impl Fn() -> String + Send + 'static,
+    snapshot: impl Fn() -> Option<String> + Send + 'static,
 ) -> (impl Stream<Item = Result<Event, Infallible>>, KeepAlive) {
     let mut ticks = tokio::time::interval(INTERVAL);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -72,7 +72,7 @@ pub fn events(
         if now_secs() >= expires {
             return None;
         }
-        let event = Event::default().event("stats").data(snapshot());
+        let event = Event::default().event("stats").data(snapshot()?);
         Some((Ok(event), (ticks, place, snapshot)))
     });
     (events, KeepAlive::default())

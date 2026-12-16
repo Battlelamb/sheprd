@@ -22,7 +22,8 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
         fast_revival_config(),
     );
 
-    let (welcome, mut client) = DaemonClient::connect(&paths.daemon_socket_path(), None).unwrap();
+    let (welcome, mut client) =
+        DaemonClient::connect(&paths.daemon_socket_path().unwrap(), None).unwrap();
     assert_eq!(welcome.boot_id.as_str(), "boot-rpc-1");
     assert_eq!(welcome.seq, 0);
 
@@ -211,7 +212,8 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
     }
 
     // Second subscriber joining with `after_seq = Some(2)` catches up cleanly without gaps.
-    let (w2, mut client2) = DaemonClient::connect(&paths.daemon_socket_path(), Some(2)).unwrap();
+    let (w2, mut client2) =
+        DaemonClient::connect(&paths.daemon_socket_path().unwrap(), Some(2)).unwrap();
     assert_eq!(w2.seq, snapshot_seq);
     let mut caught_up = Vec::new();
     while let Some(ev) = client2.next_event(Duration::from_millis(50)).unwrap() {

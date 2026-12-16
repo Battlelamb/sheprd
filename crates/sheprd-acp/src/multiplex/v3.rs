@@ -300,6 +300,17 @@ impl OutQueue {
         }
     }
 
+    /// Queues `Close` behind any pending `Data` frames for `stream` so the peer
+    /// drains every queued byte before seeing stream closure (avoiding
+    /// post-Close `Data` frames that would trigger `Error::Credit`).
+    fn push_close(&mut self, stream: StreamId, priority: Priority, frame: Frame) {
+        if stream == 0 {
+            self.control.push_back(frame);
+        } else {
+            self.push_data(priority, frame);
+        }
+    }
+
     fn pop_next(&mut self) -> Option<Frame> {
         self.control
             .pop_front()
@@ -324,7 +335,10 @@ impl OutQueue {
         };
         let mut kept = VecDeque::with_capacity(from.len());
         while let Some(frame) = from.pop_front() {
-            if matches!(&frame, Frame::Data { stream: id, .. } if *id == stream) {
+            if matches!(
+                &frame,
+                Frame::Data { stream: id, .. } | Frame::Close { stream: id, .. } if *id == stream
+            ) {
                 to.push_back(frame);
             } else {
                 kept.push_back(frame);
@@ -636,12 +650,14 @@ impl V3Mux {
     }
 
     #[cfg(all(test, unix))]
-    pub(super) fn pop_queued_data_order_for_test(&self) -> Vec<StreamId> {
+    pub(super) fn pop_queued_stream_events_for_test(&self) -> Vec<(StreamId, &'static str)> {
         let mut state = self.shared.lock();
         let mut order = Vec::new();
         while let Some(frame) = state.out.pop_next() {
-            if let Frame::Data { stream, .. } = frame {
-                order.push(stream);
+            match frame {
+                Frame::Data { stream, .. } => order.push((stream, "data")),
+                Frame::Close { stream, .. } => order.push((stream, "close")),
+                _ => {}
             }
         }
         order
@@ -692,10 +708,14 @@ impl V3Stream {
             return;
         };
         if entry.remote.is_none() && state.ended.is_none() {
-            state.out.push_control(Frame::Close {
-                stream: self.id,
-                reason,
-            });
+            state.out.push_close(
+                self.id,
+                entry.priority,
+                Frame::Close {
+                    stream: self.id,
+                    reason,
+                },
+            );
         }
         drop(state);
         self.shared.changed.notify_all();

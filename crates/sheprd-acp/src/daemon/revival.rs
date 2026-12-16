@@ -403,11 +403,19 @@ fn reattach_same_boot_chats(
         if daemon.is_shutting_down() {
             return;
         }
+        let _launch_guard = daemon.claim_chat_launch(chat.thread_id);
+        let already_live = {
+            let state = daemon.lock_state();
+            state.chats.contains_key(&chat.thread_id)
+        };
+        if already_live {
+            continue;
+        }
         match daemon.chat_launcher.probe_and_attach(&chat.endpoint_id) {
             Ok(Some(attached)) => {
                 let pid = attached.pid.or(chat.worker_pid);
                 if let Ok(handshaken) =
-                    ChatWorkerHandle::connect_and_snapshot(chat.thread_id, attached, false)
+                    ChatWorkerHandle::connect_and_snapshot(chat.thread_id, attached, false, None)
                 {
                     let initial_state = handshaken.initial_state;
                     let registered = daemon.register_revived_chat(
@@ -429,6 +437,9 @@ fn reattach_same_boot_chats(
                 }
             }
             Ok(None) | Err(_) => {
+                // Release launch guard before calling `attempt_chat_auto_continue`
+                // which acquires the per-chat launch guard itself.
+                drop(_launch_guard);
                 // Dead worker on the same boot: never auto-continue blocked chats;
                 // bounded single retry for working/queued chats.
                 let needs_continue =
@@ -687,6 +698,10 @@ fn attempt_chat_auto_continue(
     previous_shutdown_kind: ShutdownKind,
     chat_events: &Sender<ChatEvent>,
 ) -> bool {
+    // Coordinate per-chat launch ownership with `WakeChat` BEFORE claiming or
+    // spawning so opening a chat during recovery never races with or stops it.
+    let _launch_guard = daemon.claim_chat_launch(chat.thread_id);
+
     let now = now_unix_ms();
     let turn_id = chat
         .auto_resume_turn_id
@@ -715,31 +730,75 @@ fn attempt_chat_auto_continue(
     }
 
     // Re-read the live record so `auto_resume_turn_id`/`auto_resume_count` stay intact
-    // and we abort cleanly if the user deleted/archived it concurrently.
-    let Some(claimed_record) = ({
+    // and check if `WakeChat` already attached a live worker while we waited.
+    let (claimed_record, existing_live_handle) = {
         let state = daemon.lock_state();
-        state
+        let Some(record) = state
             .store
             .get_chat(&chat.thread_id)
             .ok()
             .flatten()
             .filter(|rec| !rec.archived)
-    }) else {
-        return true;
+        else {
+            return true;
+        };
+        let live = state.chats.get(&chat.thread_id).cloned();
+        (record, live)
     };
+    if let Some(live_handle) = existing_live_handle {
+        // `WakeChat` already launched/attached the live worker before revival ran;
+        // send the RebootContinue prompt + queued prompts directly without killing it!
+        // Include saved handoff history unless the live worker explicitly confirmed
+        // the expected pre-reboot session ID.
+        let confirmed_sid = live_handle.confirmed_session_id();
+        let needs_handoff = match claimed_record.session_id.as_deref() {
+            Some(expected) => confirmed_sid.as_deref() != Some(expected),
+            None => true,
+        };
+        let handoff_ctx = if needs_handoff {
+            build_handoff_fallback(
+                &claimed_record.thread_id,
+                claimed_record.agent,
+                config.threads_dir.as_deref(),
+            )
+        } else {
+            None
+        };
+        let prompt = build_reboot_continue_prompt(
+            previous_shutdown_kind,
+            &claimed_record,
+            handoff_ctx.as_deref(),
+        );
+        let queued_prompts = if claimed_record.queued_prompts.is_empty() {
+            &chat.queued_prompts
+        } else {
+            &claimed_record.queued_prompts
+        };
+        let _ = live_handle.send_prompt(prompt);
+        for queued in queued_prompts {
+            let _ = live_handle.send_prompt(queued.clone());
+        }
+        let boot = current_boot.clone();
+        let _ = daemon.update_revived_chat_if_active(&claimed_record.thread_id, move |rec| {
+            rec.run_state = RunState::Working;
+            rec.last_boot_id = Some(boot);
+            rec.updated_at = now_unix_ms();
+        });
+        return true;
+    }
     daemon.emit_event(EventKind::ChatUpserted(Box::new(claimed_record.clone())));
 
     // Try native resume when `session_id` is available, waiting for a confirmed
-    // session-open result (not just socket accept) so post-Welcome `session/load`
+    // session-open result (and matching session_id) so post-Welcome `session/load`
     // failures also fall back cleanly to saved handoff history.
-    let native_attempt = if claimed_record.session_id.is_some() {
+    let native_attempt = if let Some(expected_sid) = claimed_record.session_id.as_deref() {
         let spec = SpawnChatSpec {
             thread_id: claimed_record.thread_id,
             endpoint_id: claimed_record.endpoint_id.clone(),
             cwd: claimed_record.cwd.clone(),
             agent: claimed_record.agent,
             adapter: claimed_record.adapter,
-            resume_session_id: claimed_record.session_id.clone(),
+            resume_session_id: Some(expected_sid.to_owned()),
             title: claimed_record.title.clone(),
         };
         match daemon.chat_launcher.spawn(&spec) {
@@ -749,6 +808,7 @@ fn attempt_chat_auto_continue(
                     claimed_record.thread_id,
                     attached,
                     true,
+                    Some(expected_sid),
                 ) {
                     Ok(handshaken) if handshaken.open_outcome == SessionOpenOutcome::Opened => {
                         let prompt = build_reboot_continue_prompt(
@@ -760,7 +820,7 @@ fn attempt_chat_auto_continue(
                     }
                     Ok(failed_worker) => {
                         // Native session/load failed after Welcome: stop the failed
-                        // worker before launching the handoff fallback.
+                        // worker and wait for its thread lock to clear before fallback.
                         failed_worker.handle.detach_preserving_worker();
                         daemon
                             .chat_launcher
@@ -816,7 +876,12 @@ fn attempt_chat_auto_continue(
                 return false;
             };
             let pid = attached.pid;
-            match ChatWorkerHandle::connect_and_snapshot(claimed_record.thread_id, attached, true) {
+            match ChatWorkerHandle::connect_and_snapshot(
+                claimed_record.thread_id,
+                attached,
+                true,
+                None,
+            ) {
                 Ok(handshaken) if handshaken.open_outcome == SessionOpenOutcome::Opened => {
                     (handshaken, fallback_endpoint, fallback_prompt)
                 }

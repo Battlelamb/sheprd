@@ -197,7 +197,7 @@ impl ChatLauncher for ProcessChatLauncher {
     fn stop_worker(&self, pid: Option<u32>, _endpoint_id: &EndpointId) {
         #[cfg(unix)]
         if let Some(pid) = pid {
-            let _ = super::lock::send_sigterm(pid);
+            super::lock::stop_process_and_wait(pid, Duration::from_secs(2));
         }
         #[cfg(not(unix))]
         let _ = pid;
@@ -228,6 +228,7 @@ pub(crate) struct ChatWorkerHandle {
     writer: Mutex<BufWriter<Writer>>,
     closer: Closer,
     detached_cleanly: Arc<AtomicBool>,
+    confirmed_session_id: Arc<Mutex<Option<String>>>,
 }
 
 /// Staged observer returned by [`ChatWorkerHandle::connect_and_snapshot`].
@@ -240,6 +241,7 @@ pub(crate) struct ChatObserver {
     reader: BufReader<Reader>,
     tracker: WorkerTracker,
     detached_cleanly: Arc<AtomicBool>,
+    confirmed_session_id: Arc<Mutex<Option<String>>>,
 }
 
 impl ChatObserver {
@@ -251,6 +253,13 @@ impl ChatObserver {
             .spawn(move || {
                 while let Ok(Some(message)) = read_frame::<_, ServerMessage>(&mut self.reader) {
                     if let Some(update) = self.tracker.apply(message) {
+                        if let Some(sid) = &update.session_id {
+                            let mut guard = self
+                                .confirmed_session_id
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            *guard = Some(sid.clone());
+                        }
                         let _ = events.send(ChatEvent::State(Box::new(update)));
                     }
                 }
@@ -276,12 +285,18 @@ impl ChatWorkerHandle {
     /// worker's initial `Snapshot`, and (when `wait_for_open` is `true`) waits
     /// until `Status::Starting` resolves to an opened or failed state.
     ///
+    /// When `expected_session_id` is `Some(id)` and `wait_for_open` is `true`,
+    /// an opened worker whose reported session ID does not match `id` is also
+    /// treated as [`SessionOpenOutcome::Failed`] so revival falls back to saved
+    /// handoff history instead of continuing a blank session.
+    ///
     /// Call [`ChatObserver::start`] only AFTER registering the chat record in
     /// `Store` so the first updates can never be dropped or overwritten.
     pub(crate) fn connect_and_snapshot(
         thread_id: ThreadId,
         attached: AttachedChat,
         wait_for_open: bool,
+        expected_session_id: Option<&str>,
     ) -> Result<HandshakenChat> {
         let (mut reader, writer, closer) = attached.connection.split()?;
         let mut writer = BufWriter::new(writer);
@@ -323,7 +338,7 @@ impl ChatWorkerHandle {
                 CHAT_WELCOME_TIMEOUT
             };
 
-        let open_outcome = loop {
+        let mut open_outcome = loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break if saw_snapshot
@@ -370,21 +385,32 @@ impl ChatWorkerHandle {
             }
         };
 
+        if wait_for_open
+            && open_outcome == SessionOpenOutcome::Opened
+            && let Some(expected) = expected_session_id
+            && tracker.session_id.as_deref() != Some(expected)
+        {
+            open_outcome = SessionOpenOutcome::Failed;
+        }
+
         reader.get_mut().set_timeout(None)?;
         let initial_state = tracker.snapshot_update(None);
 
         let detached_cleanly = Arc::new(AtomicBool::new(false));
+        let confirmed_session_id = Arc::new(Mutex::new(initial_state.session_id.clone()));
         let handle = Arc::new(Self {
             pid: attached.pid,
             writer: Mutex::new(writer),
             closer: closer.try_clone()?,
             detached_cleanly: Arc::clone(&detached_cleanly),
+            confirmed_session_id: Arc::clone(&confirmed_session_id),
         });
         let observer = ChatObserver {
             thread_id,
             reader,
             tracker,
             detached_cleanly,
+            confirmed_session_id,
         };
 
         Ok(HandshakenChat {
@@ -393,6 +419,14 @@ impl ChatWorkerHandle {
             open_outcome,
             observer,
         })
+    }
+
+    /// Returns the most recent session ID explicitly confirmed by this worker.
+    pub(crate) fn confirmed_session_id(&self) -> Option<String> {
+        self.confirmed_session_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub(crate) fn send_command(&self, command: Command) -> Result<CommandId> {

@@ -268,3 +268,38 @@ fn frame_limits_and_malformed_frames_are_rejected() {
     let mut short = Cursor::new([1u8, 0]);
     assert!(read_frame::<_, ClientFrame>(&mut short).is_err());
 }
+
+#[test]
+fn update_terminal_meta_distinguishes_omitted_clear_and_set_label() {
+    let id = TerminalId::new("term-7").unwrap();
+
+    let unchanged = Op::UpdateTerminalMeta {
+        id: id.clone(),
+        boot_policy: Some(BootPolicy::Confirm),
+        label: None,
+    };
+    let unchanged_json = serde_json::to_string(&unchanged).unwrap();
+    assert!(!unchanged_json.contains("\"label\""));
+    assert_eq!(
+        serde_json::from_str::<Op>(&unchanged_json).unwrap(),
+        unchanged
+    );
+
+    let clear = Op::UpdateTerminalMeta {
+        id: id.clone(),
+        boot_policy: None,
+        label: Some(None),
+    };
+    let clear_json = serde_json::to_string(&clear).unwrap();
+    assert!(clear_json.contains("\"label\":null"));
+    assert_eq!(serde_json::from_str::<Op>(&clear_json).unwrap(), clear);
+
+    let set = Op::UpdateTerminalMeta {
+        id,
+        boot_policy: None,
+        label: Some(Some("dev-server".into())),
+    };
+    let set_json = serde_json::to_string(&set).unwrap();
+    assert!(set_json.contains("\"label\":\"dev-server\""));
+    assert_eq!(serde_json::from_str::<Op>(&set_json).unwrap(), set);
+}

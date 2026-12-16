@@ -5,10 +5,12 @@
 //! Windows):
 //!
 //! - `state.db` (+ `-wal` / `-shm`): SQLite WAL database
-//! - `daemon.sock` (Unix) / `\\.\pipe\sheprd-daemon` (Windows): control endpoint
+//! - `daemon.sock` (Unix) / `\\.\pipe\sheprd-daemon-<sid>-<root_hash>` (Windows):
+//!   control endpoint
 //! - `daemon.lock`: single-instance exclusive lock file
 //! - `daemon.json`: runtime daemon info (PID, version, boot ID)
-//! - `ptys/<terminal_id>.sock` (Unix) / `\\.\pipe\sheprd-pty-<id>` (Windows)
+//! - `ptys/<terminal_id>.sock` or `ptys/@<hash>.sock` (Unix) /
+//!   `\\.\pipe\sheprd-pty-<sid>-<root_hash>-<terminal_id>` (Windows)
 //! - `scrollback/<terminal_id>/{a.log,b.log}`: bounded raw-byte ring logs
 
 use std::{
@@ -22,10 +24,14 @@ use sheprd_backend::TerminalId;
 
 use crate::{Error, Result, boot::BootId};
 
-/// Maximum byte length of a terminal ID when used as a socket/directory path
-/// segment (kept conservative so Unix domain socket paths stay well within
-/// `sun_path` limits).
+/// Maximum byte length of a terminal ID when used as a directory or pipe
+/// component.
 pub const MAX_PATH_ID_LEN: usize = 64;
+
+/// Maximum Unix domain socket path length in bytes (excluding trailing NUL).
+/// Chosen to satisfy both macOS/BSD (`sun_path` = 104 bytes) and Linux
+/// (`sun_path` = 108 bytes).
+pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 103;
 
 /// Runtime metadata persisted in `daemon.json` while a daemon holds `daemon.lock`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +77,7 @@ impl DaemonPaths {
         db_path(&self.root)
     }
 
-    pub fn daemon_socket_path(&self) -> PathBuf {
+    pub fn daemon_socket_path(&self) -> Result<PathBuf> {
         daemon_socket_path(&self.root)
     }
 
@@ -140,22 +146,31 @@ pub fn db_path(root: &Path) -> PathBuf {
     root.join("state.db")
 }
 
-/// Control endpoint address for the daemon: `<root>/daemon.sock` on Unix,
-/// `\\.\pipe\sheprd-daemon` on Windows.
-pub fn daemon_socket_path(root: &Path) -> PathBuf {
-    if cfg!(windows) {
-        daemon_socket_path_windows()
-    } else {
+/// Control endpoint address for the daemon:
+/// - Unix: `<root>/daemon.sock` (checked against [`MAX_UNIX_SOCKET_PATH_BYTES`]).
+/// - Windows: `\\.\pipe\sheprd-daemon-<user_sid>-<root_hash>` so separate
+///   Windows users and isolated state roots never collide on one pipe name.
+pub fn daemon_socket_path(root: &Path) -> Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        let sid = sheprd_client::private_endpoint::user_sid()?;
+        Ok(daemon_socket_path_windows(root, &sid))
+    }
+    #[cfg(not(windows))]
+    {
         daemon_socket_path_unix(root)
     }
 }
 
-pub fn daemon_socket_path_unix(root: &Path) -> PathBuf {
-    root.join("daemon.sock")
+pub fn daemon_socket_path_unix(root: &Path) -> Result<PathBuf> {
+    let path = root.join("daemon.sock");
+    check_unix_socket_len(&path)?;
+    Ok(path)
 }
 
-pub fn daemon_socket_path_windows() -> PathBuf {
-    PathBuf::from(r"\\.\pipe\sheprd-daemon")
+pub fn daemon_socket_path_windows(root: &Path, user_sid: &str) -> PathBuf {
+    let root_hash = windows_root_hash(root);
+    PathBuf::from(format!(r"\\.\pipe\sheprd-daemon-{user_sid}-{root_hash}"))
 }
 
 /// Path to the daemon's single-instance lock file (`daemon.lock`).
@@ -173,23 +188,46 @@ pub fn ptys_dir(root: &Path) -> PathBuf {
     root.join("ptys")
 }
 
-/// Endpoint address for a detached PTY holder: `<root>/ptys/<id>.sock` on Unix,
-/// `\\.\pipe\sheprd-pty-<id>` on Windows.
+/// Endpoint address for a detached PTY holder:
+/// - Unix: `<root>/ptys/<id>.sock`, automatically falling back to a stable,
+///   collision-free compact filename `<root>/ptys/@<24-hex>.sock` whenever the
+///   full path would exceed [`MAX_UNIX_SOCKET_PATH_BYTES`].
+/// - Windows: `\\.\pipe\sheprd-pty-<user_sid>-<root_hash>-<id>`.
 pub fn pty_socket_path(root: &Path, terminal_id: &TerminalId) -> Result<PathBuf> {
     let safe_id = validate_path_id(terminal_id.as_str())?;
-    if cfg!(windows) {
-        Ok(pty_socket_path_windows(safe_id))
-    } else {
-        Ok(pty_socket_path_unix(root, safe_id))
+    #[cfg(windows)]
+    {
+        let sid = sheprd_client::private_endpoint::user_sid()?;
+        Ok(pty_socket_path_windows(root, &sid, safe_id))
+    }
+    #[cfg(not(windows))]
+    {
+        pty_socket_path_unix(root, safe_id)
     }
 }
 
-pub fn pty_socket_path_unix(root: &Path, safe_terminal_id: &str) -> PathBuf {
-    ptys_dir(root).join(format!("{safe_terminal_id}.sock"))
+pub fn pty_socket_path_unix(root: &Path, safe_terminal_id: &str) -> Result<PathBuf> {
+    let safe_id = validate_path_id(safe_terminal_id)?;
+    let ptys = ptys_dir(root);
+    let direct = ptys.join(format!("{safe_id}.sock"));
+    if unix_path_byte_len(&direct) <= MAX_UNIX_SOCKET_PATH_BYTES {
+        return Ok(direct);
+    }
+    // `@` is disallowed by `validate_path_id`, so hashed names are disjoint
+    // from direct terminal IDs and keep total socket paths within sun_path.
+    let digest = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, safe_id.as_bytes());
+    let hex = digest.simple().to_string();
+    let short = hex.get(..24).unwrap_or(&hex);
+    let compact = ptys.join(format!("@{short}.sock"));
+    check_unix_socket_len(&compact)?;
+    Ok(compact)
 }
 
-pub fn pty_socket_path_windows(safe_terminal_id: &str) -> PathBuf {
-    PathBuf::from(format!(r"\\.\pipe\sheprd-pty-{safe_terminal_id}"))
+pub fn pty_socket_path_windows(root: &Path, user_sid: &str, safe_terminal_id: &str) -> PathBuf {
+    let root_hash = windows_root_hash(root);
+    PathBuf::from(format!(
+        r"\\.\pipe\sheprd-pty-{user_sid}-{root_hash}-{safe_terminal_id}"
+    ))
 }
 
 /// Parent directory holding per-terminal scrollback ring-log directories.
@@ -252,6 +290,38 @@ pub fn ensure_private_dir(dir: &Path) -> Result<()> {
         Err(error) => return Err(error.into()),
     }
     verify_private_dir(dir)
+}
+
+fn unix_path_byte_len(path: &Path) -> usize {
+    path.as_os_str().as_encoded_bytes().len()
+}
+
+fn check_unix_socket_len(path: &Path) -> Result<()> {
+    let len = unix_path_byte_len(path);
+    if len > MAX_UNIX_SOCKET_PATH_BYTES {
+        return Err(Error::SocketPathTooLong {
+            path: path.to_owned(),
+            len,
+            max: MAX_UNIX_SOCKET_PATH_BYTES,
+        });
+    }
+    Ok(())
+}
+
+/// Stable 64-bit FNV-1a digest of a Windows state root path, normalized across
+/// slash styles, trailing separators, and ASCII case.
+fn windows_root_hash(root: &Path) -> String {
+    let normalized = root
+        .to_string_lossy()
+        .replace('/', r"\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase();
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in normalized.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
 }
 
 #[cfg(unix)]

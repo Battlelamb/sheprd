@@ -42,7 +42,11 @@ pub(crate) fn run() -> Result<()> {
             None => DaemonPaths::discover().map_err(crate::daemon::Error::Core)?,
         };
         crate::daemon::ensure_running(&paths)?;
-        let daemon_socket = Some(paths.daemon_socket_path());
+        let daemon_socket = Some(
+            paths
+                .daemon_socket_path()
+                .map_err(crate::daemon::Error::Core)?,
+        );
         return v3::serve(
             io::stdin(),
             io::stdout(),

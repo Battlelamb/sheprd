@@ -1,5 +1,7 @@
 //! SQLite row decoders for `terminals` and `chats`.
 
+use std::collections::BTreeMap;
+
 use rusqlite::Row;
 use sheprd_backend::{ResumeCommand, TerminalId};
 use sheprd_chat_protocol::{Agent, EndpointId, thread::ThreadId};
@@ -12,7 +14,7 @@ use crate::{
 
 pub(super) const TERMINAL_COLUMNS: &str = "id, workspace_id, label, cwd, argv_json, env_json, \
     cols, rows, title, osc7577_json, boot_policy, run_state, last_boot_id, holder_pid, \
-    exit_code, updated_at, closed";
+    exit_code, updated_at, closed, labels_json";
 
 pub(super) const CHAT_COLUMNS: &str = "thread_id, endpoint_id, workspace_id, cwd, agent, \
     adapter, session_id, title, run_state, blocked_reason, last_tool, auto_continue, \
@@ -37,6 +39,7 @@ pub(super) struct RawTerminalRow {
     exit_code: Option<i64>,
     updated_at: i64,
     closed: i64,
+    labels_json: String,
 }
 
 impl RawTerminalRow {
@@ -59,6 +62,7 @@ impl RawTerminalRow {
             exit_code: row.get(14)?,
             updated_at: row.get(15)?,
             closed: row.get(16)?,
+            labels_json: row.get(17)?,
         })
     }
 
@@ -66,6 +70,7 @@ impl RawTerminalRow {
         let id = TerminalId::new(self.id)?;
         let argv: Vec<String> = serde_json::from_str(&self.argv_json)?;
         let env: Vec<(String, String)> = serde_json::from_str(&self.env_json)?;
+        let labels: BTreeMap<String, String> = serde_json::from_str(&self.labels_json)?;
         let cols = u16::try_from(self.cols).map_err(|_| Error::InvalidState {
             field: "cols",
             value: self.cols.to_string(),
@@ -105,6 +110,7 @@ impl RawTerminalRow {
             id,
             workspace_id: self.workspace_id,
             label: self.label,
+            labels,
             cwd: self.cwd,
             argv,
             env,

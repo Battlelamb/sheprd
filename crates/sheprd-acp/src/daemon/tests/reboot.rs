@@ -17,6 +17,7 @@ fn make_terminal(id: &str, boot: &str, policy: BootPolicy, argv: Vec<&str>) -> T
         id: TerminalId::new(id).unwrap(),
         workspace_id: Some("ws1".to_owned()),
         label: Some(id.to_owned()),
+        labels: Default::default(),
         cwd: "/workspace/app".to_owned(),
         argv: argv.into_iter().map(str::to_owned).collect(),
         env: Vec::new(),

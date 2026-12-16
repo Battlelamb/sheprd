@@ -302,10 +302,8 @@ impl MuxV3Child {
             child: Mutex::new(Some(child)),
         }
     }
-}
 
-impl Drop for MuxV3Child {
-    fn drop(&mut self) {
+    fn terminate(&self) {
         if let Some(mut child) = self
             .child
             .lock()
@@ -316,6 +314,17 @@ impl Drop for MuxV3Child {
             let _ = child.wait();
         }
     }
+}
+
+impl Drop for MuxV3Child {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
+
+#[derive(Clone)]
+struct MuxV3Worker {
+    shared: Arc<Shared>,
 }
 
 /// Client side of a `sheprd-acp multiplex` v3 connection.
@@ -382,22 +391,37 @@ impl MuxV3Client {
             _child: child,
         };
 
-        let sender = client.clone();
-        thread::Builder::new()
+        let sender = MuxV3Worker {
+            shared: Arc::clone(&shared),
+        };
+        if let Err(err) = thread::Builder::new()
             .name("sheprd-daemon-mux3-out".into())
             .spawn(move || {
                 let _ = sender.send_loop(writer);
-                sender.shutdown();
-            })?;
+                sender.end(End::Clean);
+            })
+        {
+            client.shutdown();
+            return Err(err.into());
+        }
 
-        let receiver = client.clone();
-        thread::Builder::new()
+        let receiver = MuxV3Worker {
+            shared: Arc::clone(&shared),
+        };
+        if let Err(err) = thread::Builder::new()
             .name("sheprd-daemon-mux3-in".into())
             .spawn(move || {
                 let _ = receiver.receive_loop(reader);
-            })?;
+            })
+        {
+            client.shutdown();
+            return Err(err.into());
+        }
 
-        client.wait_hello(hello_timeout)?;
+        if let Err(err) = client.wait_hello(hello_timeout) {
+            client.shutdown();
+            return Err(err);
+        }
         Ok(client)
     }
 
@@ -439,9 +463,16 @@ impl MuxV3Client {
         self.shared.lock().ended.is_none()
     }
 
-    /// Closes the multiplexed connection cleanly.
+    /// Closes the multiplexed connection cleanly and terminates any owned child.
     pub fn shutdown(&self) {
-        self.end(End::Clean);
+        let mut state = self.shared.lock();
+        state.ended.get_or_insert(End::Clean);
+        state.out.clear();
+        drop(state);
+        self.shared.changed.notify_all();
+        if let Some(child) = &self._child {
+            child.terminate();
+        }
     }
 
     fn wait_hello(&self, timeout: Duration) -> Result<Hello> {
@@ -461,7 +492,9 @@ impl MuxV3Client {
             state = self.shared.wait_for(state, left);
         }
     }
+}
 
+impl MuxV3Worker {
     fn send_loop(&self, mut writer: impl Write) -> std::result::Result<(), MuxError> {
         let mut bytes = Vec::new();
         loop {

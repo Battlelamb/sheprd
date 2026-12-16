@@ -118,6 +118,7 @@ fn daemon_snapshot_projects_terminals_and_chats_for_notifications() {
             id: TerminalId::new("sheprd-t1").unwrap(),
             workspace_id: None,
             label: Some("build".to_owned()),
+            labels: Default::default(),
             cwd: "/code/api".to_owned(),
             argv: Vec::new(),
             env: Vec::new(),

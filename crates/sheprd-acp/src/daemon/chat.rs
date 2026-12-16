@@ -44,6 +44,7 @@ pub(crate) struct SpawnChatSpec {
     pub agent: Agent,
     pub adapter: u32,
     pub resume_session_id: Option<String>,
+    pub continue_from: Option<String>,
     #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub title: Option<String>,
 }
@@ -120,6 +121,10 @@ impl ChatLauncher for ProcessChatLauncher {
                 .arg(session_id)
                 .arg("--thread")
                 .arg(spec.thread_id.to_string());
+        } else if let Some(continue_from) = &spec.continue_from {
+            command
+                .arg(chat_thread::continuation::OPTION)
+                .arg(continue_from);
         }
         command.arg(spec.agent.name());
         detach_process_group(&mut command);

@@ -84,6 +84,7 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
         rows: 40,
         boot_policy: BootPolicy::AutoRestart,
         label: Some("dev".to_owned()),
+        labels: Default::default(),
     };
     let spawn_r1 = client.call_with_id(spawn_cmd, spawn_op.clone()).unwrap();
     let spawn_r2 = client.call_with_id(spawn_cmd, spawn_op).unwrap();
@@ -162,6 +163,8 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
         auto_accept: true,
         prompt: Some("hello agent".to_owned()),
         title: Some("First chat".to_owned()),
+        resume_session_id: None,
+        continue_from: None,
     };
     let chat_r1 = client.call_with_id(chat_cmd, create_chat.clone()).unwrap();
     let chat_r2 = client.call_with_id(chat_cmd, create_chat).unwrap();
@@ -300,6 +303,7 @@ fn single_instance_lock_rejects_second_daemon_and_capture_falls_back_to_ring_log
                 id: term_id.clone(),
                 workspace_id: None,
                 label: None,
+                labels: Default::default(),
                 cwd: "/tmp".to_owned(),
                 argv: Vec::new(),
                 env: Vec::new(),

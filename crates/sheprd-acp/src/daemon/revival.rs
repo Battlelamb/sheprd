@@ -686,6 +686,7 @@ fn attempt_chat_auto_continue(
         agent: claimed_record.agent,
         adapter: claimed_record.adapter,
         resume_session_id: claimed_record.session_id.clone(),
+        continue_from: None,
         title: claimed_record.title.clone(),
     };
 

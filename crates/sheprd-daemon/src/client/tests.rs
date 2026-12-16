@@ -87,6 +87,17 @@ fn spawn_fake_holder(
             ring_seq: initial_scrollback.len() as u64,
         };
         let _ = write_hello(&mut writer, &hello);
+        // Simulate live output racing ahead of ReadScrollback (already present
+        // in initial_scrollback); the client must discard it and not duplicate.
+        if !initial_scrollback.is_empty() {
+            let _ = write_to_daemon(
+                &mut writer,
+                &HolderToDaemon::Output {
+                    seq: initial_scrollback.len() as u64,
+                    bytes: initial_scrollback.clone(),
+                },
+            );
+        }
 
         let mut seq = initial_scrollback.len() as u64;
         while !stop_bg.load(Ordering::Acquire) {
@@ -288,6 +299,7 @@ fn spawn_fake_daemon(paths: DaemonPaths, initial_scrollback: Vec<u8>) -> FakeDae
                             rows,
                             boot_policy,
                             label,
+                            labels,
                         } => {
                             let id = TerminalId::new(format!(
                                 "sheprd-{}",
@@ -306,6 +318,7 @@ fn spawn_fake_daemon(paths: DaemonPaths, initial_scrollback: Vec<u8>) -> FakeDae
                                 id,
                                 workspace_id,
                                 label,
+                                labels,
                                 cwd,
                                 argv,
                                 env,
@@ -328,6 +341,23 @@ fn spawn_fake_daemon(paths: DaemonPaths, initial_scrollback: Vec<u8>) -> FakeDae
                                 kind: EventKind::TerminalUpserted(Box::new(record.clone())),
                             });
                             Ok(ReplyBody::Terminal(Box::new(record)))
+                        }
+                        Op::ResizeTerminal { id, cols, rows } => {
+                            let mut guard = state.lock().unwrap();
+                            if let Some(rec) = guard.2.iter_mut().find(|t| t.id == id) {
+                                rec.cols = cols;
+                                rec.rows = rows;
+                                let cloned = rec.clone();
+                                drop(guard);
+                                let s = seq.fetch_add(1, Ordering::AcqRel) + 1;
+                                broadcast(Event {
+                                    seq: s,
+                                    kind: EventKind::TerminalUpserted(Box::new(cloned.clone())),
+                                });
+                                Ok(ReplyBody::Terminal(Box::new(cloned)))
+                            } else {
+                                Err(RpcError::new(RpcErrorCode::NotFound, "missing"))
+                            }
                         }
                         Op::KillTerminal { id } => {
                             let mut guard = state.lock().unwrap();
@@ -425,9 +455,10 @@ fn sheprd_backend_lifecycle_watch_terminal_and_spaces() {
     let (initial_terminals, mut changes) = backend.watch().unwrap();
     assert!(initial_terminals.is_empty());
 
-    // 3. Spawn terminal with workspace label.
+    // 3. Spawn terminal with workspace + custom tracking labels.
     let mut labels = BTreeMap::new();
     labels.insert(WORKSPACE_LABEL.to_owned(), "ws-1".to_owned());
+    labels.insert("sheprd.archive".to_owned(), "/tmp/wt".to_owned());
     let spawned = backend
         .spawn(&Spawn {
             argv: Vec::new(),
@@ -442,6 +473,10 @@ fn sheprd_backend_lifecycle_watch_terminal_and_spaces() {
     assert_eq!(
         spawned.labels.get(WORKSPACE_LABEL).map(String::as_str),
         Some("ws-1")
+    );
+    assert_eq!(
+        spawned.labels.get("sheprd.archive").map(String::as_str),
+        Some("/tmp/wt")
     );
     assert_eq!(spawned.name.as_deref(), Some("main"));
 
@@ -489,33 +524,58 @@ fn sheprd_backend_lifecycle_watch_terminal_and_spaces() {
         "expected surface update after scrollback/input"
     );
 
-    // History text query returns sanitized scrollback + echoed input.
+    // History text query returns sanitized scrollback (once, not duplicated
+    // by the pre-scrollback live Output frame) + echoed input.
     let answer = terminal.history(&History::Text).unwrap();
     match answer {
         HistoryAnswer::Text(text) => {
-            assert!(
-                text.contains("restored line") || text.contains("hello"),
-                "unexpected history text: {text:?}"
+            assert_eq!(
+                text.matches("restored line").count(),
+                1,
+                "pre-scrollback live output must not duplicate replay: {text:?}"
             );
         }
         other => panic!("expected HistoryAnswer::Text, got {other:?}"),
     }
 
-    // Check holder received Resize with computed pixel dimensions (100*8=800, 30*16=480).
-    let holder_cmds = daemon.holders.lock().unwrap()[0]
-        .received
-        .lock()
-        .unwrap()
-        .clone();
-    assert!(holder_cmds.iter().any(|cmd| matches!(
-        cmd,
-        DaemonToHolder::Resize {
-            cols: 100,
-            rows: 30,
-            pixel_w: 800,
-            pixel_h: 480
+    // Active resize must keep daemon's persisted TerminalRecord size current for mirrors.
+    let listed = backend.client().list_state().unwrap();
+    let rec = listed
+        .terminals
+        .iter()
+        .find(|t| t.id == spawned.id)
+        .unwrap();
+    assert_eq!((rec.cols, rec.rows), (100, 30));
+
+    // Wait for holder thread to receive Resize with computed pixel dimensions (100*8=800, 30*16=480).
+    let mut saw_pixel_resize = false;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        let holder_cmds = daemon.holders.lock().unwrap()[0]
+            .received
+            .lock()
+            .unwrap()
+            .clone();
+        if holder_cmds.iter().any(|cmd| {
+            matches!(
+                cmd,
+                DaemonToHolder::Resize {
+                    cols: 100,
+                    rows: 30,
+                    pixel_w: 800,
+                    pixel_h: 480
+                }
+            )
+        }) {
+            saw_pixel_resize = true;
+            break;
         }
-    )));
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        saw_pixel_resize,
+        "expected holder to receive pixel-aware Resize(100x30, 800x480)"
+    );
 
     // Trigger exit via fake holder ("exit").
     terminal
@@ -532,13 +592,22 @@ fn sheprd_backend_lifecycle_watch_terminal_and_spaces() {
     }
     assert!(saw_exit, "expected SurfaceUpdate::Ended");
 
-    // 5. Kill terminal and verify WatchBackend emits Change::Removed.
+    // 5. Kill terminal and verify WatchBackend emits Change::Removed
+    // (preceded by the resize Upsert event emitted when terminal.resize() ran).
     backend.kill(&spawned.id).unwrap();
-    let removed = changes.next(Duration::from_secs(2)).unwrap();
-    assert!(removed.iter().any(|change| matches!(
-        change,
-        Change::Removed(id) if id == &spawned.id
-    )));
+    let mut saw_removed = false;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        let batch = changes.next(Duration::from_millis(200)).unwrap();
+        if batch
+            .iter()
+            .any(|change| matches!(change, Change::Removed(id) if id == &spawned.id))
+        {
+            saw_removed = true;
+            break;
+        }
+    }
+    assert!(saw_removed, "expected Change::Removed for killed terminal");
     assert!(backend.terminals().unwrap().is_empty());
 
     // Keep unused imports clean in test.
@@ -553,6 +622,7 @@ fn terminal_and_chat_run_state_mappings() {
         id: TerminalId::new("sheprd-abc123").unwrap(),
         workspace_id: Some("ws-9".to_owned()),
         label: Some("dev".to_owned()),
+        labels: BTreeMap::from([("sheprd.archive".to_owned(), "/wt/archive".to_owned())]),
         cwd: "/repo".to_owned(),
         argv: Vec::new(),
         env: Vec::new(),
@@ -577,6 +647,10 @@ fn terminal_and_chat_run_state_mappings() {
     assert_eq!(
         info.labels.get(WORKSPACE_LABEL).map(String::as_str),
         Some("ws-9")
+    );
+    assert_eq!(
+        info.labels.get("sheprd.archive").map(String::as_str),
+        Some("/wt/archive")
     );
 
     rec.run_state = RunState::Exited;
@@ -604,5 +678,75 @@ fn terminal_and_chat_run_state_mappings() {
     assert_eq!(
         chat_run_state_to_agent_status(RunState::Exited),
         AgentStatus::Done
+    );
+}
+
+#[test]
+fn reset_seq_preserves_newer_queued_events() {
+    let dir = short_tempdir();
+    let paths = DaemonPaths::from_root(dir.path().join("d"));
+    let _daemon = spawn_fake_daemon(paths.clone(), Vec::new());
+    let client = DaemonClient::connect_local(
+        paths,
+        ConnectOptions {
+            client: ClientKind::Gui,
+            auto_start: false,
+            ..ConnectOptions::default()
+        },
+    )
+    .unwrap();
+
+    let (snap, mut sub) = client.subscribe().unwrap();
+    assert_eq!(snap.seq, 0);
+
+    // Emit two events: seq 1 and seq 2.
+    let _ = client
+        .spaces_edit(&[Edit::KeepWorkspace(Workspace {
+            id: "ws-a".to_owned(),
+            label: "A".to_owned(),
+            custom: true,
+            cwd: "/tmp/a".to_owned(),
+        })])
+        .unwrap();
+    let _ = client
+        .spaces_edit(&[Edit::KeepWorkspace(Workspace {
+            id: "ws-b".to_owned(),
+            label: "B".to_owned(),
+            custom: true,
+            cwd: "/tmp/b".to_owned(),
+        })])
+        .unwrap();
+
+    // Give the reader thread a moment to enqueue both events.
+    thread::sleep(Duration::from_millis(50));
+
+    // Resetting to seq 1 must keep seq 2 in the queue rather than draining it.
+    sub.reset_seq(1);
+    let batch = sub.next_batch(Duration::from_secs(2)).unwrap();
+    match batch {
+        super::daemon_client::SubscriptionBatch::Events(events) => {
+            assert!(
+                events.iter().any(|ev| ev.seq == 2),
+                "expected seq 2 to survive reset_seq(1), got {events:?}"
+            );
+            assert!(events.iter().all(|ev| ev.seq > 1));
+        }
+        super::daemon_client::SubscriptionBatch::Missed => panic!("unexpected Missed"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mux_v3_hello_timeout_terminates_stalled_child() {
+    let mut cmd = sheprd_client::new_command("/bin/sh");
+    cmd.args(["-c", "sleep 30"]);
+    let started = Instant::now();
+    let err = super::MuxV3Client::spawn_command(cmd, Duration::from_millis(80))
+        .err()
+        .expect("silent child must time out on hello");
+    assert!(matches!(err, crate::Error::Mux(_)));
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "hello timeout cleanup should kill and reap child promptly"
     );
 }

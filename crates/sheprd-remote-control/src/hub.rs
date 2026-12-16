@@ -413,12 +413,15 @@ impl Hub {
             .ok_or(Error::UnknownWorkspace)?
             .cwd
             .clone();
-        if sheprd::is_workspace(workspace) || sheprd::preferred() {
+        if sheprd::is_workspace(workspace) {
             let cwd = cwd.unwrap_or(&folder).to_owned();
             let workspace = workspace.to_owned();
-            return tokio::task::spawn_blocking(move || sheprd::open_chat(agent, &workspace, &cwd))
-                .await
-                .map_err(|_| Error::NotConnected)?;
+            let continuation = launcher.continuation.take();
+            return tokio::task::spawn_blocking(move || {
+                sheprd::open_chat(agent, &workspace, &cwd, continuation)
+            })
+            .await
+            .map_err(|_| Error::NotConnected)?;
         }
         #[cfg(feature = "tmux")]
         if self.wants_tmux(Some(workspace)).await {
@@ -503,7 +506,7 @@ impl Hub {
         if sessions::in_wsl(workspace) {
             return Ok(None);
         }
-        if sheprd::is_workspace(workspace) || sheprd::preferred() {
+        if sheprd::is_workspace(workspace) {
             let cwd = self
                 .layout()
                 .workspace(workspace)

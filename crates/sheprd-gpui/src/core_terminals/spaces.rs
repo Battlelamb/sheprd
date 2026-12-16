@@ -476,15 +476,30 @@ fn run_sheprd(sheprd: &SheprdBackend, job: Job) -> Outcome {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpacesKind {
+    Core,
+    Sheprd,
+}
+
 enum SpacesTarget {
     Core(CoreBackend),
     Sheprd(SheprdBackend),
 }
 
-/// Each core's sync, and the answer on its way.
+impl SpacesTarget {
+    const fn kind(&self) -> SpacesKind {
+        match self {
+            Self::Core(_) => SpacesKind::Core,
+            Self::Sheprd(_) => SpacesKind::Sheprd,
+        }
+    }
+}
+
+/// Each core's sync, which daemon owns it, and the answer on its way.
 #[derive(Default)]
 pub(crate) struct Shared {
-    hosts: HashMap<Host, (CoreSync, Option<Receiver<Outcome>>)>,
+    hosts: HashMap<Host, (SpacesKind, CoreSync, Option<Receiver<Outcome>>)>,
 }
 
 impl Global for Shared {}
@@ -494,7 +509,7 @@ impl Shared {
     pub(crate) fn blocks_adoption(cx: &App, host: &Host, terminal: &TerminalId) -> bool {
         cx.try_global::<Self>()
             .and_then(|shared| shared.hosts.get(host))
-            .is_some_and(|(sync, _)| sync.blocks_adoption(terminal))
+            .is_some_and(|(_, sync, _)| sync.blocks_adoption(terminal))
     }
 }
 
@@ -547,8 +562,14 @@ impl SheprdWindow {
         let now = Instant::now();
         let mut changed = false;
         for (host, scope, backend) in hosts {
-            let (mut sync, mut pending) = (cx.global_mut::<Shared>().hosts.remove(&host))
-                .unwrap_or_else(|| (CoreSync::new(scope.clone()), None));
+            let kind = backend.kind();
+            let (mut sync, mut pending) = match cx.global_mut::<Shared>().hosts.remove(&host) {
+                Some((prev_kind, sync, pending)) if prev_kind == kind => (sync, pending),
+                // Switching between herdr-core and sheprd-acp daemon resets
+                // the baseline and drops any in-flight request from the old
+                // daemon so separate documents/version counters never collide.
+                _ => (CoreSync::new(scope.clone()), None),
+            };
             // Another window's local scope syncs this core already.
             if sync.scope == scope {
                 let finished = match pending.as_ref().map(Receiver::try_recv) {
@@ -588,7 +609,7 @@ impl SheprdWindow {
             }
             cx.global_mut::<Shared>()
                 .hosts
-                .insert(host, (sync, pending));
+                .insert(host, (kind, sync, pending));
         }
         if changed {
             self.sync_core_views(cx);

@@ -72,7 +72,9 @@ fn a_closed_phone_workspace_cannot_be_readopted_from_stale_terminal_labels(
     };
     cx.update(|_, cx| {
         let mut shared = Shared::default();
-        shared.hosts.insert(Host::Local, (sync, None));
+        shared
+            .hosts
+            .insert(Host::Local, (super::super::SpacesKind::Core, sync, None));
         cx.set_global(shared);
         cx.set_global(store);
         view.update(cx, |view, cx| {

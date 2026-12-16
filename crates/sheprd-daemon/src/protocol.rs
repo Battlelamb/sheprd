@@ -5,6 +5,7 @@
 //! delegating frame encoding and decoding directly to `sheprd_chat_protocol`.
 
 use std::{
+    collections::BTreeMap,
     fmt,
     io::{Read, Write},
     str::FromStr,
@@ -278,6 +279,8 @@ pub enum Op {
         boot_policy: BootPolicy,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        labels: BTreeMap<String, String>,
     },
     KillTerminal {
         id: TerminalId,
@@ -309,6 +312,10 @@ pub enum Op {
         prompt: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        continue_from: Option<String>,
     },
     WakeChat {
         thread_id: ThreadId,
@@ -465,6 +472,8 @@ pub struct TerminalRecord {
     pub workspace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
     pub cwd: String,
     #[serde(default)]
     pub argv: Vec<String>,

@@ -10,6 +10,7 @@ fn sample_terminal(id: &str, boot: Option<&str>, closed: bool) -> TerminalRecord
         id: TerminalId::new(id).unwrap(),
         workspace_id: Some("space-1".into()),
         label: Some(format!("label-{id}")),
+        labels: std::collections::BTreeMap::from([("sheprd.archive".into(), "/repo/wt".into())]),
         cwd: "/work/repo".into(),
         argv: vec!["zsh".into()],
         env: vec![("TERM".into(), "xterm-256color".into())],

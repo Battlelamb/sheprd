@@ -773,16 +773,22 @@ impl SheprdWindow {
             *group = self.active_group();
         }
         let host = self.purpose_host(&purpose);
-        let backend = choice.unwrap_or_else(|| match &purpose {
+        let mut backend = choice.unwrap_or_else(|| match &purpose {
             Purpose::Tab { .. } => self.config.terminal_backend,
             Purpose::Split { at, .. } => TerminalBackend::owner(at),
         });
-        if backend == TerminalBackend::Sheprd {
-            if host == Host::Local {
-                self.core_terminals
-                    .sheprd_hub
-                    .ensure_connected(self.config.herdr_2_scrollback);
+        if backend == TerminalBackend::Sheprd && host != Host::Local {
+            if choice.is_some() {
+                tracing::warn!("Remote Sheprd daemon terminal starts are not supported yet");
+                return false;
             }
+            // Remote tabs fall back to herdr-core when the local default is Sheprd.
+            backend = TerminalBackend::Core;
+        }
+        if backend == TerminalBackend::Sheprd {
+            self.core_terminals
+                .sheprd_hub
+                .ensure_connected(self.config.herdr_2_scrollback);
         } else if backend != TerminalBackend::Tmux {
             let Some(hub) = self.core_hub(&host) else {
                 return false;

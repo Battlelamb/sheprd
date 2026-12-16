@@ -14,6 +14,7 @@ fn sample_record() -> TerminalRecord {
         id: TerminalId::new("term-1").unwrap(),
         workspace_id: Some("ws-1".to_owned()),
         label: Some("dev".to_owned()),
+        labels: Default::default(),
         cwd: "/work/app".to_owned(),
         argv: vec!["npm".to_owned(), "run".to_owned(), "dev".to_owned()],
         env: vec![("NODE_ENV".to_owned(), "development".to_owned())],

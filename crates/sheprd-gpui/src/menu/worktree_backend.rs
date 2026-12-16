@@ -76,7 +76,11 @@ impl SheprdWindow {
                     TmuxState::Unknown => installed.is_none_or(|found| found.tmux),
                     TmuxState::Unavailable | TmuxState::Unsupported => false,
                 });
-        let sheprd = !checking && serves(Backend::SHEPRD);
+        let sheprd = !checking
+            && serves(Backend::SHEPRD)
+            && installed.is_none_or(|found| found.sheprd)
+            && (self.config.terminal_backend == TerminalBackend::Sheprd
+                || self.core_terminals.sheprd_connected(&Host::Local));
         let t3 = !checking
             && self.config.features.acp_chats
             && installed.is_none_or(|found| found.t3)

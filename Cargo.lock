@@ -12261,6 +12261,7 @@ dependencies = [
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-daemon",
  "sheprd-remote-control",
  "sheprd-tmux",
  "sheprd-usage",

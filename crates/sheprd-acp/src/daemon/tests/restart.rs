@@ -34,6 +34,7 @@ fn same_boot_daemon_crash_and_restart_reattaches_live_holders_and_chats_with_zer
             rows: 30,
             boot_policy: BootPolicy::Shell,
             label: Some("main-shell".to_owned()),
+            labels: Default::default(),
         })
         .unwrap();
     let ReplyBody::Terminal(term) = term_reply.result.unwrap() else {
@@ -50,6 +51,8 @@ fn same_boot_daemon_crash_and_restart_reattaches_live_holders_and_chats_with_zer
             auto_accept: false,
             prompt: Some("implement feature".to_owned()),
             title: Some("Active chat".to_owned()),
+            resume_session_id: None,
+            continue_from: None,
         })
         .unwrap();
     let ReplyBody::Chat(chat_rec) = chat_reply.result.unwrap() else {
@@ -140,6 +143,7 @@ fn graceful_shutdown_stamps_store_fast_without_killing_detached_processes() {
             rows: 24,
             boot_policy: BootPolicy::Shell,
             label: None,
+            labels: Default::default(),
         })
         .unwrap()
         .result
@@ -157,6 +161,8 @@ fn graceful_shutdown_stamps_store_fast_without_killing_detached_processes() {
             auto_accept: false,
             prompt: None,
             title: None,
+            resume_session_id: None,
+            continue_from: None,
         })
         .unwrap()
         .result

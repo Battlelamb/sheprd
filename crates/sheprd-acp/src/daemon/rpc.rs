@@ -1,6 +1,6 @@
 //! Stream 0 RPC dispatch with strict idempotency via SQLite `command_receipts`.
 
-use std::result::Result as StdResult;
+use std::{collections::BTreeMap, result::Result as StdResult};
 
 use sheprd_daemon::{
     protocol::{
@@ -73,6 +73,7 @@ impl SharedDaemon {
                 rows,
                 boot_policy,
                 label,
+                labels,
             } => (
                 self.op_spawn_terminal(
                     workspace_id.clone(),
@@ -83,6 +84,7 @@ impl SharedDaemon {
                     *rows,
                     *boot_policy,
                     label.clone(),
+                    labels.clone(),
                 ),
                 false,
             ),
@@ -113,6 +115,8 @@ impl SharedDaemon {
                 auto_accept,
                 prompt,
                 title,
+                resume_session_id,
+                continue_from,
             } => (
                 self.op_create_chat(
                     workspace_id.clone(),
@@ -123,6 +127,8 @@ impl SharedDaemon {
                     *auto_accept,
                     prompt.clone(),
                     title.clone(),
+                    resume_session_id.clone(),
+                    continue_from.clone(),
                 ),
                 false,
             ),
@@ -218,6 +224,7 @@ impl SharedDaemon {
         rows: u16,
         boot_policy: BootPolicy,
         label: Option<String>,
+        labels: BTreeMap<String, String>,
     ) -> StdResult<ReplyBody, RpcError> {
         if cwd.trim().is_empty() || cols == 0 || rows == 0 {
             return Err(RpcError::new(
@@ -259,6 +266,7 @@ impl SharedDaemon {
             id: terminal_id,
             workspace_id,
             label,
+            labels,
             cwd,
             argv,
             env,
@@ -452,6 +460,8 @@ impl SharedDaemon {
         auto_accept: bool,
         prompt: Option<String>,
         title: Option<String>,
+        resume_session_id: Option<String>,
+        continue_from: Option<String>,
     ) -> StdResult<ReplyBody, RpcError> {
         if cwd.trim().is_empty() {
             return Err(RpcError::new(
@@ -467,7 +477,8 @@ impl SharedDaemon {
             cwd: cwd.clone(),
             agent,
             adapter: 0,
-            resume_session_id: None,
+            resume_session_id: resume_session_id.clone(),
+            continue_from,
             title: title.clone(),
         };
         let attached = self
@@ -492,7 +503,7 @@ impl SharedDaemon {
             cwd,
             agent,
             adapter: 0,
-            session_id: None,
+            session_id: resume_session_id,
             title,
             run_state,
             blocked_reason: None,
@@ -532,6 +543,7 @@ impl SharedDaemon {
             agent: record.agent,
             adapter: record.adapter,
             resume_session_id: record.session_id.clone(),
+            continue_from: None,
             title: record.title.clone(),
         };
         let attached = self

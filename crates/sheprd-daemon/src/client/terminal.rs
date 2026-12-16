@@ -58,8 +58,11 @@ pub struct SheprdTerminal {
     ended: bool,
     disconnected: bool,
     pending_exit: Option<Exit>,
+    awaiting_scrollback: bool,
     scrollback_buf: Vec<u8>,
-    sizing: Option<(DaemonClient, TerminalId, Instant)>,
+    client: DaemonClient,
+    id: TerminalId,
+    last_size_check: Instant,
 }
 
 impl SheprdTerminal {
@@ -96,6 +99,9 @@ impl SheprdTerminal {
             },
         )?;
         if role == Role::Active {
+            // Keep the daemon's recorded terminal dimensions current so
+            // observer mirrors never revert back to the initial spawn size.
+            let _ = client.resize_terminal(id, size.cols(), size.rows());
             write_to_holder(
                 &mut writer,
                 &DaemonToHolder::Resize {
@@ -154,8 +160,11 @@ impl SheprdTerminal {
             ended: false,
             disconnected: false,
             pending_exit: None,
+            awaiting_scrollback: true,
             scrollback_buf: Vec::new(),
-            sizing: (role == Role::Observer).then(|| (client.clone(), id.clone(), Instant::now())),
+            client: client.clone(),
+            id: id.clone(),
+            last_size_check: Instant::now(),
         })
     }
 
@@ -169,18 +178,15 @@ impl SheprdTerminal {
     }
 
     fn follow_size(&mut self) {
-        let Some((client, id, checked)) = &mut self.sizing else {
-            return;
-        };
-        if checked.elapsed() < SIZE_CHECK {
+        if self.role != Role::Observer || self.last_size_check.elapsed() < SIZE_CHECK {
             return;
         }
-        *checked = Instant::now();
-        let size = client.list_state().ok().and_then(|state| {
+        self.last_size_check = Instant::now();
+        let size = self.client.list_state().ok().and_then(|state| {
             state
                 .terminals
                 .iter()
-                .find(|record| record.id == *id)
+                .find(|record| record.id == self.id)
                 .and_then(|record| Size::new(record.cols, record.rows).ok())
         });
         if let Some(size) = size
@@ -199,6 +205,7 @@ impl SheprdTerminal {
                     self.scrollback_buf.extend_from_slice(&bytes[..take]);
                 }
                 if eof {
+                    self.awaiting_scrollback = false;
                     let replay = std::mem::take(&mut self.scrollback_buf);
                     if !replay.is_empty() {
                         let sanitized = sanitize_replay(&replay);
@@ -207,7 +214,13 @@ impl SheprdTerminal {
                 }
             }
             ReaderMsg::Output(bytes) => {
-                self.emulator.feed(&bytes);
+                // `pty-holder` appends every `Output` to its ring-log on its
+                // single event loop before servicing `ReadScrollback`, so any
+                // live `Output` frames arriving before `ScrollbackChunk` EOF
+                // are already contained in the replay.
+                if !self.awaiting_scrollback {
+                    self.emulator.feed(&bytes);
+                }
             }
             ReaderMsg::Exited { code, signal } => {
                 self.ended = true;
@@ -284,6 +297,11 @@ impl sheprd_backend::Terminal for SheprdTerminal {
         }
         let pixel_w = size.cols().saturating_mul(self.cell_w);
         let pixel_h = size.rows().saturating_mul(self.cell_h);
+        // Update daemon's persisted size record first so observer mirrors see
+        // the new dimensions, then apply pixel-aware resize directly on holder.
+        let _ = self
+            .client
+            .resize_terminal(&self.id, size.cols(), size.rows());
         self.send_holder(&DaemonToHolder::Resize {
             cols: size.cols(),
             rows: size.rows(),

@@ -1,6 +1,6 @@
 //! `sheprd-acp daemon` as a `sheprd_backend::{Backend, WatchBackend}`.
 
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use sheprd_backend::{
     AgentStatus, Change, Exit, Role, RunState as BackendRunState, Size, Spawn, TerminalId,
@@ -108,6 +108,7 @@ impl sheprd_backend::Backend for SheprdBackend {
             rows: DEFAULT_ROWS,
             boot_policy: BootPolicy::Shell,
             label: spawn.name.clone(),
+            labels: spawn.labels.clone(),
         })?;
         Ok(record_to_terminal_info(&record))
     }
@@ -188,7 +189,7 @@ impl sheprd_backend::Changes for SheprdChanges {
 
 /// Converts a daemon [`TerminalRecord`] into a [`TerminalInfo`].
 pub fn record_to_terminal_info(record: &TerminalRecord) -> TerminalInfo {
-    let mut labels = BTreeMap::new();
+    let mut labels = record.labels.clone();
     if let Some(workspace_id) = &record.workspace_id {
         labels.insert(WORKSPACE_LABEL.to_owned(), workspace_id.clone());
     }

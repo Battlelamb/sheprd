@@ -1,8 +1,10 @@
 //! Native `sheprd-acp daemon` terminals, chats, and shared `Spaces` for
 //! paired phones and web clients (`TerminalBackend::Sheprd`).
 
+mod screen;
+
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::{
         Arc,
@@ -23,7 +25,6 @@ use sheprd_daemon::{
     },
     paths::DaemonPaths,
     protocol::{BootPolicy, ChatRecord, StateSnapshot, TerminalRecord},
-    scrollback::sanitize_replay,
 };
 use sheprd_session::spaces::{Edit, Workspace as SpaceWorkspace};
 use tokio::sync::watch;
@@ -31,13 +32,13 @@ use tokio::sync::watch;
 use super::{
     ApiMethod, ChatRow as Chat, CreatedWorkspace, Error, Hub, Layout, Result,
     Terminal as LayoutTerminal, TerminalPane, Workspace, core,
+    launcher::Continuation,
     layout::{MAX_CHATS, SHEPRD_UNLISTED},
     new_workspace::{Landing, NewWorkspace},
 };
 
 const DRAIN: Duration = Duration::from_millis(250);
 const PENDING_SIZES: usize = 4;
-const CAPTURE_BYTES: usize = 256 * 1024;
 const PANE_PREFIX: &str = "sheprd:";
 const CHAT_PANE_PREFIX: &str = "sheprd:chat:";
 const TAB_PREFIX: &str = "sheprd-tab:";
@@ -418,32 +419,18 @@ fn raw_workspace_id(workspace: &str) -> Option<String> {
     }
 }
 
-/// Encodes a phone/Herdr key name into PTY bytes.
-pub(super) fn encode_key(name: &str) -> Option<&'static [u8]> {
-    Some(match name {
-        "Enter" | "Return" => b"\r",
-        "Tab" => b"\t",
-        "Escape" | "Esc" => b"\x1b",
-        "Backspace" | "BSpace" => b"\x7f",
-        "Space" => b" ",
-        "Up" => b"\x1b[A",
-        "Down" => b"\x1b[B",
-        "Right" => b"\x1b[C",
-        "Left" => b"\x1b[D",
-        "Home" => b"\x1b[H",
-        "End" => b"\x1b[F",
-        "PageUp" | "PPage" => b"\x1b[5~",
-        "PageDown" | "NPage" => b"\x1b[6~",
-        "C-c" | "Ctrl+C" => b"\x03",
-        "C-d" | "Ctrl+D" => b"\x04",
-        "C-z" | "Ctrl+Z" => b"\x1a",
-        "C-l" | "Ctrl+L" => b"\x0c",
-        _ => return None,
-    })
-}
-
-pub(super) fn open_chat(agent: Agent, workspace: &str, cwd: &str) -> Result<String> {
+pub(super) fn open_chat(
+    agent: Agent,
+    workspace: &str,
+    cwd: &str,
+    continuation: Option<Continuation>,
+) -> Result<String> {
     let client = connect_client(true)?;
+    let (resume_session_id, continue_from) = match continuation {
+        Some(Continuation::Resume(session)) => (Some(session), None),
+        Some(Continuation::New(id)) => (None, Some(id.to_string())),
+        None => (None, None),
+    };
     let record: ChatRecord = client.create_chat(CreateChatRequest {
         workspace_id: raw_workspace_id(workspace),
         cwd: cwd.to_owned(),
@@ -453,6 +440,8 @@ pub(super) fn open_chat(agent: Agent, workspace: &str, cwd: &str) -> Result<Stri
         auto_accept: false,
         prompt: None,
         title: None,
+        resume_session_id,
+        continue_from,
     })?;
     Ok(format!("{CHAT_PANE_PREFIX}{}", record.thread_id))
 }
@@ -468,6 +457,7 @@ pub(super) fn open_shell(workspace: &str, cwd: &str) -> Result<String> {
         rows: 24,
         boot_policy: BootPolicy::Shell,
         label: None,
+        labels: BTreeMap::new(),
     })?;
     Ok(format!("{PANE_PREFIX}{}", record.id.as_str()))
 }
@@ -487,12 +477,12 @@ pub(super) fn create_workspace_sync(
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "Sheprd".to_owned());
-    let _ = client.spaces_edit(&[Edit::KeepWorkspace(SpaceWorkspace {
+    client.spaces_edit(&[Edit::KeepWorkspace(SpaceWorkspace {
         id: ws_id.clone(),
         label,
         custom: new.title.is_some(),
         cwd: new.cwd.to_owned(),
-    })]);
+    })])?;
     let pane = match landing {
         Landing::Chat(agent, _) => {
             let chat = client.create_chat(CreateChatRequest {
@@ -504,6 +494,8 @@ pub(super) fn create_workspace_sync(
                 auto_accept: false,
                 prompt: None,
                 title: new.title.map(str::to_owned),
+                resume_session_id: None,
+                continue_from: None,
             })?;
             format!("{CHAT_PANE_PREFIX}{}", chat.thread_id)
         }
@@ -521,6 +513,7 @@ pub(super) fn create_workspace_sync(
                 rows: 24,
                 boot_policy: BootPolicy::Shell,
                 label: new.title.map(str::to_owned),
+                labels: BTreeMap::new(),
             })?;
             format!("{PANE_PREFIX}{}", term.id.as_str())
         }
@@ -547,73 +540,14 @@ impl Hub {
 fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value> {
     let client = connect_client(false)?;
     match method {
-        ApiMethod::PaneRead => {
-            let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
-            let id = parse_terminal_pane(pane)?;
-            let raw = client.capture_terminal(&id, Some(CAPTURE_BYTES))?;
-            let sanitized = sanitize_replay(&raw);
-            let text = String::from_utf8_lossy(&sanitized).into_owned();
-            let lines = text.lines().count();
-            Ok(json!({
-                "read": {
-                    "text": text,
-                    "history": lines,
-                    "scroll": 0,
-                    "lines": lines,
-                }
-            }))
-        }
-        ApiMethod::PaneSendKeys => {
-            let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
-            let id = parse_terminal_pane(pane)?;
-            let keys = params["keys"].as_array().ok_or(Error::Response)?;
-            let mut bytes = Vec::new();
-            for key in keys {
-                let name = key.as_str().ok_or(Error::Response)?;
-                if let Some(encoded) = encode_key(name) {
-                    bytes.extend_from_slice(encoded);
-                } else {
-                    bytes.extend_from_slice(name.as_bytes());
-                }
-            }
-            if !bytes.is_empty() {
-                client.send_terminal_input(&id, bytes)?;
-            }
-            Ok(json!({}))
-        }
-        ApiMethod::PaneSendText => {
-            let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
-            let id = parse_terminal_pane(pane)?;
-            let text = params["text"].as_str().ok_or(Error::Response)?;
-            client.send_terminal_input(&id, text.as_bytes().to_vec())?;
-            Ok(json!({}))
-        }
-        ApiMethod::PaneSendInput => {
-            let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
-            let id = parse_terminal_pane(pane)?;
-            let mut bytes = Vec::new();
-            if let Some(text) = params["text"].as_str() {
-                bytes.extend_from_slice(text.as_bytes());
-            }
-            if let Some(keys) = params["keys"].as_array() {
-                for key in keys {
-                    if let Some(name) = key.as_str() {
-                        if let Some(encoded) = encode_key(name) {
-                            bytes.extend_from_slice(encoded);
-                        } else {
-                            bytes.extend_from_slice(name.as_bytes());
-                        }
-                    }
-                }
-            }
-            if !bytes.is_empty() {
-                client.send_terminal_input(&id, bytes)?;
-            }
-            Ok(json!({}))
-        }
+        ApiMethod::PaneRead
+        | ApiMethod::PaneSendKeys
+        | ApiMethod::PaneSendText
+        | ApiMethod::PaneSendInput => screen::call(&client, method, params),
         ApiMethod::PaneClose => {
             let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
             let id = parse_terminal_pane(pane)?;
+            screen::evict(&id);
             client.kill_terminal(&id)?;
             Ok(json!({}))
         }
@@ -631,6 +565,7 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
                 return Err(Error::UnknownChat);
             }
             for id in ids {
+                screen::evict(&id);
                 client.kill_terminal(&id)?;
             }
             Ok(json!({}))
@@ -670,6 +605,7 @@ mod tests {
                 id: tid,
                 workspace_id: Some("w1".to_owned()),
                 label: Some("dev".to_owned()),
+                labels: BTreeMap::new(),
                 cwd: "/repo/app".to_owned(),
                 argv: Vec::new(),
                 env: Vec::new(),
@@ -722,10 +658,56 @@ mod tests {
     }
 
     #[test]
-    fn encodes_common_terminal_keys() {
-        assert_eq!(encode_key("Enter"), Some(&b"\r"[..]));
-        assert_eq!(encode_key("C-c"), Some(&b"\x03"[..]));
-        assert_eq!(encode_key("Up"), Some(&b"\x1b[A"[..]));
-        assert_eq!(encode_key("unknown-key"), None);
+    fn encodes_phone_and_legacy_terminal_keys_and_bracketed_paste() {
+        let mut emu = sheprd_terminal::Emulator::new(Size::new(80, 24).unwrap(), 100);
+        assert_eq!(
+            emu.encode(&screen::parse_key_event("enter").unwrap()),
+            b"\r"
+        );
+        assert_eq!(
+            emu.encode(&screen::parse_key_event("Enter").unwrap()),
+            b"\r"
+        );
+        assert_eq!(
+            emu.encode(&screen::parse_key_event("ctrl+c").unwrap()),
+            b"\x03"
+        );
+        assert_eq!(
+            emu.encode(&screen::parse_key_event("C-c").unwrap()),
+            b"\x03"
+        );
+        assert_eq!(
+            emu.encode(&screen::parse_key_event("up").unwrap()),
+            b"\x1b[A"
+        );
+        assert_eq!(
+            emu.encode(&screen::parse_key_event("f5").unwrap()),
+            b"\x1b[15~"
+        );
+        assert!(screen::parse_key_event("unknown-key").is_err());
+
+        // Enable bracketed paste mode (?2004h) and verify Paste wraps text.
+        emu.feed(b"\x1b[?2004h");
+        assert_eq!(
+            emu.encode(&sheprd_backend::ClientPaneInputEvent::Paste(
+                "echo hi\n".to_owned()
+            )),
+            b"\x1b[200~echo hi\n\x1b[201~"
+        );
+    }
+
+    #[test]
+    fn emulator_screen_read_honors_scroll_since_and_recent() {
+        let mut emu = sheprd_terminal::Emulator::new(Size::new(40, 4).unwrap(), 100);
+        let mut lines = core::lines::Lines::default();
+        for i in 1..=10 {
+            let line = format!("line-{i}\r\n");
+            lines.pushed(core::screen::feed(&mut emu, line.as_bytes()));
+        }
+        let scrolled = core::screen::read(&mut emu, &json!({"scroll": 3}), &lines);
+        assert_eq!(scrolled["read"]["scroll"], 3);
+        assert!(scrolled["read"]["history"].as_u64().unwrap() >= 3);
+        let recent = core::screen::read(&mut emu, &json!({"source": "recent", "lines": 5}), &lines);
+        assert!(recent["read"]["text"].as_str().unwrap().contains("line-10"));
     }
 }

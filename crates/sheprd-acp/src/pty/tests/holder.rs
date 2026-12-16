@@ -30,6 +30,7 @@ fn in_process_holder_roundtrip_via_pty_holder_client() {
         cwd,
         detach: false,
         env: Vec::new(),
+        restore_banner: Some("── restored after reboot ──".to_owned()),
         rows: 24,
         scrollback_dir,
         session_helper: None,

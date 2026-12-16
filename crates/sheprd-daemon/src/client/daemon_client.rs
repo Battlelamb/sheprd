@@ -1,7 +1,7 @@
 //! Blocking Stream 0 RPC + sequenced event client for `sheprd-acp daemon`.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::{BufReader, BufWriter, Write},
     path::PathBuf,
     sync::{
@@ -75,6 +75,7 @@ pub struct SpawnTerminalRequest {
     pub rows: u16,
     pub boot_policy: BootPolicy,
     pub label: Option<String>,
+    pub labels: BTreeMap<String, String>,
 }
 
 /// Parameters for [`DaemonClient::create_chat`].
@@ -88,6 +89,8 @@ pub struct CreateChatRequest {
     pub auto_accept: bool,
     pub prompt: Option<String>,
     pub title: Option<String>,
+    pub resume_session_id: Option<String>,
+    pub continue_from: Option<String>,
 }
 
 struct SubscriberSlot {
@@ -369,6 +372,7 @@ impl DaemonClient {
             rows: req.rows,
             boot_policy: req.boot_policy,
             label: req.label,
+            labels: req.labels,
         })? {
             ReplyBody::Terminal(record) => Ok(*record),
             _ => Err(Error::UnexpectedReply),
@@ -439,6 +443,8 @@ impl DaemonClient {
             auto_accept: req.auto_accept,
             prompt: req.prompt,
             title: req.title,
+            resume_session_id: req.resume_session_id,
+            continue_from: req.continue_from,
         })? {
             ReplyBody::Chat(record) => Ok(*record),
             _ => Err(Error::UnexpectedReply),
@@ -560,8 +566,9 @@ impl DaemonSubscription {
     }
 
     pub(crate) fn reset_seq(&mut self, seq: u64) {
+        // Keep queued events above `seq` so changes arriving during resync are
+        // not lost; `next_batch` skips any buffered events at or below `seq`.
         self.last_seq = seq;
-        while self.rx.try_recv().is_ok() {}
     }
 
     /// Waits at most `timeout` for the next sequenced events, draining any

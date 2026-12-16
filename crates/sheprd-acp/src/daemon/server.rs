@@ -689,7 +689,7 @@ fn accept_loop(listener: Listener, daemon: Arc<SharedDaemon>) {
 
 fn serve_client(connection: Connection, daemon: Arc<SharedDaemon>) -> Result<()> {
     let (mut reader, writer, closer) = connection.split()?;
-    reader.set_timeout(Some(HELLO_TIMEOUT))?;
+    super::pty::set_read_timeout(&mut reader, Some(HELLO_TIMEOUT))?;
     let mut reader = BufReader::new(reader);
     let mut writer = BufWriter::new(writer);
 
@@ -705,7 +705,7 @@ fn serve_client(connection: Connection, daemon: Arc<SharedDaemon>) -> Result<()>
             },
         ));
     }
-    reader.get_mut().set_timeout(None)?;
+    super::pty::set_read_timeout(reader.get_mut(), None)?;
 
     let (sub_id, welcome_seq, event_rx) = {
         let mut state = daemon.lock_state();

@@ -59,18 +59,37 @@ impl AttachedHolder {
     /// Splits `connection` and reads the initial [`HolderHello`].
     pub(crate) fn from_connection(connection: Connection) -> Result<Self> {
         let (mut reader, writer, closer) = connection.split()?;
-        reader.set_timeout(Some(HOLDER_HELLO_TIMEOUT))?;
+        set_read_timeout(&mut reader, Some(HOLDER_HELLO_TIMEOUT))?;
         let mut reader = BufReader::new(reader);
         let hello = read_hello(&mut reader)
             .map_err(Error::Core)?
             .ok_or_else(|| Error::HolderProtocol("holder closed before HolderHello".to_owned()))?;
-        reader.get_mut().set_timeout(None)?;
+        set_read_timeout(reader.get_mut(), None)?;
         Ok(Self {
             hello,
             reader,
             writer: BufWriter::new(writer),
             closer,
         })
+    }
+}
+
+/// Applies or clears a read timeout on a private-endpoint reader.
+///
+/// On macOS/BSD, `setsockopt(SO_RCVTIMEO)` returns `EINVAL` (`InvalidInput`)
+/// once the peer has already closed a Unix domain socket — even when buffered
+/// frames (such as `HolderHello` + `Exited` from a short-lived command) are
+/// still waiting to be read. Because reads on a peer-closed socket cannot block
+/// indefinitely, `InvalidInput` is treated as a no-op so trailing frames are
+/// never lost.
+pub(crate) fn set_read_timeout(
+    reader: &mut sheprd_client::private_endpoint::Reader,
+    timeout: Option<Duration>,
+) -> io::Result<()> {
+    match reader.set_timeout(timeout) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        Err(error) => Err(error),
     }
 }
 

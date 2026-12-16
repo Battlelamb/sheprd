@@ -32,7 +32,7 @@ use sheprd_daemon::protocol::{ChatRecord, RunState, ThreadId};
 
 use super::{
     Error, Result,
-    pty::{is_endpoint_unavailable, is_pipe_busy, spawn_detached},
+    pty::{is_endpoint_unavailable, is_pipe_busy, set_read_timeout, spawn_detached},
     server::ShutdownSignal,
 };
 
@@ -402,10 +402,10 @@ impl HandshakenChat {
                     "timed out waiting for chat worker Ack".to_owned(),
                 ));
             }
-            self.observer.reader.get_mut().set_timeout(Some(left))?;
+            set_read_timeout(self.observer.reader.get_mut(), Some(left))?;
             match read_frame::<_, ServerMessage>(&mut self.observer.reader) {
                 Ok(Some(ServerMessage::Ack { id, rejected })) if id == cmd_id => {
-                    self.observer.reader.get_mut().set_timeout(None)?;
+                    set_read_timeout(self.observer.reader.get_mut(), None)?;
                     return Ok(rejected);
                 }
                 Ok(Some(message)) => {
@@ -475,7 +475,7 @@ impl ChatWorkerHandle {
         };
         write_frame(&mut writer, &hello)?;
 
-        reader.set_timeout(Some(CHAT_WELCOME_TIMEOUT))?;
+        set_read_timeout(&mut reader, Some(CHAT_WELCOME_TIMEOUT))?;
         let mut reader = BufReader::new(reader);
         match read_frame::<_, ServerMessage>(&mut reader)? {
             Some(ServerMessage::Welcome { .. }) => {}
@@ -555,7 +555,7 @@ impl ChatWorkerHandle {
             open_outcome = SessionOpenOutcome::Failed;
         }
 
-        reader.get_mut().set_timeout(None)?;
+        set_read_timeout(reader.get_mut(), None)?;
         let initial_state = tracker.snapshot_update(None);
 
         let connection_id = NEXT_CHAT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);

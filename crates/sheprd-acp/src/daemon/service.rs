@@ -68,7 +68,7 @@ impl DaemonClient {
             after_seq,
         });
         write_frame(&mut writer, &hello).map_err(Error::Core)?;
-        reader.set_timeout(Some(Duration::from_secs(5)))?;
+        super::pty::set_read_timeout(&mut reader, Some(Duration::from_secs(5)))?;
         let mut reader = BufReader::new(reader);
         let welcome = match read_frame::<_, ServerFrame>(&mut reader).map_err(Error::Core)? {
             Some(ServerFrame::Welcome(welcome)) => welcome,
@@ -78,7 +78,7 @@ impl DaemonClient {
                 ));
             }
         };
-        reader.get_mut().set_timeout(None)?;
+        super::pty::set_read_timeout(reader.get_mut(), None)?;
         Ok((
             welcome,
             Self {

@@ -118,6 +118,16 @@ impl CoreTerminals {
         self.hub_of(host)?.backend()
     }
 
+    pub(super) fn sheprd_backend_of(
+        &self,
+        host: &Host,
+    ) -> Option<&sheprd_daemon::client::SheprdBackend> {
+        match host {
+            Host::Local => self.sheprd_hub.backend(),
+            Host::Remote(_) => None,
+        }
+    }
+
     /// Whether `host`'s core is connected now.
     pub(crate) fn answers(&self, host: &Host) -> bool {
         #[cfg(feature = "rex")]
@@ -125,6 +135,7 @@ impl CoreTerminals {
         #[cfg(not(feature = "rex"))]
         let rex = false;
         self.backend_of(host).is_some()
+            || self.sheprd_backend_of(host).is_some()
             || self.infos_of(host).is_some_and(Infos::tmux_available)
             || rex
     }
@@ -133,7 +144,9 @@ impl CoreTerminals {
     /// lost backend's last list may name agents that have since stopped, so
     /// none is reported until it answers again.
     pub(crate) fn reported(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
-        if terminal.is_tmux() {
+        if terminal.is_sheprd() {
+            self.sheprd_backend_of(host)?;
+        } else if terminal.is_tmux() {
             self.infos_of(host)?.tmux_available().then_some(())?;
         } else if terminal.is_rex() {
             #[cfg(feature = "rex")]
@@ -465,10 +478,14 @@ impl CoreTerminals {
                 .then(|| self.backend_of(&host).cloned())
                 .flatten()
                 .map(super::provider::Provider::Core);
+            let sheprd = listed
+                .then(|| self.sheprd_backend_of(&host).cloned())
+                .flatten()
+                .map(super::provider::Provider::Sheprd);
             let tmux = poll_tmux.then(|| self.tmux_on(&host, 0)).flatten();
             let has_tmux = tmux.is_some();
             if let Some(infos) = self.infos_of_mut(&host) {
-                changed |= infos.poll(core, tmux, now);
+                changed |= infos.poll(core, tmux, sheprd, now);
                 if !has_tmux {
                     changed |= infos.clear_tmux_available();
                 }
@@ -503,7 +520,11 @@ impl CoreTerminals {
     /// Whether a terminal waits for `host`'s core to connect.
     pub(super) fn waits_on(&self, host: &Host) -> bool {
         self.wanted.iter().any(|wanted| {
-            &wanted.host == host && wanted.backend != crate::config::TerminalBackend::Tmux
+            &wanted.host == host
+                && !matches!(
+                    wanted.backend,
+                    crate::config::TerminalBackend::Tmux | crate::config::TerminalBackend::Sheprd
+                )
         })
     }
 
@@ -650,6 +671,42 @@ impl SheprdWindow {
             }
         }
         let scrollback = self.config.herdr_2_scrollback;
+        let wants_sheprd = self.config.terminal_backend == crate::config::TerminalBackend::Sheprd
+            || self.core_terminals.wanted.iter().any(|w| {
+                w.host == Host::Local && w.backend == crate::config::TerminalBackend::Sheprd
+            })
+            || self.core_terminals.tabs.values().any(|shown| {
+                shown.host == Host::Local
+                    && shown
+                        .panes
+                        .terminals()
+                        .into_iter()
+                        .any(TerminalId::is_sheprd)
+            });
+        self.core_terminals.sheprd_hub.set_scrollback(scrollback);
+        if wants_sheprd {
+            self.core_terminals.sheprd_hub.ensure_connected(scrollback);
+        }
+        if self.core_terminals.sheprd_hub.poll() {
+            changed = true;
+            if let Some(error) = self.core_terminals.sheprd_hub.unavailable_error() {
+                let (here, others) = std::mem::take(&mut self.core_terminals.wanted)
+                    .into_iter()
+                    .partition::<VecDeque<_>, _>(|wanted| {
+                    wanted.host == Host::Local
+                        && wanted.backend == crate::config::TerminalBackend::Sheprd
+                });
+                self.core_terminals.wanted = others;
+                for wanted in &here {
+                    if let Some(tx) = &wanted.notify {
+                        let _ = tx.send(Err(error.to_string()));
+                    }
+                }
+                if let Some(wanted) = here.into_iter().next() {
+                    self.core_unavailable(wanted.purpose, &error, window, cx);
+                }
+            }
+        }
         for host in self.core_terminals.hosts() {
             let Some(hub) = self.core_terminals.hub_of_mut(&host) else {
                 continue;
@@ -673,7 +730,12 @@ impl SheprdWindow {
                 let (here, others) = std::mem::take(&mut self.core_terminals.wanted)
                     .into_iter()
                     .partition::<VecDeque<_>, _>(|wanted| {
-                    wanted.host == host && wanted.backend != crate::config::TerminalBackend::Tmux
+                    wanted.host == host
+                        && !matches!(
+                            wanted.backend,
+                            crate::config::TerminalBackend::Tmux
+                                | crate::config::TerminalBackend::Sheprd
+                        )
                 });
                 self.core_terminals.wanted = others;
                 for wanted in &here {

@@ -413,6 +413,7 @@ settings-tabs-terminal-backend = 터미널 백엔드
 settings-tabs-backend-herdr = Herdr 1
 settings-tabs-backend-core = Herdr 2
 settings-tabs-backend-tmux = tmux
+settings-tabs-backend-sheprd = Sheprd
 settings-section-voice = 음성
 settings-section-mcp = MCP
 settings-lead-mcp = 도구를 한 번 연결해 여러 에이전트에서 쓰세요. 신뢰하는 서버만 공유하세요.

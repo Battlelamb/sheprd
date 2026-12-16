@@ -37,6 +37,7 @@ use crate::{
 use gpui::{App, Context, Global};
 use sheprd_backend::TerminalId;
 use sheprd_core_client::{Core, CoreBackend};
+use sheprd_daemon::client::SheprdBackend;
 use sheprd_session::spaces::{Adopted, Edit, Spaces};
 use std::{
     collections::{HashMap, HashSet},
@@ -419,6 +420,67 @@ pub(crate) fn run(core: &Core, job: Job) -> Outcome {
     }
 }
 
+/// Runs `job` against `sheprd-acp daemon` via [`SheprdBackend`]. Blocking: on a worker thread only.
+fn run_sheprd(sheprd: &SheprdBackend, job: Job) -> Outcome {
+    let map_err = |error: sheprd_daemon::Error| match error {
+        sheprd_daemon::Error::Spaces(err) => sheprd_core_client::Error::Spaces(err),
+        other => sheprd_core_client::Error::Io(std::io::Error::other(other.to_string())),
+    };
+    match job {
+        Job::Read => sheprd
+            .spaces_get()
+            .map(|(spaces, version)| Answer {
+                adopted: None,
+                reset: false,
+                spaces,
+                version,
+            })
+            .map_err(map_err),
+        Job::Update(edits) => sheprd
+            .spaces_edit(&edits)
+            .map(|(spaces, version)| Answer {
+                adopted: None,
+                reset: false,
+                spaces,
+                version,
+            })
+            .map_err(map_err),
+        Job::Migrate(offer) => {
+            let (mut current, version) = sheprd.spaces_get().map_err(map_err)?;
+            let (offer, reset) = offer.at(version);
+            if !current.writable() {
+                return Ok(Answer {
+                    adopted: None,
+                    reset,
+                    spaces: current,
+                    version,
+                });
+            }
+            let before = View::of(&current);
+            let adopted =
+                migrate(&mut current, &offer).map_err(sheprd_core_client::Error::Spaces)?;
+            let after = View::of(&current);
+            let edits = diff::edits(&before, &after);
+            let (spaces, version) = if edits.is_empty() {
+                (current, version)
+            } else {
+                sheprd.spaces_edit(&edits).map_err(map_err)?
+            };
+            Ok(Answer {
+                adopted: Some(adopted),
+                reset,
+                spaces,
+                version,
+            })
+        }
+    }
+}
+
+enum SpacesTarget {
+    Core(CoreBackend),
+    Sheprd(SheprdBackend),
+}
+
 /// Each core's sync, and the answer on its way.
 #[derive(Default)]
 pub(crate) struct Shared {
@@ -443,14 +505,37 @@ impl SheprdWindow {
         let local = self
             .core_host()
             .map(|index| crate::browser::scope(&self.endpoints[index]));
-        let hosts: Vec<(Host, Scope, CoreBackend)> = (self.core_terminals.hosts().into_iter())
+        let prefer_sheprd = self.config.terminal_backend == crate::config::TerminalBackend::Sheprd;
+        let hosts: Vec<(Host, Scope, SpacesTarget)> = (self.core_terminals.hosts().into_iter())
             .filter_map(|host| {
-                let backend = self.core_terminals.backend_of(&host)?.clone();
+                let target = if prefer_sheprd {
+                    self.core_terminals
+                        .sheprd_backend_of(&host)
+                        .cloned()
+                        .map(SpacesTarget::Sheprd)
+                        .or_else(|| {
+                            self.core_terminals
+                                .backend_of(&host)
+                                .cloned()
+                                .map(SpacesTarget::Core)
+                        })?
+                } else {
+                    self.core_terminals
+                        .backend_of(&host)
+                        .cloned()
+                        .map(SpacesTarget::Core)
+                        .or_else(|| {
+                            self.core_terminals
+                                .sheprd_backend_of(&host)
+                                .cloned()
+                                .map(SpacesTarget::Sheprd)
+                        })?
+                };
                 let scope = match &host {
                     Host::Local => local.clone()?,
                     Host::Remote(scope) => scope.clone(),
                 };
-                Some((host, scope, backend))
+                Some((host, scope, target))
             })
             .collect();
         if hosts.is_empty() || !cx.has_global::<Store>() {
@@ -513,13 +598,17 @@ impl SheprdWindow {
 }
 
 /// Runs `job` on a worker thread of its own, as the window's other
-/// herdr-core calls do.
-fn send(backend: CoreBackend, job: Job) -> Option<Receiver<Outcome>> {
+/// backend calls do.
+fn send(target: SpacesTarget, job: Job) -> Option<Receiver<Outcome>> {
     let (answer, answered) = sync_channel(1);
     let started = std::thread::Builder::new()
         .name("herdr-core-spaces".into())
         .spawn(move || {
-            let _ = answer.send(run(backend.core(), job));
+            let outcome = match target {
+                SpacesTarget::Core(backend) => run(backend.core(), job),
+                SpacesTarget::Sheprd(sheprd) => run_sheprd(&sheprd, job),
+            };
+            let _ = answer.send(outcome);
         });
     match started {
         Ok(_) => Some(answered),

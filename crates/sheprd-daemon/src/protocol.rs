@@ -13,7 +13,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 pub use sheprd_backend::{ResumeCommand, TerminalId};
 pub use sheprd_chat_protocol::{Agent, ClientKind, CommandId, EndpointId, thread::ThreadId};
-pub use sheprd_session::spaces::{Edit, Spaces};
+pub use sheprd_session::spaces::{Edit, Spaces, Workspace};
 
 use crate::{Error, Result, boot::BootId};
 

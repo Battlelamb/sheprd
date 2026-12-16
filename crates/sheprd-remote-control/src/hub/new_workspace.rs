@@ -112,12 +112,16 @@ impl Hub {
             let installed = |name| search && super::wake::find(name, login.as_deref()).is_some();
             let core = active || installed(sheprd_core_client::PROGRAM);
             let tmux = cfg!(feature = "tmux") && installed("tmux");
+            let sheprd = program || super::sheprd::socket_present();
             let mut offered = Vec::new();
             if core {
                 offered.push(Backend::CORE);
             }
             if herdr {
                 offered.push(Backend::HERDR);
+            }
+            if sheprd {
+                offered.push(Backend::SHEPRD);
             }
             if tmux {
                 offered.push(Backend::TMUX);
@@ -191,6 +195,29 @@ impl Hub {
         // host preference. Never start a different daemon on a failed choice.
         if let Some(chosen) = backend.filter(|choice| *choice != Backend::HERDR) {
             let new = new.in_checkout();
+            if chosen == Backend::SHEPRD {
+                let cwd = new.cwd.to_owned();
+                let title = new.title.map(str::to_owned);
+                let agent = new.agent;
+                let shell = new.shell;
+                let landing = landing.clone();
+                return tokio::task::spawn_blocking(move || {
+                    let req = NewWorkspace {
+                        agent,
+                        base: None,
+                        branch: None,
+                        checkout: None,
+                        cwd: &cwd,
+                        separate: false,
+                        session: None,
+                        shell,
+                        title: title.as_deref(),
+                    };
+                    super::sheprd::create_workspace_sync(&req, &landing)
+                })
+                .await
+                .map_err(|_| Error::NotConnected)?;
+            }
             #[cfg(feature = "tmux")]
             if chosen == Backend::TMUX || (chosen == Backend::T3 && self.wants_tmux(None).await) {
                 return self.tmux_workspace(new, &landing).await;

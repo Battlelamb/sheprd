@@ -59,6 +59,9 @@ impl SheprdWindow {
             Backend::T3 if self.config.terminal_backend == TerminalBackend::Tmux => {
                 TerminalBackend::Tmux
             }
+            Backend::T3 if self.config.terminal_backend == TerminalBackend::Sheprd => {
+                TerminalBackend::Sheprd
+            }
             Backend::T3 => TerminalBackend::Core,
         };
         let Some(workspace) = self.keep_workspace_in(&scope, label.as_deref(), Some(&checkout), cx)

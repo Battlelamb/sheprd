@@ -2,6 +2,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod boot;
+pub mod client;
 mod error;
 pub mod holder_protocol;
 pub mod paths;

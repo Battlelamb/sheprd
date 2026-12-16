@@ -9,6 +9,7 @@ const ALL: Availability = Availability {
     herdr: true,
     core: true,
     tmux: TmuxState::Available,
+    sheprd: true,
 };
 
 #[test]
@@ -21,6 +22,7 @@ fn explicit_backend_wins_when_available_and_fails_when_not() {
                 herdr: 5,
                 core: 0,
                 tmux: 0,
+                sheprd: 0,
             },
             Some(TerminalBackend::Herdr),
             TerminalBackend::Herdr,
@@ -39,6 +41,7 @@ fn explicit_backend_wins_when_available_and_fails_when_not() {
                 herdr: true,
                 core: true,
                 tmux: TmuxState::Unsupported,
+                sheprd: true,
             },
         ),
         None
@@ -57,6 +60,7 @@ fn explicit_backend_wins_when_available_and_fails_when_not() {
                     herdr: true,
                     core: true,
                     tmux: state,
+                    sheprd: true,
                 },
             ),
             Some(TerminalBackend::Tmux)
@@ -74,6 +78,7 @@ fn last_used_wins_over_most_used_when_available() {
                 herdr: 4,
                 core: 1,
                 tmux: 0,
+                sheprd: 0,
             },
             Some(TerminalBackend::Herdr),
             TerminalBackend::Core,
@@ -91,6 +96,7 @@ fn last_used_wins_over_most_used_when_available() {
                 herdr: 10,
                 core: 2,
                 tmux: 5,
+                sheprd: 0,
             },
             None,
             TerminalBackend::Core,
@@ -98,6 +104,7 @@ fn last_used_wins_over_most_used_when_available() {
                 herdr: false,
                 core: true,
                 tmux: TmuxState::Available,
+                sheprd: true,
             },
         ),
         Some(TerminalBackend::Tmux)
@@ -108,6 +115,7 @@ fn last_used_wins_over_most_used_when_available() {
         herdr: true,
         core: true,
         tmux: TmuxState::Unknown,
+        sheprd: true,
     };
     assert_eq!(
         pick(
@@ -140,6 +148,7 @@ fn last_used_wins_over_most_used_when_available() {
         herdr: true,
         core: false,
         tmux: TmuxState::Unavailable,
+        sheprd: false,
     };
     assert!(!no_tmux.needs_tmux_probe(
         None,
@@ -171,6 +180,7 @@ fn most_used_wins_without_last_and_breaks_ties_predictably() {
                 herdr: 1,
                 core: 4,
                 tmux: 2,
+                sheprd: 0,
             },
             Some(TerminalBackend::Herdr),
             TerminalBackend::Herdr,
@@ -186,6 +196,7 @@ fn most_used_wins_without_last_and_breaks_ties_predictably() {
                 herdr: 1,
                 core: 1,
                 tmux: 3,
+                sheprd: 0,
             },
             Some(TerminalBackend::Herdr),
             TerminalBackend::Core,
@@ -202,6 +213,7 @@ fn most_used_wins_without_last_and_breaks_ties_predictably() {
                 herdr: 2,
                 core: 2,
                 tmux: 0,
+                sheprd: 0,
             },
             Some(TerminalBackend::Herdr),
             TerminalBackend::Core,
@@ -218,6 +230,7 @@ fn most_used_wins_without_last_and_breaks_ties_predictably() {
                 herdr: 2,
                 core: 0,
                 tmux: 2,
+                sheprd: 0,
             },
             None,
             TerminalBackend::Tmux,
@@ -251,6 +264,7 @@ fn empty_counts_fall_back_to_configured_then_available() {
                 herdr: false,
                 core: true,
                 tmux: TmuxState::Unavailable,
+                sheprd: false,
             },
         ),
         Some(TerminalBackend::Core)
@@ -266,9 +280,21 @@ fn empty_counts_fall_back_to_configured_then_available() {
                 herdr: false,
                 core: false,
                 tmux: TmuxState::Unavailable,
+                sheprd: false,
             },
         ),
         None
+    );
+    assert_eq!(
+        pick(
+            Some(TerminalBackend::Sheprd),
+            None,
+            Counts::default(),
+            None,
+            TerminalBackend::Core,
+            ALL,
+        ),
+        Some(TerminalBackend::Sheprd)
     );
 }
 
@@ -315,6 +341,7 @@ fn counts_open_spaces_across_herdr_core_and_tmux(cx: &mut gpui::TestAppContext) 
                     herdr: 0,
                     core: 1,
                     tmux: 2,
+                    sheprd: 0,
                 }
             );
             let expected = if cfg!(feature = "tmux") {

@@ -120,8 +120,8 @@ impl Sizing {
                 self.scroll_core(lines, wheeled);
                 return true;
             }
-            // Its reads scroll through the history tmux keeps.
-            TerminalBackend::Tmux => {
+            // Its reads scroll through the history tmux or Sheprd daemon keeps.
+            TerminalBackend::Tmux | TerminalBackend::Sheprd => {
                 self.scroll_core(lines, false);
                 return true;
             }

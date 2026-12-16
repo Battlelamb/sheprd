@@ -116,7 +116,7 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
                     .text_option("--backend")?
                     .map(|name| {
                         sheprd_backend::WorktreeBackend::parse(&name).ok_or(CliError::InvalidValue(
-                            "--backend (herdr, herdr-core, tmux, t3code)",
+                            "--backend (herdr, herdr-core, tmux, sheprd, t3code)",
                         ))
                     })
                     .transpose()?,

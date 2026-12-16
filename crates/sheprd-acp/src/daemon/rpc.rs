@@ -225,7 +225,7 @@ impl SharedDaemon {
                 "cwd must be non-empty and cols/rows must be > 0",
             ));
         }
-        let terminal_id = TerminalId::new(format!("t-{}", uuid::Uuid::new_v4().simple()))
+        let terminal_id = TerminalId::new(format!("sheprd-{}", uuid::Uuid::new_v4().simple()))
             .map_err(internal_err)?;
         let socket_path = self
             .paths

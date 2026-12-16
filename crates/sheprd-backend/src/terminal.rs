@@ -61,6 +61,19 @@ impl TerminalId {
         Ok(Self(id))
     }
 
+    /// Whether the saved address names a native Sheprd daemon terminal
+    /// (`sheprd-<id>`), independently of whether the daemon is running.
+    pub fn is_sheprd(&self) -> bool {
+        self.0.strip_prefix("sheprd-").is_some_and(|id| {
+            !id.is_empty()
+                && id.len() <= 57
+                && !matches!(id, "." | "..")
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+    }
+
     /// Whether the saved address names a Sheprd tmux session, independently of
     /// which backend implementations the current binary includes.
     pub fn is_tmux(&self) -> bool {

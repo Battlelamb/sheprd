@@ -18,6 +18,8 @@ pub enum Error {
     ChatProtocol(#[from] sheprd_chat_protocol::Error),
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
+    #[error("daemon connection closed")]
+    Disconnected,
     #[error("received an empty wire frame")]
     EmptyFrame,
     #[error("wire frame length {len} exceeds the maximum allowed size")]
@@ -36,6 +38,8 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Mux(#[from] sheprd_chat_protocol::mux::Error),
     #[error("database schema version {found} is newer than supported version {known}")]
     NewerSchema { found: i64, known: i64 },
     #[error("{} is not a private directory owned by this user", path.display())]
@@ -49,6 +53,11 @@ pub enum Error {
         #[source]
         source: windows_result::Error,
     },
+    #[error("daemon rejected request ({code:?}): {message}")]
+    Rpc {
+        code: crate::protocol::RpcErrorCode,
+        message: String,
+    },
     #[error(transparent)]
     Session(#[from] sheprd_session::Error),
     #[error(transparent)]
@@ -56,9 +65,15 @@ pub enum Error {
     #[error("could not determine a private daemon state directory from the environment")]
     StateDirUnavailable,
     #[error(transparent)]
+    Terminal(#[from] sheprd_terminal::Error),
+    #[error(transparent)]
     TerminalBackend(#[from] sheprd_backend::Error),
+    #[error("timed out waiting for daemon response")]
+    Timeout,
     #[error("wire frame was truncated before its expected payload length")]
     TruncatedFrame,
+    #[error("unexpected reply payload from daemon")]
+    UnexpectedReply,
     #[error("unsupported protocol version {found} (supported: {supported})")]
     UnsupportedProtocolVersion { found: u32, supported: u32 },
     // keep-sorted end

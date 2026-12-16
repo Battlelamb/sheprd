@@ -17,6 +17,15 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
             yes: false,
         },
         WorkOp::KeptCreate {
+            agent: None,
+            prompt: None,
+            backend: Some(sheprd_backend::WorktreeBackend::SHEPRD),
+            branch: Some("feature/sheprd".into()),
+            base: Some("main".into()),
+            cwd: None,
+            yes: false,
+        },
+        WorkOp::KeptCreate {
             agent: Some("codex".into()),
             prompt: Some("test the parser".into()),
             backend: None,

@@ -113,7 +113,7 @@ impl PtyLauncher for ProcessPtyLauncher {
             .arg(spec.terminal_id.as_str())
             .arg("--socket")
             .arg(&spec.socket_path)
-            .arg("--scrollback")
+            .arg("--scrollback-dir")
             .arg(&spec.scrollback_dir)
             .arg("--boot-id")
             .arg(spec.boot_id.as_str())

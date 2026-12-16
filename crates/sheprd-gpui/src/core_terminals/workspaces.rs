@@ -309,8 +309,10 @@ impl SheprdWindow {
         } else {
             &self.endpoints[index].live
         };
-        self.config.terminal_backend == crate::config::TerminalBackend::Tmux
-            || self.config.herdr_2_terminals
+        matches!(
+            self.config.terminal_backend,
+            crate::config::TerminalBackend::Tmux | crate::config::TerminalBackend::Sheprd
+        ) || self.config.herdr_2_terminals
             || live.missing_installation
     }
 

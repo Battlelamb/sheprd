@@ -10,10 +10,11 @@ use gpui::App;
 use sheprd_backend::{TerminalBackend, TerminalId};
 use sheprd_session::Keeper;
 
-const ORDER: [TerminalBackend; 3] = [
+const ORDER: [TerminalBackend; 4] = [
     TerminalBackend::Core,
     TerminalBackend::Herdr,
     TerminalBackend::Tmux,
+    TerminalBackend::Sheprd,
 ];
 
 /// Open space counts on a host (or across the window's hosts), one per
@@ -23,6 +24,7 @@ pub(crate) struct Counts {
     pub(crate) herdr: usize,
     pub(crate) core: usize,
     pub(crate) tmux: usize,
+    pub(crate) sheprd: usize,
 }
 
 impl Counts {
@@ -31,6 +33,7 @@ impl Counts {
             TerminalBackend::Herdr => self.herdr,
             TerminalBackend::Core => self.core,
             TerminalBackend::Tmux => self.tmux,
+            TerminalBackend::Sheprd => self.sheprd,
         }
     }
 
@@ -39,11 +42,12 @@ impl Counts {
             TerminalBackend::Herdr => self.herdr += count,
             TerminalBackend::Core => self.core += count,
             TerminalBackend::Tmux => self.tmux += count,
+            TerminalBackend::Sheprd => self.sheprd += count,
         }
     }
 
     pub(crate) fn is_empty(self) -> bool {
-        self.herdr == 0 && self.core == 0 && self.tmux == 0
+        self.herdr == 0 && self.core == 0 && self.tmux == 0 && self.sheprd == 0
     }
 }
 
@@ -57,6 +61,7 @@ pub(crate) struct Availability {
     pub(crate) herdr: bool,
     pub(crate) core: bool,
     pub(crate) tmux: TmuxState,
+    pub(crate) sheprd: bool,
 }
 
 impl Availability {
@@ -66,6 +71,7 @@ impl Availability {
             TerminalBackend::Herdr => self.herdr,
             TerminalBackend::Core => self.core,
             TerminalBackend::Tmux => self.tmux == TmuxState::Available,
+            TerminalBackend::Sheprd => self.sheprd,
         }
     }
 
@@ -77,6 +83,7 @@ impl Availability {
             TerminalBackend::Herdr => self.herdr,
             TerminalBackend::Core => self.core,
             TerminalBackend::Tmux => self.tmux != TmuxState::Unsupported,
+            TerminalBackend::Sheprd => self.sheprd,
         }
     }
 
@@ -184,6 +191,7 @@ impl SheprdWindow {
                 herdr: false,
                 core: false,
                 tmux: TmuxState::Unsupported,
+                sheprd: false,
             };
         };
         let live = self.live_at(index);
@@ -213,7 +221,13 @@ impl SheprdWindow {
                 TmuxState::Unknown => TmuxState::Unknown,
             }
         };
-        Availability { herdr, core, tmux }
+        let sheprd = matches!(host, Host::Local);
+        Availability {
+            herdr,
+            core,
+            tmux,
+            sheprd,
+        }
     }
 
     /// Open spaces by backend on host `index`, falling back to every enabled
@@ -227,6 +241,7 @@ impl SheprdWindow {
                     counts.herdr += more.herdr;
                     counts.core += more.core;
                     counts.tmux += more.tmux;
+                    counts.sheprd += more.sheprd;
                 }
             }
         }
@@ -245,18 +260,24 @@ impl SheprdWindow {
         }
         if let Some(core) = &sessions.core {
             for workspace in &core.workspaces {
-                let (core_panes, tmux_panes) =
+                let (core_panes, tmux_panes, sheprd_panes) =
                     self.kept_workspace_terminal_counts(index, &workspace.id, cx);
-                match core_panes.cmp(&tmux_panes) {
-                    std::cmp::Ordering::Greater => counts.core += 1,
-                    std::cmp::Ordering::Less => counts.tmux += 1,
-                    std::cmp::Ordering::Equal if core_panes == 0 => {
-                        if let Some(pending) = self.pending_workspace_backend(&scope, &workspace.id)
-                        {
-                            counts.add(pending, 1);
-                        }
+                let max = core_panes.max(tmux_panes).max(sheprd_panes);
+                if max == 0 {
+                    if let Some(pending) = self.pending_workspace_backend(&scope, &workspace.id) {
+                        counts.add(pending, 1);
                     }
-                    std::cmp::Ordering::Equal => {}
+                } else {
+                    let winners = [
+                        (core_panes == max, TerminalBackend::Core),
+                        (tmux_panes == max, TerminalBackend::Tmux),
+                        (sheprd_panes == max, TerminalBackend::Sheprd),
+                    ];
+                    if winners.iter().filter(|(won, _)| *won).count() == 1
+                        && let Some((_, backend)) = winners.into_iter().find(|(won, _)| *won)
+                    {
+                        counts.add(backend, 1);
+                    }
                 }
             }
         }
@@ -309,13 +330,13 @@ impl SheprdWindow {
         crate::worktree_landing::Remembered::record_space_backend(backend, cx);
     }
 
-    /// Records the backend a newly created kept space uses (`tmux` when
-    /// configured, otherwise `herdr-core`).
+    /// Records the backend a newly created kept space uses (`sheprd` or `tmux`
+    /// when configured, otherwise `herdr-core`).
     pub(crate) fn record_kept_space_backend(&self, cx: &mut App) {
-        let backend = if self.config.terminal_backend == TerminalBackend::Tmux {
-            TerminalBackend::Tmux
-        } else {
-            TerminalBackend::Core
+        let backend = match self.config.terminal_backend {
+            TerminalBackend::Tmux => TerminalBackend::Tmux,
+            TerminalBackend::Sheprd => TerminalBackend::Sheprd,
+            TerminalBackend::Core | TerminalBackend::Herdr => TerminalBackend::Core,
         };
         self.record_space_backend(backend, cx);
     }

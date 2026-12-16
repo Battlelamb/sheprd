@@ -39,7 +39,7 @@ impl Drive {
         let core = || HerdrCore::new(settings.herdr_core.clone());
         let chosen = settings.terminals.or(desktop.map(|backend| match backend {
             TerminalBackend::Herdr => Terminals::Herdr,
-            TerminalBackend::Core => Terminals::HerdrCore,
+            TerminalBackend::Core | TerminalBackend::Sheprd => Terminals::HerdrCore,
             TerminalBackend::Tmux => Terminals::Tmux,
         }));
         match chosen {

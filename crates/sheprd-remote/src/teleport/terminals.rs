@@ -76,6 +76,7 @@ pub(super) fn available(
         TerminalBackend::Herdr => Ok(true),
         TerminalBackend::Core => core::available(host, cancelled),
         TerminalBackend::Tmux => tmux::available(host, cancelled),
+        TerminalBackend::Sheprd => Ok(false),
     }
 }
 

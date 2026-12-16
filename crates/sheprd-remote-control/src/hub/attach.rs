@@ -17,6 +17,7 @@ const RETRY: Duration = Duration::from_millis(250);
 pub(crate) enum TermHold {
     Core(Arc<super::core::Hold>),
     Herdr(TerminalAttach),
+    Sheprd(super::sheprd::Hold),
     #[cfg(feature = "tmux")]
     Tmux(super::tmux::Hold),
 }
@@ -28,6 +29,7 @@ impl TermHold {
             // A recovered stream's new screen does not hold it yet.
             Self::Core(hold) => hold.is_held(),
             Self::Herdr(attach) => attach.is_attached(),
+            Self::Sheprd(hold) => hold.is_attached(),
             #[cfg(feature = "tmux")]
             Self::Tmux(hold) => hold.is_attached(),
         }
@@ -43,6 +45,7 @@ impl TermHold {
                     .unwrap_or(false)
             }
             Self::Herdr(attach) => attach.resize(cols, rows).is_ok(),
+            Self::Sheprd(hold) => hold.resize(cols, rows),
             #[cfg(feature = "tmux")]
             Self::Tmux(hold) => hold.resize(cols, rows),
         }
@@ -91,6 +94,14 @@ impl Hub {
                 .await
                 .map_err(|_| super::core::Error::Disconnected)??;
             return Ok(TermHold::Core(Arc::new(hold)));
+        }
+        if super::pane_backend(pane) == sheprd_backend::TerminalBackend::Sheprd {
+            let pane = pane.to_owned();
+            let hold =
+                tokio::task::spawn_blocking(move || super::sheprd::Hold::open(&pane, cols, rows))
+                    .await
+                    .map_err(|_| Error::NotConnected)??;
+            return Ok(TermHold::Sheprd(hold));
         }
         #[cfg(feature = "tmux")]
         if super::pane_backend(pane) == sheprd_backend::TerminalBackend::Tmux {

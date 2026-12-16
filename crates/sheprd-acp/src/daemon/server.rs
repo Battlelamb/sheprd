@@ -47,6 +47,7 @@ pub(crate) struct DaemonConfig {
     pub chat_launcher: Arc<dyn ChatLauncher>,
     pub revival: RevivalConfig,
     /// When `true`, skips installing process-wide OS signal handlers (used in tests).
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub in_process: bool,
 }
 
@@ -306,7 +307,7 @@ impl DaemonHandle {
     }
 
     /// Blocks until startup revival completes (useful in deterministic tests).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn wait_for_revival(&mut self) {
         if let Some(handle) = self.revival_thread.take() {
             let _ = handle.join();
@@ -322,7 +323,7 @@ impl DaemonHandle {
     }
 
     /// Initiates graceful shutdown and waits for all background threads to finish.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn shutdown(mut self, kind: ShutdownKind) {
         self.shared.request_shutdown(kind);
         if let Some(handle) = self.accept_thread.take() {
@@ -334,7 +335,7 @@ impl DaemonHandle {
     /// Simulates an abrupt `SIGKILL` / daemon crash in tests: closes the accept
     /// socket and drops lock WITHOUT recording `ShutdownKind::Graceful` and
     /// WITHOUT killing detached holders/workers!
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn simulate_crash(mut self) {
         self.shared.shutting_down.store(true, Ordering::Release);
         let _ = Connection::connect(

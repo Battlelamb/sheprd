@@ -31,6 +31,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 pub(crate) struct DaemonClient {
     reader: BufReader<Reader>,
     writer: BufWriter<Writer>,
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     closer: Closer,
     buffered_events: VecDeque<Event>,
 }
@@ -103,7 +104,7 @@ impl DaemonClient {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn next_event(&mut self, timeout: Duration) -> Result<Option<Event>> {
         if let Some(event) = self.buffered_events.pop_front() {
             return Ok(Some(event));
@@ -134,7 +135,7 @@ impl DaemonClient {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn close(self) {
         self.closer.close();
     }
@@ -295,16 +296,16 @@ pub(crate) fn stop_daemon(paths: &DaemonPaths) -> Result<()> {
 // User Service Management (systemd --user on Linux, launchd on macOS)
 // -----------------------------------------------------------------------------
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 pub(crate) const SYSTEMD_UNIT_NAME: &str = "sheprd-daemon.service";
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 pub(crate) const LAUNCHD_LABEL: &str = "com.sheprd.daemon";
 
 /// Renders the Linux `systemd --user` unit file for `sheprd-acp daemon`.
 ///
 /// Uses `KillMode=process` so stopping or restarting the daemon leaves detached
 /// `pty-holder` and chat worker processes running uninterrupted.
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 pub(crate) fn render_systemd_unit(exe: &Path) -> String {
     let quoted = systemd_quote_path(exe);
     format!(
@@ -324,7 +325,7 @@ pub(crate) fn render_systemd_unit(exe: &Path) -> String {
     )
 }
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 fn systemd_quote_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
@@ -335,7 +336,7 @@ fn systemd_quote_path(path: &Path) -> String {
 ///
 /// Sets `AbandonProcessGroup = true` so detached `pty-holder` and chat worker
 /// processes survive daemon upgrades and restarts.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 pub(crate) fn render_launchd_plist(exe: &Path) -> String {
     let escaped = xml_escape(&exe.to_string_lossy());
     format!(
@@ -363,7 +364,7 @@ pub(crate) fn render_launchd_plist(exe: &Path) -> String {
     )
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 fn xml_escape(input: &str) -> String {
     input
         .replace('&', "&amp;")
@@ -373,7 +374,7 @@ fn xml_escape(input: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", all(test, unix))), allow(dead_code))]
 pub(crate) fn systemd_unit_path(config_dir: &Path) -> PathBuf {
     config_dir
         .join("systemd")
@@ -381,7 +382,7 @@ pub(crate) fn systemd_unit_path(config_dir: &Path) -> PathBuf {
         .join(SYSTEMD_UNIT_NAME)
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
 pub(crate) fn launchd_plist_path(home_dir: &Path) -> PathBuf {
     home_dir
         .join("Library")

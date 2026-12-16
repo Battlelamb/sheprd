@@ -399,6 +399,16 @@ impl ChatLauncher for FakeChatLauncher {
     }
 }
 
+/// Creates a temporary directory with a short path under `/tmp` so Unix domain
+/// socket paths (`.../ptys/<id>.sock`, `.../<endpoint>.sock`) stay well under
+/// macOS's 104-byte `SUN_LEN` limit.
+pub(super) fn short_tempdir() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix("sd")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
 pub(super) fn start_test_daemon(
     paths: DaemonPaths,
     boot_id: &str,

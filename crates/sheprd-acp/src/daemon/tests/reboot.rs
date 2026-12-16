@@ -68,8 +68,8 @@ fn make_chat(
 
 #[test]
 fn simulated_os_reboot_revives_terminals_with_cap_and_enforces_chat_auto_continue_safety_rails() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
     paths.ensure_layout().unwrap();
 
     // Seed pre-reboot database state under "boot-old" with Graceful shutdown.
@@ -160,7 +160,7 @@ fn simulated_os_reboot_revives_terminals_with_cap_and_enforces_chat_auto_continu
     };
 
     let pty = FakePtyLauncher::with_spawn_delay(Duration::from_millis(25));
-    let chat = FakeChatLauncher::new(temp.path().join("chats"));
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
 
     // Boot #2 ("boot-new")!
     let daemon = start_test_daemon(
@@ -282,8 +282,8 @@ fn simulated_os_reboot_revives_terminals_with_cap_and_enforces_chat_auto_continu
 
 #[test]
 fn loop_breaker_stops_second_auto_resume_on_same_turn() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
     paths.ensure_layout().unwrap();
 
     let working_chat = make_chat(
@@ -303,7 +303,7 @@ fn loop_breaker_stops_second_auto_resume_on_same_turn() {
 
     // Reboot #1 ("boot-2"): first auto-resume is allowed (count 0 -> 1).
     let pty1 = FakePtyLauncher::new();
-    let chat1 = FakeChatLauncher::new(temp.path().join("chats1"));
+    let chat1 = FakeChatLauncher::new(temp.path().join("c1"));
     let daemon1 = start_test_daemon(
         paths.clone(),
         "boot-2",
@@ -322,7 +322,7 @@ fn loop_breaker_stops_second_auto_resume_on_same_turn() {
 
     // Reboot #2 ("boot-3"): loop breaker MUST stop a second auto-resume!
     let pty2 = FakePtyLauncher::new();
-    let chat2 = FakeChatLauncher::new(temp.path().join("chats2"));
+    let chat2 = FakeChatLauncher::new(temp.path().join("c2"));
     let daemon2 = start_test_daemon(
         paths.clone(),
         "boot-3",
@@ -354,8 +354,8 @@ fn loop_breaker_stops_second_auto_resume_on_same_turn() {
 
 #[test]
 fn handoff_fallback_runs_when_native_resume_fails_and_global_opt_out_is_respected() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
     let threads_dir = temp.path().join("threads");
     paths.ensure_layout().unwrap();
 
@@ -383,7 +383,7 @@ fn handoff_fallback_runs_when_native_resume_fails_and_global_opt_out_is_respecte
 
     // First verify global auto_continue_on_reboot = false suppresses auto-continue.
     let pty_off = FakePtyLauncher::new();
-    let chat_off = FakeChatLauncher::new(temp.path().join("chats-off"));
+    let chat_off = FakeChatLauncher::new(temp.path().join("co"));
     let mut cfg_off = fast_revival_config();
     cfg_off.auto_continue_on_reboot = false;
     let daemon_off = start_test_daemon(
@@ -402,7 +402,7 @@ fn handoff_fallback_runs_when_native_resume_fails_and_global_opt_out_is_respecte
         store.upsert_chat(&working_chat).unwrap();
     }
     let pty_fb = FakePtyLauncher::new();
-    let chat_fb = FakeChatLauncher::new(temp.path().join("chats-fb"));
+    let chat_fb = FakeChatLauncher::new(temp.path().join("cf"));
     chat_fb
         .fail_native_resume_once
         .store(true, Ordering::Release);

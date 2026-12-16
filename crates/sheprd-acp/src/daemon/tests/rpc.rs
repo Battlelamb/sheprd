@@ -10,10 +10,10 @@ use sheprd_daemon::{
 
 #[test]
 fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
     let pty = FakePtyLauncher::new();
-    let chat = FakeChatLauncher::new(temp.path().join("chats"));
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
     let daemon = start_test_daemon(
         paths.clone(),
         "boot-rpc-1",
@@ -263,10 +263,10 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
 
 #[test]
 fn single_instance_lock_rejects_second_daemon_and_capture_falls_back_to_ring_log() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
     let pty = FakePtyLauncher::new();
-    let chat = FakeChatLauncher::new(temp.path().join("chats"));
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
     let daemon = start_test_daemon(
         paths.clone(),
         "boot-lock-1",

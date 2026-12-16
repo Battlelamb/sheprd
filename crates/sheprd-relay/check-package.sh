@@ -24,7 +24,8 @@ cp crates/sheprd-relay/ci/consumer.rs "$work/"
 # isolation: no workspace patches, other members or unified dev features.
 cd "$work/relay"
 cargo build --locked --bin sheprd-relay
-for features in '' client client-ws testing client-ws,testing; do
+cargo test --locked --lib --all-features
+for features in '' client client-ws testing client-ws,testing ops websocket-server quic-server dashboard; do
   echo "Checking ${features:-protocol only}"
   cargo check --locked --lib --no-default-features --features "$features"
 done

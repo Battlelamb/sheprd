@@ -36,6 +36,8 @@ pub enum Error {
     },
     #[error("the server failed")]
     Serve(#[source] io::Error),
+    #[error("install links require a listen token")]
+    InstallNeedsToken,
     #[error("the listen token file holds more than {max} tokens")]
     TooManyTokens { max: usize },
     #[error(

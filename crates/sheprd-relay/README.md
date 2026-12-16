@@ -118,6 +118,7 @@ for Docker Compose and HTTPS.
 | --- | --- |
 | Restrict who can listen | Set `RELAY_LISTEN_TOKEN` for one shared token or `RELAY_LISTEN_TOKEN_FILE` for individually revocable tokens. The bare server is open by default. Dialers never need the token. |
 | Size a relay | `RELAY_MAX_SESSIONS` defaults to 5,000, `RELAY_MAX_SESSIONS_PER_ROUTE` to 32 and `RELAY_MAX_SESSIONS_PER_KEY` to 4. Waiting dials count too. See the private relay rule below. |
+| Size QUIC | `RELAY_MAX_BUFFER=512m` by default. Allow 128 KiB per connection plus 512 KiB per QUIC session endpoint, independently of `RELAY_MAX_SESSIONS`. |
 | Limit session lifetime | `RELAY_IDLE_TIMEOUT=5m` closes silent sessions. `RELAY_MAX_SESSION_DURATION=24h` also closes active ones. WebSocket pings count as activity; QUIC connection keepalives alone do not keep individual streams active. |
 | Bound throughput | `RELAY_SESSION_BANDWIDTH=4MiB` and `RELAY_TOTAL_BANDWIDTH=64MiB` are per second, in each direction. `0` disables the corresponding throttle. |
 | Offer browser links | `RELAY_SHARE_VIEWER=on` requires QUIC and `RELAY_PUBLIC_HOST`. For live links only, set `RELAY_MAX_STATIC_SHARE_DURATION=off`. |

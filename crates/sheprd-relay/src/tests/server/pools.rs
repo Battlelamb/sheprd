@@ -221,10 +221,10 @@ async fn the_buffer_budget_is_shared_and_given_back() {
 #[tokio::test]
 async fn one_address_or_block_takes_only_its_share_of_the_buffer() {
     let hub = hub(Limits {
-        max_buffer: 4_000,
+        max_buffer: 16_000,
         ..Limits::default()
     });
-    // An address may hold a quarter, its block half.
+    // An address may hold a sixteenth, its block an eighth.
     let mine = hub.reserve_buffer(in_block(0), 1_000).unwrap();
     assert!(hub.reserve_buffer(in_block(0), 1).is_none());
     let neighbour = hub.reserve_buffer(in_block(1), 1_000).unwrap();
@@ -250,6 +250,9 @@ async fn a_relay_out_of_buffer_budget_takes_no_more_connections_or_sessions() {
     assert!(second.is_err(), "a second connection was taken");
     let route = RouteId::of(computer.verifying_key());
     let (status, _send, _recv) = quic_dial_as(&connection, route, &phone()).await;
+    assert_eq!(status, Status::Busy);
+    // Only the listener needs a window in this direction.
+    let (_, status) = dial_as(relay.http, &route.to_string(), &phone()).await;
     assert_eq!(status, Status::Busy);
 }
 

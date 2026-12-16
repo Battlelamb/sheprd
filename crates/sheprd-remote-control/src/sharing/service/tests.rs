@@ -313,6 +313,7 @@ mod browser;
 
 #[tokio::test]
 async fn a_short_link_opens_the_sealed_invitation_its_relay_holds_until_the_share_ends() {
+    let relay = Endpoint::parse("https://relay.example.test").unwrap();
     let (endpoint, info) =
         sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
     let quic = endpoint.local_addr().unwrap();
@@ -321,7 +322,12 @@ async fn a_short_link_opens_the_sealed_invitation_its_relay_holds_until_the_shar
         .unwrap()
         .try_into()
         .unwrap();
-    let (_, hub) = sheprd_relay::app(&sheprd_relay::Options::default(), Some(info)).unwrap();
+    let options = sheprd_relay::Options {
+        share_viewer: true,
+        public_host: Some(relay.proof_name()),
+        ..Default::default()
+    };
+    let (_, hub) = sheprd_relay::app(&options, Some(info)).unwrap();
     tokio::spawn(sheprd_relay::quic::run(endpoint, Arc::clone(&hub)));
     let dir = tempfile::tempdir().unwrap();
     let sharing_dir = dir.path().join("sharing");
@@ -334,7 +340,6 @@ async fn a_short_link_opens_the_sealed_invitation_its_relay_holds_until_the_shar
         cursor: Cursor::new_epoch(),
         transcript: Arc::new(sample_transcript()),
     }));
-    let relay = Endpoint::parse("https://relay.example.test").unwrap();
     let created = service
         .create_on(
             "w1:p1",

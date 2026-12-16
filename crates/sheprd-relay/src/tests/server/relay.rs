@@ -212,10 +212,7 @@ async fn an_oversized_frame_ends_the_session() {
         .send(Frame::Binary(vec![0; 4096].into()))
         .await
         .unwrap();
-    assert_ne!(
-        next(&mut accepted).await,
-        Some(Frame::Binary(vec![0; 4096].into()))
-    );
+    assert_eq!(close_code(&mut accepted).await, Some(code::PROTOCOL));
 }
 
 #[tokio::test]

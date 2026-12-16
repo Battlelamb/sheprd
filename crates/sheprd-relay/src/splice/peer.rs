@@ -73,6 +73,7 @@ pub(crate) enum Next {
     End,
     /// The peer sent something the protocol forbids: a text frame.
     Violation,
+    DecodeError,
 }
 
 pub(crate) enum Source {
@@ -94,7 +95,10 @@ impl Source {
                 Some(Ok(Message::Binary(bytes))) => Next::Data(bytes),
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => Next::Alive,
                 Some(Ok(Message::Text(_))) => Next::Violation,
-                Some(Ok(Message::Close(_)) | Err(_)) | None => Next::End,
+                // Axum erases the decoder error (including capacity).
+                // Do not assign points: it may also be a transport failure.
+                Some(Err(_)) => Next::DecodeError,
+                Some(Ok(Message::Close(_))) | None => Next::End,
             },
             #[cfg(feature = "quic-server")]
             Self::Stream(recv) => match recv.read_chunk(max, true).await {
@@ -160,14 +164,27 @@ impl Sink {
 
     /// Ends this side for `end`: a close frame on a WebSocket, a finish or
     /// reset on a stream.
-    pub(crate) async fn finish(&mut self, end: End) {
+    pub(crate) async fn finish(&mut self, end: End, source: Source) {
         match self {
             Self::Socket(socket) => {
                 let frame = CloseFrame {
                     code: socket_code(end),
                     reason: "".into(),
                 };
-                let _ = socket.send(Message::Close(Some(frame))).await;
+                // Dropping TCP with unread input can reset the peer before
+                // it gets our last frames. The caller bounds this handshake.
+                if socket.send(Message::Close(Some(frame))).await.is_ok()
+                    && let Source::Socket(mut input) = source
+                {
+                    while let Some(Ok(message)) = input.next().await {
+                        if matches!(message, Message::Close(_)) {
+                            break;
+                        }
+                    }
+                } else {
+                    // Flush the automatic response to a peer-initiated close.
+                    let _ = socket.flush().await;
+                }
             }
             #[cfg(feature = "quic-server")]
             Self::Stream(send) => {

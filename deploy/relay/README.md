@@ -287,7 +287,8 @@ lists every option. Flags override environment variables.
 | `RELAY_MAX_CONNECTIONS_PER_IP` | 64 |
 | `RELAY_MAX_LISTENERS` | 5000 |
 | `RELAY_MAX_LISTENERS_PER_IP` | 16 |
-| `RELAY_MAX_SESSIONS` | 5000 (includes waiting dials) |
+| `RELAY_MAX_SESSIONS` | 5000 (includes waiting dials; QUIC is also buffer-limited) |
+| `RELAY_MAX_BUFFER` | 512 MiB. Each QUIC connection costs 128 KiB, each QUIC session endpoint another 512 KiB (256 KiB each way, down from 2 MiB). A public IPv4 or IPv6 /64 gets 1/16; a /24 or /48 gets 1/8. |
 | `RELAY_MAX_SESSIONS_PER_IP` | 64 per dialing IPv4 address or IPv6 /64 |
 | `RELAY_MAX_SESSIONS_PER_ROUTE` | 32 shared by all devices dialing one listener |
 | `RELAY_MAX_SESSIONS_PER_KEY` | 4 across the relay; 16 for a paired key on a private relay with default limits (see below) |
@@ -371,10 +372,11 @@ alice-laptop: 0a1b2c...   # openssl rand -base64 32
 bob-desktop: 9f8e7d...
 ```
 
-The relay re-reads it every 30 seconds; delete a line and that token's
-computers stop listening within half a minute. Emptying or deleting the
-file revokes every token. A file it cannot parse (a token under 16
-characters, say) is ignored and the last good one kept.
+Replace the file atomically (write a sibling, then rename). The relay
+re-reads it every 30 seconds. Delete a line to revoke that token; to revoke
+all, leave the file empty across two polls. A missing, unreadable or invalid
+file keeps the last good tokens. Blank environment secrets no longer clear
+file settings. Remove nonempty inline secrets before switching to files.
 
 ## Install links
 
@@ -382,20 +384,46 @@ characters, say) is ignored and the last good one kept.
 `start.sh`) lets computers listening here install iOS and Android apps they
 share on their owners' phones over the air (`just ios-ota`, `just
 android-ota`; `PROTOCOL.md`, Install links). It needs the public name the
-droplets already set. Unlike sessions, those apps cross the relay readable,
+droplets already set **and a listen token**. Enabling it on an open relay
+now fails startup. The page does not verify an app or publisher; every
+listener you admit can offer downloads under your domain. Unlike sessions,
+those apps cross the relay readable,
 so leave it off on a relay you share with people whose apps you should not
 carry.
+
+## Capacity and deployment notes
+
+- Budget about 1 MiB per two-sided QUIC session **plus** connection costs,
+  not 5000 QUIC sessions on a 512 MiB budget. Smaller windows can reduce
+  throughput on long round trips. Migration keeps the initial address's charges.
+- Static uploads have a separate 16 MiB read budget, at most four per source.
+  Live cards and invitations need the viewer and get 1/16 of each store per
+  source. Web hosts and new weekly certificate names get a quarter each per
+  source (at least two, never above the global limit).
+- Stored responses use connection slots. Unflushed HTTP writes time out after
+  30 seconds. Shutdown waits up to three seconds for HTTP and one for QUIC.
+- The image binds metrics to container loopback by default. Compose explicitly
+  listens inside the container and publishes only on host loopback. Set a
+  metrics token before exposing this port elsewhere.
+- Proxy and isolation flags take only `on|off|true|false|1|0`. A custom IP
+  header uses its last value. Check the actual source IP on dual-stack Docker
+  deployments: a userland proxy can collapse IPv6 callers to a bridge address.
+  Only trust a header set by a proxy direct clients cannot bypass.
+- Serve the dashboard at `/dashboard` on the origin root, not under a prefix.
+  Its cookie and redirects use that path. Restrict access upstream: all
+  addresses share a 60/minute login budget. Allow two connection slots per
+  WebSocket routed back through the web edge (edge and relay).
 
 ## Toxic clients
 
 Addresses that misbehave are banned automatically, with nothing to set up:
-hitting limits again and again, forged proofs, malformed messages, probing,
+malformed messages, bad snapshot deletion proofs,
 or sending more than four times `RELAY_MAX_TRANSFER_PER_HOUR` (20 GiB) in
 an hour; past one budget, an address's sessions are only slowed. Bans last
-10 minutes, then an hour, then a day, and show on the dashboard. A ban for
-hitting limits alone refuses new connections but keeps the address's open
-sessions and listeners, since a household or a carrier's NAT can hit them
-together. Wrong dashboard tokens block that address from the dashboard for
+10 minutes, then an hour, then a day, and show on the dashboard. Ordinary
+rate or capacity refusals, expired request deadlines, wrong listen tokens
+and rejected connection proofs do not ban neighbours sharing the address.
+Wrong dashboard tokens block that address from the dashboard for
 15 minutes, never from the relay. Private and loopback addresses are never
 banned automatically.
 

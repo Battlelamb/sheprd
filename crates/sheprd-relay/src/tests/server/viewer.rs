@@ -110,7 +110,19 @@ async fn invitations_are_served_while_their_listener_listens_and_within_budget()
     let listener = hub
         .register(RouteId::from_bytes([1; 32]), "127.0.0.2".parse().unwrap())
         .unwrap();
-    assert!(listener.add_invitation([5; 16], vec![1; 32], Duration::from_secs(60)));
+    assert_eq!(
+        crate::broker::apply(
+            &hub,
+            &listener,
+            crate::wire::Message::Invitation {
+                id: [5; 16],
+                sealed: vec![1; 32],
+                seconds: 60
+            }
+        ),
+        Status::Unsupported
+    );
+    assert!(hub.invitation(&[5; 16]).is_none());
     assert_eq!(get(plain, path(&[5; 16]), "same-origin").await.0, 404);
 
     let options = Options {
@@ -127,6 +139,18 @@ async fn invitations_are_served_while_their_listener_listens_and_within_budget()
     let listener = hub.register(RouteId::from_bytes([1; 32]), address).unwrap();
     let other = hub.register(RouteId::from_bytes([2; 32]), address).unwrap();
     assert!(listener.add_invitation([5; 16], b"sealed".to_vec(), Duration::from_secs(60)));
+    for n in 0..10 {
+        assert!(listener.add_card(
+            [n; 16],
+            vec![0; crate::wire::MAX_CARD],
+            Duration::from_secs(60)
+        ));
+    }
+    assert!(!other.add_card(
+        [11; 16],
+        vec![0; crate::wire::MAX_CARD],
+        Duration::from_secs(60)
+    ));
     // Another listener cannot take or replace it.
     assert!(!other.add_invitation([5; 16], b"forged".to_vec(), Duration::from_secs(60)));
 

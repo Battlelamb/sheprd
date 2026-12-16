@@ -307,7 +307,7 @@ fn fit(
         replies,
         &mine,
         per_dollar.map(|_| &models[..]),
-        now,
+        (now, day::local_offset(now)),
     );
     let (reply, effort_fits) = replies_of(replies, efforts, &mine);
     let hour = now - HOUR_MS;
@@ -597,19 +597,22 @@ fn window_use(window: &[&PlanRead], start: i64, end: i64) -> Option<f64> {
     if end - last.at > 20 * 60 * 1000 || start - window[first].at > HOUR_MS {
         return None;
     }
-    let mut used = 0.;
-    for pair in window[first..to].windows(2) {
-        let reset = match (pair[0].resets_at, pair[1].resets_at) {
-            (Some(a), Some(b)) => (a - b).abs() > RESET_SLACK_MS,
-            _ => false,
-        } || pair[1].used < pair[0].used;
-        used += if reset {
-            pair[1].used
-        } else {
-            pair[1].used - pair[0].used
-        };
-    }
-    Some(used)
+    Some(
+        window[first..to]
+            .windows(2)
+            .map(|pair| rise(pair[0], pair[1]))
+            .sum(),
+    )
+}
+
+/// The window's use between two reads: the rise, or after a reset what the
+/// new window already shows.
+fn rise(from: &PlanRead, to: &PlanRead) -> f64 {
+    let reset = match (from.resets_at, to.resets_at) {
+        (Some(a), Some(b)) => (a - b).abs() > RESET_SLACK_MS,
+        _ => false,
+    } || to.used < from.used;
+    if reset { to.used } else { to.used - from.used }
 }
 
 /// Spend of each chat session with a reply in the last day, newest first.

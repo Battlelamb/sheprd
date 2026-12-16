@@ -116,7 +116,11 @@ fn a_chat_gets_the_last_day_by_clock_hour() {
     let credit = credit(&chat("opus", "high"), &learned(now), "").unwrap();
     let day = credit.day.unwrap();
     assert_eq!(day.hours.len(), 24);
-    assert_eq!(day.hours[23].start, now, "the running hour is last");
+    let running = day.hours[23].start;
+    assert!(
+        running <= now && now - running < HOUR,
+        "the running hour is last"
+    );
     let previous = &day.hours[22];
     assert!(
         previous.used > 0. && previous.amount.ends_with('%'),

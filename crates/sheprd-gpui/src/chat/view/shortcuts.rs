@@ -173,11 +173,6 @@ impl SheprdWindow {
                 fl!("chat-shortcuts-palette-model"),
             ),
         };
-        let selector = if quick {
-            format!("chat-quick-{index}")
-        } else {
-            selector
-        };
         let reason = row.unavailable(chat, cx);
         let disabled = reason.is_some();
         let detail = reason.unwrap_or(detail);
@@ -188,9 +183,7 @@ impl SheprdWindow {
         };
         let mark = match row {
             Completion::Shortcut(s) => shortcut_mark(
-                if quick {
-                    "chat-quick"
-                } else if browser {
+                if browser {
                     "chat-shortcut"
                 } else {
                     "chat-shortcut-completion"
@@ -274,7 +267,7 @@ impl SheprdWindow {
         div()
             .id((
                 if quick {
-                    "chat-quick"
+                    "chat-root-shortcut"
                 } else {
                     "chat-shortcuts-palette-row"
                 },
@@ -368,7 +361,7 @@ impl SheprdWindow {
                         if !window.last_input_was_keyboard() {
                             this.hover_chat_palette_root(
                                 &hover_pane,
-                                RootItem::Quick(index),
+                                RootItem::Shortcut(index),
                                 event.position,
                                 window,
                                 cx,
@@ -394,7 +387,7 @@ impl SheprdWindow {
                 this.pick_palette_choice(
                     &pane,
                     if quick {
-                        Pick::Quick(index)
+                        Pick::Root(index)
                     } else {
                         Pick::Row(&choice)
                     },
@@ -563,10 +556,11 @@ impl SheprdWindow {
         let inset = px(PANEL_INSET);
         let menu = self.chat_palette_root(chat, shortcuts, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
-        let mut seen_category = false;
-        for (position, item) in menu.items.into_iter().enumerate() {
+        let mut previous = None;
+        for item in menu.items {
             let is_category = matches!(item, RootItem::Category(_));
-            if item.has_separator_before(position, seen_category) {
+            let starts_shortcuts = item.starts_shortcuts(previous);
+            if item.has_separator_before(previous) {
                 rows.push(
                     div()
                         .flex_none()
@@ -577,11 +571,26 @@ impl SheprdWindow {
                         .into_any_element(),
                 );
             }
-            if is_category {
-                seen_category = true;
+            if starts_shortcuts {
+                rows.push(
+                    div()
+                        .id("chat-shortcuts-heading")
+                        .debug_selector(|| "chat-shortcuts-heading".into())
+                        .role(Role::Heading)
+                        .flex_none()
+                        .px(px(8.))
+                        .pt(px(4.))
+                        .pb(px(2.))
+                        .text_size(self.chat_small_text() - px(1.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.subtext()))
+                        .child(title(Category::Shortcuts))
+                        .into_any_element(),
+                );
             }
+            previous = Some(item);
             let (id, icon, label) = match item {
-                RootItem::Quick(index) => {
+                RootItem::Shortcut(index) => {
                     if let Some(row) = menu.quick[index] {
                         rows.push(
                             self.palette_row(

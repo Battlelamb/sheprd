@@ -1,46 +1,39 @@
 use super::*;
 
 #[gpui::test]
-fn a_slash_command_reappears_above_files_and_home_enter_reuses_it(cx: &mut TestAppContext) {
+fn every_shortcut_is_listed_under_the_tools_even_unused(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, with_commands(), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    assert!(cx.debug_bounds("chat-quick-0").is_none());
+    let heading = cx.debug_bounds("chat-shortcuts-heading").unwrap();
+    assert!(cx.debug_bounds("chat-attach-files").unwrap().bottom() <= heading.top());
+    assert!(heading.bottom() <= cx.debug_bounds("chat-shortcut-0").unwrap().top());
+    assert!(cx.debug_bounds("chat-shortcut-1").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-2").is_none());
+    // Recent slash commands no longer take root rows.
     cx.simulate_keystrokes("escape");
     cx.simulate_input("/rev");
     poll(&view, &program, cx);
     cx.simulate_keystrokes("tab");
     assert_eq!(draft(&view, cx), "/review ");
-    let field = view.read_with(cx, |v, _| {
-        v.chats.pane("w1:p1").unwrap().composer.clone().unwrap()
-    });
-    field.update(cx, |field, cx| field.clear(cx));
-    cx.simulate_input("this branch");
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    let quick = cx.debug_bounds("chat-quick-0").unwrap();
-    assert!(quick.bottom() < cx.debug_bounds("chat-attach-files").unwrap().top());
-    cx.simulate_keystrokes("home");
-    cx.simulate_keystrokes(stage_enter_keystroke());
-    poll(&view, &program, cx);
-    assert_eq!(draft(&view, cx), "this branch");
-    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
-    cx.simulate_keystrokes("enter");
-    assert_eq!(draft(&view, cx), "/review this branch");
+    assert!(cx.debug_bounds("chat-shortcut-2").is_none());
 }
 
 #[gpui::test]
-fn keyboard_stacks_quick_shortcuts_and_keeps_root_focus(cx: &mut TestAppContext) {
+fn keyboard_stacks_root_shortcuts_and_keeps_root_focus(cx: &mut TestAppContext) {
     hold_shortcuts(cx);
-    cx.update(|cx| Store::record_uses(cx, &["a".into(), "a".into(), "b".into()]));
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let _stream = attach_with(&view, &program, with_commands(), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    cx.simulate_keystrokes("home down");
+    // End selects Edit Shortcuts; Up lands on the last shortcut.
+    cx.simulate_keystrokes("end up");
     cx.simulate_keystrokes(stage_enter_keystroke());
     poll(&view, &program, cx);
     assert_eq!(draft(&view, cx), "Explain what you changed\n");
@@ -58,7 +51,7 @@ fn keyboard_stacks_quick_shortcuts_and_keeps_root_focus(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn frequent_shortcuts_can_be_stacked_from_the_root_without_reordering(cx: &mut TestAppContext) {
+fn root_shortcuts_can_be_stacked_without_reordering(cx: &mut TestAppContext) {
     hold_shortcuts(cx);
     cx.update(|cx| Store::record_uses(cx, &["a".into(), "a".into(), "b".into()]));
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
@@ -66,10 +59,11 @@ fn frequent_shortcuts_can_be_stacked_from_the_root_without_reordering(cx: &mut T
     let _stream = attach_with(&view, &program, with_commands(), cx);
     click(cx, "chat-attach");
     poll(&view, &program, cx);
-    click_with(cx, "chat-quick-1", crate::keymap::secondary_key());
+    click_with(cx, "chat-shortcut-1", crate::keymap::secondary_key());
     poll(&view, &program, cx);
     assert_eq!(draft(&view, cx), "Explain what you changed\n");
-    click(cx, "chat-quick-0");
+    assert!(cx.debug_bounds("chat-shortcut-staged-1").is_some());
+    click(cx, "chat-shortcut-0");
     poll(&view, &program, cx);
     assert_eq!(
         draft(&view, cx),

@@ -26,7 +26,8 @@ pub(super) enum Category {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RootItem {
-    Quick(usize),
+    /// A text shortcut listed in the root menu, by its place in `Palette::quick`.
+    Shortcut(usize),
     AttachFiles,
     Automations,
     Category(Category),
@@ -34,30 +35,30 @@ pub(super) enum RootItem {
 }
 
 impl RootItem {
+    /// Whether this item is the first shortcut, under the section's heading.
+    pub(super) fn starts_shortcuts(self, previous: Option<Self>) -> bool {
+        matches!(self, Self::Shortcut(_)) && !matches!(previous, Some(Self::Shortcut(_)))
+    }
+
     /// Whether a divider sits above this item in the root menu.
-    pub(super) fn has_separator_before(self, index: usize, seen_category: bool) -> bool {
-        (self == Self::AttachFiles && index > 0)
-            || (matches!(self, Self::Category(_)) && !seen_category)
-            || self == Self::EditShortcuts
+    pub(super) fn has_separator_before(self, previous: Option<Self>) -> bool {
+        previous.is_some() && (self.starts_shortcuts(previous) || self == Self::EditShortcuts)
     }
 }
 
 /// Child index of `items[index]` inside the root rows container, counting
-/// the same dividers as the renderer.
+/// the same dividers and heading as the renderer.
 fn root_row_index(items: &[RootItem], index: usize) -> usize {
     let mut row = 0;
-    let mut seen_category = false;
+    let mut previous = None;
     for (i, &item) in items.iter().enumerate() {
-        if item.has_separator_before(i, seen_category) {
-            row += 1;
-        }
-        if matches!(item, RootItem::Category(_)) {
-            seen_category = true;
-        }
+        row += usize::from(item.has_separator_before(previous))
+            + usize::from(item.starts_shortcuts(previous));
         if i == index {
             return row;
         }
         row += 1;
+        previous = Some(item);
     }
     row
 }
@@ -161,7 +162,8 @@ pub(super) enum Choice {
 
 pub(super) enum Pick<'a> {
     Row(&'a Choice),
-    Quick(usize),
+    /// A shortcut row in the root menu.
+    Root(usize),
 }
 
 fn slash_query(text: &str) -> Option<&str> {
@@ -413,7 +415,7 @@ impl SheprdWindow {
                     }
                 }
             }
-            RootItem::Quick(_)
+            RootItem::Shortcut(_)
             | RootItem::AttachFiles
             | RootItem::Automations
             | RootItem::EditShortcuts => {
@@ -496,8 +498,8 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         match item {
-            RootItem::Quick(index) => {
-                self.pick_palette_choice(pane_id, Pick::Quick(index), false, window, cx);
+            RootItem::Shortcut(index) => {
+                self.pick_palette_choice(pane_id, Pick::Root(index), false, window, cx);
             }
             RootItem::AttachFiles => {
                 self.toggle_chat_shortcuts(pane_id, window, cx);
@@ -547,10 +549,10 @@ impl SheprdWindow {
         }
         match key {
             "enter" if stage => {
-                if let Some(RootItem::Quick(index)) = pane.palette.root_selected
+                if let Some(RootItem::Shortcut(index)) = pane.palette.root_selected
                     && matches!(pane.palette.quick.get(index), Some(Choice::Shortcut(_)))
                 {
-                    self.pick_palette_choice(pane_id, Pick::Quick(index), true, window, cx);
+                    self.pick_palette_choice(pane_id, Pick::Root(index), true, window, cx);
                 }
             }
             "escape" => {
@@ -781,13 +783,13 @@ impl SheprdWindow {
         };
         let list = Store::current(cx);
         let (scope, choice) = match pick {
-            Pick::Quick(index) if pane.menu == Some(Menu::Shortcuts) => {
+            Pick::Root(index) if pane.menu == Some(Menu::Shortcuts) => {
                 let Some(choice) = pane.palette.quick.get(index) else {
                     return;
                 };
                 (Scope::Root, choice)
             }
-            Pick::Quick(_) => return,
+            Pick::Root(_) => return,
             Pick::Row(choice) => (Scope::Active, choice),
         };
         let Some(row) = pane
@@ -803,7 +805,6 @@ impl SheprdWindow {
         if row.unavailable(pane, cx).is_some() {
             return;
         }
-        quick::record(choice.clone(), cx);
         let browser = pane.menu == Some(Menu::Shortcuts);
         let draft = input.read(cx).text();
         let replace = pane.replaces_query(draft);
@@ -921,7 +922,7 @@ impl SheprdWindow {
                     .map(|input| input.read(cx).text().to_owned());
             }
             if pane.menu == Some(Menu::Shortcuts) {
-                pane.palette.quick = quick::suggestions(pane, &list.shortcuts, resume, cx);
+                pane.palette.quick = quick::listed(&list.shortcuts);
             }
         }
     }

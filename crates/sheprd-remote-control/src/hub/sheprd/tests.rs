@@ -182,10 +182,7 @@ fn terminal_chat_endpoint_projects_as_chat_and_moved_tab_survives_old_workspace_
 
     let chat_endpoint = EndpointId::random();
     let mut chat_labels = BTreeMap::new();
-    chat_labels.insert(
-        sheprd_chat_protocol::TOKEN.to_owned(),
-        chat_endpoint.to_string(),
-    );
+    chat_labels.insert(TOKEN.to_owned(), chat_endpoint.to_string());
     let snapshot = StateSnapshot {
         seq: 5,
         boot_id: BootId::new("boot-2").unwrap(),
@@ -295,4 +292,30 @@ fn terminal_chat_endpoint_projects_as_chat_and_moved_tab_survives_old_workspace_
     let (w2_terms, _, forget_w2) = workspace_close_targets(&snapshot, "sheprd-ws:w2");
     assert_eq!(w2_terms, vec![moved_tid]);
     assert_eq!(forget_w2.as_deref(), Some("w2"));
+}
+
+#[test]
+fn t3_landing_spawns_chat_argv_with_endpoint_env_and_token_label() {
+    let landing = Landing::T3 {
+        program: "/bin/sheprd-acp".into(),
+        token: "/home/me/.sheprd-t3-token".into(),
+    };
+    let spawn = landing_spawn_args(&landing).unwrap();
+    let endpoint = spawn
+        .labels
+        .get(TOKEN)
+        .expect("TOKEN label must advertise the T3 chat endpoint");
+    assert_eq!(
+        spawn.argv,
+        vec![
+            "/bin/sheprd-acp",
+            "t3",
+            "--new",
+            "--token-file",
+            "/home/me/.sheprd-t3-token",
+            "--endpoint",
+            endpoint.as_str(),
+        ]
+    );
+    assert_eq!(spawn.env, vec![(ENDPOINT_ENV.to_owned(), endpoint.clone())]);
 }

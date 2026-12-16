@@ -14,7 +14,7 @@ use sheprd_daemon::{
     protocol::{
         ChatRecord, EndpointId, RunState, StateSnapshot, TerminalId, TerminalRecord, ThreadId,
     },
-    scrollback::sanitize_replay,
+    scrollback::{REPLAY_RESET_SUFFIX, sanitize_replay},
 };
 use sheprd_terminal::{Emulator, Size};
 
@@ -672,13 +672,23 @@ pub(crate) fn render_terminal_lines(
     if raw_bytes.is_empty() {
         return Vec::new();
     }
-    let sanitized = sanitize_replay(raw_bytes);
+    // Strip any replay-only reset suffix (`?1049l`) before and after
+    // `sanitize_replay` so active fullscreen alternate-screen apps (`vim`,
+    // `less`, `htop`) render their visible screen instead of switching back to
+    // the underlying primary screen.
+    let raw_body = raw_bytes
+        .strip_suffix(REPLAY_RESET_SUFFIX)
+        .unwrap_or(raw_bytes);
+    let sanitized = sanitize_replay(raw_body);
+    let active_bytes = sanitized
+        .strip_suffix(REPLAY_RESET_SUFFIX)
+        .unwrap_or(&sanitized);
     let width = cols.clamp(20, 400);
     let Ok(size) = Size::new(width, 40) else {
         return Vec::new();
     };
     let mut emulator = Emulator::new(size, 10_000).without_images();
-    emulator.feed(&sanitized);
+    emulator.feed(active_bytes);
     let text = emulator.text();
     let mut lines: Vec<String> = text.lines().map(ToOwned::to_owned).collect();
     while lines.last().is_some_and(|line| line.trim().is_empty()) {
@@ -776,10 +786,10 @@ pub(crate) fn sanitize_display_text(input: &str) -> String {
         if ch == '\x1b' {
             match chars.peek().copied() {
                 Some(']') => {
-                    // OSC sequence: skip until BEL (`\x07`) or ST (`\x1b\\`).
+                    // OSC sequence: skip until BEL (`\x07`), C1 ST (`\u{009c}`), or ST (`\x1b\\`).
                     chars.next();
                     while let Some(c) = chars.next() {
-                        if c == '\x07' {
+                        if c == '\x07' || c == '\u{009c}' {
                             break;
                         }
                         if c == '\x1b' && chars.peek() == Some(&'\\') {
@@ -797,10 +807,13 @@ pub(crate) fn sanitize_display_text(input: &str) -> String {
                         }
                     }
                 }
-                Some('P' | '^' | '_') => {
-                    // DCS / PM / APC string: skip until ST (`\x1b\\`).
+                Some('P' | '^' | '_' | 'X') => {
+                    // DCS / PM / APC / SOS string: skip until ST (`\x1b\\` or `\u{009c}`).
                     chars.next();
                     while let Some(c) = chars.next() {
+                        if c == '\u{009c}' {
+                            break;
+                        }
                         if c == '\x1b' && chars.peek() == Some(&'\\') {
                             chars.next();
                             break;
@@ -811,6 +824,39 @@ pub(crate) fn sanitize_display_text(input: &str) -> String {
                     chars.next();
                 }
                 None => {}
+            }
+            continue;
+        }
+        // C1 OSC (`\u{009d}`), CSI (`\u{009b}`), and DCS/SOS/PM/APC (`\u{0090}`, `\u{0098}`, `\u{009e}`, `\u{009f}`).
+        if ch == '\u{009d}' {
+            while let Some(c) = chars.next() {
+                if c == '\x07' || c == '\u{009c}' {
+                    break;
+                }
+                if c == '\x1b' && chars.peek() == Some(&'\\') {
+                    chars.next();
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch == '\u{009b}' {
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+            continue;
+        }
+        if matches!(ch, '\u{0090}' | '\u{0098}' | '\u{009e}' | '\u{009f}') {
+            while let Some(c) = chars.next() {
+                if c == '\u{009c}' {
+                    break;
+                }
+                if c == '\x1b' && chars.peek() == Some(&'\\') {
+                    chars.next();
+                    break;
+                }
             }
             continue;
         }

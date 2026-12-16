@@ -108,6 +108,32 @@ impl PrefixKey {
             _ => false,
         }
     }
+
+    /// Returns `true` if a CSI-u (`ESC [ code ; mods u`) or xterm
+    /// `modifyOtherKeys` (`ESC [ 27 ; mods ; code ~`) key event matches this
+    /// prefix key.
+    pub(crate) fn matches_encoded_key(self, codepoint: u32, mods: u16) -> bool {
+        let bits = mods.saturating_sub(1);
+        // Require Ctrl (bit 2) and forbid Alt (bit 1) / Super (bit 3); ignore
+        // CapsLock / NumLock / Shift where appropriate.
+        if (bits & 4) == 0 || (bits & (2 | 8)) != 0 {
+            return false;
+        }
+        match self.raw_byte {
+            0x00 => matches!(codepoint, 32 | 64),
+            0x01..=0x1a => {
+                let lower = u32::from(b'a' + (self.raw_byte - 1));
+                let upper = u32::from(b'A' + (self.raw_byte - 1));
+                codepoint == lower || codepoint == upper
+            }
+            0x1b => codepoint == u32::from(b'['),
+            0x1c => codepoint == u32::from(b'\\'),
+            0x1d => codepoint == u32::from(b']'),
+            0x1e => codepoint == u32::from(b'^'),
+            0x1f => codepoint == u32::from(b'_'),
+            _ => false,
+        }
+    }
 }
 
 /// High-level action triggered by a `Prefix + <key>` chord.
@@ -149,11 +175,17 @@ pub(crate) enum KeyOutcome {
     Action(PrefixAction),
 }
 
-/// Stateful interceptor handling raw-byte passthrough and `KeyEvent` prefix chords.
+/// Maximum CSI key sequence length buffered before flushing as ordinary input.
+const MAX_PENDING_CSI_BYTES: usize = 48;
+
+/// Stateful interceptor handling raw-byte passthrough (including kitty
+/// keyboard `CSI ... u` and xterm `modifyOtherKeys` sequences) and `KeyEvent`
+/// prefix chords.
 #[derive(Clone, Debug)]
 pub(crate) struct PrefixStateMachine {
     key: PrefixKey,
     armed: bool,
+    pending_csi: Vec<u8>,
 }
 
 impl Default for PrefixStateMachine {
@@ -164,7 +196,11 @@ impl Default for PrefixStateMachine {
 
 impl PrefixStateMachine {
     pub(crate) const fn new(key: PrefixKey) -> Self {
-        Self { key, armed: false }
+        Self {
+            key,
+            armed: false,
+            pending_csi: Vec::new(),
+        }
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -174,12 +210,56 @@ impl PrefixStateMachine {
 
     /// Feeds raw stdin bytes during PTY passthrough and returns ordered
     /// forwarded byte slices and/or intercepted [`PrefixAction`]s.
+    ///
+    /// Recognizes both single raw control bytes (`0x00`, `0x02`, …) and
+    /// enhanced CSI-encoded key sequences emitted when a fullscreen app enables
+    /// kitty keyboard mode (`ESC [ 32 ; 5 u`, `ESC [ 32 ; 5 : 1 u`) or xterm
+    /// `modifyOtherKeys` (`ESC [ 27 ; 5 ; 32 ~`), while preserving all other
+    /// input bytes and zero-latency bare `Esc` presses.
     pub(crate) fn feed_bytes(&mut self, bytes: &[u8]) -> Vec<PrefixOutput> {
         let mut out = Vec::new();
         let mut forward = Vec::new();
         let prefix = self.key.raw_byte();
+        let mut i = 0;
 
-        for &byte in bytes {
+        while i < bytes.len() {
+            let byte = bytes[i];
+
+            if !self.pending_csi.is_empty() {
+                if (byte.is_ascii_digit() || byte == b';' || byte == b':')
+                    && self.pending_csi.len() < MAX_PENDING_CSI_BYTES
+                {
+                    self.pending_csi.push(byte);
+                    i += 1;
+                    continue;
+                }
+                if byte == b'u' || byte == b'~' {
+                    self.pending_csi.push(byte);
+                    let seq = std::mem::take(&mut self.pending_csi);
+                    self.handle_csi_sequence(seq, &mut forward, &mut out);
+                    i += 1;
+                    continue;
+                }
+                // Not an encoded CSI key (e.g. SGR, arrow key, mouse report):
+                // flush buffered CSI prefix, then process `byte` normally.
+                let seq = std::mem::take(&mut self.pending_csi);
+                if self.armed {
+                    self.armed = false;
+                    if byte != 0x1b && byte != prefix {
+                        i += 1;
+                    }
+                } else {
+                    forward.extend_from_slice(&seq);
+                }
+                continue;
+            }
+
+            if byte == 0x1b && bytes.get(i + 1) == Some(&b'[') {
+                self.pending_csi.extend_from_slice(&[0x1b, b'[']);
+                i += 2;
+                continue;
+            }
+
             if self.armed {
                 self.armed = false;
                 if byte == prefix {
@@ -196,9 +276,56 @@ impl PrefixStateMachine {
             } else {
                 forward.push(byte);
             }
+            i += 1;
         }
         flush_forward(&mut forward, &mut out);
         out
+    }
+
+    fn handle_csi_sequence(
+        &mut self,
+        seq: Vec<u8>,
+        forward: &mut Vec<u8>,
+        out: &mut Vec<PrefixOutput>,
+    ) {
+        let Some(encoded) = parse_encoded_csi_key(&seq) else {
+            if self.armed {
+                self.armed = false;
+            } else {
+                forward.extend_from_slice(&seq);
+            }
+            return;
+        };
+
+        if self.armed {
+            // Key releases and standalone modifier events (e.g. releasing Ctrl
+            // right after pressing Ctrl+Space under kitty event-type reporting)
+            // must not disarm the prefix before the chord key arrives.
+            if encoded.is_release || is_kitty_modifier_key(encoded.codepoint) {
+                return;
+            }
+            self.armed = false;
+            if self
+                .key
+                .matches_encoded_key(encoded.codepoint, encoded.mods)
+            {
+                // Double-prefix forwards the exact encoded sequence to the app.
+                forward.extend_from_slice(&seq);
+            } else if let Some(action) = action_for_encoded_key(encoded.codepoint, encoded.mods) {
+                flush_forward(forward, out);
+                out.push(PrefixOutput::Action(action));
+            }
+            // Any other encoded key (including encoded Esc `27`) cancels prefix.
+        } else if !encoded.is_release
+            && self
+                .key
+                .matches_encoded_key(encoded.codepoint, encoded.mods)
+        {
+            flush_forward(forward, out);
+            self.armed = true;
+        } else {
+            forward.extend_from_slice(&seq);
+        }
     }
 
     /// Feeds a `crossterm` [`KeyEvent`] during attached chat TUI rendering.
@@ -241,6 +368,78 @@ fn action_for_byte(byte: u8) -> Option<PrefixAction> {
         b'f' | b'F' => Some(PrefixAction::ClaimSize),
         _ => None,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct EncodedCsiKey {
+    codepoint: u32,
+    mods: u16,
+    is_release: bool,
+}
+
+/// Parses kitty keyboard (`CSI code[:shifted[:base]] [; mods[:event]] [; text] u`)
+/// and xterm `modifyOtherKeys` (`CSI 27 ; mods ; code ~`) key sequences.
+fn parse_encoded_csi_key(seq: &[u8]) -> Option<EncodedCsiKey> {
+    if seq.len() < 4 || !seq.starts_with(b"\x1b[") {
+        return None;
+    }
+    let final_byte = *seq.last()?;
+    let body = std::str::from_utf8(&seq[2..seq.len() - 1]).ok()?;
+    let mut parts = body.split(';');
+    match final_byte {
+        b'u' => {
+            let key_part = parts.next()?;
+            let codepoint = key_part.split(':').next()?.parse::<u32>().ok()?;
+            let (mods, is_release) = match parts.next() {
+                Some(mod_part) if !mod_part.is_empty() => {
+                    let mut sub = mod_part.split(':');
+                    let mods = sub.next()?.parse::<u16>().ok()?;
+                    let event_type = match sub.next() {
+                        Some(ev) if !ev.is_empty() => Some(ev.parse::<u8>().ok()?),
+                        _ => None,
+                    };
+                    (mods, event_type == Some(3))
+                }
+                _ => (1, false),
+            };
+            Some(EncodedCsiKey {
+                codepoint,
+                mods,
+                is_release,
+            })
+        }
+        b'~' => {
+            let p0 = parts.next()?;
+            if p0 != "27" {
+                return None;
+            }
+            let mods = parts.next()?.parse::<u16>().ok()?;
+            let codepoint = parts.next()?.parse::<u32>().ok()?;
+            if parts.next().is_some() {
+                return None;
+            }
+            Some(EncodedCsiKey {
+                codepoint,
+                mods,
+                is_release: false,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn action_for_encoded_key(codepoint: u32, mods: u16) -> Option<PrefixAction> {
+    let bits = mods.saturating_sub(1);
+    if (bits & (2 | 4 | 8)) != 0 {
+        return None;
+    }
+    u8::try_from(codepoint).ok().and_then(action_for_byte)
+}
+
+fn is_kitty_modifier_key(codepoint: u32) -> bool {
+    // Kitty keyboard functional key codes for Left/Right Shift, Ctrl, Alt,
+    // Super, Hyper, Meta, ISO Level 3/5 Shift.
+    (57441..=57454).contains(&codepoint)
 }
 
 fn action_for_key(event: &KeyEvent) -> Option<PrefixAction> {

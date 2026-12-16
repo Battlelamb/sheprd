@@ -30,9 +30,9 @@ use crate::terminal_ux::{
         Osc52Filter, ShadowScreen, TERMINAL_MODE_RESET, dedup_early_live_output,
         initial_attach_replay_for_test,
     },
-    commands::{resolve_path_against, validate_wait_condition},
+    commands::{resolve_path_against, sanitize_capture_lines, validate_wait_condition},
     switcher::{
-        model::{SessionTarget, SwitcherModel, sanitize_display_text},
+        model::{SessionTarget, SwitcherModel, render_terminal_lines, sanitize_display_text},
         target_workspace_and_cwd,
     },
     transport::{HostClient, NextEvent, read_stream_zero_loop},
@@ -247,6 +247,38 @@ fn initial_fullscreen_attach_replay_preserves_saved_kitty_graphics() {
             .any(|w| w == sheprd_daemon::scrollback::REPLAY_RESET_SUFFIX),
         "fullscreen initial attach must omit the trailing `?1049l` replay reset suffix"
     );
+}
+
+#[test]
+fn render_terminal_lines_shows_active_fullscreen_alt_screen_text() {
+    let raw = b"OLD PRIMARY SHELL\r\n\x1b[?1049h\x1b[2J\x1b[HVIM ACTIVE SCREEN";
+    // Works both on raw ring-log bytes and on `CaptureTerminal` bytes that
+    // already carry `REPLAY_RESET_SUFFIX`.
+    let already_sanitized = sheprd_daemon::scrollback::sanitize_replay(raw);
+    for input in [raw.as_slice(), already_sanitized.as_slice()] {
+        let lines = render_terminal_lines(input, 80, None);
+        let joined = lines.join("\n");
+        assert!(
+            joined.contains("VIM ACTIVE SCREEN"),
+            "fullscreen capture/preview must show active alt-screen content, got: {joined:?}"
+        );
+        assert!(
+            !joined.contains("OLD PRIMARY SHELL"),
+            "fullscreen capture/preview must not revert to underlying primary screen, got: {joined:?}"
+        );
+    }
+}
+
+#[test]
+fn sanitize_capture_lines_strips_osc52_and_terminal_escapes_from_chat_capture() {
+    let lines = vec![
+        "agent: safe \x1b]52;c;cHdu\x07text".to_owned(),
+        "line \x1b[31mred\x1b[0m\u{009d}52;c;cHdu\u{009c} ok".to_owned(),
+    ];
+    let safe = sanitize_capture_lines(&lines);
+    assert_eq!(safe, "agent: safe text\nline red ok");
+    assert!(!safe.contains('\x1b'));
+    assert!(!safe.contains('\u{009d}'));
 }
 
 #[test]

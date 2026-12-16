@@ -23,7 +23,7 @@ use super::{
     WaitOptions,
     switcher::model::{
         SessionTarget, SwitcherModel, badge_for_chat, badge_for_terminal, render_terminal_lines,
-        resolve_target, terminal_display_name, workspace_for_cwd,
+        resolve_target, sanitize_display_text, terminal_display_name, workspace_for_cwd,
     },
     transport::{HostClient, NextEvent},
 };
@@ -181,8 +181,11 @@ pub(crate) fn run_capture(host: &mut HostClient, options: &CaptureOptions) -> Re
                     "text": text,
                 });
                 println!("{}", serde_json::to_string_pretty(&value)?);
-            } else if !text.is_empty() {
-                println!("{text}");
+            } else {
+                let safe_text = sanitize_capture_lines(&lines);
+                if !safe_text.is_empty() {
+                    println!("{safe_text}");
+                }
             }
             Ok(())
         }
@@ -202,8 +205,11 @@ pub(crate) fn run_capture(host: &mut HostClient, options: &CaptureOptions) -> Re
                     "text": text,
                 });
                 println!("{}", serde_json::to_string_pretty(&value)?);
-            } else if !text.is_empty() {
-                println!("{text}");
+            } else {
+                let safe_text = sanitize_capture_lines(&lines);
+                if !safe_text.is_empty() {
+                    println!("{safe_text}");
+                }
             }
             Ok(())
         }
@@ -462,6 +468,17 @@ pub(crate) fn run_pin(host: &mut HostClient, options: &PinOptions) -> Result<()>
         );
     }
     Ok(())
+}
+
+/// Strips terminal escape sequences (including OSC 52 clipboard writes and
+/// CSI/control characters) from captured lines before writing plain text to
+/// stdout.
+pub(crate) fn sanitize_capture_lines(lines: &[String]) -> String {
+    lines
+        .iter()
+        .map(|line| sanitize_display_text(line))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Reads recent plain-text transcript lines for a chat from its local thread

@@ -129,3 +129,65 @@ fn key_event_prefix_state_machine_handles_chat_chords_and_double_prefix() {
         KeyOutcome::Action(PrefixAction::Detach)
     );
 }
+
+#[test]
+fn kitty_keyboard_and_modify_other_keys_encoded_prefix_chords_work() {
+    let mut sm = PrefixStateMachine::new(PrefixKey::CTRL_SPACE);
+
+    // Kitty keyboard `ESC [ 32 ; 5 u` (Ctrl+Space) + raw 'd' -> Detach.
+    assert_eq!(
+        sm.feed_bytes(b"hi\x1b[32;5ud"),
+        vec![
+            PrefixOutput::Forward(b"hi".to_vec()),
+            PrefixOutput::Action(PrefixAction::Detach),
+        ]
+    );
+    assert!(!sm.is_armed());
+
+    // Kitty event-type reporting: press + release of Ctrl+Space + Ctrl release
+    // + encoded 's' press -> OpenSwitcher (releases must not disarm prefix!).
+    assert!(
+        sm.feed_bytes(b"\x1b[32;5:1u\x1b[32;5:3u\x1b[57442;1:3u")
+            .is_empty()
+    );
+    assert!(sm.is_armed());
+    assert_eq!(
+        sm.feed_bytes(b"\x1b[115;1:1u"),
+        vec![PrefixOutput::Action(PrefixAction::OpenSwitcher)]
+    );
+    assert!(!sm.is_armed());
+
+    // Double-prefix in kitty mode forwards the exact encoded sequence.
+    assert_eq!(
+        sm.feed_bytes(b"\x1b[32;5u\x1b[32;5u"),
+        vec![PrefixOutput::Forward(b"\x1b[32;5u".to_vec())]
+    );
+    assert!(!sm.is_armed());
+
+    // Xterm `modifyOtherKeys` (`ESC [ 27 ; 5 ; 32 ~`) + '[' -> ScrollbackMode.
+    assert_eq!(
+        sm.feed_bytes(b"\x1b[27;5;32~["),
+        vec![PrefixOutput::Action(PrefixAction::ScrollbackMode)]
+    );
+
+    // Custom `Ctrl+B` encoded across chunk splits (`\x1b[98;` + `5u` + `n`).
+    let mut sm_b = PrefixStateMachine::new(PrefixKey::parse("ctrl+b").unwrap());
+    assert!(sm_b.feed_bytes(b"\x1b[98;").is_empty());
+    assert!(sm_b.feed_bytes(b"5u").is_empty());
+    assert!(sm_b.is_armed());
+    assert_eq!(
+        sm_b.feed_bytes(b"n"),
+        vec![PrefixOutput::Action(PrefixAction::NextSession)]
+    );
+
+    // Unrelated kitty-encoded keys, arrows, and bare Esc pass straight through.
+    let mut sm_pass = PrefixStateMachine::new(PrefixKey::CTRL_SPACE);
+    assert_eq!(
+        sm_pass.feed_bytes(b"\x1b"),
+        vec![PrefixOutput::Forward(b"\x1b".to_vec())]
+    );
+    assert_eq!(
+        sm_pass.feed_bytes(b"\x1b[A\x1b[97;5u"),
+        vec![PrefixOutput::Forward(b"\x1b[A\x1b[97;5u".to_vec())]
+    );
+}

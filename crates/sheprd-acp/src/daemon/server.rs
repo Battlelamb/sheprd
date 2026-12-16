@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     io::{BufReader, BufWriter, Write},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -19,9 +19,10 @@ use sheprd_daemon::{
     holder_protocol::ResumeReport,
     paths::{DaemonInfo, DaemonPaths},
     protocol::{
-        ChatRecord, ClientFrame, Event, EventKind, REVISION as PROTOCOL_REVISION, RevivalStatus,
-        RunState, ServerFrame, ShutdownKind, TerminalId, TerminalRecord, ThreadId,
-        VERSION as PROTOCOL_VERSION, Welcome, read_frame, write_frame, write_frame_buffered,
+        ChatRecord, ClientFrame, CommandId, EndpointId, Event, EventKind,
+        REVISION as PROTOCOL_REVISION, Reply, RevivalStatus, RunState, ServerFrame, ShutdownKind,
+        TerminalId, TerminalRecord, ThreadId, VERSION as PROTOCOL_VERSION, Welcome, read_frame,
+        write_frame, write_frame_buffered,
     },
     store::Store,
 };
@@ -39,6 +40,69 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const CLIENT_OUTBOX: usize = 512;
 const SUPERVISOR_QUEUE: usize = 512;
 
+/// Condvar-backed wake signal so sleeping waits (like `wait_for_network`)
+/// terminate immediately on shutdown instead of blocking `daemon stop`.
+#[derive(Default)]
+pub(crate) struct ShutdownSignal {
+    stopped: Mutex<bool>,
+    condvar: Condvar,
+}
+
+impl ShutdownSignal {
+    pub(crate) fn trigger(&self) {
+        let mut stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        *stopped = true;
+        drop(stopped);
+        self.condvar.notify_all();
+    }
+
+    /// Waits up to `duration` for shutdown to be triggered. Returns `true` if
+    /// shutdown was triggered, or `false` if `duration` elapsed.
+    pub(crate) fn wait_timeout(&self, duration: Duration) -> bool {
+        let stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        if *stopped {
+            return true;
+        }
+        let (stopped, _) = self
+            .condvar
+            .wait_timeout_while(stopped, duration, |s| !*s)
+            .unwrap_or_else(PoisonError::into_inner);
+        *stopped
+    }
+}
+
+/// Coordinates concurrent retries of the same mutating [`CommandId`] so the
+/// command executes once and waiting retries receive its exact [`Reply`].
+pub(crate) struct InFlightReply {
+    slot: Mutex<Option<Option<Reply>>>,
+    ready: Condvar,
+}
+
+impl InFlightReply {
+    pub(crate) fn new() -> Self {
+        Self {
+            slot: Mutex::new(None),
+            ready: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn finish(&self, reply: Option<Reply>) {
+        let mut guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        *guard = Some(reply);
+        drop(guard);
+        self.ready.notify_all();
+    }
+
+    pub(crate) fn wait(&self) -> Option<Reply> {
+        let guard = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let guard = self
+            .ready
+            .wait_while(guard, |slot| slot.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.as_ref().and_then(Clone::clone)
+    }
+}
+
 /// Configuration for starting one daemon instance.
 pub(crate) struct DaemonConfig {
     pub paths: DaemonPaths,
@@ -51,13 +115,14 @@ pub(crate) struct DaemonConfig {
     pub in_process: bool,
 }
 
-/// Mutable state owned under one mutex so `Store`, `EventBus`, and live handle
-/// maps stay strictly serialized with no sequence gaps.
+/// Mutable state owned under one mutex so `Store`, `EventBus`, live handle
+/// maps, and in-flight command claims stay strictly serialized with no gaps.
 pub(crate) struct DaemonState {
     pub store: Store,
     pub events: EventBus,
     pub holders: HashMap<TerminalId, Arc<HolderHandle>>,
     pub chats: HashMap<ThreadId, Arc<ChatWorkerHandle>>,
+    pub in_flight: HashMap<CommandId, Arc<InFlightReply>>,
     pub revival: Option<RevivalStatus>,
     pub last_shutdown: Option<(ShutdownKind, i64)>,
 }
@@ -71,6 +136,7 @@ pub(crate) struct SharedDaemon {
     pub pty_launcher: Arc<dyn PtyLauncher>,
     pub chat_launcher: Arc<dyn ChatLauncher>,
     pub shutting_down: AtomicBool,
+    pub shutdown_signal: ShutdownSignal,
     pub shutdown_kind: Mutex<Option<ShutdownKind>>,
     state: Mutex<DaemonState>,
     pub(super) holder_events_tx: Sender<HolderEvent>,
@@ -96,6 +162,7 @@ impl SharedDaemon {
         }
         drop(slot);
         self.shutting_down.store(true, Ordering::Release);
+        self.shutdown_signal.trigger();
         // Unblock the accept loop immediately.
         let _ = Connection::connect(&self.paths.daemon_socket_path(), Duration::from_millis(100));
     }
@@ -128,13 +195,71 @@ impl SharedDaemon {
         let _ = state.store.set_event_seq(event.seq);
     }
 
-    pub(crate) fn persist_terminal_and_emit(&self, record: TerminalRecord) {
+    /// Registers a revived/reattached PTY holder only if its terminal record
+    /// still exists and has NOT been closed meanwhile. If the user killed or
+    /// removed the terminal while revival was in flight, stops the newly
+    /// launched holder (when `stop_if_stale` is `true`) and returns `false`.
+    pub(crate) fn register_revived_holder(
+        &self,
+        terminal_id: &TerminalId,
+        update: impl FnOnce(&mut TerminalRecord),
+        handle: Arc<HolderHandle>,
+        stop_if_stale: bool,
+    ) -> bool {
         let mut state = self.lock_state();
+        let current = state.store.get_terminal(terminal_id).ok().flatten();
+        let Some(mut record) = current.filter(|rec| !rec.closed) else {
+            drop(state);
+            if stop_if_stale {
+                handle.kill();
+            } else {
+                handle.detach_preserving_shell();
+            }
+            return false;
+        };
+        if state.holders.contains_key(terminal_id) {
+            drop(state);
+            if stop_if_stale {
+                handle.kill();
+            } else {
+                handle.detach_preserving_shell();
+            }
+            return false;
+        }
+        update(&mut record);
+        let _ = state.store.upsert_terminal(&record);
+        state.holders.insert(record.id.clone(), handle);
+        let event = state
+            .events
+            .publish(EventKind::TerminalUpserted(Box::new(record)));
+        let _ = state.store.set_event_seq(event.seq);
+        true
+    }
+
+    /// Updates a terminal record during revival only if it still exists and is
+    /// not closed, preventing stale revival state from resurrecting killed shells.
+    pub(crate) fn update_revived_terminal_if_active(
+        &self,
+        terminal_id: &TerminalId,
+        update: impl FnOnce(&mut TerminalRecord),
+    ) -> bool {
+        let mut state = self.lock_state();
+        let Some(mut record) = state
+            .store
+            .get_terminal(terminal_id)
+            .ok()
+            .flatten()
+            .filter(|rec| !rec.closed)
+        else {
+            return false;
+        };
+        update(&mut record);
         let _ = state.store.upsert_terminal(&record);
         let event = state
             .events
             .publish(EventKind::TerminalUpserted(Box::new(record)));
         let _ = state.store.set_event_seq(event.seq);
+        true
     }
 
     pub(crate) fn register_chat_worker(&self, record: ChatRecord, handle: Arc<ChatWorkerHandle>) {
@@ -147,13 +272,72 @@ impl SharedDaemon {
         let _ = state.store.set_event_seq(event.seq);
     }
 
-    pub(crate) fn persist_chat_and_emit(&self, record: ChatRecord) {
+    /// Registers a revived/reattached chat worker only if its record still
+    /// exists, is not archived, and does not already have a live worker.
+    /// If the user deleted or archived the chat while revival was in flight,
+    /// detaches (and stops a newly spawned worker when `stop_if_stale` is `true`).
+    pub(crate) fn register_revived_chat(
+        &self,
+        thread_id: &ThreadId,
+        endpoint_id: &EndpointId,
+        update: impl FnOnce(&mut ChatRecord),
+        handle: Arc<ChatWorkerHandle>,
+        stop_if_stale: bool,
+    ) -> bool {
         let mut state = self.lock_state();
+        let current = state.store.get_chat(thread_id).ok().flatten();
+        let Some(mut record) = current.filter(|rec| !rec.archived) else {
+            let pid = handle.pid;
+            drop(state);
+            handle.detach_preserving_worker();
+            if stop_if_stale {
+                self.chat_launcher.stop_worker(pid, endpoint_id);
+            }
+            return false;
+        };
+        if state.chats.contains_key(thread_id) {
+            let pid = handle.pid;
+            drop(state);
+            handle.detach_preserving_worker();
+            if stop_if_stale {
+                self.chat_launcher.stop_worker(pid, endpoint_id);
+            }
+            return false;
+        }
+        update(&mut record);
+        let _ = state.store.upsert_chat(&record);
+        state.chats.insert(record.thread_id, handle);
+        let event = state
+            .events
+            .publish(EventKind::ChatUpserted(Box::new(record)));
+        let _ = state.store.set_event_seq(event.seq);
+        true
+    }
+
+    /// Updates a chat record during revival only if it still exists and is not
+    /// archived, preventing stale revival state from recreating deleted chats.
+    pub(crate) fn update_revived_chat_if_active(
+        &self,
+        thread_id: &ThreadId,
+        update: impl FnOnce(&mut ChatRecord),
+    ) -> bool {
+        let mut state = self.lock_state();
+        let Some(mut record) = state
+            .store
+            .get_chat(thread_id)
+            .ok()
+            .flatten()
+            .filter(|rec| !rec.archived)
+        else {
+            return false;
+        };
+        update(&mut record);
         let _ = state.store.upsert_chat(&record);
         let event = state
             .events
             .publish(EventKind::ChatUpserted(Box::new(record)));
         let _ = state.store.set_event_seq(event.seq);
+        true
     }
 
     /// Gracefully stamps shutdown metadata into SQLite and disconnects from
@@ -243,12 +427,14 @@ impl DaemonHandle {
             pty_launcher: config.pty_launcher,
             chat_launcher: config.chat_launcher,
             shutting_down: AtomicBool::new(false),
+            shutdown_signal: ShutdownSignal::default(),
             shutdown_kind: Mutex::new(None),
             state: Mutex::new(DaemonState {
                 store,
                 events: EventBus::new(initial_seq),
                 holders: HashMap::new(),
                 chats: HashMap::new(),
+                in_flight: HashMap::new(),
                 revival: None,
                 last_shutdown,
             }),
@@ -338,6 +524,7 @@ impl DaemonHandle {
     #[cfg(all(test, unix))]
     pub(crate) fn simulate_crash(mut self) {
         self.shared.shutting_down.store(true, Ordering::Release);
+        self.shared.shutdown_signal.trigger();
         let _ = Connection::connect(
             &self.shared.paths.daemon_socket_path(),
             Duration::from_millis(100),
@@ -515,7 +702,9 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
     let mut state = daemon.lock_state();
     match event {
         HolderEvent::Meta { id, meta } => {
-            if let Ok(Some(mut record)) = state.store.get_terminal(&id) {
+            if let Ok(Some(mut record)) = state.store.get_terminal(&id)
+                && !record.closed
+            {
                 if let Some(cwd) = meta.cwd {
                     record.cwd = cwd;
                 }
@@ -538,7 +727,9 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
         }
         HolderEvent::Exited { id, code, signal } => {
             state.holders.remove(&id);
-            if let Ok(Some(mut record)) = state.store.get_terminal(&id) {
+            if let Ok(Some(mut record)) = state.store.get_terminal(&id)
+                && !record.closed
+            {
                 record.run_state = RunState::Exited;
                 record.exit_code = code.or_else(|| signal.map(|s| 128 + s));
                 record.holder_pid = None;
@@ -555,6 +746,7 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
             if !clean_detach
                 && !daemon.is_shutting_down()
                 && let Ok(Some(mut record)) = state.store.get_terminal(&id)
+                && !record.closed
                 && record.run_state == RunState::Running
             {
                 record.run_state = RunState::Crashed;
@@ -581,17 +773,10 @@ fn handle_chat_event(daemon: &SharedDaemon, event: ChatEvent) {
                     now_unix_ms(),
                 );
             }
-            if let Ok(Some(mut record)) = state.store.get_chat(&update.thread_id) {
-                if update.session_id.is_some() {
-                    record.session_id = update.session_id;
-                }
-                if update.title.is_some() {
-                    record.title = update.title;
-                }
-                record.run_state = update.run_state;
-                record.last_tool = update.last_tool;
-                record.blocked_reason = update.blocked_reason;
-                record.queued_prompts = update.queued_prompts;
+            if let Ok(Some(mut record)) = state.store.get_chat(&update.thread_id)
+                && !record.archived
+            {
+                update.apply_to(&mut record);
                 record.updated_at = now_unix_ms();
                 let _ = state.store.upsert_chat(&record);
                 let ev = state
@@ -608,6 +793,7 @@ fn handle_chat_event(daemon: &SharedDaemon, event: ChatEvent) {
             if !clean_detach
                 && !daemon.is_shutting_down()
                 && let Ok(Some(mut record)) = state.store.get_chat(&thread_id)
+                && !record.archived
             {
                 record.worker_pid = None;
                 if matches!(record.run_state, RunState::Working | RunState::Resuming) {

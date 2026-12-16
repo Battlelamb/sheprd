@@ -67,6 +67,9 @@ fn same_boot_daemon_crash_and_restart_reattaches_live_holders_and_chats_with_zer
     assert_eq!(worker_state.connections_accepted.load(Ordering::SeqCst), 1);
 
     // Simulate SIGKILL crash of daemon #1: detached holder & chat worker MUST stay alive!
+    // Update the live chat worker's status to Idle while DB still recorded Working so
+    // reattachment proves it merges the worker's live Snapshot instead of overwriting it.
+    *worker_state.status.lock().unwrap() = Status::Idle;
     daemon1.simulate_crash();
     assert!(holder_state.alive.load(Ordering::Acquire));
     assert!(worker_state.alive.load(Ordering::Acquire));
@@ -96,6 +99,7 @@ fn same_boot_daemon_crash_and_restart_reattaches_live_holders_and_chats_with_zer
     assert_eq!(snapshot.terminals[0].run_state, RunState::Running);
     assert_eq!(snapshot.chats.len(), 1);
     assert_eq!(snapshot.chats[0].thread_id, chat_rec.thread_id);
+    assert_eq!(snapshot.chats[0].run_state, RunState::Idle);
 
     // Sending input through daemon #2 reaches the EXACT original live holder!
     let send = client2

@@ -1,12 +1,13 @@
-//! Stream 0 RPC dispatch with strict idempotency via SQLite `command_receipts`.
+//! Stream 0 RPC dispatch with strict idempotency via SQLite `command_receipts`
+//! and in-flight command deduplication across concurrent retries.
 
-use std::result::Result as StdResult;
+use std::{result::Result as StdResult, sync::Arc};
 
 use sheprd_daemon::{
     protocol::{
-        Agent, BootPolicy, ChatRecord, DaemonInfoSnapshot, Edit, EndpointId, EventKind, Op,
-        REVISION as PROTOCOL_REVISION, Reply, ReplyBody, Request, RpcError, RpcErrorCode, RunState,
-        ShutdownKind, StateSnapshot, TerminalId, TerminalRecord, ThreadId,
+        Agent, BootPolicy, ChatRecord, CommandId, DaemonInfoSnapshot, Edit, EndpointId, EventKind,
+        Op, REVISION as PROTOCOL_REVISION, Reply, ReplyBody, Request, RpcError, RpcErrorCode,
+        RunState, ShutdownKind, StateSnapshot, TerminalId, TerminalRecord, ThreadId,
         VERSION as PROTOCOL_VERSION,
     },
     scrollback::{RingLog, sanitize_replay},
@@ -15,25 +16,85 @@ use sheprd_daemon::{
 use super::{
     chat::{ChatWorkerHandle, SpawnChatSpec},
     pty::{HolderHandle, SpawnPtySpec},
-    server::{SharedDaemon, now_unix_ms},
+    server::{InFlightReply, SharedDaemon, now_unix_ms},
 };
 
 const DEFAULT_CAPTURE_BYTES: usize = 256 * 1024;
 
+/// Ensures an in-flight command claim is always released and waiters notified,
+/// even if execution exits unexpectedly.
+struct InFlightGuard<'a> {
+    daemon: &'a SharedDaemon,
+    id: CommandId,
+    slot: Arc<InFlightReply>,
+    completed: bool,
+}
+
+impl<'a> InFlightGuard<'a> {
+    fn complete(mut self, reply: Reply) -> Reply {
+        {
+            let mut state = self.daemon.lock_state();
+            let _ = state.store.record_receipt(&reply, now_unix_ms());
+            state.in_flight.remove(&self.id);
+        }
+        self.slot.finish(Some(reply.clone()));
+        self.completed = true;
+        reply
+    }
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            let mut state = self.daemon.lock_state();
+            state.in_flight.remove(&self.id);
+            drop(state);
+            self.slot.finish(None);
+        }
+    }
+}
+
 impl SharedDaemon {
     /// Dispatches one Stream 0 RPC request with strict idempotency via
-    /// `Store::command_receipts` for every mutating operation.
+    /// `Store::command_receipts` and in-flight claim deduplication for every
+    /// mutating operation.
     pub(crate) fn handle_request(&self, request: Request) -> Reply {
         let mutating = is_mutating(&request.op);
-        if mutating {
-            let cached = {
-                let state = self.lock_state();
-                state.store.get_receipt(&request.id).ok().flatten()
-            };
-            if let Some(reply) = cached {
-                return reply;
+        let guard = if mutating {
+            loop {
+                let claim = {
+                    let mut state = self.lock_state();
+                    if let Some(reply) = state.store.get_receipt(&request.id).ok().flatten() {
+                        return reply;
+                    }
+                    if let Some(existing) = state.in_flight.get(&request.id).cloned() {
+                        Err(existing)
+                    } else {
+                        let slot = Arc::new(InFlightReply::new());
+                        state.in_flight.insert(request.id, Arc::clone(&slot));
+                        Ok(slot)
+                    }
+                };
+                match claim {
+                    Ok(slot) => {
+                        break Some(InFlightGuard {
+                            daemon: self,
+                            id: request.id,
+                            slot,
+                            completed: false,
+                        });
+                    }
+                    Err(waiter) => {
+                        if let Some(reply) = waiter.wait() {
+                            return reply;
+                        }
+                        // Previous claimant exited without completing; loop to re-check.
+                    }
+                }
             }
-        }
+        } else {
+            None
+        };
 
         let (result, trigger_upgrade_drain) = self.execute_op(&request.op);
         let seq = {
@@ -46,10 +107,10 @@ impl SharedDaemon {
             result,
         };
 
-        if mutating {
-            let mut state = self.lock_state();
-            let _ = state.store.record_receipt(&reply, now_unix_ms());
-        }
+        let reply = match guard {
+            Some(guard) => guard.complete(reply),
+            None => reply,
+        };
 
         if trigger_upgrade_drain {
             self.request_shutdown(ShutdownKind::Upgrade);
@@ -475,17 +536,13 @@ impl SharedDaemon {
             .spawn(&spec)
             .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
         let pid = attached.pid;
-        let handle = ChatWorkerHandle::attach(thread_id, attached, self.chat_events_tx.clone())
+        let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
-        handle.apply_initial_settings(auto_accept, mode.as_deref(), model.as_deref());
-        let run_state = if let Some(text) = prompt {
-            let _ = handle.send_prompt(text);
-            RunState::Working
-        } else {
-            RunState::Idle
-        };
+        handshaken
+            .handle
+            .apply_initial_settings(auto_accept, mode.as_deref(), model.as_deref());
 
-        let record = ChatRecord {
+        let mut record = ChatRecord {
             thread_id,
             endpoint_id,
             workspace_id,
@@ -494,7 +551,7 @@ impl SharedDaemon {
             adapter: 0,
             session_id: None,
             title,
-            run_state,
+            run_state: RunState::Idle,
             blocked_reason: None,
             last_tool: None,
             auto_continue: true,
@@ -506,7 +563,18 @@ impl SharedDaemon {
             archived: false,
             updated_at: now_unix_ms(),
         };
-        self.register_chat_worker(record.clone(), handle);
+        // Apply the worker's initial Snapshot BEFORE registering and releasing
+        // live observer updates so the first snapshot is never dropped.
+        handshaken.initial_state.apply_to(&mut record);
+        if let Some(text) = prompt {
+            let _ = handshaken.handle.send_prompt(text);
+            record.run_state = RunState::Working;
+        }
+        self.register_chat_worker(record.clone(), Arc::clone(&handshaken.handle));
+        handshaken
+            .observer
+            .start(self.chat_events_tx.clone())
+            .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
         Ok(ReplyBody::Chat(Box::new(record)))
     }
 
@@ -525,29 +593,41 @@ impl SharedDaemon {
         if already_live {
             return Ok(ReplyBody::Chat(Box::new(record)));
         }
-        let spec = SpawnChatSpec {
-            thread_id: record.thread_id,
-            endpoint_id: record.endpoint_id.clone(),
-            cwd: record.cwd.clone(),
-            agent: record.agent,
-            adapter: record.adapter,
-            resume_session_id: record.session_id.clone(),
-            title: record.title.clone(),
+
+        // Probe the existing endpoint BEFORE spawning so waking an archived or
+        // detached chat reattaches to its live worker and preserves the real PID.
+        let attached = match self.chat_launcher.probe_and_attach(&record.endpoint_id) {
+            Ok(Some(live)) => live,
+            Ok(None) | Err(_) => {
+                let spec = SpawnChatSpec {
+                    thread_id: record.thread_id,
+                    endpoint_id: record.endpoint_id.clone(),
+                    cwd: record.cwd.clone(),
+                    agent: record.agent,
+                    adapter: record.adapter,
+                    resume_session_id: record.session_id.clone(),
+                    title: record.title.clone(),
+                };
+                self.chat_launcher
+                    .spawn(&spec)
+                    .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?
+            }
         };
-        let attached = self
-            .chat_launcher
-            .spawn(&spec)
-            .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
-        let pid = attached.pid;
-        let handle = ChatWorkerHandle::attach(thread_id, attached, self.chat_events_tx.clone())
+
+        let pid = attached.pid.or(record.worker_pid);
+        let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
         let mut updated = record;
+        handshaken.initial_state.apply_to(&mut updated);
         updated.worker_pid = pid;
         updated.archived = false;
-        updated.run_state = RunState::Idle;
         updated.last_boot_id = Some(self.boot_id.clone());
         updated.updated_at = now_unix_ms();
-        self.register_chat_worker(updated.clone(), handle);
+        self.register_chat_worker(updated.clone(), Arc::clone(&handshaken.handle));
+        handshaken
+            .observer
+            .start(self.chat_events_tx.clone())
+            .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
         Ok(ReplyBody::Chat(Box::new(updated)))
     }
 

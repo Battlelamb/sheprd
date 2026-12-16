@@ -11,8 +11,10 @@ fn parses_pty_holder_with_options_and_command() {
         "/tmp/state",
         "--socket",
         "/tmp/state/ptys/term-42.sock",
-        "--scrollback-dir",
+        "--scrollback",
         "/tmp/state/scrollback/term-42",
+        "--restore-banner",
+        "── restored after reboot · /work/repo ──",
         "--boot-id",
         "boot-1",
         "--cwd",
@@ -45,6 +47,10 @@ fn parses_pty_holder_with_options_and_command() {
     assert_eq!(
         opts.scrollback_dir,
         Some(PathBuf::from("/tmp/state/scrollback/term-42"))
+    );
+    assert_eq!(
+        opts.restore_banner.as_deref(),
+        Some("── restored after reboot · /work/repo ──")
     );
     assert_eq!(opts.boot_id, Some(BootId::new("boot-1").unwrap()));
     assert_eq!(opts.cwd, Some(PathBuf::from("/work/repo")));

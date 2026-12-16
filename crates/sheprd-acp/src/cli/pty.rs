@@ -11,6 +11,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
     let mut state_dir: Option<PathBuf> = None;
     let mut socket_path: Option<PathBuf> = None;
     let mut scrollback_dir: Option<PathBuf> = None;
+    let mut restore_banner: Option<String> = None;
     let mut boot_id: Option<BootId> = None;
     let mut cwd: Option<PathBuf> = None;
     let mut cols = DEFAULT_COLS;
@@ -39,12 +40,15 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
             Some("--socket") => {
                 socket_path = Some(args.next().ok_or(Error::MissingValue("--socket"))?.into());
             }
-            Some("--scrollback-dir") => {
+            Some("--scrollback" | "--scrollback-dir") => {
                 scrollback_dir = Some(
                     args.next()
                         .ok_or(Error::MissingValue("--scrollback-dir"))?
                         .into(),
                 );
+            }
+            Some("--restore-banner") => {
+                restore_banner = Some(utf8(args.next(), "--restore-banner")?);
             }
             Some("--boot-id") => {
                 let raw = utf8(args.next(), "--boot-id")?;
@@ -95,6 +99,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
         cwd,
         detach,
         env,
+        restore_banner,
         rows,
         scrollback_dir,
         socket_path,

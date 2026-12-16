@@ -77,6 +77,8 @@ pub(crate) struct HolderConfig {
     /// Detach into a fresh OS session on startup (true for normal `pty-holder` runs).
     pub detach: bool,
     pub env: Vec<(String, String)>,
+    /// Optional post-reboot restore banner to append after sanitizing existing scrollback.
+    pub restore_banner: Option<String>,
     pub rows: u16,
     pub scrollback_dir: PathBuf,
     pub session_helper: Option<PathBuf>,
@@ -133,6 +135,10 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
 
     let (cols, rows) = normalize_dimensions(config.cols, config.rows);
     prepare_socket_path(&config.socket_path)?;
+
+    if let Some(banner) = &config.restore_banner {
+        super::revive::prepare_revived_scrollback_with_banner(&config.scrollback_dir, banner)?;
+    }
 
     let ring_log = RingLog::open(&config.scrollback_dir)?;
     let osc_token = generate_osc7577_token();

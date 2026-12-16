@@ -41,6 +41,10 @@ impl SheprdHub {
         }
     }
 
+    pub(super) fn is_ready(&self) -> bool {
+        matches!(self.state, SheprdHubState::Ready(_))
+    }
+
     pub(super) fn unavailable_error(&self) -> Option<Arc<Error>> {
         match &self.state {
             SheprdHubState::Unavailable(error, _) => Some(Arc::clone(error)),

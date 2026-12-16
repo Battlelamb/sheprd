@@ -246,7 +246,13 @@ impl SheprdWindow {
                 self.core_terminals
                     .owner(&host, &terminal, self.config.herdr_2_scrollback)
             else {
-                if !terminal.is_tmux()
+                if terminal.is_sheprd() {
+                    if cfg!(unix) && host == Host::Local {
+                        self.core_terminals
+                            .sheprd_hub
+                            .ensure_connected(self.config.herdr_2_scrollback);
+                    }
+                } else if !terminal.is_tmux()
                     && let Some(hub) = self.core_hub(&host)
                 {
                     hub.connect_restored();
@@ -303,7 +309,13 @@ impl SheprdWindow {
                 self.core_terminals
                     .owner(&host, &terminal, self.config.herdr_2_scrollback)
             else {
-                if !terminal.is_tmux()
+                if terminal.is_sheprd() {
+                    if cfg!(unix) && host == Host::Local {
+                        self.core_terminals
+                            .sheprd_hub
+                            .ensure_connected(self.config.herdr_2_scrollback);
+                    }
+                } else if !terminal.is_tmux()
                     && let Some(hub) = self.core_hub(&host)
                 {
                     hub.connect(Start::Join);
@@ -689,13 +701,25 @@ impl SheprdWindow {
                 .core_terminals
                 .owner(&host, &terminal, self.config.herdr_2_scrollback)
                 .is_none()
-                && let Some(hub) = self.core_hub(&host)
-                && !terminal.is_tmux()
             {
-                hub.connect(Start::Join);
+                if terminal.is_sheprd() {
+                    if cfg!(unix) && host == Host::Local {
+                        self.core_terminals
+                            .sheprd_hub
+                            .ensure_connected(self.config.herdr_2_scrollback);
+                    }
+                } else if !terminal.is_tmux()
+                    && let Some(hub) = self.core_hub(&host)
+                {
+                    hub.connect(Start::Join);
+                }
             }
-            // Ends it now, or puts it back to wait for the core.
-            if self.core_terminals.hub_of(&host).is_some() {
+            // Ends it now, or puts it back to wait for its backend.
+            if terminal.is_sheprd() {
+                if cfg!(unix) && host == Host::Local {
+                    self.end_core_terminal(&host, terminal);
+                }
+            } else if self.core_terminals.hub_of(&host).is_some() {
                 self.end_core_terminal(&host, terminal);
             } else {
                 unreached.push((host, terminal));
@@ -740,6 +764,13 @@ impl SheprdWindow {
                 .is_some()
             {
                 self.end_core_terminal(&host, terminal);
+            } else if terminal.is_sheprd() {
+                if cfg!(unix) && host == Host::Local {
+                    self.core_terminals
+                        .sheprd_hub
+                        .ensure_connected(self.config.herdr_2_scrollback);
+                    waiting.push((host, terminal));
+                }
             } else if let Some(hub) = self.core_hub(&host) {
                 if !terminal.is_tmux() && !terminal.is_rex() {
                     hub.connect(Start::Join);
@@ -763,6 +794,15 @@ impl SheprdWindow {
             .owner(host, terminal, self.config.herdr_2_scrollback)
             .is_some()
         {
+            return true;
+        }
+        if terminal.is_sheprd() {
+            if cfg!(unix) && *host == Host::Local {
+                self.core_terminals
+                    .sheprd_hub
+                    .ensure_connected(self.config.herdr_2_scrollback);
+                return false;
+            }
             return true;
         }
         let Some(hub) = self.core_hub(host) else {

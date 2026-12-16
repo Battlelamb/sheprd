@@ -689,11 +689,17 @@ impl SheprdWindow {
                             .any(TerminalId::is_sheprd)
                 }));
         self.core_terminals.sheprd_hub.set_scrollback(scrollback);
-        if wants_sheprd {
-            self.core_terminals.sheprd_hub.ensure_connected(scrollback);
-        }
+        let sheprd_was_ready = self.core_terminals.sheprd_hub.is_ready();
         if self.core_terminals.sheprd_hub.poll() {
             changed = true;
+            if sheprd_was_ready
+                && self
+                    .core_terminals
+                    .sheprd_backend_of(&Host::Local)
+                    .is_none()
+            {
+                self.stale_sheprd_views(cx);
+            }
             if let Some(error) = self.core_terminals.sheprd_hub.unavailable_error() {
                 let (here, others) = std::mem::take(&mut self.core_terminals.wanted)
                     .into_iter()
@@ -711,6 +717,9 @@ impl SheprdWindow {
                     self.core_unavailable(wanted.purpose, &error, window, cx);
                 }
             }
+        }
+        if wants_sheprd {
+            self.core_terminals.sheprd_hub.ensure_connected(scrollback);
         }
         for host in self.core_terminals.hosts() {
             let Some(hub) = self.core_terminals.hub_of_mut(&host) else {
@@ -766,7 +775,8 @@ impl SheprdWindow {
         let fallback = (*host == Host::Local)
             .then(|| match &terminals.fallback {
                 super::fallback::Fallback::Shown(_, view)
-                    if !view.read(cx).terminal().is_tmux() =>
+                    if !view.read(cx).terminal().is_tmux()
+                        && !view.read(cx).terminal().is_sheprd() =>
                 {
                     Some(view.clone())
                 }
@@ -776,7 +786,31 @@ impl SheprdWindow {
         let views: Vec<_> = terminals
             .views
             .iter()
-            .filter(|((tab, id), _)| terminals.host_of(*tab) == *host && !id.is_tmux())
+            .filter(|((tab, id), _)| {
+                terminals.host_of(*tab) == *host && !id.is_tmux() && !id.is_sheprd()
+            })
+            .map(|(_, view)| view.clone())
+            .chain(fallback)
+            .collect();
+        for view in views {
+            view.update(cx, |view, cx| view.set_stale(cx));
+        }
+    }
+
+    /// Marks every local `sheprd-acp daemon` terminal view as stale when the
+    /// daemon connection drops, so each re-attaches once the daemon reconnects.
+    fn stale_sheprd_views(&mut self, cx: &mut Context<Self>) {
+        let terminals = &self.core_terminals;
+        let fallback = match &terminals.fallback {
+            super::fallback::Fallback::Shown(_, view) if view.read(cx).terminal().is_sheprd() => {
+                Some(view.clone())
+            }
+            _ => None,
+        };
+        let views: Vec<_> = terminals
+            .views
+            .iter()
+            .filter(|((tab, id), _)| terminals.host_of(*tab) == Host::Local && id.is_sheprd())
             .map(|(_, view)| view.clone())
             .chain(fallback)
             .collect();

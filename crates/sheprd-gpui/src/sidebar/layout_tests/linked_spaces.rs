@@ -31,9 +31,11 @@ fn two_keepers_show_adjacent_linked_rows_with_marks_in_each_layout(cx: &mut gpui
             cx.notify();
         });
         cx.update(|window, cx| full_draw(window, cx).clear(cx));
-        let head = cx.debug_bounds("workspace-local-w4").unwrap();
-        let peer = cx.debug_bounds("workspace-local-foo").unwrap();
-        let next = cx.debug_bounds("workspace-local-w5").unwrap();
+        let head = cx.debug_bounds("row-sidebar-child").unwrap();
+        let peer = cx.debug_bounds("row-foo").unwrap();
+        let next = cx
+            .debug_bounds("row-sidebar-child-with-a-long-readable-branch-name")
+            .unwrap();
         assert!(
             head.top() < peer.top() && peer.top() < next.top(),
             "{mode:?}"

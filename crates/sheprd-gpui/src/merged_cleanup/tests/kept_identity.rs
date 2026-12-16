@@ -69,13 +69,15 @@ fn kept_cleanup_checks_its_folder_even_when_the_cached_branch_moves_elsewhere() 
     );
     assert!(probe(&candidate.input, &cancelled).is_err());
     assert!(verify_kept_removal(&candidate, &root, &cancelled).is_err());
+    assert!(verify_kept_removal(&candidate, other.to_str().unwrap(), &cancelled).is_err());
+    assert!(linked.exists());
+    git(&other, &["switch", "--detach"]);
+    git(&linked, &["switch", "feature"]);
+    // With the saved branch valid again, only the removal root is stale.
     assert!(matches!(
         verify_kept_removal(&candidate, other.to_str().unwrap(), &cancelled),
         Err(crate::Error::StaleWorkspace)
     ));
-    assert!(linked.exists());
-    git(&other, &["switch", "--detach"]);
-    git(&linked, &["switch", "feature"]);
     git(
         &linked,
         &["commit", "--allow-empty", "-m", "new unmerged work"],

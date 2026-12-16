@@ -591,6 +591,9 @@ pub(crate) const REPO_KEY: &str = if cfg!(windows) {
     "/fixture/agent-launcher/.git"
 };
 
+pub(crate) const CHILD_CWD: &str = "/trees/sidebar-child";
+pub(crate) const LONG_BRANCH_CWD: &str = "/trees/long";
+
 pub(crate) fn snapshot(workspace_count: usize) -> ClientShellSnapshot {
     snapshot_with_repo_key(workspace_count, REPO_KEY)
 }
@@ -632,7 +635,7 @@ fn snapshot_with_repo_key(workspace_count: usize, repo_key: &str) -> ClientShell
         "workspaces": (0..workspace_count).map(|i| serde_json::json!({
             "workspace_id": format!("w{i}"), "active_tab_id": "t0",
             // The main checkout's shell stands in its repository, as Herdr opens it.
-            "new_workspace_cwd": match i { 3 => repo_key.trim_end_matches("/.git"), 4 => "/trees/sidebar-child", 5 => "/trees/long", _ => "/tmp" },
+            "new_workspace_cwd": match i { 3 => repo_key.trim_end_matches("/.git"), 4 => CHILD_CWD, 5 => LONG_BRANCH_CWD, _ => "/tmp" },
             "number": i + 1,
             "label": match i { 0 => "herdr", 1 => "herdr-gpui-sidebar-rendering-regression-investigation", 3..=5 => "agent-launcher", _ => "another workspace" },
             "custom_label": false,

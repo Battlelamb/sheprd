@@ -29,7 +29,7 @@ fn candidate(snapshot: &ClientShellSnapshot, index: usize) -> Candidate {
 fn clean() -> Report {
     Report {
         head: HEAD.into(),
-        checkout: "/trees/sidebar-child".into(),
+        checkout: crate::sidebar::layout_tests::CHILD_CWD.into(),
         ..Report::default()
     }
 }

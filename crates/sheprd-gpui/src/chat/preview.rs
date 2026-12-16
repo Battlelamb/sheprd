@@ -169,6 +169,7 @@ impl Options {
                 | "plus-menu"
                 | "plus-menu-commands"
                 | "plus-menu-shortcuts"
+                | "slash-menu"
                 | "progress"
                 | "progress-before"
                 | "pull-requests"
@@ -582,7 +583,7 @@ fn install(
     if options.case.starts_with("steps") {
         transcript.entries = steps::entries(super::now_ms());
     }
-    if options.case.starts_with("plus-menu") {
+    if options.case.starts_with("plus-menu") || options.case == "slash-menu" {
         plus_menu::apply(&mut transcript, cx);
     }
     if options.case.starts_with("progress") {
@@ -768,6 +769,8 @@ fn install(
             input.set_placeholder_with(|| "Preview only — no agent is connected".to_owned(), cx); // i18n: data
             if let Some(draft) = &options.draft {
                 input.set_text_at(draft, draft.len(), cx);
+            } else if options.case == "slash-menu" {
+                input.set_text_at("/", 1, cx);
             }
             input
         });

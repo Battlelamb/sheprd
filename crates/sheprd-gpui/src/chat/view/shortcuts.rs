@@ -1,5 +1,7 @@
 //! Composer `+` menu with cascading submenus and inline `/` completion.
 
+mod inline;
+
 use crate::chat::{
     chats::{ChatPane, Menu},
     shortcuts::{Category, Completion, RootItem},
@@ -7,7 +9,7 @@ use crate::chat::{
 use crate::i18n::fl;
 use crate::{
     SheprdWindow,
-    config::{Theme, corners},
+    config::{Theme, corners, mix},
     notifications::safe_text,
     text_shortcuts::Store,
 };
@@ -18,8 +20,6 @@ pub(super) const TEXT_SHORTCUT_ICON: &str = "icons/note.svg";
 
 /// How far the popover rises into place as it opens.
 const RISE: f32 = 6.;
-/// Maximum width of the inline `/` completion popover.
-const INLINE_WIDTH: f32 = 440.;
 /// Preferred width of the root `+` menu.
 const ROOT_WIDTH: f32 = 220.;
 /// Preferred width of a cascading submenu panel.
@@ -209,6 +209,11 @@ impl SheprdWindow {
         let reason = row.unavailable(chat, cx);
         let disabled = reason.is_some();
         let detail = reason.unwrap_or(detail);
+        let mark_color = if !browser && selected && !disabled {
+            theme.primary()
+        } else {
+            theme.subtext()
+        };
         let mark = match row {
             Completion::Shortcut(s) => shortcut_mark(
                 if browser {
@@ -229,11 +234,52 @@ impl SheprdWindow {
                 })
                 .flex_none()
                 .size(px(MARK))
-                .text_color(rgb(theme.subtext()))
+                .text_color(rgb(mark_color))
                 .into_any_element(),
         };
-        let trailing = if disabled {
+        let inline_action = if browser || disabled || !selected {
+            None
+        } else {
+            Some(match row {
+                Completion::Shortcut(_) if sends_shortcut => {
+                    if chat.long_form.open {
+                        (
+                            "chat-completion-action-tab",
+                            fl!("chat-shortcuts-palette-action-tab-send"),
+                        )
+                    } else {
+                        (
+                            "chat-completion-action-enter",
+                            fl!("chat-shortcuts-palette-action-send"),
+                        )
+                    }
+                }
+                Completion::Shortcut(_) | Completion::Command(_) => {
+                    if chat.long_form.open {
+                        (
+                            "chat-completion-action-tab",
+                            fl!("chat-shortcuts-palette-action-tab-insert"),
+                        )
+                    } else {
+                        (
+                            "chat-completion-action-enter",
+                            fl!("chat-shortcuts-palette-action-insert"),
+                        )
+                    }
+                }
+                Completion::Resume | Completion::Suggestions | Completion::Model(_) => (
+                    "chat-completion-action-open",
+                    fl!("chat-shortcuts-palette-action-open"),
+                ),
+            })
+        };
+        let trailing = if disabled || inline_action.is_some() {
             ""
+        } else if !browser {
+            match row {
+                Completion::Resume | Completion::Suggestions | Completion::Model(_) => "›",
+                _ => "",
+            }
         } else if matches!(row, Completion::Command(_)) {
             "↖"
         } else if matches!(row, Completion::Shortcut(_)) {
@@ -241,6 +287,13 @@ impl SheprdWindow {
         } else {
             "›"
         };
+        let selected_bg = if browser {
+            theme.active
+        } else {
+            mix(theme.surface, theme.primary(), 12)
+        };
+        let pill_border = mix(theme.surface, theme.primary(), 28);
+        let pill_size = (self.chat_small_text() - px(1.)).max(px(10.));
         let hint = SharedString::from(safe_text(&format!("{label}  {detail}"), 400));
         let (foreground, surface) = (theme.foreground, theme.surface);
         div()
@@ -259,7 +312,7 @@ impl SheprdWindow {
             .when(!disabled, |row| {
                 row.cursor_pointer().hover(|row| row.bg(rgb(theme.active)))
             })
-            .when(selected, |row| row.bg(rgb(theme.active)))
+            .when(selected, |row| row.bg(rgb(selected_bg)))
             .tooltip(move |_, cx| {
                 cx.new(|_| crate::menu::SettingsHint {
                     text: hint.clone(),
@@ -302,6 +355,23 @@ impl SheprdWindow {
                         }),
                 )
             })
+            .when_some(inline_action, |row, (action_selector, action)| {
+                row.child(
+                    div()
+                        .debug_selector(move || action_selector.into())
+                        .flex_none()
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded(px(corners::SMALL))
+                        .bg(rgb(theme.surface))
+                        .border_1()
+                        .border_color(rgb(pill_border))
+                        .text_size(pill_size)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(theme.primary()))
+                        .child(action),
+                )
+            })
             .when(!trailing.is_empty(), |row| {
                 row.child(
                     div()
@@ -310,19 +380,19 @@ impl SheprdWindow {
                         .child(trailing),
                 )
             })
-            .when(browser, |row| {
-                row.on_mouse_move(cx.listener(move |this, _, window, cx| {
+            .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                if browser {
                     this.cancel_chat_palette_pending(&hover_pane);
-                    if !window.last_input_was_keyboard()
-                        && let Some(pane) = this.chats.pane_mut(&hover_pane)
-                        && pane.palette.submenu_active
-                        && pane.completion != index
-                    {
-                        pane.completion = index;
-                        cx.notify();
-                    }
-                }))
-            })
+                }
+                if !window.last_input_was_keyboard()
+                    && let Some(pane) = this.chats.pane_mut(&hover_pane)
+                    && (!browser || pane.palette.submenu_active)
+                    && pane.completion != index
+                {
+                    pane.completion = index;
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.pick_palette_choice(
@@ -671,120 +741,6 @@ impl SheprdWindow {
             .into_any_element()
     }
 
-    fn render_chat_inline_completions(
-        &self,
-        chat: &ChatPane,
-        found: &[Completion<'_>],
-        below: bool,
-        height: Pixels,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = &self.theme;
-        let small = self.chat_small_text();
-        let selected = chat.completion.min(found.len().saturating_sub(1));
-        let sends_shortcut = chat.shortcut_sends_immediately(cx);
-        let mut rows = Vec::new();
-        let mut previous = None;
-        let mut number = 0;
-        for (index, row) in found.iter().copied().enumerate() {
-            let group = row.category();
-            if previous != Some(group) {
-                let pane = chat.target.pane_id.clone();
-                let id = match group {
-                    Category::Commands => "chat-all-commands",
-                    Category::Shortcuts => "chat-all-shortcuts",
-                    Category::Skills => "chat-all-skills",
-                };
-                rows.push(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(px(8.))
-                        .py(px(3.))
-                        .when(previous.is_some(), |head| {
-                            head.mt(px(3.)).border_t_1().border_color(rgb(theme.active))
-                        })
-                        .text_size(small)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(theme.subtext()))
-                        .child(title(group))
-                        .child(
-                            div()
-                                .id(id)
-                                .debug_selector(move || id.into())
-                                .text_color(rgb(theme.primary()))
-                                .cursor_pointer()
-                                .hover(|link| link.underline())
-                                .child(fl!("chat-shortcuts-palette-all"))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    this.browse_chat_category(&pane, Some(group), window, cx);
-                                })),
-                        )
-                        .into_any_element(),
-                );
-                previous = Some(group);
-                number = 0;
-            }
-            rows.push(
-                self.palette_row(
-                    chat,
-                    row,
-                    PaletteRow {
-                        index,
-                        number,
-                        selected: index == selected,
-                        sends_shortcut,
-                    },
-                    cx,
-                )
-                .into_any_element(),
-            );
-            number += 1;
-        }
-        let max = super::composer::popover_max_height(chat, height, px(300.));
-        div()
-            .absolute()
-            .when(below, |frame| frame.top_0())
-            .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
-            .when(!below && !chat.long_form.open, |frame| {
-                frame.bottom(relative(1.))
-            })
-            .left(px(12.))
-            .right(px(12.))
-            .max_w(px(INLINE_WIDTH))
-            .child(
-                div()
-                    .id("chat-shortcuts-popover")
-                    .debug_selector(|| "chat-completions".into())
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .p(px(4.))
-                    .max_h(max)
-                    .rounded(px(corners::CONTROL))
-                    .border_1()
-                    .border_color(rgb(theme.active))
-                    .bg(rgb(theme.surface))
-                    .shadow_md()
-                    .child(
-                        div()
-                            .id("chat-shortcuts-rows")
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .overflow_y_scroll()
-                            .track_scroll(&chat.palette.scroll)
-                            .children(rows),
-                    ),
-            )
-            .into_any_element()
-    }
-
     pub(super) fn render_chat_palette(
         &self,
         chat: &ChatPane,
@@ -795,10 +751,17 @@ impl SheprdWindow {
         let now = crate::motion::now();
         let browser = chat.menu == Some(Menu::Shortcuts);
         let list = Store::current(cx);
-        let found = chat.palette_rows(&list.shortcuts, self.can_resume_chat(), cx);
-        let inline = !browser && !found.is_empty();
-        if inline {
-            return Some(self.render_chat_inline_completions(chat, &found, below, height, cx));
+        let resume = self.can_resume_chat();
+        let found = chat.palette_rows(&list.shortcuts, resume, cx);
+        if !browser {
+            let all_found = chat.inline_palette_all(&list.shortcuts, resume, cx);
+            if !all_found.is_empty() {
+                return Some(
+                    self.render_chat_inline_completions(
+                        chat, &all_found, &found, below, height, cx,
+                    ),
+                );
+            }
         }
         let shown = if cfg!(test) {
             f32::from(u8::from(browser))

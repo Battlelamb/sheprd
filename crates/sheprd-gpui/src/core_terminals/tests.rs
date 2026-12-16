@@ -52,6 +52,7 @@ mod reported_names;
 mod requests;
 mod resize;
 mod restore;
+mod saved_core_hosts;
 mod saved_tabs;
 mod screen;
 mod selection;

@@ -188,17 +188,42 @@ pub(crate) fn prepare_revived_scrollback_with_segment_size(
     };
 
     let sanitized = sanitize_replay(&prior_raw);
-    reset_ring_segments(scrollback_dir)?;
+    sheprd_daemon::paths::ensure_private_dir(scrollback_dir)?;
 
-    let mut ring = RingLog::open_with_segment_size(scrollback_dir, segment_bytes)?;
-    if !sanitized.is_empty() {
-        ring.append(&sanitized)?;
+    // Write and flush the replacement segments in a sibling staging directory
+    // before touching the original history so a write failure or crash cannot
+    // erase the saved scrollback.
+    let staging_dir = scrollback_dir.join(format!(".revive-{}", uuid::Uuid::new_v4().simple()));
+    let _staging_guard = StagingDirGuard(staging_dir.clone());
+
+    let seq = {
+        let mut staged = RingLog::open_with_segment_size(&staging_dir, segment_bytes)?;
+        if !sanitized.is_empty() {
+            staged.append(&sanitized)?;
+        }
+        if let Some(banner) = &plan.banner {
+            staged.append(banner.as_bytes())?;
+        }
+        staged.flush()?;
+        staged.ring_seq()
+    };
+
+    let staged_a = staging_dir.join(SEGMENT_NAMES[0]);
+    let staged_b = staging_dir.join(SEGMENT_NAMES[1]);
+    let target_a = scrollback_dir.join(SEGMENT_NAMES[0]);
+    let target_b = scrollback_dir.join(SEGMENT_NAMES[1]);
+    let has_staged_b = staged_b.exists();
+
+    if has_staged_b {
+        fs::rename(&staged_b, &target_b)?;
     }
-    if let Some(banner) = &plan.banner {
-        ring.append(banner.as_bytes())?;
+    if staged_a.exists() {
+        fs::rename(&staged_a, &target_a)?;
     }
-    ring.flush()?;
-    Ok(ring.ring_seq())
+    if !has_staged_b {
+        remove_if_exists(&target_b)?;
+    }
+    Ok(seq)
 }
 
 /// Executes eager post-reboot revival for one persisted [`TerminalRecord`]:
@@ -235,18 +260,20 @@ pub(crate) fn revive_terminal_holder(
     Ok((plan, handle))
 }
 
-fn reset_ring_segments(dir: &Path) -> Result<()> {
-    if !dir.exists() {
-        return Ok(());
+struct StagingDirGuard(PathBuf);
+
+impl Drop for StagingDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
-    for name in SEGMENT_NAMES {
-        match fs::remove_file(dir.join(name)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+}
+
+fn remove_if_exists(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
     }
-    Ok(())
 }
 
 fn is_valid_resume(cmd: &ResumeCommand) -> bool {

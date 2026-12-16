@@ -15,10 +15,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,7 +43,7 @@ class ChatTopBarTests {
     private val compose = composeRule()
     @get:Rule val rules = compose.declared()
 
-    @Test fun promptAndWorkspaceAreSeparateTargets() {
+    @Test fun workspaceLivesInToolbarAbovePromptRibbon() {
         val title = "Ensure your changes and screenshots appear in the PR description"
         val workspace = Home.Workspace("w1", "This is totally not what I expect when opening the chat", cwd = "/project")
         var opened: Home.Workspace? = null
@@ -51,9 +54,15 @@ class ChatTopBarTests {
                 Surface {
                     Column {
                         ChatTopBar(
-                            title = title, promptOpen = expanded, onTogglePrompt = { expanded = !expanded },
-                            answering = false, running = 0, workspace = workspace,
-                            onOpenWorkspace = { opened = it }, onBack = {},
+                            title = title,
+                            promptOpen = expanded,
+                            onTogglePrompt = { expanded = !expanded },
+                            answering = false,
+                            running = 0,
+                            workspace = workspace,
+                            onOpenWorkspace = { opened = it },
+                            onBack = {},
+                            subtitle = "Claude · Opus 5.5 · Default",
                         ) {
                             for (icon in listOf(Icons.Default.FilterList, Icons.Default.Layers, Icons.Default.Tune)) {
                                 IconButton(onClick = {}) { Icon(icon, contentDescription = null) }
@@ -63,21 +72,69 @@ class ChatTopBarTests {
                 }
             }
         }
-        val prompt = compose.onNodeWithText(title)
-        val link = compose.onNodeWithText(workspace.label)
-        compose.onNodeWithText("Workspace").assertIsDisplayed()
-        prompt.assertHeightIsAtLeast(Tokens.Size.tapTargetAndroid)
-        link.assertHeightIsAtLeast(Tokens.Size.tapTargetAndroid)
+        val workspacePill = compose.onNodeWithTag("chat-workspace-pill")
+        val prompt = compose.onNodeWithTag("chat-prompt-title")
+        workspacePill.assertIsDisplayed().assertHeightIsAtLeast(Tokens.Size.tapTargetAndroid)
+        prompt.assertIsDisplayed().assertHeightIsAtLeast(Tokens.Size.tapTargetAndroid)
+        // Matches iOS: workspace in the top bar, prompt title ribbon below it.
+        assertTrue(
+            "Workspace link must sit above the prompt title ribbon to match iOS",
+            workspacePill.getUnclippedBoundsInRoot().top < prompt.getUnclippedBoundsInRoot().top,
+        )
         compose.shoot("chat-workspace")
         appearance = AppAppearance.DARK
         compose.shoot("chat-workspace-dark")
+
+        workspacePill.performClick()
+        assertEquals(workspace, opened)
+        assertEquals(false, expanded)
+
+        opened = null
         prompt.performClick()
         assertEquals(true, expanded)
         assertNull(opened)
-        prompt.performClick()
-        link.performClick()
-        assertEquals(workspace, opened)
-        assertEquals(false, expanded)
+    }
+
+    @Test fun namedChatRibbonOpensSessionAndTogglesFavorite() {
+        val workspace = Home.Workspace("w1", "sheprd", cwd = "/project")
+        var openedWorkspace: Home.Workspace? = null
+        var openedSession = 0
+        var favorite by mutableStateOf(false)
+        compose.setContent {
+            SheprdTheme(appearance = AppAppearance.LIGHT) {
+                Surface {
+                    ChatTopBar(
+                        title = "Review",
+                        promptOpen = null,
+                        onTogglePrompt = {},
+                        answering = false,
+                        running = 0,
+                        workspace = workspace,
+                        onOpenWorkspace = { openedWorkspace = it },
+                        onBack = {},
+                        subtitle = "Claude · Opus 5.5",
+                        onOpenSession = { openedSession += 1 },
+                        isFavorite = favorite,
+                        onToggleFavorite = { favorite = !favorite },
+                    ) {}
+                }
+            }
+        }
+        val workspacePill = compose.onNodeWithTag("chat-workspace-pill")
+        val sessionRibbon = compose.onNodeWithTag("chat-session-title")
+        assertTrue(workspacePill.getUnclippedBoundsInRoot().top < sessionRibbon.getUnclippedBoundsInRoot().top)
+        compose.shoot("chat-named")
+
+        sessionRibbon.performClick()
+        assertEquals(1, openedSession)
+        assertNull(openedWorkspace)
+
+        compose.onNodeWithTag("chat-favorite-button").performClick()
+        assertEquals(true, favorite)
+        assertEquals(1, openedSession)
+
+        workspacePill.performClick()
+        assertEquals(workspace, openedWorkspace)
     }
 
     @Test fun namedChatWithoutWorkspaceHasNoNavigationLink() {
@@ -92,6 +149,6 @@ class ChatTopBarTests {
             }
         }
         compose.onNodeWithText("Review").assertHasNoClickAction()
-        compose.onNodeWithText("Workspace").assertDoesNotExist()
+        compose.onNodeWithTag("chat-workspace-pill").assertDoesNotExist()
     }
 }

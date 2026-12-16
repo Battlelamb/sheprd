@@ -85,3 +85,50 @@ fn error_preserves_sources_and_diagnostics() {
     let schema_err = Error::NewerSchema { found: 9, known: 1 };
     assert!(schema_err.to_string().contains('9'));
 }
+
+#[test]
+fn cached_or_init_returns_single_winning_value_under_concurrency() {
+    use std::sync::{
+        Arc, Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let cache = Arc::new(OnceLock::new());
+    let lock = Arc::new(Mutex::new(()));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let barrier = Arc::new(Barrier::new(8));
+
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let cache = Arc::clone(&cache);
+            let lock = Arc::clone(&lock);
+            let calls = Arc::clone(&calls);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                cached_or_init(&cache, &lock, || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(BootId::random())
+                })
+                .unwrap()
+            })
+        })
+        .collect();
+
+    let results: Vec<BootId> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    for id in &results[1..] {
+        assert_eq!(id, &results[0]);
+    }
+}
+
+#[test]
+fn boot_id_lock_acquires_and_releases_exclusively() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock_path = dir.path().join("nested").join("boot_id.lock");
+
+    let first = BootIdLock::acquire(&lock_path).unwrap();
+    drop(first);
+    let second = BootIdLock::acquire(&lock_path).unwrap();
+    drop(second);
+}

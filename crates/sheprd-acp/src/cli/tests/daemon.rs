@@ -48,3 +48,24 @@ fn daemon_subcommands_parse_cleanly() {
     );
     assert_eq!(parse(args(&["daemon", "--help"])).unwrap(), Parsed::Help);
 }
+
+#[test]
+fn fresh_headless_builtin_chat_accepts_daemon_thread_id() {
+    let id = sheprd_chat_protocol::thread::ThreadId::random();
+    let options = run(&["--headless", "--thread", &id.to_string(), "claude"]);
+    assert_eq!(options.thread, Some(id));
+    assert!(options.load.is_none());
+    assert!(options.headless);
+
+    // Custom commands still refuse `--thread`, even when headless.
+    assert_eq!(
+        parse(args(&[
+            "--headless",
+            "--thread",
+            &id.to_string(),
+            "--",
+            "my-agent"
+        ])),
+        Err(Error::ThreadWithoutLoad)
+    );
+}

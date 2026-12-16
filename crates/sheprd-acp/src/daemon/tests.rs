@@ -236,6 +236,7 @@ pub(super) struct FakeChatLauncher {
     pub spawns: Mutex<Vec<SpawnChatSpec>>,
     pub workers: Mutex<HashMap<EndpointId, Arc<FakeChatWorkerState>>>,
     pub fail_native_resume_once: AtomicBool,
+    pub fail_post_welcome_resume_once: AtomicBool,
 }
 
 impl FakeChatLauncher {
@@ -247,6 +248,7 @@ impl FakeChatLauncher {
             spawns: Mutex::new(Vec::new()),
             workers: Mutex::new(HashMap::new()),
             fail_native_resume_once: AtomicBool::new(false),
+            fail_post_welcome_resume_once: AtomicBool::new(false),
         })
     }
 
@@ -283,7 +285,16 @@ impl ChatLauncher for FakeChatLauncher {
             path: sock.clone(),
             source,
         })?;
-        let state = Arc::new(FakeChatWorkerState::new(Status::Idle));
+        let fail_after_welcome = spec.resume_session_id.is_some()
+            && self
+                .fail_post_welcome_resume_once
+                .swap(false, Ordering::AcqRel);
+        let initial_status = if fail_after_welcome {
+            Status::Starting
+        } else {
+            Status::Idle
+        };
+        let state = Arc::new(FakeChatWorkerState::new(initial_status));
         self.workers
             .lock()
             .unwrap()
@@ -339,13 +350,31 @@ impl ChatLauncher for FakeChatLauncher {
                         id: session_id,
                         title,
                     });
+                    let cursor = sheprd_chat_protocol::Cursor::new_epoch();
                     let _ = write_chat_frame(
                         &mut writer,
                         &ServerMessage::Snapshot {
-                            cursor: sheprd_chat_protocol::Cursor::new_epoch(),
+                            cursor,
                             transcript: Box::new(transcript),
                         },
                     );
+                    if fail_after_welcome {
+                        let _ = write_chat_frame(
+                            &mut writer,
+                            &ServerMessage::Change {
+                                cursor: sheprd_chat_protocol::Cursor {
+                                    epoch: cursor.epoch,
+                                    seq: 1,
+                                },
+                                change: sheprd_chat_protocol::Change::Status {
+                                    status: Status::Failed {
+                                        message: "simulated session/load failure".to_owned(),
+                                        restarts: false,
+                                    },
+                                },
+                            },
+                        );
+                    }
                     while let Ok(Some(sheprd_chat_protocol::ClientMessage::Command {
                         command,
                         id,
@@ -442,7 +471,7 @@ pub(super) fn fast_revival_config() -> RevivalConfig {
 }
 
 pub(super) fn connect_client(paths: &DaemonPaths, after_seq: Option<u64>) -> DaemonClient {
-    DaemonClient::connect(&paths.daemon_socket_path(), after_seq)
+    DaemonClient::connect(&paths.daemon_socket_path().unwrap(), after_seq)
         .unwrap()
         .1
 }

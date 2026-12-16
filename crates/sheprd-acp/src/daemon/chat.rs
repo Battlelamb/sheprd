@@ -2,12 +2,11 @@
 //!
 //! Each live chat runs in its own detached `sheprd-acp --headless` process
 //! (separate process group/session), listening on its private `EndpointId`
-//! socket. The daemon attaches as a lightweight `ClientKind::Cli` observer to
-//! mirror `run_state`, `session_id`, `last_tool`, `blocked_reason`,
-//! `queued_prompts`, and new user turns into SQLite and Stream 0 events.
-//! Killing or upgrading `sheprd-acp daemon` only closes this observer socket;
-//! the detached chat worker keeps running uninterrupted and reattaches on the
-//! next daemon start.
+//! socket. The daemon connects, reads the initial `Welcome` and `Snapshot`
+//! synchronously so state registration never races with live updates, and then
+//! spawns a background observer thread mirroring `run_state`, `session_id`,
+//! `last_tool`, `blocked_reason`, `queued_prompts`, and new user turns into
+//! SQLite and Stream 0 events.
 
 use std::{
     io::{self, BufReader, BufWriter},
@@ -27,13 +26,14 @@ use sheprd_chat_protocol::{
     EntryKind, OptionValue, REVISION as CHAT_REVISION, ServerMessage, Status, ToolStatus,
     Transcript, VERSION as CHAT_VERSION, handoff, read_frame, thread as chat_thread, write_frame,
 };
-use sheprd_client::private_endpoint::{Closer, Connection, Writer};
-use sheprd_daemon::protocol::{RunState, ThreadId};
+use sheprd_client::private_endpoint::{Closer, Connection, Reader, Writer};
+use sheprd_daemon::protocol::{ChatRecord, RunState, ThreadId};
 
 use super::{Error, Result, pty::detach_process_group};
 
 const CHAT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const CHAT_WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
+const SESSION_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Launch specification for a detached `sheprd-acp` chat worker.
 #[derive(Clone, Debug)]
@@ -55,6 +55,15 @@ pub(crate) struct AttachedChat {
     pub connection: Connection,
 }
 
+/// Result of waiting for a worker's initial session open after `Welcome`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SessionOpenOutcome {
+    /// Worker reported an active/ready session (`Idle`, `Working`, or `Blocked`).
+    Opened,
+    /// Worker reported `Status::Failed` / `Status::Exited` or disconnected before opening.
+    Failed,
+}
+
 /// Incremental state observed from one detached chat worker.
 #[derive(Clone, Debug)]
 pub(crate) struct ChatStateUpdate {
@@ -67,6 +76,25 @@ pub(crate) struct ChatStateUpdate {
     pub title: Option<String>,
     /// Populated when a new user prompt starts a fresh turn (resets reboot loop breaker).
     pub new_user_turn_id: Option<String>,
+}
+
+impl ChatStateUpdate {
+    /// Merges observed worker state into `record` without clobbering fields
+    /// that the worker did not report.
+    pub(crate) fn apply_to(&self, record: &mut ChatRecord) {
+        if self.session_id.is_some() {
+            record.session_id.clone_from(&self.session_id);
+        }
+        if self.title.is_some() {
+            record.title.clone_from(&self.title);
+        }
+        record.run_state = self.run_state;
+        if self.last_tool.is_some() {
+            record.last_tool.clone_from(&self.last_tool);
+        }
+        record.blocked_reason.clone_from(&self.blocked_reason);
+        record.queued_prompts.clone_from(&self.queued_prompts);
+    }
 }
 
 /// Events forwarded from a [`ChatWorkerHandle`] watcher thread to the daemon.
@@ -104,6 +132,11 @@ impl ChatLauncher for ProcessChatLauncher {
             .arg("--headless")
             .arg("--cwd")
             .arg(&spec.cwd)
+            // Always pass the daemon's thread ID (supported for fresh headless
+            // built-in chats as well as `--resume`), so thread journals and
+            // handoff fallbacks always share one canonical ThreadId.
+            .arg("--thread")
+            .arg(spec.thread_id.to_string())
             .env(ENDPOINT_ENV, spec.endpoint_id.as_str())
             // Detached daemon workers are not owned by a Herdr or tmux pane.
             .env_remove("HERDR_PANE_ID")
@@ -116,11 +149,7 @@ impl ChatLauncher for ProcessChatLauncher {
             command.arg("--acp");
         }
         if let Some(session_id) = &spec.resume_session_id {
-            command
-                .arg("--resume")
-                .arg(session_id)
-                .arg("--thread")
-                .arg(spec.thread_id.to_string());
+            command.arg("--resume").arg(session_id);
         } else if let Some(continue_from) = &spec.continue_from {
             command
                 .arg(chat_thread::continuation::OPTION)
@@ -173,7 +202,7 @@ impl ChatLauncher for ProcessChatLauncher {
     fn stop_worker(&self, pid: Option<u32>, _endpoint_id: &EndpointId) {
         #[cfg(unix)]
         if let Some(pid) = pid {
-            let _ = super::lock::send_sigterm(pid);
+            super::lock::stop_process_and_wait(pid, Duration::from_secs(2));
         }
         #[cfg(not(unix))]
         let _ = pid;
@@ -204,16 +233,76 @@ pub(crate) struct ChatWorkerHandle {
     writer: Mutex<BufWriter<Writer>>,
     closer: Closer,
     detached_cleanly: Arc<AtomicBool>,
+    confirmed_session_id: Arc<Mutex<Option<String>>>,
+}
+
+/// Staged observer returned by [`ChatWorkerHandle::connect_and_snapshot`].
+///
+/// The background reader thread is NOT started until [`ChatObserver::start`]
+/// is called, guaranteeing the daemon registers the chat record and applies
+/// `initial_state` BEFORE any subsequent live `Change` frames are processed.
+pub(crate) struct ChatObserver {
+    thread_id: ThreadId,
+    reader: BufReader<Reader>,
+    tracker: WorkerTracker,
+    detached_cleanly: Arc<AtomicBool>,
+    confirmed_session_id: Arc<Mutex<Option<String>>>,
+}
+
+impl ChatObserver {
+    /// Spawns the background observer thread forwarding live worker updates to `events`.
+    pub(crate) fn start(mut self, events: Sender<ChatEvent>) -> Result<()> {
+        let thread_id = self.thread_id;
+        thread::Builder::new()
+            .name(format!("daemon-chat-{thread_id}"))
+            .spawn(move || {
+                while let Ok(Some(message)) = read_frame::<_, ServerMessage>(&mut self.reader) {
+                    if let Some(update) = self.tracker.apply(message) {
+                        if let Some(sid) = &update.session_id {
+                            let mut guard = self
+                                .confirmed_session_id
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            *guard = Some(sid.clone());
+                        }
+                        let _ = events.send(ChatEvent::State(Box::new(update)));
+                    }
+                }
+                let _ = events.send(ChatEvent::Disconnected {
+                    thread_id,
+                    clean_detach: self.detached_cleanly.load(Ordering::Acquire),
+                });
+            })?;
+        Ok(())
+    }
+}
+
+/// Result of completing the chat worker handshake and reading its initial state.
+pub(crate) struct HandshakenChat {
+    pub handle: Arc<ChatWorkerHandle>,
+    pub initial_state: ChatStateUpdate,
+    pub open_outcome: SessionOpenOutcome,
+    pub observer: ChatObserver,
 }
 
 impl ChatWorkerHandle {
-    /// Performs the `sheprd_chat_protocol` handshake and spawns the background
-    /// observer thread updating the daemon with live state transitions.
-    pub(crate) fn attach(
+    /// Performs the `sheprd_chat_protocol` handshake, synchronously reads the
+    /// worker's initial `Snapshot`, and (when `wait_for_open` is `true`) waits
+    /// until `Status::Starting` resolves to an opened or failed state.
+    ///
+    /// When `expected_session_id` is `Some(id)` and `wait_for_open` is `true`,
+    /// an opened worker whose reported session ID does not match `id` is also
+    /// treated as [`SessionOpenOutcome::Failed`] so revival falls back to saved
+    /// handoff history instead of continuing a blank session.
+    ///
+    /// Call [`ChatObserver::start`] only AFTER registering the chat record in
+    /// `Store` so the first updates can never be dropped or overwritten.
+    pub(crate) fn connect_and_snapshot(
         thread_id: ThreadId,
         attached: AttachedChat,
-        events: Sender<ChatEvent>,
-    ) -> Result<Arc<Self>> {
+        wait_for_open: bool,
+        expected_session_id: Option<&str>,
+    ) -> Result<HandshakenChat> {
         let (mut reader, writer, closer) = attached.connection.split()?;
         let mut writer = BufWriter::new(writer);
         let hello = ClientMessage::Hello {
@@ -244,32 +333,105 @@ impl ChatWorkerHandle {
                 ));
             }
         }
+
+        let mut tracker = WorkerTracker::new(thread_id);
+        let mut saw_snapshot = false;
+        let deadline = Instant::now()
+            + if wait_for_open {
+                SESSION_OPEN_TIMEOUT
+            } else {
+                CHAT_WELCOME_TIMEOUT
+            };
+
+        let mut open_outcome = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break if saw_snapshot
+                    && !matches!(tracker.run_state, RunState::Crashed | RunState::Exited)
+                {
+                    if wait_for_open && tracker.run_state == RunState::Resuming {
+                        SessionOpenOutcome::Failed
+                    } else {
+                        SessionOpenOutcome::Opened
+                    }
+                } else {
+                    SessionOpenOutcome::Failed
+                };
+            }
+            reader.get_mut().set_timeout(Some(left))?;
+            match read_frame::<_, ServerMessage>(&mut reader) {
+                Ok(Some(ServerMessage::Snapshot { transcript, .. })) => {
+                    let _ = tracker.apply_snapshot(&transcript);
+                    saw_snapshot = true;
+                    if !wait_for_open {
+                        break outcome_for_state(tracker.run_state);
+                    }
+                    if let Some(outcome) = settled_open_outcome(tracker.run_state) {
+                        break outcome;
+                    }
+                }
+                Ok(Some(ServerMessage::Change { change, .. })) => {
+                    let _ = tracker.apply_change(change);
+                    if saw_snapshot
+                        && wait_for_open
+                        && let Some(outcome) = settled_open_outcome(tracker.run_state)
+                    {
+                        break outcome;
+                    }
+                }
+                Ok(Some(ServerMessage::Bye { .. })) | Ok(None) => {
+                    tracker.run_state = RunState::Exited;
+                    break SessionOpenOutcome::Failed;
+                }
+                Ok(Some(_)) => {}
+                Err(_) => {
+                    break SessionOpenOutcome::Failed;
+                }
+            }
+        };
+
+        if wait_for_open
+            && open_outcome == SessionOpenOutcome::Opened
+            && let Some(expected) = expected_session_id
+            && tracker.session_id.as_deref() != Some(expected)
+        {
+            open_outcome = SessionOpenOutcome::Failed;
+        }
+
         reader.get_mut().set_timeout(None)?;
+        let initial_state = tracker.snapshot_update(None);
 
         let detached_cleanly = Arc::new(AtomicBool::new(false));
+        let confirmed_session_id = Arc::new(Mutex::new(initial_state.session_id.clone()));
         let handle = Arc::new(Self {
             pid: attached.pid,
             writer: Mutex::new(writer),
             closer: closer.try_clone()?,
             detached_cleanly: Arc::clone(&detached_cleanly),
+            confirmed_session_id: Arc::clone(&confirmed_session_id),
         });
+        let observer = ChatObserver {
+            thread_id,
+            reader,
+            tracker,
+            detached_cleanly,
+            confirmed_session_id,
+        };
 
-        thread::Builder::new()
-            .name(format!("daemon-chat-{}", thread_id))
-            .spawn(move || {
-                let mut tracker = WorkerTracker::new(thread_id);
-                while let Ok(Some(message)) = read_frame::<_, ServerMessage>(&mut reader) {
-                    if let Some(update) = tracker.apply(message) {
-                        let _ = events.send(ChatEvent::State(Box::new(update)));
-                    }
-                }
-                let _ = events.send(ChatEvent::Disconnected {
-                    thread_id,
-                    clean_detach: detached_cleanly.load(Ordering::Acquire),
-                });
-            })?;
+        Ok(HandshakenChat {
+            handle,
+            initial_state,
+            open_outcome,
+            observer,
+        })
+    }
 
-        Ok(handle)
+    /// Returns the most recent session ID explicitly confirmed by this worker.
+    pub(crate) fn confirmed_session_id(&self) -> Option<String> {
+        self.confirmed_session_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub(crate) fn send_command(&self, command: Command) -> Result<CommandId> {
@@ -320,6 +482,21 @@ impl ChatWorkerHandle {
     pub(crate) fn detach_preserving_worker(&self) {
         self.detached_cleanly.store(true, Ordering::Release);
         self.closer.close();
+    }
+}
+
+fn outcome_for_state(state: RunState) -> SessionOpenOutcome {
+    match state {
+        RunState::Crashed | RunState::Exited | RunState::Lost => SessionOpenOutcome::Failed,
+        _ => SessionOpenOutcome::Opened,
+    }
+}
+
+fn settled_open_outcome(state: RunState) -> Option<SessionOpenOutcome> {
+    match state {
+        RunState::Resuming => None,
+        RunState::Crashed | RunState::Exited | RunState::Lost => Some(SessionOpenOutcome::Failed),
+        _ => Some(SessionOpenOutcome::Opened),
     }
 }
 

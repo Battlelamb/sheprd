@@ -294,7 +294,11 @@ pub enum Op {
         id: TerminalId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         boot_policy: Option<BootPolicy>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_double_option"
+        )]
         label: Option<Option<String>>,
     },
     CreateChat {
@@ -501,6 +505,17 @@ pub struct TerminalRecord {
 
 fn default_true() -> bool {
     true
+}
+
+/// Preserves explicit JSON `null` as `Some(None)` while omitted fields stay `None`.
+fn deserialize_double_option<'de, D, T>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?))
 }
 
 /// Durable metadata for one daemon-managed agent chat.

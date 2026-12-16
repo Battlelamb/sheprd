@@ -22,7 +22,8 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
         fast_revival_config(),
     );
 
-    let (welcome, mut client) = DaemonClient::connect(&paths.daemon_socket_path(), None).unwrap();
+    let (welcome, mut client) =
+        DaemonClient::connect(&paths.daemon_socket_path().unwrap(), None).unwrap();
     assert_eq!(welcome.boot_id.as_str(), "boot-rpc-1");
     assert_eq!(welcome.seq, 0);
 
@@ -175,6 +176,11 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
     };
     assert!(created_chat.auto_continue);
     assert_eq!(created_chat.run_state, RunState::Working);
+    // Initial worker Snapshot must already be merged into the registered record.
+    assert_eq!(
+        created_chat.session_id.as_deref(),
+        Some(format!("sess-{}", created_chat.thread_id).as_str())
+    );
 
     let toggled = client
         .call(Op::SetChatAutoContinue {
@@ -209,7 +215,8 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
     }
 
     // Second subscriber joining with `after_seq = Some(2)` catches up cleanly without gaps.
-    let (w2, mut client2) = DaemonClient::connect(&paths.daemon_socket_path(), Some(2)).unwrap();
+    let (w2, mut client2) =
+        DaemonClient::connect(&paths.daemon_socket_path().unwrap(), Some(2)).unwrap();
     assert_eq!(w2.seq, snapshot_seq);
     let mut caught_up = Vec::new();
     while let Some(ev) = client2.next_event(Duration::from_millis(50)).unwrap() {
@@ -332,6 +339,127 @@ fn single_instance_lock_rejects_second_daemon_and_capture_falls_back_to_ring_log
     };
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.contains("hello from disk ring"));
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn concurrent_retries_of_same_command_id_deduplicate_in_flight() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    let pty = FakePtyLauncher::with_spawn_delay(Duration::from_millis(120));
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-dedup-1",
+        Arc::clone(&pty),
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+
+    let cmd_id = CommandId::random();
+    let op = Op::SpawnTerminal {
+        workspace_id: None,
+        cwd: "/tmp".to_owned(),
+        argv: vec!["bash".to_owned()],
+        env: Vec::new(),
+        cols: 80,
+        rows: 24,
+        boot_policy: BootPolicy::Shell,
+        label: Some("once".to_owned()),
+    };
+
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let p = paths.clone();
+        let op = op.clone();
+        let b = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            let mut client = connect_client(&p, None);
+            b.wait();
+            let reply = client.call_with_id(cmd_id, op).unwrap();
+            client.close();
+            reply
+        }));
+    }
+
+    let r1 = handles.remove(0).join().unwrap();
+    let r2 = handles.remove(0).join().unwrap();
+    assert_eq!(r1, r2);
+    assert_eq!(
+        pty.spawn_count(),
+        1,
+        "concurrent retry must never spawn a duplicate terminal"
+    );
+
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn wake_chat_probes_live_archived_worker_instead_of_spawning_duplicate() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-wake-1",
+        Arc::clone(&pty),
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+
+    let mut client = connect_client(&paths, None);
+    let ReplyBody::Chat(created) = client
+        .call(Op::CreateChat {
+            workspace_id: None,
+            cwd: "/tmp".to_owned(),
+            agent: Agent::Claude,
+            model: None,
+            mode: None,
+            auto_accept: false,
+            prompt: None,
+            title: Some("Archived chat".to_owned()),
+        })
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Chat");
+    };
+    assert_eq!(chat.spawn_count(), 1);
+    let worker = chat.worker_state(&created.endpoint_id).unwrap();
+    assert_eq!(worker.connections_accepted.load(Ordering::SeqCst), 1);
+
+    // Archive detaches daemon observer while leaving the worker running.
+    assert_eq!(
+        client
+            .call(Op::ArchiveChat {
+                thread_id: created.thread_id
+            })
+            .unwrap()
+            .result,
+        Ok(ReplyBody::Ok)
+    );
+    assert!(worker.alive.load(Ordering::Acquire));
+
+    // WakeChat MUST probe and attach to the existing live worker without spawning a duplicate.
+    let ReplyBody::Chat(woken) = client
+        .call(Op::WakeChat {
+            thread_id: created.thread_id,
+        })
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Chat");
+    };
+    assert_eq!(chat.spawn_count(), 1);
+    assert_eq!(woken.worker_pid, created.worker_pid);
+    assert!(!woken.archived);
+    assert_eq!(worker.connections_accepted.load(Ordering::SeqCst), 2);
 
     client.close();
     daemon.shutdown(ShutdownKind::Graceful);

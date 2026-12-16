@@ -9,6 +9,7 @@
 //! SQLite and Stream 0 events.
 
 use std::{
+    collections::HashMap,
     io::{self, BufReader, BufWriter},
     path::{Path, PathBuf},
     process::Stdio,
@@ -20,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Sender, bounded};
 use sheprd_chat_protocol::{
     Agent, Change, ClientKind, ClientMessage, Command, CommandId, ENDPOINT_ENV, EndpointId,
     EntryKind, REVISION as CHAT_REVISION, Rejection, ServerMessage, Status, ToolStatus, Transcript,
@@ -277,6 +278,8 @@ fn wait_for_chat_socket(address: &Path, timeout: Duration) -> Result<Connection>
     }
 }
 
+type PendingAcks = Arc<Mutex<HashMap<CommandId, Sender<Result<Option<Rejection>>>>>>;
+
 /// Live observer + command handle attached to one detached chat worker.
 pub(crate) struct ChatWorkerHandle {
     pub connection_id: u64,
@@ -286,6 +289,7 @@ pub(crate) struct ChatWorkerHandle {
     detached_cleanly: Arc<AtomicBool>,
     confirmed_session_id: Arc<Mutex<Option<String>>>,
     state_watch: Arc<(Mutex<RunState>, Condvar)>,
+    pending_acks: PendingAcks,
 }
 
 /// Staged observer returned by [`ChatWorkerHandle::connect_and_snapshot`].
@@ -301,6 +305,7 @@ pub(crate) struct ChatObserver {
     detached_cleanly: Arc<AtomicBool>,
     confirmed_session_id: Arc<Mutex<Option<String>>>,
     state_watch: Arc<(Mutex<RunState>, Condvar)>,
+    pending_acks: PendingAcks,
 }
 
 impl ChatObserver {
@@ -312,6 +317,15 @@ impl ChatObserver {
             .name(format!("daemon-chat-{thread_id}"))
             .spawn(move || {
                 while let Ok(Some(message)) = read_frame::<_, ServerMessage>(&mut self.reader) {
+                    if let ServerMessage::Ack { id, rejected } = &message
+                        && let Some(tx) = self
+                            .pending_acks
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .remove(id)
+                    {
+                        let _ = tx.send(Ok(*rejected));
+                    }
                     if let Some(update) = self.tracker.apply(message) {
                         if let Some(sid) = &update.session_id {
                             let mut guard = self
@@ -333,6 +347,16 @@ impl ChatObserver {
                             update: Box::new(update),
                         });
                     }
+                }
+                for (_, tx) in self
+                    .pending_acks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .drain()
+                {
+                    let _ = tx.send(Err(Error::Handshake(
+                        "chat worker disconnected before Ack".to_owned(),
+                    )));
                 }
                 let clean_detach = self.detached_cleanly.load(Ordering::Acquire);
                 {
@@ -538,6 +562,7 @@ impl ChatWorkerHandle {
         let detached_cleanly = Arc::new(AtomicBool::new(false));
         let confirmed_session_id = Arc::new(Mutex::new(initial_state.session_id.clone()));
         let state_watch = Arc::new((Mutex::new(initial_state.run_state), Condvar::new()));
+        let pending_acks: PendingAcks = Arc::new(Mutex::new(HashMap::new()));
         let handle = Arc::new(Self {
             connection_id,
             pid: attached.pid,
@@ -546,6 +571,7 @@ impl ChatWorkerHandle {
             detached_cleanly: Arc::clone(&detached_cleanly),
             confirmed_session_id: Arc::clone(&confirmed_session_id),
             state_watch: Arc::clone(&state_watch),
+            pending_acks: Arc::clone(&pending_acks),
         });
         let observer = ChatObserver {
             thread_id,
@@ -555,6 +581,7 @@ impl ChatWorkerHandle {
             detached_cleanly,
             confirmed_session_id,
             state_watch,
+            pending_acks,
         };
 
         Ok(HandshakenChat {
@@ -614,8 +641,44 @@ impl ChatWorkerHandle {
         Ok(id)
     }
 
-    pub(crate) fn send_prompt(&self, text: String) -> Result<CommandId> {
-        self.send_command(Command::Prompt {
+    pub(crate) fn send_command_await_ack(&self, command: Command) -> Result<Option<Rejection>> {
+        let id = CommandId::random();
+        let (tx, rx) = bounded(1);
+        self.pending_acks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id, tx);
+        let frame = ClientMessage::Command { command, id };
+        let write_result = {
+            let mut writer = self
+                .writer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            write_frame(&mut *writer, &frame)
+        };
+        if let Err(err) = write_result {
+            self.pending_acks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&id);
+            return Err(err.into());
+        }
+        match rx.recv_timeout(CHAT_WELCOME_TIMEOUT) {
+            Ok(result) => result,
+            Err(_) => {
+                self.pending_acks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&id);
+                Err(Error::Handshake(
+                    "timed out waiting for chat worker Ack".to_owned(),
+                ))
+            }
+        }
+    }
+
+    pub(crate) fn send_prompt_await_ack(&self, text: String) -> Result<Option<Rejection>> {
+        self.send_command_await_ack(Command::Prompt {
             text,
             attachments: Vec::new(),
             origin: None,

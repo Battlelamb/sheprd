@@ -636,3 +636,108 @@ fn wake_chat_live_queue_is_not_replayed_twice_by_reboot_recovery() {
     client.close();
     daemon.shutdown(ShutdownKind::Graceful);
 }
+
+#[test]
+fn replacement_worker_after_partial_delivery_still_receives_handoff_and_remaining_tasks() {
+    use sheprd_daemon::protocol::{ChatRecord, EndpointId, ThreadId};
+
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    let threads_dir = temp.path().join("threads");
+    paths.ensure_layout().unwrap();
+
+    let thread_id = ThreadId::random();
+    let old_endpoint = EndpointId::random();
+    let turn_id = format!("interrupted-{thread_id}");
+    // Save prior transcript so handoff fallback quotes it into `final_prompt`.
+    {
+        let mut writer =
+            sheprd_chat_protocol::thread::file::Writer::open(&threads_dir, &thread_id).unwrap();
+        let entry = sample_user_entry(1, "Original task context before replacement");
+        writer.append(&[&entry]).unwrap();
+    }
+
+    let chat = ChatRecord {
+        thread_id,
+        endpoint_id: old_endpoint.clone(),
+        workspace_id: None,
+        cwd: "/tmp".to_owned(),
+        agent: Agent::Claude,
+        adapter: 0,
+        session_id: Some("sess-dead".to_owned()),
+        title: Some("Partial delivery".to_owned()),
+        run_state: RunState::Crashed,
+        blocked_reason: None,
+        last_tool: Some("cargo test".to_owned()),
+        auto_continue: true,
+        auto_resume_turn_id: Some(turn_id),
+        auto_resume_count: 1,
+        queued_prompts: Vec::new(),
+        last_boot_id: Some(BootId::new("boot-rep1").unwrap()),
+        worker_pid: None,
+        archived: false,
+        updated_at: 1,
+    };
+    {
+        // Simulate an earlier worker that acknowledged RebootContinue on
+        // `old_endpoint` (PID 99991) and then crashed before receiving the
+        // remaining queued user task.
+        let store = Store::open(&paths.db_path()).unwrap();
+        store
+            .set_boot_id(&BootId::new("boot-rep1").unwrap())
+            .unwrap();
+        store.upsert_chat(&chat).unwrap();
+        let saved = serde_json::json!({
+            thread_id.to_string(): {
+                "prompts": ["remaining follow-up task"],
+                "continuation_claimed": true,
+                "continuation_worker": {
+                    "endpoint_id": old_endpoint,
+                    "pid": 99991
+                }
+            }
+        });
+        store
+            .set_meta("pending_recovery_prompts", &saved.to_string())
+            .unwrap();
+    }
+
+    let pty = FakePtyLauncher::new();
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    // Force native resume to fail so recovery launches a fresh replacement
+    // worker that depends on `final_prompt` for saved conversation history.
+    chat_launcher
+        .fail_native_resume_once
+        .store(true, Ordering::Release);
+    let mut cfg = fast_revival_config();
+    cfg.threads_dir = Some(threads_dir);
+
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-rep1",
+        pty,
+        Arc::clone(&chat_launcher),
+        cfg,
+    );
+    thread::sleep(Duration::from_millis(40));
+
+    let spawns = chat_launcher.spawns.lock().unwrap().clone();
+    let replacement = spawns
+        .iter()
+        .find(|s| s.resume_session_id.is_none())
+        .expect("expected fresh fallback replacement worker");
+    let worker = chat_launcher
+        .worker_state(&replacement.endpoint_id)
+        .unwrap();
+    let prompts = worker.received_prompts.lock().unwrap().clone();
+    assert_eq!(
+        prompts.len(),
+        2,
+        "replacement worker must receive handoff final_prompt + remaining task: {prompts:?}"
+    );
+    assert!(prompts[0].contains("[Sheprd RebootContinue]"));
+    assert!(prompts[0].contains("Original task context before replacement"));
+    assert_eq!(prompts[1], "remaining follow-up task");
+
+    daemon.shutdown(ShutdownKind::Graceful);
+}

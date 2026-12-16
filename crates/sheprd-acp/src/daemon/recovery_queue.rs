@@ -4,18 +4,30 @@
 //! so opening a chat via `WakeChat` (whose live worker starts with its own queue)
 //! neither erases undelivered pre-reboot prompts across daemon restarts nor causes
 //! reboot recovery to replay prompts already queued on the live worker. Also
-//! tracks whether the turn's automatic continuation was already claimed or sent
-//! so an interrupted delivery can finish on retry without consuming another
-//! loop-breaker claim or duplicating `RebootContinue`.
+//! tracks which specific worker acknowledged the `RebootContinue` prompt so a
+//! replacement worker always receives its saved handoff conversation and reboot
+//! instructions before any remaining user prompts.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sheprd_daemon::{protocol::ThreadId, store::Store};
+use sheprd_chat_protocol::Rejection;
+use sheprd_daemon::{
+    protocol::{EndpointId, ThreadId},
+    store::Store,
+};
 
-use super::{chat::ChatWorkerHandle, server::SharedDaemon};
+use super::{Result, server::SharedDaemon};
 
 const META_PENDING_RECOVERY_PROMPTS: &str = "pending_recovery_prompts";
+
+/// Identity of the specific live worker that already acknowledged the
+/// `RebootContinue` prompt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DeliveredWorker {
+    pub endpoint_id: EndpointId,
+    pub pid: Option<u32>,
+}
 
 /// Durable delivery state for one chat's undelivered recovery prompts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,15 +39,26 @@ pub(crate) struct PendingRecovery {
     /// prompts without claiming a second automatic continuation.
     #[serde(default)]
     pub continuation_claimed: bool,
-    /// `true` once the `RebootContinue` prompt itself was delivered, so a retry
-    /// sends only the remaining unsent user prompts.
-    #[serde(default)]
-    pub continuation_sent: bool,
+    /// Specific live worker that acknowledged the `RebootContinue` prompt.
+    /// A freshly spawned replacement worker does not match and therefore always
+    /// receives `final_prompt` (carrying saved handoff history + reboot
+    /// instructions) before any remaining user prompts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation_worker: Option<DeliveredWorker>,
 }
 
 impl PendingRecovery {
     pub(crate) fn is_empty(&self) -> bool {
         self.prompts.is_empty() && !self.continuation_claimed
+    }
+
+    fn already_continued_on(&self, live_worker: Option<&DeliveredWorker>) -> bool {
+        let (Some(recorded), Some(current)) = (&self.continuation_worker, live_worker) else {
+            return false;
+        };
+        recorded.endpoint_id == current.endpoint_id
+            && recorded.pid.is_some()
+            && recorded.pid == current.pid
     }
 }
 
@@ -72,7 +95,7 @@ pub(crate) fn stash(store: &Store, thread_id: ThreadId, prompts: &[String]) {
         PendingRecovery {
             prompts: prompts.to_vec(),
             continuation_claimed: false,
-            continuation_sent: false,
+            continuation_worker: None,
         },
     );
     save_map(store, &map);
@@ -101,7 +124,7 @@ pub(crate) fn mark_claimed(store: &Store, thread_id: ThreadId, prompts: &[String
     let entry = map.entry(thread_id).or_insert_with(|| PendingRecovery {
         prompts: prompts.to_vec(),
         continuation_claimed: false,
-        continuation_sent: false,
+        continuation_worker: None,
     });
     if entry.prompts.is_empty() {
         entry.prompts = prompts.to_vec();
@@ -133,22 +156,30 @@ fn update_entry(store: &Store, thread_id: ThreadId, entry: Option<PendingRecover
     }
 }
 
-/// Delivers `reboot_prompt` (unless already sent on an earlier partial attempt)
-/// followed by each undelivered recovery prompt in `pending.prompts`, clearing
-/// durable storage only once every prompt send succeeds.
+/// Delivers `reboot_prompt` (unless the exact same live worker already
+/// acknowledged it) followed by each undelivered recovery prompt in
+/// `pending.prompts`, waiting for each worker Ack and clearing durable storage
+/// only once every prompt is accepted.
+///
+/// Pass `reused_live_worker = Some(...)` only when delivering to an existing
+/// live worker; pass `None` when delivering to a freshly spawned worker so a
+/// replacement session always receives `reboot_prompt` (with saved handoff
+/// history and reboot instructions).
 pub(crate) fn deliver_and_record(
     daemon: &SharedDaemon,
     thread_id: ThreadId,
-    handle: &ChatWorkerHandle,
+    target_worker: DeliveredWorker,
+    reused_live_worker: Option<&DeliveredWorker>,
     reboot_prompt: String,
     pending: &PendingRecovery,
+    mut send_prompt_await_ack: impl FnMut(String) -> Result<Option<Rejection>>,
 ) -> bool {
-    let mut continuation_sent = pending.continuation_sent;
-    if !continuation_sent {
-        if handle.send_prompt(reboot_prompt).is_err() {
+    let mut continuation_worker = pending.continuation_worker.clone();
+    if !pending.already_continued_on(reused_live_worker) {
+        if !matches!(send_prompt_await_ack(reboot_prompt), Ok(None)) {
             return false;
         }
-        continuation_sent = true;
+        continuation_worker = Some(target_worker);
         if !pending.prompts.is_empty() {
             let state = daemon.lock_state();
             update_entry(
@@ -157,14 +188,14 @@ pub(crate) fn deliver_and_record(
                 Some(PendingRecovery {
                     prompts: pending.prompts.clone(),
                     continuation_claimed: true,
-                    continuation_sent: true,
+                    continuation_worker: continuation_worker.clone(),
                 }),
             );
         }
     }
     let mut delivered = 0usize;
     for prompt in &pending.prompts {
-        if handle.send_prompt(prompt.clone()).is_err() {
+        if !matches!(send_prompt_await_ack(prompt.clone()), Ok(None)) {
             break;
         }
         delivered += 1;
@@ -181,7 +212,7 @@ pub(crate) fn deliver_and_record(
             Some(PendingRecovery {
                 prompts: remaining,
                 continuation_claimed: true,
-                continuation_sent,
+                continuation_worker,
             }),
         );
         false

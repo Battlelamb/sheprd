@@ -5,6 +5,7 @@ pub(crate) mod client;
 mod error;
 pub(crate) mod holder;
 pub(crate) mod host;
+pub(crate) mod input_queue;
 pub(crate) mod osc;
 pub(crate) mod revive;
 #[cfg(unix)]

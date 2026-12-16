@@ -64,7 +64,7 @@ impl ChatBridge {
             drafts: false,
             auth: false,
             viewed: true,
-            initial_tail: 200,
+            initial_tail: 0,
             lazy_media: false,
         };
         write_frame(&mut writer, &hello).context("failed to send chat Hello")?;
@@ -111,9 +111,11 @@ impl ChatBridge {
         })
     }
 
-    fn send_command(&self, command: sheprd_chat_protocol::Command) {
+    fn send_command(&self, command: sheprd_chat_protocol::Command) -> bool {
         let id = CommandId::random();
-        let _ = self.outbound.send(ClientMessage::Command { command, id });
+        self.outbound
+            .send(ClientMessage::Command { command, id })
+            .is_ok()
     }
 }
 
@@ -193,8 +195,8 @@ fn event_loop(
                 },
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    return Ok(AttachOutcome::SessionEnded(
-                        "chat worker disconnected".to_owned(),
+                    return Ok(AttachOutcome::Disconnected(
+                        "chat stream disconnected".to_owned(),
                     ));
                 }
             }
@@ -244,7 +246,13 @@ fn event_loop(
                 },
                 KeyOutcome::Forward(key) => match view.key(key) {
                     Some(Out::Quit(_)) => return Ok(AttachOutcome::Detached),
-                    Some(Out::Command(command)) => bridge.send_command(command),
+                    Some(Out::Command(command)) => {
+                        if !bridge.send_command(command) {
+                            return Ok(AttachOutcome::Disconnected(
+                                "chat stream disconnected".to_owned(),
+                            ));
+                        }
+                    }
                     None => {}
                 },
             },

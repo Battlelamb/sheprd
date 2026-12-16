@@ -146,8 +146,11 @@ pub(crate) enum AttachOutcome {
     NextSession,
     /// User pressed `Prefix + p` to cycle to the previous session.
     PrevSession,
-    /// The underlying shell or chat ended/disconnected.
+    /// The underlying shell or chat explicitly exited (`Exited` / `Bye`).
     SessionEnded(String),
+    /// The transport dropped unexpectedly (e.g. transient SSH disconnect) while
+    /// the remote/daemon session may still be running.
+    Disconnected(String),
 }
 
 /// Executes a parsed [`ClientCommand`].
@@ -288,9 +291,44 @@ fn run_interactive_loop(host: &mut HostClient, mut view: ActiveView) -> Result<(
                         eprintln!("sheprd-acp: {reason}");
                         return Ok(());
                     }
+                    AttachOutcome::Disconnected(reason) => {
+                        eprintln!("sheprd-acp: {reason}; reconnecting...");
+                        host.reconnect_with_backoff()?;
+                        let snapshot = host.list_state()?;
+                        if is_target_live(&snapshot, &target) {
+                            view = ActiveView::Attach(target);
+                        } else {
+                            eprintln!("sheprd-acp: session {} ended", target.id_str());
+                            return Ok(());
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+/// Returns `true` if `target` is still present and not exited/closed/archived
+/// in `snapshot` (used after reconnecting an attached view).
+pub(crate) fn is_target_live(
+    snapshot: &sheprd_daemon::protocol::StateSnapshot,
+    target: &SessionTarget,
+) -> bool {
+    use sheprd_daemon::protocol::RunState;
+    match target {
+        SessionTarget::Terminal(id) => snapshot.terminals.iter().any(|t| {
+            &t.id == id
+                && !t.closed
+                && !matches!(
+                    t.run_state,
+                    RunState::Exited | RunState::Crashed | RunState::Lost
+                )
+        }),
+        SessionTarget::Chat { thread_id, .. } => snapshot.chats.iter().any(|c| {
+            &c.thread_id == thread_id
+                && !c.archived
+                && !matches!(c.run_state, RunState::Exited | RunState::Lost)
+        }),
     }
 }
 

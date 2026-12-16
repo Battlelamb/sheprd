@@ -178,8 +178,8 @@ pub(crate) fn run(
     let mut osc52_filter = Osc52Filter::from_env();
 
     loop {
-        match read_from_holder(&mut reader)? {
-            Some(HolderToDaemon::ScrollbackChunk { offset, bytes, eof }) => {
+        match read_from_holder(&mut reader) {
+            Ok(Some(HolderToDaemon::ScrollbackChunk { offset, bytes, eof })) => {
                 let chunk_end = offset.saturating_add(bytes.len() as u64);
                 scrollback_end_seq = scrollback_end_seq.max(chunk_end);
                 scrollback_bytes.extend_from_slice(&bytes);
@@ -187,11 +187,11 @@ pub(crate) fn run(
                     break;
                 }
             }
-            Some(HolderToDaemon::Output { seq, bytes }) => {
+            Ok(Some(HolderToDaemon::Output { seq, bytes })) => {
                 early_live_output.push((seq, bytes));
             }
-            Some(HolderToDaemon::Meta(_)) => {}
-            Some(HolderToDaemon::Exited { code, signal }) => {
+            Ok(Some(HolderToDaemon::Meta(_))) => {}
+            Ok(Some(HolderToDaemon::Exited { code, signal })) => {
                 let deduped = dedup_early_live_output(scrollback_end_seq, &early_live_output);
                 write_filtered_stdout(&mut osc52_filter, &scrollback_bytes)?;
                 write_filtered_stdout(&mut osc52_filter, &deduped)?;
@@ -199,12 +199,12 @@ pub(crate) fn run(
                     code, signal,
                 )));
             }
-            None => {
+            Ok(None) | Err(_) => {
                 let deduped = dedup_early_live_output(scrollback_end_seq, &early_live_output);
                 write_filtered_stdout(&mut osc52_filter, &scrollback_bytes)?;
                 write_filtered_stdout(&mut osc52_filter, &deduped)?;
-                return Ok(AttachOutcome::SessionEnded(
-                    "PTY holder disconnected".to_owned(),
+                return Ok(AttachOutcome::Disconnected(
+                    "PTY stream disconnected".to_owned(),
                 ));
             }
         }
@@ -254,8 +254,8 @@ pub(crate) fn run(
                 )));
             }
             Ok(ReaderStatus::Disconnected) | Err(TryRecvError::Disconnected) => {
-                break Ok(AttachOutcome::SessionEnded(
-                    "PTY holder disconnected".to_owned(),
+                break Ok(AttachOutcome::Disconnected(
+                    "PTY stream disconnected".to_owned(),
                 ));
             }
             Err(TryRecvError::Empty) => {}
@@ -300,8 +300,8 @@ pub(crate) fn run(
                             if write_to_holder(&mut writer, &DaemonToHolder::Input { bytes })
                                 .is_err()
                             {
-                                exit_outcome = Some(AttachOutcome::SessionEnded(
-                                    "PTY holder disconnected".to_owned(),
+                                exit_outcome = Some(AttachOutcome::Disconnected(
+                                    "PTY stream disconnected".to_owned(),
                                 ));
                                 break;
                             }

@@ -246,7 +246,7 @@ impl HostClient {
     pub(crate) fn connect_local(state_dir: Option<PathBuf>) -> Result<Self> {
         let paths = crate::daemon::resolve_paths(state_dir)?;
         crate::daemon::ensure_running(&paths)?;
-        let socket_path = paths.daemon_socket_path();
+        let socket_path = paths.daemon_socket_path()?;
         let conn = Connection::connect(&socket_path, CONNECT_TIMEOUT).with_context(|| {
             format!(
                 "could not connect to local daemon socket {}",
@@ -419,7 +419,13 @@ impl HostClient {
                         last_error = err.into();
                         continue;
                     }
-                    let socket = paths.daemon_socket_path();
+                    let socket = match paths.daemon_socket_path() {
+                        Ok(path) => path,
+                        Err(err) => {
+                            last_error = err.into();
+                            continue;
+                        }
+                    };
                     match Connection::connect(&socket, CONNECT_TIMEOUT)
                         .map_err(anyhow::Error::from)
                         .and_then(|c| Ok(StreamPair::from_connection(c)?))

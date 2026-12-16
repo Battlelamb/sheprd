@@ -214,3 +214,54 @@ fn switcher_select_target_preserves_workspace_and_cwd_for_prefix_c() {
         (Some("ws-b".to_owned()), "/work/beta/sub".to_owned())
     );
 }
+
+#[test]
+fn is_target_live_distinguishes_running_vs_exited_and_removed_sessions() {
+    let running_id = TerminalId::new("t-live").unwrap();
+    let exited_id = TerminalId::new("t-done").unwrap();
+    let missing_id = TerminalId::new("t-gone").unwrap();
+    let base = TerminalRecord {
+        id: running_id.clone(),
+        workspace_id: None,
+        label: None,
+        cwd: "/tmp".to_owned(),
+        argv: Vec::new(),
+        env: Vec::new(),
+        cols: 80,
+        rows: 24,
+        title: None,
+        osc7577: None,
+        boot_policy: BootPolicy::Shell,
+        run_state: RunState::Running,
+        last_boot_id: None,
+        holder_pid: Some(1),
+        exit_code: None,
+        updated_at: 10,
+        closed: false,
+    };
+    let exited = TerminalRecord {
+        id: exited_id.clone(),
+        run_state: RunState::Exited,
+        ..base.clone()
+    };
+    let snapshot = StateSnapshot {
+        seq: 1,
+        boot_id: BootId::new("boot-1").unwrap(),
+        spaces_version: 0,
+        spaces: Spaces::default(),
+        terminals: vec![base, exited],
+        chats: Vec::new(),
+    };
+    assert!(crate::terminal_ux::is_target_live(
+        &snapshot,
+        &SessionTarget::Terminal(running_id)
+    ));
+    assert!(!crate::terminal_ux::is_target_live(
+        &snapshot,
+        &SessionTarget::Terminal(exited_id)
+    ));
+    assert!(!crate::terminal_ux::is_target_live(
+        &snapshot,
+        &SessionTarget::Terminal(missing_id)
+    ));
+}

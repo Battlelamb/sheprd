@@ -206,14 +206,12 @@ fn rewrite_scrollback_with_banner(
     let sanitized = sanitize_replay(&prior_raw);
     sheprd_daemon::paths::ensure_private_dir(scrollback_dir)?;
 
-    // Write and flush the replacement segments in a sibling staging directory
-    // before touching the original history so a write failure or crash cannot
-    // erase the saved scrollback.
-    let nonce = uuid::Uuid::new_v4().simple();
-    let staging_dir = scrollback_dir.join(format!(".revive-stage-{nonce}"));
-    let backup_dir = scrollback_dir.join(format!(".revive-backup-{nonce}"));
+    // Write and sync the replacement segments in a sibling staging directory
+    // before replacing the existing segment files in place so a write failure
+    // or crash never leaves the scrollback directory empty or erases history.
+    let staging_dir =
+        scrollback_dir.join(format!(".revive-stage-{}", uuid::Uuid::new_v4().simple()));
     let _staging_guard = TempDirGuard(staging_dir.clone());
-    let _backup_guard = TempDirGuard(backup_dir.clone());
 
     let seq = {
         let mut staged = RingLog::open_with_segment_size(&staging_dir, segment_bytes)?;
@@ -227,7 +225,7 @@ fn rewrite_scrollback_with_banner(
         staged.ring_seq()
     };
 
-    swap_staged_segments(scrollback_dir, &staging_dir, &backup_dir)?;
+    replace_segments_in_place(scrollback_dir, &staging_dir)?;
     Ok(seq)
 }
 
@@ -273,50 +271,40 @@ impl Drop for TempDirGuard {
     }
 }
 
-/// Replaces `scrollback_dir`'s `a.log`/`b.log` from `staging_dir`, backing up
-/// the originals on the same filesystem first and restoring them if any rename
-/// fails.
-fn swap_staged_segments(
-    scrollback_dir: &Path,
-    staging_dir: &Path,
-    backup_dir: &Path,
-) -> Result<()> {
-    sheprd_daemon::paths::ensure_private_dir(backup_dir)?;
+/// Syncs staged segment files and atomically renames them directly over
+/// `scrollback_dir`'s `a.log`/`b.log` in place without ever deleting or moving
+/// the original history away first.
+fn replace_segments_in_place(scrollback_dir: &Path, staging_dir: &Path) -> Result<()> {
+    let staged_a = staging_dir.join(SEGMENT_NAMES[0]);
+    let staged_b = staging_dir.join(SEGMENT_NAMES[1]);
+    let target_a = scrollback_dir.join(SEGMENT_NAMES[0]);
+    let target_b = scrollback_dir.join(SEGMENT_NAMES[1]);
+    let has_staged_a = staged_a.exists();
+    let has_staged_b = staged_b.exists();
 
-    let mut backed_up: Vec<&'static str> = Vec::new();
-    for name in SEGMENT_NAMES {
-        let target = scrollback_dir.join(name);
-        if target.exists() {
-            if let Err(error) = fs::rename(&target, backup_dir.join(name)) {
-                restore_backup(scrollback_dir, backup_dir, &backed_up);
-                return Err(error.into());
-            }
-            backed_up.push(name);
-        }
+    if has_staged_a {
+        sync_file(&staged_a)?;
+    }
+    if has_staged_b {
+        sync_file(&staged_b)?;
     }
 
-    let mut installed: Vec<&'static str> = Vec::new();
-    for name in SEGMENT_NAMES {
-        let staged = staging_dir.join(name);
-        if staged.exists() {
-            if let Err(error) = fs::rename(&staged, scrollback_dir.join(name)) {
-                for placed in &installed {
-                    let _ = remove_if_exists(&scrollback_dir.join(placed));
-                }
-                restore_backup(scrollback_dir, backup_dir, &backed_up);
-                return Err(error.into());
-            }
-            installed.push(name);
-        }
+    if has_staged_a {
+        fs::rename(&staged_a, &target_a)?;
     }
-
+    if has_staged_b {
+        fs::rename(&staged_b, &target_b)?;
+    } else if has_staged_a {
+        // Only remove a stale second segment after the new `a.log` is already
+        // atomically in place.
+        remove_if_exists(&target_b)?;
+    }
     Ok(())
 }
 
-fn restore_backup(scrollback_dir: &Path, backup_dir: &Path, names: &[&str]) {
-    for name in names {
-        let _ = fs::rename(backup_dir.join(name), scrollback_dir.join(name));
-    }
+fn sync_file(path: &Path) -> Result<()> {
+    fs::File::open(path)?.sync_data()?;
+    Ok(())
 }
 
 fn remove_if_exists(path: &Path) -> Result<()> {

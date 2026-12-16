@@ -953,7 +953,12 @@ desktop and mobile.
 
 On desktop, click **+** to attach files, open automations when offered, or open
 the **Commands**, **Text shortcuts**, and **Skills** submenus beside the menu,
-like macOS menus. Hover or click a category (or use **↑**, **↓**, and **→**) to
+like macOS menus. Above **Attach files**, up to three rows show the commands,
+skills, and text shortcuts you picked most recently from **+** or `/` during
+this desktop session. Your most-used text shortcuts fill any remaining spots.
+Only choices available in the current chat appear there.
+
+Hover or click a category (or use **↑**, **↓**, and **→**) to
 open its searchable submenu, **←** on an empty search to return, and **Escape**
 to dismiss. Type `/` at the start of a draft for a scrollable completion list
 with category filter tabs (**All**, **Commands**, **Text shortcuts**, and

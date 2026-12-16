@@ -4,7 +4,7 @@ mod inline;
 
 use crate::chat::{
     chats::{ChatPane, Menu},
-    shortcuts::{Category, Completion, RootItem},
+    shortcuts::{Category, Completion, Pick, RootItem},
 };
 use crate::i18n::fl;
 use crate::{
@@ -83,43 +83,9 @@ fn title(category: Category) -> String {
     }
 }
 
-fn root_meta(item: RootItem) -> (&'static str, &'static str, String) {
-    match item {
-        RootItem::AttachFiles => (
-            "chat-attach-files",
-            "icons/file.svg",
-            fl!("chat-shortcuts-palette-files"),
-        ),
-        RootItem::Automations => (
-            "chat-automations",
-            "icons/automations.svg",
-            fl!("chat-automations-button"),
-        ),
-        RootItem::Category(Category::Commands) => (
-            "chat-all-commands",
-            "icons/code.svg",
-            title(Category::Commands),
-        ),
-        RootItem::Category(Category::Shortcuts) => (
-            "chat-all-shortcuts",
-            TEXT_SHORTCUT_ICON,
-            title(Category::Shortcuts),
-        ),
-        RootItem::Category(Category::Skills) => (
-            "chat-all-skills",
-            "icons/sparkles.svg",
-            title(Category::Skills),
-        ),
-        RootItem::EditShortcuts => (
-            "chat-shortcuts-edit",
-            "icons/pencil.svg",
-            fl!("chat-shortcuts-edit"),
-        ),
-    }
-}
-
 #[derive(Clone, Copy)]
 struct PaletteRow {
+    quick: bool,
     index: usize,
     number: usize,
     selected: bool,
@@ -142,6 +108,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let PaletteRow {
+            quick,
             index,
             number,
             selected,
@@ -206,6 +173,11 @@ impl SheprdWindow {
                 fl!("chat-shortcuts-palette-model"),
             ),
         };
+        let selector = if quick {
+            format!("chat-quick-{index}")
+        } else {
+            selector
+        };
         let reason = row.unavailable(chat, cx);
         let disabled = reason.is_some();
         let detail = reason.unwrap_or(detail);
@@ -216,7 +188,9 @@ impl SheprdWindow {
         };
         let mark = match row {
             Completion::Shortcut(s) => shortcut_mark(
-                if browser {
+                if quick {
+                    "chat-quick"
+                } else if browser {
                     "chat-shortcut"
                 } else {
                     "chat-shortcut-completion"
@@ -295,9 +269,17 @@ impl SheprdWindow {
         let pill_border = mix(theme.surface, theme.primary(), 28);
         let pill_size = (self.chat_small_text() - px(1.)).max(px(10.));
         let hint = SharedString::from(safe_text(&format!("{label}  {detail}"), 400));
+        let detail = if quick { String::new() } else { detail };
         let (foreground, surface) = (theme.foreground, theme.surface);
         div()
-            .id(("chat-shortcuts-palette-row", index))
+            .id((
+                if quick {
+                    "chat-quick"
+                } else {
+                    "chat-shortcuts-palette-row"
+                },
+                index,
+            ))
             .debug_selector(move || selector.clone())
             .role(Role::MenuItem)
             .flex_none()
@@ -327,7 +309,7 @@ impl SheprdWindow {
                     .min_w_0()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .when(row.category() == Category::Commands, |name| {
+                    .when(!quick && row.category() == Category::Commands, |name| {
                         name.min_w(self.chat_small_text() * 6.)
                     })
                     .when(!detail.is_empty(), |name| {
@@ -380,24 +362,42 @@ impl SheprdWindow {
                         .child(trailing),
                 )
             })
-            .on_mouse_move(cx.listener(move |this, _, window, cx| {
-                if browser {
-                    this.cancel_chat_palette_pending(&hover_pane);
-                }
-                if !window.last_input_was_keyboard()
-                    && let Some(pane) = this.chats.pane_mut(&hover_pane)
-                    && (!browser || pane.palette.submenu_active)
-                    && pane.completion != index
-                {
-                    pane.completion = index;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_move(
+                cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                    if quick {
+                        if !window.last_input_was_keyboard() {
+                            this.hover_chat_palette_root(
+                                &hover_pane,
+                                RootItem::Quick(index),
+                                event.position,
+                                window,
+                                cx,
+                            );
+                        }
+                        return;
+                    }
+                    if browser {
+                        this.cancel_chat_palette_pending(&hover_pane);
+                    }
+                    if !window.last_input_was_keyboard()
+                        && let Some(pane) = this.chats.pane_mut(&hover_pane)
+                        && (!browser || pane.palette.submenu_active)
+                        && pane.completion != index
+                    {
+                        pane.completion = index;
+                        cx.notify();
+                    }
+                }),
+            )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.pick_palette_choice(
                     &pane,
-                    &choice,
+                    if quick {
+                        Pick::Quick(index)
+                    } else {
+                        Pick::Row(&choice)
+                    },
                     crate::keymap::secondary(&event.modifiers()),
                     window,
                     cx,
@@ -429,6 +429,7 @@ impl SheprdWindow {
                     chat,
                     row,
                     PaletteRow {
+                        quick: false,
                         index,
                         number: index,
                         selected: chat.palette.submenu_active && index == selected,
@@ -559,12 +560,12 @@ impl SheprdWindow {
             px(ROOT_WIDTH)
         };
         let inset = px(PANEL_INSET);
-        let items = self.chat_palette_root_items(chat, shortcuts, cx);
+        let menu = self.chat_palette_root(chat, shortcuts, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut seen_category = false;
-        for item in items {
+        for (position, item) in menu.items.into_iter().enumerate() {
             let is_category = matches!(item, RootItem::Category(_));
-            if item.has_separator_before(seen_category) {
+            if item.has_separator_before(position, seen_category) {
                 rows.push(
                     div()
                         .flex_none()
@@ -578,7 +579,58 @@ impl SheprdWindow {
             if is_category {
                 seen_category = true;
             }
-            let (id, icon, label) = root_meta(item);
+            let (id, icon, label) = match item {
+                RootItem::Quick(index) => {
+                    if let Some(row) = menu.quick[index] {
+                        rows.push(
+                            self.palette_row(
+                                chat,
+                                row,
+                                PaletteRow {
+                                    quick: true,
+                                    index,
+                                    number: index,
+                                    selected: chat.palette.root_selected == Some(item),
+                                    sends_shortcut: chat.shortcut_sends_immediately(cx),
+                                },
+                                cx,
+                            )
+                            .into_any_element(),
+                        );
+                    }
+                    continue;
+                }
+                RootItem::AttachFiles => (
+                    "chat-attach-files",
+                    "icons/file.svg",
+                    fl!("chat-shortcuts-palette-files"),
+                ),
+                RootItem::Automations => (
+                    "chat-automations",
+                    "icons/automations.svg",
+                    fl!("chat-automations-button"),
+                ),
+                RootItem::Category(Category::Commands) => (
+                    "chat-all-commands",
+                    "icons/code.svg",
+                    title(Category::Commands),
+                ),
+                RootItem::Category(Category::Shortcuts) => (
+                    "chat-all-shortcuts",
+                    TEXT_SHORTCUT_ICON,
+                    title(Category::Shortcuts),
+                ),
+                RootItem::Category(Category::Skills) => (
+                    "chat-all-skills",
+                    "icons/sparkles.svg",
+                    title(Category::Skills),
+                ),
+                RootItem::EditShortcuts => (
+                    "chat-shortcuts-edit",
+                    "icons/pencil.svg",
+                    fl!("chat-shortcuts-edit"),
+                ),
+            };
             let pane_hover = chat.target.pane_id.clone();
             let pane_click = chat.target.pane_id.clone();
             let open_category = match item {

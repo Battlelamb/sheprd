@@ -192,6 +192,7 @@ impl SheprdWindow {
                         chat,
                         row,
                         PaletteRow {
+                            quick: false,
                             index,
                             number,
                             selected: index == selected,

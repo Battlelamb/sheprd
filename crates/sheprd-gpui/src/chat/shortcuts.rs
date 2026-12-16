@@ -1,5 +1,7 @@
 //! One set of choices for the composer's + menu and slash completion.
 
+mod quick;
+
 use crate::{
     SheprdWindow,
     chat::{
@@ -24,6 +26,7 @@ pub(super) enum Category {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RootItem {
+    Quick(usize),
     AttachFiles,
     Automations,
     Category(Category),
@@ -32,18 +35,20 @@ pub(super) enum RootItem {
 
 impl RootItem {
     /// Whether a divider sits above this item in the root menu.
-    pub(super) fn has_separator_before(self, seen_category: bool) -> bool {
-        (matches!(self, Self::Category(_)) && !seen_category) || self == Self::EditShortcuts
+    pub(super) fn has_separator_before(self, index: usize, seen_category: bool) -> bool {
+        (self == Self::AttachFiles && index > 0)
+            || (matches!(self, Self::Category(_)) && !seen_category)
+            || self == Self::EditShortcuts
     }
 }
 
 /// Child index of `items[index]` inside the root rows container, counting
-/// dividers before the first category and before Edit Shortcuts.
+/// the same dividers as the renderer.
 fn root_row_index(items: &[RootItem], index: usize) -> usize {
     let mut row = 0;
     let mut seen_category = false;
     for (i, &item) in items.iter().enumerate() {
-        if item.has_separator_before(seen_category) {
+        if item.has_separator_before(i, seen_category) {
             row += 1;
         }
         if matches!(item, RootItem::Category(_)) {
@@ -64,6 +69,8 @@ pub(super) struct Palette {
     pub(super) inline_category: Option<Category>,
     /// True once keyboard focus entered the open submenu (as opposed to hover preview).
     pub(super) submenu_active: bool,
+    // Keep positions stable while stacking shortcuts or syncing edits.
+    quick: Vec<Choice>,
     pub(super) root_selected: Option<RootItem>,
     pub(super) focus: Option<FocusHandle>,
     pub(super) root_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -143,7 +150,7 @@ impl Completion<'_> {
 }
 
 /// Re-resolve a click against the live pane before applying it.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
     Shortcut(String),
     Resume,
@@ -152,9 +159,21 @@ pub(super) enum Choice {
     Command(String),
 }
 
+pub(super) enum Pick<'a> {
+    Row(&'a Choice),
+    Quick(usize),
+}
+
 fn slash_query(text: &str) -> Option<&str> {
     text.strip_prefix('/')
         .filter(|q| !q.contains(|c: char| c.is_whitespace() || c == '/' || c == '\\'))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Root,
+    Active,
+    AllInline,
 }
 
 struct Filter<'a> {
@@ -280,40 +299,6 @@ impl ChatPane {
         self.attachments.is_empty() && self.uploading == 0 && base.trim().is_empty()
     }
 
-    pub(super) fn has_palette_category(
-        &self,
-        shortcuts: &[TextShortcut],
-        resume: bool,
-        category: Category,
-        cx: &App,
-    ) -> bool {
-        let Some(input) = &self.composer else {
-            return false;
-        };
-        let field = input.read(cx);
-        let draft = field.text();
-        if self.input() != ChatInput::Composer || sign_in::wants_code(self) || field.is_composing()
-        {
-            return false;
-        }
-        let transcript = self.session.transcript();
-        let live = self.attached() && matches!(transcript.status, Status::Idle | Status::Working);
-        !choices(
-            shortcuts,
-            transcript,
-            Filter {
-                query: "",
-                inline: false,
-                category: Some(category),
-                live,
-                resume: resume && (draft.is_empty() || resume::offered(draft)),
-                suggestions: draft.is_empty()
-                    || slash_query(draft).is_some_and(|q| next_steps::COMMAND.starts_with(q)),
-            },
-        )
-        .is_empty()
-    }
-
     pub(super) fn has_slash_query(&self, cx: &App) -> bool {
         self.composer
             .as_ref()
@@ -326,7 +311,7 @@ impl ChatPane {
         resume: bool,
         cx: &App,
     ) -> Vec<Completion<'a>> {
-        self.palette_rows_for(shortcuts, resume, Some(None), cx)
+        self.palette_rows_for(shortcuts, resume, Scope::AllInline, cx)
     }
 
     pub(super) fn palette_rows<'a>(
@@ -335,14 +320,14 @@ impl ChatPane {
         resume: bool,
         cx: &App,
     ) -> Vec<Completion<'a>> {
-        self.palette_rows_for(shortcuts, resume, None, cx)
+        self.palette_rows_for(shortcuts, resume, Scope::Active, cx)
     }
 
     fn palette_rows_for<'a>(
         &'a self,
         shortcuts: &'a [TextShortcut],
         resume: bool,
-        inline_override: Option<Option<Category>>,
+        scope: Scope,
         cx: &App,
     ) -> Vec<Completion<'a>> {
         let Some(input) = &self.composer else {
@@ -354,12 +339,9 @@ impl ChatPane {
         {
             return Vec::new();
         }
-        let inline = self.menu.is_none();
-        let (query, category) = match &self.menu {
-            Some(Menu::Shortcuts) => {
-                if inline_override.is_some() {
-                    return Vec::new();
-                }
+        let (query, category, inline) = match (scope, &self.menu) {
+            (Scope::Root, _) => ("", None, false),
+            (Scope::Active, Some(Menu::Shortcuts)) => {
                 let Some(category) = self.palette.category else {
                     return Vec::new();
                 };
@@ -367,19 +349,22 @@ impl ChatPane {
                     .menu_search
                     .as_ref()
                     .map_or("", |(input, _)| input.read(cx).text());
-                (query, Some(category))
+                (query, Some(category), false)
             }
-            None if !self.palette.dismissed
-                && !self.long_form.preview
-                && field.selection() == (draft.len()..draft.len()) =>
+            (_, None)
+                if !self.palette.dismissed
+                    && !self.long_form.preview
+                    && field.selection() == (draft.len()..draft.len()) =>
             {
                 let Some(query) = slash_query(draft) else {
                     return Vec::new();
                 };
-                (
-                    query,
-                    inline_override.unwrap_or(self.palette.inline_category),
-                )
+                let category = if scope == Scope::AllInline {
+                    None
+                } else {
+                    self.palette.inline_category
+                };
+                (query, category, true)
             }
             _ => return Vec::new(),
         };
@@ -402,32 +387,6 @@ impl ChatPane {
 }
 
 impl SheprdWindow {
-    pub(super) fn chat_palette_root_items(
-        &self,
-        chat: &ChatPane,
-        shortcuts: &[TextShortcut],
-        cx: &App,
-    ) -> Vec<RootItem> {
-        let resume = self.can_resume_chat();
-        let mut items = vec![RootItem::AttachFiles];
-        if chat.attached()
-            && self
-                .chat_automations(&chat.target, crate::chat::view::chat_cwd(chat))
-                .is_some()
-        {
-            items.push(RootItem::Automations);
-        }
-        if chat.has_palette_category(shortcuts, resume, Category::Commands, cx) {
-            items.push(RootItem::Category(Category::Commands));
-        }
-        items.push(RootItem::Category(Category::Shortcuts));
-        if chat.has_palette_category(shortcuts, resume, Category::Skills, cx) {
-            items.push(RootItem::Category(Category::Skills));
-        }
-        items.push(RootItem::EditShortcuts);
-        items
-    }
-
     fn apply_chat_palette_hover(
         &mut self,
         pane_id: &str,
@@ -454,7 +413,10 @@ impl SheprdWindow {
                     }
                 }
             }
-            RootItem::AttachFiles | RootItem::Automations | RootItem::EditShortcuts => {
+            RootItem::Quick(_)
+            | RootItem::AttachFiles
+            | RootItem::Automations
+            | RootItem::EditShortcuts => {
                 let restore_root = pane.palette.category.is_some()
                     && pane
                         .menu_search
@@ -534,6 +496,9 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         match item {
+            RootItem::Quick(index) => {
+                self.pick_palette_choice(pane_id, Pick::Quick(index), false, window, cx);
+            }
             RootItem::AttachFiles => {
                 self.toggle_chat_shortcuts(pane_id, window, cx);
                 self.browse_chat_files(pane_id, window, cx);
@@ -573,7 +538,7 @@ impl SheprdWindow {
             return;
         }
         let list = Store::current(cx);
-        let items = self.chat_palette_root_items(pane, &list.shortcuts, cx);
+        let items = self.chat_palette_root(pane, &list.shortcuts, cx).items;
         if items.is_empty() {
             return;
         }
@@ -785,7 +750,7 @@ impl SheprdWindow {
                         return false;
                     }
                     let choice = row.choice();
-                    self.pick_palette_choice(pane_id, &choice, stage, window, cx);
+                    self.pick_palette_choice(pane_id, Pick::Row(&choice), stage, window, cx);
                 }
             }
             _ => return false,
@@ -797,7 +762,7 @@ impl SheprdWindow {
     pub(super) fn pick_palette_choice(
         &mut self,
         pane_id: &str,
-        choice: &Choice,
+        pick: Pick<'_>,
         stage: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -806,10 +771,20 @@ impl SheprdWindow {
             return;
         };
         let list = Store::current(cx);
+        let (scope, choice) = match pick {
+            Pick::Quick(index) if pane.menu == Some(Menu::Shortcuts) => {
+                let Some(choice) = pane.palette.quick.get(index) else {
+                    return;
+                };
+                (Scope::Root, choice)
+            }
+            Pick::Quick(_) => return,
+            Pick::Row(choice) => (Scope::Active, choice),
+        };
         let Some(row) = pane
-            .palette_rows(&list.shortcuts, self.can_resume_chat(), cx)
+            .palette_rows_for(&list.shortcuts, self.can_resume_chat(), scope, cx)
             .into_iter()
-            .find(|row| &row.choice() == choice)
+            .find(|row| choice.matches(*row))
         else {
             return;
         };
@@ -819,6 +794,7 @@ impl SheprdWindow {
         if row.unavailable(pane, cx).is_some() {
             return;
         }
+        quick::record(choice.clone(), cx);
         let browser = pane.menu == Some(Menu::Shortcuts);
         let draft = input.read(cx).text();
         let replace = pane.replaces_query(draft);
@@ -917,9 +893,11 @@ impl SheprdWindow {
         {
             return;
         }
+        let list = Store::current(cx);
+        let resume = self.can_resume_chat();
         let inline = pane.menu.is_none()
             && !pane
-                .inline_palette_all(&Store::current(cx).shortcuts, self.can_resume_chat(), cx)
+                .inline_palette_all(&list.shortcuts, resume, cx)
                 .is_empty();
         if pane.long_form.preview {
             self.set_chat_long_form_preview(pane_id, false, window, cx);
@@ -932,6 +910,9 @@ impl SheprdWindow {
                     .composer
                     .as_ref()
                     .map(|input| input.read(cx).text().to_owned());
+            }
+            if pane.menu == Some(Menu::Shortcuts) {
+                pane.palette.quick = quick::suggestions(pane, &list.shortcuts, resume, cx);
             }
         }
     }

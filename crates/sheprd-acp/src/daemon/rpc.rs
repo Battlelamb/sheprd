@@ -573,6 +573,14 @@ impl SharedDaemon {
                 "cwd must be non-empty",
             ));
         }
+        if let Some(text) = prompt.as_deref()
+            && text.trim().is_empty()
+        {
+            return Err(RpcError::new(
+                RpcErrorCode::InvalidRequest,
+                "prompt must be non-empty when provided",
+            ));
+        }
         let (mut claim, recovered_claim) = {
             let state = self.lock_state();
             claim_pending_chat(&state.store, command_id, &self.boot_id)?
@@ -625,6 +633,14 @@ impl SharedDaemon {
             .then_some(claim.worker_pid)
             .flatten();
         let pid = attached.pid.or(claimed_same_boot_pid);
+        // Stop the unregistered detached worker if handshake or startup commands
+        // fail before registration so failed creates never leak running agents.
+        let mut abort_guard = StopChatOnAbort {
+            daemon: self,
+            pid,
+            endpoint_id: endpoint_id.clone(),
+            armed: true,
+        };
         let attached = super::chat::AttachedChat {
             pid,
             connection: attached.connection,
@@ -671,7 +687,7 @@ impl SharedDaemon {
             let state = self.lock_state();
             let _ = update_pending_chat(&state.store, command_id, &claim);
         }
-        let mut prompt_started = false;
+        let mut prompt_sent_now = false;
         if let Some(text) = prompt
             && !claim.prompt_acked
         {
@@ -684,13 +700,14 @@ impl SharedDaemon {
                     })
                     .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
                 if let Some(reason) = rejected {
+                    handshaken.handle.detach_preserving_worker();
                     return Err(RpcError::new(
                         RpcErrorCode::Unavailable,
                         format!("chat worker rejected initial prompt: {reason:?}"),
                     ));
                 }
+                prompt_sent_now = true;
             }
-            prompt_started = true;
             claim.prompt_acked = true;
             let state = self.lock_state();
             let _ = update_pending_chat(&state.store, command_id, &claim);
@@ -719,11 +736,15 @@ impl SharedDaemon {
         };
         // Apply the worker's initial Snapshot (plus any updates folded while
         // awaiting startup Acks) BEFORE registering and releasing live updates.
+        // Only mark Working when we actually dispatched a new prompt just now;
+        // if a recovered worker already finished its task and reported Idle,
+        // preserve that Idle state.
         handshaken.initial_state.apply_to(&mut record);
-        if prompt_started {
+        if prompt_sent_now && record.run_state == RunState::Idle {
             record.run_state = RunState::Working;
         }
         self.register_chat_worker(record.clone(), Arc::clone(&handshaken.handle));
+        abort_guard.armed = false;
         handshaken
             .observer
             .start(self.chat_events_tx.clone())
@@ -911,6 +932,23 @@ impl SharedDaemon {
             .publish(EventKind::ChatUpserted(Box::new(record.clone())));
         let _ = state.store.set_event_seq(event.seq);
         Ok(ReplyBody::Chat(Box::new(record)))
+    }
+}
+
+struct StopChatOnAbort<'a> {
+    daemon: &'a SharedDaemon,
+    pid: Option<u32>,
+    endpoint_id: sheprd_daemon::protocol::EndpointId,
+    armed: bool,
+}
+
+impl Drop for StopChatOnAbort<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.daemon
+                .chat_launcher
+                .stop_worker(self.pid, &self.endpoint_id);
+        }
     }
 }
 

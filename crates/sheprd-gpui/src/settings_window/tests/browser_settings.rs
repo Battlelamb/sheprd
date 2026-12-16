@@ -107,7 +107,7 @@ fn mcp_page_prefills_browser_presets_with_command_args_and_links(cx: &mut TestAp
     cx.simulate_click(browsermcp, Default::default());
     draw(cx);
     view.read_with(cx, |view, cx| {
-        let server = view.gateway_server(cx).expect("valid preset server");
+        let server = view.gateway_server(cx).unwrap();
         assert_eq!(server.name, BROWSER_MCP.id);
         assert_eq!(server.command.as_deref(), Some("npx"));
         assert_eq!(server.args, vec!["-y", "@browsermcp/mcp@latest"]);

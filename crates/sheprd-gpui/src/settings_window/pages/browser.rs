@@ -82,7 +82,7 @@ impl SettingsWindow {
                 ),
             );
 
-        let mut page = div()
+        let page = div()
             .flex()
             .flex_col()
             .child(ui::section(
@@ -93,9 +93,7 @@ impl SettingsWindow {
             .child(builtin_card);
 
         #[cfg(feature = "mcp")]
-        {
-            page = page.child(self.render_browser_mcp(cx));
-        }
+        let page = page.child(self.render_browser_mcp(cx));
 
         page
     }

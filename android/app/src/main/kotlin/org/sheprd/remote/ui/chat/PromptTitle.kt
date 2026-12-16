@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.design.rememberReduceMotion
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -55,32 +57,156 @@ import org.sheprd.remote.ui.theme.SheprdColors
 private const val PANEL_PROMPT_LINES = 12
 
 /**
- * The title of a chat named after its latest prompt. One line that stays as it is while the
- * chat scrolls; a tap opens the [PromptPanel] with the whole prompt.
+ * The title ribbon of a chat named after its latest prompt, directly under the toolbar (matching
+ * iOS `PromptTitleRibbon`). One line over the session subtitle; a tap opens the [PromptPanel]
+ * with the whole prompt.
  */
 @Composable
-internal fun PromptTitle(title: String, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .clickable(onClickLabel = if (open) "Hide the prompt" else "Show the prompt", role = Role.Button, onClick = onToggle)
-            .heightIn(min = Tokens.Size.tapTargetAndroid)
-            .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
-            .testTag("chat-prompt-title"),
-        verticalAlignment = Alignment.CenterVertically,
+internal fun PromptTitle(
+    title: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String = "",
+    answering: Boolean = false,
+    running: Int = 0,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(Tokens.Radius.md),
+        modifier = modifier.widthIn(max = 720.dp).fillMaxWidth(),
     ) {
-        Text(
-            title,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Icon(
-            Icons.Default.ExpandMore,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp).rotate(if (open) 180f else 0f),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = if (open) "Hide the prompt" else "Show the prompt", role = Role.Button, onClick = onToggle)
+                .heightIn(min = Tokens.Size.tapTargetAndroid)
+                .padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.s)
+                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+                .testTag("chat-prompt-title"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                Text(
+                    title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                )
+                // Open, the panel's session row replaces the subtitle, while live work indicators stay visible.
+                val shownSubtitle = if (open) "" else subtitle
+                if (shownSubtitle.isNotEmpty() || answering || running > 0) {
+                    ChatRibbonSubtitle(subtitle = shownSubtitle, answering = answering, running = running)
+                }
+            }
+            Icon(
+                Icons.Default.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(Tokens.Icon.md).rotate(if (open) 180f else 0f),
+            )
+        }
+    }
+}
+
+/**
+ * The title ribbon of a named chat directly under the toolbar (matching iOS `ChatTitleRibbon`):
+ * chat title, session subtitle, and favorite star. A tap opens session settings when available.
+ */
+@Composable
+internal fun ChatTitleRibbon(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String = "",
+    answering: Boolean = false,
+    running: Int = 0,
+    onOpenSession: (() -> Unit)? = null,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(Tokens.Radius.md),
+        modifier = modifier.widthIn(max = 720.dp).fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (onOpenSession != null) {
+                            Modifier
+                                .clickable(role = Role.Button, onClickLabel = "Show the session's settings", onClick = onOpenSession)
+                                .testTag("chat-session-title")
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .heightIn(min = Tokens.Size.tapTargetAndroid)
+                    .padding(
+                        start = Tokens.Space.l,
+                        end = if (onToggleFavorite != null) Tokens.Space.s else Tokens.Space.l,
+                        top = Tokens.Space.s,
+                        bottom = Tokens.Space.s,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs, Alignment.CenterVertically),
+            ) {
+                Text(
+                    title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                )
+                if (subtitle.isNotEmpty() || answering || running > 0) {
+                    ChatRibbonSubtitle(subtitle = subtitle, answering = answering, running = running)
+                }
+            }
+            if (onToggleFavorite != null) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.testTag("chat-favorite-button"),
+                ) {
+                    Icon(
+                        if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                        tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(Tokens.Icon.md),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatRibbonSubtitle(subtitle: String, answering: Boolean, running: Int) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        if (answering) WorkingOrbit(size = Tokens.Icon.badge, modifier = Modifier.testTag("chat-working-orbit"))
+        if (subtitle.isNotEmpty()) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        if (running > 0) {
+            Text(
+                "$running running",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+        }
     }
 }
 

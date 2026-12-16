@@ -424,6 +424,10 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A layout's overlay region may draw before the window's own render
+        // ticks the motion. Observe a popup that just opened or closed here,
+        // or its first frame shows it settled and the next restarts its fade.
+        self.tick_menu_appear(window);
         // The same foreground workspace as the sidebar, even when a kept
         // workspace hides the daemon's focus. Never light for a background agent.
         let sessions = self.sessions(self.selected_endpoint);

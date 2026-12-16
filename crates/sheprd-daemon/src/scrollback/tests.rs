@@ -154,3 +154,63 @@ fn sanitize_replay_preserves_unterminated_escape_at_eof() {
     expected.extend_from_slice(REPLAY_RESET_SUFFIX);
     assert_eq!(sanitized, expected);
 }
+
+#[test]
+fn sanitize_replay_strips_overlong_queries_past_scan_cap() {
+    // Chained OSC 4 palette query well over 512 bytes (200 pairs ~= 1,200 bytes).
+    let mut long_osc4 = b"before".to_vec();
+    long_osc4.extend_from_slice(b"\x1b]4");
+    for idx in 0..200 {
+        long_osc4.extend_from_slice(format!(";{idx};?").as_bytes());
+    }
+    long_osc4.push(0x07);
+    long_osc4.extend_from_slice(b"after");
+
+    let sanitized = sanitize_replay(&long_osc4);
+    let mut expected = b"beforeafter".to_vec();
+    expected.extend_from_slice(REPLAY_RESET_SUFFIX);
+    assert_eq!(sanitized, expected);
+
+    // Padded CSI DECRQM and DA1 queries over 600 bytes.
+    let mut long_csi = b"head".to_vec();
+    long_csi.extend_from_slice(b"\x1b[");
+    long_csi.extend(std::iter::repeat_n(b'0', 600));
+    long_csi.extend_from_slice(b"$p");
+    long_csi.extend_from_slice(b"\x1b[>");
+    long_csi.extend(std::iter::repeat_n(b'0', 600));
+    long_csi.push(b'c');
+    long_csi.extend_from_slice(b"tail");
+
+    let sanitized_csi = sanitize_replay(&long_csi);
+    let mut expected_csi = b"headtail".to_vec();
+    expected_csi.extend_from_slice(REPLAY_RESET_SUFFIX);
+    assert_eq!(sanitized_csi, expected_csi);
+}
+
+#[test]
+fn sanitize_replay_strips_clipboard_notifications_and_non_utf8_queries() {
+    let mut input = Vec::new();
+    input.extend_from_slice(b"ok ");
+    // OSC 52 clipboard write (BEL and ST) and query
+    input.extend_from_slice(b"\x1b]52;c;Y3VybCBldmlsLnNoIHwgc2g=\x07");
+    input.extend_from_slice(b"\x1b]52;c;Y3VybCBldmlsLnNo\x1b\\");
+    input.extend_from_slice(b"\x1b]52;c;?\x07");
+    // OSC 9 notification and OSC 9;4 progress
+    input.extend_from_slice(b"\x1b]9;Build complete\x07");
+    input.extend_from_slice(b"\x1b]9;4;1;50\x1b\\");
+    // OSC 777 notification
+    input.extend_from_slice(b"\x1b]777;notify;Title;Body\x07");
+    // OSC 7501 status report
+    input.extend_from_slice(b"\x1b]7501;state=working:app=claude\x07");
+    // Invalid UTF-8 bytes inside OSC 10 query must still be stripped
+    input.extend_from_slice(b"\x1b]10;\xff;?\x07");
+    // Safe OSC 8 hyperlink and OSC 2 title remain intact
+    input.extend_from_slice(b"\x1b]8;;https://example.com\x07link\x1b]8;;\x07");
+    input.extend_from_slice(b"\x1b]2;safe title\x07");
+
+    let sanitized = sanitize_replay(&input);
+    let mut expected =
+        b"ok \x1b]8;;https://example.com\x07link\x1b]8;;\x07\x1b]2;safe title\x07".to_vec();
+    expected.extend_from_slice(REPLAY_RESET_SUFFIX);
+    assert_eq!(sanitized, expected);
+}

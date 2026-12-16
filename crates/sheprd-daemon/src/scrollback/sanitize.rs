@@ -1,20 +1,25 @@
 //! Replay sanitization for raw terminal scrollback bytes.
 //!
-//! Strips terminal device queries that would cause a reattaching terminal
-//! emulator to synthesize unsolicited input back into the restored shell
-//! (DA1, DA2, DA3, DSR/CPR, XTVERSION, DECRQM, Kitty keyboard query,
-//! OSC 4/10/11/12/17/19 color queries, OSC 7501 capability queries), and
-//! appends an idempotent reset trailer (exit alt-screen, show cursor, disable
+//! Strips terminal device queries (DA1, DA2, DA3, DSR/CPR, XTVERSION, DECRQM,
+//! Kitty keyboard query, OSC 4/10/11/12/17/19 color queries, OSC 7501
+//! capability/status sequences) AND side-effecting escapes that must never
+//! re-fire from historical scrollback (OSC 52 clipboard reads/writes, OSC 9
+//! and OSC 777 notifications/progress), regardless of sequence length.
+//!
+//! Appends an idempotent reset trailer (exit alt-screen, show cursor, disable
 //! mouse/bracketed-paste tracking, reset SGR) so crashed fullscreen apps never
 //! corrupt a restored terminal.
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
+const CAN: u8 = 0x18;
+const SUB: u8 = 0x1a;
 
-/// Maximum length of a single CSI or OSC sequence inspected during replay
-/// sanitization. Sequences longer than this are passed through untouched so
-/// an unterminated escape cannot swallow the rest of the stream.
-const MAX_SCAN_SEQ_BYTES: usize = 512;
+/// Maximum byte length of a complete CSI sequence allowed to pass through into
+/// replay output. Legitimate display CSI sequences (SGR, cursor positioning,
+/// erase) are tiny; any complete CSI sequence longer than this is dropped so
+/// padded or malformed queries can never bypass the filter.
+const MAX_PASSTHROUGH_CSI_BYTES: usize = 512;
 
 /// Reset trailer appended to non-empty sanitized scrollback replays:
 /// - `ESC [ ? 1049 l`: exit alternate screen buffer
@@ -69,43 +74,51 @@ pub fn sanitize_replay(input: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Parses a 7-bit CSI sequence starting at `start` (`ESC [`).
-/// Returns `Some((end_exclusive, should_strip))` if a complete CSI sequence is
-/// found within [`MAX_SCAN_SEQ_BYTES`].
+/// Parses a complete 7-bit CSI sequence starting at `start` (`ESC [`),
+/// scanning to its final byte without bailing out at an arbitrary length so
+/// padded queries cannot bypass the filter.
+///
+/// Returns `Some((end_exclusive, should_strip))` when a complete CSI sequence
+/// is present.
 fn parse_csi(input: &[u8], start: usize) -> Option<(usize, bool)> {
-    let limit = input.len().min(start + MAX_SCAN_SEQ_BYTES);
     let mut idx = start + 2;
 
     // Parameter bytes: 0x30..=0x3F
     let params_start = idx;
-    while idx < limit && (0x30..=0x3f).contains(&input[idx]) {
+    while idx < input.len() && (0x30..=0x3f).contains(&input[idx]) {
         idx += 1;
     }
     let params = &input[params_start..idx];
 
     // Intermediate bytes: 0x20..=0x2F
     let inter_start = idx;
-    while idx < limit && (0x20..=0x2f).contains(&input[idx]) {
+    while idx < input.len() && (0x20..=0x2f).contains(&input[idx]) {
         idx += 1;
     }
     let intermediates = &input[inter_start..idx];
 
     // Final byte: 0x40..=0x7E
-    if idx >= limit || !(0x40..=0x7e).contains(&input[idx]) {
+    if idx >= input.len() || !(0x40..=0x7e).contains(&input[idx]) {
         return None;
     }
     let final_byte = input[idx];
     let end = idx + 1;
 
-    Some((end, is_csi_query(params, intermediates, final_byte)))
+    let overlong = end - start > MAX_PASSTHROUGH_CSI_BYTES;
+    let strip = overlong || is_csi_query(params, intermediates, final_byte);
+    Some((end, strip))
 }
 
 fn is_csi_query(params: &[u8], intermediates: &[u8], final_byte: u8) -> bool {
     match final_byte {
-        // DA1 (`ESC [ c`, `ESC [ 0 c`), DA2 (`ESC [ > c`, `ESC [ > 0 c`),
-        // DA3 (`ESC [ = c`, `ESC [ = 0 c`).
+        // DA1 (`ESC [ c`, `ESC [ 0 c`, ...), DA2 (`ESC [ > c`, `ESC [ > 0 c`, ...),
+        // DA3 (`ESC [ = c`, `ESC [ = 0 c`, ...).
         b'c' if intermediates.is_empty() => {
-            matches!(params, b"" | b"0" | b">" | b">0" | b"=" | b"=0")
+            let digits = match params.first() {
+                Some(b'>' | b'=') => &params[1..],
+                _ => params,
+            };
+            digits.iter().all(|b| b.is_ascii_digit() || *b == b';')
         }
         // DSR / CPR / DECXCPR (`ESC [ 5 n`, `ESC [ 6 n`, `ESC [ ? 6 n`, ...).
         b'n' if intermediates.is_empty() => {
@@ -114,55 +127,68 @@ fn is_csi_query(params: &[u8], intermediates: &[u8], final_byte: u8) -> bool {
                     .iter()
                     .all(|b| b.is_ascii_digit() || matches!(*b, b';' | b'?'))
         }
-        // XTVERSION (`ESC [ > q`, `ESC [ > 0 q`).
-        b'q' if intermediates.is_empty() => matches!(params, b">" | b">0"),
+        // XTVERSION (`ESC [ > q`, `ESC [ > 0 q`, ...).
+        b'q' if intermediates.is_empty() => params.starts_with(b">"),
         // DECRQM (`ESC [ ... $ p`).
         b'p' if intermediates == b"$" => true,
         // Kitty keyboard protocol query (`ESC [ ? u`).
-        b'u' if intermediates.is_empty() => params == b"?",
+        b'u' if intermediates.is_empty() => params.starts_with(b"?"),
         _ => false,
     }
 }
 
-/// Parses a 7-bit OSC sequence starting at `start` (`ESC ]`), terminated by
-/// BEL (`0x07`) or ST (`ESC \`).
+/// Parses a complete 7-bit OSC sequence starting at `start` (`ESC ]`),
+/// scanning directly over `input` (zero extra allocation) until BEL (`0x07`)
+/// or ST (`ESC \`). Returns `None` if aborted by another ESC / CAN / SUB or
+/// truncated at EOF.
 fn parse_osc(input: &[u8], start: usize) -> Option<(usize, bool)> {
-    let limit = input.len().min(start + MAX_SCAN_SEQ_BYTES);
     let body_start = start + 2;
     let mut idx = body_start;
 
     let (body_end, seq_end) = loop {
-        if idx >= limit {
+        if idx >= input.len() {
             return None;
         }
         match input[idx] {
             BEL => break (idx, idx + 1),
             ESC if idx + 1 < input.len() && input[idx + 1] == b'\\' => break (idx, idx + 2),
-            // Another ESC that is not ST aborts this OSC sequence cleanly.
-            ESC => return None,
+            // Another ESC (not ST) or CAN/SUB aborts this OSC sequence.
+            ESC | CAN | SUB => return None,
             _ => idx += 1,
         }
     };
 
     let body = &input[body_start..body_end];
-    Some((seq_end, is_osc_query(body)))
+    Some((seq_end, should_strip_osc(body)))
 }
 
-fn is_osc_query(body: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(body) else {
+/// Classifies an OSC payload on raw bytes (immune to invalid UTF-8 bypasses
+/// and unbounded payload length).
+fn should_strip_osc(body: &[u8]) -> bool {
+    let Some(semi) = body.iter().position(|&b| b == b';') else {
         return false;
     };
-    let Some((code, rest)) = text.split_once(';') else {
-        return false;
-    };
+    let code = &body[..semi];
+    let rest = &body[semi + 1..];
+
     match code {
-        // OSC 10 (fg), 11 (bg), 12 (cursor), 17 (highlight bg), 19 (highlight fg)
-        // color queries: any semicolon-separated argument equal to "?".
-        "10" | "11" | "12" | "17" | "19" => rest.split(';').any(|part| part == "?"),
-        // OSC 4 palette color query: `4;<index>;?` (or chained pairs).
-        "4" => rest.split(';').skip(1).step_by(2).any(|part| part == "?"),
-        // OSC 7501 capability query: `7501;?`
-        "7501" => rest == "?",
+        // Dynamic color queries: OSC 10 (fg), 11 (bg), 12 (cursor),
+        // 17 (highlight bg), 19 (highlight fg).
+        b"10" | b"11" | b"12" | b"17" | b"19" => {
+            rest.split(|&b| b == b';').any(|part| part == b"?")
+        }
+        // OSC 4 palette color query: `4;<index>;?` (including chained pairs of
+        // arbitrary length).
+        b"4" => rest
+            .split(|&b| b == b';')
+            .skip(1)
+            .step_by(2)
+            .any(|part| part == b"?"),
+        // Side-effecting sequences that must never re-fire during replay:
+        // - OSC 52: clipboard read/write
+        // - OSC 9 / OSC 777: desktop notifications and stale taskbar progress
+        // - OSC 7501: capability queries and stale program status reports
+        b"9" | b"52" | b"777" | b"7501" => true,
         _ => false,
     }
 }

@@ -170,11 +170,11 @@ impl SheprdWindow {
                     .truncate()
                     .child(fl!("chat-automations-footer")),
             );
-        let max = super::composer::popover_max_height(chat, height, px(380.));
+        let max = super::composer::popover_max_height(chat, below, height, px(380.), cx);
         Some(
             div()
                 .absolute()
-                .when(below, |frame| frame.top_0())
+                .when(below, |frame| frame.top_0().max_h_full().flex().flex_col())
                 .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
                 .when(!below && !chat.long_form.open, |frame| {
                     frame.bottom(relative(1.))
@@ -188,10 +188,12 @@ impl SheprdWindow {
                         .debug_selector(|| "chat-automations-popover".into())
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .min_h_0()
                         .flex()
                         .flex_col()
                         .p(px(4.))
                         .max_h(max)
+                        .overflow_hidden()
                         .rounded(px(corners::CONTROL))
                         .border_1()
                         .border_color(rgb(theme.active))

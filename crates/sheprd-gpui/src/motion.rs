@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) use power::set_policy as set_power_policy;
+pub(crate) use power::{Still, set_policy as set_power_policy, still_reason};
 pub(crate) use slow::{duration, is_slow, now, set_slow};
 pub(crate) use system::follow as follow_system;
 

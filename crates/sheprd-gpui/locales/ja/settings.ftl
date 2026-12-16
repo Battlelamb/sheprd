@@ -153,6 +153,11 @@ settings-sidebar-host-colours = ホストの色
 settings-sidebar-host-colours-description = ホストのヘッダー、ワークスペース、ワークツリー、エージェントに色を付けます。
 settings-indicators-edge-rail = 端のバー
 settings-indicators-edge-rail-description = 作業中、ブロック中、完了の各行の先頭側の端にバーを表示します。どのアイコンを選んでも表示されます。
+settings-indicators-still = インジケーターが動いていません
+settings-indicators-still-system = システムで動きを減らす設定がオンのため、作業中のスピナーとエッジライトは静止しています。
+settings-indicators-still-always = 省電力が常時に設定されているため、作業中のスピナーとエッジライトは静止しています。動かすには、設定の [power] で still_motion を "auto" か "never" にしてください。
+settings-indicators-still-low-power = 省電力モードがオンのため、作業中のスピナーとエッジライトは静止しています。動かすには、省電力モードを切るか、設定の [power] で still_motion = "never" にしてください。
+settings-indicators-still-battery = バッテリー駆動中のため、電力を節約して作業中のスピナーとエッジライトは静止しています。動かすには、電源につなぐか、設定の [power] で still_motion = "never" にしてください。
 settings-indicators-sets = アイコン
 settings-indicators-sets-description = 「ドット」「塗りつぶし」「アウトライン」「タイル」「ウェーブ」「点字」「Orca」のステータスアイコンです。作業中のアイコンは常に動きます。
 settings-fonts-terminal = ターミナル

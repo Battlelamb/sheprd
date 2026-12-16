@@ -41,6 +41,43 @@ impl Motion {
     }
 }
 
+/// Why motion stands still, most specific first, so a note can say so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Still {
+    /// The system asks to reduce motion.
+    System,
+    /// `[power] still_motion = "always"`.
+    Always,
+    /// Low Power Mode or the Power Saver profile.
+    LowPower,
+    /// Running on battery.
+    Battery,
+}
+
+impl Motion {
+    fn reason(&self) -> Option<Still> {
+        if self.system {
+            return Some(Still::System);
+        }
+        if !self
+            .policy
+            .applies(self.power.on_battery, self.power.low_power)
+        {
+            return None;
+        }
+        Some(match self.policy {
+            StillMotion::Always => Still::Always,
+            _ if self.power.low_power => Still::LowPower,
+            _ => Still::Battery,
+        })
+    }
+}
+
+/// Why motion stands still now, or `None` while it moves.
+pub(crate) fn still_reason(cx: &App) -> Option<Still> {
+    cx.try_global::<Motion>().and_then(Motion::reason)
+}
+
 /// Sets the system's Reduce Motion, as `system` reads it.
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(super) fn set_system(reduced: bool, cx: &mut App) {

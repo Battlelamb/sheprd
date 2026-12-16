@@ -4,6 +4,7 @@
 // i18n: migrated
 use super::{SettingsWindow, on_value, ui};
 use crate::direction::Logical;
+use crate::motion::Still;
 use crate::{
     config::{StatusIcons, corners, preferences::Preference},
     i18n::{self, fl},
@@ -45,6 +46,7 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .child(self.render_mini_preview())
+            .when_some(still_note(theme, cx), Div::child)
             .child(
                 ui::card(theme).child(
                     ui::row(
@@ -314,6 +316,27 @@ impl SettingsWindow {
                     .child(i18n::message(description, &[])),
             )
     }
+}
+
+/// Says why the marks stand still, while motion is held: a moving set looks
+/// broken otherwise. GPUI redraws the window when that changes.
+fn still_note(theme: &crate::config::Theme, cx: &App) -> Option<Div> {
+    let description = match crate::motion::still_reason(cx)? {
+        Still::System => fl!("settings-indicators-still-system"),
+        Still::Always => fl!("settings-indicators-still-always"),
+        Still::LowPower => fl!("settings-indicators-still-low-power"),
+        Still::Battery => fl!("settings-indicators-still-battery"),
+    };
+    Some(
+        ui::card(theme)
+            .debug_selector(|| "indicators-still".into())
+            .child(
+                ui::row(theme, "indicators-still", fl!("settings-indicators-still"))
+                    .dot(theme.ink(theme.palette[3]))
+                    .description(description)
+                    .last(),
+            ),
+    )
 }
 
 fn radio(theme: &crate::config::Theme, on: bool) -> Div {

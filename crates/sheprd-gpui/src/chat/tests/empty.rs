@@ -357,7 +357,7 @@ fn provider_and_model_menus_keep_the_welcome_composer_in_place(cx: &mut TestAppC
                 .collect(),
         },
     });
-    let _stream = overlay::attach_with(
+    let mut stream = overlay::attach_with(
         &view,
         &program,
         ServerMessage::Snapshot {
@@ -391,6 +391,7 @@ fn provider_and_model_menus_keep_the_welcome_composer_in_place(cx: &mut TestAppC
     cx.simulate_click(model.center(), Modifiers::default());
     overlay::poll(&view, &program, cx);
     let menu = cx.debug_bounds("chat-menu").unwrap();
+    let single_line_menu_height = menu.size.height;
     let search = cx.debug_bounds("chat-menu-search").unwrap();
     assert_eq!(
         composer.top(),
@@ -417,4 +418,71 @@ fn provider_and_model_menus_keep_the_welcome_composer_in_place(cx: &mut TestAppC
         "{palette:?} vs {composer:?}"
     );
     assert!(palette.bottom() <= chat.bottom(), "{palette:?} vs {chat:?}");
+    cx.simulate_keystrokes("escape");
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_none());
+
+    // A grown multiline draft shrinks the footer below the composer; a long model
+    // menu must still fit inside the pane and scroll to its final choice.
+    let multiline = (1..=8)
+        .map(|n| format!("draft line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    view.update(cx, |view, cx| {
+        let input = view.chats.pane("w1:p1").unwrap().composer.clone().unwrap();
+        input.update(cx, |input, cx| {
+            input.set_text_at(&multiline, multiline.len(), cx)
+        });
+        cx.notify();
+    });
+    overlay::poll(&view, &program, cx);
+    let grown = cx.debug_bounds("chat-composer").unwrap();
+    assert!(
+        grown.size.height > composer.size.height,
+        "multiline draft should grow composer: {grown:?} vs {composer:?}"
+    );
+    let model = cx.debug_bounds("chat-setting-model").unwrap();
+    cx.simulate_click(model.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    let menu = cx.debug_bounds("chat-menu").unwrap();
+    let rows = cx.debug_bounds("chat-menu-rows").unwrap();
+    assert_eq!(grown.top(), cx.debug_bounds("chat-composer").unwrap().top());
+    assert!(menu.top() >= grown.bottom(), "{menu:?} vs {grown:?}");
+    assert!(menu.bottom() <= chat.bottom(), "{menu:?} vs {chat:?}");
+    assert!(
+        menu.size.height < single_line_menu_height,
+        "menu must shrink to the smaller footer below a grown draft: {menu:?} vs {single_line_menu_height:?}"
+    );
+    assert!(rows.size.height > gpui::px(0.), "rows viewport: {rows:?}");
+    for _ in 0..8 {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: rows.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-120.))),
+            ..Default::default()
+        });
+        overlay::poll(&view, &program, cx);
+    }
+    let last = cx.debug_bounds("chat-menu-row-11").unwrap();
+    let visible = last.intersect(&rows);
+    assert!(
+        visible.size.height > gpui::px(0.)
+            && last.bottom() <= rows.bottom() + gpui::px(1.)
+            && last.bottom() <= chat.bottom(),
+        "final choice must scroll into view inside the pane: {last:?} in {rows:?} / {chat:?}"
+    );
+    cx.simulate_click(visible.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-menu").is_none());
+    let Some(ClientMessage::Command { command, .. }) = read(&mut stream) else {
+        panic!("expected a model command")
+    };
+    assert_eq!(
+        command,
+        Command::SetOption {
+            id: "model".into(),
+            value: OptionValue::Choice {
+                id: "model-11".into(),
+            },
+        }
+    );
 }

@@ -180,6 +180,7 @@ impl SheprdWindow {
                         column
                             .flex()
                             .flex_col()
+                            .when(fill, Styled::min_h_0)
                             .when(height.is_some(), Styled::h_full)
                     })
                     .child(content),

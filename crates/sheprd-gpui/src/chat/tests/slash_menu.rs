@@ -4,7 +4,7 @@ use super::{
     overlay::{attach_with, open, poll},
     *,
 };
-use crate::text_shortcuts::Store;
+use crate::{chat::shortcuts::Category, text_shortcuts::Store};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use sheprd_chat_protocol::SlashCommand;
 use sheprd_client::ConnectTarget;
@@ -220,8 +220,20 @@ fn slash_empty_filtered_tab_consumes_enter_and_long_form_uses_tab_hints(cx: &mut
 
 #[gpui::test]
 fn slash_keyboard_scrolls_long_filtered_and_all_lists(cx: &mut TestAppContext) {
+    check_keyboard_scrolling(cx, crate::chat::Program::Missing);
+}
+
+#[gpui::test]
+fn slash_keyboard_scrolls_with_resume_available(cx: &mut TestAppContext) {
+    check_keyboard_scrolling(cx, crate::chat::Program::Found("sheprd-acp".into()));
+}
+
+fn check_keyboard_scrolling(cx: &mut TestAppContext, helper: crate::chat::Program) {
     hold_many_shortcuts(cx);
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    // Pin discovery before the first poll so the runner's PATH cannot change the menu.
+    let resume = matches!(helper, crate::chat::Program::Found(_));
+    view.update(cx, |view, _| view.chats.program = helper);
     let program = Program::new();
     let mut snapshot = with_commands_and_skills();
     if let ServerMessage::Snapshot { transcript, .. } = &mut snapshot {
@@ -238,10 +250,20 @@ fn slash_keyboard_scrolls_long_filtered_and_all_lists(cx: &mut TestAppContext) {
     cx.simulate_input("/");
     poll(&view, &program, cx);
 
-    // First verify All view scrolling across category headings (25 commands, or 26 when
-    // local `sheprd-acp` adds `/resume`, plus 6 shortcuts and 3 skills).
-    let commands = 25 + usize::from(view.read_with(cx, |view, _| view.can_resume_chat()));
-    for _ in 0..commands {
+    assert_eq!(cx.debug_bounds("chat-resume-completion").is_some(), resume);
+    // Down skips headings. Locate the targets among selectable rows, including local commands.
+    let (first_shortcut_index, second_skill_index) = view.read_with(cx, |view, cx| {
+        let pane = view.chats.pane("w1:p1").unwrap();
+        let list = Store::current(cx);
+        let rows = pane.palette_rows(&list.shortcuts, view.can_resume_chat(), cx);
+        let first = |category| {
+            rows.iter()
+                .position(|row| row.category() == category)
+                .unwrap()
+        };
+        (first(Category::Shortcuts), first(Category::Skills) + 1)
+    });
+    for _ in 0..first_shortcut_index {
         cx.simulate_keystrokes("down");
     }
     poll(&view, &program, cx);
@@ -252,7 +274,7 @@ fn slash_keyboard_scrolls_long_filtered_and_all_lists(cx: &mut TestAppContext) {
         "All view shortcut row out of view: {rows:?} vs {first_shortcut:?}"
     );
 
-    for _ in 0..7 {
+    for _ in first_shortcut_index..second_skill_index {
         cx.simulate_keystrokes("down");
     }
     poll(&view, &program, cx);

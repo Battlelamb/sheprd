@@ -409,6 +409,14 @@ impl MultilineInput {
         &self.edit.text
     }
 
+    pub(crate) fn line_height(&self) -> f32 {
+        self.font.line_height()
+    }
+
+    pub(crate) fn rendered_height(&self) -> Option<Pixels> {
+        self.bounds.map(|bounds| bounds.size.height)
+    }
+
     /// `text` with `cursor` at its byte offset, for restoring a draft. The
     /// text keeps its newlines; the cursor snaps to a grapheme boundary.
     pub(crate) fn set_text_at(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {

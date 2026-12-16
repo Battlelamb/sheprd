@@ -192,6 +192,7 @@ impl SheprdWindow {
                         chat,
                         row,
                         PaletteRow {
+                            quick: false,
                             index,
                             number,
                             selected: index == selected,
@@ -208,10 +209,10 @@ impl SheprdWindow {
             .get(selected)
             .is_some_and(|row| matches!(row, Completion::Shortcut(_)));
         let tabs = self.inline_filter_tabs(chat, all_found, cx);
-        let max = super::super::composer::popover_max_height(chat, height, px(340.));
+        let max = super::super::composer::popover_max_height(chat, below, height, px(340.), cx);
         div()
             .absolute()
-            .when(below, |frame| frame.top_0())
+            .when(below, |frame| frame.top_0().max_h_full().flex().flex_col())
             .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
             .when(!below && !chat.long_form.open, |frame| {
                 frame.bottom(relative(1.))
@@ -230,6 +231,7 @@ impl SheprdWindow {
                     .relative()
                     .flex()
                     .flex_col()
+                    .min_h_0()
                     .max_h(max)
                     .rounded(px(corners::CONTROL))
                     .border_1()

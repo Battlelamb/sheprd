@@ -125,6 +125,8 @@ fn daemon_snapshot_projects_terminals_and_chats_for_notifications() {
             cols: 80,
             rows: 24,
             title: Some("cargo test".to_owned()),
+            foreground: None,
+            reporter: None,
             osc7577: None,
             boot_policy: BootPolicy::Shell,
             run_state: DaemonRunState::Blocked,

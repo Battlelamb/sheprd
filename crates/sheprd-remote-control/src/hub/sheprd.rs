@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
     },
@@ -17,7 +17,8 @@ use std::{
 
 use serde_json::{Value, json};
 use sheprd_backend::{Backend, Role, Size, SurfaceUpdate, Terminal, TerminalId};
-use sheprd_chat_protocol::{Agent, ClientKind};
+use sheprd_chat_protocol::{Agent, ClientKind, thread::ThreadId};
+use sheprd_client::herdr::worktree;
 use sheprd_daemon::{
     client::{
         ConnectOptions, CreateChatRequest, DaemonClient, SheprdBackend, SpawnTerminalRequest,
@@ -26,7 +27,7 @@ use sheprd_daemon::{
     paths::DaemonPaths,
     protocol::{BootPolicy, ChatRecord, StateSnapshot, TerminalRecord},
 };
-use sheprd_session::spaces::{Edit, Workspace as SpaceWorkspace};
+use sheprd_session::spaces::{Edit, TabEdit, Workspace as SpaceWorkspace};
 use tokio::sync::watch;
 
 use super::{
@@ -60,9 +61,11 @@ pub(super) fn socket_present() -> bool {
 
 pub(super) fn owns_params(params: &Value) -> bool {
     super::sessions::ID_KEYS.iter().any(|key| {
-        params[key]
-            .as_str()
-            .is_some_and(|id| id.starts_with(PANE_PREFIX) || id.starts_with(TAB_PREFIX))
+        params[key].as_str().is_some_and(|id| {
+            id.starts_with(PANE_PREFIX)
+                || id.starts_with(TAB_PREFIX)
+                || id.starts_with(WORKSPACE_PREFIX)
+        })
     })
 }
 
@@ -316,8 +319,16 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
     }
 }
 
-/// Holds a native Sheprd daemon terminal at a phone's viewport size until dropped.
+fn active_holds() -> &'static Mutex<HashMap<TerminalId, (usize, Size)>> {
+    static ACTIVE_HOLDS: OnceLock<Mutex<HashMap<TerminalId, (usize, Size)>>> = OnceLock::new();
+    ACTIVE_HOLDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Holds a native Sheprd daemon terminal at a phone's viewport size until
+/// dropped, restoring the previous terminal size when the last phone hold ends.
 pub(crate) struct Hold {
+    id: TerminalId,
+    client: DaemonClient,
     alive: Arc<AtomicBool>,
     sizes: SyncSender<Size>,
     stop: Arc<AtomicBool>,
@@ -329,22 +340,57 @@ impl Hold {
         let id = parse_terminal_pane(pane)?;
         let size = Size::new(cols, rows).map_err(|_| Error::Response)?;
         let client = connect_client(false)?;
-        let backend = SheprdBackend::new(client, 0);
-        let mut terminal = backend.attach(&id, size, Role::Active)?;
-        terminal.resize(size)?;
+        let saved_size = client
+            .list_state()
+            .ok()
+            .and_then(|state| {
+                state
+                    .terminals
+                    .into_iter()
+                    .find(|rec| rec.id == id && !rec.closed)
+                    .and_then(|rec| Size::new(rec.cols, rec.rows).ok())
+            })
+            .unwrap_or(size);
+        {
+            let mut holds = active_holds()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            holds
+                .entry(id.clone())
+                .and_modify(|(count, _)| *count += 1)
+                .or_insert((1, saved_size));
+        }
+        let backend = SheprdBackend::new(client.clone(), 0);
+        let attached = backend.attach(&id, size, Role::Active).and_then(|mut t| {
+            t.resize(size)?;
+            Ok(t)
+        });
+        let terminal = match attached {
+            Ok(terminal) => terminal,
+            Err(err) => {
+                release_hold_size(&client, &id);
+                return Err(err.into());
+            }
+        };
         let wake = terminal.waker();
         let (sizes, pending) = sync_channel(PENDING_SIZES);
         let alive = Arc::new(AtomicBool::new(true));
         let stop = Arc::new(AtomicBool::new(false));
         let (running, stopping) = (Arc::clone(&alive), Arc::clone(&stop));
-        thread::Builder::new()
+        if thread::Builder::new()
             .name("sheprd-phone-size".into())
             .spawn(move || {
                 drain_hold(terminal, &pending, &stopping);
                 running.store(false, Ordering::Release);
             })
-            .map_err(|_| Error::NotConnected)?;
+            .is_err()
+        {
+            release_hold_size(&client, &id);
+            return Err(Error::NotConnected);
+        }
         Ok(Self {
+            id,
+            client,
             alive,
             sizes,
             stop,
@@ -376,6 +422,26 @@ impl Drop for Hold {
         if let Some(wake) = &self.wake {
             wake();
         }
+        release_hold_size(&self.client, &self.id);
+    }
+}
+
+fn release_hold_size(client: &DaemonClient, id: &TerminalId) {
+    let restore = {
+        let mut holds = active_holds()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match holds.get_mut(id) {
+            Some((count, _)) if *count > 1 => {
+                *count -= 1;
+                None
+            }
+            Some(_) => holds.remove(id).map(|(_, saved)| saved),
+            None => None,
+        }
+    };
+    if let Some(saved) = restore {
+        let _ = client.resize_terminal(id, saved.cols(), saved.rows());
     }
 }
 
@@ -443,6 +509,7 @@ pub(super) fn open_chat(
         title: None,
         resume_session_id,
         continue_from,
+        find_file: None,
     })?;
     Ok(format!("{CHAT_PANE_PREFIX}{}", record.thread_id))
 }
@@ -466,37 +533,64 @@ pub(super) fn open_shell(workspace: &str, cwd: &str) -> Result<String> {
 pub(super) fn create_workspace_sync(
     new: &NewWorkspace<'_>,
     landing: &Landing,
+    worktree_root: Option<&Path>,
 ) -> Result<CreatedWorkspace> {
     let client = connect_client(true)?;
+    let (target_cwd, added_worktree) = if let Some(branch) = new.branch {
+        let root = worktree_root
+            .ok_or(worktree::Error::NoHome)
+            .map_err(core::Error::from)?;
+        let repository = Path::new(new.cwd);
+        let added =
+            worktree::add_or_checkout(repository, branch, new.base.unwrap_or("HEAD"), root, || {
+                false
+            })
+            .map_err(core::Error::from)?;
+        let checkout = added.checkout.to_string_lossy().into_owned();
+        (checkout, Some((repository.to_path_buf(), added, branch)))
+    } else {
+        (new.cwd.to_owned(), None)
+    };
     let ws_id = format!("ws-{}", uuid::Uuid::new_v4().simple());
     let label = new
         .title
         .map(str::to_owned)
         .or_else(|| {
-            Path::new(new.cwd)
+            Path::new(&target_cwd)
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "Sheprd".to_owned());
-    client.spaces_edit(&[Edit::KeepWorkspace(SpaceWorkspace {
+    if let Err(err) = client.spaces_edit(&[Edit::KeepWorkspace(SpaceWorkspace {
         id: ws_id.clone(),
         label,
         custom: new.title.is_some(),
-        cwd: new.cwd.to_owned(),
-    })])?;
+        cwd: target_cwd.clone(),
+    })]) {
+        if let Some((repo, added, branch)) = &added_worktree {
+            let _ = worktree::remove_added(repo, added, branch);
+        }
+        return Err(err.into());
+    }
     let pane = match landing {
-        Landing::Chat(agent, _) => {
+        Landing::Chat(agent, launcher) => {
+            let (resume_session_id, continue_from) = match &launcher.continuation {
+                Some(Continuation::Resume(session)) => (Some(session.clone()), None),
+                Some(Continuation::New(id)) => (None, Some(id.to_string())),
+                None => (None, None),
+            };
             let chat = client.create_chat(CreateChatRequest {
                 workspace_id: Some(ws_id.clone()),
-                cwd: new.cwd.to_owned(),
+                cwd: target_cwd,
                 agent: *agent,
                 model: None,
                 mode: None,
                 auto_accept: false,
                 prompt: None,
                 title: new.title.map(str::to_owned),
-                resume_session_id: None,
-                continue_from: None,
+                resume_session_id,
+                continue_from,
+                find_file: launcher.find.clone(),
             })?;
             format!("{CHAT_PANE_PREFIX}{}", chat.thread_id)
         }
@@ -507,7 +601,7 @@ pub(super) fn create_workspace_sync(
             };
             let term = client.spawn_terminal(SpawnTerminalRequest {
                 workspace_id: Some(ws_id.clone()),
-                cwd: new.cwd.to_owned(),
+                cwd: target_cwd,
                 argv,
                 env: Vec::new(),
                 cols: 80,
@@ -545,6 +639,71 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
         | ApiMethod::PaneSendKeys
         | ApiMethod::PaneSendText
         | ApiMethod::PaneSendInput => screen::call(&client, method, params),
+        ApiMethod::PaneRename => {
+            let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
+            let label = params["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            if let Some(raw_thread) = pane.strip_prefix(CHAT_PANE_PREFIX) {
+                let thread_id = raw_thread
+                    .parse::<ThreadId>()
+                    .map_err(|_| Error::UnknownChat)?;
+                client.rename_chat(thread_id, label)?;
+            } else {
+                let id = parse_terminal_pane(pane)?;
+                client.update_terminal_meta(&id, None, Some(label.clone()))?;
+                if let Ok((spaces, _)) = client.spaces_get()
+                    && let Some(tab) = spaces.tab_holding(&id)
+                {
+                    client.spaces_edit(&[Edit::Tab {
+                        id: tab.id.clone(),
+                        edit: TabEdit::RenamePane {
+                            terminal: id,
+                            name: label,
+                        },
+                    }])?;
+                }
+            }
+            Ok(json!({}))
+        }
+        ApiMethod::TabRename => {
+            let tab = params["tab_id"].as_str().ok_or(Error::UnknownChat)?;
+            let label = params["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or(Error::Response)?
+                .to_owned();
+            let raw = tab.strip_prefix(TAB_PREFIX).ok_or(Error::UnknownChat)?;
+            if let Some(tid) = TerminalId::new(raw).ok().filter(TerminalId::is_sheprd) {
+                client.update_terminal_meta(&tid, None, Some(Some(label)))?;
+            } else {
+                client.spaces_edit(&[Edit::Tab {
+                    id: raw.to_owned(),
+                    edit: TabEdit::Rename { name: Some(label) },
+                }])?;
+            }
+            Ok(json!({}))
+        }
+        ApiMethod::WorkspaceRename => {
+            let ws = params["workspace_id"].as_str().ok_or(Error::UnknownChat)?;
+            let label = params["label"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or(Error::Response)?
+                .to_owned();
+            let raw = ws
+                .strip_prefix(WORKSPACE_PREFIX)
+                .ok_or(Error::UnknownChat)?;
+            client.spaces_edit(&[Edit::RenameWorkspace {
+                id: raw.to_owned(),
+                label,
+            }])?;
+            Ok(json!({}))
+        }
         ApiMethod::PaneClose => {
             let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
             let id = parse_terminal_pane(pane)?;
@@ -613,6 +772,8 @@ mod tests {
                 cols: 80,
                 rows: 24,
                 title: Some("zsh".to_owned()),
+                foreground: None,
+                reporter: None,
                 osc7577: None,
                 boot_policy: BootPolicy::Shell,
                 run_state: RunState::Running,
@@ -687,14 +848,20 @@ mod tests {
         );
         assert!(screen::parse_key_event("unknown-key").is_err());
 
-        // Enable bracketed paste mode (?2004h) and verify Paste wraps text.
-        emu.feed(b"\x1b[?2004h");
+        // Enable bracketed paste mode (?2004h) via live-sanitized scrollback
+        // (preserving ?2004h while stripping DA1 queries) and verify Paste wraps text.
+        let sanitized =
+            sheprd_daemon::scrollback::sanitize_live_scrollback(b"\x1b[c\x1b[?2004hprompt$ ");
+        emu.feed(&sanitized);
         assert_eq!(
             emu.encode(&sheprd_backend::ClientPaneInputEvent::Paste(
                 "echo hi\n".to_owned()
             )),
             b"\x1b[200~echo hi\n\x1b[201~"
         );
+        assert!(owns_params(&json!({ "workspace_id": "sheprd-ws:w1" })));
+        assert!(owns_params(&json!({ "tab_id": "sheprd-tab:t1" })));
+        assert!(owns_params(&json!({ "pane_id": "sheprd:sheprd-1" })));
     }
 
     #[test]

@@ -53,6 +53,7 @@ fn same_boot_daemon_crash_and_restart_reattaches_live_holders_and_chats_with_zer
             title: Some("Active chat".to_owned()),
             resume_session_id: None,
             continue_from: None,
+            find_file: None,
         })
         .unwrap();
     let ReplyBody::Chat(chat_rec) = chat_reply.result.unwrap() else {
@@ -167,6 +168,7 @@ fn graceful_shutdown_stamps_store_fast_without_killing_detached_processes() {
             title: None,
             resume_session_id: None,
             continue_from: None,
+            find_file: None,
         })
         .unwrap()
         .result

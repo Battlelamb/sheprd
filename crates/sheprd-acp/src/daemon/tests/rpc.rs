@@ -166,6 +166,7 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
         title: Some("First chat".to_owned()),
         resume_session_id: None,
         continue_from: None,
+        find_file: None,
     };
     let chat_r1 = client.call_with_id(chat_cmd, create_chat.clone()).unwrap();
     let chat_r2 = client.call_with_id(chat_cmd, create_chat).unwrap();
@@ -317,6 +318,8 @@ fn single_instance_lock_rejects_second_daemon_and_capture_falls_back_to_ring_log
                 cols: 80,
                 rows: 24,
                 title: None,
+                foreground: None,
+                reporter: None,
                 osc7577: None,
                 boot_policy: BootPolicy::Shell,
                 run_state: RunState::Exited,
@@ -425,6 +428,7 @@ fn wake_chat_probes_live_archived_worker_instead_of_spawning_duplicate() {
             title: Some("Archived chat".to_owned()),
             resume_session_id: None,
             continue_from: None,
+            find_file: None,
         })
         .unwrap()
         .result

@@ -45,6 +45,7 @@ pub(crate) struct SpawnChatSpec {
     pub adapter: u32,
     pub resume_session_id: Option<String>,
     pub continue_from: Option<String>,
+    pub find_file: Option<String>,
     #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub title: Option<String>,
 }
@@ -147,6 +148,11 @@ impl ChatLauncher for ProcessChatLauncher {
             .stderr(Stdio::null());
         if spec.adapter != 0 {
             command.arg("--acp");
+        }
+        if let Some(find_file) = &spec.find_file {
+            command
+                .arg(sheprd_chat_protocol::find::FILE_OPTION)
+                .arg(find_file);
         }
         if let Some(session_id) = &spec.resume_session_id {
             command.arg("--resume").arg(session_id);

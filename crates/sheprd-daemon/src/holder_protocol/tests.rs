@@ -45,6 +45,10 @@ fn holder_to_daemon_frames_roundtrip() {
                 name: "cargo".into(),
                 pid: 889,
             }),
+            program_status: Some(ProgramStatusUpdate {
+                state: AgentStatus::Working,
+                reporter: Some("claude-code".into()),
+            }),
         })),
         HolderToDaemon::ScrollbackChunk {
             offset: 4096,

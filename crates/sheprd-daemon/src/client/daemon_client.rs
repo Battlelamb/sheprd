@@ -91,6 +91,7 @@ pub struct CreateChatRequest {
     pub title: Option<String>,
     pub resume_session_id: Option<String>,
     pub continue_from: Option<String>,
+    pub find_file: Option<String>,
 }
 
 struct SubscriberSlot {
@@ -445,7 +446,15 @@ impl DaemonClient {
             title: req.title,
             resume_session_id: req.resume_session_id,
             continue_from: req.continue_from,
+            find_file: req.find_file,
         })? {
+            ReplyBody::Chat(record) => Ok(*record),
+            _ => Err(Error::UnexpectedReply),
+        }
+    }
+
+    pub fn rename_chat(&self, thread_id: ThreadId, title: Option<String>) -> Result<ChatRecord> {
+        match self.call(Op::RenameChat { thread_id, title })? {
             ReplyBody::Chat(record) => Ok(*record),
             _ => Err(Error::UnexpectedReply),
         }

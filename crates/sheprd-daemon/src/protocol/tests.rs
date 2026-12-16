@@ -138,6 +138,7 @@ fn stream0_frames_roundtrip_over_length_prefixed_wire() {
                 title: Some("Build fix".into()),
                 resume_session_id: Some("sess-1".into()),
                 continue_from: None,
+                find_file: Some("/tmp/find.json".into()),
             },
         }),
         ClientFrame::Request(Request {
@@ -173,6 +174,8 @@ fn server_frames_and_state_snapshot_roundtrip() {
         cols: 100,
         rows: 30,
         title: Some("vite".into()),
+        foreground: None,
+        reporter: None,
         osc7577: Some(ResumeCommand {
             argv: vec!["vim".into(), "src/lib.rs".into()],
             cwd: Some("/work".into()),

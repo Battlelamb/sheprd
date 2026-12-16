@@ -21,7 +21,7 @@ use crate::{
         DaemonToHolder, HolderToDaemon, MAX_FRAME_SIZE, read_from_holder, read_hello,
         write_to_holder,
     },
-    scrollback::sanitize_replay,
+    scrollback::sanitize_live_scrollback,
 };
 
 const INITIAL_SCROLLBACK_BYTES: usize = 512 * 1024;
@@ -208,7 +208,7 @@ impl SheprdTerminal {
                     self.awaiting_scrollback = false;
                     let replay = std::mem::take(&mut self.scrollback_buf);
                     if !replay.is_empty() {
-                        let sanitized = sanitize_replay(&replay);
+                        let sanitized = sanitize_live_scrollback(&replay);
                         self.emulator.feed(&sanitized);
                     }
                 }

@@ -216,11 +216,11 @@ pub fn record_to_terminal_info(record: &TerminalRecord) -> TerminalInfo {
     TerminalInfo {
         agent,
         cwd,
-        foreground: None,
+        foreground: record.foreground.clone(),
         id: record.id.clone(),
         labels,
         name: record.label.clone(),
-        reporter: None,
+        reporter: record.reporter.clone(),
         state,
         title: record.title.clone().filter(|title| !title.is_empty()),
     }

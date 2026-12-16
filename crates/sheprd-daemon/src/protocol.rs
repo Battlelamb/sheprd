@@ -12,7 +12,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-pub use sheprd_backend::{ResumeCommand, TerminalId};
+pub use sheprd_backend::{Process, ResumeCommand, TerminalId};
 pub use sheprd_chat_protocol::{Agent, ClientKind, CommandId, EndpointId, thread::ThreadId};
 pub use sheprd_session::spaces::{Edit, Spaces, Workspace};
 
@@ -234,6 +234,7 @@ pub struct Welcome {
 /// Client-to-daemon Stream 0 frame envelope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
+#[allow(clippy::large_enum_variant)]
 pub enum ClientFrame {
     Hello(Hello),
     Request(Request),
@@ -320,9 +321,16 @@ pub enum Op {
         resume_session_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         continue_from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        find_file: Option<String>,
     },
     WakeChat {
         thread_id: ThreadId,
+    },
+    RenameChat {
+        thread_id: ThreadId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     },
     ArchiveChat {
         thread_id: ThreadId,
@@ -487,6 +495,10 @@ pub struct TerminalRecord {
     pub rows: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<Process>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reporter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub osc7577: Option<ResumeCommand>,
     #[serde(default)]

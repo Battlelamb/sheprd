@@ -117,6 +117,8 @@ impl RawTerminalRow {
             cols,
             rows,
             title: self.title,
+            foreground: None,
+            reporter: None,
             osc7577,
             boot_policy,
             run_state,

@@ -29,7 +29,7 @@ use crate::{
     SheprdWindow,
     browser::{
         Scope, Store,
-        shared::{Pending, Record, TAB_PREFIX, View, new_id},
+        shared::{Pending, Record, Synced, TAB_PREFIX, View, new_id},
     },
     i18n::fl,
     window::Flash,
@@ -117,6 +117,9 @@ pub(crate) struct CoreSync {
     incomplete: bool,
     sent: Option<Sent>,
     version: u64,
+    /// Whether this sync just switched daemons (`Core` <-> `Sheprd`) and must
+    /// ignore the previous daemon's persisted `Synced` baseline in `Store`.
+    fresh_target: bool,
     /// Why this version may not write the document, when it may not.
     newer: Option<String>,
     /// Whether this version may write the document.
@@ -140,6 +143,7 @@ impl CoreSync {
             incomplete: false,
             sent: None,
             version: 0,
+            fresh_target: false,
             newer: None,
             writable: true,
         }
@@ -177,7 +181,11 @@ impl CoreSync {
         }
         let Some(base) = &self.base else {
             let view = store.shared_view(&self.scope);
-            let synced = store.synced(&self.scope).cloned().unwrap_or_default();
+            let synced = if self.fresh_target {
+                Synced::default()
+            } else {
+                store.synced(&self.scope).cloned().unwrap_or_default()
+            };
             self.sent = Some(Sent::Migrate(view.clone()));
             return Some(Job::Migrate(Offer { synced, view }));
         };
@@ -252,7 +260,10 @@ impl CoreSync {
         };
         self.answered = true;
         let answer = match outcome {
-            Ok(answer) => answer,
+            Ok(answer) => {
+                self.fresh_target = false;
+                answer
+            }
             Err(sheprd_core_client::Error::Spaces(sheprd_session::spaces::Error::Stale(tab))) => {
                 // Another client opened or closed a pane of the tab since
                 // it was read: read it again, and the change is made again
@@ -565,10 +576,16 @@ impl SheprdWindow {
             let kind = backend.kind();
             let (mut sync, mut pending) = match cx.global_mut::<Shared>().hosts.remove(&host) {
                 Some((prev_kind, sync, pending)) if prev_kind == kind => (sync, pending),
-                // Switching between herdr-core and sheprd-acp daemon resets
-                // the baseline and drops any in-flight request from the old
-                // daemon so separate documents/version counters never collide.
-                _ => (CoreSync::new(scope.clone()), None),
+                Some(_) => {
+                    // Switching between herdr-core and sheprd-acp daemon resets
+                    // the baseline, drops any in-flight request from the old
+                    // daemon, and ignores the old daemon's persisted `Synced`
+                    // metadata so separate documents/versions never collide.
+                    let mut fresh = CoreSync::new(scope.clone());
+                    fresh.fresh_target = true;
+                    (fresh, None)
+                }
+                None => (CoreSync::new(scope.clone()), None),
             };
             // Another window's local scope syncs this core already.
             if sync.scope == scope {

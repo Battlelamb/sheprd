@@ -327,6 +327,8 @@ fn spawn_fake_daemon(paths: DaemonPaths, initial_scrollback: Vec<u8>) -> FakeDae
                                 cols,
                                 rows,
                                 title: Some("shell".to_owned()),
+                                foreground: None,
+                                reporter: None,
                                 osc7577: None,
                                 boot_policy,
                                 run_state: RunState::Running,
@@ -631,6 +633,12 @@ fn terminal_and_chat_run_state_mappings() {
         cols: 80,
         rows: 24,
         title: Some("bash".to_owned()),
+        foreground: Some(sheprd_backend::Process {
+            name: "claude".to_owned(),
+            argv: vec!["claude".to_owned()],
+            pid: 55,
+        }),
+        reporter: Some("claude-code".to_owned()),
         osc7577: None,
         boot_policy: BootPolicy::Shell,
         run_state: RunState::Running,
@@ -646,6 +654,11 @@ fn terminal_and_chat_run_state_mappings() {
     assert_eq!(info.cwd, Some(PathBuf::from("/repo")));
     assert_eq!(info.name.as_deref(), Some("dev"));
     assert_eq!(info.title.as_deref(), Some("bash"));
+    assert_eq!(info.reporter.as_deref(), Some("claude-code"));
+    assert_eq!(
+        info.foreground.as_ref().map(|p| p.name.as_str()),
+        Some("claude")
+    );
     assert_eq!(
         info.labels.get(WORKSPACE_LABEL).map(String::as_str),
         Some("ws-9")

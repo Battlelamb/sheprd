@@ -21,6 +21,8 @@ fn sample_record() -> TerminalRecord {
         cols: 120,
         rows: 40,
         title: Some("dev server".to_owned()),
+        foreground: None,
+        reporter: None,
         osc7577: None,
         boot_policy: BootPolicy::Shell,
         run_state: RunState::Running,

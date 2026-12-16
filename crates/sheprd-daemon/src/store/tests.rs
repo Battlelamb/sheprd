@@ -17,6 +17,8 @@ fn sample_terminal(id: &str, boot: Option<&str>, closed: bool) -> TerminalRecord
         cols: 120,
         rows: 40,
         title: Some("zsh".into()),
+        foreground: None,
+        reporter: None,
         osc7577: Some(ResumeCommand {
             argv: vec!["vim".into(), "src/main.rs".into()],
             cwd: Some("/work/repo".into()),

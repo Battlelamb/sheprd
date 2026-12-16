@@ -455,10 +455,10 @@ impl HolderState {
             self.flush_ring_log();
         }
         let capped = max_bytes.min(MAX_SCROLLBACK_READ);
-        let data = self
-            .ring_log
-            .read_tail_sanitized(capped)
-            .unwrap_or_default();
+        // Live attach replay strips device queries and side-effecting OSCs
+        // without appending the post-reboot reset suffix so live terminal
+        // modes (e.g. bracketed paste `?2004h`) remain intact.
+        let data = self.ring_log.read_tail_live(capped).unwrap_or_default();
         let ring_seq = self.ring_log.ring_seq();
 
         if data.is_empty() {

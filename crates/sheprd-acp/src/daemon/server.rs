@@ -16,7 +16,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 use sheprd_client::private_endpoint::{Connection, Listener, release};
 use sheprd_daemon::{
     boot::BootId,
-    holder_protocol::ResumeReport,
+    holder_protocol::{AgentStatus, Process, PromptMark, ResumeReport},
     paths::{DaemonInfo, DaemonPaths},
     protocol::{
         ChatRecord, ClientFrame, CommandId, EndpointId, Event, EventKind,
@@ -169,6 +169,7 @@ pub(crate) struct DaemonState {
     pub store: Store,
     pub events: EventBus,
     pub holders: HashMap<TerminalId, Arc<HolderHandle>>,
+    pub live_meta: HashMap<TerminalId, (Option<Process>, Option<String>)>,
     pub chats: HashMap<ThreadId, Arc<ChatWorkerHandle>>,
     pub in_flight: HashMap<CommandId, Arc<InFlightReply>>,
     pub in_flight_chat_launches: HashMap<ThreadId, Arc<InFlightChatLaunch>>,
@@ -512,6 +513,7 @@ impl DaemonHandle {
                 store,
                 events: EventBus::new(initial_seq),
                 holders: HashMap::new(),
+                live_meta: HashMap::new(),
                 chats: HashMap::new(),
                 in_flight: HashMap::new(),
                 in_flight_chat_launches: HashMap::new(),
@@ -800,6 +802,34 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
                         ResumeReport::Clear { .. } => None,
                     };
                 }
+                let entry = state.live_meta.entry(id.clone()).or_default();
+                if let Some(fg) = meta.fg_process {
+                    entry.0 = Some(fg);
+                }
+                if let Some(status) = meta.program_status {
+                    if status.reporter.is_some() {
+                        entry.1 = status.reporter;
+                    }
+                    record.run_state = match status.state {
+                        AgentStatus::Working => RunState::Working,
+                        AgentStatus::Blocked => RunState::Blocked,
+                        AgentStatus::Idle | AgentStatus::Done => RunState::Idle,
+                        AgentStatus::Unknown => {
+                            entry.1 = None;
+                            RunState::Running
+                        }
+                    };
+                } else if matches!(meta.osc133, Some(PromptMark::PromptStart)) {
+                    entry.1 = None;
+                    if matches!(
+                        record.run_state,
+                        RunState::Working | RunState::Blocked | RunState::Idle
+                    ) {
+                        record.run_state = RunState::Running;
+                    }
+                }
+                record.foreground = entry.0.clone();
+                record.reporter = entry.1.clone();
                 record.updated_at = now_unix_ms();
                 let _ = state.store.upsert_terminal(&record);
                 let ev = state
@@ -810,6 +840,7 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
         }
         HolderEvent::Exited { id, code, signal } => {
             state.holders.remove(&id);
+            state.live_meta.remove(&id);
             if let Ok(Some(mut record)) = state.store.get_terminal(&id)
                 && !record.closed
             {

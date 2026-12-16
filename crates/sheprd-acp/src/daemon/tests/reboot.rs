@@ -24,6 +24,8 @@ fn make_terminal(id: &str, boot: &str, policy: BootPolicy, argv: Vec<&str>) -> T
         cols: 120,
         rows: 40,
         title: None,
+        foreground: None,
+        reporter: None,
         osc7577: None,
         boot_policy: policy,
         run_state: RunState::Running,

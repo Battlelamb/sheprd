@@ -178,6 +178,7 @@ impl SharedDaemon {
                 title,
                 resume_session_id,
                 continue_from,
+                find_file,
             } => (
                 self.op_create_chat(
                     workspace_id.clone(),
@@ -190,10 +191,14 @@ impl SharedDaemon {
                     title.clone(),
                     resume_session_id.clone(),
                     continue_from.clone(),
+                    find_file.clone(),
                 ),
                 false,
             ),
             Op::WakeChat { thread_id } => (self.op_wake_chat(*thread_id), false),
+            Op::RenameChat { thread_id, title } => {
+                (self.op_rename_chat(*thread_id, title.clone()), false)
+            }
             Op::ArchiveChat { thread_id } => (self.op_archive_chat(*thread_id), false),
             Op::DeleteChat { thread_id } => (self.op_delete_chat(*thread_id), false),
             Op::SetChatAutoContinue { thread_id, enabled } => {
@@ -238,7 +243,13 @@ impl SharedDaemon {
     fn op_list_state(&self) -> StdResult<ReplyBody, RpcError> {
         let state = self.lock_state();
         let (spaces_version, spaces) = state.store.load_spaces().map_err(internal_err)?;
-        let terminals = state.store.list_terminals(false).map_err(internal_err)?;
+        let mut terminals = state.store.list_terminals(false).map_err(internal_err)?;
+        for rec in &mut terminals {
+            if let Some((fg, reporter)) = state.live_meta.get(&rec.id) {
+                rec.foreground = fg.clone();
+                rec.reporter = reporter.clone();
+            }
+        }
         let chats = state.store.list_chats(false).map_err(internal_err)?;
         let seq = state.events.current_seq();
         Ok(ReplyBody::State(Box::new(StateSnapshot {
@@ -334,6 +345,8 @@ impl SharedDaemon {
             cols,
             rows,
             title: None,
+            foreground: None,
+            reporter: None,
             osc7577: None,
             boot_policy,
             run_state: RunState::Running,
@@ -361,6 +374,7 @@ impl SharedDaemon {
                 ));
             }
             let holder = state.holders.remove(id);
+            state.live_meta.remove(id);
             let event = state
                 .events
                 .publish(EventKind::TerminalRemoved { id: id.clone() });
@@ -523,6 +537,7 @@ impl SharedDaemon {
         title: Option<String>,
         resume_session_id: Option<String>,
         continue_from: Option<String>,
+        find_file: Option<String>,
     ) -> StdResult<ReplyBody, RpcError> {
         if cwd.trim().is_empty() {
             return Err(RpcError::new(
@@ -540,6 +555,7 @@ impl SharedDaemon {
             adapter: 0,
             resume_session_id: resume_session_id.clone(),
             continue_from,
+            find_file,
             title: title.clone(),
         };
         let attached = self
@@ -620,6 +636,7 @@ impl SharedDaemon {
                     adapter: record.adapter,
                     resume_session_id: record.session_id.clone(),
                     continue_from: None,
+                    find_file: None,
                     title: record.title.clone(),
                 };
                 self.chat_launcher
@@ -728,6 +745,28 @@ impl SharedDaemon {
                 format!("chat `{thread_id}` not found"),
             ));
         };
+        let event = state
+            .events
+            .publish(EventKind::ChatUpserted(Box::new(record.clone())));
+        let _ = state.store.set_event_seq(event.seq);
+        Ok(ReplyBody::Chat(Box::new(record)))
+    }
+
+    fn op_rename_chat(
+        &self,
+        thread_id: ThreadId,
+        title: Option<String>,
+    ) -> StdResult<ReplyBody, RpcError> {
+        let mut state = self.lock_state();
+        let Some(mut record) = state.store.get_chat(&thread_id).map_err(internal_err)? else {
+            return Err(RpcError::new(
+                RpcErrorCode::NotFound,
+                format!("chat `{thread_id}` not found"),
+            ));
+        };
+        record.title = title;
+        record.updated_at = now_unix_ms();
+        state.store.upsert_chat(&record).map_err(internal_err)?;
         let event = state
             .events
             .publish(EventKind::ChatUpserted(Box::new(record.clone())));

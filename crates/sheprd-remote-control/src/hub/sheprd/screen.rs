@@ -25,7 +25,7 @@ use sheprd_daemon::{
         DaemonToHolder, HolderToDaemon, MAX_FRAME_SIZE, read_from_holder, read_hello,
         write_to_holder,
     },
-    scrollback::sanitize_replay,
+    scrollback::sanitize_live_scrollback,
 };
 use sheprd_terminal::Emulator;
 
@@ -155,7 +155,7 @@ impl SheprdScreen {
                     self.awaiting_scrollback = false;
                     let replay = std::mem::take(&mut self.scrollback_buf);
                     if !replay.is_empty() {
-                        let sanitized = sanitize_replay(&replay);
+                        let sanitized = sanitize_live_scrollback(&replay);
                         self.lines
                             .pushed(core::screen::feed(&mut self.emulator, &sanitized));
                     }

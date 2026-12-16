@@ -198,22 +198,26 @@ impl Hub {
             if chosen == Backend::SHEPRD {
                 let cwd = new.cwd.to_owned();
                 let title = new.title.map(str::to_owned);
+                let branch = new.branch.map(str::to_owned);
+                let base = new.base.map(str::to_owned);
+                let root = self.worktrees.clone();
                 let agent = new.agent;
                 let shell = new.shell;
+                let separate = new.separate;
                 let landing = landing.clone();
                 return tokio::task::spawn_blocking(move || {
                     let req = NewWorkspace {
                         agent,
-                        base: None,
-                        branch: None,
+                        base: base.as_deref(),
+                        branch: branch.as_deref(),
                         checkout: None,
                         cwd: &cwd,
-                        separate: false,
+                        separate,
                         session: None,
                         shell,
                         title: title.as_deref(),
                     };
-                    super::sheprd::create_workspace_sync(&req, &landing)
+                    super::sheprd::create_workspace_sync(&req, &landing, root.as_deref())
                 })
                 .await
                 .map_err(|_| Error::NotConnected)?;

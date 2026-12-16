@@ -21,8 +21,8 @@ use sheprd_daemon::{
 
 use super::{
     chat::{
-        ChatEvent, ChatWorkerHandle, REBOOT_CONTINUE_MARKER, SessionOpenOutcome, SpawnChatSpec,
-        build_handoff_fallback,
+        ChatEvent, ChatWorkerHandle, REBOOT_CONTINUE_MARKER, SESSION_OPEN_TIMEOUT,
+        SessionOpenOutcome, SpawnChatSpec, build_handoff_fallback,
     },
     pty::{HolderEvent, HolderHandle, SpawnPtySpec},
     server::{SharedDaemon, ShutdownSignal, now_unix_ms},
@@ -745,13 +745,16 @@ fn attempt_chat_auto_continue(
         let live = state.chats.get(&chat.thread_id).cloned();
         (record, live)
     };
+    let mut skip_native_resume = false;
     if let Some(live_handle) = existing_live_handle {
+        let settled_state =
+            live_handle.wait_until_settled(SESSION_OPEN_TIMEOUT, &daemon.shutdown_signal);
         if matches!(
-            live_handle.run_state(),
-            RunState::Crashed | RunState::Exited | RunState::Lost
+            settled_state,
+            RunState::Resuming | RunState::Crashed | RunState::Exited | RunState::Lost
         ) {
-            // A worker spawned earlier (e.g. by WakeChat) failed to open its
-            // session; stop it and fall through to the fresh handoff fallback.
+            // A worker spawned earlier (e.g. by WakeChat) failed or timed out
+            // opening its session; stop it and go directly to the fresh handoff fallback.
             {
                 let mut state = daemon.lock_state();
                 if state
@@ -766,6 +769,7 @@ fn attempt_chat_auto_continue(
             daemon
                 .chat_launcher
                 .stop_worker(live_handle.pid, &claimed_record.endpoint_id);
+            skip_native_resume = true;
         } else {
             // `WakeChat` already launched/attached a healthy live worker before
             // revival ran; deliver RebootContinue + queued prompts directly.
@@ -813,55 +817,56 @@ fn attempt_chat_auto_continue(
     // Try native resume when `session_id` is available, waiting for a confirmed
     // session-open result (and matching session_id) so post-Welcome `session/load`
     // failures also fall back cleanly to saved handoff history.
-    let native_attempt = if let Some(expected_sid) = claimed_record.session_id.as_deref() {
-        let spec = SpawnChatSpec {
-            thread_id: claimed_record.thread_id,
-            endpoint_id: claimed_record.endpoint_id.clone(),
-            cwd: claimed_record.cwd.clone(),
-            agent: claimed_record.agent,
-            adapter: claimed_record.adapter,
-            resume_session_id: Some(expected_sid.to_owned()),
-            title: claimed_record.title.clone(),
-        };
-        match daemon.chat_launcher.spawn(&spec) {
-            Ok(attached) => {
-                let pid = attached.pid;
-                match ChatWorkerHandle::connect_and_snapshot(
-                    claimed_record.thread_id,
-                    attached,
-                    true,
-                    Some(expected_sid),
-                ) {
-                    Ok(handshaken) if handshaken.open_outcome == SessionOpenOutcome::Opened => {
-                        let prompt = build_reboot_continue_prompt(
-                            previous_shutdown_kind,
-                            &claimed_record,
-                            None,
-                        );
-                        Some((handshaken, claimed_record.endpoint_id.clone(), prompt))
-                    }
-                    Ok(failed_worker) => {
-                        // Native session/load failed after Welcome: stop the failed
-                        // worker and wait for its thread lock to clear before fallback.
-                        failed_worker.handle.detach_preserving_worker();
-                        daemon
-                            .chat_launcher
-                            .stop_worker(pid, &claimed_record.endpoint_id);
-                        None
-                    }
-                    Err(_) => {
-                        daemon
-                            .chat_launcher
-                            .stop_worker(pid, &claimed_record.endpoint_id);
-                        None
+    let native_attempt =
+        if !skip_native_resume && let Some(expected_sid) = claimed_record.session_id.as_deref() {
+            let spec = SpawnChatSpec {
+                thread_id: claimed_record.thread_id,
+                endpoint_id: claimed_record.endpoint_id.clone(),
+                cwd: claimed_record.cwd.clone(),
+                agent: claimed_record.agent,
+                adapter: claimed_record.adapter,
+                resume_session_id: Some(expected_sid.to_owned()),
+                title: claimed_record.title.clone(),
+            };
+            match daemon.chat_launcher.spawn(&spec) {
+                Ok(attached) => {
+                    let pid = attached.pid;
+                    match ChatWorkerHandle::connect_and_snapshot(
+                        claimed_record.thread_id,
+                        attached,
+                        true,
+                        Some(expected_sid),
+                    ) {
+                        Ok(handshaken) if handshaken.open_outcome == SessionOpenOutcome::Opened => {
+                            let prompt = build_reboot_continue_prompt(
+                                previous_shutdown_kind,
+                                &claimed_record,
+                                None,
+                            );
+                            Some((handshaken, claimed_record.endpoint_id.clone(), prompt))
+                        }
+                        Ok(failed_worker) => {
+                            // Native session/load failed after Welcome: stop the failed
+                            // worker and wait for its thread lock to clear before fallback.
+                            failed_worker.handle.detach_preserving_worker();
+                            daemon
+                                .chat_launcher
+                                .stop_worker(pid, &claimed_record.endpoint_id);
+                            None
+                        }
+                        Err(_) => {
+                            daemon
+                                .chat_launcher
+                                .stop_worker(pid, &claimed_record.endpoint_id);
+                            None
+                        }
                     }
                 }
+                Err(_) => None,
             }
-            Err(_) => None,
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
 
     // Whenever native resume is unavailable (`session_id` is None) OR failed
     // (either at spawn time or during post-Welcome `session/load`), launch a
@@ -946,8 +951,13 @@ fn attempt_chat_auto_continue(
     }
 
     // Deliver the attributed RebootContinue prompt, then preserve queued user prompts in order.
+    let queued_prompts = if claimed_record.queued_prompts.is_empty() {
+        &chat.queued_prompts
+    } else {
+        &claimed_record.queued_prompts
+    };
     let _ = handshaken.handle.send_prompt(final_prompt);
-    for queued in &claimed_record.queued_prompts {
+    for queued in queued_prompts {
         let _ = handshaken.handle.send_prompt(queued.clone());
     }
     let _ = handshaken.observer.start(chat_events.clone());

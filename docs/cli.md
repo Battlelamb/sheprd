@@ -1162,6 +1162,8 @@ check can miss remote work that has yet to arrive.
 
 `lock` coordinates concurrent agents working in multiple tabs of the same checkout with path-scoped advisory leases, atomic multi-path claims, FIFO starvation barriers, and exact Wait-For Graph deadlock detection.
 
+Locks belong to the computer running `sheprd lock`. Its local sessions and windows share one lock table. Viewing an SSH tab with the same terminal ID does not change that scope. Run `sheprd lock` on the other host to coordinate edits there; `lock list --all` does not query other hosts.
+
 Two paths on the same host conflict when one is equal to or a component-prefix ancestor of the other (so `src/foo` does not conflict with `src/foobar`, while claiming `.` or `--all` locks the entire checkout). Every command accepts `--json` and `--window`.
 
 | Command | What it does |

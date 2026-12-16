@@ -810,3 +810,119 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
     client.close();
     daemon.shutdown(ShutdownKind::Graceful);
 }
+
+#[test]
+fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pid() {
+    use sheprd_chat_protocol::Command as ChatCommand;
+    use sheprd_daemon::{
+        protocol::{EndpointId, ThreadId},
+        store::Store,
+    };
+
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let cmd_id = CommandId::random();
+    let orig_thread = ThreadId::random();
+    let orig_endpoint = EndpointId::random();
+
+    // Simulate a crash right AFTER worker spawn, BEFORE initial settings,
+    // initial prompt, or the SQLite `chats` row were written!
+    let spawned = chat
+        .spawn(&SpawnChatSpec {
+            thread_id: orig_thread,
+            endpoint_id: orig_endpoint.clone(),
+            cwd: "/tmp".to_owned(),
+            agent: Agent::Claude,
+            adapter: 0,
+            resume_session_id: None,
+            title: Some("Mid-launch".to_owned()),
+        })
+        .unwrap();
+    let expected_pid = spawned.pid.unwrap();
+    drop(spawned);
+    assert_eq!(chat.spawn_count(), 1);
+
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        let boot = BootId::new("boot-mid-launch").unwrap();
+        store.set_boot_id(&boot).unwrap();
+        let pending_json = serde_json::json!({
+            cmd_id.0.to_string(): {
+                "kind": "chat",
+                "thread_id": orig_thread,
+                "endpoint_id": orig_endpoint,
+                "worker_pid": expected_pid,
+                "boot_id": "boot-mid-launch",
+                "settings_sent": false,
+                "prompt_sent": false,
+            }
+        })
+        .to_string();
+        store.set_meta("pending_creates", &pending_json).unwrap();
+    }
+
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-mid-launch",
+        pty,
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+    let mut client = connect_client(&paths, None);
+    let ReplyBody::Chat(retried) = client
+        .call_with_id(
+            cmd_id,
+            Op::CreateChat {
+                workspace_id: None,
+                cwd: "/tmp".to_owned(),
+                agent: Agent::Claude,
+                model: Some("sonnet".to_owned()),
+                mode: Some("plan".to_owned()),
+                auto_accept: true,
+                prompt: Some("finish the migration".to_owned()),
+                title: Some("Mid-launch".to_owned()),
+            },
+        )
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Chat");
+    };
+    assert_eq!(retried.thread_id, orig_thread);
+    assert_eq!(retried.endpoint_id, orig_endpoint);
+    assert_eq!(retried.worker_pid, Some(expected_pid));
+    assert_eq!(chat.spawn_count(), 1);
+
+    // Worker must have received BOTH initial settings AND the initial prompt!
+    thread::sleep(Duration::from_millis(40));
+    let worker = chat.worker_state(&orig_endpoint).unwrap();
+    let prompts = worker.received_prompts.lock().unwrap().clone();
+    assert_eq!(prompts, vec!["finish the migration"]);
+    let commands = worker.received_commands.lock().unwrap().clone();
+    assert!(commands.contains(&ChatCommand::SetAutoAccept { on: true }));
+    assert!(commands.contains(&ChatCommand::SetMode {
+        id: "plan".to_owned()
+    }));
+
+    // Deleting the recovered chat must pass the real live PID (not None) to stop_worker!
+    assert_eq!(
+        client
+            .call(Op::DeleteChat {
+                thread_id: orig_thread,
+            })
+            .unwrap()
+            .result,
+        Ok(ReplyBody::Ok)
+    );
+    let stops = chat.stop_calls.lock().unwrap().clone();
+    assert_eq!(stops, vec![Some(expected_pid)]);
+    assert!(!worker.alive.load(Ordering::Acquire));
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}

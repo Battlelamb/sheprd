@@ -224,6 +224,7 @@ impl PtyLauncher for FakePtyLauncher {
 }
 
 pub(super) struct FakeChatWorkerState {
+    pub pid: u32,
     pub alive: AtomicBool,
     pub connections_accepted: AtomicUsize,
     pub received_prompts: Mutex<Vec<String>>,
@@ -233,8 +234,9 @@ pub(super) struct FakeChatWorkerState {
 }
 
 impl FakeChatWorkerState {
-    fn new(status: Status) -> Self {
+    fn new(pid: u32, status: Status) -> Self {
         Self {
+            pid,
             alive: AtomicBool::new(true),
             connections_accepted: AtomicUsize::new(0),
             received_prompts: Mutex::new(Vec::new()),
@@ -317,7 +319,7 @@ impl ChatLauncher for FakeChatLauncher {
         } else {
             Status::Idle
         };
-        let state = Arc::new(FakeChatWorkerState::new(initial_status));
+        let state = Arc::new(FakeChatWorkerState::new(pid, initial_status));
         self.workers
             .lock()
             .unwrap()
@@ -440,10 +442,10 @@ impl ChatLauncher for FakeChatLauncher {
     fn probe_and_attach(&self, endpoint_id: &EndpointId) -> Result<Option<AttachedChat>> {
         let sock = self.socket_path(endpoint_id);
         match Connection::connect(&sock, Duration::from_millis(200)) {
-            Ok(connection) => Ok(Some(AttachedChat {
-                pid: None,
-                connection,
-            })),
+            Ok(connection) => {
+                let pid = self.workers.lock().unwrap().get(endpoint_id).map(|w| w.pid);
+                Ok(Some(AttachedChat { pid, connection }))
+            }
             Err(error)
                 if matches!(
                     error.kind(),

@@ -6,6 +6,7 @@ mod error;
 pub(crate) mod events;
 pub(crate) mod lock;
 pub(crate) mod pty;
+pub(crate) mod recovery_queue;
 pub(crate) mod revival;
 pub(crate) mod rpc;
 pub(crate) mod server;

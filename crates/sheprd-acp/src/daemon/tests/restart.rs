@@ -246,3 +246,120 @@ fn same_boot_restart_does_not_relaunch_normally_exited_terminal() {
     );
     daemon.shutdown(ShutdownKind::Graceful);
 }
+
+#[test]
+fn wake_chat_then_daemon_restart_during_network_wait_preserves_pre_reboot_queue() {
+    use sheprd_daemon::protocol::{ChatRecord, EndpointId, ThreadId};
+    use std::sync::atomic::AtomicBool;
+
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let thread_id = ThreadId::random();
+    let endpoint_id = EndpointId::random();
+    let pre_reboot_chat = ChatRecord {
+        thread_id,
+        endpoint_id: endpoint_id.clone(),
+        workspace_id: None,
+        cwd: "/tmp".to_owned(),
+        agent: Agent::Claude,
+        adapter: 0,
+        session_id: Some("sess-pre-reboot".to_owned()),
+        title: Some("Pre-reboot task".to_owned()),
+        run_state: RunState::Working,
+        blocked_reason: None,
+        last_tool: Some("cargo test".to_owned()),
+        auto_continue: true,
+        auto_resume_turn_id: None,
+        auto_resume_count: 0,
+        queued_prompts: vec!["must survive wake and restart".to_owned()],
+        last_boot_id: Some(BootId::new("boot-wr1").unwrap()),
+        worker_pid: None,
+        archived: false,
+        updated_at: 1,
+    };
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        store
+            .set_boot_id(&BootId::new("boot-wr1").unwrap())
+            .unwrap();
+        store.upsert_chat(&pre_reboot_chat).unwrap();
+    }
+
+    // Boot #2, Daemon #1: network is not ready yet.
+    let net_ready_1 = Arc::new(AtomicBool::new(false));
+    let net_gate_1 = Arc::clone(&net_ready_1);
+    let revival_1 = RevivalConfig {
+        auto_continue_on_reboot: true,
+        max_concurrent_spawns: 6,
+        network_max_wait: Duration::from_secs(10),
+        network_initial_backoff: Duration::from_millis(10),
+        network_max_backoff: Duration::from_millis(20),
+        network_probe: Arc::new(move || net_gate_1.load(Ordering::Acquire)),
+        threads_dir: None,
+    };
+    let pty = FakePtyLauncher::new();
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon1 = DaemonHandle::start(DaemonConfig {
+        paths: paths.clone(),
+        boot_id: BootId::new("boot-wr2").unwrap(),
+        pty_launcher: pty.clone(),
+        chat_launcher: chat_launcher.clone(),
+        revival: revival_1,
+        in_process: true,
+    })
+    .unwrap();
+
+    // WakeChat opens the chat while network is down; worker's live queue is empty.
+    let mut client1 = connect_client(&paths, None);
+    let ReplyBody::Chat(woken) = client1
+        .call(Op::WakeChat { thread_id })
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Chat");
+    };
+    assert!(woken.queued_prompts.is_empty());
+    client1.close();
+
+    // Restart the daemon on the SAME boot BEFORE network ever became ready!
+    daemon1.shutdown(ShutdownKind::Graceful);
+
+    // Boot #2, Daemon #2: network is now ready; same-boot reattach must still
+    // deliver the durably stashed pre-reboot prompt to the live worker.
+    let daemon2 = start_test_daemon(
+        paths.clone(),
+        "boot-wr2",
+        Arc::clone(&pty),
+        Arc::clone(&chat_launcher),
+        fast_revival_config(),
+    );
+    thread::sleep(Duration::from_millis(40));
+
+    assert_eq!(chat_launcher.spawn_count(), 1);
+    let worker = chat_launcher.worker_state(&endpoint_id).unwrap();
+    let prompts = worker.received_prompts.lock().unwrap().clone();
+    assert_eq!(
+        prompts.len(),
+        2,
+        "pre-reboot prompt must survive WakeChat + daemon restart during network wait: {prompts:?}"
+    );
+    assert!(prompts[0].contains("[Sheprd RebootContinue]"));
+    assert_eq!(prompts[1], "must survive wake and restart");
+
+    daemon2.shutdown(ShutdownKind::Graceful);
+
+    // Boot #2, Daemon #3: once delivered, a further restart must NOT replay again.
+    let daemon3 = start_test_daemon(
+        paths,
+        "boot-wr2",
+        pty,
+        Arc::clone(&chat_launcher),
+        fast_revival_config(),
+    );
+    thread::sleep(Duration::from_millis(40));
+    assert_eq!(worker.received_prompts.lock().unwrap().len(), 2);
+    daemon3.shutdown(ShutdownKind::Graceful);
+}

@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, result::Result as StdResult, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use sheprd_daemon::{
+    boot::BootId,
     protocol::{
         Agent, BootPolicy, ChatRecord, CommandId, DaemonInfoSnapshot, Edit, EndpointId, EventKind,
         Op, REVISION as PROTOCOL_REVISION, Reply, ReplyBody, Request, RpcError, RpcErrorCode,
@@ -25,19 +26,29 @@ const DEFAULT_CAPTURE_BYTES: usize = 256 * 1024;
 const META_PENDING_CREATES: &str = "pending_creates";
 const MAX_PENDING_CREATES: usize = 256;
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PendingChatClaim {
+    thread_id: ThreadId,
+    endpoint_id: EndpointId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boot_id: Option<BootId>,
+    #[serde(default)]
+    settings_sent: bool,
+    #[serde(default)]
+    prompt_sent: bool,
+}
+
 /// Durable pre-launch claim persisted in SQLite `meta` before spawning a
 /// detached chat worker or PTY holder so crash-and-retry of the same
-/// [`CommandId`] reuses the original IDs instead of spawning a duplicate.
+/// [`CommandId`] reuses the original IDs and finishes any unsent startup
+/// commands instead of spawning a duplicate or dropping the user's task.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum PendingCreate {
-    Chat {
-        thread_id: ThreadId,
-        endpoint_id: EndpointId,
-    },
-    Terminal {
-        terminal_id: TerminalId,
-    },
+    Chat(PendingChatClaim),
+    Terminal { terminal_id: TerminalId },
 }
 
 /// Ensures an in-flight command claim is always released and waiters notified,
@@ -573,10 +584,12 @@ impl SharedDaemon {
                 "cwd must be non-empty",
             ));
         }
-        let (thread_id, endpoint_id, recovered_claim) = {
+        let (mut claim, recovered_claim) = {
             let state = self.lock_state();
-            claim_pending_chat(&state.store, command_id)?
+            claim_pending_chat(&state.store, command_id, &self.boot_id)?
         };
+        let thread_id = claim.thread_id;
+        let endpoint_id = claim.endpoint_id.clone();
         let _launch_guard = self.claim_chat_launch(thread_id);
         if recovered_claim {
             let existing = {
@@ -596,26 +609,44 @@ impl SharedDaemon {
             resume_session_id: None,
             title: title.clone(),
         };
-        let (attached, reattached) = if recovered_claim
+        let attached = if recovered_claim
             && let Ok(Some(live)) = self.chat_launcher.probe_and_attach(&endpoint_id)
         {
-            (live, true)
+            live
         } else {
             let spawned = self
                 .chat_launcher
                 .spawn(&spec)
                 .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
-            (spawned, false)
+            claim.worker_pid = spawned.pid;
+            claim.boot_id = Some(self.boot_id.clone());
+            claim.settings_sent = false;
+            claim.prompt_sent = false;
+            {
+                let state = self.lock_state();
+                let _ = update_pending_chat(&state.store, command_id, &claim);
+            }
+            spawned
         };
-        let pid = attached.pid;
+        let claimed_same_boot_pid = (claim.boot_id.as_ref() == Some(&self.boot_id))
+            .then_some(claim.worker_pid)
+            .flatten();
+        let pid = attached.pid.or(claimed_same_boot_pid);
+        let attached = super::chat::AttachedChat {
+            pid,
+            connection: attached.connection,
+        };
         let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false, None)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
-        if !reattached {
+        if !claim.settings_sent {
             handshaken.handle.apply_initial_settings(
                 auto_accept,
                 mode.as_deref(),
                 model.as_deref(),
             );
+            claim.settings_sent = true;
+            let state = self.lock_state();
+            let _ = update_pending_chat(&state.store, command_id, &claim);
         }
 
         let mut record = ChatRecord {
@@ -642,9 +673,16 @@ impl SharedDaemon {
         // Apply the worker's initial Snapshot BEFORE registering and releasing
         // live observer updates so the first snapshot is never dropped.
         handshaken.initial_state.apply_to(&mut record);
-        if !reattached && let Some(text) = prompt {
-            let _ = handshaken.handle.send_prompt(text);
-            record.run_state = RunState::Working;
+        if let Some(text) = prompt
+            && !claim.prompt_sent
+        {
+            if !handshaken.initial_state.has_user_activity {
+                let _ = handshaken.handle.send_prompt(text);
+                record.run_state = RunState::Working;
+            }
+            claim.prompt_sent = true;
+            let state = self.lock_state();
+            let _ = update_pending_chat(&state.store, command_id, &claim);
         }
         self.register_chat_worker(record.clone(), Arc::clone(&handshaken.handle));
         handshaken
@@ -718,9 +756,19 @@ impl SharedDaemon {
                     format!("chat `{thread_id}` not found"),
                 ));
             };
-            // Keep `latest.queued_prompts` strictly tracking the live worker's
-            // queue; undelivered pre-reboot prompts remain in the startup
-            // revival snapshot so reboot recovery never replays live prompts.
+            // Preserve undelivered pre-reboot prompts in durable recovery
+            // storage before replacing `latest.queued_prompts` with the live
+            // worker's queue so a daemon restart during network wait never
+            // loses them and reboot recovery never replays live prompts.
+            if latest.last_boot_id.as_ref() != Some(&self.boot_id)
+                && !latest.queued_prompts.is_empty()
+            {
+                super::recovery_queue::stash(
+                    &state.store,
+                    latest.thread_id,
+                    &latest.queued_prompts,
+                );
+            }
             handshaken.initial_state.apply_to(&mut latest);
             latest.worker_pid = pid;
             latest.archived = false;
@@ -779,6 +827,7 @@ impl SharedDaemon {
                 ));
             };
             let _ = state.store.delete_chat(&thread_id).map_err(internal_err)?;
+            super::recovery_queue::clear(&state.store, &thread_id);
             let handle = state.chats.remove(&thread_id);
             let event = state.events.publish(EventKind::ChatRemoved { thread_id });
             let _ = state.store.set_event_seq(event.seq);
@@ -794,12 +843,13 @@ impl SharedDaemon {
             handle.detach_preserving_worker();
             self.chat_launcher
                 .stop_worker(handle.pid.or(same_boot_pid), &record.endpoint_id);
-        } else if let Some(pid) = same_boot_pid
-            && let Ok(Some(live)) = self.chat_launcher.probe_and_attach(&record.endpoint_id)
-        {
+        } else if let Ok(Some(live)) = self.chat_launcher.probe_and_attach(&record.endpoint_id) {
+            let live_pid = live.pid.or(same_boot_pid);
             drop(live);
-            self.chat_launcher
-                .stop_worker(Some(pid), &record.endpoint_id);
+            if live_pid.is_some() {
+                self.chat_launcher
+                    .stop_worker(live_pid, &record.endpoint_id);
+            }
         }
         Ok(ReplyBody::Ok)
     }
@@ -856,32 +906,40 @@ fn save_pending_creates(
 fn claim_pending_chat(
     store: &Store,
     command_id: CommandId,
-) -> StdResult<(ThreadId, EndpointId, bool), RpcError> {
+    boot_id: &BootId,
+) -> StdResult<(PendingChatClaim, bool), RpcError> {
     let key = command_id.0.to_string();
     let mut pending = load_pending_creates(store);
-    if let Some(PendingCreate::Chat {
-        thread_id,
-        endpoint_id,
-    }) = pending.get(&key)
-    {
-        return Ok((*thread_id, endpoint_id.clone(), true));
+    if let Some(PendingCreate::Chat(claim)) = pending.get(&key) {
+        return Ok((claim.clone(), true));
     }
     if pending.len() >= MAX_PENDING_CREATES
         && let Some(oldest) = pending.keys().next().cloned()
     {
         pending.remove(&oldest);
     }
-    let thread_id = ThreadId::random();
-    let endpoint_id = EndpointId::random();
-    pending.insert(
-        key,
-        PendingCreate::Chat {
-            thread_id,
-            endpoint_id: endpoint_id.clone(),
-        },
-    );
+    let claim = PendingChatClaim {
+        thread_id: ThreadId::random(),
+        endpoint_id: EndpointId::random(),
+        worker_pid: None,
+        boot_id: Some(boot_id.clone()),
+        settings_sent: false,
+        prompt_sent: false,
+    };
+    pending.insert(key, PendingCreate::Chat(claim.clone()));
     save_pending_creates(store, &pending)?;
-    Ok((thread_id, endpoint_id, false))
+    Ok((claim, false))
+}
+
+fn update_pending_chat(
+    store: &Store,
+    command_id: CommandId,
+    claim: &PendingChatClaim,
+) -> StdResult<(), RpcError> {
+    let key = command_id.0.to_string();
+    let mut pending = load_pending_creates(store);
+    pending.insert(key, PendingCreate::Chat(claim.clone()));
+    save_pending_creates(store, &pending)
 }
 
 fn claim_pending_terminal(

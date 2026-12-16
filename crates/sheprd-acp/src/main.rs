@@ -11,6 +11,7 @@ mod cli;
 mod codex;
 mod context;
 mod credit;
+mod daemon;
 mod display;
 mod error;
 mod files;
@@ -65,6 +66,13 @@ fn main() -> ExitCode {
             println!("sheprd-acp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Ok(cli::Parsed::Daemon(command)) => match daemon::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Display(command)) => match display::run(command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

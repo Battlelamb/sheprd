@@ -1,0 +1,380 @@
+//! Plug-in `PtyLauncher` abstraction and `holder_protocol` client managing
+//! detached `sheprd-acp pty-holder` processes.
+
+use std::{
+    io::{self, BufReader, BufWriter},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use crossbeam_channel::{Sender, bounded};
+use sheprd_client::private_endpoint::{Closer, Connection, Writer};
+use sheprd_daemon::{
+    boot::BootId,
+    holder_protocol::{
+        DaemonToHolder, HolderHello, HolderToDaemon, MAX_FRAME_SIZE, TerminalMetaUpdate,
+        read_from_holder, read_hello, write_to_holder,
+    },
+    protocol::TerminalId,
+};
+
+use super::{Error, Result};
+
+const HOLDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const HOLDER_HELLO_TIMEOUT: Duration = Duration::from_secs(3);
+const HOLDER_SCROLLBACK_TIMEOUT: Duration = Duration::from_secs(5);
+
+static NEXT_HOLDER_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Specification for launching one detached `pty-holder` process.
+#[derive(Clone, Debug)]
+pub(crate) struct SpawnPtySpec {
+    pub terminal_id: TerminalId,
+    pub socket_path: PathBuf,
+    pub scrollback_dir: PathBuf,
+    pub boot_id: BootId,
+    pub cwd: String,
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub cols: u16,
+    pub rows: u16,
+    pub restore_banner: Option<String>,
+}
+
+/// Live connection to a detached `pty-holder` after receiving its [`HolderHello`].
+pub(crate) struct AttachedHolder {
+    pub hello: HolderHello,
+    reader: BufReader<sheprd_client::private_endpoint::Reader>,
+    writer: BufWriter<Writer>,
+    closer: Closer,
+}
+
+impl AttachedHolder {
+    /// Splits `connection` and reads the initial [`HolderHello`].
+    pub(crate) fn from_connection(connection: Connection) -> Result<Self> {
+        let (mut reader, writer, closer) = connection.split()?;
+        reader.set_timeout(Some(HOLDER_HELLO_TIMEOUT))?;
+        let mut reader = BufReader::new(reader);
+        let hello = read_hello(&mut reader)
+            .map_err(Error::Core)?
+            .ok_or_else(|| Error::HolderProtocol("holder closed before HolderHello".to_owned()))?;
+        reader.get_mut().set_timeout(None)?;
+        Ok(Self {
+            hello,
+            reader,
+            writer: BufWriter::new(writer),
+            closer,
+        })
+    }
+}
+
+/// Asynchronous updates pushed from a [`HolderHandle`] reader thread back to the daemon.
+#[derive(Clone, Debug)]
+pub(crate) enum HolderEvent {
+    Meta {
+        id: TerminalId,
+        connection_id: u64,
+        meta: Box<TerminalMetaUpdate>,
+    },
+    Exited {
+        id: TerminalId,
+        connection_id: u64,
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+    Disconnected {
+        id: TerminalId,
+        connection_id: u64,
+        clean_detach: bool,
+    },
+}
+
+/// Abstraction for launching or reattaching to detached PTY holders.
+///
+/// Production uses [`ProcessPtyLauncher`] (`current_exe() pty-holder ...`);
+/// tests inject an in-process fake holder speaking `holder_protocol`.
+pub(crate) trait PtyLauncher: Send + Sync {
+    fn spawn(&self, spec: &SpawnPtySpec) -> Result<AttachedHolder>;
+    fn probe_and_attach(&self, socket_path: &Path) -> Result<Option<AttachedHolder>>;
+}
+
+/// Production launcher that spawns detached `sheprd-acp pty-holder` processes.
+#[derive(Debug, Default)]
+pub(crate) struct ProcessPtyLauncher;
+
+impl PtyLauncher for ProcessPtyLauncher {
+    fn spawn(&self, spec: &SpawnPtySpec) -> Result<AttachedHolder> {
+        let exe = std::env::current_exe().map_err(|source| Error::PtyLaunch { source })?;
+        let mut command = sheprd_client::new_command(exe);
+        command
+            .arg("pty-holder")
+            .arg("--id")
+            .arg(spec.terminal_id.as_str())
+            .arg("--socket")
+            .arg(&spec.socket_path)
+            .arg("--scrollback")
+            .arg(&spec.scrollback_dir)
+            .arg("--boot-id")
+            .arg(spec.boot_id.as_str())
+            .arg("--cwd")
+            .arg(&spec.cwd)
+            .arg("--cols")
+            .arg(spec.cols.to_string())
+            .arg("--rows")
+            .arg(spec.rows.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(banner) = &spec.restore_banner {
+            command.arg("--restore-banner").arg(banner);
+        }
+        for (key, value) in &spec.env {
+            command.env(key, value);
+        }
+        if !spec.argv.is_empty() {
+            command.arg("--").args(&spec.argv);
+        }
+        detach_process_group(&mut command);
+        let _child = command
+            .spawn()
+            .map_err(|source| Error::PtyLaunch { source })?;
+        wait_and_connect_holder(&spec.socket_path, HOLDER_CONNECT_TIMEOUT)
+    }
+
+    fn probe_and_attach(&self, socket_path: &Path) -> Result<Option<AttachedHolder>> {
+        probe_holder_socket(socket_path)
+    }
+}
+
+/// Connects to an already-running `pty-holder` socket if reachable, returning
+/// `Ok(None)` when no holder is listening.
+pub(crate) fn probe_holder_socket(socket_path: &Path) -> Result<Option<AttachedHolder>> {
+    let connection = match Connection::connect(socket_path, Duration::from_millis(300)) {
+        Ok(connection) => connection,
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(Error::Io(error)),
+    };
+    AttachedHolder::from_connection(connection).map(Some)
+}
+
+/// Polls until `socket_path` accepts a connection and greets with [`HolderHello`].
+pub(crate) fn wait_and_connect_holder(
+    socket_path: &Path,
+    timeout: Duration,
+) -> Result<AttachedHolder> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match probe_holder_socket(socket_path) {
+            Ok(Some(attached)) => return Ok(attached),
+            Ok(None) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(15));
+            }
+            Ok(None) => {
+                return Err(Error::HolderProtocol(format!(
+                    "timed out waiting for holder socket {}",
+                    socket_path.display()
+                )));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+type ScrollbackWaiter = Arc<Mutex<Option<Sender<Result<Vec<u8>>>>>>;
+
+/// Live client handle to one detached `pty-holder`.
+pub(crate) struct HolderHandle {
+    pub connection_id: u64,
+    writer: Mutex<BufWriter<Writer>>,
+    closer: Closer,
+    detached_cleanly: Arc<AtomicBool>,
+    pending_scrollback: ScrollbackWaiter,
+}
+
+impl HolderHandle {
+    /// Starts the background reader thread for `attached` and forwards metadata
+    /// and exit events to `events`.
+    pub(crate) fn attach(
+        attached: AttachedHolder,
+        events: Sender<HolderEvent>,
+    ) -> Result<Arc<Self>> {
+        let AttachedHolder {
+            hello,
+            mut reader,
+            writer,
+            closer,
+        } = attached;
+        let connection_id = NEXT_HOLDER_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
+        let detached_cleanly = Arc::new(AtomicBool::new(false));
+        let pending_scrollback: ScrollbackWaiter = Arc::new(Mutex::new(None));
+        let handle = Arc::new(Self {
+            connection_id,
+            writer: Mutex::new(writer),
+            closer: closer.try_clone()?,
+            detached_cleanly: Arc::clone(&detached_cleanly),
+            pending_scrollback: Arc::clone(&pending_scrollback),
+        });
+        let terminal_id = hello.terminal_id.clone();
+        thread::Builder::new()
+            .name(format!("daemon-pty-{}", terminal_id.as_str()))
+            .spawn(move || {
+                let mut scrollback_buf: Vec<u8> = Vec::new();
+                while let Ok(Some(message)) = read_from_holder(&mut reader) {
+                    match message {
+                        HolderToDaemon::Output { .. } => {}
+                        HolderToDaemon::Meta(meta) => {
+                            let _ = events.send(HolderEvent::Meta {
+                                id: terminal_id.clone(),
+                                connection_id,
+                                meta,
+                            });
+                        }
+                        HolderToDaemon::Exited { code, signal } => {
+                            let _ = events.send(HolderEvent::Exited {
+                                id: terminal_id.clone(),
+                                connection_id,
+                                code,
+                                signal,
+                            });
+                        }
+                        HolderToDaemon::ScrollbackChunk { bytes, eof, .. } => {
+                            let room = MAX_FRAME_SIZE.saturating_sub(scrollback_buf.len());
+                            if room > 0 {
+                                let take = room.min(bytes.len());
+                                scrollback_buf.extend_from_slice(&bytes[..take]);
+                            }
+                            if eof {
+                                let data = std::mem::take(&mut scrollback_buf);
+                                let waiter = pending_scrollback
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .take();
+                                if let Some(tx) = waiter {
+                                    let _ = tx.send(Ok(data));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(tx) = pending_scrollback
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    let _ = tx.send(Err(Error::HolderProtocol(
+                        "holder disconnected before scrollback finished".to_owned(),
+                    )));
+                }
+                let _ = events.send(HolderEvent::Disconnected {
+                    id: terminal_id,
+                    connection_id,
+                    clean_detach: detached_cleanly.load(Ordering::Acquire),
+                });
+            })?;
+        Ok(handle)
+    }
+
+    pub(crate) fn send(&self, message: &DaemonToHolder) -> Result<()> {
+        let mut writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        write_to_holder(&mut *writer, message).map_err(Error::Core)
+    }
+
+    pub(crate) fn send_input(&self, bytes: Vec<u8>) -> Result<()> {
+        self.send(&DaemonToHolder::Input { bytes })
+    }
+
+    pub(crate) fn resize(&self, cols: u16, rows: u16) -> Result<()> {
+        self.send(&DaemonToHolder::Resize {
+            cols,
+            rows,
+            pixel_w: 0,
+            pixel_h: 0,
+        })
+    }
+
+    pub(crate) fn read_scrollback(&self, max_bytes: usize) -> Result<Vec<u8>> {
+        let (tx, rx) = bounded(1);
+        {
+            let mut slot = self
+                .pending_scrollback
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.is_some() {
+                return Err(Error::HolderProtocol(
+                    "another scrollback read is already in flight".to_owned(),
+                ));
+            }
+            *slot = Some(tx);
+        }
+        if let Err(error) = self.send(&DaemonToHolder::ReadScrollback { max_bytes }) {
+            let _ = self
+                .pending_scrollback
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            return Err(error);
+        }
+        match rx.recv_timeout(HOLDER_SCROLLBACK_TIMEOUT) {
+            Ok(result) => result,
+            Err(_) => {
+                let _ = self
+                    .pending_scrollback
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                Err(Error::HolderProtocol(
+                    "timed out waiting for holder scrollback".to_owned(),
+                ))
+            }
+        }
+    }
+
+    /// Terminates the holder and its shell (used by `Op::KillTerminal`).
+    pub(crate) fn kill(&self) {
+        self.detached_cleanly.store(true, Ordering::Release);
+        let _ = self.send(&DaemonToHolder::Shutdown {
+            preserve_shell: false,
+        });
+        self.closer.close();
+    }
+
+    /// Disconnects the daemon without stopping the detached `pty-holder` or its shell.
+    pub(crate) fn detach_preserving_shell(&self) {
+        self.detached_cleanly.store(true, Ordering::Release);
+        self.closer.close();
+    }
+}
+
+/// Puts `command` in its own detached process group/session so killing or
+/// upgrading `sheprd-acp daemon` never terminates the child.
+pub(crate) fn detach_process_group(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        std::os::unix::process::CommandExt::process_group(command, 0);
+    }
+    #[cfg(windows)]
+    {
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        std::os::windows::process::CommandExt::creation_flags(
+            command,
+            CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
+        );
+    }
+}

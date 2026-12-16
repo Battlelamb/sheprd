@@ -129,17 +129,17 @@ fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
     redraw(&view, cx);
-    assert_eq!(pill(cx).size.width, px(12.));
+    assert_eq!(pill(cx).size.width, px(11.));
     // The grip blocks the track beneath it, but the thumb stays wide.
     let from = thumb.center();
     cx.simulate_mouse_move(from, None, Modifiers::none());
     redraw(&view, cx);
-    assert_eq!(pill(cx).size.width, px(12.));
+    assert_eq!(pill(cx).size.width, px(11.));
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     let outside = point(track.left() - px(80.), from.y);
     cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::none());
     redraw(&view, cx);
-    assert_eq!(pill(cx).size.width, px(12.));
+    assert_eq!(pill(cx).size.width, px(11.));
     cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
     // Away from the edge, it slims back down.
     cx.simulate_mouse_move(
@@ -195,9 +195,9 @@ fn the_grab_width_controls_hover_and_drag_without_moving_the_pill(cx: &mut TestA
     let rest = pill(cx);
     let right = track(cx).right();
 
-    // A smaller target must still cover the 12 px hover thumb and its inset.
+    // A smaller target must still cover the 11 px hover thumb and its inset.
     configure(&view, 6, 8, cx);
-    assert_eq!(thumb(cx).size.width, px(14.));
+    assert_eq!(thumb(cx).size.width, px(13.));
     configure(&view, 3, 8, cx);
     assert_eq!(thumb(cx).size.width, px(8.));
     configure(&view, 6, 32, cx);
@@ -211,7 +211,7 @@ fn the_grab_width_controls_hover_and_drag_without_moving_the_pill(cx: &mut TestA
     let above = point(x, thumb(cx).top() - px(40.));
     cx.simulate_mouse_move(above, None, Modifiers::none());
     redraw(&view, cx);
-    assert_eq!(pill(cx).size.width, px(12.));
+    assert_eq!(pill(cx).size.width, px(11.));
     let from = point(x, thumb(cx).center().y);
     cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     for delta in [10., 120.] {

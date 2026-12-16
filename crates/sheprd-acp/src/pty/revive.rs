@@ -193,8 +193,11 @@ pub(crate) fn prepare_revived_scrollback_with_segment_size(
     // Write and flush the replacement segments in a sibling staging directory
     // before touching the original history so a write failure or crash cannot
     // erase the saved scrollback.
-    let staging_dir = scrollback_dir.join(format!(".revive-{}", uuid::Uuid::new_v4().simple()));
-    let _staging_guard = StagingDirGuard(staging_dir.clone());
+    let nonce = uuid::Uuid::new_v4().simple();
+    let staging_dir = scrollback_dir.join(format!(".revive-stage-{nonce}"));
+    let backup_dir = scrollback_dir.join(format!(".revive-backup-{nonce}"));
+    let _staging_guard = TempDirGuard(staging_dir.clone());
+    let _backup_guard = TempDirGuard(backup_dir.clone());
 
     let seq = {
         let mut staged = RingLog::open_with_segment_size(&staging_dir, segment_bytes)?;
@@ -208,21 +211,7 @@ pub(crate) fn prepare_revived_scrollback_with_segment_size(
         staged.ring_seq()
     };
 
-    let staged_a = staging_dir.join(SEGMENT_NAMES[0]);
-    let staged_b = staging_dir.join(SEGMENT_NAMES[1]);
-    let target_a = scrollback_dir.join(SEGMENT_NAMES[0]);
-    let target_b = scrollback_dir.join(SEGMENT_NAMES[1]);
-    let has_staged_b = staged_b.exists();
-
-    if has_staged_b {
-        fs::rename(&staged_b, &target_b)?;
-    }
-    if staged_a.exists() {
-        fs::rename(&staged_a, &target_a)?;
-    }
-    if !has_staged_b {
-        remove_if_exists(&target_b)?;
-    }
+    swap_staged_segments(scrollback_dir, &staging_dir, &backup_dir)?;
     Ok(seq)
 }
 
@@ -260,11 +249,57 @@ pub(crate) fn revive_terminal_holder(
     Ok((plan, handle))
 }
 
-struct StagingDirGuard(PathBuf);
+struct TempDirGuard(PathBuf);
 
-impl Drop for StagingDirGuard {
+impl Drop for TempDirGuard {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Replaces `scrollback_dir`'s `a.log`/`b.log` from `staging_dir`, backing up
+/// the originals on the same filesystem first and restoring them if any rename
+/// fails.
+fn swap_staged_segments(
+    scrollback_dir: &Path,
+    staging_dir: &Path,
+    backup_dir: &Path,
+) -> Result<()> {
+    sheprd_daemon::paths::ensure_private_dir(backup_dir)?;
+
+    let mut backed_up: Vec<&'static str> = Vec::new();
+    for name in SEGMENT_NAMES {
+        let target = scrollback_dir.join(name);
+        if target.exists() {
+            if let Err(error) = fs::rename(&target, backup_dir.join(name)) {
+                restore_backup(scrollback_dir, backup_dir, &backed_up);
+                return Err(error.into());
+            }
+            backed_up.push(name);
+        }
+    }
+
+    let mut installed: Vec<&'static str> = Vec::new();
+    for name in SEGMENT_NAMES {
+        let staged = staging_dir.join(name);
+        if staged.exists() {
+            if let Err(error) = fs::rename(&staged, scrollback_dir.join(name)) {
+                for placed in &installed {
+                    let _ = remove_if_exists(&scrollback_dir.join(placed));
+                }
+                restore_backup(scrollback_dir, backup_dir, &backed_up);
+                return Err(error.into());
+            }
+            installed.push(name);
+        }
+    }
+
+    Ok(())
+}
+
+fn restore_backup(scrollback_dir: &Path, backup_dir: &Path, names: &[&str]) {
+    for name in names {
+        let _ = fs::rename(backup_dir.join(name), scrollback_dir.join(name));
     }
 }
 

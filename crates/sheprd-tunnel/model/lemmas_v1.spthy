@@ -1,0 +1,99 @@
+/*
+ * Spec section 9: coexistence with version 1. Included by tunnel_v2.spthy
+ * with -D=V1. The session lemmas of lemmas_session.spthy are part of this
+ * configuration too: proving them here shows that the v1 rules, which use
+ * the same static keys, take nothing from v2.
+ */
+
+lemma v1_executable: exists-trace
+  "Ex pkR pkI hash #i #j.
+      V1DialerDone(pkI, pkR, hash) @ i & V1Established(pkR, pkI, hash) @ j
+    & X25519Sound() & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// Both versions run between the same two devices: v1 first, then v2.
+lemma v1_then_v2_executable: exists-trace
+  "Ex route purpose pkI ekI pkR ekR h1 h2 kd kl #i #j.
+      V1Established(pkR, pkI, h1) @ i
+    & ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, h2, kd, kl) @ j
+    & #i < #j
+    & X25519Sound() & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// Why the minimum version exists (review finding T2): with X25519 broken
+// and nothing stolen, the adversary is established as a pinned dialer
+// through v1 without that dialer taking part. Expected to be found.
+lemma v1_dialer_impersonated_pq [heuristic={pq}]: exists-trace
+  "Ex pkR pkI hash #i.
+      V1Established(pkR, pkI, hash) @ i
+    & not (Ex #j. V1DialerDone(pkI, pkR, hash) @ j)
+    & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// The downgrade claim as worded: once a listener's minimum version for a
+// key is 2, it never reaches established through v1 for that key. No
+// assumption on the adversary: X25519 and ML-KEM may both be broken.
+lemma downgrade_no_v1_established_once_minimum_is_2:
+  "All pkR pkI hash #i #j.
+      MinV2(pkR, pkI) @ i & V1Established(pkR, pkI, hash) @ j
+    ==> #j < #i"
+
+// How it fails, with nothing broken and nothing stolen: an honest v1
+// handshake is answered, the same two devices then establish their first v2
+// session, and only then does the v1 handshake's first record arrive. The
+// minimum was checked when the v1 message 1 was read, and not again.
+// The formula is the negation of the lemma above with more conjuncts, so a
+// trace for it is a counterexample to that lemma.
+lemma downgrade_race_honest: exists-trace
+  "Ex route purpose pkI ekI pkR ekR h1 h2 kd kl #a #b #i #j.
+      MinV2(pkR, pkI) @ i & V1Established(pkR, pkI, h1) @ j & #i < #j
+    & V1DialerDone(pkI, pkR, h1) @ a
+    & V1Answered(pkR, pkI, h1) @ b & #b < #i
+    & ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, h2, kd, kl) @ i
+    & X25519Sound() & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// The same race as an attack: the adversary (X25519 broken, nothing stolen)
+// opens a v1 handshake as the dialer, who never dials v1 itself; the dialer
+// and the listener establish their first v2 session; the adversary then
+// completes the v1 handshake and is established as the upgraded dialer.
+// A trace is a finding; none is the claim.
+lemma downgrade_upgraded_dialer_impersonated_pq [heuristic={pq}]: exists-trace
+  "Ex route purpose pkI ekI pkR ekR h1 h2 kd kl #b #c #i #j.
+      MinV2(pkR, pkI) @ i & V1Established(pkR, pkI, h1) @ j & #i < #j
+    & not (Ex x y #d. V1Dial(x, y) @ d)
+    & V1Answered(pkR, pkI, h1) @ b & #b < #i
+    & DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, h2, kd, kl) @ c
+    & ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, h2, kd, kl) @ i
+    & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// What the read-time check does give: a v1 handshake that is established
+// after the minimum became 2 was already answered before it did.
+lemma downgrade_v1_after_v2_was_in_flight:
+  "All pkR pkI hash #i #j.
+      MinV2(pkR, pkI) @ i & V1Established(pkR, pkI, hash) @ j & #i < #j
+    ==> Ex #a. V1Answered(pkR, pkI, hash) @ a & #a < #j
+             & (Ex #r. V1Read(pkR, pkI) @ r & #r < #i)"

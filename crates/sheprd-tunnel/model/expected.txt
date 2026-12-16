@@ -1,0 +1,62 @@
+# What prove.sh expects of each lemma, where that is not "verified".
+#
+#   WHEN  LEMMA  RESULT  # why
+#
+# WHEN is a comma-separated list of flags that must be set (FLAG) or unset
+# (!FLAG), or * for any configuration. LEMMA is a name or a shell pattern.
+# The first line that matches wins; a lemma that matches none is expected to
+# be verified. RESULT is:
+#
+#   verified   the prover prints "verified" (for an exists-trace lemma: a
+#              trace was found)
+#   falsified  the prover prints "falsified" (for an exists-trace lemma: no
+#              trace exists). Here that is always the wanted outcome of a
+#              proposed change: the attack is gone.
+#   skip       not tried unless named on the command line: the search is
+#              known not to end, or the lemma is not meant for this
+#              configuration.
+#
+# A "skip" is not a pass. README.md, "Results", says what is known about each
+# of these lemmas, and "Findings" what follows from it. Change a line here
+# only together with the README.
+
+# Section 9.4, the downgrade claim as worded. It is false: the two traces
+# after it in lemmas_v1.spthy refute it. The prover's own search for a
+# counterexample does not end (900 s, 1,500 s with tactic pq).
+V1,!RECHECK         downgrade_no_v1_established_once_minimum_is_2          skip  # refuted by downgrade_race_honest
+# With the proposed second check the two traces are gone.
+V1,RECHECK          downgrade_race_honest                                  falsified  # the race is gone
+V1,RECHECK          downgrade_upgraded_dialer_impersonated_pq              falsified  # the attack is gone
+
+# Pins left by pairing. Without one pin per X25519 key the prover neither
+# proves the lemma nor finds the whole attack in 2,400 s.
+STOREPIN,UNIQUEPIN  storepin_adversary_adds_pin_under_pinned_x25519_key_pq falsified  # no second pin
+STOREPIN,UNIQUEPIN  storepin_adversary_pairs_under_pinned_x25519_key_pq    falsified  # the attack is gone
+STOREPIN,!UNIQUEPIN storepin_session_under_pinned_x25519_key_pq            skip  # not settled: search does not end
+STOREPIN,!UNIQUEPIN storepin_adversary_pairs_under_pinned_x25519_key_pq    skip  # not settled: search does not end
+STOREPIN            storepin_*                                             verified
+# The other lemmas are not meant for these configurations: the session
+# [reuse] lemmas are false as written once a pin can hold keys the adversary
+# chose (lemmas_storepin.spthy).
+STOREPIN            *                                                      skip  # not meant for STOREPIN
+
+# The handshake hash exactly as specified: twelve session lemmas were proven
+# again with it, about twenty times more slowly. The rest were not tried.
+EXACTHASH           listener_established_once                              verified
+EXACTHASH           binding_same_key_same_context                          verified
+EXACTHASH           session_executable                                     verified
+EXACTHASH           session_kci_*                                          verified
+EXACTHASH           session_key_secrecy_dialer_*                           verified
+EXACTHASH           session_forward_secrecy_*_pq                           verified
+EXACTHASH           session_dialer_auth_pq                                 verified
+EXACTHASH           *                                                      skip  # not tried with EXACTHASH
+
+# Sanity lemmas: an attack that should exist once an assumption is dropped.
+# For these three the search does not end in 2,400 s. They bear on no claim.
+*                   session_tight_dialer_kem_key_stolen_pq                 skip  # search does not end
+*                   session_tight_dialer_x25519_key_stolen_cl              skip  # search does not end
+*                   pairing_tight_secret_stolen_listener_pq                skip  # search does not end
+# The other sanity lemmas take 5 to 11 minutes each and were run in SESSION
+# and in PAIRING alone.
+V1                  *_tight_*                                              skip  # run in SESSION or PAIRING alone
+SESSION,PAIRING     *_tight_*                                              skip  # run in SESSION or PAIRING alone

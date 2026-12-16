@@ -12,6 +12,12 @@ pub(crate) const MAX_EVENT_HISTORY: usize = 2_048;
 /// Bounded per-subscriber queue depth so a stalled client never blocks the daemon.
 const SUBSCRIBER_QUEUE: usize = 512;
 
+/// Returned by [`EventBus::subscribe`] when `after_seq` cannot be replayed
+/// contiguously from retained history (for example after a daemon restart or
+/// ring eviction), requiring the client to resync with `ListState`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CursorExpired;
+
 struct Subscriber {
     id: u64,
     tx: Sender<Event>,
@@ -61,7 +67,25 @@ impl EventBus {
 
     /// Registers a new subscriber, replaying any retained events strictly after
     /// `after_seq` before returning `(subscriber_id, current_seq, receiver)`.
-    pub(crate) fn subscribe(&mut self, after_seq: Option<u64>) -> (u64, u64, Receiver<Event>) {
+    ///
+    /// Returns [`Err(CursorExpired)`] if `after_seq` is outside the contiguous
+    /// range retained in memory (either ahead of `self.seq` or older than the
+    /// oldest retained event, including after a daemon restart).
+    pub(crate) fn subscribe(
+        &mut self,
+        after_seq: Option<u64>,
+    ) -> Result<(u64, u64, Receiver<Event>), CursorExpired> {
+        if let Some(cursor) = after_seq {
+            let contiguous = cursor == self.seq
+                || (cursor < self.seq
+                    && self
+                        .history
+                        .front()
+                        .is_some_and(|first| first.seq <= cursor.saturating_add(1)));
+            if !contiguous {
+                return Err(CursorExpired);
+            }
+        }
         let id = self.next_sub_id;
         self.next_sub_id = self.next_sub_id.saturating_add(1);
         let backlog = after_seq
@@ -75,7 +99,7 @@ impl EventBus {
             }
         }
         self.subscribers.push(Subscriber { id, tx });
-        (id, self.seq, rx)
+        Ok((id, self.seq, rx))
     }
 
     pub(crate) fn unsubscribe(&mut self, id: u64) {

@@ -746,45 +746,67 @@ fn attempt_chat_auto_continue(
         (record, live)
     };
     if let Some(live_handle) = existing_live_handle {
-        // `WakeChat` already launched/attached the live worker before revival ran;
-        // send the RebootContinue prompt + queued prompts directly without killing it!
-        // Include saved handoff history unless the live worker explicitly confirmed
-        // the expected pre-reboot session ID.
-        let confirmed_sid = live_handle.confirmed_session_id();
-        let needs_handoff = match claimed_record.session_id.as_deref() {
-            Some(expected) => confirmed_sid.as_deref() != Some(expected),
-            None => true,
-        };
-        let handoff_ctx = if needs_handoff {
-            build_handoff_fallback(
-                &claimed_record.thread_id,
-                claimed_record.agent,
-                config.threads_dir.as_deref(),
-            )
+        if matches!(
+            live_handle.run_state(),
+            RunState::Crashed | RunState::Exited | RunState::Lost
+        ) {
+            // A worker spawned earlier (e.g. by WakeChat) failed to open its
+            // session; stop it and fall through to the fresh handoff fallback.
+            {
+                let mut state = daemon.lock_state();
+                if state
+                    .chats
+                    .get(&claimed_record.thread_id)
+                    .is_some_and(|h| h.connection_id == live_handle.connection_id)
+                {
+                    state.chats.remove(&claimed_record.thread_id);
+                }
+            }
+            live_handle.detach_preserving_worker();
+            daemon
+                .chat_launcher
+                .stop_worker(live_handle.pid, &claimed_record.endpoint_id);
         } else {
-            None
-        };
-        let prompt = build_reboot_continue_prompt(
-            previous_shutdown_kind,
-            &claimed_record,
-            handoff_ctx.as_deref(),
-        );
-        let queued_prompts = if claimed_record.queued_prompts.is_empty() {
-            &chat.queued_prompts
-        } else {
-            &claimed_record.queued_prompts
-        };
-        let _ = live_handle.send_prompt(prompt);
-        for queued in queued_prompts {
-            let _ = live_handle.send_prompt(queued.clone());
+            // `WakeChat` already launched/attached a healthy live worker before
+            // revival ran; deliver RebootContinue + queued prompts directly.
+            // Include saved handoff history unless the live worker confirmed
+            // the expected pre-reboot session ID.
+            let confirmed_sid = live_handle.confirmed_session_id();
+            let needs_handoff = match claimed_record.session_id.as_deref() {
+                Some(expected) => confirmed_sid.as_deref() != Some(expected),
+                None => true,
+            };
+            let handoff_ctx = if needs_handoff {
+                build_handoff_fallback(
+                    &claimed_record.thread_id,
+                    claimed_record.agent,
+                    config.threads_dir.as_deref(),
+                )
+            } else {
+                None
+            };
+            let prompt = build_reboot_continue_prompt(
+                previous_shutdown_kind,
+                &claimed_record,
+                handoff_ctx.as_deref(),
+            );
+            let queued_prompts = if claimed_record.queued_prompts.is_empty() {
+                &chat.queued_prompts
+            } else {
+                &claimed_record.queued_prompts
+            };
+            let _ = live_handle.send_prompt(prompt);
+            for queued in queued_prompts {
+                let _ = live_handle.send_prompt(queued.clone());
+            }
+            let boot = current_boot.clone();
+            let _ = daemon.update_revived_chat_if_active(&claimed_record.thread_id, move |rec| {
+                rec.run_state = RunState::Working;
+                rec.last_boot_id = Some(boot);
+                rec.updated_at = now_unix_ms();
+            });
+            return true;
         }
-        let boot = current_boot.clone();
-        let _ = daemon.update_revived_chat_if_active(&claimed_record.thread_id, move |rec| {
-            rec.run_state = RunState::Working;
-            rec.last_boot_id = Some(boot);
-            rec.updated_at = now_unix_ms();
-        });
-        return true;
     }
     daemon.emit_event(EventKind::ChatUpserted(Box::new(claimed_record.clone())));
 

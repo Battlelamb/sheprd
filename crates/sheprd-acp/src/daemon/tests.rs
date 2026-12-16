@@ -234,6 +234,7 @@ pub(super) struct FakeChatLauncher {
     endpoint_dir: PathBuf,
     next_pid: AtomicU32,
     pub spawns: Mutex<Vec<SpawnChatSpec>>,
+    pub stop_calls: Mutex<Vec<Option<u32>>>,
     pub workers: Mutex<HashMap<EndpointId, Arc<FakeChatWorkerState>>>,
     pub fail_native_resume_once: AtomicBool,
     pub fail_post_welcome_resume_once: AtomicBool,
@@ -246,6 +247,7 @@ impl FakeChatLauncher {
             endpoint_dir,
             next_pid: AtomicU32::new(50_000),
             spawns: Mutex::new(Vec::new()),
+            stop_calls: Mutex::new(Vec::new()),
             workers: Mutex::new(HashMap::new()),
             fail_native_resume_once: AtomicBool::new(false),
             fail_post_welcome_resume_once: AtomicBool::new(false),
@@ -254,6 +256,10 @@ impl FakeChatLauncher {
 
     pub(super) fn spawn_count(&self) -> usize {
         self.spawns.lock().unwrap().len()
+    }
+
+    pub(super) fn stop_call_count(&self) -> usize {
+        self.stop_calls.lock().unwrap().len()
     }
 
     pub(super) fn worker_state(&self, id: &EndpointId) -> Option<Arc<FakeChatWorkerState>> {
@@ -419,7 +425,8 @@ impl ChatLauncher for FakeChatLauncher {
         }
     }
 
-    fn stop_worker(&self, _pid: Option<u32>, endpoint_id: &EndpointId) {
+    fn stop_worker(&self, pid: Option<u32>, endpoint_id: &EndpointId) {
+        self.stop_calls.lock().unwrap().push(pid);
         if let Some(worker) = self.workers.lock().unwrap().get(endpoint_id) {
             worker.alive.store(false, Ordering::Release);
         }

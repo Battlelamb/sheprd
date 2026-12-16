@@ -550,7 +550,8 @@ impl SheprdWindow {
         let now = crate::motion::now();
         let moving = !cfg!(test) && chat.shortcuts.moving(now);
         let shift = if below { -RISE } else { RISE };
-        let max = super::composer::popover_max_height(chat, height, px(420.));
+        let max = super::composer::popover_max_height(chat, below, height, px(420.), cx);
+        let submenu_max = super::composer::submenu_max_height(chat, below, height, px(420.), cx);
         let row_height = self.chat_small_text() + px(15.);
         let measured = chat.palette.root_bounds.get().size.width;
         // `canvas().absolute().inset_0()` measures inside the panel's 1 px borders.
@@ -709,11 +710,14 @@ impl SheprdWindow {
                                     .attach(target, attach_corner)
                                     .offset(point(-px(1.), offset_y))
                                     .snap_to_window_with_margin(px(8.))
-                                    .child(
-                                        self.render_chat_submenu(
-                                            chat, cat, found, shortcuts, max, cx,
-                                        ),
-                                    ),
+                                    .child(self.render_chat_submenu(
+                                        chat,
+                                        cat,
+                                        found,
+                                        shortcuts,
+                                        submenu_max,
+                                        cx,
+                                    )),
                             ),
                         )
                         .with_priority(2),
@@ -725,7 +729,7 @@ impl SheprdWindow {
         let root_bounds = chat.palette.root_bounds.clone();
         div()
             .absolute()
-            .when(below, |frame| frame.top_0())
+            .when(below, |frame| frame.top_0().max_h_full().flex().flex_col())
             .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
             .when(!below && !chat.long_form.open, |frame| {
                 frame.bottom(relative(1.))
@@ -752,12 +756,14 @@ impl SheprdWindow {
                     .relative()
                     .top(px((1. - shown) * shift))
                     .opacity(shown)
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .w(px(ROOT_WIDTH))
                     .max_w_full()
                     .p(px(4.))
                     .max_h(max)
+                    .overflow_hidden()
                     .rounded(px(corners::CONTROL))
                     .border_1()
                     .border_color(rgb(theme.active))

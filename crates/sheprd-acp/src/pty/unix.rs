@@ -13,6 +13,7 @@ use std::{
 
 use rustix::{
     fs::{Mode, OFlags},
+    io::{FdFlags, fcntl_setfd},
     process::{Pid, Signal, ioctl_tiocsctty, kill_process_group, setsid},
     pty::OpenptFlags,
     termios::{Winsize, tcgetpgrp, tcsetwinsize},
@@ -148,6 +149,11 @@ impl PtyHost for UnixPtyHost {
         Ok(Box::new(UnixPtyReader(dup)))
     }
 
+    fn try_clone_writer(&self) -> Result<Box<dyn Write + Send>> {
+        let dup = self.master.try_clone()?;
+        Ok(Box::new(dup))
+    }
+
     fn read_output(&mut self, buf: &mut [u8]) -> Result<usize> {
         loop {
             match self.master.read(buf) {
@@ -265,6 +271,8 @@ fn establish_controlling_tty() -> io::Result<()> {
 fn open_pty_pair(cols: u16, rows: u16, pixel_w: u16, pixel_h: u16) -> Result<(File, File)> {
     let master =
         rustix::pty::openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).map_err(io::Error::from)?;
+    // Prevent child shells and their descendants from inheriting the PTY master fd.
+    fcntl_setfd(&master, FdFlags::CLOEXEC).map_err(io::Error::from)?;
     rustix::pty::grantpt(&master).map_err(io::Error::from)?;
     rustix::pty::unlockpt(&master).map_err(io::Error::from)?;
     let slave_path = rustix::pty::ptsname(&master, Vec::new()).map_err(io::Error::from)?;

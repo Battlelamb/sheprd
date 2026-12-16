@@ -225,6 +225,7 @@ impl SharedDaemon {
                 "cwd must be non-empty and cols/rows must be > 0",
             ));
         }
+        let cwd = resolve_daemon_cwd(&cwd);
         let terminal_id = TerminalId::new(format!("t-{}", uuid::Uuid::new_v4().simple()))
             .map_err(internal_err)?;
         let socket_path = self
@@ -459,6 +460,7 @@ impl SharedDaemon {
                 "cwd must be non-empty",
             ));
         }
+        let cwd = resolve_daemon_cwd(&cwd);
         let thread_id = ThreadId::random();
         let endpoint_id = EndpointId::random();
         let spec = SpawnChatSpec {
@@ -629,6 +631,16 @@ impl SharedDaemon {
         let _ = state.store.set_event_seq(event.seq);
         Ok(ReplyBody::Chat(Box::new(record)))
     }
+}
+
+fn resolve_daemon_cwd(cwd: &str) -> String {
+    if cwd == "~" {
+        return std::env::home_dir()
+            .or_else(|| std::env::current_dir().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".to_owned());
+    }
+    cwd.to_owned()
 }
 
 fn is_mutating(op: &Op) -> bool {

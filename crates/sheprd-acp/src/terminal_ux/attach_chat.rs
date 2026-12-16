@@ -28,7 +28,7 @@ use sheprd_daemon::protocol::{EndpointId, Op, ReplyBody, ThreadId};
 use super::{
     AttachOutcome,
     prefix::{KeyOutcome, PrefixAction, PrefixKey, PrefixStateMachine},
-    transport::{HostClient, StreamPair},
+    transport::{HostClient, StreamCloseGuard},
 };
 use crate::tui::{
     render,
@@ -42,7 +42,7 @@ const MSG_QUEUE: usize = 2048;
 struct ChatBridge {
     inbound: Receiver<ServerMessage>,
     outbound: Sender<ClientMessage>,
-    closer: Box<dyn Fn() + Send + Sync>,
+    _guard: StreamCloseGuard,
 }
 
 impl ChatBridge {
@@ -52,11 +52,7 @@ impl ChatBridge {
         since: Option<Cursor>,
     ) -> Result<Self> {
         let pair = host.open_chat_stream(endpoint_id)?;
-        let StreamPair {
-            reader,
-            writer,
-            closer,
-        } = pair;
+        let (reader, writer, guard) = pair.into_parts();
         let mut writer = BufWriter::new(writer);
         let mut reader = BufReader::new(reader);
 
@@ -111,19 +107,13 @@ impl ChatBridge {
         Ok(Self {
             inbound: in_rx,
             outbound: out_tx,
-            closer,
+            _guard: guard,
         })
     }
 
     fn send_command(&self, command: sheprd_chat_protocol::Command) {
         let id = CommandId::random();
         let _ = self.outbound.send(ClientMessage::Command { command, id });
-    }
-}
-
-impl Drop for ChatBridge {
-    fn drop(&mut self) {
-        (self.closer)();
     }
 }
 

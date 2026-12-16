@@ -3,6 +3,7 @@
 
 use std::{
     io::{BufReader, BufWriter, IsTerminal},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -80,13 +81,7 @@ pub(crate) fn run_new(
     options: &NewOptions,
 ) -> Result<Option<SessionTarget>> {
     let snapshot = host.list_state()?;
-    let cwd = match &options.cwd {
-        Some(dir) => dir.to_string_lossy().into_owned(),
-        None => std::env::current_dir()
-            .context("could not determine current working directory")?
-            .to_string_lossy()
-            .into_owned(),
-    };
+    let cwd = resolve_cli_cwd(options.cwd.as_deref(), host.is_remote())?;
     let workspace_id = workspace_for_cwd(&snapshot, &cwd);
     let (cols, rows) = crossterm::terminal::size().unwrap_or((120, 40));
 
@@ -460,8 +455,9 @@ pub(crate) fn read_chat_preview_lines(
     let Ok(pair) = host.open_chat_stream(endpoint_id) else {
         return Vec::new();
     };
-    let mut writer = BufWriter::new(pair.writer);
-    let mut reader = BufReader::new(pair.reader);
+    let (reader, writer, _close_guard) = pair.into_parts();
+    let mut writer = BufWriter::new(writer);
+    let mut reader = BufReader::new(reader);
     let hello = ClientMessage::Hello {
         client: ClientKind::Cli,
         revision: CHAT_REVISION,
@@ -496,8 +492,9 @@ fn send_chat_prompt(
     text: String,
 ) -> Result<()> {
     let pair = host.open_chat_stream(endpoint_id)?;
-    let mut writer = BufWriter::new(pair.writer);
-    let mut reader = BufReader::new(pair.reader);
+    let (reader, writer, _close_guard) = pair.into_parts();
+    let mut writer = BufWriter::new(writer);
+    let mut reader = BufReader::new(reader);
     let hello = ClientMessage::Hello {
         client: ClientKind::Cli,
         revision: CHAT_REVISION,
@@ -638,6 +635,34 @@ fn print_wait_result(
         );
     }
     Ok(())
+}
+
+/// Resolves `--cwd` for `sheprd-acp new`: relative local paths are resolved
+/// against the CLI caller's working directory rather than the daemon's.
+pub(crate) fn resolve_cli_cwd(cwd: Option<&Path>, is_remote: bool) -> Result<String> {
+    if is_remote {
+        return Ok(cwd
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "~".to_owned()));
+    }
+    let current =
+        std::env::current_dir().context("could not determine current working directory")?;
+    Ok(resolve_path_against(&current, cwd)
+        .to_string_lossy()
+        .into_owned())
+}
+
+pub(crate) fn resolve_path_against(base: &Path, cwd: Option<&Path>) -> PathBuf {
+    let Some(dir) = cwd else {
+        return base.to_path_buf();
+    };
+    let combined = if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        base.join(dir)
+    };
+    // Canonicalize when the path already exists so `.` and `..` collapse cleanly.
+    std::fs::canonicalize(&combined).unwrap_or(combined)
 }
 
 fn short_display_id(id: &str) -> String {

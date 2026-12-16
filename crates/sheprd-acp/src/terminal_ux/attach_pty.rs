@@ -2,14 +2,15 @@
 //! `pty-holder` sockets or `multiplex` v3 terminal streams.
 //!
 //! Passes raw terminal bytes straight through to the outer terminal (preserving
-//! truecolor, kitty graphics, OSC 52, and mouse reporting untouched) after
-//! replaying sanitized scrollback, while intercepting the configurable prefix
-//! chord state machine.
+//! truecolor, kitty graphics, and mouse reporting untouched) after replaying
+//! sanitized scrollback, while intercepting the configurable prefix chord state
+//! machine. Untrusted OSC 52 clipboard writes from session output are stripped
+//! by default unless `SHEPRD_ALLOW_OSC52=1` is set.
 
 use std::{
     io::{self, BufReader, BufWriter, Read, Write},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -22,19 +23,25 @@ use sheprd_daemon::{
     holder_protocol::{
         DaemonToHolder, HolderToDaemon, read_from_holder, read_hello, write_to_holder,
     },
-    protocol::{Op, TerminalId},
+    protocol::{Op, ReplyBody, TerminalId},
 };
 
 use super::{
     AttachOutcome,
     prefix::{PrefixAction, PrefixKey, PrefixOutput, PrefixStateMachine},
     scrollback_view,
-    transport::{HostClient, StreamPair},
+    transport::HostClient,
 };
 
 const INITIAL_SCROLLBACK_BYTES: usize = 512 * 1024;
+const COPY_MODE_BUFFER_LIMIT: usize = 2 * 1024 * 1024;
+const MAX_OSC52_DROP_BYTES: usize = 4 * 1024 * 1024;
 const STDIN_POLL_TIMEOUT: Duration = Duration::from_millis(50);
 const STDIN_BUF_SIZE: usize = 8192;
+
+/// Environment variable that opts into passing session OSC 52 clipboard writes
+/// straight through to the outer terminal (`SHEPRD_ALLOW_OSC52=1`).
+pub(crate) const ALLOW_OSC52_ENV: &str = "SHEPRD_ALLOW_OSC52";
 
 enum ReaderStatus {
     Exited {
@@ -42,6 +49,44 @@ enum ReaderStatus {
         signal: Option<i32>,
     },
     Disconnected,
+}
+
+/// Buffers live PTY output arriving while the user is viewing local copy mode
+/// (`Prefix + [`) so commands finishing during copy mode are never hidden.
+#[derive(Default)]
+struct PauseBuffer {
+    paused: bool,
+    buffered: Vec<u8>,
+    overflowed: bool,
+}
+
+impl PauseBuffer {
+    fn pause(&mut self) {
+        self.paused = true;
+        self.buffered.clear();
+        self.overflowed = false;
+    }
+
+    fn push_if_paused(&mut self, bytes: &[u8]) -> bool {
+        if !self.paused {
+            return false;
+        }
+        let room = COPY_MODE_BUFFER_LIMIT.saturating_sub(self.buffered.len());
+        if bytes.len() <= room {
+            self.buffered.extend_from_slice(bytes);
+        } else {
+            self.buffered.extend_from_slice(&bytes[..room]);
+            self.overflowed = true;
+        }
+        true
+    }
+
+    fn resume_take(&mut self) -> (Vec<u8>, bool) {
+        self.paused = false;
+        let overflowed = self.overflowed;
+        self.overflowed = false;
+        (std::mem::take(&mut self.buffered), overflowed)
+    }
 }
 
 /// RAII guard restoring cooked terminal mode whenever raw PTY attach leaves.
@@ -85,11 +130,7 @@ pub(crate) fn run(
     prefix: PrefixKey,
 ) -> Result<AttachOutcome> {
     let pair = host.open_pty_stream(terminal_id)?;
-    let StreamPair {
-        reader,
-        writer,
-        closer,
-    } = pair;
+    let (reader, writer, mut close_guard) = pair.into_parts();
     let mut reader = BufReader::new(reader);
     let mut writer = BufWriter::new(writer);
 
@@ -107,29 +148,36 @@ pub(crate) fn run(
     .context("failed to request PTY scrollback")?;
 
     let mut scrollback_bytes = Vec::new();
-    let mut early_live_output = Vec::new();
+    let mut scrollback_end_seq = 0u64;
+    let mut early_live_output: Vec<(u64, Vec<u8>)> = Vec::new();
+    let mut osc52_filter = Osc52Filter::from_env();
+
     loop {
         match read_from_holder(&mut reader)? {
-            Some(HolderToDaemon::ScrollbackChunk { bytes, eof, .. }) => {
+            Some(HolderToDaemon::ScrollbackChunk { offset, bytes, eof }) => {
+                let chunk_end = offset.saturating_add(bytes.len() as u64);
+                scrollback_end_seq = scrollback_end_seq.max(chunk_end);
                 scrollback_bytes.extend_from_slice(&bytes);
                 if eof {
                     break;
                 }
             }
-            Some(HolderToDaemon::Output { bytes, .. }) => {
-                early_live_output.extend_from_slice(&bytes);
+            Some(HolderToDaemon::Output { seq, bytes }) => {
+                early_live_output.push((seq, bytes));
             }
             Some(HolderToDaemon::Meta(_)) => {}
             Some(HolderToDaemon::Exited { code, signal }) => {
-                write_raw_stdout(&scrollback_bytes)?;
-                write_raw_stdout(&early_live_output)?;
+                let deduped = dedup_early_live_output(scrollback_end_seq, &early_live_output);
+                write_filtered_stdout(&mut osc52_filter, &scrollback_bytes)?;
+                write_filtered_stdout(&mut osc52_filter, &deduped)?;
                 return Ok(AttachOutcome::SessionEnded(format_exit_notice(
                     code, signal,
                 )));
             }
             None => {
-                write_raw_stdout(&scrollback_bytes)?;
-                write_raw_stdout(&early_live_output)?;
+                let deduped = dedup_early_live_output(scrollback_end_seq, &early_live_output);
+                write_filtered_stdout(&mut osc52_filter, &scrollback_bytes)?;
+                write_filtered_stdout(&mut osc52_filter, &deduped)?;
                 return Ok(AttachOutcome::SessionEnded(
                     "PTY holder disconnected".to_owned(),
                 ));
@@ -137,31 +185,35 @@ pub(crate) fn run(
         }
     }
 
-    // Clear screen cleanly before replaying scrollback and live output.
+    let tail_live = dedup_early_live_output(scrollback_end_seq, &early_live_output);
+
+    // Clear screen cleanly before replaying sanitized scrollback and non-overlapping live tail.
     {
+        let filtered_scrollback = osc52_filter.filter(&scrollback_bytes);
+        let filtered_tail = osc52_filter.filter(&tail_live);
         let mut out = io::stdout().lock();
         let _ = out.write_all(b"\x1b[2J\x1b[H");
-        if !scrollback_bytes.is_empty() {
-            let _ = out.write_all(&scrollback_bytes);
+        if !filtered_scrollback.is_empty() {
+            let _ = out.write_all(&filtered_scrollback);
         }
-        if !early_live_output.is_empty() {
-            let _ = out.write_all(&early_live_output);
+        if !filtered_tail.is_empty() {
+            let _ = out.write_all(&filtered_tail);
         }
         let _ = out.flush();
     }
 
     let mut last_size = send_current_size(&mut writer, host, terminal_id);
 
-    let output_paused = Arc::new(AtomicBool::new(false));
+    let pause_buffer = Arc::new(Mutex::new(PauseBuffer::default()));
     let reader_stop = Arc::new(AtomicBool::new(false));
     let (status_tx, status_rx) = bounded::<ReaderStatus>(2);
 
-    let paused_flag = Arc::clone(&output_paused);
+    let paused_ref = Arc::clone(&pause_buffer);
     let stop_flag = Arc::clone(&reader_stop);
     thread::Builder::new()
         .name(format!("attach-pty-{}", terminal_id.as_str()))
         .spawn(move || {
-            holder_output_loop(reader, paused_flag, stop_flag, status_tx);
+            holder_output_loop(reader, paused_ref, stop_flag, osc52_filter, status_tx);
         })
         .context("failed to spawn PTY output reader thread")?;
 
@@ -245,11 +297,22 @@ pub(crate) fn run(
                                 last_size = send_current_size(&mut writer, host, terminal_id);
                             }
                             PrefixAction::ScrollbackMode => {
-                                output_paused.store(true, Ordering::Release);
+                                pause_buffer
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .pause();
                                 raw_guard.pause();
                                 let _ = scrollback_view::run(host, terminal_id);
                                 raw_guard.resume()?;
-                                output_paused.store(false, Ordering::Release);
+                                let (buffered, overflowed) = pause_buffer
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .resume_take();
+                                if overflowed {
+                                    replay_capture_refresh(host, terminal_id);
+                                } else if !buffered.is_empty() {
+                                    let _ = write_raw_stdout(&buffered);
+                                }
                                 // Re-send size so fullscreen programs repaint cleanly.
                                 last_size = send_current_size(&mut writer, host, terminal_id);
                             }
@@ -271,22 +334,32 @@ pub(crate) fn run(
             preserve_shell: true,
         },
     );
-    (closer)();
+    close_guard.close_now();
     drop(raw_guard);
     Ok(outcome)
 }
 
 fn holder_output_loop(
     mut reader: BufReader<Box<dyn Read + Send>>,
-    paused: Arc<AtomicBool>,
+    pause_buffer: Arc<Mutex<PauseBuffer>>,
     stop: Arc<AtomicBool>,
+    mut osc52_filter: Osc52Filter,
     status_tx: crossbeam_channel::Sender<ReaderStatus>,
 ) {
     while !stop.load(Ordering::Acquire) {
         match read_from_holder(&mut reader) {
             Ok(Some(HolderToDaemon::Output { bytes, .. })) => {
-                if !paused.load(Ordering::Acquire) && !bytes.is_empty() {
-                    let _ = write_raw_stdout(&bytes);
+                if bytes.is_empty() {
+                    continue;
+                }
+                let filtered = osc52_filter.filter(&bytes);
+                if filtered.is_empty() {
+                    continue;
+                }
+                let mut guard = pause_buffer.lock().unwrap_or_else(PoisonError::into_inner);
+                if !guard.push_if_paused(&filtered) {
+                    drop(guard);
+                    let _ = write_raw_stdout(&filtered);
                 }
             }
             Ok(Some(HolderToDaemon::Exited { code, signal })) => {
@@ -299,6 +372,148 @@ fn holder_output_loop(
                 return;
             }
         }
+    }
+}
+
+fn replay_capture_refresh(host: &mut HostClient, terminal_id: &TerminalId) {
+    if let Ok(ReplyBody::Capture { bytes }) = host.call(Op::CaptureTerminal {
+        id: terminal_id.clone(),
+        max_bytes: Some(INITIAL_SCROLLBACK_BYTES),
+    }) {
+        let mut filter = Osc52Filter::from_env();
+        let filtered = filter.filter(&bytes);
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(b"\x1b[2J\x1b[H");
+        if !filtered.is_empty() {
+            let _ = out.write_all(&filtered);
+        }
+        let _ = out.flush();
+    }
+}
+
+/// Drops any live `Output { seq, bytes }` frames already covered by the
+/// replayed `ScrollbackChunk` range ending at `scrollback_end_seq`.
+pub(crate) fn dedup_early_live_output(
+    scrollback_end_seq: u64,
+    early: &[(u64, Vec<u8>)],
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (end_seq, bytes) in early {
+        if *end_seq <= scrollback_end_seq || bytes.is_empty() {
+            continue;
+        }
+        let start_seq = end_seq.saturating_sub(bytes.len() as u64);
+        let skip = usize::try_from(scrollback_end_seq.saturating_sub(start_seq))
+            .unwrap_or(bytes.len())
+            .min(bytes.len());
+        out.extend_from_slice(&bytes[skip..]);
+    }
+    out
+}
+
+/// Streaming, bounded filter stripping untrusted OSC 52 clipboard escape
+/// sequences (`ESC ] 52 ; ... BEL/ST` or C1 `0x9d 52 ; ...`) while leaving
+/// truecolor, kitty graphics, mouse, and all other escapes untouched.
+#[derive(Debug)]
+pub(crate) struct Osc52Filter {
+    allow: bool,
+    state: Osc52State,
+}
+
+#[derive(Debug)]
+enum Osc52State {
+    Ground,
+    Esc,
+    OscPrefix(Vec<u8>),
+    DropOsc52 { esc_seen: bool, dropped: usize },
+}
+
+impl Osc52Filter {
+    pub(crate) fn from_env() -> Self {
+        let allow = std::env::var(ALLOW_OSC52_ENV)
+            .ok()
+            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"));
+        Self::new(allow)
+    }
+
+    pub(crate) const fn new(allow: bool) -> Self {
+        Self {
+            allow,
+            state: Osc52State::Ground,
+        }
+    }
+
+    pub(crate) fn filter(&mut self, input: &[u8]) -> Vec<u8> {
+        if self.allow || input.is_empty() {
+            return input.to_vec();
+        }
+        let mut out = Vec::with_capacity(input.len());
+        for &byte in input {
+            let state = std::mem::replace(&mut self.state, Osc52State::Ground);
+            self.state = match state {
+                Osc52State::Ground => match byte {
+                    0x1b => Osc52State::Esc,
+                    0x9d => Osc52State::OscPrefix(vec![0x9d]),
+                    _ => {
+                        out.push(byte);
+                        Osc52State::Ground
+                    }
+                },
+                Osc52State::Esc => match byte {
+                    b']' => Osc52State::OscPrefix(vec![0x1b, b']']),
+                    0x1b => {
+                        out.push(0x1b);
+                        Osc52State::Esc
+                    }
+                    _ => {
+                        out.push(0x1b);
+                        out.push(byte);
+                        Osc52State::Ground
+                    }
+                },
+                Osc52State::OscPrefix(mut buf) => {
+                    let intro_len = if buf.first() == Some(&0x9d) { 1 } else { 2 };
+                    let target = b"52;";
+                    let matched_so_far = buf.len().saturating_sub(intro_len);
+                    if matched_so_far < target.len() && byte == target[matched_so_far] {
+                        buf.push(byte);
+                        if matched_so_far + 1 == target.len() {
+                            Osc52State::DropOsc52 {
+                                esc_seen: false,
+                                dropped: 0,
+                            }
+                        } else {
+                            Osc52State::OscPrefix(buf)
+                        }
+                    } else {
+                        out.extend_from_slice(&buf);
+                        match byte {
+                            0x1b => Osc52State::Esc,
+                            0x9d => Osc52State::OscPrefix(vec![0x9d]),
+                            _ => {
+                                out.push(byte);
+                                Osc52State::Ground
+                            }
+                        }
+                    }
+                }
+                Osc52State::DropOsc52 { esc_seen, dropped } => {
+                    if byte == 0x07
+                        || byte == 0x9c
+                        || (esc_seen && byte == b'\\')
+                        || dropped >= MAX_OSC52_DROP_BYTES
+                    {
+                        Osc52State::Ground
+                    } else {
+                        Osc52State::DropOsc52 {
+                            esc_seen: byte == 0x1b,
+                            dropped: dropped.saturating_add(1),
+                        }
+                    }
+                }
+            };
+        }
+        out
     }
 }
 
@@ -325,6 +540,14 @@ fn send_current_size(
         rows,
     });
     (cols, rows)
+}
+
+fn write_filtered_stdout(filter: &mut Osc52Filter, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let filtered = filter.filter(bytes);
+    write_raw_stdout(&filtered)
 }
 
 fn write_raw_stdout(bytes: &[u8]) -> io::Result<()> {

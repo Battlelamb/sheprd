@@ -32,12 +32,32 @@ const EVENT_QUEUE: usize = 1024;
 const REPLY_QUEUE: usize = 64;
 const MAX_RECONNECT_ATTEMPTS: u32 = 8;
 
+/// RAII guard that closes a local socket or remote `V3Stream` on drop so
+/// stream slots are never leaked on early returns or errors.
+pub(crate) struct StreamCloseGuard {
+    closer: Option<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl StreamCloseGuard {
+    pub(crate) fn close_now(&mut self) {
+        if let Some(closer) = self.closer.take() {
+            (closer)();
+        }
+    }
+}
+
+impl Drop for StreamCloseGuard {
+    fn drop(&mut self) {
+        self.close_now();
+    }
+}
+
 /// Bidirectional byte stream used for both local `private_endpoint` sockets
 /// and remote `multiplex` v3 streams (`OpenTarget::Terminal` / `OpenTarget::Chat`).
 pub(crate) struct StreamPair {
-    pub reader: Box<dyn Read + Send>,
-    pub writer: Box<dyn Write + Send>,
-    pub closer: Box<dyn Fn() + Send + Sync>,
+    reader: Box<dyn Read + Send>,
+    writer: Box<dyn Write + Send>,
+    guard: StreamCloseGuard,
 }
 
 impl StreamPair {
@@ -46,7 +66,9 @@ impl StreamPair {
         Ok(Self {
             reader: Box::new(reader),
             writer: Box::new(writer),
-            closer: Box::new(move || closer.close()),
+            guard: StreamCloseGuard {
+                closer: Some(Box::new(move || closer.close())),
+            },
         })
     }
 
@@ -56,8 +78,21 @@ impl StreamPair {
         Self {
             reader: Box::new(reader),
             writer: Box::new(writer),
-            closer: Box::new(move || stream.close()),
+            guard: StreamCloseGuard {
+                closer: Some(Box::new(move || stream.close())),
+            },
         }
+    }
+
+    /// Splits into `(reader, writer, guard)`. Dropping `guard` closes the stream.
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Box<dyn Read + Send>,
+        Box<dyn Write + Send>,
+        StreamCloseGuard,
+    ) {
+        (self.reader, self.writer, self.guard)
     }
 }
 
@@ -67,17 +102,13 @@ struct StreamZero {
     replies: Receiver<Reply>,
     events: Receiver<Event>,
     disconnected: Arc<AtomicBool>,
-    closer: Box<dyn Fn() + Send + Sync>,
+    _guard: StreamCloseGuard,
     welcome: Welcome,
 }
 
 impl StreamZero {
     fn handshake(pair: StreamPair, after_seq: Option<u64>) -> Result<Self> {
-        let StreamPair {
-            reader,
-            writer,
-            closer,
-        } = pair;
+        let (reader, writer, guard) = pair.into_parts();
         let mut writer = BufWriter::new(writer);
         let hello = ClientFrame::Hello(Hello {
             client: ClientKind::Cli,
@@ -113,7 +144,7 @@ impl StreamZero {
             replies: reply_rx,
             events: event_rx,
             disconnected,
-            closer,
+            _guard: guard,
             welcome,
         })
     }
@@ -158,16 +189,6 @@ impl StreamZero {
 
     fn is_disconnected(&self) -> bool {
         self.disconnected.load(Ordering::Acquire)
-    }
-
-    fn close(&self) {
-        (self.closer)();
-    }
-}
-
-impl Drop for StreamZero {
-    fn drop(&mut self) {
-        self.close();
     }
 }
 

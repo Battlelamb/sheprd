@@ -136,8 +136,10 @@ pub(crate) fn spawn_detached_holder(spec: DetachedHolderSpec) -> Result<Detached
         .arg("--rows")
         .arg(spec.rows.to_string());
 
+    // Pass session environment through the child's private process environment
+    // rather than `--env` argv so values are not exposed in process listings.
     for (key, value) in &spec.env {
-        command.arg("--env").arg(format!("{key}={value}"));
+        command.env(key, value);
     }
     if !spec.argv.is_empty() {
         command.arg("--").args(&spec.argv);

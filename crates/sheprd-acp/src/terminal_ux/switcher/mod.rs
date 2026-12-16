@@ -146,7 +146,8 @@ pub(crate) fn run(
                 }
                 KeyCode::Enter => {
                     if let Some((agent, _)) = agents.get(*selected).copied() {
-                        let (workspace_id, cwd) = target_workspace_and_cwd(&model);
+                        let (workspace_id, cwd) =
+                            target_workspace_and_cwd(&model, host.is_remote());
                         break Ok(SwitcherOutcome::NewChat {
                             workspace_id,
                             cwd,
@@ -294,7 +295,7 @@ fn handle_normal_key(
             None
         }
         KeyCode::Char('n') => {
-            let (workspace_id, cwd) = target_workspace_and_cwd(model);
+            let (workspace_id, cwd) = target_workspace_and_cwd(model, host.is_remote());
             Some(SwitcherOutcome::NewShell { workspace_id, cwd })
         }
         KeyCode::Char('a') => {
@@ -345,9 +346,26 @@ fn handle_normal_key(
     }
 }
 
-fn target_workspace_and_cwd(model: &SwitcherModel) -> (Option<String>, String) {
+pub(crate) fn target_workspace_and_cwd(
+    model: &SwitcherModel,
+    is_remote: bool,
+) -> (Option<String>, String) {
     if let Some(row) = model.selected_row() {
         return (row.workspace_id.clone(), row.cwd.clone());
+    }
+    if is_remote {
+        if let Some(ws) = model
+            .snapshot()
+            .spaces
+            .workspaces()
+            .iter()
+            .find(|w| !w.cwd.trim().is_empty())
+        {
+            return (Some(ws.id.clone()), ws.cwd.clone());
+        }
+        // Ask the remote daemon to start in its own default home directory
+        // rather than sending the local machine's working directory.
+        return (None, "~".to_owned());
     }
     let cwd = std::env::current_dir()
         .map(|p| p.to_string_lossy().into_owned())

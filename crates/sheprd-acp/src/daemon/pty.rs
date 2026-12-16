@@ -129,8 +129,11 @@ impl PtyLauncher for ProcessPtyLauncher {
         if let Some(banner) = &spec.restore_banner {
             command.arg("--restore-banner").arg(banner);
         }
+        // Pass session environment through the child's private process
+        // environment rather than argv (`--env`), so secrets never appear in
+        // world-readable process listings (`/proc/<pid>/cmdline`).
         for (key, value) in &spec.env {
-            command.arg("--env").arg(format!("{key}={value}"));
+            command.env(key, value);
         }
         if !spec.argv.is_empty() {
             command.arg("--").args(&spec.argv);

@@ -238,8 +238,17 @@ fn slash_keyboard_scrolls_long_filtered_and_all_lists(cx: &mut TestAppContext) {
     cx.simulate_input("/");
     poll(&view, &program, cx);
 
-    // First verify All view scrolling across category headings (25 commands + 6 shortcuts + 3 skills).
-    for _ in 0..25 {
+    // First verify All view scrolling across category headings (commands + 6 shortcuts + 3 skills).
+    // Include built-in `/resume` when a local `sheprd-acp` binary is present beside the test binary.
+    let command_count = view.read_with(cx, |v, cx| {
+        let pane = v.chats.pane("w1:p1").unwrap();
+        let list = Store::current(cx);
+        pane.palette_rows(&list.shortcuts, v.can_resume_chat(), cx)
+            .into_iter()
+            .filter(|row| row.category() == crate::chat::shortcuts::Category::Commands)
+            .count()
+    });
+    for _ in 0..command_count {
         cx.simulate_keystrokes("down");
     }
     poll(&view, &program, cx);

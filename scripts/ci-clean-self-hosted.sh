@@ -18,7 +18,11 @@ if [[ -n "${GITHUB_PATH:-}" && -x "$cargo_bin/rustup" ]] && ! command -v rustup 
   printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
 fi
 
-git clean -ffdx -e /target/
+if ! git clean -ffdx -e /target/; then
+  # macOS APFS/Xcode/Spotlight can briefly race unlinking deep ios/build trees.
+  sleep 1
+  git clean -ffdx -e /target/
+fi
 git reset --hard --quiet HEAD
 
 number() {

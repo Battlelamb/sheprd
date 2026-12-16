@@ -124,11 +124,11 @@ class InstallScriptTests(unittest.TestCase):
                 "Import-Module PSReadLine -ErrorAction SilentlyContinue",
                 steps,
                 "$detected = $arch",
-                "$mapped = [ordered]@{}",
+                "$mapped = @()",
                 "foreach ($sample in @('AMD64', 'amd64', 'X64', 'Arm64', 'ARM64')) {",
                 "  $os = $sample",
                 switch_block,
-                "  $mapped[$sample] = $arch",
+                "  $mapped += [ordered]@{ input = $sample; arch = $arch }",
                 "}",
                 "$errors = [ordered]@{}",
                 "foreach ($bad in @('x86', '')) {",
@@ -151,13 +151,13 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         data = json.loads(result.stdout)
         self.assertIn(data["detected"], ("x86_64", "aarch64"))
-        self.assertEqual(data["mapped"], {
-            "AMD64": "x86_64",
-            "amd64": "x86_64",
-            "X64": "x86_64",
-            "Arm64": "aarch64",
-            "ARM64": "aarch64",
-        })
+        self.assertEqual(data["mapped"], [
+            {"input": "AMD64", "arch": "x86_64"},
+            {"input": "amd64", "arch": "x86_64"},
+            {"input": "X64", "arch": "x86_64"},
+            {"input": "Arm64", "arch": "aarch64"},
+            {"input": "ARM64", "arch": "aarch64"},
+        ])
         self.assertEqual(data["errors"]["x86"], "Sheprd has no Windows build for x86")
         self.assertEqual(data["errors"]["empty"], "Sheprd has no Windows build for unknown architecture")
 

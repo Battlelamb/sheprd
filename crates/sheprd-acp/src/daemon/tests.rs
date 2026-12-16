@@ -3,6 +3,7 @@
 mod reboot;
 mod restart;
 mod rpc;
+mod rpc_recovery;
 mod service;
 
 use std::{
@@ -221,6 +222,7 @@ pub(super) struct FakeChatWorkerState {
     pub received_commands: Mutex<Vec<Command>>,
     pub status: Mutex<Status>,
     pub permissions: Mutex<Vec<Permission>>,
+    pub entries: Mutex<Vec<Entry>>,
 }
 
 impl FakeChatWorkerState {
@@ -233,6 +235,7 @@ impl FakeChatWorkerState {
             received_commands: Mutex::new(Vec::new()),
             status: Mutex::new(status),
             permissions: Mutex::new(Vec::new()),
+            entries: Mutex::new(Vec::new()),
         }
     }
 }
@@ -246,6 +249,7 @@ pub(super) struct FakeChatLauncher {
     pub fail_native_resume_once: AtomicBool,
     pub fail_post_welcome_resume_once: AtomicBool,
     pub stay_starting_once: AtomicBool,
+    pub reject_prompt_once: AtomicBool,
 }
 
 impl FakeChatLauncher {
@@ -260,6 +264,7 @@ impl FakeChatLauncher {
             fail_native_resume_once: AtomicBool::new(false),
             fail_post_welcome_resume_once: AtomicBool::new(false),
             stay_starting_once: AtomicBool::new(false),
+            reject_prompt_once: AtomicBool::new(false),
         })
     }
 
@@ -305,6 +310,7 @@ impl ChatLauncher for FakeChatLauncher {
                 .fail_post_welcome_resume_once
                 .swap(false, Ordering::AcqRel);
         let stay_starting = self.stay_starting_once.swap(false, Ordering::AcqRel);
+        let reject_prompt = self.reject_prompt_once.swap(false, Ordering::AcqRel);
         let initial_status = if fail_after_welcome || stay_starting {
             Status::Starting
         } else {
@@ -358,6 +364,7 @@ impl ChatLauncher for FakeChatLauncher {
                     let mut transcript = Transcript::new(agent_name);
                     transcript.status = st.status.lock().unwrap().clone();
                     transcript.permissions = st.permissions.lock().unwrap().clone();
+                    transcript.entries = st.entries.lock().unwrap().clone();
                     transcript.session = Some(SessionInfo {
                         restored_entries: std::collections::BTreeMap::new(),
                         can_steer: false,
@@ -396,14 +403,17 @@ impl ChatLauncher for FakeChatLauncher {
                         id,
                     })) = read_chat_frame(&mut reader)
                     {
-                        if let Command::Prompt { ref text, .. } = command {
-                            st.received_prompts.lock().unwrap().push(text.clone());
-                        }
-                        st.received_commands.lock().unwrap().push(command);
-                        let _ = write_chat_frame(
-                            &mut writer,
-                            &ServerMessage::Ack { id, rejected: None },
-                        );
+                        let rejected = if reject_prompt && matches!(command, Command::Prompt { .. })
+                        {
+                            Some(sheprd_chat_protocol::Rejection::EmptyPrompt)
+                        } else {
+                            if let Command::Prompt { ref text, .. } = command {
+                                st.received_prompts.lock().unwrap().push(text.clone());
+                            }
+                            st.received_commands.lock().unwrap().push(command);
+                            None
+                        };
+                        let _ = write_chat_frame(&mut writer, &ServerMessage::Ack { id, rejected });
                     }
                 });
             }

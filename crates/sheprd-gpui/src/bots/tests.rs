@@ -1,6 +1,8 @@
 //! Unit tests for Bots panel command tokenization, Coordinator UI state transitions,
 //! synchronous pending/error handling, demo-mode isolation, and background store workers.
 
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use super::{
     coordinator::{
         BeginOutcome, BotDetail, BotSummary, CoordinatorState, CoordinatorTab, PendingOp,
@@ -98,9 +100,11 @@ fn command_tokens_handle_quotes_and_spaces() {
 
 #[test]
 fn begin_op_sets_pending_synchronously_and_blocks_double_submit() {
-    let mut state = CoordinatorState::default();
-    state.error = Some("stale error".to_owned());
-    state.status_notice = Some("old notice".to_owned());
+    let mut state = CoordinatorState {
+        error: Some("stale error".to_owned()),
+        status_notice: Some("old notice".to_owned()),
+        ..Default::default()
+    };
 
     assert_eq!(
         state.begin_op(PendingOp::AnsweringItem(7)),

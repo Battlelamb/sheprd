@@ -28,7 +28,7 @@ use std::{
     io::{self, Read, Write},
     os::windows::{
         fs::OpenOptionsExt as _,
-        io::{AsHandle, AsRawHandle, BorrowedHandle},
+        io::{AsHandle, BorrowedHandle},
     },
     path::Path,
     sync::{
@@ -266,15 +266,7 @@ impl Closer {
     /// and further writes fail.
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
-        // SAFETY: `self.pipe` holds a valid live pipe handle for the duration
-        // of this call; `CancelIoEx` with a null `OVERLAPPED` cancels all
-        // pending I/O issued by this process on that handle.
-        unsafe {
-            windows_sys::Win32::System::IO::CancelIoEx(
-                self.pipe.as_handle().as_raw_handle(),
-                std::ptr::null(),
-            );
-        }
+        security::cancel_io(self.pipe.as_handle());
     }
 
     pub fn try_clone(&self) -> io::Result<Self> {

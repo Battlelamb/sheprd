@@ -51,9 +51,10 @@ lemma downgrade_no_v1_established_once_minimum_is_2:
     ==> #j < #i"
 
 // How it fails, with nothing broken and nothing stolen: an honest v1
-// handshake is answered, the same two devices then establish their first v2
-// session, and only then does the v1 handshake's first record arrive. The
-// minimum was checked when the v1 message 1 was read, and not again.
+// handshake is read and answered, the same two devices then establish their
+// first v2 session, and only then does the v1 handshake's first record
+// arrive. The minimum was checked when the v1 message 1 was read, and not
+// again.
 // The formula is the negation of the lemma above with more conjuncts, so a
 // trace for it is a counterexample to that lemma.
 lemma downgrade_race_honest: exists-trace
@@ -61,6 +62,27 @@ lemma downgrade_race_honest: exists-trace
       MinV2(pkR, pkI) @ i & V1Established(pkR, pkI, h1) @ j & #i < #j
     & V1DialerDone(pkI, pkR, h1) @ a
     & V1Answered(pkR, pkI, h1) @ b & #b < #i
+    & ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, h2, kd, kl) @ i
+    & X25519Sound() & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// Reading and answering are two steps, and only reading checks the minimum:
+// here the v1 first message is read before the first v2 session, and the
+// listener answers it, and is established on it, after. So the check does
+// not even stop a v1 handshake from being answered once the minimum is 2.
+// This is the only v1 first message the listener reads for that key.
+lemma downgrade_race_answered_after_upgrade: exists-trace
+  "Ex route purpose pkI ekI pkR ekR h1 h2 kd kl #a #r #b #i #j.
+      MinV2(pkR, pkI) @ i & V1Established(pkR, pkI, h1) @ j & #i < #j
+    & V1DialerDone(pkI, pkR, h1) @ a
+    & V1Read(pkR, pkI) @ r & #r < #i
+    & (All #r2. V1Read(pkR, pkI) @ r2 ==> #r2 = #r)
+    & V1Answered(pkR, pkI, h1) @ b & #i < #b
     & ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, h2, kd, kl) @ i
     & X25519Sound() & MLKEMSound()
     & not (Ex x #r. RevealStaticDH(x) @ r)
@@ -90,8 +112,10 @@ lemma downgrade_upgraded_dialer_impersonated_pq [heuristic={pq}]: exists-trace
     & not (Ex x #r. RevealEncaps(x) @ r)
     & not (Ex x #r. RevealSessionKeys(x) @ r)"
 
-// What the read-time check does give: a v1 handshake that is established
-// after the minimum became 2 was already answered before it did.
+// What the read-time check does give: the first message of a v1 handshake
+// that is established after the minimum became 2 was read before it did.
+// The lemma does not say when the listener answered it, only that it had
+// before it was established; the lemma above shows that can be after.
 lemma downgrade_v1_after_v2_was_in_flight:
   "All pkR pkI hash #i #j.
       MinV2(pkR, pkI) @ i & V1Established(pkR, pkI, hash) @ j & #i < #j

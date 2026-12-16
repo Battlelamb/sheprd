@@ -42,6 +42,7 @@ did not terminate. They are listed in [Results](#results) and bear on no claim.
 | `lemmas_storepin.spthy` | Sessions after a pairing that left a pin (`-D=STOREPIN`, with `SESSION` and `PAIRING`) |
 | `prove.sh` | Proves lemmas one at a time, each with a timeout, and compares each result with the recorded one |
 | `expected.txt` | The recorded results that are not "verified", and the lemmas a run skips, each with its reason |
+| `test_prove.sh` | Tests `prove.sh`'s guard against included files that Tamarin silently truncates |
 
 ## How to run it
 
@@ -85,7 +86,7 @@ Two kinds of line in `expected.txt` deserve a look before trusting a green run:
   with a proposed change (`RECHECK`, `UNIQUEPIN`). No trace is the wanted outcome there.
 - **`skip`**: lemmas whose search is known not to end, and lemmas not meant for a
   configuration. A skip is not a pass. Six lemmas are skipped because the prover does not
-  finish: the 9.4 claim as worded (refuted by two other lemmas), the two that would settle
+  finish: the 9.4 claim as worded (refuted by three other lemmas), the two that would settle
   [finding 2](#2-two-pins-for-one-x25519-key), and three sanity lemmas. To try one anyway, name
   it on the command line.
 
@@ -111,10 +112,15 @@ Flags, each given as `-D=NAME` (to `prove.sh`: comma-separated):
 
 Three things to know before changing the model:
 
-- **A syntax error in an included file is silent.** Tamarin drops the rest of that file and
-  reports nothing. `prove.sh` counts the lemmas Tamarin kept against the lemmas in the source and
-  stops if they differ. One such error: `heuristic={...}` in a lemma's attributes must be followed
-  by a space or `]` on the same line.
+- **Some syntax errors in an included file are silent.** Tamarin drops the rest of that file and
+  reports nothing: a rule that lost its colon takes the rules and restrictions after it along,
+  and every proof then runs against a smaller model. `prove.sh` reads the source for the chosen
+  flags and stops unless every rule, restriction and lemma in it is among those Tamarin kept,
+  and every line starting in the first column starts something it knows. Keep to the layout
+  that relies on: items start in the first column, their bodies are indented, and `#ifdef`
+  takes one flag. `./test_prove.sh` tests the guard in a few seconds. One such error to know:
+  `heuristic={...}` in a lemma's attributes must be followed by a space or `]` on the same
+  line.
 - **Do not pass `--heuristic`.** It replaces the tactic each lemma names, and most lemmas then do
   not terminate.
 - **The derivation check needs time.** Tamarin's wellformedness check gives up after 5 seconds
@@ -218,6 +224,8 @@ what the result was there.
 
 The eight configurations were then run once more from the final files, with the lemmas that
 do not terminate left out: all 188 results came out as recorded in `expected.txt`.
+`downgrade_race_answered_after_upgrade` was added after that run and proven in both `V1`
+configurations.
 
 A lemma marked `[reuse]` is assumed by the lemmas after it in the same theory. Each one is
 verified in every configuration in which a later lemma uses it, so no result below rests on an
@@ -310,17 +318,18 @@ which were verified too.
 
 `RECHECK` adds the proposed second check of the minimum version, when the v1 session would
 become established. With it the claim holds by construction, so that column only shows that the
-two traces are gone.
+three traces are gone.
 
 | Lemma | Adversary | Says | `SESSION,V1` | `SESSION,V1,RECHECK` |
 | --- | --- | --- | --- | --- |
 | `v1_executable` (exists-trace) | nothing broken | A v1 session completes and the listener is established on its first record | trace found (10 steps, 38 s) | trace found (10 steps, 39 s) |
 | `v1_then_v2_executable` (exists-trace) | nothing broken | The same two devices hold a v1 session and then a v2 session | trace found (26 steps, 245 s) | trace found (26 steps, 243 s) |
 | `v1_dialer_impersonated_pq` (exists-trace) | X25519 broken | Review finding T2, the reason for the minimum version: with X25519 broken and nothing stolen the adversary is established through v1 as a pinned dialer. *Expected* | trace found (29 steps, 82 s) | not run |
-| `downgrade_no_v1_established_once_minimum_is_2` | any | **The claim of 9.4 as worded.** Once a listener's minimum for a key is 2 it never reaches established through v1 for that key | **refuted** by the two traces below; the prover's own search for a counterexample did not terminate (900 s, and 1,500 s with tactic `pq`) | verified (2 steps, 10 s) |
-| `downgrade_race_honest` (exists-trace) | nothing broken | Counterexample, nothing broken: a v1 handshake answered before the first v2 session is established after it | trace found (28 steps, 83 s) | no trace exists (2 steps, 14 s) |
+| `downgrade_no_v1_established_once_minimum_is_2` | any | **The claim of 9.4 as worded.** Once a listener's minimum for a key is 2 it never reaches established through v1 for that key | **refuted** by the three traces below; the prover's own search for a counterexample did not terminate (900 s, and 1,500 s with tactic `pq`) | verified (2 steps, 10 s) |
+| `downgrade_race_honest` (exists-trace) | nothing broken | Counterexample, nothing broken: a v1 handshake read and answered before the first v2 session is established after it | trace found (28 steps, 83 s) | no trace exists (2 steps, 14 s) |
+| `downgrade_race_answered_after_upgrade` (exists-trace) | nothing broken | Counterexample, nothing broken: a v1 first message read before the first v2 session is answered, and established, after it. Reading checks the minimum; answering does not | trace found (29 steps, 46 s) | no trace exists (2 steps, 7 s) |
 | `downgrade_upgraded_dialer_impersonated_pq` (exists-trace) | X25519 broken | Counterexample as an attack: the adversary opens v1 as the dialer before that dialer's first v2 session and is established after it | trace found (55 steps, 547 s) | no trace exists (2 steps, 12 s) |
-| `downgrade_v1_after_v2_was_in_flight` | any | What the read-time check does give: such a v1 handshake was read and answered before the minimum became 2 | verified (373 steps, 130 s) | verified (2 steps, 12 s) |
+| `downgrade_v1_after_v2_was_in_flight` | any | What the read-time check does give: the first message of such a v1 handshake was read before the minimum became 2. It says nothing about when it was answered | verified (373 steps, 130 s) | verified (2 steps, 12 s) |
 
 ### Sessions after a pairing that left a pin
 
@@ -344,13 +353,16 @@ Two lemmas did not come out verified. Neither is a row of section 1.1.
 **Lemma.** `downgrade_no_v1_established_once_minimum_is_2`: if a listener's minimum version for
 a dialer's key became 2 at some moment, no v1 session for that key is established after it.
 
-**Result.** Refuted by two traces the prover found (`downgrade_race_honest`, 28 steps;
-`downgrade_upgraded_dialer_impersonated_pq`, 55 steps). Each is the negation of the lemma with
-more conjuncts, so each is a counterexample to it. The prover's own search for a counterexample,
+**Result.** Refuted by three traces the prover found (`downgrade_race_honest`, 28 steps;
+`downgrade_race_answered_after_upgrade`, 29 steps; `downgrade_upgraded_dialer_impersonated_pq`,
+55 steps). Each is the negation of the lemma with more conjuncts, so each is a counterexample
+to it. The prover's own search for a counterexample,
 started from the lemma, did not terminate.
 
 **Why.** Section 9.4 checks the minimum when the listener *reads* a v1 first message. A v1
-handshake that passed that check is still open when the minimum changes, and nothing looks again.
+handshake that passed that check is still open when the minimum changes, and nothing looks
+again: not when the listener answers, which is a later step of its own, and not when the first
+record arrives.
 
 **Trace, nothing broken** (`downgrade_race_honest`):
 
@@ -359,6 +371,11 @@ handshake that passed that check is still open when the minimum changes, and not
 2. The same dialer and listener complete a v2 session and the listener confirms it. The
    listener's minimum for that key is now 2.
 3. The first record of the v1 handshake arrives. The listener's v1 session is established.
+
+**The same with the answer after the upgrade** (`downgrade_race_answered_after_upgrade`): the
+listener reads the v1 first message at minimum 1 and has not answered yet when the v2 session
+of step 2 is established. It then answers the pending v1 handshake, at minimum 2, and is
+established on its first record.
 
 **Trace, X25519 broken, nothing stolen** (`downgrade_upgraded_dialer_impersonated_pq`):
 
@@ -376,9 +393,12 @@ adversary who can break X25519 … impersonating an upgraded dialer through v1",
 hold. The window is one handshake deadline. An adversary able to do this could also have
 completed the v1 handshake just before the upgrade, and the spec says nothing about v1 sessions
 that are already established when the minimum becomes 2: they stay. So the honest statement is
-weaker than the draft's: from the moment the minimum is 2, no *new* v1 handshake is answered.
+weaker than the draft's: from the moment the minimum is 2, no *new* v1 first message gets past
+being read (`downgrade_v1_after_v2_was_in_flight`). One read before that moment can still be
+answered and established after it.
 
-**With the proposed change** (`-D=RECHECK`): the lemma is verified and neither trace exists.
+**With the proposed change** (`-D=RECHECK`): the lemma is verified and none of the three traces
+exists.
 That is by construction, since the change is the lemma; the point of the run is that the model
 has no other way round it.
 
@@ -427,11 +447,12 @@ In order of weight. The first two follow from the findings; the others are place
 model had to choose a reading, or shows the draft could say more.
 
 1. **Section 9.4: check the minimum version again when a v1 handshake would become
-   established**, and drop it if the minimum is now 2. Say what happens to v1 sessions with a
-   peer that are already established when its minimum becomes 2 (close them, or state that they
-   keep v1's guarantees until they end). Reword the last sentence of 9.4 to what then holds.
-   Add the test vector: v1 first message, then a v2 session to established, then the v1 first
-   record, which MUST be refused.
+   established**, and drop it if the minimum is now 2. A check when the listener answers is
+   not enough: a handshake answered just before the upgrade would still be established after
+   it. Say what happens to v1 sessions with a peer that are already established when its
+   minimum becomes 2 (close them, or state that they keep v1's guarantees until they end).
+   Reword the last sentence of 9.4 to what then holds. Add the test vector: v1 first message,
+   then a v2 session to established, then the v1 first record, which MUST be refused.
 2. **Section 9.1: the dialer does the same.** A dialer with a v1 handshake open when its first
    v2 session with that listener is established MUST abandon the v1 handshake. The draft only
    forbids sending v1 afterwards.

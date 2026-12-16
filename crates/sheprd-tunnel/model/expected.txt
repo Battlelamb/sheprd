@@ -20,12 +20,13 @@
 # of these lemmas, and "Findings" what follows from it. Change a line here
 # only together with the README.
 
-# Section 9.4, the downgrade claim as worded. It is false: the two traces
+# Section 9.4, the downgrade claim as worded. It is false: the three traces
 # after it in lemmas_v1.spthy refute it. The prover's own search for a
 # counterexample does not end (900 s, 1,500 s with tactic pq).
 V1,!RECHECK         downgrade_no_v1_established_once_minimum_is_2          skip  # refuted by downgrade_race_honest
-# With the proposed second check the two traces are gone.
+# With the proposed second check the three traces are gone.
 V1,RECHECK          downgrade_race_honest                                  falsified  # the race is gone
+V1,RECHECK          downgrade_race_answered_after_upgrade                  falsified  # the race is gone
 V1,RECHECK          downgrade_upgraded_dialer_impersonated_pq              falsified  # the attack is gone
 
 # Pins left by pairing. Without one pin per X25519 key the prover neither

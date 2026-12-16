@@ -152,24 +152,96 @@ if [[ "${PROVE_ONE:-}" == 1 ]]; then
   exit
 fi
 
-# Tamarin drops the rest of an included file at its first syntax error, and
-# says nothing. Count the lemmas it kept against the lemmas in the source.
-parsed=$(tamarin-prover tunnel_v2.spthy "${options[@]}" --parse-only 2>/dev/null |
-  sed -n 's/^lemma \([A-Za-z0-9_]*\).*/\1/p')
-sources=(lemmas_common.spthy)
-for flag in "${flag_list[@]}"; do
-  case "$flag" in
-    SESSION | PAIRING | V1 | STOREPIN)
-      sources+=("lemmas_$(tr '[:upper:]' '[:lower:]' <<<"$flag").spthy")
-      ;;
-  esac
-done
-count=$(cat "${sources[@]}" | grep -c '^lemma ')
-if [[ "$(grep -c . <<<"$parsed")" != "$count" ]]; then
-  echo "error: ${sources[*]} hold $count lemmas, Tamarin parsed" \
-    "$(grep -c . <<<"$parsed"): a syntax error in an included file" >&2
+# Tamarin drops the rest of an included file at some syntax errors (a
+# misspelled "rule", say) and reports nothing: proofs would then run against
+# fewer rules or restrictions, or lemmas would go missing. So read the source
+# the way Tamarin's preprocessor does for these flags, and require two
+# things: every rule, restriction and lemma in it is among those Tamarin
+# kept, and every line that starts in the first column starts something
+# known. The second catches a misspelled keyword on the last item of a file,
+# after which nothing is left to go missing. test_prove.sh tests both.
+declared=$(awk -v flags="$flags" '
+  function scan(file,    line, name, depth0, number, comment) {
+    depth0 = depth
+    number = 0
+    comment = 0
+    while ((getline line < file) > 0) {
+      number++
+      if (comment) {
+        if (line ~ /\*\//) comment = 0
+        continue
+      }
+      if (line ~ /^\/\*/ && line !~ /\*\//) {
+        comment = 1
+        continue
+      }
+      if (line ~ /^#ifdef[ \t]/) {
+        name = line
+        sub(/^#ifdef[ \t]+/, "", name)
+        sub(/[ \t]+$/, "", name)
+        if (name !~ /^[A-Za-z0-9_]+$/) {
+          print "error: " file ": only \"#ifdef FLAG\" is understood: " line > "/dev/stderr"
+          failed = 1
+        }
+        depth++
+        on[depth] = (name in set)
+      } else if (line ~ /^#else/) {
+        on[depth] = !on[depth]
+      } else if (line ~ /^#endif/) {
+        depth--
+      } else if (active()) {
+        if (line ~ /^#include[ \t]/) {
+          name = line
+          sub(/^#include[ \t]+"/, "", name)
+          sub(/".*$/, "", name)
+          scan(name)
+        } else if (line ~ /^(rule|restriction|lemma)[ \t]+[A-Za-z0-9_]+/) {
+          split(line, words, /[ \t:\[]+/)
+          print words[1], words[2]
+        } else if (line ~ /^[^ \t]/ && line !~ known) {
+          print "error: " file ":" number ": this line starts nothing known: " line > "/dev/stderr"
+          failed = 1
+        }
+      }
+    }
+    close(file)
+    if (depth != depth0) {
+      print "error: " file ": #ifdef without #endif" > "/dev/stderr"
+      failed = 1
+    }
+  }
+  function active(    i) {
+    for (i = 1; i <= depth; i++)
+      if (!on[i]) return 0
+    return 1
+  }
+  BEGIN {
+    known = "^(//|/\\*|theory |begin$|end$|builtins:|functions:|equations:|macros:|predicates:"
+    known = known "|tactic:|presort:|prio:|deprio:)"
+    count = split(flags, list, ",")
+    for (i = 1; i <= count; i++) set[list[i]]
+    scan("tunnel_v2.spthy")
+    exit failed
+  }') || exit 2
+kept=$(tamarin-prover tunnel_v2.spthy "${options[@]}" --parse-only 2>/dev/null |
+  sed -n -e 's/^rule (modulo [A-Z]*) \([A-Za-z0-9_]*\):.*/rule \1/p' \
+    -e 's/^restriction \([A-Za-z0-9_]*\):.*/restriction \1/p' \
+    -e 's/^lemma \([A-Za-z0-9_]*\).*/lemma \1/p')
+if [[ -z "$kept" ]]; then
+  echo "error: tamarin-prover could not parse tunnel_v2.spthy with these flags:" >&2
+  tamarin-prover tunnel_v2.spthy "${options[@]}" --parse-only 2>&1 | tail -5 >&2
   exit 2
 fi
+dropped=$(comm -23 <(sort <<<"$declared") <(sort <<<"$kept"))
+if [[ -n "$dropped" ]]; then
+  echo "error: the source declares these, and Tamarin did not keep them:" >&2
+  while read -r item; do
+    echo "  $item" >&2
+  done <<<"$dropped"
+  echo "A syntax error in an included file drops the rest of that file." >&2
+  exit 2
+fi
+parsed=$(sed -n 's/^lemma //p' <<<"$kept")
 
 if ((dry_run)); then
   echo "flags: $flags"

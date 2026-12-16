@@ -44,7 +44,10 @@ fn version_negotiation_preserves_v1_v2_and_selects_v3() {
 
 #[test]
 fn v1_host_still_greets_v1_and_routes_chat_streams() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("m1")
+        .tempdir_in("/tmp")
+        .unwrap();
     listen(dir.path(), ECHO, echo);
     let (from_client, to_host) = io::pipe().unwrap();
     let (from_host, to_client) = io::pipe().unwrap();
@@ -75,9 +78,12 @@ fn v1_host_still_greets_v1_and_routes_chat_streams() {
 
 #[test]
 fn v3_bridges_stream_zero_to_daemon_and_routes_chat_and_terminal_streams() {
-    let temp = tempfile::tempdir().unwrap();
-    let daemon_paths = DaemonPaths::from_root(temp.path().join("daemon"));
-    let chat_dir = temp.path().join("chats");
+    let temp = tempfile::Builder::new()
+        .prefix("mx")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let daemon_paths = DaemonPaths::from_root(temp.path().join("d"));
+    let chat_dir = temp.path().join("c");
     std::fs::create_dir_all(&chat_dir).unwrap();
     daemon_paths.ensure_layout().unwrap();
 

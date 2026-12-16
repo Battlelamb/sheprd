@@ -40,6 +40,7 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
     #[error("service manager `{command}` failed (status: {status:?}): {stderr}")]
     ServiceCommand {
         command: &'static str,

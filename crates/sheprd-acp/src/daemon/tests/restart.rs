@@ -9,10 +9,10 @@ use sheprd_daemon::{
 
 #[test]
 fn same_boot_daemon_crash_and_restart_reattaches_live_holders_and_chats_with_zero_loss() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
     let pty = FakePtyLauncher::new();
-    let chat = FakeChatLauncher::new(temp.path().join("chats"));
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
 
     // Start daemon #1 on boot "same-boot-42".
     let daemon1 = start_test_daemon(
@@ -117,10 +117,10 @@ fn same_boot_daemon_crash_and_restart_reattaches_live_holders_and_chats_with_zer
 
 #[test]
 fn graceful_shutdown_stamps_store_fast_without_killing_detached_processes() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = DaemonPaths::from_root(temp.path().join("daemon"));
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
     let pty = FakePtyLauncher::new();
-    let chat = FakeChatLauncher::new(temp.path().join("chats"));
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
     let daemon = start_test_daemon(
         paths.clone(),
         "boot-graceful-1",

@@ -320,7 +320,6 @@ pub(crate) fn render_systemd_unit(exe: &Path) -> String {
     format!(
         "[Unit]\n\
          Description=Sheprd native session daemon\n\
-         After=default.target\n\
          \n\
          [Service]\n\
          Type=simple\n\

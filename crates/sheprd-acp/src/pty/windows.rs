@@ -11,7 +11,7 @@
 mod conpty;
 
 #[cfg(windows)]
-pub(crate) use conpty::{WindowsPtyHost, terminate_pid};
+pub(crate) use conpty::{WindowsPtyHost, terminate_pid_matching_exe};
 
 use std::{
     collections::BTreeMap,
@@ -230,6 +230,17 @@ pub(crate) fn program_display_name(program: &str) -> String {
         .filter(|segment| !segment.is_empty())
         .unwrap_or(program)
         .to_owned()
+}
+
+/// Case-insensitively compares two Windows executable paths, stripping any
+/// extended-length `\\?\` prefix and normalizing separators.
+pub(crate) fn windows_paths_same_executable(actual: &Path, expected: &Path) -> bool {
+    let normalize = |path: &Path| {
+        let raw = path.to_string_lossy();
+        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        stripped.replace('/', "\\").to_ascii_lowercase()
+    };
+    normalize(actual) == normalize(expected)
 }
 
 fn env_sort_key(key: &str) -> Vec<u16> {

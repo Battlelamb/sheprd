@@ -144,32 +144,47 @@ fn volatile_boot_id_creates_and_persists_when_missing_or_corrupt() {
 }
 
 #[test]
-fn volatile_boot_id_converges_when_concurrent_writer_wins_race() {
-    use std::cell::Cell;
+fn volatile_boot_id_locked_serializes_concurrent_callers_to_one_id() {
+    use std::sync::{
+        Arc, Barrier, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
 
-    let read_calls = Cell::new(0usize);
-    let written = std::cell::RefCell::new(String::new());
-    let winner = "550e8400-e29b-41d4-a716-446655440000";
+    let dir = tempfile::tempdir().unwrap();
+    let lock_path = dir.path().join("nested").join("boot_id.lock");
+    let shared_reg: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let threads = 8usize;
+    let barrier = Arc::new(Barrier::new(threads));
 
-    let resolved = resolve_volatile_boot_id(
-        || {
-            let n = read_calls.get();
-            read_calls.set(n + 1);
-            if n == 0 {
-                Ok(None)
-            } else {
-                Ok(Some(winner.to_owned()))
-            }
-        },
-        |value| {
-            *written.borrow_mut() = value.to_owned();
-            Ok(())
-        },
-    )
-    .unwrap();
+    let handles: Vec<_> = (0..threads)
+        .map(|_| {
+            let lock_path = lock_path.clone();
+            let shared_reg = Arc::clone(&shared_reg);
+            let writes = Arc::clone(&writes);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                resolve_volatile_boot_id_locked(
+                    &lock_path,
+                    || Ok(shared_reg.lock().unwrap().clone()),
+                    |value| {
+                        // Small sleep magnifies any missing lock window.
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        writes.fetch_add(1, Ordering::SeqCst);
+                        *shared_reg.lock().unwrap() = Some(value.to_owned());
+                        Ok(())
+                    },
+                )
+                .unwrap()
+            })
+        })
+        .collect();
 
-    assert_ne!(written.borrow().as_str(), winner);
-    assert_eq!(resolved.as_str(), winner);
+    let results: Vec<BootId> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let first = &results[0];
+    assert!(results.iter().all(|id| id == first));
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
 }
 
 #[test]

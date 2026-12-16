@@ -30,6 +30,7 @@ fn in_process_holder_roundtrip_via_pty_holder_client() {
         cwd,
         detach: false,
         env: Vec::new(),
+        restore_banner: Some("--- restored banner ---".to_owned()),
         rows: 24,
         scrollback_dir,
         session_helper: None,
@@ -84,6 +85,7 @@ fn in_process_holder_roundtrip_via_pty_holder_client() {
             }
         }
     }
+    assert!(String::from_utf8_lossy(&sb).contains("--- restored banner ---"));
     assert!(String::from_utf8_lossy(&sb).contains("HELLO_CLIENT_ROUNDTRIP"));
 
     client.shutdown(false).unwrap();

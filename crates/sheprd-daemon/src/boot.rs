@@ -136,8 +136,34 @@ pub const WINDOWS_VOLATILE_ENV_KEY: &str = "Volatile Environment";
 pub const WINDOWS_BOOT_ID_VALUE: &str = "SHEPRD_BOOT_ID";
 
 /// Pure state machine behind Windows `HKCU\Volatile Environment\SHEPRD_BOOT_ID`
+/// resolution, serialized across processes with an exclusive lock file so
+/// concurrent logon-time callers always agree on a single boot ID.
+#[cfg(any(windows, test))]
+pub(crate) fn resolve_volatile_boot_id_locked(
+    lock_path: &std::path::Path,
+    read: impl FnMut() -> Result<Option<String>>,
+    write: impl FnMut(&str) -> Result<()>,
+) -> Result<BootId> {
+    if let Some(parent) = lock_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let lock_file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)?;
+    lock_file.lock()?;
+    let result = resolve_volatile_boot_id(read, write);
+    let _ = lock_file.unlock();
+    result
+}
+
+/// Pure state machine behind Windows `HKCU\Volatile Environment\SHEPRD_BOOT_ID`
 /// resolution (compiled on every platform so Linux/macOS CI exercises all
-/// missing, corrupt, error, and concurrent-writer paths).
+/// missing, corrupt, error, and persistence paths).
 #[cfg(any(windows, test))]
 pub(crate) fn resolve_volatile_boot_id(
     mut read: impl FnMut() -> Result<Option<String>>,
@@ -151,25 +177,25 @@ pub(crate) fn resolve_volatile_boot_id(
 
     let generated = BootId::random();
     write(generated.as_str())?;
-
-    // Re-read once so concurrent processes starting right after Windows logon
-    // converge on the value that won the registry write race.
-    if let Ok(Some(stored)) = read()
-        && let Ok(boot_id) = BootId::new(stored)
-    {
-        return Ok(boot_id);
-    }
     Ok(generated)
 }
 
 #[cfg(windows)]
-fn detect_boot_id() -> Result<BootId> {
-    boot_id_in(windows_registry::CURRENT_USER)
+fn boot_id_lock_path() -> std::path::PathBuf {
+    crate::paths::daemon_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("boot_id.lock")
 }
 
 #[cfg(windows)]
-fn boot_id_in(root: &windows_registry::Key) -> Result<BootId> {
-    resolve_volatile_boot_id(
+fn detect_boot_id() -> Result<BootId> {
+    boot_id_in(windows_registry::CURRENT_USER, &boot_id_lock_path())
+}
+
+#[cfg(windows)]
+fn boot_id_in(root: &windows_registry::Key, lock_path: &std::path::Path) -> Result<BootId> {
+    resolve_volatile_boot_id_locked(
+        lock_path,
         || match root
             .open(WINDOWS_VOLATILE_ENV_KEY)
             .and_then(|key| key.get_string(WINDOWS_BOOT_ID_VALUE))

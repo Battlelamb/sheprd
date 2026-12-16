@@ -17,6 +17,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
     let mut rows = DEFAULT_ROWS;
     let mut detach = true;
     let mut env = Vec::new();
+    let mut restore_banner: Option<String> = None;
     let mut argv = Vec::new();
 
     while let Some(arg) = args.next() {
@@ -73,6 +74,9 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
                 }
                 env.push((key.to_owned(), value.to_owned()));
             }
+            Some("--restore-banner") => {
+                restore_banner = Some(utf8(args.next(), "--restore-banner")?);
+            }
             Some("--no-detach") => detach = false,
             Some("--") => {
                 for item in args.by_ref() {
@@ -92,6 +96,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
         cwd,
         detach,
         env,
+        restore_banner,
         rows,
         scrollback_dir,
         socket_path,

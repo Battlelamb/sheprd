@@ -32,7 +32,8 @@ use windows_sys::Win32::{
             CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
             EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
             LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-            PROCESS_INFORMATION, PROCESS_TERMINATE, STARTUPINFOEXW, TerminateProcess,
+            PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            QueryFullProcessImageNameW, STARTUPINFOEXW, TerminateProcess,
             UpdateProcThreadAttribute, WaitForSingleObject,
         },
     },
@@ -355,14 +356,18 @@ impl PtyHost for WindowsPtyHost {
 
     fn kill(&mut self) -> Result<()> {
         let term_res = self.terminate_child(137);
-        // Closing the pseudo-console also delivers `CTRL_CLOSE_EVENT` to any
-        // descendant console processes still attached to this ConPTY.
-        let closed = self
+        // Closing ConPTY delivers `CTRL_CLOSE_EVENT` to attached descendants,
+        // but `ClosePseudoConsole` waits for the output pipe to drain. Close it
+        // off the caller's event-loop thread so a full `EVENT_QUEUE` never
+        // deadlocks the reader thread against `ClosePseudoConsole`.
+        if let Some(closed) = self
             .pseudo_console
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        drop(closed);
+            .take()
+        {
+            close_pseudoconsole_async(closed);
+        }
         term_res
     }
 
@@ -415,20 +420,61 @@ impl PtyHost for WindowsPtyHost {
     }
 }
 
-/// Best-effort termination of an unrelated Windows process by PID (used by the
-/// daemon to stop an archived/deleted detached chat worker).
-pub(crate) fn terminate_pid(pid: u32) {
-    // SAFETY: `OpenProcess` with `PROCESS_TERMINATE` returns either null or a
-    // valid handle that we immediately wrap in `OwnedHandle`.
-    let raw = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+/// Terminates a Windows process by PID only if its executable image matches
+/// `expected_exe`, guarding against OS PID reuse after a worker dies.
+pub(crate) fn terminate_pid_matching_exe(pid: u32, expected_exe: &std::path::Path) {
+    // SAFETY: `OpenProcess` returns either null or a valid handle that we
+    // immediately wrap in `OwnedHandle`.
+    let raw = unsafe {
+        OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            pid,
+        )
+    };
     if raw.is_null() || raw == INVALID_HANDLE_VALUE {
         return;
     }
     // SAFETY: `raw` is a non-null, valid process handle returned by `OpenProcess`.
     let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
-    // SAFETY: `handle` is owned and opened with `PROCESS_TERMINATE`.
+    let Some(actual_exe) = query_process_image_path(&handle) else {
+        return;
+    };
+    if !super::windows_paths_same_executable(&actual_exe, expected_exe) {
+        return;
+    }
+    // SAFETY: `handle` is owned, opened with `PROCESS_TERMINATE`, and verified
+    // to match `expected_exe`.
     unsafe {
         let _ = TerminateProcess(handle.as_raw_handle(), 1);
+    }
+}
+
+fn query_process_image_path(handle: &OwnedHandle) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    let mut buf = vec![0u16; 4096];
+    let mut len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
+    // SAFETY: `handle` is valid with `PROCESS_QUERY_LIMITED_INFORMATION` and
+    // `buf` has capacity `len` UTF-16 units.
+    let ok = unsafe {
+        QueryFullProcessImageNameW(handle.as_raw_handle(), 0, buf.as_mut_ptr(), &mut len)
+    };
+    if ok == 0 || len == 0 {
+        return None;
+    }
+    let slice = buf.get(..len as usize)?;
+    Some(PathBuf::from(OsString::from_wide(slice)))
+}
+
+fn close_pseudoconsole_async(pc: PseudoConsole) {
+    if std::thread::Builder::new()
+        .name("conpty-close".to_owned())
+        .spawn(move || drop(pc))
+        .is_err()
+    {
+        // Thread creation failed; best-effort inline teardown.
     }
 }
 

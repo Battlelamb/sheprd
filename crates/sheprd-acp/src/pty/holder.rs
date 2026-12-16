@@ -72,6 +72,9 @@ pub(crate) struct HolderConfig {
     /// Detach into a fresh OS session on startup (true for normal `pty-holder` runs).
     pub detach: bool,
     pub env: Vec<(String, String)>,
+    /// Optional dim restore divider written into the scrollback ring-log when
+    /// reviving a terminal after reboot or crash recovery.
+    pub restore_banner: Option<String>,
     pub rows: u16,
     pub scrollback_dir: PathBuf,
     pub session_helper: Option<PathBuf>,
@@ -128,7 +131,15 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let (cols, rows) = normalize_dimensions(config.cols, config.rows);
     prepare_socket_path(&config.socket_path)?;
 
-    let ring_log = RingLog::open(&config.scrollback_dir)?;
+    let mut ring_log = RingLog::open(&config.scrollback_dir)?;
+    if let Some(banner) = config.restore_banner.as_deref().filter(|b| !b.is_empty()) {
+        let mut line = banner.as_bytes().to_vec();
+        if !line.ends_with(b"\n") {
+            line.extend_from_slice(b"\r\n");
+        }
+        let _ = ring_log.append(&line);
+        let _ = ring_log.flush();
+    }
     let osc_token = generate_osc7577_token();
 
     // Spawn the PTY child BEFORE blocking SIGTERM/SIGHUP so the child shell

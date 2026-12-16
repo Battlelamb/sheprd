@@ -118,12 +118,11 @@ impl ChatLauncher for ProcessChatLauncher {
             command.arg("--acp");
         }
         if let Some(session_id) = &spec.resume_session_id {
-            command
-                .arg("--resume")
-                .arg(session_id)
-                .arg("--thread")
-                .arg(spec.thread_id.to_string());
+            command.arg("--resume").arg(session_id);
         }
+        // Always bind the worker to the daemon's chosen `ThreadId` so fresh,
+        // resumed, and handoff-fallback chats write to the same transcript.
+        command.arg("--thread").arg(spec.thread_id.to_string());
         command.arg(spec.agent.name());
 
         let child = spawn_detached(&mut command).map_err(|source| Error::ChatLaunch { source })?;
@@ -158,18 +157,68 @@ impl ChatLauncher for ProcessChatLauncher {
         }
     }
 
-    fn stop_worker(&self, pid: Option<u32>, _endpoint_id: &EndpointId) {
+    fn stop_worker(&self, pid: Option<u32>, endpoint_id: &EndpointId) {
+        let Some(pid) = pid else {
+            return;
+        };
+        // Never kill a potentially reused PID unless the worker's own private
+        // endpoint is still live AND the process image still matches our binary.
+        let Some(address) = self.socket_path(endpoint_id) else {
+            return;
+        };
+        if Connection::connect(&address, Duration::from_millis(200)).is_err() {
+            return;
+        }
+        let Ok(expected_exe) = std::env::current_exe() else {
+            return;
+        };
         #[cfg(unix)]
-        if let Some(pid) = pid {
+        if unix_pid_matches_exe(pid, &expected_exe) {
             let _ = super::lock::send_sigterm(pid);
         }
         #[cfg(windows)]
-        if let Some(pid) = pid {
-            crate::pty::windows::terminate_pid(pid);
-        }
+        crate::pty::windows::terminate_pid_matching_exe(pid, &expected_exe);
         #[cfg(not(any(unix, windows)))]
-        let _ = pid;
+        let _ = (pid, expected_exe);
     }
+}
+
+#[cfg(target_os = "linux")]
+fn unix_pid_matches_exe(pid: u32, expected_exe: &Path) -> bool {
+    let Ok(actual) = std::fs::canonicalize(format!("/proc/{pid}/exe")) else {
+        return false;
+    };
+    let Ok(expected) = std::fs::canonicalize(expected_exe) else {
+        return false;
+    };
+    actual == expected
+}
+
+#[cfg(target_os = "macos")]
+fn unix_pid_matches_exe(pid: u32, expected_exe: &Path) -> bool {
+    use sysinfo::{Pid as SysPid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let sys_pid = SysPid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[sys_pid]),
+        false,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    let Some(actual) = system.process(sys_pid).and_then(|p| p.exe()) else {
+        return false;
+    };
+    let Ok(actual) = std::fs::canonicalize(actual) else {
+        return false;
+    };
+    let Ok(expected) = std::fs::canonicalize(expected_exe) else {
+        return false;
+    };
+    actual == expected
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn unix_pid_matches_exe(_pid: u32, _expected_exe: &Path) -> bool {
+    false
 }
 
 fn wait_for_chat_socket(address: &Path, timeout: Duration) -> Result<Connection> {

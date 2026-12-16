@@ -193,9 +193,9 @@ if [[ -z "${__SHEPRD_SHELL_INIT:-}" ]]; then
     }
 
     __sheprd_precmd() {
-        local status=$?
+        local exit_code=$?
         if (( __SHEPRD_PROMPT_SEEN )); then
-            print -Pn "\e]133;D;${status}\a"
+            print -Pn "\e]133;D;${exit_code}\a"
         else
             __SHEPRD_PROMPT_SEEN=1
         fi
@@ -312,5 +312,13 @@ mod tests {
         assert!(bash.contains("cygpath -m"));
         assert!(bash.contains("PROMPT_COMMAND"));
         assert!(bash.contains("__SHEPRD_SHELL_INIT"));
+    }
+
+    #[test]
+    fn zsh_snippet_avoids_readonly_status_parameter() {
+        let zsh = render(ShellKind::Zsh);
+        assert!(!zsh.contains("local status="));
+        assert!(zsh.contains("local exit_code=$?"));
+        assert!(zsh.contains("133;D;${exit_code}"));
     }
 }

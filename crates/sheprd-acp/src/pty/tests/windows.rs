@@ -231,4 +231,13 @@ fn pipe_eof_and_program_display_name_helpers() {
         "pwsh.exe"
     );
     assert_eq!(program_display_name("cmd.exe"), "cmd.exe");
+
+    assert!(crate::pty::windows::windows_paths_same_executable(
+        Path::new(r"\\?\C:\Program Files\Sheprd\sheprd-acp.exe"),
+        Path::new(r"c:/program files/sheprd/SHEPRD-ACP.EXE"),
+    ));
+    assert!(!crate::pty::windows::windows_paths_same_executable(
+        Path::new(r"C:\Program Files\Editor\code.exe"),
+        Path::new(r"C:\Program Files\Sheprd\sheprd-acp.exe"),
+    ));
 }

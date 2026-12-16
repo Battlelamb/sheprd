@@ -38,6 +38,8 @@ const CHAT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const CHAT_WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
 const SESSION_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
+static NEXT_CHAT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Launch specification for a detached `sheprd-acp` chat worker.
 #[derive(Clone, Debug)]
 pub(crate) struct SpawnChatSpec {
@@ -103,17 +105,15 @@ impl ChatStateUpdate {
 #[derive(Clone, Debug)]
 pub(crate) enum ChatEvent {
     State {
-        observer_id: u64,
+        connection_id: u64,
         update: Box<ChatStateUpdate>,
     },
     Disconnected {
         thread_id: ThreadId,
-        observer_id: u64,
+        connection_id: u64,
         clean_detach: bool,
     },
 }
-
-static NEXT_CHAT_OBSERVER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Abstraction for spawning, probing, and explicitly stopping detached chat workers.
 pub(crate) trait ChatLauncher: Send + Sync {
@@ -275,12 +275,13 @@ fn wait_for_chat_socket(address: &Path, timeout: Duration) -> Result<Connection>
 
 /// Live observer + command handle attached to one detached chat worker.
 pub(crate) struct ChatWorkerHandle {
-    observer_id: u64,
+    pub connection_id: u64,
     pub pid: Option<u32>,
     writer: Mutex<BufWriter<Writer>>,
     closer: Closer,
     detached_cleanly: Arc<AtomicBool>,
     confirmed_session_id: Arc<Mutex<Option<String>>>,
+    current_run_state: Arc<Mutex<RunState>>,
 }
 
 /// Staged observer returned by [`ChatWorkerHandle::connect_and_snapshot`].
@@ -289,19 +290,20 @@ pub(crate) struct ChatWorkerHandle {
 /// is called, guaranteeing the daemon registers the chat record and applies
 /// `initial_state` BEFORE any subsequent live `Change` frames are processed.
 pub(crate) struct ChatObserver {
-    observer_id: u64,
     thread_id: ThreadId,
+    connection_id: u64,
     reader: BufReader<Reader>,
     tracker: WorkerTracker,
     detached_cleanly: Arc<AtomicBool>,
     confirmed_session_id: Arc<Mutex<Option<String>>>,
+    current_run_state: Arc<Mutex<RunState>>,
 }
 
 impl ChatObserver {
     /// Spawns the background observer thread forwarding live worker updates to `events`.
     pub(crate) fn start(mut self, events: Sender<ChatEvent>) -> Result<()> {
-        let observer_id = self.observer_id;
         let thread_id = self.thread_id;
+        let connection_id = self.connection_id;
         thread::Builder::new()
             .name(format!("daemon-chat-{thread_id}"))
             .spawn(move || {
@@ -314,16 +316,33 @@ impl ChatObserver {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             *guard = Some(sid.clone());
                         }
+                        {
+                            let mut state = self
+                                .current_run_state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            *state = update.run_state;
+                        }
                         let _ = events.send(ChatEvent::State {
-                            observer_id,
+                            connection_id,
                             update: Box::new(update),
                         });
                     }
                 }
+                let clean_detach = self.detached_cleanly.load(Ordering::Acquire);
+                if !clean_detach {
+                    let mut state = self
+                        .current_run_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if !matches!(*state, RunState::Exited | RunState::Crashed) {
+                        *state = RunState::Lost;
+                    }
+                }
                 let _ = events.send(ChatEvent::Disconnected {
                     thread_id,
-                    observer_id,
-                    clean_detach: self.detached_cleanly.load(Ordering::Acquire),
+                    connection_id,
+                    clean_detach,
                 });
             })?;
         Ok(())
@@ -454,24 +473,27 @@ impl ChatWorkerHandle {
         reader.get_mut().set_timeout(None)?;
         let initial_state = tracker.snapshot_update(None);
 
-        let observer_id = NEXT_CHAT_OBSERVER_ID.fetch_add(1, Ordering::Relaxed);
+        let connection_id = NEXT_CHAT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
         let detached_cleanly = Arc::new(AtomicBool::new(false));
         let confirmed_session_id = Arc::new(Mutex::new(initial_state.session_id.clone()));
+        let current_run_state = Arc::new(Mutex::new(initial_state.run_state));
         let handle = Arc::new(Self {
-            observer_id,
+            connection_id,
             pid: attached.pid,
             writer: Mutex::new(writer),
             closer: closer.try_clone()?,
             detached_cleanly: Arc::clone(&detached_cleanly),
             confirmed_session_id: Arc::clone(&confirmed_session_id),
+            current_run_state: Arc::clone(&current_run_state),
         });
         let observer = ChatObserver {
-            observer_id,
             thread_id,
+            connection_id,
             reader,
             tracker,
             detached_cleanly,
             confirmed_session_id,
+            current_run_state,
         };
 
         Ok(HandshakenChat {
@@ -482,16 +504,20 @@ impl ChatWorkerHandle {
         })
     }
 
-    pub(crate) fn observer_id(&self) -> u64 {
-        self.observer_id
-    }
-
     /// Returns the most recent session ID explicitly confirmed by this worker.
     pub(crate) fn confirmed_session_id(&self) -> Option<String> {
         self.confirmed_session_id
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Returns the most recent run state observed from this worker.
+    pub(crate) fn run_state(&self) -> RunState {
+        *self
+            .current_run_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn send_command(&self, command: Command) -> Result<CommandId> {

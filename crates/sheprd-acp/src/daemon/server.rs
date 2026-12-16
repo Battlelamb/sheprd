@@ -12,17 +12,16 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crossbeam_channel::{Receiver, Sender, bounded};
+use crossbeam_channel::{Sender, bounded};
 use sheprd_client::private_endpoint::{Connection, Listener, release};
 use sheprd_daemon::{
     boot::BootId,
-    holder_protocol::ResumeReport,
     paths::{DaemonInfo, DaemonPaths},
     protocol::{
         ChatRecord, ClientFrame, CommandId, EndpointId, Event, EventKind,
-        REVISION as PROTOCOL_REVISION, Reply, RevivalStatus, RunState, ServerFrame, ShutdownKind,
-        TerminalId, TerminalRecord, ThreadId, VERSION as PROTOCOL_VERSION, Welcome, read_frame,
-        write_frame, write_frame_buffered,
+        REVISION as PROTOCOL_REVISION, Reply, RevivalStatus, ServerFrame, ShutdownKind, TerminalId,
+        TerminalRecord, ThreadId, VERSION as PROTOCOL_VERSION, Welcome, read_frame, write_frame,
+        write_frame_buffered,
     },
     store::Store,
 };
@@ -34,6 +33,7 @@ use super::{
     lock::{DaemonLock, remove_info, write_info},
     pty::{HolderEvent, HolderHandle, PtyLauncher},
     revival::{RevivalConfig, run_startup_revival},
+    supervisor::spawn_supervisor,
 };
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -474,6 +474,19 @@ impl DaemonHandle {
             let _ = store.clear_shutdown_marker();
         }
         store.set_boot_id(&config.boot_id)?;
+        // Scrub stale pre-reboot PIDs before accepting any RPCs so DeleteChat
+        // or ListState can never observe or signal a recycled PID from an
+        // earlier boot (even while revival waits on network readiness).
+        for mut chat in store.chats_from_other_boot(&config.boot_id)? {
+            if chat.worker_pid.take().is_some() {
+                let _ = store.upsert_chat(&chat);
+            }
+        }
+        for mut term in store.terminals_from_other_boot(&config.boot_id)? {
+            if term.holder_pid.take().is_some() {
+                let _ = store.upsert_terminal(&term);
+            }
+        }
         let initial_seq = store.event_seq()?;
 
         let socket_path = config.paths.daemon_socket_path()?;
@@ -690,7 +703,12 @@ fn serve_client(connection: Connection, daemon: Arc<SharedDaemon>) -> Result<()>
 
     let (sub_id, welcome_seq, event_rx) = {
         let mut state = daemon.lock_state();
-        state.events.subscribe(hello.after_seq)
+        match state.events.subscribe(hello.after_seq) {
+            Ok(subscription) => subscription,
+            // Reject expired or out-of-range `after_seq` cursors before Welcome
+            // so clients know they must reconnect without a cursor and run ListState.
+            Err(_) => return Ok(()),
+        }
     };
 
     let welcome = ServerFrame::Welcome(Welcome {
@@ -751,201 +769,6 @@ fn serve_client(connection: Connection, daemon: Arc<SharedDaemon>) -> Result<()>
     closer.close();
     let _ = writer_thread.join();
     Ok(())
-}
-
-fn spawn_supervisor(
-    daemon: Arc<SharedDaemon>,
-    holder_rx: Receiver<HolderEvent>,
-    chat_rx: Receiver<ChatEvent>,
-) -> Result<JoinHandle<()>> {
-    Ok(thread::Builder::new()
-        .name("daemon-supervisor".to_owned())
-        .spawn(move || {
-            let tick = crossbeam_channel::tick(Duration::from_millis(50));
-            loop {
-                if daemon.is_shutting_down() {
-                    break;
-                }
-                crossbeam_channel::select! {
-                    recv(holder_rx) -> msg => match msg {
-                        Ok(event) => handle_holder_event(&daemon, event),
-                        Err(_) => break,
-                    },
-                    recv(chat_rx) -> msg => match msg {
-                        Ok(event) => handle_chat_event(&daemon, event),
-                        Err(_) => break,
-                    },
-                    recv(tick) -> _ => {}
-                }
-            }
-        })?)
-}
-
-fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
-    let mut state = daemon.lock_state();
-    match event {
-        HolderEvent::Meta {
-            id,
-            observer_id,
-            meta,
-        } => {
-            if state
-                .holders
-                .get(&id)
-                .is_none_or(|handle| handle.observer_id() != observer_id)
-            {
-                return;
-            }
-            if let Ok(Some(mut record)) = state.store.get_terminal(&id)
-                && !record.closed
-            {
-                if let Some(cwd) = meta.cwd {
-                    record.cwd = cwd;
-                }
-                if let Some(title) = meta.title {
-                    record.title = Some(title);
-                }
-                if let Some(report) = meta.osc7577 {
-                    record.osc7577 = match report {
-                        ResumeReport::Set(cmd) => Some(cmd),
-                        ResumeReport::Clear { .. } => None,
-                    };
-                }
-                record.updated_at = now_unix_ms();
-                let _ = state.store.upsert_terminal(&record);
-                let ev = state
-                    .events
-                    .publish(EventKind::TerminalUpserted(Box::new(record)));
-                let _ = state.store.set_event_seq(ev.seq);
-            }
-        }
-        HolderEvent::Exited {
-            id,
-            observer_id,
-            code,
-            signal,
-        } => {
-            if state
-                .holders
-                .get(&id)
-                .is_none_or(|handle| handle.observer_id() != observer_id)
-            {
-                return;
-            }
-            state.holders.remove(&id);
-            if let Ok(Some(mut record)) = state.store.get_terminal(&id)
-                && !record.closed
-            {
-                record.run_state = RunState::Exited;
-                record.exit_code = code.or_else(|| signal.map(|s| 128 + s));
-                record.holder_pid = None;
-                record.updated_at = now_unix_ms();
-                let _ = state.store.upsert_terminal(&record);
-                let ev = state
-                    .events
-                    .publish(EventKind::TerminalUpserted(Box::new(record)));
-                let _ = state.store.set_event_seq(ev.seq);
-            }
-        }
-        HolderEvent::Disconnected {
-            id,
-            observer_id,
-            clean_detach,
-        } => {
-            if state
-                .holders
-                .get(&id)
-                .is_none_or(|handle| handle.observer_id() != observer_id)
-            {
-                return;
-            }
-            state.holders.remove(&id);
-            if !clean_detach
-                && !daemon.is_shutting_down()
-                && let Ok(Some(mut record)) = state.store.get_terminal(&id)
-                && !record.closed
-                && record.run_state == RunState::Running
-            {
-                record.run_state = RunState::Crashed;
-                record.holder_pid = None;
-                record.updated_at = now_unix_ms();
-                let _ = state.store.upsert_terminal(&record);
-                let ev = state
-                    .events
-                    .publish(EventKind::TerminalUpserted(Box::new(record)));
-                let _ = state.store.set_event_seq(ev.seq);
-            }
-        }
-    }
-}
-
-fn handle_chat_event(daemon: &SharedDaemon, event: ChatEvent) {
-    let mut state = daemon.lock_state();
-    match event {
-        ChatEvent::State {
-            observer_id,
-            update,
-        } => {
-            if state
-                .chats
-                .get(&update.thread_id)
-                .is_none_or(|handle| handle.observer_id() != observer_id)
-            {
-                return;
-            }
-            if let Some(turn_id) = &update.new_user_turn_id {
-                let _ = state.store.reset_auto_resume_for_new_turn(
-                    &update.thread_id,
-                    Some(turn_id),
-                    now_unix_ms(),
-                );
-            }
-            if let Ok(Some(mut record)) = state.store.get_chat(&update.thread_id)
-                && !record.archived
-            {
-                update.apply_to(&mut record);
-                record.updated_at = now_unix_ms();
-                let _ = state.store.upsert_chat(&record);
-                let ev = state
-                    .events
-                    .publish(EventKind::ChatUpserted(Box::new(record)));
-                let _ = state.store.set_event_seq(ev.seq);
-            }
-        }
-        ChatEvent::Disconnected {
-            thread_id,
-            observer_id,
-            clean_detach,
-        } => {
-            // Only remove and act on disconnects from the currently registered
-            // observer so a stale detached observer (e.g. after ArchiveChat +
-            // WakeChat) can never evict the newly attached handle.
-            if state
-                .chats
-                .get(&thread_id)
-                .is_none_or(|handle| handle.observer_id() != observer_id)
-            {
-                return;
-            }
-            state.chats.remove(&thread_id);
-            if !clean_detach
-                && !daemon.is_shutting_down()
-                && let Ok(Some(mut record)) = state.store.get_chat(&thread_id)
-                && !record.archived
-            {
-                record.worker_pid = None;
-                if matches!(record.run_state, RunState::Working | RunState::Resuming) {
-                    record.run_state = RunState::Crashed;
-                }
-                record.updated_at = now_unix_ms();
-                let _ = state.store.upsert_chat(&record);
-                let ev = state
-                    .events
-                    .publish(EventKind::ChatUpserted(Box::new(record)));
-                let _ = state.store.set_event_seq(ev.seq);
-            }
-        }
-    }
 }
 
 #[cfg(unix)]

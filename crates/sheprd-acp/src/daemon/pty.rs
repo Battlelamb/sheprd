@@ -30,6 +30,8 @@ const HOLDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const HOLDER_HELLO_TIMEOUT: Duration = Duration::from_secs(3);
 const HOLDER_SCROLLBACK_TIMEOUT: Duration = Duration::from_secs(5);
 
+static NEXT_HOLDER_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Specification for launching one detached `pty-holder` process.
 #[derive(Clone, Debug)]
 pub(crate) struct SpawnPtySpec {
@@ -77,23 +79,21 @@ impl AttachedHolder {
 pub(crate) enum HolderEvent {
     Meta {
         id: TerminalId,
-        observer_id: u64,
+        connection_id: u64,
         meta: Box<TerminalMetaUpdate>,
     },
     Exited {
         id: TerminalId,
-        observer_id: u64,
+        connection_id: u64,
         code: Option<i32>,
         signal: Option<i32>,
     },
     Disconnected {
         id: TerminalId,
-        observer_id: u64,
+        connection_id: u64,
         clean_detach: bool,
     },
 }
-
-static NEXT_HOLDER_OBSERVER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Abstraction for launching or reattaching to detached PTY holders.
 ///
@@ -206,7 +206,7 @@ type ScrollbackWaiter = Arc<Mutex<Option<Sender<Result<Vec<u8>>>>>>;
 
 /// Live client handle to one detached `pty-holder`.
 pub(crate) struct HolderHandle {
-    observer_id: u64,
+    pub connection_id: u64,
     writer: Mutex<BufWriter<Writer>>,
     closer: Closer,
     detached_cleanly: Arc<AtomicBool>,
@@ -220,7 +220,7 @@ pub(crate) struct HolderHandle {
 /// the [`HolderHandle`] BEFORE any `Meta`, `Exited`, or `Disconnected` events
 /// can reach the supervisor loop.
 pub(crate) struct HolderObserver {
-    observer_id: u64,
+    connection_id: u64,
     terminal_id: TerminalId,
     reader: BufReader<sheprd_client::private_endpoint::Reader>,
     detached_cleanly: Arc<AtomicBool>,
@@ -231,7 +231,7 @@ impl HolderObserver {
     /// Spawns the background reader thread forwarding metadata and exit events
     /// to `events`.
     pub(crate) fn start(mut self, events: Sender<HolderEvent>) -> Result<()> {
-        let observer_id = self.observer_id;
+        let connection_id = self.connection_id;
         let terminal_id = self.terminal_id;
         let detached_cleanly = self.detached_cleanly;
         let pending_scrollback = self.pending_scrollback;
@@ -245,14 +245,14 @@ impl HolderObserver {
                         HolderToDaemon::Meta(meta) => {
                             let _ = events.send(HolderEvent::Meta {
                                 id: terminal_id.clone(),
-                                observer_id,
+                                connection_id,
                                 meta,
                             });
                         }
                         HolderToDaemon::Exited { code, signal } => {
                             let _ = events.send(HolderEvent::Exited {
                                 id: terminal_id.clone(),
-                                observer_id,
+                                connection_id,
                                 code,
                                 signal,
                             });
@@ -287,7 +287,7 @@ impl HolderObserver {
                 }
                 let _ = events.send(HolderEvent::Disconnected {
                     id: terminal_id,
-                    observer_id,
+                    connection_id,
                     clean_detach: detached_cleanly.load(Ordering::Acquire),
                 });
             })?;
@@ -296,10 +296,6 @@ impl HolderObserver {
 }
 
 impl HolderHandle {
-    pub(crate) fn observer_id(&self) -> u64 {
-        self.observer_id
-    }
-
     /// Prepares a [`HolderHandle`] and staged [`HolderObserver`] for `attached`
     /// without starting the reader thread yet. Callers must register the
     /// terminal record and handle first, then call [`HolderObserver::start`].
@@ -310,18 +306,18 @@ impl HolderHandle {
             writer,
             closer,
         } = attached;
-        let observer_id = NEXT_HOLDER_OBSERVER_ID.fetch_add(1, Ordering::Relaxed);
+        let connection_id = NEXT_HOLDER_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
         let detached_cleanly = Arc::new(AtomicBool::new(false));
         let pending_scrollback: ScrollbackWaiter = Arc::new(Mutex::new(None));
         let handle = Arc::new(Self {
-            observer_id,
+            connection_id,
             writer: Mutex::new(writer),
             closer: closer.try_clone()?,
             detached_cleanly: Arc::clone(&detached_cleanly),
             pending_scrollback: Arc::clone(&pending_scrollback),
         });
         let observer = HolderObserver {
-            observer_id,
+            connection_id,
             terminal_id: hello.terminal_id,
             reader,
             detached_cleanly,

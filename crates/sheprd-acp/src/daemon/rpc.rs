@@ -1,8 +1,9 @@
 //! Stream 0 RPC dispatch with strict idempotency via SQLite `command_receipts`
 //! and in-flight command deduplication across concurrent retries.
 
-use std::{result::Result as StdResult, sync::Arc};
+use std::{collections::BTreeMap, result::Result as StdResult, sync::Arc};
 
+use serde::{Deserialize, Serialize};
 use sheprd_daemon::{
     protocol::{
         Agent, BootPolicy, ChatRecord, CommandId, DaemonInfoSnapshot, Edit, EndpointId, EventKind,
@@ -11,6 +12,7 @@ use sheprd_daemon::{
         VERSION as PROTOCOL_VERSION,
     },
     scrollback::{RingLog, sanitize_replay},
+    store::Store,
 };
 
 use super::{
@@ -20,6 +22,23 @@ use super::{
 };
 
 const DEFAULT_CAPTURE_BYTES: usize = 256 * 1024;
+const META_PENDING_CREATES: &str = "pending_creates";
+const MAX_PENDING_CREATES: usize = 256;
+
+/// Durable pre-launch claim persisted in SQLite `meta` before spawning a
+/// detached chat worker or PTY holder so crash-and-retry of the same
+/// [`CommandId`] reuses the original IDs instead of spawning a duplicate.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PendingCreate {
+    Chat {
+        thread_id: ThreadId,
+        endpoint_id: EndpointId,
+    },
+    Terminal {
+        terminal_id: TerminalId,
+    },
+}
 
 /// Ensures an in-flight command claim is always released and waiters notified,
 /// even if execution exits unexpectedly.
@@ -35,6 +54,7 @@ impl<'a> InFlightGuard<'a> {
         {
             let mut state = self.daemon.lock_state();
             let _ = state.store.record_receipt(&reply, now_unix_ms());
+            clear_pending_create(&state.store, self.id);
             state.in_flight.remove(&self.id);
         }
         self.slot.finish(Some(reply.clone()));
@@ -96,7 +116,7 @@ impl SharedDaemon {
             None
         };
 
-        let (result, trigger_upgrade_drain) = self.execute_op(&request.op);
+        let (result, trigger_upgrade_drain) = self.execute_op(request.id, &request.op);
         let seq = {
             let state = self.lock_state();
             state.events.current_seq()
@@ -119,7 +139,7 @@ impl SharedDaemon {
         reply
     }
 
-    fn execute_op(&self, op: &Op) -> (StdResult<ReplyBody, RpcError>, bool) {
+    fn execute_op(&self, command_id: CommandId, op: &Op) -> (StdResult<ReplyBody, RpcError>, bool) {
         match op {
             Op::Ping => (Ok(ReplyBody::Pong), false),
             Op::Info => (self.op_info(), false),
@@ -136,6 +156,7 @@ impl SharedDaemon {
                 label,
             } => (
                 self.op_spawn_terminal(
+                    command_id,
                     workspace_id.clone(),
                     cwd.clone(),
                     argv.clone(),
@@ -176,6 +197,7 @@ impl SharedDaemon {
                 title,
             } => (
                 self.op_create_chat(
+                    command_id,
                     workspace_id.clone(),
                     cwd.clone(),
                     *agent,
@@ -271,6 +293,7 @@ impl SharedDaemon {
     #[allow(clippy::too_many_arguments)]
     fn op_spawn_terminal(
         &self,
+        command_id: CommandId,
         workspace_id: Option<String>,
         cwd: String,
         argv: Vec<String>,
@@ -286,8 +309,19 @@ impl SharedDaemon {
                 "cwd must be non-empty and cols/rows must be > 0",
             ));
         }
-        let terminal_id = TerminalId::new(format!("t-{}", uuid::Uuid::new_v4().simple()))
-            .map_err(internal_err)?;
+        let (terminal_id, recovered_claim, existing) = {
+            let state = self.lock_state();
+            let (id, recovered) = claim_pending_terminal(&state.store, command_id)?;
+            let existing = if recovered {
+                state.store.get_terminal(&id).map_err(internal_err)?
+            } else {
+                None
+            };
+            (id, recovered, existing)
+        };
+        if let Some(record) = existing {
+            return Ok(ReplyBody::Terminal(Box::new(record)));
+        }
         let socket_path = self
             .paths
             .pty_socket_path(&terminal_id)
@@ -298,7 +332,7 @@ impl SharedDaemon {
             .map_err(internal_err)?;
         let spec = SpawnPtySpec {
             terminal_id: terminal_id.clone(),
-            socket_path,
+            socket_path: socket_path.clone(),
             scrollback_dir,
             boot_id: self.boot_id.clone(),
             cwd: cwd.clone(),
@@ -308,10 +342,15 @@ impl SharedDaemon {
             rows,
             restore_banner: None,
         };
-        let attached = self
-            .pty_launcher
-            .spawn(&spec)
-            .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
+        let attached = if recovered_claim
+            && let Ok(Some(live)) = self.pty_launcher.probe_and_attach(&socket_path)
+        {
+            live
+        } else {
+            self.pty_launcher
+                .spawn(&spec)
+                .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?
+        };
         let holder_pid = attached.hello.pid;
         let (handle, observer) = HolderHandle::prepare(attached)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
@@ -341,7 +380,7 @@ impl SharedDaemon {
             if state
                 .holders
                 .get(&record.id)
-                .is_some_and(|current| current.observer_id() == handle.observer_id())
+                .is_some_and(|current| current.connection_id == handle.connection_id)
             {
                 state.holders.remove(&record.id);
             }
@@ -518,6 +557,7 @@ impl SharedDaemon {
     #[allow(clippy::too_many_arguments)]
     fn op_create_chat(
         &self,
+        command_id: CommandId,
         workspace_id: Option<String>,
         cwd: String,
         agent: Agent,
@@ -533,8 +573,20 @@ impl SharedDaemon {
                 "cwd must be non-empty",
             ));
         }
-        let thread_id = ThreadId::random();
-        let endpoint_id = EndpointId::random();
+        let (thread_id, endpoint_id, recovered_claim) = {
+            let state = self.lock_state();
+            claim_pending_chat(&state.store, command_id)?
+        };
+        let _launch_guard = self.claim_chat_launch(thread_id);
+        if recovered_claim {
+            let existing = {
+                let state = self.lock_state();
+                state.store.get_chat(&thread_id).map_err(internal_err)?
+            };
+            if let Some(record) = existing {
+                return Ok(ReplyBody::Chat(Box::new(record)));
+            }
+        }
         let spec = SpawnChatSpec {
             thread_id,
             endpoint_id: endpoint_id.clone(),
@@ -544,16 +596,27 @@ impl SharedDaemon {
             resume_session_id: None,
             title: title.clone(),
         };
-        let attached = self
-            .chat_launcher
-            .spawn(&spec)
-            .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
+        let (attached, reattached) = if recovered_claim
+            && let Ok(Some(live)) = self.chat_launcher.probe_and_attach(&endpoint_id)
+        {
+            (live, true)
+        } else {
+            let spawned = self
+                .chat_launcher
+                .spawn(&spec)
+                .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
+            (spawned, false)
+        };
         let pid = attached.pid;
         let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false, None)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
-        handshaken
-            .handle
-            .apply_initial_settings(auto_accept, mode.as_deref(), model.as_deref());
+        if !reattached {
+            handshaken.handle.apply_initial_settings(
+                auto_accept,
+                mode.as_deref(),
+                model.as_deref(),
+            );
+        }
 
         let mut record = ChatRecord {
             thread_id,
@@ -579,7 +642,7 @@ impl SharedDaemon {
         // Apply the worker's initial Snapshot BEFORE registering and releasing
         // live observer updates so the first snapshot is never dropped.
         handshaken.initial_state.apply_to(&mut record);
-        if let Some(text) = prompt {
+        if !reattached && let Some(text) = prompt {
             let _ = handshaken.handle.send_prompt(text);
             record.run_state = RunState::Working;
         }
@@ -633,7 +696,10 @@ impl SharedDaemon {
                 }
             };
 
-        let pid = attached.pid.or(record.worker_pid);
+        let same_boot_pid = (record.last_boot_id.as_ref() == Some(&self.boot_id))
+            .then_some(record.worker_pid)
+            .flatten();
+        let pid = attached.pid.or(same_boot_pid);
         let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false, None)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
 
@@ -718,13 +784,22 @@ impl SharedDaemon {
             let _ = state.store.set_event_seq(event.seq);
             (record, handle)
         };
+        // Only signal a worker PID when we hold a live same-boot handle or can
+        // confirm the chat's private socket is still listening on this boot, so
+        // a stale pre-reboot or recycled PID can never target an unrelated process.
+        let same_boot_pid = (record.last_boot_id.as_ref() == Some(&self.boot_id))
+            .then_some(record.worker_pid)
+            .flatten();
         if let Some(handle) = handle {
             handle.detach_preserving_worker();
             self.chat_launcher
-                .stop_worker(handle.pid.or(record.worker_pid), &record.endpoint_id);
-        } else {
+                .stop_worker(handle.pid.or(same_boot_pid), &record.endpoint_id);
+        } else if let Some(pid) = same_boot_pid
+            && let Ok(Some(live)) = self.chat_launcher.probe_and_attach(&record.endpoint_id)
+        {
+            drop(live);
             self.chat_launcher
-                .stop_worker(record.worker_pid, &record.endpoint_id);
+                .stop_worker(Some(pid), &record.endpoint_id);
         }
         Ok(ReplyBody::Ok)
     }
@@ -756,6 +831,92 @@ impl SharedDaemon {
             .publish(EventKind::ChatUpserted(Box::new(record.clone())));
         let _ = state.store.set_event_seq(event.seq);
         Ok(ReplyBody::Chat(Box::new(record)))
+    }
+}
+
+fn load_pending_creates(store: &Store) -> BTreeMap<String, PendingCreate> {
+    store
+        .get_meta(META_PENDING_CREATES)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_pending_creates(
+    store: &Store,
+    pending: &BTreeMap<String, PendingCreate>,
+) -> StdResult<(), RpcError> {
+    let encoded = serde_json::to_string(pending).map_err(internal_err)?;
+    store
+        .set_meta(META_PENDING_CREATES, &encoded)
+        .map_err(internal_err)
+}
+
+fn claim_pending_chat(
+    store: &Store,
+    command_id: CommandId,
+) -> StdResult<(ThreadId, EndpointId, bool), RpcError> {
+    let key = command_id.0.to_string();
+    let mut pending = load_pending_creates(store);
+    if let Some(PendingCreate::Chat {
+        thread_id,
+        endpoint_id,
+    }) = pending.get(&key)
+    {
+        return Ok((*thread_id, endpoint_id.clone(), true));
+    }
+    if pending.len() >= MAX_PENDING_CREATES
+        && let Some(oldest) = pending.keys().next().cloned()
+    {
+        pending.remove(&oldest);
+    }
+    let thread_id = ThreadId::random();
+    let endpoint_id = EndpointId::random();
+    pending.insert(
+        key,
+        PendingCreate::Chat {
+            thread_id,
+            endpoint_id: endpoint_id.clone(),
+        },
+    );
+    save_pending_creates(store, &pending)?;
+    Ok((thread_id, endpoint_id, false))
+}
+
+fn claim_pending_terminal(
+    store: &Store,
+    command_id: CommandId,
+) -> StdResult<(TerminalId, bool), RpcError> {
+    let key = command_id.0.to_string();
+    let mut pending = load_pending_creates(store);
+    if let Some(PendingCreate::Terminal { terminal_id }) = pending.get(&key) {
+        return Ok((terminal_id.clone(), true));
+    }
+    if pending.len() >= MAX_PENDING_CREATES
+        && let Some(oldest) = pending.keys().next().cloned()
+    {
+        pending.remove(&oldest);
+    }
+    let terminal_id =
+        TerminalId::new(format!("t-{}", uuid::Uuid::new_v4().simple())).map_err(internal_err)?;
+    pending.insert(
+        key,
+        PendingCreate::Terminal {
+            terminal_id: terminal_id.clone(),
+        },
+    );
+    save_pending_creates(store, &pending)?;
+    Ok((terminal_id, false))
+}
+
+fn clear_pending_create(store: &Store, command_id: CommandId) {
+    let key = command_id.0.to_string();
+    let mut pending = load_pending_creates(store);
+    if pending.remove(&key).is_some()
+        && let Ok(encoded) = serde_json::to_string(&pending)
+    {
+        let _ = store.set_meta(META_PENDING_CREATES, &encoded);
     }
 }
 

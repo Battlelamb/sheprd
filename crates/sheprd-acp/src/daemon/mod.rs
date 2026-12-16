@@ -11,6 +11,7 @@ pub(crate) mod rpc;
 pub(crate) mod server;
 pub(crate) mod service;
 pub(crate) mod shell_init;
+mod supervisor;
 
 use std::{path::PathBuf, sync::Arc};
 

@@ -356,14 +356,15 @@ fn describe(
         .unwrap_or_else(|| text::unnamed_agent(messages));
     let task = info.and_then(|info| info.title.as_deref());
     let place = view.place(terminal);
-    let body = text::text(task, &agent, place.as_deref());
+    // The daemon has no chat to read a request from: the app shows it.
+    let text = text::compose(news, None, &agent, task, place.as_deref(), messages);
     Notification {
         tag: click_key.map_or_else(
             || text::tag(terminal),
             |key| sheprd_notify::clicks::signed_tag(key, terminal),
         ),
-        title: text::title(news, &agent, messages),
-        body: text::body(None, body.as_deref()),
+        title: text.title,
+        body: text.body.unwrap_or_default(),
     }
 }
 

@@ -4,3 +4,6 @@
 core-notifications-needs-you = { $agent } 확인 필요
 core-notifications-finished = { $agent } 작업 완료
 core-notifications-agent = 에이전트
+core-notifications-approval = { $agent } 승인 필요
+core-notifications-question = { $agent }의 질문
+core-notifications-open = 열기

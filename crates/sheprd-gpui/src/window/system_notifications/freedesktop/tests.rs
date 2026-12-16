@@ -13,6 +13,7 @@ pub(super) fn posted(tag: &str) -> Posted {
             inbox: Weak::new(),
             id: 0,
         },
+        request: None,
         at: Instant::now(),
         bus_id: None,
     }
@@ -64,10 +65,26 @@ fn evicted_posts_route_no_clicks() {
 }
 
 #[test]
-fn only_a_body_click_counts() {
-    assert_eq!(clicked(&signal(&(7_u32, DEFAULT_ACTION))), Some(7));
-    assert_eq!(clicked(&signal(&(7_u32, "reply"))), None);
+fn a_press_names_its_notification_and_button() {
+    assert_eq!(clicked(&signal(&(7_u32, DEFAULT_ACTION))), Some((7, None)));
+    assert_eq!(
+        clicked(&signal(&(7_u32, "answer:1"))),
+        Some((7, Some("answer:1".to_owned())))
+    );
     assert_eq!(clicked(&signal(&(7_u32,))), None);
+}
+
+#[test]
+fn buttons_follow_the_body_click_as_key_and_label_pairs() {
+    let actions = [gpui::SystemNotificationAction {
+        id: "answer:0".into(),
+        label: "Allow".into(),
+    }];
+    assert_eq!(
+        action_list(&actions),
+        [DEFAULT_ACTION, DEFAULT_ACTION, "answer:0", "Allow"]
+    );
+    assert_eq!(action_list(&[]), [DEFAULT_ACTION, DEFAULT_ACTION]);
 }
 
 #[test]

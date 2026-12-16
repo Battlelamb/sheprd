@@ -44,7 +44,7 @@ pub(crate) struct SpawnChatSpec {
     pub agent: Agent,
     pub adapter: u32,
     pub resume_session_id: Option<String>,
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub title: Option<String>,
 }
 

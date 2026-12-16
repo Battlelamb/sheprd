@@ -61,9 +61,6 @@ fn the_popover_marks_pinned_shortcuts_with_a_pin(cx: &mut TestAppContext) {
     let button = cx.debug_bounds("chat-attach").unwrap();
     cx.simulate_click(button.center(), Default::default());
     poll(&view, &program, cx);
-    let shortcuts = cx.debug_bounds("chat-all-shortcuts").unwrap();
-    cx.simulate_click(shortcuts.center(), Default::default());
-    poll(&view, &program, cx);
     assert_mark(
         cx,
         "chat-shortcut-0",

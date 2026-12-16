@@ -98,7 +98,6 @@ pub(super) fn open(
     }
     let category = match case {
         "plus-menu-commands" => Some(Category::Commands),
-        "plus-menu-shortcuts" => Some(Category::Shortcuts),
         _ => None,
     };
     if let Some(category) = category {

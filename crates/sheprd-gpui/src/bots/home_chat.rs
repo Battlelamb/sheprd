@@ -1,5 +1,5 @@
 //! Coordinator Bot Home Chat launch, session continuity, MCP wiring, and
-//! pending owner-answer delivery.
+//! confirmed delivery of queued owner answers.
 
 use super::coordinator::{self, BotDetail, PendingOp};
 use crate::{
@@ -9,12 +9,19 @@ use crate::{
     window::Flash,
 };
 use gpui::*;
-use sheprd_bots::{BotConfig, BotHome, BotSlug, PendingDelivery, default_bots_root, preamble};
+use sheprd_bots::{BotConfig, BotHome, BotSlug, default_bots_root, preamble};
 use sheprd_chat_protocol::{
     Agent, Command, OptionValue, Setting, Settings, restore::session_id_is_plain,
 };
 use sheprd_traces::StoreReadPool;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const MAX_DELIVERIES_PER_OPEN: usize = 20;
+const NEW_CHAT_READY_TIMEOUT: Duration = Duration::from_secs(15);
+const NEW_CHAT_READY_POLL: Duration = Duration::from_millis(200);
 
 /// Builds the `--mcp-server` JSON payload attaching `sheprd-acp bot-mcp --bot <slug>`
 /// to a Coordinator Bot's Home Chat session.
@@ -73,14 +80,12 @@ pub(super) fn home_chat_extra_args(
 
 /// Composes the opening brief or follow-up prompt for a Home Chat.
 ///
-/// - On a fresh Home Chat (`resuming == false`), always emits the bot preamble
-///   followed by any queued owner answers and `extra_prompt`.
-/// - On a resumed/already-open Home Chat (`resuming == true`), emits `None`
-///   unless there are queued deliveries or an `extra_prompt` to send.
+/// Queued owner answers (`pending_deliveries`) are intentionally NOT folded into
+/// an unconfirmed launch brief — they are claimed and delivered only once the
+/// live chat socket confirms acceptance via `Ack`.
 pub(super) fn compose_home_chat_prompt(
     detail: &BotDetail,
     resuming: bool,
-    pending_deliveries: &[PendingDelivery],
     extra_prompt: Option<&str>,
 ) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
@@ -96,12 +101,6 @@ pub(super) fn compose_home_chat_prompt(
             first_run,
         ));
     }
-    for delivery in pending_deliveries {
-        let trimmed = delivery.prompt.trim();
-        if !trimmed.is_empty() {
-            parts.push(trimmed.to_owned());
-        }
-    }
     if let Some(extra) = extra_prompt.map(str::trim).filter(|s| !s.is_empty()) {
         parts.push(extra.to_owned());
     }
@@ -116,23 +115,14 @@ struct PreparedHomeChat {
     resume_session_id: Option<String>,
     discovered_thread_id: Option<String>,
     brief: Option<Brief>,
-    delivery_ids: Vec<i64>,
 }
 
 fn prepare_home_chat_launch_in(
-    root: &Path,
     detail: &BotDetail,
     agent: Agent,
     extra_prompt: Option<&str>,
     traces: Option<StoreReadPool>,
 ) -> Result<PreparedHomeChat, String> {
-    let home = BotHome::open_in(root, detail.config.slug.clone()).map_err(|e| e.to_string())?;
-    let pending = home
-        .store()
-        .and_then(|s| s.list_pending_deliveries(20))
-        .unwrap_or_default();
-    let delivery_ids: Vec<i64> = pending.iter().map(|d| d.id).collect();
-
     let mut resume_session_id = detail
         .config
         .home_session_id
@@ -161,7 +151,7 @@ fn prepare_home_chat_launch_in(
     }
 
     let resuming = resume_session_id.is_some();
-    let brief = match compose_home_chat_prompt(detail, resuming, &pending, extra_prompt) {
+    let brief = match compose_home_chat_prompt(detail, resuming, extra_prompt) {
         Some(prompt) => Some(Brief::write(&prompt, None).map_err(|e| e.to_string())?),
         None => None,
     };
@@ -170,55 +160,100 @@ fn prepare_home_chat_launch_in(
         resume_session_id,
         discovered_thread_id,
         brief,
-        delivery_ids,
     })
 }
 
-fn persist_home_chat_state_in(
+fn persist_home_chat_ids_in(
     root: &Path,
     slug: &BotSlug,
     endpoint_id: Option<String>,
     thread_id: Option<String>,
-    delivered_ids: &[i64],
     now: i64,
 ) -> Result<(), String> {
-    let home = BotHome::open_in(root, slug.clone()).map_err(|e| e.to_string())?;
-    if endpoint_id.is_some() || thread_id.is_some() {
-        let _ = home
-            .update_config(|cfg| {
-                if let Some(ep) = endpoint_id {
-                    cfg.home_endpoint_id = Some(ep);
-                }
-                if let Some(tid) = thread_id {
-                    if let Ok(uuid) = uuid::Uuid::parse_str(&tid) {
-                        cfg.home_thread_id = Some(uuid);
-                    }
-                    cfg.home_session_id = Some(tid);
-                }
-                cfg.updated_at = now;
-                Ok(())
-            })
-            .map_err(|e| e.to_string())?;
+    if endpoint_id.is_none() && thread_id.is_none() {
+        return Ok(());
     }
-    if !delivered_ids.is_empty()
-        && let Ok(mut store) = home.store()
-    {
-        for id in delivered_ids {
-            let _ = store.mark_delivery_sent(*id, now);
+    let home = BotHome::open_in(root, slug.clone()).map_err(|e| e.to_string())?;
+    let _ = home
+        .update_config(|cfg| {
+            if let Some(ep) = endpoint_id {
+                cfg.home_endpoint_id = Some(ep);
+            }
+            if let Some(tid) = thread_id {
+                if let Ok(uuid) = uuid::Uuid::parse_str(&tid) {
+                    cfg.home_thread_id = Some(uuid);
+                }
+                cfg.home_session_id = Some(tid);
+            }
+            cfg.updated_at = now;
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Claim and deliver any queued owner answers over the live `sheprd-acp` socket
+/// for `endpoint_id`, marking each row sent ONLY after `ServerMessage::Ack`
+/// confirms acceptance (and releasing the claim if delivery fails or the launch
+/// never comes up).
+fn deliver_pending_to_live_endpoint_in(
+    root: &Path,
+    slug: &BotSlug,
+    endpoint_id: &str,
+    wait_for_ready: Duration,
+) {
+    let Ok(home) = BotHome::open_in(root, slug.clone()) else {
+        return;
+    };
+    let Ok(mut store) = home.store() else {
+        return;
+    };
+    let Ok(existing) = store.list_pending_deliveries(1) else {
+        return;
+    };
+    if existing.is_empty() {
+        return;
+    }
+
+    let deadline = Instant::now() + wait_for_ready;
+    for _ in 0..MAX_DELIVERIES_PER_OPEN {
+        let now = coordinator::now_epoch_secs();
+        let Ok(Some(delivery)) = store.claim_next_pending_delivery(now) else {
+            break;
+        };
+        let mut accepted = false;
+        loop {
+            if sheprd_remote_control::bots::try_send_live_bot_prompt(
+                Some(endpoint_id),
+                &delivery.prompt,
+            ) {
+                accepted = true;
+                break;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(NEW_CHAT_READY_POLL);
+        }
+        if accepted {
+            let _ = store.mark_delivery_sent(delivery.id, coordinator::now_epoch_secs());
+        } else {
+            let _ = store.release_delivery_claim(delivery.id);
+            break;
         }
     }
-    Ok(())
 }
 
 impl SheprdWindow {
     /// If an open local Home Chat pane for the currently loaded bot has a live
-    /// agent session ID not yet recorded in `bot.json`, persist `home_thread_id`
+    /// agent session ID not yet recorded in `bot.toml`, persist `home_session_id`
     /// in the background so future reopens resume the same conversation.
     pub(super) fn sync_open_home_thread_id(&mut self, cx: &mut Context<Self>) {
         let Some(detail) = self.bots.coordinator.detail.as_ref() else {
             return;
         };
-        let Some((_, Some(live_session_id))) = self.find_open_bot_home_pane(&detail.config) else {
+        let Some((_, _, Some(live_session_id))) = self.find_open_bot_home_pane(&detail.config)
+        else {
             return;
         };
         if live_session_id.is_empty()
@@ -240,22 +275,19 @@ impl SheprdWindow {
         cx.background_executor()
             .spawn(async move {
                 if let Ok(root) = default_bots_root() {
-                    let _ = persist_home_chat_state_in(
-                        &root,
-                        &slug,
-                        None,
-                        Some(live_session_id),
-                        &[],
-                        now,
-                    );
+                    let _ =
+                        persist_home_chat_ids_in(&root, &slug, None, Some(live_session_id), now);
                 }
             })
             .detach();
     }
 
     /// Finds an already-open local chat pane belonging to this bot's Home Chat,
-    /// returning `(pane_id, live_session_id)`.
-    fn find_open_bot_home_pane(&self, config: &BotConfig) -> Option<(String, Option<String>)> {
+    /// returning `(pane_id, endpoint_id, live_session_id)`.
+    fn find_open_bot_home_pane(
+        &self,
+        config: &BotConfig,
+    ) -> Option<(String, String, Option<String>)> {
         let ep = config.home_endpoint_id.as_deref();
         let tid_uuid = config.home_thread_id.map(|id| id.to_string());
         let tid = config.home_session_id.as_deref().or(tid_uuid.as_deref());
@@ -275,7 +307,11 @@ impl SheprdWindow {
                     .session
                     .as_ref()
                     .map(|s| s.id.clone());
-                Some((pane.target.pane_id.clone(), live_session_id))
+                Some((
+                    pane.target.pane_id.clone(),
+                    pane.target.endpoint.to_string(),
+                    live_session_id,
+                ))
             } else {
                 None
             }
@@ -304,8 +340,17 @@ impl SheprdWindow {
         cx.notify();
 
         // Reuse an already-open local Home Chat pane instead of starting over.
-        if let Some((pane_id, live_session_id)) = self.find_open_bot_home_pane(&detail.config) {
-            self.reuse_open_bot_home_chat(detail, pane_id, live_session_id, extra_prompt, cx);
+        if let Some((pane_id, endpoint_id, live_session_id)) =
+            self.find_open_bot_home_pane(&detail.config)
+        {
+            self.reuse_open_bot_home_chat(
+                detail,
+                pane_id,
+                endpoint_id,
+                live_session_id,
+                extra_prompt,
+                cx,
+            );
             return;
         }
 
@@ -326,14 +371,7 @@ impl SheprdWindow {
         let traces = resume::traces_pool(cx);
         let detail_for_bg = detail.clone();
         let work = cx.background_executor().spawn(async move {
-            let root = default_bots_root().map_err(|e| e.to_string())?;
-            prepare_home_chat_launch_in(
-                &root,
-                &detail_for_bg,
-                agent,
-                extra_prompt.as_deref(),
-                traces,
-            )
+            prepare_home_chat_launch_in(&detail_for_bg, agent, extra_prompt.as_deref(), traces)
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -355,6 +393,7 @@ impl SheprdWindow {
         &mut self,
         detail: BotDetail,
         pane_id: String,
+        endpoint_id: String,
         live_session_id: Option<String>,
         extra_prompt: Option<String>,
         cx: &mut Context<Self>,
@@ -375,71 +414,36 @@ impl SheprdWindow {
             current.config.home_session_id = Some(tid.clone());
         }
 
-        let now = coordinator::now_epoch_secs();
-        let bg_slug = slug.clone();
-        let bg_tid = new_thread_id.clone();
-        let load_deliveries = cx.background_executor().spawn(async move {
-            let root = default_bots_root().map_err(|e| e.to_string())?;
-            let home = BotHome::open_in(&root, bg_slug.clone()).map_err(|e| e.to_string())?;
-            if let Some(tid) = bg_tid {
-                let _ = home.update_config(|cfg| {
-                    if let Ok(uuid) = uuid::Uuid::parse_str(&tid) {
-                        cfg.home_thread_id = Some(uuid);
-                    }
-                    cfg.home_session_id = Some(tid);
-                    cfg.updated_at = now;
-                    Ok(())
-                });
-            }
-            let pending = home
-                .store()
-                .and_then(|s| s.list_pending_deliveries(20))
-                .unwrap_or_default();
-            Ok::<Vec<PendingDelivery>, String>(pending)
-        });
-
-        cx.spawn(async move |this, cx| {
-            let pending = load_deliveries.await.unwrap_or_default();
-            let _ = this.update(cx, |this, cx| {
-                this.bots.coordinator.pending = None;
-                let delivery_ids: Vec<i64> = pending.iter().map(|d| d.id).collect();
-                if let Some(text) =
-                    compose_home_chat_prompt(&detail, true, &pending, extra_prompt.as_deref())
-                    && let Some(pane) = this.chats.pane_mut(&pane_id)
-                {
-                    let origin = Some(pane.target.origin(cx));
-                    if pane
-                        .send(Command::Prompt {
-                            attachments: Vec::new(),
-                            origin,
-                            text,
-                        })
-                        .is_ok()
-                        && !delivery_ids.is_empty()
-                    {
-                        let mark_slug = slug.clone();
-                        let mark_now = coordinator::now_epoch_secs();
-                        cx.background_executor()
-                            .spawn(async move {
-                                if let Ok(root) = default_bots_root() {
-                                    let _ = persist_home_chat_state_in(
-                                        &root,
-                                        &mark_slug,
-                                        None,
-                                        None,
-                                        &delivery_ids,
-                                        mark_now,
-                                    );
-                                }
-                            })
-                            .detach();
-                    }
-                }
-                this.show_flash(Flash::success(format!("Focused {bot_name} Home Chat")), cx);
-                cx.notify();
+        if let Some(text) = compose_home_chat_prompt(&detail, true, extra_prompt.as_deref())
+            && let Some(pane) = self.chats.pane_mut(&pane_id)
+        {
+            let origin = Some(pane.target.origin(cx));
+            let _ = pane.send(Command::Prompt {
+                attachments: Vec::new(),
+                origin,
+                text,
             });
-        })
-        .detach();
+        }
+
+        self.bots.coordinator.pending = None;
+        self.show_flash(Flash::success(format!("Focused {bot_name} Home Chat")), cx);
+        cx.notify();
+
+        let now = coordinator::now_epoch_secs();
+        cx.background_executor()
+            .spawn(async move {
+                if let Ok(root) = default_bots_root() {
+                    let _ = persist_home_chat_ids_in(
+                        &root,
+                        &slug,
+                        Some(endpoint_id.clone()),
+                        new_thread_id,
+                        now,
+                    );
+                    deliver_pending_to_live_endpoint_in(&root, &slug, &endpoint_id, Duration::ZERO);
+                }
+            })
+            .detach();
     }
 
     fn launch_coordinator_chat(
@@ -523,18 +527,24 @@ impl SheprdWindow {
                         current.config.home_session_id = Some(tid.clone());
                     }
                 }
-                let delivery_ids = prepared.delivery_ids;
                 let now = coordinator::now_epoch_secs();
                 cx.background_executor()
                     .spawn(async move {
                         if let Ok(root) = default_bots_root() {
-                            let _ = persist_home_chat_state_in(
+                            let _ = persist_home_chat_ids_in(
                                 &root,
                                 &slug,
-                                Some(endpoint_str),
+                                Some(endpoint_str.clone()),
                                 discovered_tid,
-                                &delivery_ids,
                                 now,
+                            );
+                            // Deliver any queued owner answers ONLY after the
+                            // newly spawned chat socket comes up and ACKs them.
+                            deliver_pending_to_live_endpoint_in(
+                                &root,
+                                &slug,
+                                &endpoint_str,
+                                NEW_CHAT_READY_TIMEOUT,
                             );
                         }
                     })

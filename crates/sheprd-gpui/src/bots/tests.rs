@@ -20,7 +20,7 @@ use super::{
 use sheprd_bots::{
     BackgroundRunKind, BotConfig, BotHome, BotSlug, Error as BotError, Item, ItemActor,
     ItemQuestion, ItemStatus, ItemUpdate, NewItem, NewSuggestion, NewTrigger, NewWait, Origin,
-    PendingDelivery, SuggestionState, TriggerSchedule, WaitKind,
+    SuggestionState, TriggerSchedule, WaitKind,
 };
 use sheprd_chat_protocol::{Agent, OptionValue};
 use std::path::{Path, PathBuf};
@@ -663,33 +663,18 @@ fn home_chat_mcp_args_model_settings_and_resume_prompt_composition() {
     );
 
     let detail = sample_detail("release-bot", "Release Bot", false, 0);
-    let delivery = PendingDelivery {
-        id: 1,
-        kind: "answer".to_owned(),
-        item_number: Some(3),
-        prompt: "Owner answered item #3: Ship it".to_owned(),
-        created_at: 100,
-        delivered_at: None,
-    };
 
-    // Resumed chat with no pending deliveries or extra prompt sends nothing.
-    assert!(compose_home_chat_prompt(&detail, true, &[], None).is_none());
+    // Resumed chat with no extra prompt sends nothing (no duplicate preamble).
+    assert!(compose_home_chat_prompt(&detail, true, None).is_none());
 
-    // Resumed chat with pending delivery sends only the delivery (no duplicate preamble).
-    let resumed_prompt =
-        compose_home_chat_prompt(&detail, true, std::slice::from_ref(&delivery), None)
-            .expect("resumed prompt");
-    assert_eq!(resumed_prompt, "Owner answered item #3: Ship it");
+    // Resumed chat with an extra prompt sends only the follow-up.
+    let resumed_prompt = compose_home_chat_prompt(&detail, true, Some("Owner accepted suggestion"))
+        .expect("resumed prompt");
+    assert_eq!(resumed_prompt, "Owner accepted suggestion");
 
-    // Fresh chat includes preamble + pending delivery + extra prompt.
-    let fresh_prompt = compose_home_chat_prompt(
-        &detail,
-        false,
-        std::slice::from_ref(&delivery),
-        Some("Also check CI"),
-    )
-    .expect("fresh prompt");
+    // Fresh chat includes preamble + extra prompt.
+    let fresh_prompt =
+        compose_home_chat_prompt(&detail, false, Some("Also check CI")).expect("fresh prompt");
     assert!(fresh_prompt.contains("Release Bot"));
-    assert!(fresh_prompt.contains("Owner answered item #3: Ship it"));
     assert!(fresh_prompt.contains("Also check CI"));
 }

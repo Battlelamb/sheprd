@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
 const CONFIG_LOCK_FILE: &str = ".config.lock";
+const MEMORY_LOCK_FILE: &str = ".memory.lock";
 
 const CONFIG_FILE: &str = "bot.toml";
 const SOUL_FILE: &str = "SOUL.md";
@@ -178,8 +179,12 @@ impl BotHome {
     }
 
     fn lock_config(&self) -> Result<fs::File> {
+        self.lock_file(CONFIG_LOCK_FILE)
+    }
+
+    fn lock_file(&self, name: &str) -> Result<fs::File> {
         create_private_dir(&self.root)?;
-        let lock_path = self.root.join(CONFIG_LOCK_FILE);
+        let lock_path = self.root.join(name);
         let file = fs::OpenOptions::new()
             .create(true)
             .read(true)
@@ -189,6 +194,28 @@ impl BotHome {
             .map_err(|e| Error::io(&lock_path, e))?;
         file.lock().map_err(|e| Error::io(&lock_path, e))?;
         Ok(file)
+    }
+
+    /// Execute `op` while holding the bot's exclusive advisory memory lock
+    /// (`.memory.lock`) so dreaming, owner saves, forget, and undo never race.
+    pub fn with_memory_lock<T, F>(&self, op: F) -> Result<T>
+    where
+        F: FnOnce() -> Result<T>,
+    {
+        let _lock = self.lock_file(MEMORY_LOCK_FILE)?;
+        op()
+    }
+
+    /// Atomically snapshot `MEMORY.md` (when changed) and write `content` under
+    /// the shared memory lock.
+    pub fn save_memory_with_snapshot(&self, content: &str, now: i64) -> Result<()> {
+        self.with_memory_lock(|| {
+            let before = self.read_memory()?;
+            if before != content {
+                let _ = self.save_memory_snapshot(&before, now)?;
+            }
+            self.write_memory(content)
+        })
     }
 
     pub fn read_soul(&self) -> Result<String> {
@@ -307,15 +334,17 @@ impl BotHome {
 
     /// Remove matching lines from `MEMORY.md` and archive them into `memory/archive.md`.
     pub fn forget_memory(&self, query: &str) -> Result<Vec<String>> {
-        let current = self.read_memory()?;
-        let (updated, removed) = forget_matching_lines(&current, query);
-        if removed.is_empty() {
-            return Ok(removed);
-        }
-        self.save_memory_snapshot(&current, now_epoch_secs())?;
-        self.write_memory(&updated)?;
-        self.append_archive(&removed)?;
-        Ok(removed)
+        self.with_memory_lock(|| {
+            let current = self.read_memory()?;
+            let (updated, removed) = forget_matching_lines(&current, query);
+            if removed.is_empty() {
+                return Ok(removed);
+            }
+            self.save_memory_snapshot(&current, now_epoch_secs())?;
+            self.write_memory(&updated)?;
+            self.append_archive(&removed)?;
+            Ok(removed)
+        })
     }
 
     /// Save a pre-mutation `MEMORY.md` snapshot under `memory/history/` for 1-click Undo.
@@ -366,14 +395,16 @@ impl BotHome {
 
     /// Restore `MEMORY.md` from the most recent snapshot and remove that snapshot.
     pub fn undo_last_memory_snapshot(&self) -> Result<String> {
-        let snaps = self.list_snapshots()?;
-        let latest = snaps
-            .first()
-            .ok_or_else(|| Error::NotFound("no memory snapshot to undo".to_owned()))?;
-        let restored = read_optional_text(&latest.path)?;
-        self.write_memory(&restored)?;
-        fs::remove_file(&latest.path).map_err(|e| Error::io(&latest.path, e))?;
-        Ok(restored)
+        self.with_memory_lock(|| {
+            let snaps = self.list_snapshots()?;
+            let latest = snaps
+                .first()
+                .ok_or_else(|| Error::NotFound("no memory snapshot to undo".to_owned()))?;
+            let restored = read_optional_text(&latest.path)?;
+            self.write_memory(&restored)?;
+            fs::remove_file(&latest.path).map_err(|e| Error::io(&latest.path, e))?;
+            Ok(restored)
+        })
     }
 }
 

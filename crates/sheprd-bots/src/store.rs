@@ -1,15 +1,16 @@
 //! SQLite WAL store (`items.sqlite3`) inside a bot's home folder.
 
+mod deliveries;
 mod rows;
+
+pub use deliveries::DELIVERY_CLAIM_TTL_SECS;
 
 use crate::{
     BackgroundRun, BackgroundRunKind, Error, Item, ItemActor, ItemEvent, ItemLink, ItemLinkKind,
-    ItemStatus, ItemUpdate, NewItem, NewSuggestion, NewTrigger, NewWait, PendingDelivery, Result,
-    Suggestion, SuggestionState, Trigger, Wait,
+    ItemStatus, ItemUpdate, NewItem, NewSuggestion, NewTrigger, NewWait, Result, Suggestion,
+    SuggestionState, Trigger, Wait,
 };
-use rows::{
-    row_to_bg_run, row_to_delivery, row_to_item, row_to_suggestion, row_to_trigger, row_to_wait,
-};
+use rows::{row_to_bg_run, row_to_item, row_to_suggestion, row_to_trigger, row_to_wait};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{path::Path, str::FromStr, time::Duration};
 use uuid::Uuid;
@@ -119,6 +120,7 @@ CREATE TABLE IF NOT EXISTS pending_deliveries (
     kind TEXT NOT NULL,
     prompt TEXT NOT NULL,
     created_at INTEGER NOT NULL,
+    claimed_at INTEGER,
     delivered_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_pending_deliveries_open ON pending_deliveries(delivered_at, id);
@@ -152,6 +154,17 @@ impl Store {
     fn migrate(&mut self) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
+        let has_claimed_at = tx
+            .prepare("PRAGMA table_info(pending_deliveries)")?
+            .query_map([], |r| r.get::<_, String>(1))?
+            .filter_map(std::result::Result::ok)
+            .any(|name| name == "claimed_at");
+        if !has_claimed_at {
+            tx.execute(
+                "ALTER TABLE pending_deliveries ADD COLUMN claimed_at INTEGER",
+                [],
+            )?;
+        }
         let existing: Option<String> = tx
             .query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| {
                 r.get(0)
@@ -721,6 +734,15 @@ impl Store {
             ));
         }
         input.schedule.validate()?;
+        let precheck = match input.precheck.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(cmd) => {
+                crate::look_around::check_read_only_command(cmd).map_err(|reason| {
+                    Error::InvalidInput(format!("invalid trigger precheck: {reason}"))
+                })?;
+                Some(cmd.to_owned())
+            }
+        };
         let id = Uuid::new_v4();
         let schedule_json = serde_json::to_string(&input.schedule)?;
         let thread = input.thread_id.map(|u| u.to_string());
@@ -732,7 +754,7 @@ impl Store {
                 name,
                 schedule_json,
                 prompt,
-                input.precheck,
+                precheck,
                 thread,
                 i64::from(input.enabled),
                 now
@@ -935,52 +957,5 @@ impl Store {
             }
         }
         Ok(out)
-    }
-
-    /// Queue a durable prompt for delivery to the bot's chat thread.
-    pub fn enqueue_delivery(
-        &mut self,
-        item_number: Option<i64>,
-        kind: &str,
-        prompt: &str,
-        now: i64,
-    ) -> Result<i64> {
-        let trimmed = prompt.trim();
-        if trimmed.is_empty() {
-            return Err(Error::InvalidInput(
-                "delivery prompt cannot be empty".to_owned(),
-            ));
-        }
-        self.conn.execute(
-            "INSERT INTO pending_deliveries (item_number, kind, prompt, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![item_number, kind, trimmed, now],
-        )?;
-        Ok(self.conn.last_insert_rowid())
-    }
-
-    /// List undelivered prompts oldest first, bounded by `limit`.
-    pub fn list_pending_deliveries(&self, limit: usize) -> Result<Vec<PendingDelivery>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, item_number, kind, prompt, created_at, delivered_at
-             FROM pending_deliveries
-             WHERE delivered_at IS NULL
-             ORDER BY id ASC
-             LIMIT ?1",
-        )?;
-        let mut out = Vec::new();
-        for row in stmt.query_map(params![limit.clamp(1, 100) as i64], row_to_delivery)? {
-            out.push(row?);
-        }
-        Ok(out)
-    }
-
-    /// Mark a pending delivery as sent.
-    pub fn mark_delivery_sent(&mut self, id: i64, sent_at: i64) -> Result<()> {
-        self.conn.execute(
-            "UPDATE pending_deliveries SET delivered_at = ?1 WHERE id = ?2 AND delivered_at IS NULL",
-            params![sent_at, id],
-        )?;
-        Ok(())
     }
 }

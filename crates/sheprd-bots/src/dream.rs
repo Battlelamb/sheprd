@@ -308,8 +308,21 @@ pub fn parse_dream_draft(reply: &str) -> Option<DreamDraft> {
 }
 
 /// Validate a [`DreamDraft`] against safety and diff caps, then atomically
-/// snapshot and apply it to `home`.
+/// snapshot and apply it to `home` while holding the shared memory lock so
+/// concurrent owner saves and Undo cannot be overwritten.
 pub fn validate_and_apply_dream(
+    home: &BotHome,
+    before_memory: &str,
+    before_fp: &str,
+    draft: &DreamDraft,
+    now: i64,
+) -> Result<DreamSummary> {
+    home.with_memory_lock(|| {
+        validate_and_apply_dream_locked(home, before_memory, before_fp, draft, now)
+    })
+}
+
+fn validate_and_apply_dream_locked(
     home: &BotHome,
     before_memory: &str,
     before_fp: &str,

@@ -77,18 +77,20 @@ pub(in crate::bots) fn answer_item_in(
 ) -> BotResult<(BotDetail, bool)> {
     let home = BotHome::open_in(root, slug.clone())?;
     let mut store = home.store()?;
-    let _ = store.answer_item_checked(number, answer, expected_version, expected_ask, now)?;
-    let pending = store.list_pending_deliveries(20).unwrap_or_default();
+    let (_item, delivery_id) =
+        store.answer_item_checked(number, answer, expected_version, expected_ask, now)?;
     let config = home.read_config()?;
     let mut delivered_live = false;
-    if let Some(delivery) = pending.iter().rev().find(|d| d.item_number == Some(number))
-        && sheprd_remote_control::bots::try_send_live_bot_prompt(
+    if let Some(delivery) = store.claim_pending_delivery(delivery_id, now)? {
+        if sheprd_remote_control::bots::try_send_live_bot_prompt(
             config.home_endpoint_id.as_deref(),
             &delivery.prompt,
-        )
-    {
-        let _ = store.mark_delivery_sent(delivery.id, now);
-        delivered_live = true;
+        ) {
+            let _ = store.mark_delivery_sent(delivery.id, now);
+            delivered_live = true;
+        } else {
+            let _ = store.release_delivery_claim(delivery.id);
+        }
     }
     drop(store);
     Ok((load_bot_detail_in(root, slug)?, delivered_live))
@@ -140,12 +142,7 @@ pub(in crate::bots) fn save_memory_in(
     content: &str,
     now: i64,
 ) -> BotResult<BotDetail> {
-    let home = BotHome::open_in(root, slug.clone())?;
-    let before = home.read_memory()?;
-    if before != content {
-        let _ = home.save_memory_snapshot(&before, now)?;
-    }
-    home.write_memory(content)?;
+    BotHome::open_in(root, slug.clone())?.save_memory_with_snapshot(content, now)?;
     load_bot_detail_in(root, slug)
 }
 

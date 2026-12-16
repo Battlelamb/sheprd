@@ -193,54 +193,81 @@ pub fn is_trigger_due(trigger: &Trigger, now: i64) -> bool {
     due(&schedule, &zone, checked_ts, anchor, now_ts).is_some()
 }
 
-/// Execute a shell precheck command in its own process group with a bounded
-/// timeout, killing the entire process group / tree on timeout or wait error.
+/// Execute a validated read-only precheck command chain directly (never invoking
+/// `sh -c` or `cmd /C`), running each step in its own process group under a shared
+/// bounded timeout and killing the full process tree on timeout or wait error.
 pub fn run_precheck(cmd: &str, cwd: &Path, timeout: Duration) -> PrecheckOutcome {
-    let mut command = if cfg!(windows) {
-        let mut c = sheprd_client::new_command("cmd");
-        c.args(["/C", cmd]);
-        c
-    } else {
-        let mut c = sheprd_client::new_command("sh");
-        c.args(["-c", cmd]);
-        c
-    };
+    use sheprd_bots::look_around::{ChainOp, parse_read_only_command};
 
-    command
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    configure_process_group(&mut command);
-
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => return PrecheckOutcome::Failed(format!("spawn failed: {error}")),
+    let steps = match parse_read_only_command(cmd) {
+        Ok(steps) => steps,
+        Err(reason) => {
+            return PrecheckOutcome::Failed(format!("rejected by read-only policy: {reason}"));
+        }
     };
 
     let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if status.success() {
-                    return PrecheckOutcome::Passed;
+    let mut last_code: i32 = 0;
+
+    for step in steps {
+        let should_run = match step.op {
+            None | Some(ChainOp::Seq) => true,
+            Some(ChainOp::And) => last_code == 0,
+            Some(ChainOp::Or) => last_code != 0,
+        };
+        if !should_run {
+            continue;
+        }
+        let Some((program, args)) = step.argv.split_first() else {
+            return PrecheckOutcome::Failed("empty command step".to_owned());
+        };
+        let mut command = sheprd_client::new_command(program);
+        command
+            .args(args)
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_process_group(&mut command);
+
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => return PrecheckOutcome::Failed(format!("spawn failed: {error}")),
+        };
+
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        kill_child_tree(&mut child);
+                        break Err("timed out".to_owned());
+                    }
+                    thread::sleep(PRECHECK_POLL);
                 }
-                return PrecheckOutcome::Skipped {
-                    code: status.code().unwrap_or(1),
+                Err(error) => {
+                    kill_child_tree(&mut child);
+                    break Err(format!("wait failed: {error}"));
+                }
+            }
+        };
+
+        match status {
+            Ok(status) => {
+                last_code = if status.success() {
+                    0
+                } else {
+                    status.code().unwrap_or(1)
                 };
             }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    kill_child_tree(&mut child);
-                    return PrecheckOutcome::Failed("timed out".to_owned());
-                }
-                thread::sleep(PRECHECK_POLL);
-            }
-            Err(error) => {
-                kill_child_tree(&mut child);
-                return PrecheckOutcome::Failed(format!("wait failed: {error}"));
-            }
+            Err(reason) => return PrecheckOutcome::Failed(reason),
         }
+    }
+
+    if last_code == 0 {
+        PrecheckOutcome::Passed
+    } else {
+        PrecheckOutcome::Skipped { code: last_code }
     }
 }
 

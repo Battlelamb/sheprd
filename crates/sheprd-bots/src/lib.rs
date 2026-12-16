@@ -28,4 +28,4 @@ pub use model::{
     PendingDelivery, QUIET_MARKER, Suggestion, SuggestionState, Trigger, TriggerSchedule, Wait,
     WaitKind, WaitState, validate_topic_name,
 };
-pub use store::{SCHEMA_VERSION, Store, SuggestionHistory};
+pub use store::{DELIVERY_CLAIM_TTL_SECS, SCHEMA_VERSION, Store, SuggestionHistory};

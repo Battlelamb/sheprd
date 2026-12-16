@@ -13,6 +13,9 @@ pub mod waits;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
+mod runner_tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 
 use crate::logbook::Logbook;
@@ -249,27 +252,37 @@ pub fn tick_bots_with(
             }
         };
 
-        // 1. Drain any pending owner answers queued for this bot.
-        if let Ok(pending) = store.list_pending_deliveries(MAX_PENDING_DELIVERIES) {
-            for delivery in pending {
-                match executor.run_prompt(&home, &config, &delivery.prompt) {
-                    Ok(_) => {
-                        if let Err(err) = store.mark_delivery_sent(delivery.id, now) {
-                            report
-                                .errors
-                                .push(format!("bot '{}': mark delivery: {err}", home.slug()));
-                        } else {
-                            report.deliveries_sent += 1;
-                        }
+        // 1. Drain any pending owner answers queued for this bot using an atomic
+        //    recoverable claim so overlapping senders never dispatch twice.
+        for _ in 0..MAX_PENDING_DELIVERIES {
+            let delivery = match store.claim_next_pending_delivery(now) {
+                Ok(Some(delivery)) => delivery,
+                Ok(None) => break,
+                Err(err) => {
+                    report
+                        .errors
+                        .push(format!("bot '{}': claim delivery: {err}", home.slug()));
+                    break;
+                }
+            };
+            match executor.run_prompt(&home, &config, &delivery.prompt) {
+                Ok(_) => {
+                    if let Err(err) = store.mark_delivery_sent(delivery.id, now) {
+                        report
+                            .errors
+                            .push(format!("bot '{}': mark delivery: {err}", home.slug()));
+                    } else {
+                        report.deliveries_sent += 1;
                     }
-                    Err(err) => {
-                        report.errors.push(format!(
-                            "bot '{}': deliver pending #{}: {err}",
-                            home.slug(),
-                            delivery.id
-                        ));
-                        break;
-                    }
+                }
+                Err(err) => {
+                    let _ = store.release_delivery_claim(delivery.id);
+                    report.errors.push(format!(
+                        "bot '{}': deliver pending #{}: {err}",
+                        home.slug(),
+                        delivery.id
+                    ));
+                    break;
                 }
             }
         }
@@ -367,6 +380,20 @@ pub fn run_dream_for_bot_with(
     let topics = home.list_topics()?;
     let archive = home.read_archive()?;
 
+    let bot_chats = match traces_db {
+        Some(path) => traces::collect_bot_chats_from_path(
+            path,
+            home.path(),
+            config.dream.last_through_at,
+            MAX_DREAM_WORKSPACE_SNIPPETS,
+        ),
+        None => traces::collect_default_bot_chats(
+            home.path(),
+            config.dream.last_through_at,
+            MAX_DREAM_WORKSPACE_SNIPPETS,
+        ),
+    };
+
     let collected = if config.dream.include_observed_repos {
         match traces_db {
             Some(path) => traces::collect_workspace_snippets_from_path(
@@ -392,7 +419,7 @@ pub fn run_dream_for_bot_with(
         &memory,
         &topics,
         &archive,
-        &[],
+        &bot_chats.chats,
         &collected.snippets,
     );
 
@@ -469,12 +496,23 @@ pub fn run_dream_for_bot_with(
         &summary,
     )?;
 
-    // Only advance `last_through_at` to the last consumed snippet when capped,
-    // so unread prompts beyond the cap are not permanently skipped.
-    let next_through = if collected.reached_cap {
+    // Only advance `last_through_at` to the earliest capped watermark when either
+    // Home Chat or workspace traces hit the cap, so unread turns are never skipped.
+    let capped_watermarks = [
+        bot_chats
+            .reached_cap
+            .then_some(bot_chats.advanced_through_at)
+            .flatten(),
         collected
-            .advanced_through_at
-            .or(config.dream.last_through_at)
+            .reached_cap
+            .then_some(collected.advanced_through_at)
+            .flatten(),
+    ]
+    .into_iter()
+    .flatten()
+    .min();
+    let next_through = if bot_chats.reached_cap || collected.reached_cap {
+        capped_watermarks.or(config.dream.last_through_at)
     } else {
         Some(now)
     };

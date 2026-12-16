@@ -100,7 +100,26 @@ fn format_bullets(items: &[String]) -> String {
         .join("\n")
 }
 
-/// Strict read-only shell command policy for proactive look-around.
+/// Logical connector joining a step in a read-only command chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainOp {
+    /// Run this step only when the previous step exited 0 (`&&`).
+    And,
+    /// Run this step only when the previous step exited non-zero (`||`).
+    Or,
+    /// Run this step unconditionally after the previous step (`;`).
+    Seq,
+}
+
+/// One validated, tokenized read-only command step ready for direct execution
+/// without invoking a shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandStep {
+    pub op: Option<ChainOp>,
+    pub argv: Vec<String>,
+}
+
+/// Strict read-only shell command policy for proactive look-around and trigger prechecks.
 ///
 /// Allows only chained (`&&`, `||`, `;`) read-only invocations of:
 /// - `git`: `log`, `show`, `diff`, `status`, `branch` (`-a`/`-r`/read-only listing), `rev-parse`, `ls-files`
@@ -110,6 +129,12 @@ fn format_bullets(items: &[String]) -> String {
 /// Rejects pipes (`|`), command substitution (`$(...)` / backticks), redirects
 /// (`>` / `<`), subshells, backgrounding (`&`), newlines, and arbitrary binaries.
 pub fn check_read_only_command(cmd: &str) -> Result<(), String> {
+    parse_read_only_command(cmd).map(|_| ())
+}
+
+/// Parse and validate a single-line read-only command chain into directly
+/// executable argv steps (never invoking `sh -c` or `cmd /C`).
+pub fn parse_read_only_command(cmd: &str) -> Result<Vec<CommandStep>, String> {
     let trimmed = cmd.trim();
     if trimmed.is_empty() {
         return Err("empty command".to_owned());
@@ -118,26 +143,27 @@ pub fn check_read_only_command(cmd: &str) -> Result<(), String> {
         return Err("multiline or control characters are not allowed".to_owned());
     }
 
-    let segments = split_chained_segments(trimmed)?;
-    if segments.is_empty() {
+    let steps = split_chained_segments(trimmed)?;
+    if steps.is_empty() {
         return Err("empty command".to_owned());
     }
 
-    for segment in &segments {
-        check_segment(segment)?;
+    for step in &steps {
+        check_segment(&step.argv)?;
     }
 
-    Ok(())
+    Ok(steps)
 }
 
 /// Tokenize a single-line command into segments separated by `&&`, `||`, or `;`,
 /// rejecting pipes, redirects, command substitution, subshells, and backgrounding.
-fn split_chained_segments(input: &str) -> Result<Vec<Vec<String>>, String> {
+fn split_chained_segments(input: &str) -> Result<Vec<CommandStep>, String> {
     let chars: Vec<char> = input.chars().collect();
     let len = chars.len();
     let mut i = 0usize;
 
-    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut steps: Vec<CommandStep> = Vec::new();
+    let mut next_op: Option<ChainOp> = None;
     let mut current_seg: Vec<String> = Vec::new();
     let mut current_word = String::new();
     let mut in_word = false;
@@ -231,7 +257,11 @@ fn split_chained_segments(input: &str) -> Result<Vec<Vec<String>>, String> {
                     if current_seg.is_empty() {
                         return Err("empty command before ||".to_owned());
                     }
-                    segments.push(std::mem::take(&mut current_seg));
+                    steps.push(CommandStep {
+                        op: next_op,
+                        argv: std::mem::take(&mut current_seg),
+                    });
+                    next_op = Some(ChainOp::Or);
                     i += 2;
                 } else {
                     return Err("pipes (|) are not allowed".to_owned());
@@ -243,7 +273,11 @@ fn split_chained_segments(input: &str) -> Result<Vec<Vec<String>>, String> {
                     if current_seg.is_empty() {
                         return Err("empty command before &&".to_owned());
                     }
-                    segments.push(std::mem::take(&mut current_seg));
+                    steps.push(CommandStep {
+                        op: next_op,
+                        argv: std::mem::take(&mut current_seg),
+                    });
+                    next_op = Some(ChainOp::And);
                     i += 2;
                 } else {
                     return Err("background execution (&) is not allowed".to_owned());
@@ -254,7 +288,11 @@ fn split_chained_segments(input: &str) -> Result<Vec<Vec<String>>, String> {
                 if current_seg.is_empty() {
                     return Err("empty command before ;".to_owned());
                 }
-                segments.push(std::mem::take(&mut current_seg));
+                steps.push(CommandStep {
+                    op: next_op,
+                    argv: std::mem::take(&mut current_seg),
+                });
+                next_op = Some(ChainOp::Seq);
                 i += 1;
             }
             other => {
@@ -269,9 +307,12 @@ fn split_chained_segments(input: &str) -> Result<Vec<Vec<String>>, String> {
     if current_seg.is_empty() {
         return Err("trailing command separator with empty command".to_owned());
     }
-    segments.push(current_seg);
+    steps.push(CommandStep {
+        op: next_op,
+        argv: current_seg,
+    });
 
-    Ok(segments)
+    Ok(steps)
 }
 
 fn check_segment(args: &[String]) -> Result<(), String> {
@@ -322,6 +363,7 @@ fn check_git(args: &[String]) -> Result<(), String> {
                     || arg == "--ext-diff"
                     || arg == "--exec"
                     || arg.starts_with("--exec=")
+                    || arg == "--no-index"
                 {
                     return Err(format!("git {subcommand} flag '{arg}' is not allowed"));
                 }

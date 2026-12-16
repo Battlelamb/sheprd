@@ -366,9 +366,7 @@ pub(super) fn handle(bots_root: &Path, action: Owner) -> Result<View> {
                 return Err(invalid("MEMORY.md exceeds size limit"));
             }
             let home = open_bot(bots_root, &slug)?;
-            let current = home.read_memory()?;
-            home.save_memory_snapshot(&current, now)?;
-            home.write_memory(&content)?;
+            home.save_memory_with_snapshot(&content, now)?;
             detail_view(bots_root, &home, now)
         }
         Owner::CoordinatorUndoMemory { slug } => {
@@ -401,17 +399,14 @@ pub(super) fn handle(bots_root: &Path, action: Owner) -> Result<View> {
                 expected_ask.as_deref(),
                 now,
             )?;
-            // Attempt immediate live delivery to the bot's open Home Chat; if
-            // unreachable right now, the durable pending_deliveries row stays
-            // queued for `sheprd-automate` or the next Home Chat open.
-            if let Some(prompt) = store
-                .list_pending_deliveries(20)?
-                .into_iter()
-                .find(|d| d.id == delivery_id)
-                .map(|d| d.prompt)
-                && try_send_live_bot_prompt(config.home_endpoint_id.as_deref(), &prompt)
-            {
-                let _ = store.mark_delivery_sent(delivery_id, now);
+            // Claim the delivery before attempting immediate live dispatch so
+            // overlapping scheduler sweeps cannot send the same decision twice.
+            if let Some(delivery) = store.claim_pending_delivery(delivery_id, now)? {
+                if try_send_live_bot_prompt(config.home_endpoint_id.as_deref(), &delivery.prompt) {
+                    let _ = store.mark_delivery_sent(delivery.id, now);
+                } else {
+                    let _ = store.release_delivery_claim(delivery.id);
+                }
             }
             detail_view(bots_root, &home, now)
         }

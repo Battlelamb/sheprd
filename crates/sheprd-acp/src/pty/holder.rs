@@ -30,6 +30,7 @@ use sheprd_daemon::{
 use super::{
     Error, Result,
     host::{PtyExitStatus, PtyHost, PtySpawnConfig, generate_osc7577_token, normalize_dimensions},
+    input_queue::{InputQueueError, PtyInputQueue},
     osc::{OscEvent, OscScanner},
 };
 
@@ -53,8 +54,6 @@ const SCROLLBACK_CHUNK_BYTES: usize = 256 * 1024;
 const MAX_SCROLLBACK_READ: usize = (DEFAULT_SEGMENT_BYTES as usize) * MAX_SEGMENTS;
 /// Bounded coordinator event queue capacity.
 const EVENT_QUEUE: usize = 256;
-/// Bounded PTY input queue capacity (client readers apply lossless backpressure when full).
-const PTY_INPUT_QUEUE: usize = 256;
 /// Maximum queued OSC 7501 capability replies awaiting PTY writer space.
 const MAX_PENDING_REPLIES: usize = 32;
 /// Readiness line prefix printed to stdout when `--announce-ready` is set.
@@ -160,7 +159,7 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let _socket_guard = SocketGuard(config.socket_path.clone());
 
     let (events_tx, events_rx) = bounded::<HolderEvent>(EVENT_QUEUE);
-    let (pty_input_tx, pty_input_rx) = bounded::<Vec<u8>>(PTY_INPUT_QUEUE);
+    let pty_input = PtyInputQueue::default();
     let (shutdown_tx, shutdown_rx) = bounded::<()>(0);
 
     #[cfg(unix)]
@@ -170,8 +169,8 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     let pty_writer = host.try_clone_writer()?;
     let pty_pid = host.pid();
     spawn_pty_reader(pty_reader, events_tx.clone())?;
-    spawn_pty_writer(pty_writer, pty_input_rx)?;
-    spawn_accept_loop(listener, events_tx, pty_input_tx.clone(), shutdown_rx)?;
+    spawn_pty_writer(pty_writer, pty_input.clone())?;
+    spawn_accept_loop(listener, events_tx, pty_input.clone(), shutdown_rx)?;
 
     if config.announce_ready {
         let mut stdout = std::io::stdout().lock();
@@ -199,7 +198,7 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         latest_title: None,
         osc: OscScanner::new(Some(osc_token)),
         pending_replies: VecDeque::new(),
-        pty_input_tx,
+        pty_input,
         ring_dirty: false,
         ring_log,
         rows,
@@ -225,7 +224,7 @@ struct HolderState {
     latest_title: Option<String>,
     osc: OscScanner,
     pending_replies: VecDeque<Vec<u8>>,
-    pty_input_tx: Sender<Vec<u8>>,
+    pty_input: PtyInputQueue,
     ring_dirty: bool,
     ring_log: RingLog,
     rows: u16,
@@ -328,6 +327,7 @@ impl HolderState {
             }
             HolderEvent::Terminate => {
                 self.flush_ring_log();
+                self.pty_input.close();
                 let _ = self.shutdown_tx.take();
                 self.disconnect_all_clients();
                 false
@@ -592,6 +592,7 @@ impl HolderState {
 
     fn finish_with_exit(&mut self, exit: PtyExitStatus) {
         self.flush_ring_log();
+        self.pty_input.close();
         let _ = self.shutdown_tx.take();
         self.broadcast(HolderToDaemon::Exited {
             code: exit.code,
@@ -602,12 +603,12 @@ impl HolderState {
 
     fn flush_pending_replies(&mut self) {
         while let Some(reply) = self.pending_replies.front() {
-            match self.pty_input_tx.try_send(reply.clone()) {
+            match self.pty_input.push(reply.clone()) {
                 Ok(()) => {
                     let _ = self.pending_replies.pop_front();
                 }
-                Err(TrySendError::Full(_)) => break,
-                Err(TrySendError::Disconnected(_)) => {
+                Err(InputQueueError::Full) => break,
+                Err(InputQueueError::Closed) => {
                     self.pending_replies.clear();
                     break;
                 }
@@ -699,12 +700,13 @@ fn spawn_pty_reader(mut reader: Box<dyn Read + Send>, tx: Sender<HolderEvent>) -
     Ok(())
 }
 
-fn spawn_pty_writer(mut writer: Box<dyn Write + Send>, rx: Receiver<Vec<u8>>) -> Result<()> {
+fn spawn_pty_writer(mut writer: Box<dyn Write + Send>, queue: PtyInputQueue) -> Result<()> {
     thread::Builder::new()
         .name("pty-holder-pty-in".to_owned())
         .spawn(move || {
-            while let Ok(bytes) = rx.recv() {
+            while let Some(bytes) = queue.pop() {
                 if writer.write_all(&bytes).is_err() {
+                    queue.close();
                     return;
                 }
             }
@@ -715,15 +717,14 @@ fn spawn_pty_writer(mut writer: Box<dyn Write + Send>, rx: Receiver<Vec<u8>>) ->
 fn spawn_accept_loop(
     listener: Listener,
     tx: Sender<HolderEvent>,
-    pty_input_tx: Sender<Vec<u8>>,
+    pty_input: PtyInputQueue,
     shutdown_rx: Receiver<()>,
 ) -> Result<()> {
     thread::Builder::new()
         .name("pty-holder-accept".to_owned())
         .spawn(move || {
             while let Ok(connection) = listener.accept() {
-                if spawn_client_io(connection, &tx, pty_input_tx.clone(), shutdown_rx.clone())
-                    .is_err()
+                if spawn_client_io(connection, &tx, pty_input.clone(), shutdown_rx.clone()).is_err()
                 {
                     continue;
                 }
@@ -735,7 +736,7 @@ fn spawn_accept_loop(
 fn spawn_client_io(
     connection: Connection,
     events: &Sender<HolderEvent>,
-    pty_input_tx: Sender<Vec<u8>>,
+    pty_input: PtyInputQueue,
     shutdown_rx: Receiver<()>,
 ) -> Result<()> {
     let (reader, writer, closer) = connection.split()?;
@@ -799,14 +800,12 @@ fn spawn_client_io(
                         if bytes.is_empty() {
                             continue;
                         }
-                        // Apply lossless backpressure to this client's reader
-                        // thread when the PTY writer queue is full, without
-                        // blocking the holder coordinator or dropping bytes.
-                        let delivered = select! {
-                            send(pty_input_tx, bytes) -> res => res.is_ok(),
-                            recv(shutdown_rx) -> _ => false,
-                        };
-                        if !delivered {
+                        // Enqueue into the bounded non-blocking PTY writer queue so
+                        // subsequent `Signal` / `Shutdown` control frames on this
+                        // connection remain responsive during large pastes. If the
+                        // sender overflows the 16 MiB / 1024-chunk safety cap,
+                        // disconnect cleanly rather than silently dropping bytes.
+                        if pty_input.push(bytes).is_err() {
                             break;
                         }
                     }

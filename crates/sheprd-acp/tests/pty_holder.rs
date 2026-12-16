@@ -648,3 +648,41 @@ fn simulated_reboot_revival_restores_sanitized_scrollback_cwd_and_command() {
     let _ = cmd_holder.wait_exit();
     cmd_client.close();
 }
+
+#[test]
+fn large_paste_into_non_reading_process_does_not_block_control_shutdown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DaemonPaths::from_root(tmp.path().join("state"));
+    let cwd = tmp.path().to_path_buf();
+    let id = TerminalId::new("term-paste").unwrap();
+    let boot = BootId::new("boot-paste-1").unwrap();
+
+    // Start a foreground process that never reads stdin so the kernel TTY input
+    // buffer fills quickly during a large paste.
+    let mut holder = HolderGuard::spawn(
+        &paths,
+        &id,
+        &boot,
+        &cwd,
+        80,
+        24,
+        &["/bin/sh", "-c", "sleep 30"],
+    );
+    let mut client = TestClient::connect(&holder.socket_path);
+
+    // Send 300 chunks of 4 KiB (~1.2 MiB, exceeding kernel TTY input buffer and old 256-frame cap).
+    let payload = vec![b'A'; 4096];
+    for _ in 0..300 {
+        client.send(&DaemonToHolder::Input {
+            bytes: payload.clone(),
+        });
+    }
+
+    // Immediately follow with Shutdown on the SAME client connection: control
+    // frames must reach the coordinator promptly without wedging on the paste.
+    client.send(&DaemonToHolder::Shutdown {
+        preserve_shell: false,
+    });
+    let _ = holder.wait_exit();
+    client.close();
+}

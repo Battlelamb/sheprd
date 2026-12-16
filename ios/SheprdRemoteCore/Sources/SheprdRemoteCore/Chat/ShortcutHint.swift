@@ -6,7 +6,7 @@ import Foundation
 /// origin names the few shortcuts the person uses most: their ids and
 /// titles, never their text, which only this app sends when the chip is
 /// tapped.
-public struct ShortcutHint: Encodable, Hashable, Sendable {
+public struct ShortcutHint: Codable, Hashable, Sendable {
     /// How a `::next` suggestion names a shortcut, ahead of its id.
     public static let prefix = "shortcut:"
     /// The most shortcuts a prompt names.

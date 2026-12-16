@@ -57,6 +57,7 @@ import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
 import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
+import org.sheprd.model.PromptOrigin
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.PushApiPayloads
@@ -462,7 +463,10 @@ class RemoteClient(
         send(
             "POST",
             "/api/v2/workspaces",
-            bodyJson = SheprdJson.encodeToString(NewWorkspaceRequest.serializer(), req),
+            bodyJson = SheprdJson.encodeToString(
+                NewWorkspaceRequest.serializer(),
+                if (req.origin == null) req.copy(origin = PromptOrigin.phoneApp()) else req,
+            ),
             bearer = bearer,
             timeoutSec = if (req.source?.kind == "pull") 100 else 30,
         )
@@ -472,7 +476,10 @@ class RemoteClient(
         send(
             "POST",
             "/api/v2/creations",
-            bodyJson = SheprdJson.encodeToString(NewWorkspaceRequest.serializer(), req),
+            bodyJson = SheprdJson.encodeToString(
+                NewWorkspaceRequest.serializer(),
+                if (req.origin == null) req.copy(origin = PromptOrigin.phoneApp()) else req,
+            ),
             bearer = bearer,
             timeoutSec = 15,
         )
@@ -490,7 +497,10 @@ class RemoteClient(
         send(
             "POST",
             "/api/v2/workspaces/${seg(workspace)}/chats",
-            bodyJson = SheprdJson.encodeToString(NewChatRequest.serializer(), req),
+            bodyJson = SheprdJson.encodeToString(
+                NewChatRequest.serializer(),
+                if (req.origin == null) req.copy(origin = PromptOrigin.phoneApp()) else req,
+            ),
             bearer = bearer,
             timeoutSec = 30,
         )

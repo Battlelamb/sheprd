@@ -373,6 +373,7 @@ struct IssueWorktreeForm: View {
         if options?.issueTasks == true, target.host.name == "github.com" {
             new.task = .init(repository: target.repository, number: target.number)
         }
+        new.origin = .phoneApp(shortcuts: model.shortcuts.hints)
         let request = new
         let issue = IssueRoute(host: target.host, owner: target.owner, repo: target.repo, number: target.number, url: issueURL)
         let openAutomatically = !stayHere

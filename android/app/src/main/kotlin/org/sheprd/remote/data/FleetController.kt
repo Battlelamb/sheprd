@@ -72,6 +72,7 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.PromptOrigin
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
@@ -607,6 +608,12 @@ class FleetController(
     private fun withShortcutHints(command: ChatCommand): ChatCommand =
         if (command is ChatCommand.Prompt) command.copy(shortcuts = settings.value.shortcuts.hints()) else command
 
+    private fun withPromptOrigin(req: NewWorkspaceRequest): NewWorkspaceRequest =
+        req.copy(origin = req.origin ?: PromptOrigin.phoneApp(settings.value.shortcuts.hints()))
+
+    private fun withPromptOrigin(req: NewChatRequest): NewChatRequest =
+        req.copy(origin = req.origin ?: PromptOrigin.phoneApp(settings.value.shortcuts.hints()))
+
     /**
      * Asks the agent to end one activity; returns why it could not, or null.
      * Sent in the fleet's scope, so leaving the chat while its computer
@@ -921,7 +928,7 @@ class FleetController(
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
             val (client, bearer) = sessionFor(device)
-            val created = client.createWorkspace(req, bearer)
+            val created = client.createWorkspace(withPromptOrigin(req), bearer)
             if (req.opens != "shell") recordRecentAgent(req.agent)
             created
         }
@@ -932,7 +939,7 @@ class FleetController(
         scope = scope,
         begin = { device, req ->
             val (client, bearer) = sessionFor(device)
-            client.startCreation(req, bearer)
+            client.startCreation(withPromptOrigin(req), bearer)
         },
         poll = { device, remote ->
             val (client, bearer) = sessionFor(device)
@@ -1026,7 +1033,7 @@ class FleetController(
         if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
             val (client, bearer) = sessionFor(device)
             val ids = images.map { client.uploadImage(it, bearer) }
-            val built = if (ids.isEmpty()) req else req.copy(attachments = ids)
+            val built = withPromptOrigin(if (ids.isEmpty()) req else req.copy(attachments = ids))
             val expectsPrompt = built.prompt.isNotBlank() || ids.isNotEmpty()
             val created = try {
                 val accepted = client.startCreation(built, bearer)
@@ -1047,7 +1054,7 @@ class FleetController(
         if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
             val (client, bearer) = sessionFor(device)
             val ids = images.map { client.uploadImage(it, bearer) }
-            val built = if (ids.isEmpty()) req else req.copy(attachments = ids)
+            val built = withPromptOrigin(if (ids.isEmpty()) req else req.copy(attachments = ids))
             val expectsPrompt = built.prompt.isNotBlank() || ids.isNotEmpty()
             val created = client.startChat(built, workspaceId, bearer)
             if (expectsPrompt && !created.prompted) {
@@ -1086,7 +1093,7 @@ class FleetController(
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
             val (client, bearer) = sessionFor(device)
-            val created = client.startChat(req, workspaceId, bearer)
+            val created = client.startChat(withPromptOrigin(req), workspaceId, bearer)
             recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
         }

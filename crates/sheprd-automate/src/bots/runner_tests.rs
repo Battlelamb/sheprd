@@ -143,6 +143,11 @@ fn dreaming_collects_owner_home_chat_turns_and_wait_pr_fences_external_check_nam
         [],
     )
     .unwrap();
+    conn.execute(
+        "INSERT INTO hosts (host_id, label, os, kind, last_seen_at) VALUES ('h-remote', 'other-mac', 'macos', 'remote', 9000000)",
+        [],
+    )
+    .unwrap();
     let home_cwd = home.path().to_string_lossy().into_owned();
     conn.execute(
         "INSERT INTO sessions (session_id, host_id, agent, native_id, user, cwd, title, started_at, updated_at)
@@ -156,6 +161,19 @@ fn dreaming_collects_owner_home_chat_turns_and_wait_pr_fences_external_check_nam
         [],
     )
     .unwrap();
+    // Same cwd on a different synced host must NEVER be included in this bot's dream.
+    conn.execute(
+        "INSERT INTO sessions (session_id, host_id, agent, native_id, user, cwd, title, started_at, updated_at)
+         VALUES ('s-remote-home', 'h-remote', 'claude', 'n-remote', 'owner', ?1, 'Other Host Chat', 1000000, 2000000)",
+        rusqlite::params![home_cwd],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO events (session_id, seq, at, kind, text)
+         VALUES ('s-remote-home', 1, 1600000, 'user', 'REMOTE HOST SECRET FACT DO NOT LEARN')",
+        [],
+    )
+    .unwrap();
     drop(conn);
 
     let exec = RecordingExecutor::new(
@@ -165,6 +183,7 @@ fn dreaming_collects_owner_home_chat_turns_and_wait_pr_fences_external_check_nam
     let dream_prompts = exec.dream_prompts.lock().unwrap();
     assert_eq!(dream_prompts.len(), 1);
     assert!(dream_prompts[0].contains("Remember to ping #releases after tagging."));
+    assert!(!dream_prompts[0].contains("REMOTE HOST SECRET FACT DO NOT LEARN"));
 
     // External CI check names are sanitized and fenced inside `wait_reason`.
     let parsed = parse_gh_pr_view(&json!({

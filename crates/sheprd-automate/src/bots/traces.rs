@@ -72,6 +72,9 @@ pub fn collect_workspace_snippets(
         return TraceCollection::default();
     }
     let since_ms = since_secs.map(|secs| secs.saturating_mul(1_000));
+    let Ok(Some(local_host_id)) = store.local_host_id() else {
+        return TraceCollection::default();
+    };
     let Ok(sessions) = store.sessions(None, MAX_SESSIONS) else {
         return TraceCollection::default();
     };
@@ -91,6 +94,9 @@ pub fn collect_workspace_snippets(
     let redactor = sheprd_traces::redact::Redactor::new(std::env::home_dir().as_deref());
     let mut all_snippets = Vec::new();
     for session in sessions {
+        if session.host_id != local_host_id {
+            continue;
+        }
         if let (Some(cutoff), Some(updated)) = (since_ms, session.updated_at)
             && updated <= cutoff
         {
@@ -240,6 +246,9 @@ pub fn collect_bot_chats(
         return BotChatCollection::default();
     }
     let since_ms = since_secs.map(|secs| secs.saturating_mul(1_000));
+    let Ok(Some(local_host_id)) = store.local_host_id() else {
+        return BotChatCollection::default();
+    };
     let Ok(sessions) = store.sessions(None, MAX_SESSIONS) else {
         return BotChatCollection::default();
     };
@@ -248,6 +257,9 @@ pub fn collect_bot_chats(
     let mut rows: Vec<(i64, String, DreamLine)> = Vec::new();
 
     for session in sessions {
+        if session.host_id != local_host_id {
+            continue;
+        }
         if let (Some(cutoff), Some(updated)) = (since_ms, session.updated_at)
             && updated <= cutoff
         {

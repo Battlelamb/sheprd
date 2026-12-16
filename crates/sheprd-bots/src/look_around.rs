@@ -446,15 +446,39 @@ fn check_sheprd(args: &[String]) -> Result<(), String> {
     let Some(subcommand) = args.first().map(String::as_str) else {
         return Err("sheprd requires a subcommand".to_owned());
     };
-    if matches!(
-        subcommand,
-        "bot" | "status" | "worktree" | "memory" | "suggest"
-    ) {
-        Ok(())
-    } else {
-        Err(format!(
-            "sheprd subcommand '{subcommand}' is not allowed in read-only look-around"
-        ))
+    let rest = &args[1..];
+    match subcommand {
+        "status" => {
+            if let Some(bad) = rest.iter().find(|a| !a.starts_with('-')) {
+                return Err(format!(
+                    "sheprd status does not allow positional argument '{bad}'"
+                ));
+            }
+            Ok(())
+        }
+        "bot" => match rest.first().map(String::as_str) {
+            Some("list" | "ls" | "status" | "show") => Ok(()),
+            Some(verb) => Err(format!("sheprd bot verb '{verb}' is not read-only")),
+            None => Err("sheprd bot requires a read-only verb (list|status|show)".to_owned()),
+        },
+        "worktree" => match rest.first().map(String::as_str) {
+            Some("list" | "ls" | "status") => Ok(()),
+            Some(verb) => Err(format!("sheprd worktree verb '{verb}' is not read-only")),
+            None => Err("sheprd worktree requires a read-only verb (list|status)".to_owned()),
+        },
+        "memory" => match rest.first().map(String::as_str) {
+            Some("list" | "ls" | "show" | "read" | "search" | "status") => Ok(()),
+            Some(verb) => Err(format!("sheprd memory verb '{verb}' is not read-only")),
+            None => Err("sheprd memory requires a read-only verb".to_owned()),
+        },
+        "suggest" => match rest.first().map(String::as_str) {
+            Some("list" | "ls") => Ok(()),
+            Some(verb) => Err(format!("sheprd suggest verb '{verb}' is not read-only")),
+            None => Err("sheprd suggest requires a read-only verb (list)".to_owned()),
+        },
+        other => Err(format!(
+            "sheprd subcommand '{other}' is not allowed in read-only look-around"
+        )),
     }
 }
 

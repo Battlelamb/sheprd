@@ -8,13 +8,11 @@
 use crate::chat;
 use serde_json::{Value, json};
 use sheprd_bots::{BotConfig, BotHome, preamble};
-use sheprd_chat_protocol::EndpointId;
-use sheprd_core_client::agent::Until;
 use std::{
     io::{Read, Write},
     path::Path,
     process::{Child, Command, Stdio},
-    sync::{atomic::AtomicBool, mpsc},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -25,8 +23,6 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 const DREAM_TIMEOUT: Duration = Duration::from_secs(180);
 /// Wall-time limit for one read-only look-around pass.
 const LOOK_AROUND_TIMEOUT: Duration = Duration::from_secs(180);
-/// Live chat socket send timeout before falling back to headless execution.
-const LIVE_CHAT_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Maximum time to wait for stdout/stderr readers to reach EOF after the main
 /// child process exits before forcibly killing lingering descendants.
@@ -75,18 +71,13 @@ impl BotExecutor for LiveBotExecutor {
         config: &BotConfig,
         prompt: &str,
     ) -> Result<String, String> {
-        // 1. Prefer delivering directly to the bot's live Home Chat when open.
-        if let Some(raw_ep) = config.home_endpoint_id.as_deref()
-            && let Ok(endpoint) = raw_ep.parse::<EndpointId>()
-        {
-            let stop = AtomicBool::new(false);
-            let until = Until {
-                deadline: Instant::now() + LIVE_CHAT_TIMEOUT,
-                stop: &stop,
-            };
-            if chat::send_prompt(&endpoint, prompt, false, false, until).is_ok() {
-                return Ok("delivered to live Home Chat".to_owned());
-            }
+        // 1. Prefer delivering directly to the bot's live Home Chat when open
+        //    (works across Unix domain sockets and Windows named pipes).
+        if sheprd_remote_control::bots::try_send_live_bot_prompt(
+            config.home_endpoint_id.as_deref(),
+            prompt,
+        ) {
+            return Ok("delivered to live Home Chat".to_owned());
         }
 
         // 2. Otherwise run a headless agent turn in the bot home with `bot-mcp`.

@@ -435,6 +435,8 @@ fn schedule_validation_rejects_broken_intervals_crons_days_and_timezones() {
         "rm -rf /tmp/something",
         "git status && $(whoami)",
         "git diff --no-index /etc/passwd /dev/null",
+        "sheprd worktree create --agent claude --prompt hi --yes",
+        "sheprd bot delete test",
         "exit 0",
     ] {
         let res = store.add_trigger(

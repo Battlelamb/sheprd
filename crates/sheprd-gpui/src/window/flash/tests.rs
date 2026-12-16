@@ -132,3 +132,68 @@ fn a_sticky_flash_on_a_page_can_be_closed(cx: &mut TestAppContext) {
         "a brief flash stays in the toolbar line"
     );
 }
+
+#[gpui::test]
+fn hovering_a_flash_pauses_expiry_and_resumes_with_grace(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, cx| {
+        let flash = Flash::success("Pulled main")
+            .with_detail("herdr-gpui")
+            .with_icon("icons/git-branch.svg");
+        assert_eq!(flash.icon_path(), "icons/git-branch.svg");
+        assert_eq!(flash.inline_text(), "Pulled main · herdr-gpui");
+        assert_eq!(flash.duration(), DETAIL_DURATION);
+
+        view.show_flash(flash, cx);
+        let start = Instant::now();
+        view.set_flash_hovered(true, start);
+        assert!(
+            !view.tick_flash(start + Duration::from_secs(30)),
+            "a hovered flash must not expire"
+        );
+        assert!(view.flash.is_some());
+
+        let left = start + Duration::from_secs(30);
+        view.set_flash_hovered(false, left);
+        assert!(
+            !view.tick_flash(left + Duration::from_millis(500)),
+            "unhovering keeps remaining time / grace"
+        );
+        let expires = view.flash.as_ref().map(|(_, expires)| *expires).unwrap();
+        assert!(view.tick_flash(expires));
+        assert!(view.flash.is_none());
+    });
+}
+
+#[gpui::test]
+fn flash_renders_semantic_icon_well_and_inline_detail(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(gpui::size(px(1000.), px(640.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            let (scope, workspace) = view.browser_key().expect("focused workspace");
+            let tab = crate::browser::Store::update(cx, |store| {
+                store.open_editor_tab(scope, &workspace, crate::browser::Editor::VsCode, None)
+            })
+            .expect("editor tab");
+            view.show_browser_tab(tab, window, cx);
+            view.show_flash(
+                Flash::success("Pulled main")
+                    .with_detail("herdr-gpui")
+                    .with_icon("icons/git-branch.svg"),
+                cx,
+            );
+        });
+    });
+    cx.update(|window, cx| {
+        window.refresh();
+        let _ = cx.update_window(window.window_handle(), |_, window, cx| {
+            let _ = window.draw(cx);
+        });
+    });
+    assert!(cx.debug_bounds("flash").is_some());
+    assert!(cx.debug_bounds("flash-icon").is_some());
+    assert!(cx.debug_bounds("flash-detail").is_some());
+}

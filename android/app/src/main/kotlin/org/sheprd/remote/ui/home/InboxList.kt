@@ -164,12 +164,20 @@ internal fun InboxList(
                 }
             }
             if (progress != null) {
-                Toast(progress.orEmpty(), ToastLead.Progress)
+                Toast(progress.orEmpty(), ToastLead.Progress, compact = true)
             } else {
                 outcome?.let {
-                    Toast(it, ToastLead.Glyph(if (failures.isEmpty()) Icons.Rounded.Check else Icons.Rounded.Warning, MaterialTheme.colorScheme.primary),
-                        actionLabel = if (undo.isNotEmpty()) "Undo" else null, onAction = if (undo.isEmpty()) null else ({ runJobs(undo) }),
-                        onClick = { outcome = null })
+                    Toast(
+                        it,
+                        ToastLead.Glyph(
+                            if (failures.isEmpty()) Icons.Rounded.Check else Icons.Rounded.Warning,
+                            if (failures.isEmpty()) Tokens.Status.idle.current else Tokens.Tone.held.current,
+                        ),
+                        compact = undo.isEmpty(),
+                        actionLabel = if (undo.isNotEmpty()) "Undo" else null,
+                        onAction = if (undo.isEmpty()) null else ({ runJobs(undo) }),
+                        onClick = { outcome = null },
+                    )
                 }
                 if (chosen.isNotEmpty()) {
                     InboxSelectionBar(chosen.count { it.allowsInbox(InboxAction.SNOOZE) }, chosen.count { it.allowsInbox(InboxAction.SETTLE) },

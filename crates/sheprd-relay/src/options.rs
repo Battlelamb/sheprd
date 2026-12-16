@@ -81,7 +81,7 @@ Every option is optional, and each can also be set as a RELAY_* variable
   --install-links on|off         Serve install links at /install/, which install
                                  an iOS app a computer shares over the air; the
                                  app crosses the relay readable (default off;
-                                 requires --public-host)
+                                 requires --public-host and a listen token)
   --behind-proxy                 Take the caller's address from the last entry
                                  of the last X-Forwarded-For line. Only when
                                  nothing reaches the relay but that proxy, and
@@ -129,8 +129,8 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  in RELAY_LISTEN_TOKEN. Dialers never need it.
   --metrics-token-file FILE      Require `Authorization: Bearer TOKEN` on
                                  /metrics; or RELAY_METRICS_TOKEN.
-  --auto-ban on|off              Ban addresses that misbehave: limits hit,
-                                 forged proofs, malformed messages, probing
+  --auto-ban on|off              Ban addresses for malformed messages,
+                                 bad deletion proofs or excessive transfer
                                  (default on). Private and loopback addresses
                                  are never auto-banned. Off is for tests and
                                  private relays.
@@ -372,9 +372,10 @@ impl Options {
         let text = value
             .into_string()
             .map_err(|value| Error::Invalid { name, value })?;
-        let text = Some(text.trim())
-            .filter(|text| !text.is_empty())
-            .map(SecretString::from);
+        if text.trim().is_empty() {
+            return Ok(());
+        }
+        let text = Some(SecretString::from(text.trim()));
         match name {
             "RELAY_DASHBOARD_TOKEN" => self.dashboard_token = text,
             "RELAY_LISTEN_TOKEN" => self.listen_token = text,
@@ -395,8 +396,12 @@ impl Options {
         };
         let text = value.and_then(OsStr::to_str);
         if kind == Kind::Flag {
-            // As a variable, a flag is on unless it says otherwise.
-            let on = text.is_none_or(|text| !matches!(text, "0" | "false" | "no" | ""));
+            let on = match text.map(str::trim) {
+                None if value.is_none() => true,
+                Some("1" | "true" | "on") => true,
+                Some("0" | "false" | "off") => false,
+                _ => return Err(invalid()),
+            };
             match name {
                 "behind-proxy" => self.behind_proxy = on,
                 "web-zone-isolated" => self.web_zone_isolated = on,

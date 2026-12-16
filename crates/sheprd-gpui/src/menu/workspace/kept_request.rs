@@ -190,6 +190,7 @@ impl SheprdWindow {
             prompt: None,
             backend: Some(backend.unwrap_or_else(|| self.kept_worktree_backend())),
             group: target.worktree.as_ref().map(|tree| tree.key.clone()),
+            identity: None,
             repo: target.worktree.as_ref().map(|tree| tree.label.clone()),
             endpoint: endpoint.id.clone(),
             target: endpoint.connection.target.clone(),

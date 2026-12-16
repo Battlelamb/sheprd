@@ -108,6 +108,18 @@ import Testing
         return transcript
     }
 
+    @Test func liveSuggestionsChangeWithoutAnotherReply() {
+        let transcript = finished([Entry(id: 2, kind: .agent(text: "Done."))])
+        let failed = NextStep.Recommendations(hints: [.init(key: "job", label: "Fix CI", shortcut: "Fix CI")], passed: false)
+        let shortcut = TextShortcut(id: "ci", title: "Fix CI", text: "Repair checks")
+        #expect(NextStep.offer(in: transcript, live: failed, shortcuts: [shortcut])?.texts == ["shortcut:ci"])
+        #expect(NextStep.offer(in: transcript, live: failed, hidden: ["job"]) == nil)
+        #expect(NextStep.offer(in: transcript, dismissed: 2, live: failed, hidden: ["old"])?.texts == ["Fix CI"])
+        let reply = finished([Entry(id: 2, kind: .agent(text: "Done.\n::next Fix CI\n::next A\n::next B"))])
+        #expect(NextStep.offer(in: reply, live: failed)?.texts == ["Fix CI", "A", "B"])
+        #expect(NextStep.offer(in: reply, live: .init(hints: [], passed: true))?.texts == ["A", "B"])
+    }
+
     private let asked = Entry(id: 1, kind: .user(text: "Fix it", files: 0))
     private let answered = Entry(id: 2, kind: .agent(text: "Fixed.\n::next Commit and open a PR"))
 

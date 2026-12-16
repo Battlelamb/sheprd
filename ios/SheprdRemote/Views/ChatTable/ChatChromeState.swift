@@ -4,6 +4,60 @@ import SheprdRemoteCore
 import SwiftUI
 import UIKit
 
+/// Caches plain and pinned prompt text by raw prompt text and brief state so
+/// live transcript ticks never re-parse unchanged prompts on the main thread.
+struct PromptTextCache: Sendable {
+    struct Key: Hashable, Sendable {
+        let text: String
+        let isBrief: Bool
+    }
+
+    private var entries: [Key: (pinned: String, full: String)] = [:]
+
+    var count: Int { entries.count }
+
+    mutating func resolve(_ text: String, brief: Bool) -> (pinned: String, full: String) {
+        let key = Key(text: text, isBrief: brief)
+        if let cached = entries[key] { return cached }
+        let value = ChatChromeState.prompt(text, brief: brief)
+        entries[key] = value
+        return value
+    }
+
+    mutating func retain(_ active: Set<Key>) {
+        if entries.count > active.count {
+            entries = entries.filter { active.contains($0.key) }
+        }
+    }
+}
+
+/// The prompt for whichever response is currently scrolled into view.
+struct StickyPrompt: Equatable, Sendable {
+    struct Row: Sendable {
+        let turnId: EntryId
+        let text: String
+        let minY: CGFloat
+        let maxY: CGFloat
+    }
+
+    let turnId: EntryId
+    let text: String
+
+    /// Resolves the prompt owning the content at `viewportTop` from prompts in ascending
+    /// table order, walking backwards so reading the latest turn checks only one row.
+    nonisolated static func resolve(count: Int, viewportTop: CGFloat, row: (Int) -> Row?) -> StickyPrompt? {
+        guard count > 0 else { return nil }
+        for index in stride(from: count - 1, through: 0, by: -1) {
+            guard let item = row(index), item.maxY > item.minY else { continue }
+            if item.minY > viewportTop { continue }
+            // The active turn's prompt is still visible at the top of the viewport.
+            if item.maxY > viewportTop { return nil }
+            return StickyPrompt(turnId: item.turnId, text: item.text)
+        }
+        return nil
+    }
+}
+
 /// Chrome state published by `ChatTableController` to the SwiftUI overlays
 /// (`PinnedPrompt`, jump-to-bottom button) only when a value actually flips,
 /// so scrolling never triggers SwiftUI layout passes.
@@ -12,7 +66,7 @@ import UIKit
 final class ChatChromeState {
     private(set) var away = false
     private(set) var findingMessage = false
-    private(set) var promptAbove = false
+    private(set) var stickyPrompt: StickyPrompt?
     private(set) var topBarsHidden = false
     /// The latest prompt as pinned: a brief's goal alone.
     private(set) var latestPrompt: String?
@@ -21,9 +75,9 @@ final class ChatChromeState {
     private(set) var latestTurnId: EntryId?
     @ObservationIgnored weak var controller: ChatTableController?
 
-    func update(away: Bool, promptAbove: Bool, topBarsHidden: Bool) {
+    func update(away: Bool, stickyPrompt: StickyPrompt?, topBarsHidden: Bool) {
         if self.away != away { self.away = away }
-        if self.promptAbove != promptAbove { self.promptAbove = promptAbove }
+        if self.stickyPrompt != stickyPrompt { self.stickyPrompt = stickyPrompt }
         if self.topBarsHidden != topBarsHidden { self.topBarsHidden = topBarsHidden }
     }
 

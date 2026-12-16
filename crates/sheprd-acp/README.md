@@ -16,6 +16,15 @@ sheprd-acp restore ENDPOINT  # recover the chat in its kept Herdr 2 shell
 
 `sheprd-acp --help` lists every option and key.
 
+## Virtual pods
+
+Virtual pods are off by default. Enable **Settings → Labs → Virtual pods**
+on desktop to group attached chats in a checkout and detect matching work
+in other worktrees and clones, including on connected hosts. Send `/pod` for a summary, `/pod off` to withdraw or `/pod on` to resume. The host exposes
+`sheprd-acp pod status`, `pod groups`, `pod plan PATH [SYMBOL]` and `pod staged`.
+See [virtual pods](../../docs/cli.md#virtual-pods) for scope,
+privacy and the limits of attribution.
+
 ## Scripted chats for recordings
 
 From the repository root, start a scripted chat in a terminal pane:
@@ -455,6 +464,9 @@ The same holds for two more agents, each through a translator of its own
   question cancels it. Forms that request data or a sign-in URL remain
   unsupported. A configured model the account does not offer gives way to
   Codex's default.
+  For new threads, Sheprd sets the Codex sidebar title from the first
+  accepted prompt, up to 80 characters. An attachment alone uses its display
+  name. Resumed and forked threads keep their existing names.
   `--load` shows earlier messages from Codex's own rollout log, as for Claude.
 - **pi** (`@earendil-works/pi-coding-agent`) runs as `--mode rpc`, the JSON
   lines pi's `docs/rpc.md` documents. Which pi-family program starts is the

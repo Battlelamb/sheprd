@@ -19,7 +19,7 @@ pub(super) fn session(dialer: &Keys, listener: &Keys) -> (Transport, Transport) 
     let responder = crate::Responder::session(listener, &ROUTE).unwrap();
     let (initiator, first) =
         crate::Initiator::session(dialer, &listener.identity(), &ROUTE).unwrap();
-    let pending = responder.read(listener, &first).unwrap();
+    let pending = responder.read(&first).unwrap();
     assert_eq!(pending.remote(), dialer.identity().x25519());
     let (answer, listening, _) = pending.accept().unwrap();
     let (dialing, _) = initiator.finish(&answer).unwrap();

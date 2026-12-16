@@ -158,7 +158,8 @@ struct NewProjectSheet: View {
                 guard let choice = options?.agents.first(where: { $0.id == agent }) else { return }
                 let workspace = NewWorkspaceRequest(cwd: path, agent: choice.id,
                                                     prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                    start: model.startChoice(for: choice.name).start)
+                                                    start: model.startChoice(for: choice.name).start,
+                                                    origin: .phoneApp(shortcuts: model.shortcuts.hints))
                 let created = try await model.fleet.call(device) { client, token in try await client.createWorkspace(workspace, bearer: token) }
                 model.recentAgent = choice.id
                 dismiss()

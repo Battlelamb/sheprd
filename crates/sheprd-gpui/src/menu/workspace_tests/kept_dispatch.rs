@@ -165,7 +165,7 @@ fn a_dispatch_here_lands_in_a_kept_workspace(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let endpoint_id = view.endpoints[0].id.clone();
-            view.dispatch_job = Some(Job::finished(
+            let mut job = Job::finished(
                 "This Mac",
                 "app",
                 Ok(Dispatched::Kept {
@@ -181,7 +181,9 @@ fn a_dispatch_here_lands_in_a_kept_workspace(cx: &mut TestAppContext) {
                         root: Some("/src/app".into()),
                     }),
                 }),
-            ));
+            );
+            job.branch = Some("worktree/lane".into());
+            view.dispatch_job = Some(job);
             view.poll_dispatch(window, cx);
         })
     });
@@ -189,7 +191,18 @@ fn a_dispatch_here_lands_in_a_kept_workspace(cx: &mut TestAppContext) {
         assert!(view.dispatch_job.is_none());
         let kept = view.kept_workspace_at(Path::new(NEW)).unwrap();
         assert_eq!(view.kept_in_front(), Some(kept.as_str()));
-        assert_eq!(view.sessions(0).workspace(&kept).unwrap().label, "Lane");
+        let sessions = view.sessions(0);
+        let workspace = sessions.workspace(&kept).unwrap();
+        assert_eq!(workspace.label, "Lane");
+        assert_eq!(workspace.branch.as_deref(), Some("worktree/lane"));
+        assert_eq!(
+            workspace.worktree,
+            Some(sheprd_session::Worktree {
+                key: "/src/app/.git".into(),
+                label: "app".into(),
+                linked: true,
+            })
+        );
         // Its setup waits to run in a tab of the workspace just kept.
         let setup = view.queued_kept_setup().unwrap();
         assert_eq!(setup.repo_key, "/src/app/.git");

@@ -166,9 +166,11 @@ test modes skip this state. Up to 64 main windows are restored.
 The Rust GitHub updater verifies signed archive manifests. Open the separate,
 resizable **App Updates** window from the status bar version, the sidebar menu,
 or **Check for Updates...**. You can keep using the workspace while it is open.
-Background offers change the status version label without taking focus.
-With automatic updates off, **Download** and **Install Update** are separate
-approvals. Closing the window leaves work running. **Cancel** requests cancellation.
+By default, background checks highlight **Update available** in the lower
+right without taking focus. Click it to review the release. **Download** and
+**Install Update** are separate approvals. To allow automatic installation
+and restart, enable **Settings > General > Automatically install updates**.
+Closing the window leaves work running. **Cancel** requests cancellation.
 The window shows archive download progress and an animated bar for work without a
 known percentage. Homebrew-managed installs use `brew upgrade --cask` on their cask;
 if the installed version is behind the offer, `brew update` refreshes metadata
@@ -969,12 +971,12 @@ scrollbar_width = 6        # Resting width, 2–12
 scrollbar_grab_width = 24  # Hover and drag area, 8–48 (default 16)
 ```
 
-The thumb defaults to 6 pixels and doubles in width on hover or drag, up to
-12 pixels. Increase `scrollbar_grab_width` to make it easier to catch without
-changing its appearance. The grab area always covers at least the expanded
-thumb and its 2-pixel outer margin. This applies to chat, orchestrator,
-review and Settings. Terminal scrollbars keep a one-column grab area to
-preserve text selection. Update notes display only the resting thumb.
+The default thumb widens from 6 to 11 pixels on hover or drag. Other resting
+widths double up to 12 pixels. Increase `scrollbar_grab_width` to make the thumb
+easier to catch without changing its appearance. The grab area always covers
+at least the expanded thumb and its 2-pixel outer margin. This applies to
+chat, orchestrator, review and Settings. Terminal scrollbars keep a one-column
+grab area to preserve text selection. Update notes display only the resting thumb.
 
 Settings opens a separate, reusable native window with **Appearance, Fonts,
 Indicators, Sound, Notifications, Integrations, Plugins, Code, and General** in
@@ -2715,10 +2717,10 @@ in the window and leaves the shell running in the new checkout.
 
 When more than one host is connected, the New worktree dialog (its branch form)
 and the New workspace dialog for a Git checkout offer a host for the new
-checkout. **New worktree** pins **Local** first and selects it when available.
-Otherwise it starts on the current host, as **New workspace** always does.
-The remaining rows show the highest-ranked hosts. Choosing a worktree
-destination from the overflow list keeps it visible alongside Local.
+checkout. **New worktree** pins **Local** first and starts on the selected
+workspace's host, as **New workspace** does. The remaining rows show the
+highest-ranked hosts, keeping the selected destination visible alongside Local
+even when it ranks in the overflow list.
 
 Hosts rank by spare cores: cores less the 5 minute load average (or the CPU
 share where there is none), from the same samples as the CPU and memory

@@ -320,13 +320,13 @@ final class RemoteClient: Sendable {
     /// (`FETCH_WAIT` in the daemon's `sources.rs`), so that waits longer.
     func createWorkspace(_ request: NewWorkspaceRequest, bearer: String) async throws -> Created {
         let fetches = if case .pull = request.source { true } else { false }
-        return try await send("POST", "/api/v2/workspaces", body: request, bearer: bearer, timeout: fetches ? 100 : 30)
+        return try await send("POST", "/api/v2/workspaces", body: request.withOrigin(.phoneApp()), bearer: bearer, timeout: fetches ? 100 : 30)
     }
 
     /// Starts creating in the background: answers as soon as the request
     /// is checked. A computer too old for it answers 404.
     func startCreation(_ request: NewWorkspaceRequest, bearer: String) async throws -> CreationAccepted {
-        try await send("POST", "/api/v2/creations", body: request, bearer: bearer, timeout: 15)
+        try await send("POST", "/api/v2/creations", body: request.withOrigin(.phoneApp()), bearer: bearer, timeout: 15)
     }
 
     func creation(_ id: String, bearer: String) async throws -> CreationStatus {
@@ -334,7 +334,7 @@ final class RemoteClient: Sendable {
     }
 
     func startChat(_ request: NewChatRequest, workspace: String, bearer: String) async throws -> Created {
-        try await send("POST", "/api/v2/workspaces/\(Self.segment(workspace))/chats", body: request, bearer: bearer, timeout: 30)
+        try await send("POST", "/api/v2/workspaces/\(Self.segment(workspace))/chats", body: request.withOrigin(.phoneApp()), bearer: bearer, timeout: 30)
     }
 
     // MARK: Updates

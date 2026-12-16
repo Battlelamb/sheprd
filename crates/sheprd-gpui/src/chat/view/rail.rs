@@ -120,12 +120,21 @@ impl SheprdWindow {
             || !transcript.activities.is_empty()
             || !chat.prepared.changed().is_empty()
             || !transcript.pull_requests.is_empty()
-            || !transcript.rail_panels.is_empty()
+            || transcript
+                .rail_panels
+                .iter()
+                .any(|p| self.rail_panel_enabled(&p.id))
             || !transcript.worktree_rail_panels.is_empty()
             || self.chat_rail_has_automations(chat)
             || self.chat_main_ci(chat).is_some()
             || self.chat_library(chat).is_some()
             || has_reviews
+    }
+
+    // Cached panels or another desktop's subscription must not surface a
+    // disabled experiment, even while an attach is being updated.
+    fn rail_panel_enabled(&self, id: &str) -> bool {
+        id != sheprd_chat_protocol::rail::POD_PANEL || self.config.features.virtual_pods
     }
 
     /// Whether the rail is drawn in a pane of `bounds`.
@@ -150,10 +159,10 @@ impl SheprdWindow {
             .worktree_rail_panels
             .iter()
             .any(|entry| !is_hidden(&self.chat_rail_hidden, &worktree_panel_key(&entry.panel.id)));
-        let has_agent = transcript
-            .rail_panels
-            .iter()
-            .any(|panel| !is_hidden(&self.chat_rail_hidden, &agent_panel_key(&panel.id)));
+        let has_agent = transcript.rail_panels.iter().any(|panel| {
+            self.rail_panel_enabled(&panel.id)
+                && !is_hidden(&self.chat_rail_hidden, &agent_panel_key(&panel.id))
+        });
         let has_automations = !is_hidden(
             &self.chat_rail_hidden,
             section_key(RailSection::Automations),
@@ -422,7 +431,10 @@ impl SheprdWindow {
         let agent_panels: Vec<_> = transcript
             .rail_panels
             .iter()
-            .filter(|panel| !is_hidden(&self.chat_rail_hidden, &agent_panel_key(&panel.id)))
+            .filter(|panel| {
+                self.rail_panel_enabled(&panel.id)
+                    && !is_hidden(&self.chat_rail_hidden, &agent_panel_key(&panel.id))
+            })
             .collect();
         let automations = (!is_hidden(
             &self.chat_rail_hidden,
@@ -532,7 +544,11 @@ impl SheprdWindow {
                 automations,
             ));
         }
-        for panel in &transcript.rail_panels {
+        for panel in transcript
+            .rail_panels
+            .iter()
+            .filter(|p| self.rail_panel_enabled(&p.id))
+        {
             let key = agent_panel_key(&panel.id);
             sections.push((key, self.render_agent_rail_panel(chat, panel, cx)));
         }

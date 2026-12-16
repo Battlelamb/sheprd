@@ -212,14 +212,35 @@ pub(crate) fn resolve_merged_projects(entries: &[WorkspaceEntry<'_>]) -> Vec<Mer
 
 impl SheprdWindow {
     /// Whether cross-host project merging is active: requires both the
-    /// experimental `moonframe_layouts` feature flag and `[sidebar] merge_hosts`.
+    /// experimental `moonframe_layouts` feature flag and `[sidebar] merge_hosts`
+    /// set to `Merged` or `HideHost`.
     pub(crate) fn merge_hosts_active(&self) -> bool {
-        self.config.features.moonframe_layouts && self.config.sidebar_style.merge_hosts
+        self.config.features.moonframe_layouts && self.config.sidebar_style.merge_hosts.is_merged()
     }
 
-    /// Toggles `[sidebar] merge_hosts`, notifies immediately, and persists off the UI thread.
+    /// Whether merged-hosts mode hides host/backend sub-headers and host tags
+    /// so every worktree lists directly beneath its project.
+    pub(crate) fn merge_hosts_hides_host(&self) -> bool {
+        self.merge_hosts_active() && self.config.sidebar_style.merge_hosts.hides_host()
+    }
+
+    /// Cycles `[sidebar] merge_hosts` (`By host` -> `Merged` -> `Hide host` -> `By host`),
+    /// notifies immediately, and persists off the UI thread.
     pub(crate) fn toggle_merge_hosts(&mut self, cx: &mut Context<Self>) {
-        let next = !self.config.sidebar_style.merge_hosts;
+        let next = self.config.sidebar_style.merge_hosts.cycle();
+        self.set_merge_hosts(next, cx);
+    }
+
+    /// Sets `[sidebar] merge_hosts` directly to `next`, notifies immediately,
+    /// and persists off the UI thread.
+    pub(crate) fn set_merge_hosts(
+        &mut self,
+        next: crate::config::MergeHosts,
+        cx: &mut Context<Self>,
+    ) {
+        if self.config.sidebar_style.merge_hosts == next {
+            return;
+        }
         self.config.sidebar_style.merge_hosts = next;
         if cx.has_global::<InitialAppearance>() {
             cx.global_mut::<InitialAppearance>()

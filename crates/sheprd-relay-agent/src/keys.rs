@@ -7,6 +7,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use p256::ecdsa::SigningKey;
 use sheprd_relay::RouteId;
 use std::path::Path;
+use zeroize::Zeroizing;
 
 pub const FILE: &str = "keys.bin";
 const ROUTE_LEN: usize = 32;
@@ -40,7 +41,8 @@ impl Keys {
         let path = state_dir.join(FILE);
         let stored = || Error::StoredKey { path: path.clone() };
         if let Some(bytes) = files::read_bounded(&path, LEN as u64)? {
-            let bytes: [u8; LEN] = bytes.try_into().map_err(|_| stored())?;
+            let bytes = Zeroizing::new(bytes);
+            let bytes: &[u8; LEN] = bytes.as_slice().try_into().map_err(|_| stored())?;
             let (route, rest) = bytes.split_at(ROUTE_LEN);
             let (x25519, seed) = rest.split_at(X25519_LEN);
             let route = SigningKey::from_slice(route).map_err(|_| stored())?;
@@ -49,17 +51,18 @@ impl Keys {
             let tunnel = sheprd_tunnel::Keys::from_secrets(x25519, seed);
             return Ok(Self { route, tunnel });
         }
-        let mut secret = [0; ROUTE_LEN];
+        let mut secret = Zeroizing::new([0; ROUTE_LEN]);
         // A scalar out of range is drawn again; vanishingly rare.
         let route = loop {
-            getrandom::fill(&mut secret).map_err(|_| stored())?;
-            if let Ok(key) = SigningKey::from_slice(&secret) {
+            getrandom::fill(&mut *secret).map_err(|_| stored())?;
+            if let Ok(key) = SigningKey::from_slice(&secret[..]) {
                 break key;
             }
         };
         let tunnel = sheprd_tunnel::Keys::generate()?;
         let (x25519, seed) = tunnel.secrets();
-        files::write_private(&path, &[&secret[..], &x25519, &seed].concat())?;
+        let bytes = Zeroizing::new([&secret[..], &x25519[..], &seed[..]].concat());
+        files::write_private(&path, &bytes)?;
         Ok(Self { route, tunnel })
     }
 

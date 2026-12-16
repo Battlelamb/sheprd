@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.ComposerChoice
 import org.sheprd.model.ComposerChoice.Tab
 import org.sheprd.model.OptionCategory
+import org.sheprd.model.SlashCommand
 import org.sheprd.model.Transcript
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.UserSettings
@@ -38,6 +39,45 @@ internal fun composerActions(
     onPaste: () -> Unit,
     onSession: () -> Unit,
     onText: (String, Boolean) -> Unit,
+): () -> Unit = composerActions(
+    fleet = fleet,
+    settings = settings,
+    agent = transcript?.agent.orEmpty(),
+    commands = transcript?.commands.orEmpty(),
+    session = transcript?.readOnly == false,
+    model = transcript?.options?.any { it.category == OptionCategory.MODEL } == true,
+    busy = transcript?.answering == true,
+    draft = draft,
+    picker = picker,
+    full = full,
+    hasAttachments = hasAttachments,
+    onPhotos = onPhotos,
+    onCapture = onCapture,
+    onPaste = onPaste,
+    onSession = onSession,
+    onText = onText,
+)
+
+/** Shared + sheet and inline `/` suggestions for both live chats and new workspaces. */
+@Composable
+internal fun composerActions(
+    fleet: FleetController,
+    settings: UserSettings,
+    agent: String,
+    commands: List<SlashCommand>,
+    session: Boolean,
+    model: Boolean,
+    busy: Boolean,
+    draft: String,
+    picker: DraftPicker?,
+    full: Boolean,
+    hasAttachments: Boolean,
+    onPhotos: () -> Unit,
+    onCapture: (Uri) -> Unit,
+    onPaste: () -> Unit,
+    onSession: () -> Unit = {},
+    enabled: Boolean = true,
+    onText: (String, Boolean) -> Unit,
 ): () -> Unit {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -53,18 +93,18 @@ internal fun composerActions(
         preferences.edit().putString("tab", page.name).apply()
     }
     fun browse(page: Tab) {
+        if (!enabled) return
         change(page)
         paste = ClipboardPictures.available(context)
         focus.clearFocus()
         open = true
     }
-    val session = transcript?.readOnly == false
-    val model = transcript?.options?.any { it.category == OptionCategory.MODEL } == true
-    val choices = remember(transcript?.commands, settings.shortcuts, session, model) {
-        ComposerChoice.choices(transcript?.commands.orEmpty(), settings.shortcuts.usable(), session, model)
+    val choices = remember(commands, settings.shortcuts, session, model) {
+        ComposerChoice.choices(commands, settings.shortcuts.usable(), session, model)
     }
     fun pick(row: ComposerChoice) {
-        val text = row.applyingTo(draft, transcript?.agent.orEmpty(), hasAttachments)
+        if (!enabled) return
+        val text = row.applyingTo(draft, agent, hasAttachments)
         if (text == null) {
             fleet.notify("Send or clear your draft and attachments before using ${row.title}.")
             return
@@ -80,15 +120,14 @@ internal fun composerActions(
         onText(text, !row.opensSession)
         if (row.opensSession) onSession()
     }
-    val busy = transcript?.answering == true
-    if (open) {
+    if (open && enabled) {
         ComposerPalette(
-            transcript?.agent.orEmpty(), choices, tab, busy, full, ::change, { open = false },
+            agent, choices, tab, busy, full, ::change, { open = false },
             ::pick, onPhotos, capture, onPaste.takeIf { paste },
             if (picker == null) null else { kind -> picker.page = ContextPage(kind = kind) },
             onManage = { manage = true },
         )
-    } else if (!manage) {
+    } else if (!manage && enabled) {
         ComposerChoice.slashQuery(draft)?.let { SlashResults(choices, it, busy, ::browse, ::pick) }
     }
     if (manage) {

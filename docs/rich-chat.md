@@ -951,17 +951,21 @@ on. Pinned shortcuts always stay at the top; the rest are ordered automatically
 with the most used first by default, or manually in your own order, across
 desktop and mobile.
 
-On desktop, click **+** to attach files or browse commands, text shortcuts and
-skills. **See All** opens a searchable category. Use the back arrow to return.
-Type `/` at the start of a draft for the same grouped suggestions. Use **↑**
-and **↓** to select, **Tab**, **Enter** or a click to choose, and **Escape**
-to dismiss. In long form, **Enter** still inserts a newline. Commands and
-skills go before the draft, shortcuts go at the end, and a choice from slash
-completion replaces the query. Review the result before sending. Next chips
-still send in one click. Cmd-click (Ctrl-click elsewhere) stages shortcuts
-on separate lines and keeps the **+** menu open. Cmd/Ctrl-Enter does the
-same in its search field. When the agent offers a model picker and no
-`/model` command, that row opens the native picker while idle.
+On desktop, click **+** to attach files, open automations when offered, or open
+the **Commands**, **Text shortcuts**, and **Skills** submenus beside the menu,
+like macOS menus. Hover or click a category (or use **↑**, **↓**, and **→**) to
+open its searchable submenu, **←** on an empty search to return, and **Escape**
+to dismiss. Type `/` at the start of a draft for a scrollable completion list
+with category filter tabs (**All**, **Commands**, **Text shortcuts**, and
+**Skills**); use **↑** and **↓** to select, **Tab**, **Enter** or a click to
+choose, and **Escape** to dismiss. In long form, **Enter** still inserts a newline. A text shortcut
+sends immediately when nothing else is drafted and no files are attached, and
+otherwise joins the draft. Commands and skills go before the draft for editing,
+and a choice from slash completion replaces the query. Next chips send in one
+click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
+keeps the **+** menu open; Cmd/Ctrl-Enter does the same in the submenu's search
+field. When the agent offers a model picker and no `/model` command, that row
+opens the native picker while idle.
 
 Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
 delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of
@@ -1244,6 +1248,26 @@ host. Embedded HTML pages use the platform webview; see the
 ChatGPT services such as account history, voice/video chat or hosted tools.
 
 ### Suggested next message
+
+Desktop, iOS and Android also update **Next** when the checkout or chat rail
+changes, even if the last reply had no suggestions. The current branch's
+conflicts, failed CI, failing local checks, open review issues, requested
+changes and updates from the base branch come first. A clean, ready PR can
+offer a merge. A branch without a PR can offer to publish changes, and a
+clean linked worktree after a merge can offer cleanup. A PR mentioned in a
+reply does not become the checkout's PR.
+
+These suggestions use the existing live feeds. The computer computes them
+without an agent call. The phones receive them with chat rows from an
+updated computer. Review-service findings and clean-worktree confirmation
+come from the desktop. A click sends a prompt through the usual composer
+path. Nothing runs on a status change alone.
+
+A matching **Fix CI**, **Merge main** or **Commit** shortcut supplies its
+usual prompt. Up to three suggestions appear, with agent suggestions filling
+the remaining space. Dismissing a failure hides that occurrence. A changed
+job or PR revision can bring it back. The desktop `/suggestions` picker and
+`sheprd chat suggestions` include current rail actions before reply history.
 
 When a reply ends a turn and the person's next message is obvious, such as
 committing finished work, the agent may end it with a hidden line suggesting

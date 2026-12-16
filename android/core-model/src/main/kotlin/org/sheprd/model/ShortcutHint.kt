@@ -1,11 +1,14 @@
 package org.sheprd.model
 
+import kotlinx.serialization.Serializable
+
 /**
  * One of the person's text shortcuts as the agent hears of it with each prompt
  * (`origin.shortcuts`, `sheprd-chat-protocol`'s `shortcut_hint`): its id and title,
  * never its text, so the agent can suggest it as the next message with
  * `::next shortcut:ID`. The chip then shows the shortcut's label and sends its text.
  */
+@Serializable
 data class ShortcutHint(val id: String, val title: String) {
     companion object {
         /** How a `::next` suggestion names a shortcut, ahead of its id. */

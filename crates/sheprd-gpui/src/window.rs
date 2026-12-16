@@ -322,6 +322,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) input_probe: smoke::InputProbe,
     pub(crate) install_warning_shown: bool,
     pub(crate) integrations: crate::integrations::Integrations,
+    /// Kept linked checkout removals tracked after the delete dialog closes.
+    pub(crate) kept_removals: Vec<menu::KeptRemoval>,
     /// Git work for a kept workspace's worktree dialog that finished off the
     /// UI thread, landed on the next tick, which has the window to land in.
     /// Worktree scripts of kept workspaces the window follows: a new
@@ -911,6 +913,7 @@ impl SheprdWindow {
         self.update_merged_cleanup(window, cx);
         self.follow_removed_front(cx);
         self.update_auto_pull(cx);
+        self.poll_cli_updater(cx);
         if self.follow_changes_panel(cx) {
             cx.notify();
         }

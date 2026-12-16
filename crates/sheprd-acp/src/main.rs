@@ -30,6 +30,7 @@ mod multiplex;
 mod observe;
 mod pi;
 mod pictures;
+mod pod;
 mod process;
 mod project;
 mod pull_requests;
@@ -129,6 +130,13 @@ fn main() -> ExitCode {
             }
         }
         Ok(cli::Parsed::Library(command)) => match library::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::Pod { request, json }) => match pod::run(request, json) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("sheprd-acp: {error:#}");

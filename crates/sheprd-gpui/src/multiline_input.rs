@@ -270,13 +270,19 @@ fn shape_lines(
 
 /// How many visual rows the text wraps to at `wrap_width`, for sizing the
 /// canvas before its laid-out bounds come back.
-fn visual_rows(text: &str, font_size: f32, wrap_width: Pixels, window: &Window) -> usize {
+fn visual_rows(
+    text: &str,
+    font: gpui::Font,
+    font_size: f32,
+    wrap_width: Pixels,
+    window: &Window,
+) -> usize {
     if text.is_empty() {
         return 1;
     }
     let run = TextRun {
         len: text.len(),
-        font: window.text_style().font(),
+        font,
         color: rgb(0xffffff).into(),
         background_color: None,
         underline: None,
@@ -347,6 +353,24 @@ impl MultilineInput {
             self.reveal_caret = true;
             cx.notify();
         }
+    }
+
+    /// Height of one visual row in this field.
+    pub(crate) fn single_line_height(&self) -> f32 {
+        self.font.line_height()
+    }
+
+    /// Natural height of the field when not filling its container: its wrapped
+    /// rows at the current width, clamped to `[1, MAX_VISIBLE]`.
+    pub(crate) fn natural_height(&self, window: &Window) -> f32 {
+        let rows = visual_rows(
+            &self.edit.text,
+            self.font.font(),
+            self.font.size,
+            self.wrap_width.unwrap_or(px(FALLBACK_WRAP_WIDTH)),
+            window,
+        );
+        self.font.line_height() * rows.clamp(1, MAX_VISIBLE) as f32
     }
 
     /// The selected byte range, empty at the caret.
@@ -591,25 +615,7 @@ impl Render for MultilineInput {
         let font_size = self.font.size;
         // The height follows the wrapped rows; until the first paint reports
         // the real width, assume a reasonable one.
-        // Measure with the same face the field applies below, rather than
-        // inheriting the surrounding layout's (possibly monospace) font.
-        let font = self.font.font();
-        let rows = window.with_text_style(
-            Some(gpui::TextStyleRefinement {
-                font_family: Some(font.family),
-                font_fallbacks: font.fallbacks,
-                ..Default::default()
-            }),
-            |window| {
-                visual_rows(
-                    &self.edit.text,
-                    font_size,
-                    self.wrap_width.unwrap_or(px(FALLBACK_WRAP_WIDTH)),
-                    window,
-                )
-            },
-        );
-        let height = px(line_height_f * rows.clamp(1, MAX_VISIBLE) as f32);
+        let height = px(self.natural_height(window));
         let fills = self.fill;
         div()
             .id("multiline-input")

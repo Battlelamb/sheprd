@@ -131,6 +131,19 @@ impl Job {
                 let scope = view
                     .worktree_host_scope(&self.host, &self.target)
                     .ok_or_else(unavailable)?;
+                if let Some(checkout) = &checkout {
+                    view.remember_checkout(
+                        &scope,
+                        path.clone(),
+                        sheprd_vcs::git::Identity {
+                            branch: job.branch.clone(),
+                            key: checkout.repo_key.clone(),
+                            label: job.repo.clone(),
+                            linked: true,
+                            root: path.clone(),
+                        },
+                    );
+                }
                 let workspace = view
                     .keep_workspace_in(&scope, label.as_deref(), Some(Path::new(&path)), cx)
                     .ok_or_else(unavailable)?;

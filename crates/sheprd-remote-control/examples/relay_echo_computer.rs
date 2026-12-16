@@ -71,8 +71,11 @@ async fn main() -> anyhow::Result<()> {
                 return;
             };
             let io = join(incoming.recv, incoming.send);
-            let Ok(mut tunnel) =
-                stream::accept(io, &computer, responder, |remote| *remote == phone_tunnel).await
+            let Ok(Ok(mut tunnel)) = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                stream::accept(io, responder, |remote| *remote == phone_tunnel),
+            )
+            .await
             else {
                 return;
             };

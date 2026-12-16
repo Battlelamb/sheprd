@@ -65,7 +65,15 @@ internal fun AskAboutSource(
                 }
                 if (destination == null) {
                     val (client, bearer) = fleet.sessionFor(key.device)
-                    val created = client.startChat(NewChatRequest(agent = agent, prompt = prompt), key.workspace, bearer)
+                    val created = client.startChat(
+                        NewChatRequest(
+                            agent = agent,
+                            prompt = prompt,
+                            origin = PromptOrigin.phoneApp(fleet.settings.value.shortcuts.hints()),
+                        ),
+                        key.workspace,
+                        bearer,
+                    )
                     if (!created.prompted) {
                         selected = null
                         new = false

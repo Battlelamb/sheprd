@@ -1,6 +1,7 @@
 package org.sheprd.relay
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import org.bouncycastle.crypto.digests.SHA256Digest
 import org.bouncycastle.crypto.ec.CustomNamedCurves
 import org.bouncycastle.crypto.params.ECDomainParameters
@@ -8,18 +9,18 @@ import org.bouncycastle.crypto.params.ECPrivateKeyParameters
 import org.bouncycastle.crypto.signers.ECDSASigner
 import org.bouncycastle.crypto.signers.HMacDSAKCalculator
 import org.bouncycastle.util.BigIntegers
-import org.sheprd.model.Base64Url
-import org.sheprd.model.SheprdJson
 import java.math.BigInteger
 import java.net.URI
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Base64
 
 /**
  * Sheprd relay client protocol (`crates/sheprd-relay/PROTOCOL.md`):
  * P-256 listen/dial proofs, pairing dial key derivation, framing, and saved relay list.
  */
 object RelayProof {
+    private val base64 = Base64.getUrlEncoder().withoutPadding()
     val LISTEN_CONTEXT: ByteArray = "sheprd-relay/listen/v1\u0000".toByteArray(Charsets.UTF_8)
     val DIAL_CONTEXT: ByteArray = "sheprd-relay/dial/v1\u0000".toByteArray(Charsets.UTF_8)
     val PAIRING_DIAL_CONTEXT: ByteArray = "sheprd-relay/pairing-dial/v1\u0000".toByteArray(Charsets.UTF_8)
@@ -35,7 +36,7 @@ object RelayProof {
             DOMAIN.g.multiply(scalar).normalize().getEncoded(true)
         }
         val route: ByteArray by lazy { sha256(compressedPublicBytes) }
-        val routeText: String get() = Base64Url.encode(route)
+        val routeText: String get() = base64.encodeToString(route)
 
         /** Deterministic RFC 6979 ECDSA P-256 SHA-256 signature as 64-byte IEEE P1363 `r || s`. */
         fun signP1363(message: ByteArray): ByteArray {
@@ -109,12 +110,12 @@ object RelayProof {
         val signature: String,
         val token: String? = null,
     ) {
-        fun toJsonString(): String = SheprdJson.encodeToString(serializer(), this)
+        fun toJsonString(): String = Json.encodeToString(serializer(), this)
 
         companion object {
             fun sign(keyPair: P256KeyPair, signedBytes: ByteArray, token: String? = null): Hello = Hello(
-                key = Base64Url.encode(keyPair.compressedPublicBytes),
-                signature = Base64Url.encode(keyPair.signP1363(signedBytes)),
+                key = base64.encodeToString(keyPair.compressedPublicBytes),
+                signature = base64.encodeToString(keyPair.signP1363(signedBytes)),
                 token = token,
             )
         }

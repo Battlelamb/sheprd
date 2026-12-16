@@ -73,6 +73,7 @@ pub(crate) struct ChatPane {
     pub(in crate::chat) palette: crate::chat::shortcuts::Palette,
     /// The agent message whose `::next` suggestions the person put away.
     pub(crate) next_dismissed: Option<EntryId>,
+    pub(crate) hidden_hints: Vec<String>,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// The composer grown into a long-form Markdown editor.
     pub(crate) long_form: super::long_form::LongForm,
@@ -160,6 +161,9 @@ pub(crate) struct ChatPane {
     /// How much of the composer palette shows, as it opens and
     /// closes with [`Menu::Shortcuts`].
     pub(crate) shortcuts: crate::motion::Toggle,
+    /// How much of the saved drafts popover shows, as it opens and closes with
+    /// [`Menu::Drafts`].
+    pub(crate) drafts_menu: crate::motion::Toggle,
     /// Shortcut IDs staged while the palette stays open, recorded
     /// once it closes so MostUsed ordering does not jump rows mid-selection.
     pub(crate) pending_shortcut_uses: Vec<String>,
@@ -277,6 +281,7 @@ impl ChatPane {
             completion: 0,
             palette: Default::default(),
             next_dismissed: None,
+            hidden_hints: Vec::new(),
             composer: None,
             long_form: Default::default(),
             composer_typed: None,
@@ -322,6 +327,7 @@ impl ChatPane {
             session: Session::default(),
             view_stale: false,
             shortcuts: Default::default(),
+            drafts_menu: Default::default(),
             pending_shortcut_uses: Vec::new(),
             steps: Default::default(),
             stream_priority: sheprd_chat_protocol::mux::Priority::Background,
@@ -476,6 +482,7 @@ impl ChatPane {
         self.menu = None;
         self.menu_search = None;
         self.shortcuts.set(false, crate::motion::now(), false);
+        self.drafts_menu.set(false, crate::motion::now(), false);
         if error.permanent()
             || (self.target.existing.is_some()
                 && matches!(error, Error::Bye(sheprd_chat_protocol::ByeReason::Exiting)))

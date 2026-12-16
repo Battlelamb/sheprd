@@ -393,12 +393,12 @@ impl Listener {
         let mut recv = self.recv.lock().await;
         tokio::select! {
             error = self.connection.closed() => error.into(),
-            reset = recv.received_reset() => match reset {
-                Ok(Some(code)) if code == quinn::VarInt::from_u32(wire::code::REPLACED) => {
+            result = recv.read_chunk(1, true) => match result {
+                Err(quinn::ReadError::Reset(code)) if code == quinn::VarInt::from_u32(wire::code::REPLACED) => {
                     Error::Replaced
                 }
-                Ok(Some(code)) if is_banned_code(code) => Error::Banned(UNEXPLAINED),
-                Err(quinn::ResetError::ConnectionLost(error)) => error.into(),
+                Err(quinn::ReadError::Reset(code)) if is_banned_code(code) => Error::Banned(UNEXPLAINED),
+                Err(quinn::ReadError::ConnectionLost(error)) => error.into(),
                 Ok(_) | Err(_) => Error::ListenEnded,
             },
         }

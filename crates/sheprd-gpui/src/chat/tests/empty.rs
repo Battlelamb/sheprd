@@ -326,3 +326,95 @@ fn startup_keeps_the_composer_in_place_until_enter(cx: &mut TestAppContext) {
     assert_eq!(bottom, cx.debug_bounds("chat-composer").unwrap().top());
     assert!(cx.update(|window, cx| view.read(cx).chat_focused(window, cx)));
 }
+
+#[gpui::test]
+fn provider_and_model_menus_keep_the_welcome_composer_in_place(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::{
+        Agent, Choice, ConfigOption, Harnesses, OptionCategory, OptionKind,
+    };
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.harnesses = Some(Harnesses {
+        available: vec![Agent::Claude, Agent::Codex],
+        current: Some(Agent::Claude),
+    });
+    transcript.options.push(ConfigOption {
+        category: OptionCategory::Model,
+        id: "model".into(),
+        name: "Model".into(),
+        description: None,
+        kind: OptionKind::Select {
+            current: "model-0".into(),
+            choices: (0..12)
+                .map(|i| Choice {
+                    id: format!("model-{i}"),
+                    name: format!("Model {i}"),
+                    description: None,
+                    group: None,
+                })
+                .collect(),
+        },
+    });
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        cx,
+    );
+    assert!(cx.debug_bounds("chat-home").is_some());
+    let chat = cx.debug_bounds("chat-view").unwrap();
+    let composer = cx.debug_bounds("chat-composer").unwrap();
+
+    // Opening the provider picker keeps the composer steady and opens below it.
+    let provider = cx.debug_bounds("chat-agent-picker").unwrap();
+    cx.simulate_click(provider.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    let menu = cx.debug_bounds("chat-menu").unwrap();
+    assert_eq!(
+        composer.top(),
+        cx.debug_bounds("chat-composer").unwrap().top()
+    );
+    assert!(menu.top() >= composer.bottom(), "{menu:?} vs {composer:?}");
+    assert!(menu.bottom() <= chat.bottom(), "{menu:?} vs {chat:?}");
+    cx.simulate_click(provider.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-menu").is_none());
+
+    // Opening a long searchable model list keeps the composer steady, stays inside
+    // the chat pane below the composer, and keeps the search field visible.
+    let model = cx.debug_bounds("chat-setting-model").unwrap();
+    cx.simulate_click(model.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    let menu = cx.debug_bounds("chat-menu").unwrap();
+    let search = cx.debug_bounds("chat-menu-search").unwrap();
+    assert_eq!(
+        composer.top(),
+        cx.debug_bounds("chat-composer").unwrap().top()
+    );
+    assert!(menu.top() >= composer.bottom(), "{menu:?} vs {composer:?}");
+    assert!(menu.bottom() <= chat.bottom(), "{menu:?} vs {chat:?}");
+    assert!(menu.contains(&search.center()), "{search:?} in {menu:?}");
+    cx.simulate_keystrokes("escape");
+    overlay::poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-menu").is_none());
+
+    // Opening the composer tools palette (+) also keeps the welcome composer steady.
+    let tools = cx.debug_bounds("chat-attach").unwrap();
+    cx.simulate_click(tools.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    let palette = cx.debug_bounds("chat-shortcuts-popover").unwrap();
+    assert_eq!(
+        composer.top(),
+        cx.debug_bounds("chat-composer").unwrap().top()
+    );
+    assert!(
+        palette.top() >= composer.bottom(),
+        "{palette:?} vs {composer:?}"
+    );
+    assert!(palette.bottom() <= chat.bottom(), "{palette:?} vs {chat:?}");
+}

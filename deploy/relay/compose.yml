@@ -18,6 +18,7 @@ services:
     env_file: .env
     environment:
       RELAY_BEHIND_PROXY: "1"
+      RELAY_METRICS: "${RELAY_METRICS:-0.0.0.0:9090}"
       # The name WebSocket proofs must cover; without it the fallback is off.
       RELAY_PUBLIC_HOST: ${RELAY_DOMAIN:?set RELAY_DOMAIN}
       # Clients reach QUIC on 443, mapped to the container's 8443.

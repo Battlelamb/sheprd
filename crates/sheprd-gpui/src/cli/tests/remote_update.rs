@@ -28,6 +28,38 @@ fn update_install_is_unconfirmed_unless_said() {
         command(&["update"]).unwrap(),
         ControlCommand::Update(UpdateCommand::Status)
     );
+    assert_eq!(
+        command(&["update", "clis"]).unwrap(),
+        ControlCommand::Update(UpdateCommand::Clis {
+            run: false,
+            agent: None,
+        })
+    );
+    assert_eq!(
+        command(&["update", "clis", "status", "--json"]).unwrap(),
+        ControlCommand::Update(UpdateCommand::Clis {
+            run: false,
+            agent: None,
+        })
+    );
+    assert_eq!(
+        command(&["update", "clis", "run"]).unwrap(),
+        ControlCommand::Update(UpdateCommand::Clis {
+            run: true,
+            agent: None,
+        })
+    );
+    assert_eq!(
+        command(&["update", "clis", "run", "codex"]).unwrap(),
+        ControlCommand::Update(UpdateCommand::Clis {
+            run: true,
+            agent: Some("codex".into()),
+        })
+    );
+    assert!(matches!(
+        command(&["update", "clis", "run", "not-an-agent"]),
+        Err(CliError::InvalidValue("AGENT"))
+    ));
 }
 
 #[test]

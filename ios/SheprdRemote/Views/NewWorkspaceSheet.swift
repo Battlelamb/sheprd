@@ -151,7 +151,9 @@ struct NewWorkspaceSheet: View {
                 if let creatingSince {
                     CreatingBar(since: creatingSince, kind: start, uploading: uploading, background: createInBackground)
                 } else if landing == .chat {
+                    let agentName = options?.agents.first(where: { $0.id == agent })?.name ?? agent
                     FirstPromptComposer(
+                        device: device, agent: agentName, folder: folder, repository: sources?.repository,
                         prompt: $prompt, pictures: $pictures, ready: ready, create: create
                     )
                 }
@@ -490,6 +492,7 @@ struct NewWorkspaceSheet: View {
             do {
                 var withPictures = unsent
                 withPictures.attachments = try await upload(jpegs, to: device)
+                withPictures.origin = .phoneApp(shortcuts: model.shortcuts.hints)
                 let request = withPictures
                 // The computer accepts it at once and the toast follows it;
                 // one too old for that is waited for here.

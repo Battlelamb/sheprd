@@ -113,6 +113,17 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Div, AnyElement) {
+        self.sidebar_worktrees_with_header(indicators, width, false, window, cx)
+    }
+
+    pub(crate) fn sidebar_worktrees_with_header(
+        &self,
+        indicators: Indicators,
+        width: f32,
+        hosted_header: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Div, AnyElement) {
         let look = layout::for_config(&self.config, self.fill()).fit(width);
         let rows = layout_for(self.config.layout.mode);
         // The row a workspace menu was opened for keeps looking hovered while
@@ -544,17 +555,7 @@ impl SheprdWindow {
                     Some(_) if !indented => repository_gap,
                     _ => 0.,
                 };
-                let removing_row = selected
-                    && self.live.status.is_connected()
-                    && snapshot.is_some_and(|snapshot| {
-                        self.removal.as_ref().is_some_and(|removal| {
-                            removal.pending_for(
-                                (self.selection_epoch, endpoint.generation),
-                                &snapshot.boot_id,
-                                &workspace.id,
-                            )
-                        })
-                    });
+                let removing_row = self.workspace_removing(endpoint_index, workspace, snapshot);
                 // Lines under the row start under its label column, clear of
                 // the status dot.
                 let under_left = content_x
@@ -643,6 +644,7 @@ impl SheprdWindow {
                     RowData::Workspace(Box::new(WorkspaceRow {
                         workspace,
                         label,
+                        inline_host: None,
                         tree,
                         repository: self
                             .config
@@ -965,6 +967,7 @@ impl SheprdWindow {
                 headed,
                 searchable,
                 tree_search,
+                hosted_header,
                 look,
             },
             spaces,

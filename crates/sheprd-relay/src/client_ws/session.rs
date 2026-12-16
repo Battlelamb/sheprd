@@ -19,7 +19,9 @@ use tokio_tungstenite::tungstenite::{self, Bytes, Message};
 
 /// One end of a session: what the far side writes is read here, and what
 /// is written here reaches it, as binary frames of at most the config's
-/// `max_frame` bytes each.
+/// `max_frame` bytes each. Read through EOF before dropping to receive
+/// all pending data. `shutdown` ends both directions and drains (discards)
+/// outstanding peer data while waiting for the close handshake.
 ///
 /// While the session is read, it sends a WebSocket ping every
 /// `keepalive`: a relay counts pings as activity, so a quiet session
@@ -29,6 +31,8 @@ use tokio_tungstenite::tungstenite::{self, Bytes, Message};
 #[derive(Debug)]
 pub struct Session {
     closed: bool,
+    close_code: Option<u16>,
+    draining: Option<Pin<Box<tokio::time::Sleep>>>,
     keepalive: Option<Interval>,
     max_frame: usize,
     /// A ping is due but the socket was not ready to take it.
@@ -48,12 +52,20 @@ impl Session {
         });
         Self {
             closed: false,
+            close_code: None,
+            draining: None,
             keepalive,
             max_frame: config.max_frame.max(1),
             ping_due: false,
             read: Bytes::new(),
             socket,
         }
+    }
+
+    /// Last WebSocket close code received, if any.
+    #[must_use]
+    pub fn close_code(&self) -> Option<u16> {
+        self.close_code
     }
 
     /// Sends a WebSocket ping now.
@@ -132,10 +144,16 @@ impl AsyncRead for Session {
                         Error::Malformed,
                     )));
                 }
-                Some(Ok(Message::Close(_))) | None => this.closed = true,
-                Some(Err(
-                    tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed,
-                )) => this.closed = true,
+                Some(Ok(Message::Close(frame))) => {
+                    this.closed = true;
+                    this.close_code = frame.map(|f| f.code.into());
+                    if !matches!(this.close_code, Some(1000 | crate::socket::code::PEER_GONE)) {
+                        return Poll::Ready(Err(io::Error::other(super::connect::closed(
+                            this.close_code,
+                        ))));
+                    }
+                }
+                None => return Poll::Ready(Err(io::ErrorKind::UnexpectedEof.into())),
                 Some(Err(error)) => return Poll::Ready(Err(io_error(error))),
             }
         }
@@ -168,13 +186,30 @@ impl AsyncWrite for Session {
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match ready!(Pin::new(&mut self.get_mut().socket).poll_close(cx)) {
-            Ok(())
-            | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                Poll::Ready(Ok(()))
-            }
-            Err(error) => Poll::Ready(Err(io_error(error))),
+        let this = self.get_mut();
+        if this.closed {
+            return Poll::Ready(Ok(()));
         }
+        if this.draining.is_none() {
+            ready!(Pin::new(&mut this.socket).poll_close(cx)).map_err(io_error)?;
+            this.draining = Some(Box::pin(tokio::time::sleep(Duration::from_secs(3))));
+        }
+        while let Some(timer) = &mut this.draining {
+            if timer.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+            }
+            match ready!(Pin::new(&mut this.socket).poll_next(cx)) {
+                Some(Ok(Message::Close(frame))) => {
+                    this.close_code = frame.map(|f| f.code.into());
+                    break;
+                }
+                Some(Ok(_)) => continue,
+                Some(Err(error)) => return Poll::Ready(Err(io_error(error))),
+                None => break,
+            }
+        }
+        this.closed = true;
+        Poll::Ready(Ok(()))
     }
 }
 

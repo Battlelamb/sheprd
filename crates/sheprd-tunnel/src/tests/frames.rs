@@ -4,6 +4,16 @@
 use crate::frame::{Decoder, MAX_FRAME, encode};
 
 #[test]
+fn oversized_push_does_not_grow_the_buffer() {
+    let mut decoder = Decoder::default();
+    assert!(matches!(
+        decoder.push(&vec![0; 2 * MAX_FRAME + 1]),
+        Err(crate::Error::FrameTooLong)
+    ));
+    assert_eq!(decoder.held(), 0);
+}
+
+#[test]
 fn frames_come_out_whole_however_bytes_arrive() {
     let messages: Vec<Vec<u8>> = vec![b"hello".to_vec(), vec![], vec![9; 70_00], vec![1; 65_535]];
     let mut stream = Vec::new();
@@ -14,7 +24,7 @@ fn frames_come_out_whole_however_bytes_arrive() {
         let mut decoder = Decoder::default();
         let mut out = Vec::new();
         for piece in stream.chunks(chunk) {
-            decoder.push(piece);
+            decoder.push(piece).unwrap();
             while let Some(frame) = decoder.next_frame() {
                 out.push(frame);
             }
@@ -32,7 +42,7 @@ fn reading_what_the_decoder_wants_never_holds_more_than_a_frame() {
     let mut offset = 0;
     while offset < stream.len() {
         let take = decoder.wanted().min(stream.len() - offset);
-        decoder.push(&stream[offset..offset + take]);
+        decoder.push(&stream[offset..offset + take]).unwrap();
         offset += take;
         assert!(decoder.held() <= MAX_FRAME);
         while decoder.next_frame().is_some() {}
@@ -54,12 +64,10 @@ fn arbitrary_bytes_never_panic_the_decoder_or_a_record() {
                 .wrapping_add(1);
             *byte = (state >> 56) as u8;
         }
-        decoder.push(&chunk);
+        decoder.push(&chunk).unwrap();
         while let Some(frame) = decoder.next_frame() {
             let _ = listening.open(&frame);
         }
-        if decoder.held() > 4 * MAX_FRAME {
-            decoder = Decoder::default();
-        }
+        assert!(decoder.held() <= MAX_FRAME);
     }
 }

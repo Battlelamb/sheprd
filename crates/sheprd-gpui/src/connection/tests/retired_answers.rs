@@ -40,4 +40,7 @@ fn an_uncontended_answer_is_cleared_at_once() {
     bridge.inbox.lock().unwrap().cleanup_response = answered("remove-2");
     bridge.retire_answer(Answer::Cleanup, "remove-1");
     assert!(bridge.inbox.lock().unwrap().cleanup_response.is_some());
+    bridge.inbox.lock().unwrap().removal_response = answered("delete-1");
+    bridge.retire_answer(Answer::Removal, "delete-1");
+    assert!(bridge.inbox.lock().unwrap().removal_response.is_none());
 }

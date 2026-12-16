@@ -38,6 +38,7 @@ impl SettingsWindow {
         let merged = self.config.remove_merged_worktrees;
         let auto_pull = self.config.auto_pull;
         let auto_update = self.config.updates.auto_update;
+        let auto_update_clis = self.config.updates.auto_update_clis;
         let beta = self.config.updates.channel == UpdateChannel::Beta;
         let installed = AgentSkill::choice(cx) == Some(Choice::Installed);
         let (skill_id, skill_label, choice) = if installed {
@@ -251,6 +252,20 @@ impl SettingsWindow {
                     "general-auto-update-toggle",
                     auto_update,
                     Preference::AutoUpdate(!auto_update),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "general-auto-update-clis",
+                    fl!("settings-general-auto-update-clis"),
+                )
+                .description(fl!("settings-general-auto-update-clis-description"))
+                .switch(self.preference_toggle(
+                    "general-auto-update-clis-toggle",
+                    auto_update_clis,
+                    Preference::AutoUpdateClis(!auto_update_clis),
                     cx,
                 )),
             )

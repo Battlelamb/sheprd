@@ -74,6 +74,7 @@ import org.sheprd.remote.ui.chat.CreditFactorPill
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.chat.NextStepSuggestions
 import org.sheprd.model.NextSuggestion
+import org.sheprd.remote.ui.chat.PinnedPromptCard
 import org.sheprd.remote.ui.chat.PromptPanel
 import org.sheprd.remote.ui.chat.PromptTitle
 import org.sheprd.remote.ui.design.AccountButton
@@ -499,9 +500,13 @@ internal fun SurfacesPage() {
             iconLabel = "Critical",
         )
     }
-    CatalogSection("Prompt title · a chat named after its latest prompt") {
+    CatalogSection("Prompt title · sticky bar and prompt panel") {
         var open by remember { mutableStateOf(true) }
         var favorite by remember { mutableStateOf(false) }
+        PinnedPromptCard(
+            text = "Fix the widget refresh and open a pull request once the tests pass.\nKeep the timeline when the app is in the background.",
+            onReveal = {},
+        )
         PromptTitle("Fix the widget refresh and open a pull request once…", open, onToggle = { open = !open })
         if (open) {
             PromptPanel(

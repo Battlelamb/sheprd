@@ -310,6 +310,7 @@ pub fn dispatch(
         | Command::SetAgent { .. }
         | Command::SwitchAgent { .. }
         | Command::AddPullRequest { .. }
+        | Command::SetVirtualPods { .. }
         | Command::ShowComponent { .. }
         | Command::UpsertRailPanel { .. }
         | Command::RemoveRailPanel { .. }

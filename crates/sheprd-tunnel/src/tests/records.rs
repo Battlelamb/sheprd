@@ -28,6 +28,7 @@ fn a_replayed_reordered_or_changed_record_is_refused() {
     let first = dialing.seal(b"one", now).unwrap();
     let second = dialing.seal(b"two", now).unwrap();
     assert!(matches!(listening.open(&second), Err(Error::Record(_))));
+    assert!(matches!(listening.open(&first), Err(Error::Closed)));
     let (mut dialing, mut listening) = session(&keys(1), &keys(2));
     let first_again = dialing.seal(b"one", now).unwrap();
     assert_eq!(
@@ -38,8 +39,11 @@ fn a_replayed_reordered_or_changed_record_is_refused() {
     let (mut dialing, mut listening) = session(&keys(1), &keys(2));
     let mut changed = dialing.seal(b"one", now).unwrap();
     changed[5] ^= 1;
-    assert!(listening.open(&changed).is_err());
-    let _ = first;
+    assert!(matches!(listening.open(&changed), Err(Error::Record(_))));
+    changed[5] ^= 1;
+    assert!(matches!(listening.open(&changed), Err(Error::Closed)));
+    assert!(matches!(listening.seal(b"reply", now), Err(Error::Closed)));
+    assert!(matches!(listening.seal_close(), Err(Error::Closed)));
 }
 
 #[test]
@@ -69,11 +73,24 @@ fn closing_is_told_apart_from_data() {
     let (mut dialing, mut listening) = session(&keys(1), &keys(2));
     let close = dialing.seal_close().unwrap();
     assert_eq!(listening.open(&close).unwrap(), Opened::Closed);
+    assert!(matches!(dialing.seal_close(), Err(Error::Closed)));
+    assert!(matches!(
+        dialing.seal(b"late", Instant::now()),
+        Err(Error::Closed)
+    ));
+    let answer = listening.seal_close().unwrap();
+    assert_eq!(dialing.open(&answer).unwrap(), Opened::Closed);
+    assert!(matches!(listening.open(&close), Err(Error::Closed)));
 }
 
 #[test]
 fn short_or_unknown_records_are_refused() {
     let (_, mut listening) = session(&keys(1), &keys(2));
     assert!(matches!(listening.open(&[0; 10]), Err(Error::Malformed)));
-    assert!(listening.open(&[0; PAD + 16]).is_err());
+    assert!(matches!(listening.open(&[0; PAD + 16]), Err(Error::Closed)));
+    let (_, mut fresh) = session(&keys(1), &keys(2));
+    assert!(matches!(
+        fresh.open(&vec![0; crate::record::MAX_RECORD + 1]),
+        Err(Error::Malformed)
+    ));
 }

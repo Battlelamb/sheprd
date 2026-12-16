@@ -39,6 +39,27 @@ fn traces_commands_and_their_options() {
         }))
     );
     assert_eq!(
+        parse(args(&[
+            "traces",
+            "files",
+            "src/a.rs",
+            "--cwd",
+            "/work/repo",
+            "--hours",
+            "12",
+            "--limit",
+            "5",
+            "--json"
+        ])),
+        Ok(Parsed::Traces(Command::Files {
+            paths: vec!["src/a.rs".into()],
+            cwd: Some(PathBuf::from("/work/repo")),
+            hours: 12,
+            limit: 5,
+            json: true,
+        }))
+    );
+    assert_eq!(
         parse(args(&["traces", "activity", "--days", "7"])),
         Ok(Parsed::Traces(Command::Activity {
             days: 7,

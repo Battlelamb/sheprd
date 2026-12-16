@@ -9,7 +9,7 @@ use crate::{
     github::{Server, ServerToken},
     i18n::{Localize, fl},
     pr_actions::{self, Action, Landing, Target},
-    pull_request::{MergeState, Outcome, PullRequest, State},
+    pull_request::PullRequest,
     window::Flash,
 };
 use gpui::{Context, Window};
@@ -98,10 +98,7 @@ pub(crate) enum MergeButton {
 /// Whether `pr` can be merged now: open, not a draft, every check passed (or
 /// none reported), and GitHub says it merges cleanly.
 pub(crate) fn ready(pr: &PullRequest) -> bool {
-    pr.state == State::Open
-        && !pr.is_draft
-        && pr.merge_state_status == MergeState::Clean
-        && matches!(pr.checks_outcome(), None | Some(Outcome::Passed))
+    sheprd_remote_control::control::recommendations::ready(pr)
 }
 
 /// What merging `pr` sends: its merge queue when its base has one, else the

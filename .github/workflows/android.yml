@@ -115,7 +115,7 @@ jobs:
           fi
       - name: Reject regular expressions Android's ICU cannot compile
         run: python3 -I android/tools/check_icu_regex.py --self-test && python3 -I android/tools/check_icu_regex.py
-      - name: Check Gradle retry policy
+      - name: Check Gradle retry policy and cache reporting
         run: python3 -I android/tools/test_gradle_ci.py
       - name: Run Kotlin unit tests (fixtures and vectors shared with Rust)
         working-directory: android

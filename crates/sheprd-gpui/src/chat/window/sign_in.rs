@@ -70,6 +70,16 @@ impl Here {
         self.held.as_deref().unwrap_or_default()
     }
 
+    /// Replaces or clears the held message set aside while the sign-in asks.
+    pub(in crate::chat) fn set_held(&mut self, text: String) {
+        self.held = (!text.trim().is_empty()).then_some(text);
+    }
+
+    /// Clears the held message set aside while the sign-in asks.
+    pub(in crate::chat) fn clear_held(&mut self) {
+        self.held = None;
+    }
+
     #[cfg(test)]
     pub(in crate::chat) fn started(&self) -> Option<&Started> {
         self.started.as_ref()

@@ -17,10 +17,12 @@ fn snapshot() -> PullRequests {
             title: String::new(),
             state: Default::default(),
             details: None,
+            facts: None,
             head_oid: String::new(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        rail: Default::default(),
         recap_seen: None,
         absent: Vec::new(),
     }
@@ -183,4 +185,30 @@ fn a_badges_head_and_details_are_checked_and_optional() {
     .unwrap();
     assert!(older.valid());
     assert!(older.entries[0].details.is_none() && older.entries[0].head_oid.is_empty());
+}
+
+#[test]
+fn live_recommendations_are_bounded_and_round_trip_on_the_control_wire() {
+    let mut report = snapshot();
+    report.rail.insert(
+        "0123456789abcdef".into(),
+        recommendations::RailFacts {
+            issues: Some((1, 2, 3)),
+            ..Default::default()
+        },
+    );
+    let request = Request::PullRequests {
+        snapshot: report.clone(),
+    };
+    let bytes = serde_json::to_vec(&request).unwrap();
+    let Request::PullRequests { snapshot } = serde_json::from_slice(&bytes).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(snapshot, report);
+    for key in 0..=MAX_PULL_REQUESTS {
+        report
+            .rail
+            .insert(format!("{key:016x}"), Default::default());
+    }
+    assert!(!report.valid());
 }

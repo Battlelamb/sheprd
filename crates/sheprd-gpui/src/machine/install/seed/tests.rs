@@ -103,6 +103,7 @@ fn provision_user_data_hardens_grub_and_configures_wayland_desktop() {
     );
     assert!(user.contains("exec waybar"));
     assert!(user.contains("waybar librsvg2-common"));
+    assert!(user.contains("dbus-user-session seatd libglib2.0-bin ffmpeg"));
 }
 
 #[test]

@@ -312,3 +312,52 @@ fn picking_a_source_prefills_the_form_and_only_submit_starts_work(cx: &mut gpui:
         });
     });
 }
+
+#[gpui::test]
+fn new_worktree_from_remote_host_preselects_that_host(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Local;
+            view.endpoints[0].label = "Development Mac".into();
+            let snapshot = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.workspaces = sidebar::layout_tests::snapshot(7).workspaces;
+            view.live.status = crate::state::ConnectionStatus::Connected;
+            view.live.local_daemon_peer = true;
+            let local_live = view.live.clone();
+            let mut remote = crate::endpoint::Endpoint::new(
+                "ssh:m4max".into(),
+                "m4max".into(),
+                sheprd_client::ConnectTarget::Ssh {
+                    target: "nobody@m4max.invalid".into(),
+                    session: "default".into(),
+                },
+                true,
+            );
+            remote.live = local_live.clone();
+            remote.live.local_daemon_peer = false;
+            view.endpoints.push(remote);
+            view.hosted = true;
+            view.luau_new_worktree = true;
+            assert!(view.select_endpoint("ssh:m4max", cx));
+            view.endpoints[0].live = local_live;
+            view.live.status = crate::state::ConnectionStatus::Connected;
+            view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+            let form = view.hosted_new_worktree();
+            let rows = form["hosts"]["rows"].as_array().unwrap();
+            if cfg!(windows) {
+                // Local dispatch requires a POSIX shell, so Windows lists only the remote host.
+                assert_eq!(rows.len(), 1);
+            } else {
+                assert_eq!(rows.len(), 2);
+                assert_eq!(rows[0]["id"], crate::endpoint::LOCAL);
+                assert_eq!(rows[0]["picked"], false);
+                assert!(rows[0]["fixed"].is_null());
+            }
+            let chosen = rows.iter().find(|row| row["id"] == "ssh:m4max").unwrap();
+            assert_eq!(chosen["picked"], true);
+            assert_eq!(view.dispatch_choice(WorkspaceAction::NewWorktree), None);
+        });
+    });
+}

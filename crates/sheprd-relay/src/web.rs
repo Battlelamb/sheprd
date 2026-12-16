@@ -105,16 +105,30 @@ impl Shared {
                 .next_back()
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.rsplit(',').next()),
-            Source::Header(name) => headers.get(name).and_then(|value| value.to_str().ok()),
+            Source::Header(name) => headers
+                .get_all(name)
+                .iter()
+                .next_back()
+                .and_then(|value| value.to_str().ok())
+                .and_then(|v| v.rsplit(',').next()),
         };
         given
             .and_then(|value| value.trim().parse().ok())
-            .unwrap_or_else(|| peer.ip())
+            .unwrap_or_else(|| {
+                if matches!(self.source, Source::Header(_)) {
+                    static WARN: std::sync::Once = std::sync::Once::new();
+                    WARN.call_once(|| {
+                        tracing::warn!("missing or invalid client IP header; using peer")
+                    });
+                }
+                peer.ip()
+            })
     }
 }
 
 /// The relay's own routes, without the dashboard.
-pub fn router(shared: Shared) -> Router {
+pub fn router(mut shared: Shared) -> Router {
+    shared.install_links &= shared.hub.access.requires_token();
     // The sockets refuse a browser on another site before anything is
     // counted: otherwise any web page could open them from its visitors'
     // browsers, earn their addresses bans, and hold listener slots.
@@ -156,6 +170,59 @@ fn id(text: &str) -> Option<[u8; INVITATION_ID_LEN]> {
     let mut decoded = [0; INVITATION_ID_LEN];
     (URL_SAFE_NO_PAD.decode_slice(text, &mut decoded).ok() == Some(decoded.len()))
         .then_some(decoded)
+}
+
+// Keep the permit until Hyper drops its last buffer, not just until the
+// handler returns. Cloning a response must not copy the stored object.
+struct Fetch {
+    data: Arc<[u8]>,
+    _permit: crate::hub::Permit,
+}
+impl AsRef<[u8]> for Fetch {
+    fn as_ref(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+fn fetch(
+    shared: &Shared,
+    address: IpAddr,
+    data: Arc<[u8]>,
+) -> Result<axum::body::Bytes, StatusCode> {
+    let permit = shared
+        .hub
+        .admit(address, Kind::Dial)
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    Ok(axum::body::Bytes::from_owner(Fetch {
+        data,
+        _permit: permit,
+    }))
+}
+
+#[cfg(all(test, feature = "server"))]
+#[test]
+fn stored_body_is_shared_and_counted_until_last_write() {
+    let limits = crate::Limits {
+        max_connections: 1,
+        ..crate::Limits::default()
+    };
+    let shared = Shared {
+        hub: Arc::new(Hub::new(limits, crate::hub::Access::Open)),
+        source: Source::Peer,
+        public_host: None,
+        quic: None,
+        install_links: false,
+        share_viewer: true,
+    };
+    let ip = IpAddr::from([203, 0, 113, 7]);
+    let data: Arc<[u8]> = vec![1; 1024].into();
+    let Ok(stored) = fetch(&shared, ip, data.clone()) else {
+        panic!("first fetch refused")
+    };
+    assert_eq!(stored.as_ptr(), data.as_ptr());
+    assert!(fetch(&shared, ip, data.clone()).is_err());
+    drop(stored);
+    assert!(fetch(&shared, ip, data).is_ok());
 }
 
 /// Whether `address` may make another fetch now, counted as a dial.
@@ -218,7 +285,10 @@ async fn card(
             ("x-content-type-options", "nosniff"),
             ("content-security-policy", "default-src 'none'"),
         ],
-        png.to_vec(),
+        match fetch(&shared, address, png) {
+            Ok(bytes) => bytes,
+            Err(code) => return code.into_response(),
+        },
     )
         .into_response()
 }
@@ -250,7 +320,10 @@ async fn invitation(
             ("x-content-type-options", "nosniff"),
             ("x-robots-tag", "noindex, nofollow"),
         ],
-        sealed.to_vec(),
+        match fetch(&shared, address, sealed) {
+            Ok(bytes) => bytes,
+            Err(code) => return code.into_response(),
+        },
     )
         .into_response()
 }
@@ -281,7 +354,10 @@ async fn snapshot(
             ("x-robots-tag", "noindex, nofollow"),
             ("content-security-policy", "default-src 'none'"),
         ],
-        sealed.to_vec(),
+        match fetch(&shared, address, sealed) {
+            Ok(bytes) => bytes,
+            Err(code) => return code.into_response(),
+        },
     )
         .into_response()
 }
@@ -294,29 +370,39 @@ async fn refuse_cross_site(request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-async fn info(State(shared): State<Shared>) -> Json<Info> {
+#[derive(serde::Serialize)]
+struct ServerInfo {
+    #[serde(flatten)]
+    info: Info,
+    max_frame: usize,
+}
+
+async fn info(State(shared): State<Shared>) -> Json<ServerInfo> {
     let max_static = shared.hub.static_share_max_secs();
-    Json(Info {
-        cards: shared.share_viewer && shared.public_host.is_some(),
-        install_links: shared.install_links && shared.public_host.is_some(),
-        invitations: shared.share_viewer,
-        share_viewer: shared.share_viewer,
-        static_share_max_secs: (shared.share_viewer && max_static > 0).then_some(max_static),
-        listen_token: shared.hub.access.requires_token(),
-        protocol: PROTOCOL,
-        quic: shared.quic.clone(),
-        // The major and minor version only: enough for a client to tell
-        // what it talks to, not an exact build to look up flaws for.
-        version: concat!(
-            env!("CARGO_PKG_VERSION_MAJOR"),
-            ".",
-            env!("CARGO_PKG_VERSION_MINOR")
-        )
-        .to_owned(),
-        websocket: shared.public_host.is_some(),
-        web: shared.hub.web_zone().map(|zone| crate::endpoint::WebInfo {
-            zone: zone.to_string(),
-        }),
+    Json(ServerInfo {
+        max_frame: shared.hub.limits.max_frame,
+        info: Info {
+            cards: shared.share_viewer && shared.public_host.is_some(),
+            install_links: shared.install_links && shared.public_host.is_some(),
+            invitations: shared.share_viewer,
+            share_viewer: shared.share_viewer,
+            static_share_max_secs: (shared.share_viewer && max_static > 0).then_some(max_static),
+            listen_token: shared.hub.access.requires_token(),
+            protocol: PROTOCOL,
+            quic: shared.quic.clone(),
+            // The major and minor version only: enough for a client to tell
+            // what it talks to, not an exact build to look up flaws for.
+            version: concat!(
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                ".",
+                env!("CARGO_PKG_VERSION_MINOR")
+            )
+            .to_owned(),
+            websocket: shared.public_host.is_some(),
+            web: shared.hub.web_zone().map(|zone| crate::endpoint::WebInfo {
+                zone: zone.to_string(),
+            }),
+        },
     })
 }
 
@@ -489,8 +575,12 @@ async fn serve_listener(mut socket: WebSocket, hub: Arc<Hub>, address: IpAddr, h
         tokio::select! {
             incoming = registration.incoming.recv() => {
                 let Some(incoming) = incoming else {
-                    hub.metrics.listen(Listen::Replaced);
-                    return close_within(socket, code::REPLACED, silence).await;
+                    let code = match (&mut registration.removed).await {
+                        Ok(crate::hub::Removal::Banned) => code::BANNED,
+                        Ok(crate::hub::Removal::Revoked) => code::REFUSED,
+                        Err(_) => { hub.metrics.listen(Listen::Replaced); code::REPLACED }
+                    };
+                    return close_within(socket, code, silence).await;
                 };
                 let message = match incoming.visitor {
                     Some(visitor) => ToPeer::IncomingWeb {
@@ -684,5 +774,18 @@ async fn close(mut socket: WebSocket, code: u16) {
         code,
         reason: "".into(),
     };
-    let _ = socket.send(Message::Close(Some(frame))).await;
+    // Read the close reply before dropping TCP, even when a control
+    // message was in flight. Never let a silent peer retain a permit.
+    let handshake = async {
+        // A malformed handshake may not even speak WebSocket; there is
+        // no session data to drain, so release that slot immediately.
+        if socket.send(Message::Close(Some(frame))).await.is_ok() && code != code::PROTOCOL {
+            while let Some(Ok(message)) = socket.recv().await {
+                if matches!(message, Message::Close(_)) {
+                    break;
+                }
+            }
+        }
+    };
+    let _ = timeout(Duration::from_secs(1), handshake).await;
 }

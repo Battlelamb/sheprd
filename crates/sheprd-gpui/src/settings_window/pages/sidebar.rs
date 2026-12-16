@@ -321,19 +321,31 @@ impl SettingsWindow {
                         fl!("settings-sidebar-merge-hosts-title"),
                     )
                     .description(fl!("settings-sidebar-merge-hosts-hint"))
-                    .switch(
-                        ui::toggle(
-                            theme,
-                            "sidebar-merge-hosts-toggle",
-                            self.config.sidebar_style.merge_hosts,
-                            ready,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    .control(ui::segmented(
+                        theme,
+                        "sidebar-merge-hosts-control",
+                        &[
+                            (
+                                crate::config::MergeHosts::ByHost,
+                                fl!("sidebar-merge-hosts-by-host"),
+                            ),
+                            (
+                                crate::config::MergeHosts::Merged,
+                                fl!("sidebar-merge-hosts-merged"),
+                            ),
+                            (
+                                crate::config::MergeHosts::HideHost,
+                                fl!("sidebar-merge-hosts-hide-host"),
+                            ),
+                        ],
+                        Some(self.config.sidebar_style.merge_hosts),
+                        ready,
+                        on_value(cx, |this, mode, _, cx| {
                             let mut intent = SidebarIntent::of(&this.config);
-                            intent.style.merge_hosts = !intent.style.merge_hosts;
+                            intent.style.merge_hosts = mode;
                             this.commit_sidebar(intent, cx);
-                        })),
-                    ),
+                        }),
+                    )),
                 )
             })
             .child(

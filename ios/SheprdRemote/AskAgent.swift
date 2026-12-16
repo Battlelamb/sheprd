@@ -88,6 +88,7 @@ extension AppModel {
     func startAsked(
         _ request: NewWorkspaceRequest, on device: String, title: String, moves: Int, question: Bool = false
     ) async throws {
+        let request = request.withOrigin(.phoneApp(shortcuts: shortcuts.hints))
         if try await startCreation(request, device: device, tabTitle: title, moves: moves, question: question) { return }
         // Too old to make it in the background: waited for here.
         let created = try await fleet.call(device) { client, token in

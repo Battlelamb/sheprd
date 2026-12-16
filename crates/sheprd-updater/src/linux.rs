@@ -81,6 +81,11 @@ fn locate(
     let mut found = None;
     for format in [Format::Deb, Format::Rpm, Format::Arch] {
         match run(&mut query(format, executable)) {
+            // Repository and AUR builds have their own upgrade path. Never
+            // replace them with the direct download named herdr-gpui.
+            Ok(s) if format == Format::Arch && matches!(s.trim(), "sheprd" | "sheprd-bin") => {
+                return Err(Error::PacmanManaged);
+            }
             Ok(output) if owns(format, executable, &output) => {
                 if found.is_some() {
                     return Err(Error::UnknownPackage);

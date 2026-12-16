@@ -6,16 +6,25 @@
 use crate::{
     RouteId,
     bucket::Outcome,
-    hub::{
-        Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session,
-        snapshots::{DeleteOutcome, StaticReservation},
-    },
+    hub::{Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session},
     metrics::{Dial, Listen, Offense},
     route::prove,
-    wire::{DeleteToken, InvitationId, Key, Message, Status},
+    wire::{Key, Message, Status},
+};
+#[cfg(feature = "quic-server")]
+use crate::{
+    hub::snapshots::{DeleteOutcome, StaticReservation},
+    wire::{DeleteToken, InvitationId},
 };
 use std::{net::IpAddr, sync::Arc, time::Duration};
 use tokio::time::timeout;
+
+fn warn_proof() {
+    static WARN: std::sync::Once = std::sync::Once::new();
+    WARN.call_once(|| {
+        tracing::warn!("proof refused; check --public-host against the name WebSocket clients sign")
+    });
+}
 
 /// Checks a listen request: the address's rate, the token, and the proof
 /// over `signed`; then registers the listener. `token` is empty when none
@@ -41,12 +50,11 @@ pub fn listen(
         return Err(refuse(Status::Limited, Listen::Limited, offense));
     }
     let Some(admitted) = hub.access.admit((!token.is_empty()).then_some(token)) else {
-        let offense = Some(Offense::BadProof);
-        return Err(refuse(Status::Forbidden, Listen::Forbidden, offense));
+        return Err(refuse(Status::Forbidden, Listen::Forbidden, None));
     };
     let Ok(route) = prove(key, signature, signed) else {
-        let offense = Some(Offense::BadProof);
-        return Err(refuse(Status::Refused, Listen::BadProof, offense));
+        warn_proof();
+        return Err(refuse(Status::Refused, Listen::BadProof, None));
     };
     let registration =
         hub.register_with(route, address, admitted)
@@ -93,6 +101,9 @@ pub fn apply(hub: &Arc<Hub>, registration: &Registration, message: Message) -> S
             } else {
                 Status::TooMany
             }
+        }
+        Message::Invitation { .. } | Message::Card { .. } if !hub.share_viewer => {
+            Status::Unsupported
         }
         Message::Invitation {
             id,
@@ -176,8 +187,8 @@ pub async fn dial(
         None => refuse(status, outcome, offense),
     };
     if prove(key, signature, signed).is_err() {
-        let offense = Some(Offense::BadProof);
-        return Err(unproven(Status::Offline, Dial::Unauthorized, offense));
+        warn_proof();
+        return Err(unproven(Status::Offline, Dial::Unauthorized, None));
     }
     let waiting = match hub.dial(route, *key, address) {
         Ok(Ok(waiting)) => {
@@ -207,7 +218,8 @@ pub async fn dial(
     };
     let accepted = match timeout(hub.limits.accept_timeout, waiting.accepted).await {
         Ok(Ok(accepted)) => accepted,
-        Ok(Err(_)) | Err(_) => return Err(refuse(Status::Timeout, Dial::Timeout, None)),
+        Ok(Err(_)) => return Err(refuse(Status::Busy, Dial::Busy, None)),
+        Err(_) => return Err(refuse(Status::Timeout, Dial::Timeout, None)),
     };
     drop(waiting.pending);
     let Some(session) = hub.open(waiting.slot) else {
@@ -220,6 +232,7 @@ pub async fn dial(
 
 /// Validates a static snapshot publish header and reserves per-IP, wide-block,
 /// and global snapshot quota before reading the payload bytes.
+#[cfg(feature = "quic-server")]
 #[allow(clippy::too_many_arguments)]
 pub fn check_publish_static(
     hub: &Arc<Hub>,
@@ -242,7 +255,6 @@ pub fn check_publish_static(
         .admit((!token.is_empty()).then_some(token))
         .is_none()
     {
-        hub.offend(address, Offense::BadProof);
         return Err(Status::Forbidden);
     }
     let max_secs = hub.static_share_max_secs();
@@ -256,6 +268,7 @@ pub fn check_publish_static(
 
 /// Validates and performs an owner-authenticated early deletion of a static
 /// snapshot (and its card).
+#[cfg(feature = "quic-server")]
 pub fn delete_static(
     hub: &Arc<Hub>,
     address: IpAddr,
@@ -274,7 +287,6 @@ pub fn delete_static(
         .admit((!token.is_empty()).then_some(token))
         .is_none()
     {
-        hub.offend(address, Offense::BadProof);
         return Status::Forbidden;
     }
     match hub.delete_static(id, delete_token) {

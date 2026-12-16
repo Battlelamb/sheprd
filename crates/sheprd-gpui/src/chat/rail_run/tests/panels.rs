@@ -1,5 +1,5 @@
 //! The panel runs share, row by row.
-use super::super::{
+use crate::chat::rail_run::{
     panel::{Check, State, name, with_check},
     progress::Progress,
 };
@@ -120,4 +120,15 @@ fn a_panel_stays_within_its_limits_whatever_tests_are_called() {
 fn names_lose_their_controls() {
     assert_eq!(name("cargo\ttest\n-p \u{1b}[31mx"), "cargo test -p [31mx");
     assert_eq!(name(" \n"), "check");
+}
+
+#[test]
+fn live_recommendations_track_failed_checks_only() {
+    use sheprd_remote_control::control::recommendations::failed_tests;
+    let mut transcript = sheprd_chat_protocol::Transcript::new("Claude");
+    for state in [State::Running, State::Failed, State::Stopped, State::Passed] {
+        let panel = add(transcript.rail_panels.first(), &check("client", state, ""));
+        transcript.rail_panels = vec![panel];
+        assert_eq!(failed_tests(&transcript).is_some(), state == State::Failed);
+    }
 }

@@ -74,6 +74,10 @@ pub(crate) struct Request {
 #[derive(Serialize, Default)]
 pub(crate) struct Reply {
     checkout: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     entries: Vec<Entry>,
     more: bool,
     partial: bool,
@@ -183,7 +187,8 @@ fn serve(
         return Err(Error::Denied);
     }
     let root = local::root(cwd).map_err(|_| Error::Moved)?;
-    if !root.is_absolute() || root.parent().is_none() || !cwd.canonicalize()?.starts_with(&root) {
+    let canonical_cwd = cwd.canonicalize()?;
+    if !root.is_absolute() || root.parent().is_none() || !canonical_cwd.starts_with(&root) {
         return Err(Error::Moved);
     }
     let dir = disk::root(&root)?;
@@ -203,7 +208,10 @@ fn serve(
     validate()?;
     let mut reply = Reply::default();
     match req.action {
-        Action::Probe => {}
+        Action::Probe => {
+            reply.root = root.to_str().map(str::to_owned);
+            reply.cwd = canonical_cwd.to_str().map(str::to_owned);
+        }
         Action::List | Action::Name | Action::Content => browse(&root, &dir, req, &mut reply)?,
         Action::Video => {
             let (file, size) = disk::video(&dir, &req.path)?;

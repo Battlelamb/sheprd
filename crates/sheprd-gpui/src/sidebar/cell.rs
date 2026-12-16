@@ -79,6 +79,10 @@ pub(super) struct WorkspaceRow<'a> {
     pub(super) workspace: &'a Workspace,
     /// What the row is called: a child's branch unless the user renamed it.
     pub(super) label: &'a str,
+    /// Optional muted host suffix drawn on the same line as `label`, used for
+    /// standalone remote rows in merged-hosts mode so single-line layouts stay
+    /// one line tall.
+    pub(super) inline_host: Option<&'a str>,
     pub(super) tree: RowTree,
     pub(super) icon: RowIcon,
     pub(super) repository: Option<&'a str>,

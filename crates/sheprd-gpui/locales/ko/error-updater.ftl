@@ -56,6 +56,7 @@ error-updater-current-version = 현재 빌드에 올바른 릴리스 버전이 �
 error-updater-release-version = 릴리스 버전이 올바르지 않습니다
 error-updater-missing-signed-metadata = 릴리스에 서명된 업데이트 메타데이터가 없습니다
 error-updater-missing-package-metadata = 이 릴리스에는 서명된 Linux 패키지 메타데이터가 없습니다. Manual Releases에서 설치하거나 더 새 릴리스를 확인하세요
+error-updater-pacman-managed = 패키지 관리자로 Sheprd를 업데이트하세요. Omarchy에서는 omarchy update를 실행하세요.
 error-updater-unknown-package = 이 실행 파일을 관리하는 지원 패키지 관리자가 없습니다. 릴리스 .deb, .rpm, Arch 패키지를 설치하거나 HOME 아래의 독립 실행 사본을 쓰세요
 error-updater-package-changed = 업데이트를 준비하는 동안 설치된 패키지가 바뀌었습니다. 업데이트를 다시 확인하세요
 error-updater-missing-policy-kit = 패키지를 설치하려면 /usr/bin/pkexec와 실행 중인 데스크톱 PolicyKit 인증 에이전트가 필요합니다

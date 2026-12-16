@@ -25,7 +25,7 @@ use sheprd_daemon::{
         ResumeReport, TerminalId, TerminalMetaUpdate, read_from_daemon, write_hello,
         write_to_daemon_unflushed,
     },
-    scrollback::{DEFAULT_SEGMENT_BYTES, MAX_SEGMENTS, RingLog},
+    scrollback::{DEFAULT_SEGMENT_BYTES, MAX_SEGMENTS, REPLAY_RESET_SUFFIX, RingLog},
 };
 
 use super::{
@@ -137,6 +137,21 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     prepare_socket_path(&config.socket_path)?;
 
     let mut ring_log = RingLog::open(&config.scrollback_dir)?;
+    let mut ring_changed = false;
+    if !ring_log.is_empty() {
+        // A new PTY child is starting over pre-existing scrollback (post-reboot
+        // revival). Reset any terminal modes left behind by the dead process
+        // (alternate screen, mouse tracking, bracketed paste, etc.) before
+        // writing the restore banner or fresh shell output, while ordinary live
+        // attaches to a running holder preserve active modes.
+        let tail = ring_log
+            .read_tail(REPLAY_RESET_SUFFIX.len())
+            .unwrap_or_default();
+        if tail.as_slice() != REPLAY_RESET_SUFFIX {
+            let _ = ring_log.append(REPLAY_RESET_SUFFIX);
+            ring_changed = true;
+        }
+    }
     if let Some(banner) = config
         .restore_banner
         .as_deref()
@@ -147,8 +162,11 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         if !clean.is_empty() {
             let line = format!("\r\n\x1b[2m{clean}\x1b[0m\r\n");
             let _ = ring_log.append(line.as_bytes());
-            let _ = ring_log.flush();
+            ring_changed = true;
         }
+    }
+    if ring_changed {
+        let _ = ring_log.flush();
     }
     let osc_token = generate_osc7577_token();
 

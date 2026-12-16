@@ -392,6 +392,7 @@ impl SheprdWindow {
             fallback_shell: wanted.fallback_shell(),
             purpose: wanted.purpose,
             host: wanted.host,
+            backend: wanted.backend,
             outcome: receive,
             notify: wanted.notify,
         });

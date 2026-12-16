@@ -434,9 +434,13 @@ impl CoreTerminals {
         let _ = send.send(super::start::Outcome::unwatched(
             outcome.map_err(Into::into),
         ));
+        let backend = fallback_shell
+            .as_ref()
+            .map_or(crate::config::TerminalBackend::Core, |(b, _)| *b);
         self.starting = Some(super::start::Starting {
             purpose,
             host,
+            backend,
             fallback_shell,
             outcome: receive,
             notify: None,

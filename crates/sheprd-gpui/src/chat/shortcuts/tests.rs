@@ -60,6 +60,7 @@ fn a_slash_groups_agent_commands_before_shortcuts() {
         [
             Completion::Command(&transcript.commands[0]),
             Completion::Command(&transcript.commands[1]),
+            Completion::Suggestions,
             Completion::Shortcut(&shortcuts[0]),
             Completion::Shortcut(&shortcuts[1]),
         ]
@@ -87,7 +88,7 @@ fn only_a_lone_slash_word_opens_the_list() {
 }
 
 #[test]
-fn the_slash_list_shows_a_bounded_number_of_shortcuts() {
+fn the_slash_list_returns_all_matching_shortcuts_without_truncation() {
     let shortcuts: Vec<_> = (0..12)
         .map(|index| shortcut(&format!("s{index}"), "", "text"))
         .collect();
@@ -97,7 +98,7 @@ fn the_slash_list_shows_a_bounded_number_of_shortcuts() {
             .iter()
             .filter(|row| matches!(row, Completion::Shortcut(_)))
             .count(),
-        2
+        12
     );
 }
 

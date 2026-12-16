@@ -103,6 +103,54 @@ impl InFlightReply {
     }
 }
 
+/// Per-`ThreadId` launch gate serializing `WakeChat` and startup revival so
+/// they never race to probe, spawn, or stop the same detached chat worker.
+pub(crate) struct InFlightChatLaunch {
+    done: Mutex<bool>,
+    ready: Condvar,
+}
+
+impl InFlightChatLaunch {
+    fn new() -> Self {
+        Self {
+            done: Mutex::new(false),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn finish(&self) {
+        let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+        *done = true;
+        drop(done);
+        self.ready.notify_all();
+    }
+
+    fn wait(&self) {
+        let done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(
+            self.ready
+                .wait_while(done, |d| !*d)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+}
+
+/// RAII guard holding exclusive launch/attach ownership for one [`ThreadId`].
+pub(crate) struct ChatLaunchGuard<'a> {
+    daemon: &'a SharedDaemon,
+    thread_id: ThreadId,
+    slot: Arc<InFlightChatLaunch>,
+}
+
+impl Drop for ChatLaunchGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.daemon.lock_state();
+        state.in_flight_chat_launches.remove(&self.thread_id);
+        drop(state);
+        self.slot.finish();
+    }
+}
+
 /// Configuration for starting one daemon instance.
 pub(crate) struct DaemonConfig {
     pub paths: DaemonPaths,
@@ -123,6 +171,7 @@ pub(crate) struct DaemonState {
     pub holders: HashMap<TerminalId, Arc<HolderHandle>>,
     pub chats: HashMap<ThreadId, Arc<ChatWorkerHandle>>,
     pub in_flight: HashMap<CommandId, Arc<InFlightReply>>,
+    pub in_flight_chat_launches: HashMap<ThreadId, Arc<InFlightChatLaunch>>,
     pub revival: Option<RevivalStatus>,
     pub last_shutdown: Option<(ShutdownKind, i64)>,
 }
@@ -164,7 +213,39 @@ impl SharedDaemon {
         self.shutting_down.store(true, Ordering::Release);
         self.shutdown_signal.trigger();
         // Unblock the accept loop immediately.
-        let _ = Connection::connect(&self.paths.daemon_socket_path(), Duration::from_millis(100));
+        if let Ok(socket_path) = self.paths.daemon_socket_path() {
+            let _ = Connection::connect(&socket_path, Duration::from_millis(100));
+        }
+    }
+
+    /// Acquires exclusive launch/attach ownership for `thread_id`, waiting if
+    /// another operation (`WakeChat` or startup revival) is currently launching
+    /// or attaching to the same chat.
+    pub(crate) fn claim_chat_launch(&self, thread_id: ThreadId) -> ChatLaunchGuard<'_> {
+        loop {
+            let claim = {
+                let mut state = self.lock_state();
+                if let Some(existing) = state.in_flight_chat_launches.get(&thread_id).cloned() {
+                    Err(existing)
+                } else {
+                    let slot = Arc::new(InFlightChatLaunch::new());
+                    state
+                        .in_flight_chat_launches
+                        .insert(thread_id, Arc::clone(&slot));
+                    Ok(slot)
+                }
+            };
+            match claim {
+                Ok(slot) => {
+                    return ChatLaunchGuard {
+                        daemon: self,
+                        thread_id,
+                        slot,
+                    };
+                }
+                Err(waiter) => waiter.wait(),
+            }
+        }
     }
 
     pub(crate) fn emit_event(&self, kind: EventKind) -> Event {
@@ -296,12 +377,10 @@ impl SharedDaemon {
             return false;
         };
         if state.chats.contains_key(thread_id) {
-            let pid = handle.pid;
+            // Another live observer is already attached to this chat; detach
+            // only our duplicate observer connection and NEVER stop the shared worker.
             drop(state);
             handle.detach_preserving_worker();
-            if stop_if_stale {
-                self.chat_launcher.stop_worker(pid, endpoint_id);
-            }
             return false;
         }
         update(&mut record);
@@ -397,7 +476,7 @@ impl DaemonHandle {
         store.set_boot_id(&config.boot_id)?;
         let initial_seq = store.event_seq()?;
 
-        let socket_path = config.paths.daemon_socket_path();
+        let socket_path = config.paths.daemon_socket_path()?;
         #[cfg(unix)]
         if socket_path.exists() {
             release(&socket_path);
@@ -435,6 +514,7 @@ impl DaemonHandle {
                 holders: HashMap::new(),
                 chats: HashMap::new(),
                 in_flight: HashMap::new(),
+                in_flight_chat_launches: HashMap::new(),
                 revival: None,
                 last_shutdown,
             }),
@@ -525,10 +605,9 @@ impl DaemonHandle {
     pub(crate) fn simulate_crash(mut self) {
         self.shared.shutting_down.store(true, Ordering::Release);
         self.shared.shutdown_signal.trigger();
-        let _ = Connection::connect(
-            &self.shared.paths.daemon_socket_path(),
-            Duration::from_millis(100),
-        );
+        if let Ok(socket_path) = self.shared.paths.daemon_socket_path() {
+            let _ = Connection::connect(&socket_path, Duration::from_millis(100));
+        }
         if let Some(handle) = self.accept_thread.take() {
             let _ = handle.join();
         }
@@ -547,7 +626,9 @@ impl DaemonHandle {
         for c in chats {
             c.detach_preserving_worker();
         }
-        release(&self.shared.paths.daemon_socket_path());
+        if let Ok(socket_path) = self.shared.paths.daemon_socket_path() {
+            release(&socket_path);
+        }
         remove_info(&self.shared.paths.info_path());
     }
 
@@ -556,7 +637,9 @@ impl DaemonHandle {
             let _ = handle.join();
         }
         self.shared.finalize_shutdown();
-        release(&self.shared.paths.daemon_socket_path());
+        if let Ok(socket_path) = self.shared.paths.daemon_socket_path() {
+            release(&socket_path);
+        }
         remove_info(&self.shared.paths.info_path());
         if let Some(handle) = self.supervisor_thread.take() {
             let _ = handle.join();
@@ -701,7 +784,18 @@ fn spawn_supervisor(
 fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
     let mut state = daemon.lock_state();
     match event {
-        HolderEvent::Meta { id, meta } => {
+        HolderEvent::Meta {
+            id,
+            observer_id,
+            meta,
+        } => {
+            if state
+                .holders
+                .get(&id)
+                .is_none_or(|handle| handle.observer_id() != observer_id)
+            {
+                return;
+            }
             if let Ok(Some(mut record)) = state.store.get_terminal(&id)
                 && !record.closed
             {
@@ -725,7 +819,19 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
                 let _ = state.store.set_event_seq(ev.seq);
             }
         }
-        HolderEvent::Exited { id, code, signal } => {
+        HolderEvent::Exited {
+            id,
+            observer_id,
+            code,
+            signal,
+        } => {
+            if state
+                .holders
+                .get(&id)
+                .is_none_or(|handle| handle.observer_id() != observer_id)
+            {
+                return;
+            }
             state.holders.remove(&id);
             if let Ok(Some(mut record)) = state.store.get_terminal(&id)
                 && !record.closed
@@ -741,7 +847,18 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
                 let _ = state.store.set_event_seq(ev.seq);
             }
         }
-        HolderEvent::Disconnected { id, clean_detach } => {
+        HolderEvent::Disconnected {
+            id,
+            observer_id,
+            clean_detach,
+        } => {
+            if state
+                .holders
+                .get(&id)
+                .is_none_or(|handle| handle.observer_id() != observer_id)
+            {
+                return;
+            }
             state.holders.remove(&id);
             if !clean_detach
                 && !daemon.is_shutting_down()
@@ -765,7 +882,17 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
 fn handle_chat_event(daemon: &SharedDaemon, event: ChatEvent) {
     let mut state = daemon.lock_state();
     match event {
-        ChatEvent::State(update) => {
+        ChatEvent::State {
+            observer_id,
+            update,
+        } => {
+            if state
+                .chats
+                .get(&update.thread_id)
+                .is_none_or(|handle| handle.observer_id() != observer_id)
+            {
+                return;
+            }
             if let Some(turn_id) = &update.new_user_turn_id {
                 let _ = state.store.reset_auto_resume_for_new_turn(
                     &update.thread_id,
@@ -787,8 +914,19 @@ fn handle_chat_event(daemon: &SharedDaemon, event: ChatEvent) {
         }
         ChatEvent::Disconnected {
             thread_id,
+            observer_id,
             clean_detach,
         } => {
+            // Only remove and act on disconnects from the currently registered
+            // observer so a stale detached observer (e.g. after ArchiveChat +
+            // WakeChat) can never evict the newly attached handle.
+            if state
+                .chats
+                .get(&thread_id)
+                .is_none_or(|handle| handle.observer_id() != observer_id)
+            {
+                return;
+            }
             state.chats.remove(&thread_id);
             if !clean_detach
                 && !daemon.is_shutting_down()

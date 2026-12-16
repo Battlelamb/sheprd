@@ -51,6 +51,15 @@ pub enum Error {
     },
     #[error(transparent)]
     Session(#[from] sheprd_session::Error),
+    #[error(
+        "Unix socket path {} is {len} bytes (maximum supported length is {max} bytes)",
+        path.display()
+    )]
+    SocketPathTooLong {
+        path: PathBuf,
+        len: usize,
+        max: usize,
+    },
     #[error(transparent)]
     Spaces(#[from] sheprd_session::spaces::Error),
     #[error("could not determine a private daemon state directory from the environment")]

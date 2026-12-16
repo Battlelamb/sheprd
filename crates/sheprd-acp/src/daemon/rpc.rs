@@ -536,7 +536,7 @@ impl SharedDaemon {
             .spawn(&spec)
             .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
         let pid = attached.pid;
-        let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false)
+        let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false, None)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
         handshaken
             .handle
@@ -579,6 +579,9 @@ impl SharedDaemon {
     }
 
     fn op_wake_chat(&self, thread_id: ThreadId) -> StdResult<ReplyBody, RpcError> {
+        // Coordinate per-chat launch ownership with startup revival so waking a
+        // chat never races with an in-flight revival of the same ThreadId.
+        let _launch_guard = self.claim_chat_launch(thread_id);
         let (record, already_live) = {
             let state = self.lock_state();
             let Some(record) = state.store.get_chat(&thread_id).map_err(internal_err)? else {
@@ -596,42 +599,78 @@ impl SharedDaemon {
 
         // Probe the existing endpoint BEFORE spawning so waking an archived or
         // detached chat reattaches to its live worker and preserves the real PID.
-        let attached = match self.chat_launcher.probe_and_attach(&record.endpoint_id) {
-            Ok(Some(live)) => live,
-            Ok(None) | Err(_) => {
-                let spec = SpawnChatSpec {
-                    thread_id: record.thread_id,
-                    endpoint_id: record.endpoint_id.clone(),
-                    cwd: record.cwd.clone(),
-                    agent: record.agent,
-                    adapter: record.adapter,
-                    resume_session_id: record.session_id.clone(),
-                    title: record.title.clone(),
-                };
-                self.chat_launcher
-                    .spawn(&spec)
-                    .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?
-            }
-        };
+        let (attached, spawned_fresh) =
+            match self.chat_launcher.probe_and_attach(&record.endpoint_id) {
+                Ok(Some(live)) => (live, false),
+                Ok(None) | Err(_) => {
+                    let spec = SpawnChatSpec {
+                        thread_id: record.thread_id,
+                        endpoint_id: record.endpoint_id.clone(),
+                        cwd: record.cwd.clone(),
+                        agent: record.agent,
+                        adapter: record.adapter,
+                        resume_session_id: record.session_id.clone(),
+                        title: record.title.clone(),
+                    };
+                    let spawned = self
+                        .chat_launcher
+                        .spawn(&spec)
+                        .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
+                    (spawned, true)
+                }
+            };
 
         let pid = attached.pid.or(record.worker_pid);
-        let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false)
+        let handshaken = ChatWorkerHandle::connect_and_snapshot(thread_id, attached, false, None)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
-        let mut updated = record;
-        handshaken.initial_state.apply_to(&mut updated);
-        updated.worker_pid = pid;
-        updated.archived = false;
-        updated.last_boot_id = Some(self.boot_id.clone());
-        updated.updated_at = now_unix_ms();
-        self.register_chat_worker(updated.clone(), Arc::clone(&handshaken.handle));
+
+        // Re-check the current stored record under the state lock so a
+        // concurrent `DeleteChat` can never be resurrected by a stale wake.
+        let registered = {
+            let mut state = self.lock_state();
+            let Some(mut latest) = state.store.get_chat(&thread_id).map_err(internal_err)? else {
+                drop(state);
+                handshaken.handle.detach_preserving_worker();
+                if spawned_fresh {
+                    self.chat_launcher.stop_worker(pid, &record.endpoint_id);
+                }
+                return Err(RpcError::new(
+                    RpcErrorCode::NotFound,
+                    format!("chat `{thread_id}` not found"),
+                ));
+            };
+            let pre_reboot_queued = (latest.last_boot_id.as_ref() != Some(&self.boot_id))
+                .then(|| latest.queued_prompts.clone())
+                .filter(|q| !q.is_empty());
+            handshaken.initial_state.apply_to(&mut latest);
+            if latest.queued_prompts.is_empty()
+                && let Some(queued) = pre_reboot_queued
+            {
+                latest.queued_prompts = queued;
+            }
+            latest.worker_pid = pid;
+            latest.archived = false;
+            latest.last_boot_id = Some(self.boot_id.clone());
+            latest.updated_at = now_unix_ms();
+            let _ = state.store.upsert_chat(&latest);
+            state
+                .chats
+                .insert(latest.thread_id, Arc::clone(&handshaken.handle));
+            let ev = state
+                .events
+                .publish(EventKind::ChatUpserted(Box::new(latest.clone())));
+            let _ = state.store.set_event_seq(ev.seq);
+            latest
+        };
         handshaken
             .observer
             .start(self.chat_events_tx.clone())
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
-        Ok(ReplyBody::Chat(Box::new(updated)))
+        Ok(ReplyBody::Chat(Box::new(registered)))
     }
 
     fn op_archive_chat(&self, thread_id: ThreadId) -> StdResult<ReplyBody, RpcError> {
+        let _launch_guard = self.claim_chat_launch(thread_id);
         let handle = {
             let mut state = self.lock_state();
             let changed = state
@@ -656,6 +695,7 @@ impl SharedDaemon {
     }
 
     fn op_delete_chat(&self, thread_id: ThreadId) -> StdResult<ReplyBody, RpcError> {
+        let _launch_guard = self.claim_chat_launch(thread_id);
         let (record, handle) = {
             let mut state = self.lock_state();
             let Some(record) = state.store.get_chat(&thread_id).map_err(internal_err)? else {

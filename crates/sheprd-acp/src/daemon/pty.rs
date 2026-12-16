@@ -7,7 +7,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -77,18 +77,23 @@ impl AttachedHolder {
 pub(crate) enum HolderEvent {
     Meta {
         id: TerminalId,
+        observer_id: u64,
         meta: Box<TerminalMetaUpdate>,
     },
     Exited {
         id: TerminalId,
+        observer_id: u64,
         code: Option<i32>,
         signal: Option<i32>,
     },
     Disconnected {
         id: TerminalId,
+        observer_id: u64,
         clean_detach: bool,
     },
 }
+
+static NEXT_HOLDER_OBSERVER_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Abstraction for launching or reattaching to detached PTY holders.
 ///
@@ -201,6 +206,7 @@ type ScrollbackWaiter = Arc<Mutex<Option<Sender<Result<Vec<u8>>>>>>;
 
 /// Live client handle to one detached `pty-holder`.
 pub(crate) struct HolderHandle {
+    observer_id: u64,
     writer: Mutex<BufWriter<Writer>>,
     closer: Closer,
     detached_cleanly: Arc<AtomicBool>,
@@ -208,6 +214,10 @@ pub(crate) struct HolderHandle {
 }
 
 impl HolderHandle {
+    pub(crate) fn observer_id(&self) -> u64 {
+        self.observer_id
+    }
+
     /// Starts the background reader thread for `attached` and forwards metadata
     /// and exit events to `events`.
     pub(crate) fn attach(
@@ -220,9 +230,11 @@ impl HolderHandle {
             writer,
             closer,
         } = attached;
+        let observer_id = NEXT_HOLDER_OBSERVER_ID.fetch_add(1, Ordering::Relaxed);
         let detached_cleanly = Arc::new(AtomicBool::new(false));
         let pending_scrollback: ScrollbackWaiter = Arc::new(Mutex::new(None));
         let handle = Arc::new(Self {
+            observer_id,
             writer: Mutex::new(writer),
             closer: closer.try_clone()?,
             detached_cleanly: Arc::clone(&detached_cleanly),
@@ -239,12 +251,14 @@ impl HolderHandle {
                         HolderToDaemon::Meta(meta) => {
                             let _ = events.send(HolderEvent::Meta {
                                 id: terminal_id.clone(),
+                                observer_id,
                                 meta,
                             });
                         }
                         HolderToDaemon::Exited { code, signal } => {
                             let _ = events.send(HolderEvent::Exited {
                                 id: terminal_id.clone(),
+                                observer_id,
                                 code,
                                 signal,
                             });
@@ -279,6 +293,7 @@ impl HolderHandle {
                 }
                 let _ = events.send(HolderEvent::Disconnected {
                     id: terminal_id,
+                    observer_id,
                     clean_detach: detached_cleanly.load(Ordering::Acquire),
                 });
             })?;

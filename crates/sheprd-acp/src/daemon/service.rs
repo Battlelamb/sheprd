@@ -147,7 +147,7 @@ impl DaemonClient {
 /// Ensures `sheprd-acp daemon` is running for `paths`, auto-starting a detached
 /// background instance if `daemon.sock` is not currently reachable.
 pub(crate) fn ensure_running(paths: &DaemonPaths) -> Result<()> {
-    let socket_path = paths.daemon_socket_path();
+    let socket_path = paths.daemon_socket_path()?;
     if ping_socket(&socket_path) {
         return Ok(());
     }
@@ -189,7 +189,7 @@ fn ping_socket(socket_path: &Path) -> bool {
 
 /// Implements `sheprd-acp daemon status [--json]`.
 pub(crate) fn print_status(paths: &DaemonPaths, json_output: bool) -> Result<()> {
-    let socket_path = paths.daemon_socket_path();
+    let socket_path = paths.daemon_socket_path()?;
     let info = match DaemonClient::connect(&socket_path, None) {
         Ok((_, mut client)) => match client.call(Op::Info) {
             Ok(Reply {
@@ -262,7 +262,7 @@ fn print_human_status(paths: &DaemonPaths, info: &DaemonInfoSnapshot) {
 /// Implements `sheprd-acp daemon stop`, gracefully shutting down the daemon
 /// without stopping detached PTY holders or chat workers.
 pub(crate) fn stop_daemon(paths: &DaemonPaths) -> Result<()> {
-    let socket_path = paths.daemon_socket_path();
+    let socket_path = paths.daemon_socket_path()?;
     let Ok((_, mut client)) = DaemonClient::connect(&socket_path, None) else {
         println!("sheprd-acp daemon is not running");
         return Ok(());

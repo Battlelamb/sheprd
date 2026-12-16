@@ -119,7 +119,7 @@ fn v3_bridges_stream_zero_to_daemon_and_routes_chat_and_terminal_streams() {
     // Wire v3 host <-> v3 client over pipes.
     let (from_client, to_host) = io::pipe().unwrap();
     let (from_host, to_client) = io::pipe().unwrap();
-    let daemon_sock = daemon_paths.daemon_socket_path();
+    let daemon_sock = daemon_paths.daemon_socket_path().unwrap();
     let chat_dir_clone = chat_dir.clone();
     let daemon_paths_clone = daemon_paths.clone();
     thread::spawn(move || {
@@ -304,14 +304,29 @@ fn v3_priority_lanes_deliver_high_priority_and_stream_zero_before_background() {
     s0.write_all(b"ctrl").unwrap();
 
     // Stream 0 (control) preempts High (stream 2), which preempts Background (stream 1).
-    assert_eq!(client_q.pop_queued_data_order_for_test(), vec![0, 2, 1]);
+    assert_eq!(
+        client_q.pop_queued_stream_events_for_test(),
+        vec![(0, "data"), (2, "data"), (1, "data")]
+    );
 
     // Enqueue stream 1 as Background, then promote it to High and demote stream 2 to Background.
     s1.clone().write_all(b"bg-then-hi").unwrap();
     s2.clone().write_all(b"hi-then-bg").unwrap();
     s1.set_priority(Priority::High);
     s2.set_priority(Priority::Background);
-    assert_eq!(client_q.pop_queued_data_order_for_test(), vec![1, 2]);
+    assert_eq!(
+        client_q.pop_queued_stream_events_for_test(),
+        vec![(1, "data"), (2, "data")]
+    );
+
+    // Closing a stream with queued Data MUST enqueue Close strictly AFTER its Data
+    // so peers drain every byte before closure instead of seeing post-Close Data.
+    s2.clone().write_all(b"final-bytes").unwrap();
+    s2.close();
+    assert_eq!(
+        client_q.pop_queued_stream_events_for_test(),
+        vec![(2, "data"), (2, "close")]
+    );
 
     host.shutdown();
     client_q.shutdown();

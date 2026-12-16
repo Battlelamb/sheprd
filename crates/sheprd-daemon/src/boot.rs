@@ -2,7 +2,11 @@
 //! (same boot, live detached holders) from full OS reboots (different boot,
 //! eager revival).
 
-use std::{fmt, str::FromStr, sync::OnceLock};
+use std::{
+    fmt,
+    str::FromStr,
+    sync::{Mutex, OnceLock},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -80,16 +84,64 @@ impl From<BootId> for String {
 ///
 /// - **Linux**: reads `/proc/sys/kernel/random/boot_id`.
 /// - **macOS**: queries `sysctl -n kern.bootsessionuuid` once per process.
-/// - **Windows**: reads or initializes `HKCU\Volatile Environment\SHEPRD_BOOT_ID`,
-///   which Windows automatically clears on logoff or reboot.
+/// - **Windows**: reads or initializes `HKCU\Volatile Environment\SHEPRD_BOOT_ID`
+///   under an exclusive cross-process file lock so concurrent processes never
+///   mint disagreeing IDs; Windows automatically clears volatile environment
+///   values on logoff or reboot.
 pub fn current_boot_id() -> Result<BootId> {
     static CACHED: OnceLock<BootId> = OnceLock::new();
-    if let Some(id) = CACHED.get() {
+    static INIT_LOCK: Mutex<()> = Mutex::new(());
+    cached_or_init(&CACHED, &INIT_LOCK, detect_boot_id)
+}
+
+/// Serializes first-time initialization across threads and always returns the
+/// winning value stored in `cache`.
+fn cached_or_init(
+    cache: &OnceLock<BootId>,
+    init_lock: &Mutex<()>,
+    detect: impl FnOnce() -> Result<BootId>,
+) -> Result<BootId> {
+    if let Some(id) = cache.get() {
         return Ok(id.clone());
     }
-    let detected = detect_boot_id()?;
-    let _ = CACHED.set(detected.clone());
-    Ok(detected)
+    let _guard = init_lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(id) = cache.get() {
+        return Ok(id.clone());
+    }
+    let detected = detect()?;
+    let _ = cache.set(detected.clone());
+    Ok(cache.get().cloned().unwrap_or(detected))
+}
+
+#[cfg(any(windows, test))]
+struct BootIdLock(std::fs::File);
+
+#[cfg(any(windows, test))]
+impl BootIdLock {
+    fn acquire(path: &std::path::Path) -> Result<Self> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        file.lock()?;
+        Ok(Self(file))
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Drop for BootIdLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -136,29 +188,16 @@ pub const WINDOWS_VOLATILE_ENV_KEY: &str = "Volatile Environment";
 pub const WINDOWS_BOOT_ID_VALUE: &str = "SHEPRD_BOOT_ID";
 
 /// Pure state machine behind Windows `HKCU\Volatile Environment\SHEPRD_BOOT_ID`
-/// resolution, serialized across processes with an exclusive lock file so
-/// concurrent logon-time callers always agree on a single boot ID.
+/// resolution, serialized across processes with [`BootIdLock`] so concurrent
+/// logon-time callers always agree on a single boot ID.
 #[cfg(any(windows, test))]
 pub(crate) fn resolve_volatile_boot_id_locked(
     lock_path: &std::path::Path,
     read: impl FnMut() -> Result<Option<String>>,
     write: impl FnMut(&str) -> Result<()>,
 ) -> Result<BootId> {
-    if let Some(parent) = lock_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    let lock_file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock_path)?;
-    lock_file.lock()?;
-    let result = resolve_volatile_boot_id(read, write);
-    let _ = lock_file.unlock();
-    result
+    let _lock = BootIdLock::acquire(lock_path)?;
+    resolve_volatile_boot_id(read, write)
 }
 
 /// Pure state machine behind Windows `HKCU\Volatile Environment\SHEPRD_BOOT_ID`
@@ -181,15 +220,21 @@ pub(crate) fn resolve_volatile_boot_id(
 }
 
 #[cfg(windows)]
-fn boot_id_lock_path() -> std::path::PathBuf {
-    crate::paths::daemon_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("boot_id.lock")
+fn windows_boot_lock_path() -> std::path::PathBuf {
+    if let Ok(dir) = crate::paths::daemon_dir()
+        && crate::paths::ensure_private_dir(&dir).is_ok()
+    {
+        return dir.join("boot_id.lock");
+    }
+    let suffix =
+        sheprd_client::private_endpoint::user_sid().unwrap_or_else(|_| "default".to_owned());
+    std::env::temp_dir().join(format!("sheprd-boot-id-{suffix}.lock"))
 }
 
 #[cfg(windows)]
 fn detect_boot_id() -> Result<BootId> {
-    boot_id_in(windows_registry::CURRENT_USER, &boot_id_lock_path())
+    let lock_path = windows_boot_lock_path();
+    boot_id_in(windows_registry::CURRENT_USER, &lock_path)
 }
 
 #[cfg(windows)]

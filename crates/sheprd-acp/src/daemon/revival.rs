@@ -410,7 +410,13 @@ fn revive_reboot_chats(
             continue;
         }
 
-        let needs_continue = chat.run_state == RunState::Working || !chat.queued_prompts.is_empty();
+        let has_pending_recovery = {
+            let state = daemon.lock_state();
+            recovery_queue::has(&state.store, &chat.thread_id)
+        };
+        let needs_continue = chat.run_state == RunState::Working
+            || !chat.queued_prompts.is_empty()
+            || has_pending_recovery;
         if needs_continue && config.auto_continue_on_reboot && chat.auto_continue {
             auto_continue_queue.push(chat);
         } else {
@@ -601,7 +607,7 @@ fn attempt_chat_auto_continue(
                 endpoint_id: claimed_record.endpoint_id.clone(),
                 pid: live_handle.pid,
             };
-            let delivered = recovery_queue::deliver_and_record(
+            match recovery_queue::deliver_and_record(
                 daemon,
                 claimed_record.thread_id,
                 live_worker.clone(),
@@ -609,36 +615,57 @@ fn attempt_chat_auto_continue(
                 prompt,
                 &pending_recovery,
                 |text| live_handle.send_prompt_await_ack(text),
-            );
-            if delivered {
-                let boot = current_boot.clone();
-                let _ =
-                    daemon.update_revived_chat_if_active(&claimed_record.thread_id, move |rec| {
-                        rec.run_state = RunState::Working;
-                        rec.last_boot_id = Some(boot);
-                        rec.updated_at = now_unix_ms();
-                    });
-                return true;
-            }
-            // The woken live worker disconnected or rejected prompts mid-delivery;
-            // detach/stop it, reload any remaining unacked prompts, and fall
-            // through to launch a fresh replacement worker with saved handoff.
-            {
-                let mut state = daemon.lock_state();
-                if state
-                    .chats
-                    .get(&claimed_record.thread_id)
-                    .is_some_and(|h| h.connection_id == live_handle.connection_id)
-                {
-                    state.chats.remove(&claimed_record.thread_id);
+            ) {
+                recovery_queue::DeliveryOutcome::Completed => {
+                    let boot = current_boot.clone();
+                    let _ = daemon.update_revived_chat_if_active(
+                        &claimed_record.thread_id,
+                        move |rec| {
+                            rec.run_state = RunState::Working;
+                            rec.last_boot_id = Some(boot);
+                            rec.updated_at = now_unix_ms();
+                        },
+                    );
+                    return true;
                 }
-                pending_recovery = recovery_queue::get(&state.store, &claimed_record.thread_id);
+                recovery_queue::DeliveryOutcome::Deferred => {
+                    // The woken live worker is healthy (e.g. returned QueueFull);
+                    // keep it running so neither accepted prompts nor the user's
+                    // live queue are lost. Remaining saved prompts retry once
+                    // queue space opens or the worker goes idle.
+                    let boot = current_boot.clone();
+                    let _ = daemon.update_revived_chat_if_active(
+                        &claimed_record.thread_id,
+                        move |rec| {
+                            rec.last_boot_id = Some(boot);
+                            rec.updated_at = now_unix_ms();
+                        },
+                    );
+                    return true;
+                }
+                recovery_queue::DeliveryOutcome::TransportFailed => {
+                    // The woken live worker disconnected or timed out; detach/stop
+                    // it, reload any remaining unacked prompts, and fall through to
+                    // launch a fresh replacement worker with saved handoff.
+                    {
+                        let mut state = daemon.lock_state();
+                        if state
+                            .chats
+                            .get(&claimed_record.thread_id)
+                            .is_some_and(|h| h.connection_id == live_handle.connection_id)
+                        {
+                            state.chats.remove(&claimed_record.thread_id);
+                        }
+                        pending_recovery =
+                            recovery_queue::get(&state.store, &claimed_record.thread_id);
+                    }
+                    live_handle.detach_preserving_worker();
+                    daemon
+                        .chat_launcher
+                        .stop_worker(live_handle.pid, &claimed_record.endpoint_id);
+                    skip_native_resume = true;
+                }
             }
-            live_handle.detach_preserving_worker();
-            daemon
-                .chat_launcher
-                .stop_worker(live_handle.pid, &claimed_record.endpoint_id);
-            skip_native_resume = true;
         }
     }
     daemon.emit_event(EventKind::ChatUpserted(Box::new(claimed_record.clone())));
@@ -771,7 +798,7 @@ fn attempt_chat_auto_continue(
         endpoint_id: active_endpoint.clone(),
         pid,
     };
-    let delivered = recovery_queue::deliver_and_record(
+    let outcome = recovery_queue::deliver_and_record(
         daemon,
         claimed_record.thread_id,
         target_worker,
@@ -786,7 +813,7 @@ fn attempt_chat_auto_continue(
             })
         },
     );
-    if !delivered {
+    if outcome == recovery_queue::DeliveryOutcome::TransportFailed {
         handshaken.handle.detach_preserving_worker();
         daemon.chat_launcher.stop_worker(pid, &active_endpoint);
         mark_revival_chat_crashed(daemon, &claimed_record.thread_id, current_boot);

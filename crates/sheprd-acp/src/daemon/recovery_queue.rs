@@ -8,18 +8,39 @@
 //! replacement worker always receives its saved handoff conversation and reboot
 //! instructions before any remaining user prompts.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::{Arc, LazyLock, Mutex},
+    thread,
+};
 
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::Rejection;
 use sheprd_daemon::{
-    protocol::{EndpointId, ThreadId},
+    protocol::{EndpointId, RunState, ShutdownKind, ThreadId},
     store::Store,
 };
 
-use super::{Result, server::SharedDaemon};
+use super::{
+    Result,
+    chat::{ChatWorkerHandle, build_handoff_fallback},
+    revival::build_reboot_continue_prompt,
+    server::{SharedDaemon, now_unix_ms},
+};
 
 const META_PENDING_RECOVERY_PROMPTS: &str = "pending_recovery_prompts";
+
+/// Result of attempting to deliver recovery prompts to a chat worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeliveryOutcome {
+    /// Every required prompt was accepted and acknowledged by the worker.
+    Completed,
+    /// The worker is alive and healthy, but rejected a prompt (e.g., `QueueFull`).
+    /// Callers MUST keep the worker alive and let remaining prompts retry later.
+    Deferred,
+    /// The worker disconnected or timed out waiting for an Ack.
+    TransportFailed,
+}
 
 /// Identity of the specific live worker that already acknowledged the
 /// `RebootContinue` prompt.
@@ -173,38 +194,46 @@ pub(crate) fn deliver_and_record(
     reboot_prompt: String,
     pending: &PendingRecovery,
     mut send_prompt_await_ack: impl FnMut(String) -> Result<Option<Rejection>>,
-) -> bool {
+) -> DeliveryOutcome {
     let mut continuation_worker = pending.continuation_worker.clone();
     if !pending.already_continued_on(reused_live_worker) {
-        if !matches!(send_prompt_await_ack(reboot_prompt), Ok(None)) {
-            return false;
-        }
-        continuation_worker = Some(target_worker);
-        if !pending.prompts.is_empty() {
-            let state = daemon.lock_state();
-            update_entry(
-                &state.store,
-                thread_id,
-                Some(PendingRecovery {
-                    prompts: pending.prompts.clone(),
-                    continuation_claimed: true,
-                    continuation_worker: continuation_worker.clone(),
-                }),
-            );
+        match send_prompt_await_ack(reboot_prompt) {
+            Ok(None) => {
+                continuation_worker = Some(target_worker);
+                if !pending.prompts.is_empty() {
+                    let state = daemon.lock_state();
+                    update_entry(
+                        &state.store,
+                        thread_id,
+                        Some(PendingRecovery {
+                            prompts: pending.prompts.clone(),
+                            continuation_claimed: true,
+                            continuation_worker: continuation_worker.clone(),
+                        }),
+                    );
+                }
+            }
+            Ok(Some(_rejected)) => return DeliveryOutcome::Deferred,
+            Err(_) => return DeliveryOutcome::TransportFailed,
         }
     }
     let mut delivered = 0usize;
+    let mut deferred = false;
     for prompt in &pending.prompts {
-        if !matches!(send_prompt_await_ack(prompt.clone()), Ok(None)) {
-            break;
+        match send_prompt_await_ack(prompt.clone()) {
+            Ok(None) => delivered += 1,
+            Ok(Some(_rejected)) => {
+                deferred = true;
+                break;
+            }
+            Err(_) => break,
         }
-        delivered += 1;
     }
     let remaining = pending.prompts[delivered..].to_vec();
     let state = daemon.lock_state();
     if remaining.is_empty() {
         update_entry(&state.store, thread_id, None);
-        true
+        DeliveryOutcome::Completed
     } else {
         update_entry(
             &state.store,
@@ -215,6 +244,117 @@ pub(crate) fn deliver_and_record(
                 continuation_worker,
             }),
         );
-        false
+        if deferred {
+            DeliveryOutcome::Deferred
+        } else {
+            DeliveryOutcome::TransportFailed
+        }
+    }
+}
+
+static ACTIVE_RECOVERY_FLUSHES: LazyLock<Mutex<HashSet<ThreadId>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct FlushSlotGuard(ThreadId);
+
+impl Drop for FlushSlotGuard {
+    fn drop(&mut self) {
+        ACTIVE_RECOVERY_FLUSHES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+/// Spawns a non-blocking background attempt to deliver any remaining deferred
+/// recovery prompts once a healthy live worker frees queue space or goes idle.
+pub(crate) fn spawn_deferred_flush(
+    daemon: Arc<SharedDaemon>,
+    thread_id: ThreadId,
+    live_handle: Arc<ChatWorkerHandle>,
+) {
+    {
+        let mut active = ACTIVE_RECOVERY_FLUSHES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !active.insert(thread_id) {
+            return;
+        }
+    }
+    if thread::Builder::new()
+        .name(format!("daemon-flush-recovery-{thread_id}"))
+        .spawn(move || {
+            let _slot = FlushSlotGuard(thread_id);
+            if daemon.is_shutting_down() {
+                return;
+            }
+            let _launch_guard = daemon.claim_chat_launch(thread_id);
+            let (record, pending) = {
+                let state = daemon.lock_state();
+                if !state
+                    .chats
+                    .get(&thread_id)
+                    .is_some_and(|h| h.connection_id == live_handle.connection_id)
+                {
+                    return;
+                }
+                let Some(record) = state
+                    .store
+                    .get_chat(&thread_id)
+                    .ok()
+                    .flatten()
+                    .filter(|rec| {
+                        !rec.archived && rec.auto_continue && rec.run_state != RunState::Blocked
+                    })
+                else {
+                    return;
+                };
+                let pending = get(&state.store, &thread_id);
+                if pending.is_empty() {
+                    return;
+                }
+                (record, pending)
+            };
+            let live_worker = DeliveredWorker {
+                endpoint_id: record.endpoint_id.clone(),
+                pid: live_handle.pid,
+            };
+            let confirmed_sid = live_handle.confirmed_session_id();
+            let needs_handoff = match record.session_id.as_deref() {
+                Some(expected) => confirmed_sid.as_deref() != Some(expected),
+                None => true,
+            };
+            let handoff_ctx = if needs_handoff {
+                build_handoff_fallback(&record.thread_id, record.agent, None)
+            } else {
+                None
+            };
+            let reboot_prompt = build_reboot_continue_prompt(
+                ShutdownKind::Unexpected,
+                &record,
+                handoff_ctx.as_deref(),
+            );
+            let outcome = deliver_and_record(
+                &daemon,
+                thread_id,
+                live_worker.clone(),
+                Some(&live_worker),
+                reboot_prompt,
+                &pending,
+                |text| live_handle.send_prompt_await_ack(text),
+            );
+            if outcome == DeliveryOutcome::Completed {
+                let _ = daemon.update_revived_chat_if_active(&thread_id, |rec| {
+                    rec.run_state = RunState::Working;
+                    rec.updated_at = now_unix_ms();
+                });
+            }
+        })
+        .is_err()
+    {
+        ACTIVE_RECOVERY_FLUSHES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&thread_id);
     }
 }

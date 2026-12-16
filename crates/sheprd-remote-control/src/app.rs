@@ -9,6 +9,7 @@ pub mod enroll;
 mod error;
 pub mod favorites;
 pub mod firewall;
+pub mod firewalld;
 pub mod labels;
 pub mod pairing;
 pub mod presence;

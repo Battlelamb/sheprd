@@ -74,10 +74,11 @@ pub fn approval(program: &Path) -> Result<Approval> {
 }
 
 /// `program`'s exit status and both its streams, as one text: `codesign
-/// -dv` writes to stderr, and fails on an unsigned file. Gives up after
-/// `deadline`, killing and reaping the child.
+/// -dv` writes to stderr, and fails on an unsigned file. [`super::firewalld`]
+/// runs its commands through it too, for the same bounded read. Gives up
+/// after `deadline`, killing and reaping the child.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn output<'a>(
+pub(crate) fn output<'a>(
     program: &'static str,
     args: impl IntoIterator<Item = &'a OsStr>,
     deadline: Duration,

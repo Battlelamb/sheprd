@@ -68,6 +68,14 @@ github_hosts = []
 
 Device keys and the certificate authority stay in the daemon's own state directory, never in the config file. **Restart the daemon** starts it again from the binary beside Sheprd, as after an update; phones reconnect on their own.
 
+On Linux computers running firewalld, Sheprd opens the remote control port in it when remote control turns on, moves the rule when the port changes, and closes it when remote control turns off. Before the change runs, Sheprd shows a dialog saying what it will do and asks first, wherever the change came from — the Settings switch, the command line, or the config file. Approving it brings up the system's own dialog asking for administrator approval (polkit); **Not now** leaves the port closed and Settings keeps saying so until **Retry** asks again. To open the port yourself:
+
+```sh
+sudo firewall-cmd --add-port=7443/tcp --permanent && sudo firewall-cmd --reload
+```
+
+If the change does not go through, Settings > Remote control warns beside the switch, and **Retry** tries again.
+
 ## Pairing a phone
 
 Choose **Pair a phone…** in Settings > Remote control, the **Pair phone** button in the title bar, or **Remote Control: Pair Device** in the command palette. The dialog shows a QR code that is valid for 60 seconds, can be used once, and is replaced while the dialog stays open.

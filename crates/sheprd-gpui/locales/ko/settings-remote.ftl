@@ -12,6 +12,12 @@ settings-remote-revoke-failed = 기기 권한을 취소하지 못했습니다: {
 settings-remote-retry = 다시 시도
 settings-remote-firewall = 이 빌드가 바뀌면 휴대폰 연결이 막힙니다
 settings-remote-firewall-note = macOS 방화벽이 켜져 있고, 이 데몬 빌드는 Developer ID로 서명되지 않아서 macOS가 정확히 이 빌드만 승인합니다. 다시 빌드한 뒤 Mac이나 데몬을 다시 시작하면, 누군가 이 컴퓨터에서 허용을 클릭할 때까지 휴대폰 연결이 막힙니다. 승인을 유지하려면 서명된 릴리스로 원격 제어를 실행하세요.
+# Shown when firewalld runs on this computer but its rules for the remote
+# control port could not be changed.
+settings-remote-firewalld = 방화벽 규칙을 변경해야 합니다
+settings-remote-firewalld-declined = 방화벽 변경을 승인하지 않았습니다. 다시 시도하면 다시 물어봅니다.
+settings-remote-firewalld-applying = 원격 제어 방화벽 규칙을 변경하는 중…
+settings-remote-firewalld-note = 이 컴퓨터는 firewalld를 실행 중이지만 원격 제어 포트 규칙을 변경할 수 없었습니다: { $error }. 다시 시도해 변경을 승인하거나, 포트 { $port }의 규칙을 firewall-cmd로 직접 변경하세요.
 
 settings-remote-section-service = 서비스
 settings-remote-keep-running-note = 휴대폰은 계속 동작하고 알림도 계속 옵니다. 새 기기를 페어링하려면 Sheprd가 필요합니다.

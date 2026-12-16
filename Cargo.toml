@@ -166,8 +166,8 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # GPUI `view` on the desktop, its SVG export on phones through
 # `sheprd-fleet-ffi`); both are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
 # pane rearrangement from PR #362).
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "759846c7199105efc23ce5ea8d13501bcd8ba444" }
-moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "759846c7199105efc23ce5ea8d13501bcd8ba444" }
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "1cffc75e4d58252e5759de72e1b67ff15a71eeca" }
+moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "1cffc75e4d58252e5759de72e1b67ff15a71eeca" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own

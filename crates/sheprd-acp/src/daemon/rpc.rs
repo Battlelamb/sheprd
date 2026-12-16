@@ -294,6 +294,7 @@ impl SharedDaemon {
                 "cwd must be non-empty and cols/rows must be > 0",
             ));
         }
+        let cwd = resolve_daemon_cwd(&cwd);
         let (terminal_id, recovered_claim, existing) = {
             let state = self.lock_state();
             let (id, recovered) = claim_pending_terminal(&state.store, command_id)?;
@@ -385,6 +386,13 @@ impl SharedDaemon {
         };
         if let Some(holder) = holder {
             holder.kill();
+        } else if let Ok(socket_path) = self.paths.pty_socket_path(id)
+            && let Ok(Some(live)) = self.pty_launcher.probe_and_attach(&socket_path)
+        {
+            // Fallback for a live holder whose daemon supervision socket was
+            // transiently dropped (e.g. after an input queue overflow): probe
+            // and shut it down directly so `kill` never leaves an orphan shell.
+            live.shutdown_and_close();
         }
         Ok(ReplyBody::Ok)
     }
@@ -545,6 +553,7 @@ impl SharedDaemon {
                 "cwd must be non-empty",
             ));
         }
+        let cwd = resolve_daemon_cwd(&cwd);
         if let Some(text) = prompt.as_deref() {
             if text.trim().is_empty() {
                 return Err(RpcError::new(
@@ -901,6 +910,16 @@ impl SharedDaemon {
     }
 }
 
+fn resolve_daemon_cwd(cwd: &str) -> String {
+    if cwd == "~" {
+        return std::env::home_dir()
+            .or_else(|| std::env::current_dir().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| ".".to_owned());
+    }
+    cwd.to_owned()
+}
+
 struct StopChatOnAbort<'a> {
     daemon: &'a SharedDaemon,
     pid: Option<u32>,
@@ -917,7 +936,6 @@ impl Drop for StopChatOnAbort<'_> {
         }
     }
 }
-
 fn is_mutating(op: &Op) -> bool {
     !matches!(
         op,

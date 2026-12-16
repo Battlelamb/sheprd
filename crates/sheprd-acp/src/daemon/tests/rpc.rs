@@ -638,3 +638,101 @@ fn stale_chat_disconnect_after_archive_and_wake_does_not_remove_new_connection()
     client.close();
     daemon.shutdown(ShutdownKind::Graceful);
 }
+
+#[test]
+fn live_holder_disconnect_reattaches_and_remains_killable() {
+    use std::time::Instant;
+
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-holder-reattach",
+        Arc::clone(&pty),
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+    let mut client = connect_client(&paths, None);
+
+    let ReplyBody::Terminal(term) = client
+        .call(Op::SpawnTerminal {
+            workspace_id: None,
+            cwd: "/tmp".to_owned(),
+            argv: vec!["/bin/sh".to_owned()],
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+            boot_policy: BootPolicy::Shell,
+            label: Some("overflow-test".to_owned()),
+        })
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Terminal");
+    };
+
+    let holder = pty.holder_state(&term.id).unwrap();
+    assert_eq!(holder.connections_accepted.load(Ordering::SeqCst), 1);
+    assert!(holder.alive.load(Ordering::Acquire));
+
+    // Simulate `pty-holder` disconnecting the daemon client socket on input
+    // queue overflow while leaving the holder and shell running.
+    holder
+        .disconnect_on_next_input
+        .store(true, Ordering::SeqCst);
+    assert_eq!(
+        client
+            .call(Op::SendTerminalInput {
+                id: term.id.clone(),
+                bytes: b"overflow-trigger\n".to_vec(),
+            })
+            .unwrap()
+            .result,
+        Ok(ReplyBody::Ok)
+    );
+
+    // Supervisor must probe the live socket and reattach instead of marking Crashed.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && holder.connections_accepted.load(Ordering::SeqCst) < 2 {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        holder.connections_accepted.load(Ordering::SeqCst) >= 2,
+        "daemon should reattach to still-running holder after client disconnect"
+    );
+
+    let ReplyBody::State(snapshot) = client.call(Op::ListState).unwrap().result.unwrap() else {
+        panic!("expected State");
+    };
+    let listed = snapshot
+        .terminals
+        .iter()
+        .find(|t| t.id == term.id)
+        .expect("terminal should still be listed");
+    assert_eq!(listed.run_state, RunState::Running);
+
+    // A subsequent KillTerminal must reach and terminate the live holder.
+    assert_eq!(
+        client
+            .call(Op::KillTerminal {
+                id: term.id.clone(),
+            })
+            .unwrap()
+            .result,
+        Ok(ReplyBody::Ok)
+    );
+    let kill_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < kill_deadline && holder.alive.load(Ordering::Acquire) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !holder.alive.load(Ordering::Acquire),
+        "KillTerminal must shut down the live holder"
+    );
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}

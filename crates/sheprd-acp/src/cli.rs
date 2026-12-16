@@ -8,6 +8,7 @@ use std::{
 
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
+mod client;
 mod daemon;
 mod display;
 mod library;
@@ -96,6 +97,8 @@ pub(crate) enum Parsed {
     T3(T3Options),
     /// Run or manage the native `sheprd-acp` session daemon.
     Daemon(crate::daemon::Command),
+    /// Interactive terminal/SSH client or scriptable daemon CLI command.
+    Client(crate::terminal_ux::ClientCommand),
     /// List or stream this host's desktop displays and attached ADB Android devices.
     Display(crate::display::Command),
     /// List the agents installed here, one name per line or as JSON with
@@ -262,6 +265,24 @@ Usage:
                          at once (Sheprd runs this over one SSH channel)
   sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service]
                         Run or manage the native Sheprd session daemon.
+  sheprd-acp [a|attach [TARGET]]
+                        Open the interactive fuzzy switcher (or attach directly).
+  sheprd-acp ls [--json]
+                        List daemon workspaces, shells, and chats.
+  sheprd-acp new [sh|AGENT] [--cwd DIR] [--label NAME] [--no-attach] [--json]
+                        Create a daemon shell or chat and attach.
+  sheprd-acp capture ID [--lines N] [--max-bytes N] [--json]
+                        Capture recent scrollback or transcript lines.
+  sheprd-acp send ID TEXT [--no-newline] [--json]
+                        Send input bytes to a shell or a prompt to a chat.
+  sheprd-acp wait ID --until idle|blocked|exit [--timeout SECS] [--json]
+                        Wait until a shell or chat reaches the requested state.
+  sheprd-acp kill ID [--delete] [--json]
+                        Kill a shell or archive/delete a chat.
+  sheprd-acp pin ID --policy auto|confirm|shell [--json]
+                        Set a shell's post-reboot revival policy.
+  sheprd-acp ssh HOST [TARGET]
+                        Connect to a remote host's daemon over multiplex v3.
   sheprd-acp display list [--json]
                         List this host's desktop displays and ADB Android devices.
   sheprd-acp display stream --target host[:ID]|android:SERIAL [--width W] [--quality Q] [--fps F]
@@ -461,6 +482,42 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("daemon") => {
             args.next();
             return daemon::parse(args);
+        }
+        Some("a" | "attach") => {
+            args.next();
+            return client::parse_attach(args);
+        }
+        Some("ls") => {
+            args.next();
+            return client::parse_ls(args);
+        }
+        Some("new") => {
+            args.next();
+            return client::parse_new(args);
+        }
+        Some("capture") => {
+            args.next();
+            return client::parse_capture(args);
+        }
+        Some("send") => {
+            args.next();
+            return client::parse_send(args);
+        }
+        Some("wait") => {
+            args.next();
+            return client::parse_wait(args);
+        }
+        Some("kill") => {
+            args.next();
+            return client::parse_kill(args);
+        }
+        Some("pin") => {
+            args.next();
+            return client::parse_pin(args);
+        }
+        Some("ssh") => {
+            args.next();
+            return client::parse_ssh(args);
         }
         Some("display") => {
             args.next();

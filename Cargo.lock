@@ -12205,6 +12205,7 @@ dependencies = [
  "crossterm",
  "image",
  "nix 0.32.0",
+ "nucleo-matcher",
  "percent-encoding",
  "ratatui",
  "rustix",

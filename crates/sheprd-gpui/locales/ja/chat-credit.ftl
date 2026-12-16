@@ -1,6 +1,9 @@
 chat-credit-per-prompt = { $amount }/プロンプト
 chat-credit-chat = このチャット { $amount }
 chat-credit-hour = 直近1時間 { $amount }
+chat-credit-day = 24時間 { $amount }
+chat-credit-day-hour = { $time } · { $amount }
+chat-credit-day-now = 現在 · { $amount }
 chat-credit-pace = { $window ->
     [weekly] 週間クレジットの { $rate } ペース
     [monthly] 月間クレジットの { $rate } ペース

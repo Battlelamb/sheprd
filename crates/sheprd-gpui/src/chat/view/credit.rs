@@ -7,7 +7,7 @@
 // i18n: migrated
 
 use super::super::chats::ChatPane;
-use crate::{SheprdWindow, i18n::fl, notifications::safe_text};
+use crate::{SheprdWindow, config::mix, i18n::fl, notifications::safe_text};
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{
     Choice, Command, ConfigOption, OptionCategory, OptionKind, OptionValue, Status, Transcript,
@@ -160,7 +160,8 @@ impl SheprdWindow {
     /// the tooltip says everything.
     pub(super) fn render_chat_credit(&self, chat: &ChatPane, cx: &App) -> Option<Stateful<Div>> {
         let estimate = crate::usage::credit::estimate(cx)?;
-        let line = line(&credit(chat.session.transcript(), &estimate, "")?);
+        let credit = credit(chat.session.transcript(), &estimate, "")?;
+        let line = line(&credit);
         let text = SharedString::from(line.hint.join("\n"));
         let (foreground, surface) = (self.theme.foreground, self.theme.surface);
         let subtext = self.theme.subtext();
@@ -187,6 +188,23 @@ impl SheprdWindow {
                     .items_center()
                     .child(" · ")
                     .child(div().text_color(rgb(color)).child(pace_text))
+            }))
+            .children(credit.day.map(|day| {
+                let theme = &self.theme;
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .child(day::DayBars {
+                        id: format!("chat-credit-day-{}", chat.target.pane_id).into(),
+                        day,
+                        text_size: self.chat_small_text(),
+                        bright: theme.primary(),
+                        dim: mix(theme.background, subtext, 45),
+                        label: theme.muted,
+                        hovered_label: foreground,
+                    })
             }));
         Some(row.tooltip(move |_, cx| {
             cx.new(|_| crate::menu::SettingsHint {
@@ -294,5 +312,6 @@ impl SheprdWindow {
     }
 }
 
+mod day;
 #[cfg(test)]
 mod tests;

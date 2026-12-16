@@ -78,9 +78,8 @@ fn an_unread_row_keeps_its_text_clear_of_the_dot(cx: &mut gpui::TestAppContext) 
         column.right() <= dot.left(),
         "the text ends before the dot: {column:?} {dot:?}"
     );
-    let status = cx
-        .debug_bounds("status-agent-p0")
-        .expect("the row shows its status word");
+    // The row shows its status word.
+    let status = cx.debug_bounds("status-agent-p0").unwrap();
     assert!(
         status.right() <= dot.left(),
         "the status ends before the dot: {status:?} {dot:?}"

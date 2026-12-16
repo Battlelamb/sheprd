@@ -3,17 +3,43 @@
 //! Kept in a dedicated SQLite `meta` key separate from `ChatRecord::queued_prompts`
 //! so opening a chat via `WakeChat` (whose live worker starts with its own queue)
 //! neither erases undelivered pre-reboot prompts across daemon restarts nor causes
-//! reboot recovery to replay prompts already queued on the live worker.
+//! reboot recovery to replay prompts already queued on the live worker. Also
+//! tracks whether the turn's automatic continuation was already claimed or sent
+//! so an interrupted delivery can finish on retry without consuming another
+//! loop-breaker claim or duplicating `RebootContinue`.
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use sheprd_daemon::{protocol::ThreadId, store::Store};
 
 use super::{chat::ChatWorkerHandle, server::SharedDaemon};
 
 const META_PENDING_RECOVERY_PROMPTS: &str = "pending_recovery_prompts";
 
-fn load_map(store: &Store) -> BTreeMap<ThreadId, Vec<String>> {
+/// Durable delivery state for one chat's undelivered recovery prompts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PendingRecovery {
+    #[serde(default)]
+    pub prompts: Vec<String>,
+    /// `true` once `try_claim_auto_resume` succeeded for this recovery delivery
+    /// so a retry after a mid-delivery disconnect finishes sending remaining
+    /// prompts without claiming a second automatic continuation.
+    #[serde(default)]
+    pub continuation_claimed: bool,
+    /// `true` once the `RebootContinue` prompt itself was delivered, so a retry
+    /// sends only the remaining unsent user prompts.
+    #[serde(default)]
+    pub continuation_sent: bool,
+}
+
+impl PendingRecovery {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.prompts.is_empty() && !self.continuation_claimed
+    }
+}
+
+fn load_map(store: &Store) -> BTreeMap<ThreadId, PendingRecovery> {
     store
         .get_meta(META_PENDING_RECOVERY_PROMPTS)
         .ok()
@@ -22,7 +48,7 @@ fn load_map(store: &Store) -> BTreeMap<ThreadId, Vec<String>> {
         .unwrap_or_default()
 }
 
-fn save_map(store: &Store, map: &BTreeMap<ThreadId, Vec<String>>) {
+fn save_map(store: &Store, map: &BTreeMap<ThreadId, PendingRecovery>) {
     if let Ok(encoded) = serde_json::to_string(map) {
         let _ = store.set_meta(META_PENDING_RECOVERY_PROMPTS, &encoded);
     }
@@ -37,27 +63,54 @@ pub(crate) fn stash(store: &Store, thread_id: ThreadId, prompts: &[String]) {
     let mut map = load_map(store);
     if map
         .get(&thread_id)
-        .is_some_and(|existing| !existing.is_empty())
+        .is_some_and(|existing| !existing.prompts.is_empty())
     {
         return;
     }
-    map.insert(thread_id, prompts.to_vec());
+    map.insert(
+        thread_id,
+        PendingRecovery {
+            prompts: prompts.to_vec(),
+            continuation_claimed: false,
+            continuation_sent: false,
+        },
+    );
     save_map(store, &map);
 }
 
-/// Returns the undelivered recovery prompts currently saved for `thread_id`.
-pub(crate) fn get(store: &Store, thread_id: &ThreadId) -> Vec<String> {
+/// Returns the undelivered recovery state currently saved for `thread_id`.
+pub(crate) fn get(store: &Store, thread_id: &ThreadId) -> PendingRecovery {
     load_map(store).remove(thread_id).unwrap_or_default()
 }
 
-/// Returns `true` when `thread_id` still has undelivered recovery prompts saved.
+/// Returns `true` when `thread_id` still has an unfinished recovery delivery.
 pub(crate) fn has(store: &Store, thread_id: &ThreadId) -> bool {
     load_map(store)
         .get(thread_id)
-        .is_some_and(|prompts| !prompts.is_empty())
+        .is_some_and(|pending| !pending.is_empty())
 }
 
-/// Removes any saved recovery prompts for `thread_id`.
+/// Marks an existing stashed prompt list as having claimed this turn's
+/// continuation so an interrupted send can resume without hitting the loop
+/// breaker.
+pub(crate) fn mark_claimed(store: &Store, thread_id: ThreadId, prompts: &[String]) {
+    if prompts.is_empty() {
+        return;
+    }
+    let mut map = load_map(store);
+    let entry = map.entry(thread_id).or_insert_with(|| PendingRecovery {
+        prompts: prompts.to_vec(),
+        continuation_claimed: false,
+        continuation_sent: false,
+    });
+    if entry.prompts.is_empty() {
+        entry.prompts = prompts.to_vec();
+    }
+    entry.continuation_claimed = true;
+    save_map(store, &map);
+}
+
+/// Removes any saved recovery state for `thread_id`.
 pub(crate) fn clear(store: &Store, thread_id: &ThreadId) {
     let mut map = load_map(store);
     if map.remove(thread_id).is_some() {
@@ -65,42 +118,72 @@ pub(crate) fn clear(store: &Store, thread_id: &ThreadId) {
     }
 }
 
-/// Replaces the saved recovery prompts for `thread_id` (clearing the entry when
-/// `remaining` is empty).
-fn replace(store: &Store, thread_id: ThreadId, remaining: Vec<String>) {
+fn update_entry(store: &Store, thread_id: ThreadId, entry: Option<PendingRecovery>) {
     let mut map = load_map(store);
-    if remaining.is_empty() {
-        if map.remove(&thread_id).is_some() {
+    match entry {
+        Some(pending) if !pending.is_empty() => {
+            map.insert(thread_id, pending);
             save_map(store, &map);
         }
-    } else {
-        map.insert(thread_id, remaining);
-        save_map(store, &map);
+        _ => {
+            if map.remove(&thread_id).is_some() {
+                save_map(store, &map);
+            }
+        }
     }
 }
 
-/// Delivers `reboot_prompt` followed by each undelivered recovery prompt in
-/// `pending_prompts` to `handle`, removing prompts from durable storage only
-/// after their send succeeds.
+/// Delivers `reboot_prompt` (unless already sent on an earlier partial attempt)
+/// followed by each undelivered recovery prompt in `pending.prompts`, clearing
+/// durable storage only once every prompt send succeeds.
 pub(crate) fn deliver_and_record(
     daemon: &SharedDaemon,
     thread_id: ThreadId,
     handle: &ChatWorkerHandle,
     reboot_prompt: String,
-    pending_prompts: &[String],
+    pending: &PendingRecovery,
 ) -> bool {
-    if handle.send_prompt(reboot_prompt).is_err() {
-        return false;
+    let mut continuation_sent = pending.continuation_sent;
+    if !continuation_sent {
+        if handle.send_prompt(reboot_prompt).is_err() {
+            return false;
+        }
+        continuation_sent = true;
+        if !pending.prompts.is_empty() {
+            let state = daemon.lock_state();
+            update_entry(
+                &state.store,
+                thread_id,
+                Some(PendingRecovery {
+                    prompts: pending.prompts.clone(),
+                    continuation_claimed: true,
+                    continuation_sent: true,
+                }),
+            );
+        }
     }
     let mut delivered = 0usize;
-    for prompt in pending_prompts {
+    for prompt in &pending.prompts {
         if handle.send_prompt(prompt.clone()).is_err() {
             break;
         }
         delivered += 1;
     }
-    let remaining = pending_prompts[delivered..].to_vec();
+    let remaining = pending.prompts[delivered..].to_vec();
     let state = daemon.lock_state();
-    replace(&state.store, thread_id, remaining);
-    delivered == pending_prompts.len()
+    if remaining.is_empty() {
+        update_entry(&state.store, thread_id, None);
+        true
+    } else {
+        update_entry(
+            &state.store,
+            thread_id,
+            Some(PendingRecovery {
+                prompts: remaining,
+                continuation_claimed: true,
+                continuation_sent,
+            }),
+        );
+        false
+    }
 }

@@ -256,6 +256,7 @@ pub(super) struct FakeChatLauncher {
     pub fail_native_resume_once: AtomicBool,
     pub fail_post_welcome_resume_once: AtomicBool,
     pub initial_queued: Mutex<Vec<String>>,
+    pub stay_starting_once: AtomicBool,
 }
 
 impl FakeChatLauncher {
@@ -270,6 +271,7 @@ impl FakeChatLauncher {
             fail_native_resume_once: AtomicBool::new(false),
             fail_post_welcome_resume_once: AtomicBool::new(false),
             initial_queued: Mutex::new(Vec::new()),
+            stay_starting_once: AtomicBool::new(false),
         })
     }
 
@@ -314,7 +316,8 @@ impl ChatLauncher for FakeChatLauncher {
             && self
                 .fail_post_welcome_resume_once
                 .swap(false, Ordering::AcqRel);
-        let initial_status = if fail_after_welcome {
+        let stay_starting = self.stay_starting_once.swap(false, Ordering::AcqRel);
+        let initial_status = if fail_after_welcome || stay_starting {
             Status::Starting
         } else {
             Status::Idle

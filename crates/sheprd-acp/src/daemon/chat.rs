@@ -23,8 +23,8 @@ use std::{
 use crossbeam_channel::Sender;
 use sheprd_chat_protocol::{
     Agent, Change, ClientKind, ClientMessage, Command, CommandId, ENDPOINT_ENV, EndpointId,
-    EntryKind, OptionValue, REVISION as CHAT_REVISION, ServerMessage, Status, ToolStatus,
-    Transcript, VERSION as CHAT_VERSION, handoff, read_frame, thread as chat_thread, write_frame,
+    EntryKind, REVISION as CHAT_REVISION, Rejection, ServerMessage, Status, ToolStatus, Transcript,
+    VERSION as CHAT_VERSION, handoff, read_frame, thread as chat_thread, write_frame,
 };
 use sheprd_client::private_endpoint::{Closer, Connection, Reader, Writer};
 use sheprd_daemon::protocol::{ChatRecord, RunState, ThreadId};
@@ -363,6 +363,61 @@ pub(crate) struct HandshakenChat {
     pub observer: ChatObserver,
 }
 
+impl HandshakenChat {
+    /// Sends `command` to the worker and synchronously awaits its matching
+    /// [`ServerMessage::Ack`] before the background observer thread starts,
+    /// folding any interleaved worker updates into `initial_state`.
+    pub(crate) fn send_command_await_ack(&mut self, command: Command) -> Result<Option<Rejection>> {
+        let cmd_id = self.handle.send_command(command)?;
+        let deadline = Instant::now() + CHAT_WELCOME_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                let _ = self.observer.reader.get_mut().set_timeout(None);
+                return Err(Error::Handshake(
+                    "timed out waiting for chat worker Ack".to_owned(),
+                ));
+            }
+            self.observer.reader.get_mut().set_timeout(Some(left))?;
+            match read_frame::<_, ServerMessage>(&mut self.observer.reader) {
+                Ok(Some(ServerMessage::Ack { id, rejected })) if id == cmd_id => {
+                    self.observer.reader.get_mut().set_timeout(None)?;
+                    return Ok(rejected);
+                }
+                Ok(Some(message)) => {
+                    if let Some(update) = self.observer.tracker.apply(message) {
+                        if let Some(sid) = &update.session_id {
+                            let mut guard = self
+                                .observer
+                                .confirmed_session_id
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            *guard = Some(sid.clone());
+                        }
+                        {
+                            let (lock, cvar) = &*self.observer.state_watch;
+                            let mut state = lock
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            *state = update.run_state;
+                            cvar.notify_all();
+                        }
+                        self.initial_state = update;
+                    }
+                }
+                Ok(None) => {
+                    let _ = self.observer.reader.get_mut().set_timeout(None);
+                    return Err(Error::Handshake("chat worker closed before Ack".to_owned()));
+                }
+                Err(error) => {
+                    let _ = self.observer.reader.get_mut().set_timeout(None);
+                    return Err(error.into());
+                }
+            }
+        }
+    }
+}
+
 impl ChatWorkerHandle {
     /// Performs the `sheprd_chat_protocol` handshake, synchronously reads the
     /// worker's initial `Snapshot`, and (when `wait_for_open` is `true`) waits
@@ -565,30 +620,6 @@ impl ChatWorkerHandle {
             attachments: Vec::new(),
             origin: None,
         })
-    }
-
-    pub(crate) fn apply_initial_settings(
-        &self,
-        auto_accept: bool,
-        mode: Option<&str>,
-        model: Option<&str>,
-    ) {
-        if auto_accept {
-            let _ = self.send_command(Command::SetAutoAccept { on: true });
-        }
-        if let Some(mode) = mode {
-            let _ = self.send_command(Command::SetMode {
-                id: mode.to_owned(),
-            });
-        }
-        if let Some(model) = model {
-            let _ = self.send_command(Command::SetOption {
-                id: "model".to_owned(),
-                value: OptionValue::Choice {
-                    id: model.to_owned(),
-                },
-            });
-        }
     }
 
     /// Closes the daemon's observer socket while leaving the detached chat

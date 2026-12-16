@@ -451,14 +451,8 @@ fn revive_reboot_chats(
             return;
         }
         for chat in auto_continue_queue {
-            let boot = current_boot.clone();
-            let _ = daemon.update_revived_chat_if_active(&chat.thread_id, move |rec| {
-                rec.run_state = RunState::Idle;
-                rec.worker_pid = None;
-                rec.last_boot_id = Some(boot);
-                rec.updated_at = now_unix_ms();
-            });
-            bump_progress(daemon, progress, false);
+            let kept_live = mark_network_timeout_if_unwoken(daemon, &chat.thread_id, current_boot);
+            bump_progress(daemon, progress, kept_live);
         }
         return;
     }
@@ -497,30 +491,35 @@ fn attempt_chat_auto_continue(
         .clone()
         .unwrap_or_else(|| format!("interrupted-{}", chat.thread_id));
 
-    // Enforce atomic 1-per-turn loop breaker in SQLite.
-    let claimed = {
-        let mut state = daemon.lock_state();
-        state
-            .store
-            .try_claim_auto_resume(&chat.thread_id, &turn_id, now)
-            .unwrap_or(false)
+    // Check whether an earlier attempt already claimed this turn and only needs
+    // to finish delivering its saved recovery prompts.
+    let prior_pending = {
+        let state = daemon.lock_state();
+        recovery_queue::get(&state.store, &chat.thread_id)
     };
-    if !claimed {
-        // Loop breaker (or disabled/blocked/deleted) prevented auto-resume.
-        // Only update if the record still exists and is active (never recreate deleted chats!).
-        let boot = current_boot.clone();
-        let _ = daemon.update_revived_chat_if_active(&chat.thread_id, move |rec| {
-            rec.run_state = RunState::Idle;
-            rec.worker_pid = None;
-            rec.last_boot_id = Some(boot);
-            rec.updated_at = now_unix_ms();
-        });
-        return true;
+    let resuming_unfinished_delivery = prior_pending.continuation_claimed;
+
+    if !resuming_unfinished_delivery {
+        // Enforce atomic 1-per-turn loop breaker in SQLite.
+        let claimed = {
+            let mut state = daemon.lock_state();
+            state
+                .store
+                .try_claim_auto_resume(&chat.thread_id, &turn_id, now)
+                .unwrap_or(false)
+        };
+        if !claimed {
+            // Loop breaker (or disabled/blocked/deleted) prevented auto-resume.
+            // Never clobber an already-woken live worker, and clear any stale
+            // unclaimed recovery prompts for this rejected turn.
+            let _ = mark_rejected_auto_resume_if_unwoken(daemon, &chat.thread_id, current_boot);
+            return true;
+        }
     }
 
     // Re-read the live record so `auto_resume_turn_id`/`auto_resume_count` stay intact
     // and check if `WakeChat` already attached a live worker while we waited.
-    let (claimed_record, existing_live_handle, stashed_prompts) = {
+    let (claimed_record, existing_live_handle, pending_recovery) = {
         let state = daemon.lock_state();
         let Some(record) = state
             .store
@@ -532,21 +531,30 @@ fn attempt_chat_auto_continue(
             recovery_queue::clear(&state.store, &chat.thread_id);
             return true;
         };
+        if !record.auto_continue || record.run_state == RunState::Blocked {
+            recovery_queue::clear(&state.store, &chat.thread_id);
+            return true;
+        }
         let live = state.chats.get(&chat.thread_id).cloned();
-        let stashed = recovery_queue::get(&state.store, &chat.thread_id);
-        (record, live, stashed)
-    };
-    let pending_prompts = if !stashed_prompts.is_empty() {
-        stashed_prompts
-    } else if existing_live_handle.is_none() {
-        chat.queued_prompts.clone()
-    } else {
-        Vec::new()
+        let mut pending = recovery_queue::get(&state.store, &chat.thread_id);
+        if pending.prompts.is_empty() && live.is_none() && !chat.queued_prompts.is_empty() {
+            pending.prompts = chat.queued_prompts.clone();
+        }
+        if !pending.prompts.is_empty() {
+            recovery_queue::mark_claimed(&state.store, chat.thread_id, &pending.prompts);
+            pending.continuation_claimed = true;
+        }
+        (record, live, pending)
     };
     let mut skip_native_resume = false;
     if let Some(live_handle) = existing_live_handle {
         let settled_state =
             live_handle.wait_until_settled(SESSION_OPEN_TIMEOUT, &daemon.shutdown_signal);
+        if daemon.is_shutting_down() {
+            // Daemon is shutting down: leave the opening detached worker alive
+            // instead of treating the interrupted wait as a failed open.
+            return false;
+        }
         if matches!(
             settled_state,
             RunState::Resuming | RunState::Crashed | RunState::Exited | RunState::Lost
@@ -594,13 +602,16 @@ fn attempt_chat_auto_continue(
             );
             // Replay ONLY undelivered recovery prompts; `claimed_record.queued_prompts`
             // holds the live worker's own post-reboot queue and must not be re-sent.
-            let _ = recovery_queue::deliver_and_record(
+            let delivered = recovery_queue::deliver_and_record(
                 daemon,
                 claimed_record.thread_id,
                 &live_handle,
                 prompt,
-                &pending_prompts,
+                &pending_recovery,
             );
+            if !delivered {
+                return false;
+            }
             let boot = current_boot.clone();
             let _ = daemon.update_revived_chat_if_active(&claimed_record.thread_id, move |rec| {
                 rec.run_state = RunState::Working;
@@ -611,6 +622,10 @@ fn attempt_chat_auto_continue(
         }
     }
     daemon.emit_event(EventKind::ChatUpserted(Box::new(claimed_record.clone())));
+
+    if daemon.is_shutting_down() {
+        return false;
+    }
 
     // Try native resume when `session_id` is available, waiting for a confirmed
     // session-open result (and matching session_id) so post-Welcome `session/load`
@@ -672,6 +687,9 @@ fn attempt_chat_auto_continue(
     let (handshaken, active_endpoint, final_prompt) = match native_attempt {
         Some(ok) => ok,
         None => {
+            if daemon.is_shutting_down() {
+                return false;
+            }
             let handoff_ctx = build_handoff_fallback(
                 &claimed_record.thread_id,
                 claimed_record.agent,
@@ -750,15 +768,84 @@ fn attempt_chat_auto_continue(
 
     // Deliver RebootContinue + undelivered recovery prompts, clearing durable
     // recovery storage only after delivery succeeds.
-    let _ = recovery_queue::deliver_and_record(
+    let delivered = recovery_queue::deliver_and_record(
         daemon,
         claimed_record.thread_id,
         &handshaken.handle,
         final_prompt,
-        &pending_prompts,
+        &pending_recovery,
     );
     let _ = handshaken.observer.start(chat_events.clone());
+    if !delivered {
+        mark_revival_chat_crashed(daemon, &claimed_record.thread_id, current_boot);
+        return false;
+    }
     true
+}
+
+fn mark_network_timeout_if_unwoken(
+    daemon: &SharedDaemon,
+    thread_id: &sheprd_daemon::protocol::ThreadId,
+    current_boot: &BootId,
+) -> bool {
+    let _launch_guard = daemon.claim_chat_launch(*thread_id);
+    let mut state = daemon.lock_state();
+    if state.chats.contains_key(thread_id) {
+        return true;
+    }
+    let Some(mut record) = state
+        .store
+        .get_chat(thread_id)
+        .ok()
+        .flatten()
+        .filter(|rec| !rec.archived)
+    else {
+        return true;
+    };
+    if record.last_boot_id.as_ref() == Some(current_boot) {
+        return true;
+    }
+    record.run_state = RunState::Idle;
+    record.worker_pid = None;
+    record.last_boot_id = Some(current_boot.clone());
+    record.updated_at = now_unix_ms();
+    let _ = state.store.upsert_chat(&record);
+    let ev = state
+        .events
+        .publish(EventKind::ChatUpserted(Box::new(record)));
+    let _ = state.store.set_event_seq(ev.seq);
+    false
+}
+
+fn mark_rejected_auto_resume_if_unwoken(
+    daemon: &SharedDaemon,
+    thread_id: &sheprd_daemon::protocol::ThreadId,
+    current_boot: &BootId,
+) -> bool {
+    let mut state = daemon.lock_state();
+    recovery_queue::clear(&state.store, thread_id);
+    if state.chats.contains_key(thread_id) {
+        return true;
+    }
+    let Some(mut record) = state
+        .store
+        .get_chat(thread_id)
+        .ok()
+        .flatten()
+        .filter(|rec| !rec.archived)
+    else {
+        return true;
+    };
+    record.run_state = RunState::Idle;
+    record.worker_pid = None;
+    record.last_boot_id = Some(current_boot.clone());
+    record.updated_at = now_unix_ms();
+    let _ = state.store.upsert_chat(&record);
+    let ev = state
+        .events
+        .publish(EventKind::ChatUpserted(Box::new(record)));
+    let _ = state.store.set_event_seq(ev.seq);
+    false
 }
 
 fn mark_revival_chat_crashed(

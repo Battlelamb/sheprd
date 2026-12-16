@@ -93,3 +93,26 @@ fn in_process_holder_roundtrip_via_pty_holder_client() {
     client.close();
     server.join().unwrap().unwrap();
 }
+
+#[test]
+fn pty_input_queue_enforces_fifo_and_bounds_without_silent_drops() {
+    use crate::pty::input_queue::{InputQueueError, PtyInputQueue};
+
+    let queue = PtyInputQueue::with_limits(2, 8);
+    assert_eq!(queue.push(b"abcd".to_vec()), Ok(()));
+    assert_eq!(queue.push(b"efgh".to_vec()), Ok(()));
+    // Chunk limit reached: returns explicit Full instead of dropping silently.
+    assert_eq!(queue.push(b"x".to_vec()), Err(InputQueueError::Full));
+
+    assert_eq!(queue.pop(), Some(b"abcd".to_vec()));
+    // Byte limit check: 4 bytes left, 5 bytes must fail with Full.
+    assert_eq!(queue.push(b"12345".to_vec()), Err(InputQueueError::Full));
+    assert_eq!(queue.push(b"1234".to_vec()), Ok(()));
+
+    assert_eq!(queue.pop(), Some(b"efgh".to_vec()));
+    assert_eq!(queue.pop(), Some(b"1234".to_vec()));
+
+    queue.close();
+    assert_eq!(queue.push(b"a".to_vec()), Err(InputQueueError::Closed));
+    assert_eq!(queue.pop(), None);
+}

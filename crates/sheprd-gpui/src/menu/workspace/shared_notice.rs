@@ -27,18 +27,19 @@ impl SheprdWindow {
     pub(super) fn shared_removal_warning(&self, path: &str) -> Option<Div> {
         let target = self.menu.target.as_ref()?;
         let sessions = self.sessions(self.selected_endpoint);
-        let mut others =
-            crate::shared_checkout::other_spaces(&sessions, target.keeper, &target.id, path);
+        let mut others = crate::shared_checkout::other_spaces(
+            &sessions,
+            target.keeper,
+            &target.id,
+            path,
+            self.menu.deletion.as_ref()?.local_folders.as_ref(),
+        );
         let first = others.next()?;
         let count = 1 + others.count();
         let warning = if count == 1 {
             let label = crate::sidebar::workspace_label(first, true);
-            let mut name: String = label
-                .chars()
-                .take(40)
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            if name.len() < label.len() {
+            let mut name = crate::notifications::safe_text(label, 40);
+            if label.chars().nth(40).is_some() || name.trim().is_empty() {
                 name.push('…');
             }
             fl!("workspace-dialog-shared-worktree", workspace = name)

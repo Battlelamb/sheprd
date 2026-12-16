@@ -58,6 +58,9 @@ pub(crate) struct Candidate {
 /// What the local check found in the checkout.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Report {
+    /// Git removes this whole tree, even for a space opened below it.
+    checkout: String,
+    local: Option<crate::shared_checkout::LocalFolders>,
     /// The checkout's `HEAD` commit.
     pub(crate) head: String,
     /// Modified, staged, or untracked files, submodules included.
@@ -186,13 +189,23 @@ struct Probe {
 }
 
 impl Probe {
-    fn start(candidate: Candidate, target: ConnectTarget, cx: &gpui::App) -> Self {
+    fn start(
+        candidate: Candidate,
+        target: ConnectTarget,
+        folders: Option<std::collections::HashSet<String>>,
+        cx: &gpui::App,
+    ) -> Self {
         let (sender, receiver) = mpsc::sync_channel(1);
         let cancelled = Arc::new(AtomicBool::new(false));
         let (input, cancellation) = (candidate.input.clone(), cancelled.clone());
         cx.background_executor()
             .spawn(async move {
-                let result = probe_on(&target, &input, &cancellation);
+                let result = probe_on(&target, &input, &cancellation).map(|mut report| {
+                    report.local = folders.map(|paths| {
+                        crate::shared_checkout::LocalFolders::resolve(&report.checkout, paths)
+                    });
+                    report
+                });
                 let _ = sender.send((Instant::now(), result));
             })
             .detach();
@@ -308,18 +321,33 @@ pub(crate) fn verify_kept_removal_on(
     path: &str,
     cancelled: &AtomicBool,
 ) -> crate::Result<()> {
-    if candidate.input.checkout.as_deref() != Some(path) {
+    // Re-probe the original saved folder, then require the same removal
+    // root that passed the shared-space check, even if a symlink moved.
+    if candidate.input.checkout.is_none() {
         return Err(crate::Error::StaleWorkspace);
     }
     let report = probe_on(target, &candidate.input, cancelled)?;
+    if report.checkout != path {
+        return Err(crate::Error::StaleWorkspace);
+    }
     decide_status(candidate, &report, AgentStatus::Idle, false)
         .map(|_| ())
         .map_err(|_| crate::Error::StaleWorkspace)
 }
 
-fn checkout_report(output: &str, branch: &str, archive: bool) -> crate::Result<Report> {
+fn checkout_report(
+    checkout: String,
+    output: &str,
+    branch: &str,
+    archive: bool,
+) -> crate::Result<Report> {
     let (head, dirty) = status::read(output, branch).ok_or(crate::Error::StaleWorkspace)?;
+    if checkout.is_empty() {
+        return Err(crate::Error::StaleWorkspace);
+    }
     Ok(Report {
+        checkout,
+        local: None,
         head: head.to_owned(),
         dirty,
         archive,
@@ -351,7 +379,7 @@ fn probe_on(
     let archive = crate::worktree_scripts::read_config(target, &checkout, cancelled)?
         .is_some_and(|config| config.scripts.get(ScriptKind::Archive).is_some());
     let status = sheprd_remote::work::git(&host, &checkout, status::ARGS, cancelled)?;
-    checkout_report(&status, &input.branch, archive)
+    checkout_report(checkout, &status, &input.branch, archive)
 }
 
 /// Read the checkout's head, status, and archive script. Blocking: call only
@@ -380,10 +408,22 @@ fn probe(input: &Input, cancelled: &AtomicBool) -> crate::Result<Report> {
         deadline,
         &stop,
     )?;
-    checkout_report(&status, &input.branch, archive)
+    checkout_report(checkout, &status, &input.branch, archive)
 }
 
 impl SheprdWindow {
+    fn start_removal_probe(
+        &self,
+        candidate: Candidate,
+        target: ConnectTarget,
+        cx: &gpui::App,
+    ) -> Probe {
+        let folders = (!target.is_remote()).then(|| {
+            crate::shared_checkout::LocalFolders::capture(&self.sessions(self.selected_endpoint))
+        });
+        Probe::start(candidate, target, folders, cx)
+    }
+
     /// A removal the user asked for, still waiting on the daemon. Cleanup
     /// waits for it, so the daemon is never sent two removals at once.
     fn removal_pending(&self) -> bool {
@@ -452,7 +492,8 @@ impl SheprdWindow {
         let Some(candidate) = found else {
             return;
         };
-        self.merged_cleanup.probe = Some(Probe::start(candidate, ConnectTarget::Local, cx));
+        self.merged_cleanup.probe =
+            Some(self.start_removal_probe(candidate, ConnectTarget::Local, cx));
     }
 
     fn finish_merged_probe(&mut self, window: &mut Window, cx: &mut Context<Self>) {

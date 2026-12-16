@@ -64,12 +64,51 @@ fn removal_uses_the_verified_path_and_excludes_only_the_target_keeper_and_id() {
         core: Some(session(vec![peer]).into()),
         ..Default::default()
     };
-    let others: Vec<_> = other_spaces(&sessions, Keeper::Herdr1, "same-id", "C:/trees/a/")
+    let others: Vec<_> = other_spaces(&sessions, Keeper::Herdr1, "same-id", "C:/trees/a/", None)
         .map(|w| w.keeper)
         .collect();
     assert_eq!(others, [Keeper::App]);
     assert_eq!(
-        other_spaces(&sessions, Keeper::Herdr1, "same-id", "").count(),
+        other_spaces(&sessions, Keeper::Herdr1, "same-id", "", None).count(),
         0
     );
+}
+
+#[test]
+fn a_peer_name_cannot_reorder_the_sharing_notice() {
+    let spaces = session(vec![
+        linked("foo\u{202e}bar\u{2069}\n", "/trees/a"),
+        linked("peer", "/trees/a"),
+    ]);
+    let sharing = HostSharing::of_sessions([&spaces]);
+    assert_eq!(marks(&sharing, 0, 2)[1], Some((Sharing::Quiet, "foobar")));
+}
+
+#[cfg(unix)]
+#[test]
+fn local_aliases_match_in_both_directions_without_reading_remote_paths() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let tree = dir.path().join("tree");
+    std::fs::create_dir_all(tree.join("docs"))?;
+    let alias = dir.path().join("alias");
+    std::os::unix::fs::symlink(&tree, &alias)?;
+    for (root, peer) in [(&tree, &alias), (&alias, &tree)] {
+        let path = root.to_string_lossy();
+        let sessions = Sessions {
+            core: Some(session(vec![linked("peer", &peer.join("docs").to_string_lossy())]).into()),
+            ..Default::default()
+        };
+        let local = LocalFolders::resolve(&path, LocalFolders::capture(&sessions));
+        assert!(local.covers(&sessions));
+        assert_eq!(
+            other_spaces(&sessions, Keeper::App, "target", &path, Some(&local)).count(),
+            1
+        );
+        assert_eq!(
+            other_spaces(&sessions, Keeper::App, "target", &path, None).count(),
+            0
+        );
+        assert!(!LocalFolders::resolve(&path, Default::default()).covers(&sessions));
+    }
+    Ok(())
 }

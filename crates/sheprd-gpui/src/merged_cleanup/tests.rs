@@ -29,6 +29,7 @@ fn candidate(snapshot: &ClientShellSnapshot, index: usize) -> Candidate {
 fn clean() -> Report {
     Report {
         head: HEAD.into(),
+        checkout: "/trees/sidebar-child".into(),
         ..Report::default()
     }
 }
@@ -223,6 +224,7 @@ fn the_probe_reads_a_linked_checkouts_head_status_and_archive_script() {
         check(),
         Report {
             head: head.clone(),
+            checkout: git(&linked, &["rev-parse", "--show-toplevel"]),
             ..Report::default()
         }
     );

@@ -40,6 +40,60 @@ fn folder(path: &str) -> Option<Cow<'_, str>> {
     None
 }
 
+/// A local snapshot for one deletion check. Resolve aliases on the
+/// background worker only. Remote paths must never hit this filesystem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LocalFolders {
+    root: Option<std::path::PathBuf>,
+    folders: HashMap<String, Option<std::path::PathBuf>>,
+}
+
+impl LocalFolders {
+    pub(crate) fn capture(sessions: &crate::session_model::Sessions) -> HashSet<String> {
+        sessions
+            .workspaces()
+            .map(|space| space.cwd.clone())
+            .collect()
+    }
+
+    pub(crate) fn resolve(path: &str, folders: HashSet<String>) -> Self {
+        let canonical = |name: &str| {
+            let path = std::path::Path::new(name);
+            path.is_absolute()
+                .then(|| path.canonicalize().ok())
+                .flatten()
+        };
+        Self {
+            root: canonical(path),
+            folders: folders
+                .into_iter()
+                .map(|name| {
+                    let resolved = canonical(&name);
+                    (name, resolved)
+                })
+                .collect(),
+        }
+    }
+
+    /// New folders need another check before confirming or auto-removing.
+    pub(crate) fn covers(&self, sessions: &crate::session_model::Sessions) -> bool {
+        sessions
+            .workspaces()
+            .all(|space| self.folders.contains_key(&space.cwd))
+    }
+
+    pub(crate) fn root_known(&self) -> bool {
+        self.root.is_some()
+    }
+
+    fn contains(&self, cwd: &str) -> bool {
+        self.root
+            .as_ref()
+            .zip(self.folders.get(cwd).and_then(Option::as_ref))
+            .is_some_and(|(root, folder)| folder.starts_with(root))
+    }
+}
+
 /// The removal path is authoritative even while Git metadata loads or
 /// another shell is in a subdirectory. Never match a sibling by prefix.
 pub(crate) fn other_spaces<'a>(
@@ -47,11 +101,15 @@ pub(crate) fn other_spaces<'a>(
     keeper: sheprd_session::Keeper,
     id: &'a str,
     path: &'a str,
+    local: Option<&'a LocalFolders>,
 ) -> impl Iterator<Item = &'a Workspace> {
     let root = folder(path);
     sessions.workspaces().filter(move |space| {
         if space.keeper == keeper && space.id == id {
             return false;
+        }
+        if local.is_some_and(|folders| folders.contains(&space.cwd)) {
+            return true;
         }
         let (Some(root), Some(cwd)) = (root.as_deref(), folder(&space.cwd)) else {
             return false;
@@ -167,7 +225,10 @@ impl HostSharing {
                 })
         };
         let name = |member: (usize, usize)| {
-            crate::sidebar::workspace_label(workspace(member), true).to_owned()
+            crate::notifications::safe_text(
+                crate::sidebar::workspace_label(workspace(member), true),
+                80,
+            )
         };
         let mut marks: Vec<Vec<Option<Mark>>> = sessions
             .iter()

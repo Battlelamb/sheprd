@@ -82,11 +82,11 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHashRev = "759846c7199105efc23ce5ea8d13501bcd8ba444";
+          moonframeHashRev = "1cffc75e4d58252e5759de72e1b67ff15a71eeca";
           moonframeHash =
             assert lib.assertMsg (moonframeRev == moonframeHashRev)
               "flake.nix moonframeHash is for ${moonframeHashRev}, but Cargo.lock pins ${moonframeRev}";
-            "sha256-VtoZ7zaLsg399LiPsHWzXOXiiWwNX37gxIxb5sFEj+E=";
+            "sha256-hAz414OmMDwzrOMHkPhfhccZJn0dqeJPbkuyeyuhIMk=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;

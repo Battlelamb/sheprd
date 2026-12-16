@@ -1,5 +1,6 @@
 //! The behaviour pages: one module per Settings page, each rebuilt from the
 //! shared row and control builders in `ui`.
+mod browser;
 pub(in crate::settings_window) mod chat;
 mod configuration;
 pub(in crate::settings_window) mod fleet;

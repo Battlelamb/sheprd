@@ -5,21 +5,7 @@ use crate::embed::NewWorktreeEdit;
 use crate::luau_window::{Action, Data, action};
 use moonframe::moonframe_core::{Node, Pressed, Request, Roots, WindowRequest, Workspace};
 
-fn data(value: &serde_json::Value) -> Data {
-    match value {
-        serde_json::Value::Null => Data::Nil,
-        serde_json::Value::Bool(flag) => Data::Bool(*flag),
-        serde_json::Value::Number(number) => number.as_i64().map_or_else(
-            || Data::Number(number.as_f64().unwrap_or(0.)),
-            Data::Integer,
-        ),
-        serde_json::Value::String(text) => Data::String(text.clone()),
-        serde_json::Value::Array(items) => Data::List(items.iter().map(data).collect()),
-        serde_json::Value::Object(map) => {
-            Data::map(map.iter().map(|(key, value)| (key.clone(), data(value))))
-        }
-    }
-}
+use crate::luau_window::tests::data;
 
 fn state() -> serde_json::Value {
     serde_json::json!({

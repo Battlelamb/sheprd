@@ -490,7 +490,9 @@ pub(crate) fn run() -> ExitCode {
         // user's copies, never the release's own files.
         .keep(["feedback"]);
     // The sources, so saving reloads and the agent edits them in place.
-    #[cfg(feature = "moonframe-studio")]
+    #[cfg(feature = "moondata")]
+    let moonframe = moonframe.app_dir(concat!(env!("OUT_DIR"), "/moondata-app"));
+    #[cfg(all(feature = "moonframe-studio", not(feature = "moondata")))]
     let moonframe = moonframe.app_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/moonframe/app"));
     #[cfg(not(feature = "moonframe-studio"))]
     let moonframe = moonframe

@@ -87,6 +87,44 @@ Sheprd's main region paints around page rectangles. Sidebar, toolbar and
 popover backgrounds remain solid. Adding a full-window background to the shell
 hides loaded pages, even when WebKit text and page captures look correct.
 
+## Moondata dashboard (development preview)
+
+Quit Sheprd first. From the repository root, run `just run-moondata` with
+Python 3.9+ and SQLite available. This uses your usual Sheprd profile and
+daemon. The recipe finds the Python runtime in Cargo's Moonframe checkout.
+Set `MOONFRAME_ROOT` to try a different trusted checkout's runtime.
+
+Click **Dashboard** at the right end of the status bar. The chart groups
+agents by status from the live sidebar feed. Page through **Needs your input**
+and **Workspaces with PRs**, then select a row to focus that agent or workspace.
+Drag the divider to resize the pane or press **×** to close it.
+
+**Allow read** gives Moondata permission to fetch public service health from
+[GitHub Status](https://www.githubstatus.com/api/v2/components.json).
+The dashboard sends no Sheprd data or credentials. The provider reads on
+open, reuses a saved result for five minutes and checks again on **Refresh**.
+Each segment represents one service. Hover to identify it or click the
+summary to see the full list. Affected services stay visible when collapsed.
+There is no periodic polling. Failed checks keep the last successful rows.
+Closing releases the selection. An in-flight request may still finish.
+
+**Manage access → Revoke read** withdraws permission and clears saved rows.
+The local Python process runs as your account. As in Studio, trusted mods
+can see published results. The connector, grant and SQLite cache live under
+`$XDG_STATE_HOME/moonframe/studio/<scope>` (default `~/.local/state` for
+`XDG_STATE_HOME`), scoped by Sheprd's config location and Moonframe profile.
+
+The `moondata` feature stages the stock layout plus
+`crates/sheprd-gpui/moonframe/moondata` in Cargo's build directory. Rebuild
+after editing the source files. Normal builds omit the mod and process
+provider. To test the offline permission flow, set `MOONFRAME_ROOT` and run
+`python3 -B crates/sheprd-gpui/moonframe/test_moondata.py`. Run
+`cargo test --locked -p sheprd-gpui --features moondata --lib moondata_dashboard`
+to check routing, refresh and visibility. This includes an offline test with
+the staged Python provider. It uses a temporary profile, grants and revokes
+access without closing the dashboard, and intercepts the outgoing read before
+it can contact GitHub.
+
 ## Project groups and Details
 
 Select **Groups** in the Spaces header on the local device. Use **+** to create a group and drag projects onto its folder. Clicking the folder name opens its own terminal workspace. The workspace’s agent instructions point to the current roster in `project-groups/groups.json` in Sheprd’s state directory. Removing a group returns its projects to **Ungrouped** and keeps their files and terminals. **Spaces** returns to the native sidebar.

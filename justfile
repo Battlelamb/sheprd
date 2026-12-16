@@ -11,6 +11,15 @@ run-moonframe *args:
     cargo build --locked --release -p sheprd-acp -p sheprd-automate --target-dir target/moonframe
     SHEPRD_MOONFRAME=1 cargo run --locked --release -p sheprd-gpui --features moonframe-studio --target-dir target/moonframe -- {{args}}
 
+# Development only. Like run-moonframe, uses the normal profile and daemon.
+run-moondata *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    MOONFRAME_ROOT=$(python3 -I -B crates/sheprd-gpui/moonframe/moonframe_root.py)
+    export MOONFRAME_ROOT SHEPRD_MOONFRAME=1
+    cargo build --locked -p sheprd-acp -p sheprd-automate
+    exec cargo run --locked -p sheprd-gpui --features moondata -- {{args}}
+
 # Launch the bundle so macOS reads Sheprd's identity and privacy declarations.
 run *args:
     #!/usr/bin/env bash

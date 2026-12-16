@@ -90,6 +90,10 @@ const BUILD_ONLY: &[(&str, &str)] = &[
     ),
     ("mockup", "a development window, never in a release build"),
     (
+        "moondata",
+        "development dashboard over Studio’s local runtime",
+    ),
+    (
         "moonframe-capture",
         "frame captures for checks, never in a release build",
     ),

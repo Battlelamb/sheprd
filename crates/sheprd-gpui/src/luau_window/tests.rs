@@ -1,5 +1,21 @@
-use super::{Action, Bridge, Data, Feed, Menu, action};
+use crate::luau_window::{Action, Bridge, Data, Feed, Menu, action};
 use async_channel::bounded;
+
+fn data(value: &serde_json::Value) -> Data {
+    match value {
+        serde_json::Value::Null => Data::Nil,
+        serde_json::Value::Bool(flag) => Data::Bool(*flag),
+        serde_json::Value::Number(number) => number.as_i64().map_or_else(
+            || Data::Number(number.as_f64().unwrap_or(0.)),
+            Data::Integer,
+        ),
+        serde_json::Value::String(text) => Data::String(text.clone()),
+        serde_json::Value::Array(items) => Data::List(items.iter().map(data).collect()),
+        serde_json::Value::Object(map) => {
+            Data::map(map.iter().map(|(key, value)| (key.clone(), data(value))))
+        }
+    }
+}
 
 #[test]
 fn each_message_becomes_its_action() {
@@ -284,6 +300,8 @@ mod focus;
 mod host_scope;
 mod keys;
 mod layouts;
+#[cfg(feature = "moondata")]
+mod moondata;
 mod new_worktree;
 mod pages;
 mod stock_chrome;

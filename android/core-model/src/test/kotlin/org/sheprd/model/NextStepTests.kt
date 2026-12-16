@@ -1,6 +1,7 @@
 package org.sheprd.model
 
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
@@ -217,6 +218,45 @@ class NextStepTests {
         assertEquals("other", origin["via"]!!.jsonPrimitive.content)
         assertEquals(true, origin["suggests"]!!.jsonPrimitive.boolean)
         assertNull(ChatCommand.Cancel.toJsonObject()["origin"])
+    }
+
+    @Test
+    fun creationRequestsEncodePromptOriginWithSuggestionsAndShortcuts() {
+        val hints = listOf(ShortcutHint("commit-1", "Commit"))
+        val ws = SheprdJson.parseToJsonElement(
+            SheprdJson.encodeToString(
+                NewWorkspaceRequest.serializer(),
+                NewWorkspaceRequest(
+                    cwd = "/repo",
+                    agent = "antigravity",
+                    prompt = "Fix it",
+                    origin = PromptOrigin.phoneApp(hints),
+                ),
+            ),
+        ).jsonObject
+        val wsOrigin = ws["origin"]!!.jsonObject
+        assertEquals("phone_app", wsOrigin["device"]!!.jsonPrimitive.content)
+        assertEquals("other", wsOrigin["via"]!!.jsonPrimitive.content)
+        assertEquals(true, wsOrigin["suggests"]!!.jsonPrimitive.boolean)
+        assertNull(wsOrigin["spoken"])
+        assertEquals(1, wsOrigin["shortcuts"]!!.jsonArray.size)
+        assertEquals("commit-1", wsOrigin["shortcuts"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content)
+
+        val chat = SheprdJson.parseToJsonElement(
+            SheprdJson.encodeToString(
+                NewChatRequest.serializer(),
+                NewChatRequest(
+                    agent = "antigravity",
+                    prompt = "Fix it",
+                    origin = PromptOrigin.phoneApp(),
+                ),
+            ),
+        ).jsonObject
+        val chatOrigin = chat["origin"]!!.jsonObject
+        assertEquals("phone_app", chatOrigin["device"]!!.jsonPrimitive.content)
+        assertEquals("other", chatOrigin["via"]!!.jsonPrimitive.content)
+        assertEquals(true, chatOrigin["suggests"]!!.jsonPrimitive.boolean)
+        assertNull(chatOrigin["shortcuts"])
     }
 
     @Test

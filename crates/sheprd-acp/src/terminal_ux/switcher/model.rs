@@ -242,7 +242,7 @@ impl SwitcherModel {
             let label = if ws.label.trim().is_empty() {
                 folder_basename(&ws.cwd).unwrap_or_else(|| ws.id.clone())
             } else {
-                ws.label.clone()
+                sanitize_display_text(&ws.label)
             };
             let branch = if detect_git && !ws.cwd.is_empty() {
                 detect_git_branch(Path::new(&ws.cwd))
@@ -269,8 +269,8 @@ impl SwitcherModel {
             let display_name = chat
                 .title
                 .as_deref()
+                .map(sanitize_display_text)
                 .filter(|t| !t.trim().is_empty())
-                .map(ToOwned::to_owned)
                 .unwrap_or_else(|| {
                     let id_str = chat.thread_id.to_string();
                     let short = short_id(&id_str);
@@ -279,9 +279,13 @@ impl SwitcherModel {
             let subtitle = chat
                 .blocked_reason
                 .as_deref()
-                .map(|r| format!("approval: {r}"))
-                .or_else(|| chat.last_tool.as_deref().map(|t| format!("tool: {t}")))
-                .unwrap_or_else(|| compact_path(&chat.cwd));
+                .map(|r| format!("approval: {}", sanitize_display_text(r)))
+                .or_else(|| {
+                    chat.last_tool
+                        .as_deref()
+                        .map(|t| format!("tool: {}", sanitize_display_text(t)))
+                })
+                .unwrap_or_else(|| sanitize_display_text(&compact_path(&chat.cwd)));
             let search_haystack = format!(
                 "{display_name} {} {ws_label} {} {} {} {}",
                 chat.agent.name(),
@@ -320,7 +324,7 @@ impl SwitcherModel {
             );
             let (badge_text, badge_kind) = badge_for_terminal(term.run_state);
             let display_name = terminal_display_name(term);
-            let subtitle = compact_path(&term.cwd);
+            let subtitle = sanitize_display_text(&compact_path(&term.cwd));
             let search_haystack = format!(
                 "{display_name} shell {ws_label} {} {} {} {}",
                 ws_branch.as_deref().unwrap_or(""),
@@ -484,14 +488,29 @@ fn resolve_workspace_display(
 }
 
 pub(crate) fn terminal_display_name(term: &TerminalRecord) -> String {
-    if let Some(label) = term.label.as_deref().filter(|s| !s.trim().is_empty()) {
-        return label.to_owned();
+    if let Some(label) = term
+        .label
+        .as_deref()
+        .map(sanitize_display_text)
+        .filter(|s| !s.trim().is_empty())
+    {
+        return label;
     }
-    if let Some(title) = term.title.as_deref().filter(|s| !s.trim().is_empty()) {
-        return title.to_owned();
+    if let Some(title) = term
+        .title
+        .as_deref()
+        .map(sanitize_display_text)
+        .filter(|s| !s.trim().is_empty())
+    {
+        return title;
     }
-    if let Some(first) = term.argv.first().filter(|s| !s.trim().is_empty()) {
-        return folder_basename(first).unwrap_or_else(|| first.clone());
+    if let Some(first) = term
+        .argv
+        .first()
+        .map(|s| sanitize_display_text(s))
+        .filter(|s| !s.trim().is_empty())
+    {
+        return folder_basename(&first).unwrap_or(first);
     }
     folder_basename(&term.cwd).unwrap_or_else(|| term.id.as_str().to_owned())
 }
@@ -680,12 +699,12 @@ pub(crate) fn format_chat_preview(chat: &ChatRecord, recent_lines: &[String]) ->
     let (badge, _) = badge_for_chat(chat.run_state);
     lines.push(format!("Agent:   {}", chat.agent.name()));
     lines.push(format!("Status:  {badge}"));
-    lines.push(format!("CWD:     {}", chat.cwd));
+    lines.push(format!("CWD:     {}", sanitize_display_text(&chat.cwd)));
     if let Some(reason) = &chat.blocked_reason {
-        lines.push(format!("Blocked: {reason}"));
+        lines.push(format!("Blocked: {}", sanitize_display_text(reason)));
     }
     if let Some(tool) = &chat.last_tool {
-        lines.push(format!("Tool:    {tool}"));
+        lines.push(format!("Tool:    {}", sanitize_display_text(tool)));
     }
     if !chat.queued_prompts.is_empty() {
         lines.push(format!("Queued:  {} prompt(s)", chat.queued_prompts.len()));
@@ -693,7 +712,7 @@ pub(crate) fn format_chat_preview(chat: &ChatRecord, recent_lines: &[String]) ->
     if !recent_lines.is_empty() {
         lines.push(String::new());
         lines.push("── Recent transcript ──".to_owned());
-        lines.extend(recent_lines.iter().cloned());
+        lines.extend(recent_lines.iter().map(|l| sanitize_display_text(l)));
     }
     lines
 }
@@ -730,10 +749,16 @@ pub(crate) fn detect_git_branch(start: &Path) -> Option<String> {
         {
             let trimmed = text.trim();
             if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
-                return Some(branch.to_owned());
+                let clean = sanitize_display_text(branch);
+                if !clean.is_empty() {
+                    return Some(clean);
+                }
             }
             if trimmed.len() >= 7 {
-                return Some(trimmed[..7].to_owned());
+                let clean = sanitize_display_text(&trimmed[..7]);
+                if !clean.is_empty() {
+                    return Some(clean);
+                }
             }
         }
         current = dir.parent();
@@ -741,12 +766,67 @@ pub(crate) fn detect_git_branch(start: &Path) -> Option<String> {
     None
 }
 
+/// Strips ANSI/OSC/CSI escape sequences and control characters from untrusted
+/// session metadata (directory names, git branch names, titles, labels) before
+/// printing to stdout or rendering in the TUI.
+pub(crate) fn sanitize_display_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some(']') => {
+                    // OSC sequence: skip until BEL (`\x07`) or ST (`\x1b\\`).
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some('[') => {
+                    // CSI sequence: skip until final byte `0x40..=0x7e`.
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some('P' | '^' | '_') => {
+                    // DCS / PM / APC string: skip until ST (`\x1b\\`).
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if !ch.is_control() {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 pub(crate) fn folder_basename(path: &str) -> Option<String> {
     Path::new(path)
         .file_name()
         .and_then(|name| name.to_str())
+        .map(sanitize_display_text)
         .filter(|name| !name.is_empty())
-        .map(ToOwned::to_owned)
 }
 
 pub(crate) fn compact_path(path: &str) -> String {

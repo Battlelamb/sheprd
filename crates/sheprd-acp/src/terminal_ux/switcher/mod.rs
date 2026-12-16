@@ -19,7 +19,8 @@ use super::{
     transport::{HostClient, NextEvent},
 };
 use model::{
-    SessionTarget, SwitcherModel, format_chat_preview, render_terminal_lines, workspace_for_cwd,
+    SessionTarget, SwitcherModel, format_chat_preview, render_terminal_lines,
+    sanitize_display_text, workspace_for_cwd,
 };
 use render::{RenderState, SwitcherMode};
 
@@ -438,7 +439,7 @@ fn fetch_preview(host: &mut HostClient, model: &SwitcherModel) -> (String, Vec<S
             };
             let mut lines = vec![
                 format!("Shell: {}", id.as_str()),
-                format!("CWD:   {}", row.cwd),
+                format!("CWD:   {}", sanitize_display_text(&row.cwd)),
                 "────────────────────────".to_owned(),
             ];
             lines.extend(render_terminal_lines(&bytes, cols, Some(PREVIEW_MAX_LINES)));

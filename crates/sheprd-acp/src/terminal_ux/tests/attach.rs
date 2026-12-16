@@ -15,10 +15,10 @@ use sheprd_daemon::{
 
 use crate::terminal_ux::{
     WaitCondition,
-    attach_pty::{Osc52Filter, TERMINAL_MODE_RESET, dedup_early_live_output},
+    attach_pty::{AltScreenTracker, Osc52Filter, TERMINAL_MODE_RESET, dedup_early_live_output},
     commands::{resolve_path_against, validate_wait_condition},
     switcher::{
-        model::{SessionTarget, SwitcherModel},
+        model::{SessionTarget, SwitcherModel, sanitize_display_text},
         target_workspace_and_cwd,
     },
 };
@@ -55,13 +55,44 @@ fn osc52_filter_strips_clipboard_writes_across_chunks_and_preserves_other_escape
     out.extend_from_slice(&filter.filter(b"\x1b\\world"));
     assert_eq!(out, b"helloworld");
 
-    // C1 OSC 52 (`0x9d`) is also stripped.
+    // C1 OSC 52 (`0x9d`) is also stripped when not inside a UTF-8 sequence.
     assert_eq!(filter.filter(b"a\x9d52;c;eA==\x9cb"), b"ab");
+
+    // Valid UTF-8 containing continuation byte `0x9d` (e.g. `”` = e2 80 9d)
+    // followed by `52;` must NEVER be mistaken for C1 OSC 52!
+    let quoted = "say \u{201d}52;hello world\u{201d}".as_bytes();
+    assert_eq!(filter.filter(quoted), quoted);
+    // Also holds when split across chunk boundaries inside the UTF-8 sequence.
+    let mut split_out = Vec::new();
+    split_out.extend_from_slice(&filter.filter(&quoted[..6]));
+    split_out.extend_from_slice(&filter.filter(&quoted[6..]));
+    assert_eq!(split_out, quoted);
 
     // Explicit opt-in passes OSC 52 untouched.
     let mut allowed = Osc52Filter::new(true);
     let raw = b"ok\x1b]52;c;aGk=\x07!";
     assert_eq!(allowed.filter(raw), raw);
+}
+
+#[test]
+fn sanitize_display_text_strips_osc_csi_and_control_escapes_from_paths_and_branches() {
+    let malicious_cwd = "/tmp/\x1b]52;c;cGFzdGU=\x07project\x1b[31m\r\n";
+    assert_eq!(sanitize_display_text(malicious_cwd), "/tmp/project");
+
+    let malicious_branch = "main\x1b]2;pwn\x1b\\\x07";
+    assert_eq!(sanitize_display_text(malicious_branch), "main");
+}
+
+#[test]
+fn alt_screen_tracker_detects_enter_and_leave_across_chunk_splits() {
+    let mut tracker = AltScreenTracker::default();
+    assert!(!tracker.is_active());
+    tracker.feed(b"normal\x1b[?10");
+    assert!(!tracker.is_active());
+    tracker.feed(b"49hvim screen");
+    assert!(tracker.is_active());
+    tracker.feed(b"bye\x1b[?1049lprompt$ ");
+    assert!(!tracker.is_active());
 }
 
 #[test]

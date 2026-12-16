@@ -108,6 +108,7 @@ fn image_entries_and_tool_images_ask_for_visuals() {
 fn an_image_decodes_at_its_pixel_size() {
     let drawn = visual::decode(&png(3, 2)).unwrap();
     assert_eq!((drawn.width, drawn.height), (3., 2.));
+    assert_eq!(drawn.texture.frame_count(), 1);
     let pixels = drawn.texture.as_bytes(0).unwrap();
     // GPUI takes BGRA.
     assert_eq!(&pixels[..4], &[30, 30, 200, 255]);
@@ -115,6 +116,46 @@ fn an_image_decodes_at_its_pixel_size() {
     assert!(matches!(visual::decode(&bad), Err(Error::Decode(_))));
     let odd = Image::new("image/png", "A".to_owned()).unwrap();
     assert!(matches!(visual::decode(&odd), Err(Error::Base64(_))));
+}
+
+#[test]
+fn gif_keeps_composited_frames_delays_and_original_bytes() {
+    use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
+
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = GifEncoder::new(&mut bytes);
+        // No repeat extension. The chat still passes all frames to GPUI.
+        for (color, ms) in [
+            ([255, 0, 0, 255], 40),
+            ([0, 0, 255, 255], 120),
+            ([0, 255, 0, 255], 0),
+        ] {
+            encoder
+                .encode_frame(Frame::from_parts(
+                    RgbaImage::from_pixel(2, 1, Rgba(color)),
+                    0,
+                    0,
+                    Delay::from_numer_denom_ms(ms, 1),
+                ))
+                .unwrap();
+        }
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let drawn = visual::decode(&Image::new("image/gif", data).unwrap()).unwrap();
+    assert_eq!((drawn.width, drawn.height), (2., 1.));
+    assert_eq!(drawn.texture.frame_count(), 3);
+    assert_eq!(&drawn.texture.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
+    assert_eq!(&drawn.texture.as_bytes(1).unwrap()[..4], &[255, 0, 0, 255]);
+    for (index, ms) in [40, 120, 100].into_iter().enumerate() {
+        assert_eq!(
+            drawn.texture.delay(index),
+            Delay::from_numer_denom_ms(ms, 1)
+        );
+    }
+    let encoded = drawn.encoded.unwrap();
+    assert_eq!(encoded.extension(), "gif");
+    assert_eq!(encoded.bytes, bytes);
 }
 
 #[test]

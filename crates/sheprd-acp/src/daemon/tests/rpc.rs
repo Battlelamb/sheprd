@@ -471,3 +471,302 @@ fn wake_chat_probes_live_archived_worker_instead_of_spawning_duplicate() {
     client.close();
     daemon.shutdown(ShutdownKind::Graceful);
 }
+
+#[test]
+fn expired_after_seq_cursor_is_rejected_after_restart_and_history_eviction() {
+    use crate::daemon::events::{CursorExpired, EventBus, MAX_EVENT_HISTORY};
+    use sheprd_daemon::protocol::{
+        ClientFrame, ClientKind, Hello, ServerFrame, read_frame, write_frame,
+    };
+    use std::io::{BufReader, BufWriter};
+
+    // Unit-level check for EventBus history eviction and future cursors.
+    let mut bus = EventBus::new(0);
+    for idx in 0..(MAX_EVENT_HISTORY + 5) {
+        bus.publish(EventKind::RevivalProgress {
+            total: 10,
+            completed: idx as u32,
+            failed: 0,
+        });
+    }
+    assert_eq!(bus.subscribe(Some(0)).err(), Some(CursorExpired));
+    assert_eq!(bus.subscribe(Some(4)).err(), Some(CursorExpired));
+    assert!(bus.subscribe(Some(5)).is_ok());
+    assert!(bus.subscribe(Some(bus.current_seq())).is_ok());
+    assert_eq!(
+        bus.subscribe(Some(bus.current_seq() + 1)).err(),
+        Some(CursorExpired)
+    );
+
+    // End-to-end check across a daemon restart: persisted seq > 0 with empty
+    // in-memory history rejects older after_seq before Welcome.
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+
+    let daemon1 = start_test_daemon(
+        paths.clone(),
+        "boot-seq1",
+        Arc::clone(&pty),
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+    let mut c1 = connect_client(&paths, None);
+    let keep_ws: Edit = serde_json::from_value(serde_json::json!({
+        "keep_workspace": {
+            "id": "ws-seq",
+            "label": "Seq",
+            "custom": true,
+            "cwd": "/tmp"
+        }
+    }))
+    .unwrap();
+    let _ = c1
+        .call(Op::EditSpaces {
+            edits: vec![keep_ws],
+        })
+        .unwrap();
+    let ReplyBody::State(snap) = c1.call(Op::ListState).unwrap().result.unwrap() else {
+        panic!("expected State");
+    };
+    assert!(snap.seq >= 1);
+    c1.close();
+    daemon1.shutdown(ShutdownKind::Graceful);
+
+    let daemon2 = start_test_daemon(paths.clone(), "boot-seq1", pty, chat, fast_revival_config());
+
+    // Stale cursor (0 < snap.seq) MUST be rejected cleanly before Welcome.
+    let conn =
+        Connection::connect(&paths.daemon_socket_path().unwrap(), Duration::from_secs(2)).unwrap();
+    let (reader, writer, _closer) = conn.split().unwrap();
+    let mut reader = BufReader::new(reader);
+    let mut writer = BufWriter::new(writer);
+    write_frame(
+        &mut writer,
+        &ClientFrame::Hello(Hello {
+            client: ClientKind::Cli,
+            version: sheprd_daemon::protocol::VERSION,
+            revision: sheprd_daemon::protocol::REVISION,
+            after_seq: Some(0),
+        }),
+    )
+    .unwrap();
+    let welcome: Option<ServerFrame> = read_frame(&mut reader).ok().flatten();
+    assert!(
+        welcome.is_none(),
+        "expired after_seq cursor should close before Welcome"
+    );
+
+    // Fresh reconnect (`after_seq: None`) and up-to-date cursor (`Some(snap.seq)`) succeed.
+    let (w2, c2) = DaemonClient::connect(&paths.daemon_socket_path().unwrap(), None).unwrap();
+    assert_eq!(w2.seq, snap.seq);
+    c2.close();
+    let (w3, c3) =
+        DaemonClient::connect(&paths.daemon_socket_path().unwrap(), Some(snap.seq)).unwrap();
+    assert_eq!(w3.seq, snap.seq);
+    c3.close();
+
+    daemon2.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn stale_chat_disconnect_after_archive_and_wake_does_not_remove_new_connection() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-stale-disc",
+        pty,
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+
+    let mut client = connect_client(&paths, None);
+    let ReplyBody::Chat(created) = client
+        .call(Op::CreateChat {
+            workspace_id: None,
+            cwd: "/tmp".to_owned(),
+            agent: Agent::Claude,
+            model: None,
+            mode: None,
+            auto_accept: false,
+            prompt: None,
+            title: Some("Cycle".to_owned()),
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
+        })
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Chat");
+    };
+
+    // Rapid ArchiveChat -> WakeChat cycles so the old observer's Disconnected
+    // event races with registering the replacement handle.
+    for _ in 0..5 {
+        assert_eq!(
+            client
+                .call(Op::ArchiveChat {
+                    thread_id: created.thread_id,
+                })
+                .unwrap()
+                .result,
+            Ok(ReplyBody::Ok)
+        );
+        let wake = client
+            .call(Op::WakeChat {
+                thread_id: created.thread_id,
+            })
+            .unwrap()
+            .result
+            .unwrap();
+        assert!(matches!(wake, ReplyBody::Chat(_)));
+    }
+
+    // Wait for every old observer Disconnected event to drain through supervisor.
+    thread::sleep(Duration::from_millis(80));
+
+    // A subsequent WakeChat MUST still see the active handle (already_live) and
+    // NOT open yet another connection or spawn a second worker!
+    let worker = chat.worker_state(&created.endpoint_id).unwrap();
+    let conns_before = worker.connections_accepted.load(Ordering::SeqCst);
+    let wake = client
+        .call(Op::WakeChat {
+            thread_id: created.thread_id,
+        })
+        .unwrap()
+        .result
+        .unwrap();
+    assert!(matches!(wake, ReplyBody::Chat(_)));
+    assert_eq!(
+        worker.connections_accepted.load(Ordering::SeqCst),
+        conns_before
+    );
+    assert_eq!(chat.spawn_count(), 1);
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplicate() {
+    use sheprd_daemon::{
+        protocol::{ChatRecord, EndpointId, ThreadId},
+        store::Store,
+    };
+
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let cmd_id = CommandId::random();
+    let orig_thread = ThreadId::random();
+    let orig_endpoint = EndpointId::random();
+
+    // Seed the exact mid-crash SQLite state: durable pre-launch claim and chat
+    // record persisted (and live detached worker already running on same boot),
+    // BEFORE `command_receipts` was committed!
+    let spawned = chat
+        .spawn(&SpawnChatSpec {
+            thread_id: orig_thread,
+            endpoint_id: orig_endpoint.clone(),
+            cwd: "/tmp".to_owned(),
+            agent: Agent::Claude,
+            adapter: 0,
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
+            title: Some("Durable".to_owned()),
+        })
+        .unwrap();
+    let spawned_pid = spawned.pid;
+    drop(spawned);
+    assert_eq!(chat.spawn_count(), 1);
+
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        let boot = BootId::new("boot-crash-retry").unwrap();
+        store.set_boot_id(&boot).unwrap();
+        store
+            .upsert_chat(&ChatRecord {
+                thread_id: orig_thread,
+                endpoint_id: orig_endpoint.clone(),
+                workspace_id: None,
+                cwd: "/tmp".to_owned(),
+                agent: Agent::Claude,
+                adapter: 0,
+                session_id: Some("sess-orig".to_owned()),
+                title: Some("Durable".to_owned()),
+                run_state: RunState::Working,
+                blocked_reason: None,
+                last_tool: None,
+                auto_continue: true,
+                auto_resume_turn_id: None,
+                auto_resume_count: 0,
+                queued_prompts: Vec::new(),
+                last_boot_id: Some(boot),
+                worker_pid: spawned_pid,
+                archived: false,
+                updated_at: 1,
+            })
+            .unwrap();
+        let pending_json = serde_json::json!({
+            cmd_id.0.to_string(): {
+                "kind": "chat",
+                "thread_id": orig_thread,
+                "endpoint_id": orig_endpoint,
+            }
+        })
+        .to_string();
+        store.set_meta("pending_creates", &pending_json).unwrap();
+    }
+
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-crash-retry",
+        pty,
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+    let mut client = connect_client(&paths, None);
+    let ReplyBody::Chat(retried) = client
+        .call_with_id(
+            cmd_id,
+            Op::CreateChat {
+                workspace_id: None,
+                cwd: "/tmp".to_owned(),
+                agent: Agent::Claude,
+                model: None,
+                mode: None,
+                auto_accept: false,
+                prompt: Some("initial prompt".to_owned()),
+                title: Some("Durable".to_owned()),
+                resume_session_id: None,
+                continue_from: None,
+                find_file: None,
+            },
+        )
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Chat");
+    };
+    assert_eq!(retried.thread_id, orig_thread);
+    assert_eq!(retried.endpoint_id, orig_endpoint);
+    assert_eq!(
+        chat.spawn_count(),
+        1,
+        "crash retry must reuse the durable pre-launch claim instead of spawning a duplicate chat"
+    );
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}

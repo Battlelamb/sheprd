@@ -7,7 +7,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -29,6 +29,8 @@ use super::{Error, Result};
 const HOLDER_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const HOLDER_HELLO_TIMEOUT: Duration = Duration::from_secs(3);
 const HOLDER_SCROLLBACK_TIMEOUT: Duration = Duration::from_secs(5);
+
+static NEXT_HOLDER_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Specification for launching one detached `pty-holder` process.
 #[derive(Clone, Debug)]
@@ -77,15 +79,18 @@ impl AttachedHolder {
 pub(crate) enum HolderEvent {
     Meta {
         id: TerminalId,
+        connection_id: u64,
         meta: Box<TerminalMetaUpdate>,
     },
     Exited {
         id: TerminalId,
+        connection_id: u64,
         code: Option<i32>,
         signal: Option<i32>,
     },
     Disconnected {
         id: TerminalId,
+        connection_id: u64,
         clean_detach: bool,
     },
 }
@@ -192,6 +197,7 @@ type ScrollbackWaiter = Arc<Mutex<Option<Sender<Result<Vec<u8>>>>>>;
 
 /// Live client handle to one detached `pty-holder`.
 pub(crate) struct HolderHandle {
+    pub connection_id: u64,
     writer: Mutex<BufWriter<Writer>>,
     closer: Closer,
     detached_cleanly: Arc<AtomicBool>,
@@ -211,9 +217,11 @@ impl HolderHandle {
             writer,
             closer,
         } = attached;
+        let connection_id = NEXT_HOLDER_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
         let detached_cleanly = Arc::new(AtomicBool::new(false));
         let pending_scrollback: ScrollbackWaiter = Arc::new(Mutex::new(None));
         let handle = Arc::new(Self {
+            connection_id,
             writer: Mutex::new(writer),
             closer: closer.try_clone()?,
             detached_cleanly: Arc::clone(&detached_cleanly),
@@ -230,12 +238,14 @@ impl HolderHandle {
                         HolderToDaemon::Meta(meta) => {
                             let _ = events.send(HolderEvent::Meta {
                                 id: terminal_id.clone(),
+                                connection_id,
                                 meta,
                             });
                         }
                         HolderToDaemon::Exited { code, signal } => {
                             let _ = events.send(HolderEvent::Exited {
                                 id: terminal_id.clone(),
+                                connection_id,
                                 code,
                                 signal,
                             });
@@ -270,6 +280,7 @@ impl HolderHandle {
                 }
                 let _ = events.send(HolderEvent::Disconnected {
                     id: terminal_id,
+                    connection_id,
                     clean_detach: detached_cleanly.load(Ordering::Acquire),
                 });
             })?;

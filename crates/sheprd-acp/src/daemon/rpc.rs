@@ -313,7 +313,7 @@ impl SharedDaemon {
             .spawn(&spec)
             .map_err(|e| RpcError::new(RpcErrorCode::Unavailable, e.to_string()))?;
         let holder_pid = attached.hello.pid;
-        let handle = HolderHandle::attach(attached, self.holder_events_tx.clone())
+        let (handle, observer) = HolderHandle::prepare(attached)
             .map_err(|e| RpcError::new(RpcErrorCode::Internal, e.to_string()))?;
 
         let record = TerminalRecord {
@@ -335,7 +335,20 @@ impl SharedDaemon {
             updated_at: now_unix_ms(),
             closed: false,
         };
-        self.register_holder(record.clone(), handle);
+        self.register_holder(record.clone(), Arc::clone(&handle));
+        if let Err(error) = observer.start(self.holder_events_tx.clone()) {
+            let mut state = self.lock_state();
+            if state
+                .holders
+                .get(&record.id)
+                .is_some_and(|current| current.observer_id() == handle.observer_id())
+            {
+                state.holders.remove(&record.id);
+            }
+            drop(state);
+            handle.kill();
+            return Err(RpcError::new(RpcErrorCode::Internal, error.to_string()));
+        }
         Ok(ReplyBody::Terminal(Box::new(record)))
     }
 
@@ -639,15 +652,10 @@ impl SharedDaemon {
                     format!("chat `{thread_id}` not found"),
                 ));
             };
-            let pre_reboot_queued = (latest.last_boot_id.as_ref() != Some(&self.boot_id))
-                .then(|| latest.queued_prompts.clone())
-                .filter(|q| !q.is_empty());
+            // Keep `latest.queued_prompts` strictly tracking the live worker's
+            // queue; undelivered pre-reboot prompts remain in the startup
+            // revival snapshot so reboot recovery never replays live prompts.
             handshaken.initial_state.apply_to(&mut latest);
-            if latest.queued_prompts.is_empty()
-                && let Some(queued) = pre_reboot_queued
-            {
-                latest.queued_prompts = queued;
-            }
             latest.worker_pid = pid;
             latest.archived = false;
             latest.last_boot_id = Some(self.boot_id.clone());

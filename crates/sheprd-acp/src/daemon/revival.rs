@@ -335,9 +335,9 @@ fn reattach_same_boot_terminals(
         match daemon.pty_launcher.probe_and_attach(&socket_path) {
             Ok(Some(attached)) => {
                 let hello = attached.hello.clone();
-                if let Ok(handle) = HolderHandle::attach(attached, holder_events.clone()) {
+                if let Ok((handle, observer)) = HolderHandle::prepare(attached) {
                     let boot = current_boot.clone();
-                    let _ = daemon.register_revived_holder(
+                    if daemon.register_revived_holder(
                         &terminal.id,
                         move |rec| {
                             rec.holder_pid = Some(hello.pid);
@@ -352,7 +352,9 @@ fn reattach_same_boot_terminals(
                         },
                         handle,
                         false,
-                    );
+                    ) {
+                        let _ = observer.start(holder_events.clone());
+                    }
                 }
             }
             Ok(None) | Err(_) => {
@@ -373,9 +375,9 @@ fn reattach_same_boot_terminals(
                     && let Ok(attached) = daemon.pty_launcher.spawn(&spec)
                 {
                     let pid = attached.hello.pid;
-                    if let Ok(handle) = HolderHandle::attach(attached, holder_events.clone()) {
+                    if let Ok((handle, observer)) = HolderHandle::prepare(attached) {
                         let boot = current_boot.clone();
-                        let _ = daemon.register_revived_holder(
+                        if daemon.register_revived_holder(
                             &terminal.id,
                             move |rec| {
                                 rec.holder_pid = Some(pid);
@@ -385,7 +387,9 @@ fn reattach_same_boot_terminals(
                             },
                             handle,
                             true,
-                        );
+                        ) {
+                            let _ = observer.start(holder_events.clone());
+                        }
                     }
                 }
             }
@@ -554,10 +558,10 @@ fn revive_one_terminal(
     match daemon.pty_launcher.spawn(&spec) {
         Ok(attached) => {
             let pid = attached.hello.pid;
-            match HolderHandle::attach(attached, holder_events.clone()) {
-                Ok(handle) => {
+            match HolderHandle::prepare(attached) {
+                Ok((handle, observer)) => {
                     let boot = current_boot.clone();
-                    let _ = daemon.register_revived_holder(
+                    if daemon.register_revived_holder(
                         &terminal.id,
                         move |rec| {
                             rec.holder_pid = Some(pid);
@@ -568,7 +572,9 @@ fn revive_one_terminal(
                         },
                         handle,
                         true,
-                    );
+                    ) {
+                        let _ = observer.start(holder_events.clone());
+                    }
                     true
                 }
                 Err(_) => {
@@ -770,13 +776,12 @@ fn attempt_chat_auto_continue(
             &claimed_record,
             handoff_ctx.as_deref(),
         );
-        let queued_prompts = if claimed_record.queued_prompts.is_empty() {
-            &chat.queued_prompts
-        } else {
-            &claimed_record.queued_prompts
-        };
+        // Replay ONLY the undelivered pre-reboot prompts from the startup
+        // snapshot (`chat.queued_prompts`). `claimed_record.queued_prompts`
+        // reflects the live worker's own post-reboot queue, which is already
+        // queued on `live_handle` and must not be re-sent.
         let _ = live_handle.send_prompt(prompt);
-        for queued in queued_prompts {
+        for queued in &chat.queued_prompts {
             let _ = live_handle.send_prompt(queued.clone());
         }
         let boot = current_boot.clone();
@@ -924,9 +929,10 @@ fn attempt_chat_auto_continue(
         return true;
     }
 
-    // Deliver the attributed RebootContinue prompt, then preserve queued user prompts in order.
+    // Deliver the attributed RebootContinue prompt, then replay undelivered
+    // pre-reboot user prompts in order.
     let _ = handshaken.handle.send_prompt(final_prompt);
-    for queued in &claimed_record.queued_prompts {
+    for queued in &chat.queued_prompts {
         let _ = handshaken.handle.send_prompt(queued.clone());
     }
     let _ = handshaken.observer.start(chat_events.clone());

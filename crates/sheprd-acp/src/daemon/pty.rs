@@ -213,39 +213,33 @@ pub(crate) struct HolderHandle {
     pending_scrollback: ScrollbackWaiter,
 }
 
-impl HolderHandle {
-    pub(crate) fn observer_id(&self) -> u64 {
-        self.observer_id
-    }
+/// Staged reader returned by [`HolderHandle::prepare`].
+///
+/// The background reader thread is NOT spawned until [`HolderObserver::start`]
+/// is called, guaranteeing the daemon persists the terminal record and inserts
+/// the [`HolderHandle`] BEFORE any `Meta`, `Exited`, or `Disconnected` events
+/// can reach the supervisor loop.
+pub(crate) struct HolderObserver {
+    observer_id: u64,
+    terminal_id: TerminalId,
+    reader: BufReader<sheprd_client::private_endpoint::Reader>,
+    detached_cleanly: Arc<AtomicBool>,
+    pending_scrollback: ScrollbackWaiter,
+}
 
-    /// Starts the background reader thread for `attached` and forwards metadata
-    /// and exit events to `events`.
-    pub(crate) fn attach(
-        attached: AttachedHolder,
-        events: Sender<HolderEvent>,
-    ) -> Result<Arc<Self>> {
-        let AttachedHolder {
-            hello,
-            mut reader,
-            writer,
-            closer,
-        } = attached;
-        let observer_id = NEXT_HOLDER_OBSERVER_ID.fetch_add(1, Ordering::Relaxed);
-        let detached_cleanly = Arc::new(AtomicBool::new(false));
-        let pending_scrollback: ScrollbackWaiter = Arc::new(Mutex::new(None));
-        let handle = Arc::new(Self {
-            observer_id,
-            writer: Mutex::new(writer),
-            closer: closer.try_clone()?,
-            detached_cleanly: Arc::clone(&detached_cleanly),
-            pending_scrollback: Arc::clone(&pending_scrollback),
-        });
-        let terminal_id = hello.terminal_id.clone();
+impl HolderObserver {
+    /// Spawns the background reader thread forwarding metadata and exit events
+    /// to `events`.
+    pub(crate) fn start(mut self, events: Sender<HolderEvent>) -> Result<()> {
+        let observer_id = self.observer_id;
+        let terminal_id = self.terminal_id;
+        let detached_cleanly = self.detached_cleanly;
+        let pending_scrollback = self.pending_scrollback;
         thread::Builder::new()
             .name(format!("daemon-pty-{}", terminal_id.as_str()))
             .spawn(move || {
                 let mut scrollback_buf: Vec<u8> = Vec::new();
-                while let Ok(Some(message)) = read_from_holder(&mut reader) {
+                while let Ok(Some(message)) = read_from_holder(&mut self.reader) {
                     match message {
                         HolderToDaemon::Output { .. } => {}
                         HolderToDaemon::Meta(meta) => {
@@ -297,7 +291,43 @@ impl HolderHandle {
                     clean_detach: detached_cleanly.load(Ordering::Acquire),
                 });
             })?;
-        Ok(handle)
+        Ok(())
+    }
+}
+
+impl HolderHandle {
+    pub(crate) fn observer_id(&self) -> u64 {
+        self.observer_id
+    }
+
+    /// Prepares a [`HolderHandle`] and staged [`HolderObserver`] for `attached`
+    /// without starting the reader thread yet. Callers must register the
+    /// terminal record and handle first, then call [`HolderObserver::start`].
+    pub(crate) fn prepare(attached: AttachedHolder) -> Result<(Arc<Self>, HolderObserver)> {
+        let AttachedHolder {
+            hello,
+            reader,
+            writer,
+            closer,
+        } = attached;
+        let observer_id = NEXT_HOLDER_OBSERVER_ID.fetch_add(1, Ordering::Relaxed);
+        let detached_cleanly = Arc::new(AtomicBool::new(false));
+        let pending_scrollback: ScrollbackWaiter = Arc::new(Mutex::new(None));
+        let handle = Arc::new(Self {
+            observer_id,
+            writer: Mutex::new(writer),
+            closer: closer.try_clone()?,
+            detached_cleanly: Arc::clone(&detached_cleanly),
+            pending_scrollback: Arc::clone(&pending_scrollback),
+        });
+        let observer = HolderObserver {
+            observer_id,
+            terminal_id: hello.terminal_id,
+            reader,
+            detached_cleanly,
+            pending_scrollback,
+        };
+        Ok((handle, observer))
     }
 
     pub(crate) fn send(&self, message: &DaemonToHolder) -> Result<()> {

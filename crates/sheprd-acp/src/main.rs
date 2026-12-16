@@ -32,6 +32,7 @@ mod pictures;
 mod pod;
 mod process;
 mod project;
+mod pty;
 mod pull_requests;
 mod rail_mcp;
 mod relay;
@@ -205,6 +206,14 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Ok(cli::Parsed::PtyHolder(options)) => match pty::run_holder(options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::PtyExec { program, args }) => pty::run_exec(&program, &args),
         #[cfg(feature = "integration-test")]
         Ok(cli::Parsed::Mockup { file, headless }) => {
             mockup_result(mockup::launch(&file, headless))

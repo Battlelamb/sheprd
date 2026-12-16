@@ -159,7 +159,11 @@ fn hovering_a_flash_pauses_expiry_and_resumes_with_grace(cx: &mut TestAppContext
             !view.tick_flash(left + Duration::from_millis(500)),
             "unhovering keeps remaining time / grace"
         );
-        let expires = view.flash.as_ref().map(|(_, expires)| *expires).unwrap();
+        let expires = view
+            .flash
+            .as_ref()
+            .map(|(_, expires)| *expires)
+            .expect("active flash");
         assert!(view.tick_flash(expires));
         assert!(view.flash.is_none());
     });

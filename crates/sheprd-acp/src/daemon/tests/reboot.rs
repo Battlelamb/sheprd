@@ -423,11 +423,233 @@ fn handoff_fallback_runs_when_native_resume_fails_and_global_opt_out_is_respecte
     assert!(spawns[1].resume_session_id.is_none());
 
     thread::sleep(Duration::from_millis(40));
-    let worker = chat_fb.worker_state(&working_chat.endpoint_id).unwrap();
+    let worker = chat_fb.worker_state(&spawns[1].endpoint_id).unwrap();
     let prompts = worker.received_prompts.lock().unwrap().clone();
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].contains("[Sheprd RebootContinue]"));
     assert!(prompts[0].contains("Fix the flaky parser test"));
 
     daemon_fb.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn post_welcome_resume_failure_and_missing_session_id_both_use_saved_handoff() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    let threads_dir = temp.path().join("threads");
+    paths.ensure_layout().unwrap();
+
+    // Case 1: native resume accepts socket + sends Welcome, then fails session/load.
+    let post_welcome_chat = make_chat(
+        "boot-pw1",
+        RunState::Working,
+        true,
+        None,
+        Some("cargo test"),
+        Vec::new(),
+    );
+    // Case 2: working chat has no native session_id at all.
+    let mut no_session_chat =
+        make_chat("boot-pw1", RunState::Working, true, None, None, Vec::new());
+    no_session_chat.session_id = None;
+
+    for (chat, text) in [
+        (&post_welcome_chat, "Post-welcome resume failure history"),
+        (&no_session_chat, "No native session id history"),
+    ] {
+        let mut writer =
+            sheprd_chat_protocol::thread::file::Writer::open(&threads_dir, &chat.thread_id)
+                .unwrap();
+        let entry = sample_user_entry(1, text);
+        writer.append(&[&entry]).unwrap();
+    }
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        store
+            .set_boot_id(&BootId::new("boot-pw1").unwrap())
+            .unwrap();
+        store.upsert_chat(&post_welcome_chat).unwrap();
+        store.upsert_chat(&no_session_chat).unwrap();
+    }
+
+    let pty = FakePtyLauncher::new();
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    chat_launcher
+        .fail_post_welcome_resume_once
+        .store(true, Ordering::Release);
+    let mut cfg = fast_revival_config();
+    cfg.threads_dir = Some(threads_dir);
+
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-pw2",
+        pty,
+        Arc::clone(&chat_launcher),
+        cfg,
+    );
+
+    thread::sleep(Duration::from_millis(50));
+    let spawns = chat_launcher.spawns.lock().unwrap().clone();
+    // 2 spawns for post_welcome_chat (failed native + fallback) + 1 fresh spawn for no_session_chat.
+    assert_eq!(spawns.len(), 3);
+
+    let pw_fallback = spawns
+        .iter()
+        .find(|s| s.thread_id == post_welcome_chat.thread_id && s.resume_session_id.is_none())
+        .unwrap();
+    let pw_prompts = chat_launcher
+        .worker_state(&pw_fallback.endpoint_id)
+        .unwrap()
+        .received_prompts
+        .lock()
+        .unwrap()
+        .clone();
+    assert!(pw_prompts[0].contains("Post-welcome resume failure history"));
+
+    let ns_spawn = spawns
+        .iter()
+        .find(|s| s.thread_id == no_session_chat.thread_id)
+        .unwrap();
+    let ns_prompts = chat_launcher
+        .worker_state(&ns_spawn.endpoint_id)
+        .unwrap()
+        .received_prompts
+        .lock()
+        .unwrap()
+        .clone();
+    assert!(ns_prompts[0].contains("No native session id history"));
+
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn revival_does_not_resurrect_killed_terminal_or_deleted_chat() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let term = make_terminal("term-race", "boot-r1", BootPolicy::Shell, vec!["bash"]);
+    let chat = make_chat("boot-r1", RunState::Working, true, None, None, Vec::new());
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        store.set_boot_id(&BootId::new("boot-r1").unwrap()).unwrap();
+        store.upsert_terminal(&term).unwrap();
+        store.upsert_chat(&chat).unwrap();
+    }
+
+    let net_ready = Arc::new(AtomicBool::new(false));
+    let net_gate = Arc::clone(&net_ready);
+    let revival_cfg = RevivalConfig {
+        auto_continue_on_reboot: true,
+        max_concurrent_spawns: 6,
+        network_max_wait: Duration::from_secs(5),
+        network_initial_backoff: Duration::from_millis(10),
+        network_max_backoff: Duration::from_millis(20),
+        network_probe: Arc::new(move || net_gate.load(Ordering::Acquire)),
+        threads_dir: None,
+    };
+
+    let pty = FakePtyLauncher::with_spawn_delay(Duration::from_millis(120));
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    let mut daemon = DaemonHandle::start(DaemonConfig {
+        paths: paths.clone(),
+        boot_id: BootId::new("boot-r2").unwrap(),
+        pty_launcher: pty.clone(),
+        chat_launcher: chat_launcher.clone(),
+        revival: revival_cfg,
+        in_process: true,
+    })
+    .unwrap();
+
+    // Immediately kill the terminal and delete the chat while revival is still in flight!
+    let mut client = connect_client(&paths, None);
+    assert_eq!(
+        client
+            .call(Op::KillTerminal {
+                id: term.id.clone()
+            })
+            .unwrap()
+            .result,
+        Ok(ReplyBody::Ok)
+    );
+    assert_eq!(
+        client
+            .call(Op::DeleteChat {
+                thread_id: chat.thread_id
+            })
+            .unwrap()
+            .result,
+        Ok(ReplyBody::Ok)
+    );
+
+    net_ready.store(true, Ordering::Release);
+    daemon.wait_for_revival();
+
+    // Neither the killed terminal nor the deleted chat may come back!
+    let ReplyBody::State(state) = client.call(Op::ListState).unwrap().result.unwrap() else {
+        panic!("expected State");
+    };
+    assert!(
+        state.terminals.is_empty(),
+        "killed terminal was resurrected"
+    );
+    assert!(state.chats.is_empty(), "deleted chat was resurrected");
+    if let Some(holder) = pty.holder_state(&term.id) {
+        thread::sleep(Duration::from_millis(30));
+        assert!(
+            !holder.alive.load(Ordering::Acquire),
+            "orphaned holder launched for a killed terminal must be stopped"
+        );
+    }
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
+fn shutdown_wakes_network_wait_immediately_without_timeout() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    let chat = make_chat("boot-nw1", RunState::Working, true, None, None, Vec::new());
+    {
+        let store = Store::open(&paths.db_path()).unwrap();
+        store
+            .set_boot_id(&BootId::new("boot-nw1").unwrap())
+            .unwrap();
+        store.upsert_chat(&chat).unwrap();
+    }
+
+    let revival_cfg = RevivalConfig {
+        auto_continue_on_reboot: true,
+        max_concurrent_spawns: 6,
+        network_max_wait: Duration::from_secs(60),
+        network_initial_backoff: Duration::from_secs(5),
+        network_max_backoff: Duration::from_secs(5),
+        network_probe: Arc::new(|| false),
+        threads_dir: None,
+    };
+
+    let pty = FakePtyLauncher::new();
+    let chat_launcher = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon = DaemonHandle::start(DaemonConfig {
+        paths,
+        boot_id: BootId::new("boot-nw2").unwrap(),
+        pty_launcher: pty,
+        chat_launcher,
+        revival: revival_cfg,
+        in_process: true,
+    })
+    .unwrap();
+
+    // Let revival enter the 5-second network backoff sleep, then shut down.
+    thread::sleep(Duration::from_millis(40));
+    let started = std::time::Instant::now();
+    daemon.shutdown(ShutdownKind::Graceful);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "shutdown blocked on network wait sleep for {elapsed:?}"
+    );
 }

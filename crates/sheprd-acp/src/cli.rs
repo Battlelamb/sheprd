@@ -752,7 +752,7 @@ fn choosable(mut options: Options) -> Result<Parsed, Error> {
             })
         };
         if matches!(options.agent, AgentChoice::Command { .. })
-            || (options.load.is_none() && !incoming())
+            || (options.load.is_none() && !options.headless && !incoming())
         {
             return Err(Error::ThreadWithoutLoad);
         }

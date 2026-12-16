@@ -160,10 +160,12 @@ struct FakeDaemon {
 impl Drop for FakeDaemon {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        let _ = sheprd_client::private_endpoint::Connection::connect(
-            &self.paths.daemon_socket_path(),
-            Duration::from_millis(50),
-        );
+        if let Ok(socket_path) = self.paths.daemon_socket_path() {
+            let _ = sheprd_client::private_endpoint::Connection::connect(
+                &socket_path,
+                Duration::from_millis(50),
+            );
+        }
         if let Some(join) = self.join.take() {
             let _ = join.join();
         }
@@ -172,7 +174,7 @@ impl Drop for FakeDaemon {
 
 fn spawn_fake_daemon(paths: DaemonPaths, initial_scrollback: Vec<u8>) -> FakeDaemon {
     paths.ensure_layout().unwrap();
-    let listener = Listener::bind(&paths.daemon_socket_path()).unwrap();
+    let listener = Listener::bind(&paths.daemon_socket_path().unwrap()).unwrap();
     let boot_id = BootId::new("boot-client-test").unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_bg = Arc::clone(&stop);

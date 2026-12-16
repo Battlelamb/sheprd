@@ -114,7 +114,7 @@ pub(crate) fn connect_local_daemon(
     binary: Option<&Path>,
     timeout: Duration,
 ) -> Result<ByteStream> {
-    let socket_path = paths.daemon_socket_path();
+    let socket_path = paths.daemon_socket_path()?;
     match Connection::connect(&socket_path, Duration::from_millis(300)) {
         Ok(connection) => return ByteStream::from_connection(connection),
         Err(error)

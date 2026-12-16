@@ -92,7 +92,7 @@ impl SheprdDrive {
 
     /// Lists terminals from an already-running daemon without auto-starting it.
     pub fn running_terminals() -> Option<Vec<TerminalInfo>> {
-        let socket = DaemonPaths::discover().ok()?.daemon_socket_path();
+        let socket = DaemonPaths::discover().ok()?.daemon_socket_path().ok()?;
         if !socket.exists() {
             return None;
         }

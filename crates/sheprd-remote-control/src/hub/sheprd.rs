@@ -54,7 +54,8 @@ pub(super) fn preferred() -> bool {
 pub(super) fn socket_present() -> bool {
     DaemonPaths::discover()
         .ok()
-        .is_some_and(|paths| paths.daemon_socket_path().exists())
+        .and_then(|paths| paths.daemon_socket_path().ok())
+        .is_some_and(|socket| socket.exists())
 }
 
 pub(super) fn owns_params(params: &Value) -> bool {

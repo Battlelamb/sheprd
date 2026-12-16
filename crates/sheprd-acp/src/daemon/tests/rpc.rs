@@ -368,6 +368,7 @@ fn concurrent_retries_of_same_command_id_deduplicate_in_flight() {
         rows: 24,
         boot_policy: BootPolicy::Shell,
         label: Some("once".to_owned()),
+        labels: Default::default(),
     };
 
     let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -422,6 +423,8 @@ fn wake_chat_probes_live_archived_worker_instead_of_spawning_duplicate() {
             auto_accept: false,
             prompt: None,
             title: Some("Archived chat".to_owned()),
+            resume_session_id: None,
+            continue_from: None,
         })
         .unwrap()
         .result

@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
@@ -29,11 +29,11 @@ use sheprd_chat_protocol::{
 use sheprd_client::private_endpoint::{Closer, Connection, Reader, Writer};
 use sheprd_daemon::protocol::{ChatRecord, RunState, ThreadId};
 
-use super::{Error, Result, pty::detach_process_group};
+use super::{Error, Result, pty::detach_process_group, server::ShutdownSignal};
 
 const CHAT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const CHAT_WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
-const SESSION_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const SESSION_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 static NEXT_CHAT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -77,6 +77,8 @@ pub(crate) struct ChatStateUpdate {
     pub blocked_reason: Option<String>,
     pub queued_prompts: Vec<String>,
     pub title: Option<String>,
+    /// True once the worker's transcript already holds a user turn or queued prompt.
+    pub has_user_activity: bool,
     /// Populated when a new user prompt starts a fresh turn (resets reboot loop breaker).
     pub new_user_turn_id: Option<String>,
 }
@@ -194,9 +196,10 @@ impl ChatLauncher for ProcessChatLauncher {
         let Some(address) = self.socket_path(endpoint_id) else {
             return Ok(None);
         };
+        let peer_pid = probe_socket_peer_pid(&address);
         match Connection::connect(&address, Duration::from_millis(300)) {
             Ok(connection) => Ok(Some(AttachedChat {
-                pid: None,
+                pid: peer_pid,
                 connection,
             })),
             Err(error)
@@ -247,7 +250,7 @@ pub(crate) struct ChatWorkerHandle {
     closer: Closer,
     detached_cleanly: Arc<AtomicBool>,
     confirmed_session_id: Arc<Mutex<Option<String>>>,
-    current_run_state: Arc<Mutex<RunState>>,
+    state_watch: Arc<(Mutex<RunState>, Condvar)>,
 }
 
 /// Staged observer returned by [`ChatWorkerHandle::connect_and_snapshot`].
@@ -262,7 +265,7 @@ pub(crate) struct ChatObserver {
     tracker: WorkerTracker,
     detached_cleanly: Arc<AtomicBool>,
     confirmed_session_id: Arc<Mutex<Option<String>>>,
-    current_run_state: Arc<Mutex<RunState>>,
+    state_watch: Arc<(Mutex<RunState>, Condvar)>,
 }
 
 impl ChatObserver {
@@ -283,11 +286,12 @@ impl ChatObserver {
                             *guard = Some(sid.clone());
                         }
                         {
-                            let mut state = self
-                                .current_run_state
+                            let (lock, cvar) = &*self.state_watch;
+                            let mut state = lock
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             *state = update.run_state;
+                            cvar.notify_all();
                         }
                         let _ = events.send(ChatEvent::State {
                             connection_id,
@@ -296,14 +300,15 @@ impl ChatObserver {
                     }
                 }
                 let clean_detach = self.detached_cleanly.load(Ordering::Acquire);
-                if !clean_detach {
-                    let mut state = self
-                        .current_run_state
+                {
+                    let (lock, cvar) = &*self.state_watch;
+                    let mut state = lock
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if !matches!(*state, RunState::Exited | RunState::Crashed) {
+                    if !clean_detach && !matches!(*state, RunState::Exited | RunState::Crashed) {
                         *state = RunState::Lost;
                     }
+                    cvar.notify_all();
                 }
                 let _ = events.send(ChatEvent::Disconnected {
                     thread_id,
@@ -442,7 +447,7 @@ impl ChatWorkerHandle {
         let connection_id = NEXT_CHAT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
         let detached_cleanly = Arc::new(AtomicBool::new(false));
         let confirmed_session_id = Arc::new(Mutex::new(initial_state.session_id.clone()));
-        let current_run_state = Arc::new(Mutex::new(initial_state.run_state));
+        let state_watch = Arc::new((Mutex::new(initial_state.run_state), Condvar::new()));
         let handle = Arc::new(Self {
             connection_id,
             pid: attached.pid,
@@ -450,7 +455,7 @@ impl ChatWorkerHandle {
             closer: closer.try_clone()?,
             detached_cleanly: Arc::clone(&detached_cleanly),
             confirmed_session_id: Arc::clone(&confirmed_session_id),
-            current_run_state: Arc::clone(&current_run_state),
+            state_watch: Arc::clone(&state_watch),
         });
         let observer = ChatObserver {
             thread_id,
@@ -459,7 +464,7 @@ impl ChatWorkerHandle {
             tracker,
             detached_cleanly,
             confirmed_session_id,
-            current_run_state,
+            state_watch,
         };
 
         Ok(HandshakenChat {
@@ -478,12 +483,34 @@ impl ChatWorkerHandle {
             .clone()
     }
 
-    /// Returns the most recent run state observed from this worker.
-    pub(crate) fn run_state(&self) -> RunState {
-        *self
-            .current_run_state
+    /// Waits up to `timeout` (stopping early on daemon shutdown) for a worker
+    /// still in [`RunState::Resuming`] (`Status::Starting`) to settle to an
+    /// opened or failed state.
+    pub(crate) fn wait_until_settled(
+        &self,
+        timeout: Duration,
+        shutdown: &ShutdownSignal,
+    ) -> RunState {
+        let deadline = Instant::now() + timeout;
+        let (lock, cvar) = &*self.state_watch;
+        let mut state = lock
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *state == RunState::Resuming {
+            if shutdown.wait_timeout(Duration::ZERO) {
+                break;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let slice = left.min(Duration::from_millis(100));
+            let (next, _) = cvar
+                .wait_timeout(state, slice)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state = next;
+        }
+        *state
     }
 
     pub(crate) fn send_command(&self, command: Command) -> Result<CommandId> {
@@ -701,9 +728,37 @@ impl WorkerTracker {
             blocked_reason: self.blocked_reason.clone(),
             queued_prompts: self.queued_prompts.clone(),
             title: self.title.clone(),
+            has_user_activity: self.user_turns_seen > 0 || !self.queued_prompts.is_empty(),
             new_user_turn_id,
         }
     }
+}
+
+/// Queries the kernel-verified PID of the process listening on Unix socket `address`.
+#[cfg(target_os = "linux")]
+fn probe_socket_peer_pid(address: &Path) -> Option<u32> {
+    use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+    let stream = std::os::unix::net::UnixStream::connect(address).ok()?;
+    getsockopt(&stream, PeerCredentials)
+        .ok()
+        .and_then(|cred| u32::try_from(cred.pid()).ok())
+        .filter(|pid| *pid > 0)
+}
+
+/// Queries the kernel-verified PID of the process listening on Unix socket `address`.
+#[cfg(target_os = "macos")]
+fn probe_socket_peer_pid(address: &Path) -> Option<u32> {
+    use nix::sys::socket::{getsockopt, sockopt::LocalPeerPid};
+    let stream = std::os::unix::net::UnixStream::connect(address).ok()?;
+    getsockopt(&stream, LocalPeerPid)
+        .ok()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 0)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn probe_socket_peer_pid(_address: &Path) -> Option<u32> {
+    None
 }
 
 fn derive_run_state(status: &Status, blocked: bool) -> RunState {

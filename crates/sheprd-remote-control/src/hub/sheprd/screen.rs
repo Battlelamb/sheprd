@@ -218,14 +218,22 @@ impl SheprdScreen {
     }
 }
 
-fn pool() -> &'static Mutex<HashMap<TerminalId, SheprdScreen>> {
-    static POOL: OnceLock<Mutex<HashMap<TerminalId, SheprdScreen>>> = OnceLock::new();
+type PaneSlot = Arc<Mutex<Option<SheprdScreen>>>;
+
+fn pool() -> &'static Mutex<HashMap<TerminalId, PaneSlot>> {
+    static POOL: OnceLock<Mutex<HashMap<TerminalId, PaneSlot>>> = OnceLock::new();
     POOL.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub(super) fn evict(id: &TerminalId) {
-    let mut guard = pool().lock().unwrap_or_else(PoisonError::into_inner);
-    guard.remove(id);
+    let removed = {
+        let mut guard = pool().lock().unwrap_or_else(PoisonError::into_inner);
+        guard.remove(id)
+    };
+    if let Some(slot) = removed {
+        let mut screen = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        *screen = None;
+    }
 }
 
 /// Parses Herdr/phone key syntax (`enter`, `up`, `ctrl+c`, `alt+x`, `f5`, `a`)
@@ -255,13 +263,28 @@ pub(super) fn call(client: &DaemonClient, method: ApiMethod, params: &Value) -> 
     let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
     let id = parse_terminal_pane(pane)?;
 
-    let mut guard = pool().lock().unwrap_or_else(PoisonError::into_inner);
-    guard.retain(|_, screen| !screen.expired());
-    if !guard.contains_key(&id) {
-        let attached = SheprdScreen::attach(client, &id)?;
-        guard.insert(id.clone(), attached);
+    // Hold the pool map lock only long enough to prune idle slots and fetch
+    // this pane's slot; all socket I/O and emulation run under the per-pane
+    // lock so one slow pane never blocks reads or writes to another pane.
+    let slot = {
+        let mut guard = pool().lock().unwrap_or_else(PoisonError::into_inner);
+        guard.retain(|_, entry| match entry.try_lock() {
+            Ok(screen) => screen.as_ref().is_some_and(|s| !s.expired()),
+            Err(_) => true,
+        });
+        Arc::clone(
+            guard
+                .entry(id.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(None))),
+        )
+    };
+
+    let mut slot_guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if slot_guard.as_ref().is_none_or(SheprdScreen::expired) {
+        *slot_guard = None;
+        *slot_guard = Some(SheprdScreen::attach(client, &id)?);
     }
-    let screen = guard.get_mut(&id).ok_or(Error::NotConnected)?;
+    let screen = slot_guard.as_mut().ok_or(Error::NotConnected)?;
     screen.touched = Instant::now();
     screen.sync_size(client, &id);
     screen.drain();
@@ -304,8 +327,19 @@ pub(super) fn call(client: &DaemonClient, method: ApiMethod, params: &Value) -> 
         }
         _ => Err(Error::Response),
     };
-    if result.is_err() || screen.lost {
-        guard.remove(&id);
+    let should_evict = result.is_err() || screen.lost;
+    if should_evict {
+        *slot_guard = None;
+    }
+    drop(slot_guard);
+    if should_evict {
+        let mut guard = pool().lock().unwrap_or_else(PoisonError::into_inner);
+        if guard
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, &slot))
+        {
+            guard.remove(&id);
+        }
     }
     result
 }

@@ -777,12 +777,14 @@ impl SheprdWindow {
             Purpose::Tab { .. } => self.config.terminal_backend,
             Purpose::Split { at, .. } => TerminalBackend::owner(at),
         });
-        if backend == TerminalBackend::Sheprd && host != Host::Local {
+        if backend == TerminalBackend::Sheprd && (!cfg!(unix) || host != Host::Local) {
             if choice.is_some() {
-                tracing::warn!("Remote Sheprd daemon terminal starts are not supported yet");
+                tracing::warn!(
+                    "Sheprd daemon terminal starts are only supported locally on Unix hosts"
+                );
                 return false;
             }
-            // Remote tabs fall back to herdr-core when the local default is Sheprd.
+            // Non-Unix or remote tabs fall back to herdr-core when the default is Sheprd.
             backend = TerminalBackend::Core;
         }
         if backend == TerminalBackend::Sheprd {

@@ -21,8 +21,9 @@ use sheprd_client::private_endpoint::{Closer, Connection, Listener, release};
 use sheprd_daemon::{
     boot::BootId,
     holder_protocol::{
-        DaemonToHolder, HolderHello, HolderToDaemon, Process, ResumeReport, TerminalId,
-        TerminalMetaUpdate, read_from_daemon, write_hello, write_to_daemon_unflushed,
+        DaemonToHolder, HolderHello, HolderToDaemon, Process, ProgramStatusUpdate, PromptMark,
+        ResumeReport, TerminalId, TerminalMetaUpdate, read_from_daemon, write_hello,
+        write_to_daemon_unflushed,
     },
     scrollback::{DEFAULT_SEGMENT_BYTES, MAX_SEGMENTS, RingLog},
 };
@@ -209,6 +210,7 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         last_meta_poll: Instant::now(),
         last_os_cwd: initial_os_cwd,
         latest_osc7577: None,
+        latest_program_status: None,
         latest_title: None,
         osc: OscScanner::new(Some(osc_token)),
         pending_replies: VecDeque::new(),
@@ -235,6 +237,7 @@ struct HolderState {
     last_meta_poll: Instant,
     last_os_cwd: Option<String>,
     latest_osc7577: Option<ResumeReport>,
+    latest_program_status: Option<ProgramStatusUpdate>,
     latest_title: Option<String>,
     osc: OscScanner,
     pending_replies: VecDeque<Vec<u8>>,
@@ -385,8 +388,25 @@ impl HolderState {
                 OscEvent::Resume(report) => {
                     self.latest_osc7577 = Some(report.clone());
                 }
-                OscEvent::Prompt(_) => should_poll_os = true,
-                OscEvent::ProgramStatus(_) => {}
+                OscEvent::Prompt(mark) => {
+                    if matches!(mark, PromptMark::PromptStart) {
+                        self.latest_program_status = None;
+                    }
+                    should_poll_os = true;
+                }
+                OscEvent::ProgramStatus(status) => {
+                    let state = status.state.to_agent_status();
+                    if state == sheprd_client::protocol::AgentStatus::Unknown {
+                        self.latest_program_status = None;
+                    } else {
+                        let reporter = status.app.clone().or_else(|| {
+                            self.latest_program_status
+                                .as_ref()
+                                .and_then(|prev| prev.reporter.clone())
+                        });
+                        self.latest_program_status = Some(ProgramStatusUpdate { state, reporter });
+                    }
+                }
             }
         }
 
@@ -558,12 +578,18 @@ impl HolderState {
     }
 
     fn retained_meta_snapshot(&self) -> Option<TerminalMetaUpdate> {
-        if self.latest_title.is_none() && self.latest_osc7577.is_none() {
+        if self.latest_title.is_none()
+            && self.latest_osc7577.is_none()
+            && self.latest_program_status.is_none()
+            && self.last_fg_process.is_none()
+        {
             return None;
         }
         Some(TerminalMetaUpdate {
             title: self.latest_title.clone(),
+            fg_process: self.last_fg_process.clone(),
             osc7577: self.latest_osc7577.clone(),
+            program_status: self.latest_program_status.clone(),
             ..TerminalMetaUpdate::default()
         })
     }

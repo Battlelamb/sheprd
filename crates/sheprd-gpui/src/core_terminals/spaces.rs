@@ -435,6 +435,18 @@ pub(crate) fn run(core: &Core, job: Job) -> Outcome {
 fn run_sheprd(sheprd: &SheprdBackend, job: Job) -> Outcome {
     let map_err = |error: sheprd_daemon::Error| match error {
         sheprd_daemon::Error::Spaces(err) => sheprd_core_client::Error::Spaces(err),
+        sheprd_daemon::Error::Rpc {
+            code: sheprd_daemon::protocol::RpcErrorCode::Conflict,
+            message,
+        } => sheprd_core_client::Error::Spaces(sheprd_session::spaces::Error::Stale(message)),
+        sheprd_daemon::Error::Rpc {
+            code: sheprd_daemon::protocol::RpcErrorCode::SpacesRejected,
+            message,
+        } => sheprd_core_client::Error::Refused {
+            method: sheprd_core_client::Method::DocSet,
+            kind: Some("spaces_rejected".to_owned()),
+            message,
+        },
         other => sheprd_core_client::Error::Io(std::io::Error::other(other.to_string())),
     };
     match job {

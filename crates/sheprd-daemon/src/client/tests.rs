@@ -765,3 +765,41 @@ fn mux_v3_hello_timeout_terminates_stalled_child() {
         "hello timeout cleanup should kill and reap child promptly"
     );
 }
+
+#[test]
+fn welcome_handshake_times_out_on_stalled_daemon() {
+    let dir = short_tempdir();
+    let paths = DaemonPaths::from_root(dir.path().join("d"));
+    let socket = paths.daemon_socket_path().unwrap();
+    let listener = Listener::bind(&socket).unwrap();
+    let server = thread::spawn(move || {
+        // Accept the connection and intentionally stay silent so the client's
+        // Welcome read must time out instead of blocking indefinitely.
+        if let Ok(conn) = listener.accept() {
+            thread::sleep(Duration::from_millis(400));
+            drop(conn);
+        }
+    });
+
+    let started = Instant::now();
+    let err = DaemonClient::connect_local(
+        paths,
+        ConnectOptions {
+            client: ClientKind::Gui,
+            auto_start: false,
+            connect_timeout: Duration::from_millis(80),
+            ..ConnectOptions::default()
+        },
+    )
+    .err()
+    .expect("silent daemon must time out during Welcome handshake");
+    assert!(
+        matches!(err, crate::Error::Timeout),
+        "expected Timeout error, got {err:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "handshake should fail promptly after connect_timeout"
+    );
+    let _ = server.join();
+}

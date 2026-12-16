@@ -11,3 +11,4 @@ pub mod scrollback;
 pub mod store;
 
 pub use error::{Error, Result};
+pub use sheprd_session::spaces::Error as SpacesError;

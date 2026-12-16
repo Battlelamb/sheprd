@@ -42,6 +42,7 @@ const DRAIN: Duration = Duration::from_millis(250);
 const PENDING_SIZES: usize = 4;
 const PANE_PREFIX: &str = "sheprd:";
 const CHAT_PANE_PREFIX: &str = "sheprd:chat:";
+const CHAT_TAB_PREFIX: &str = "sheprd-tab:chat:";
 const TAB_PREFIX: &str = "sheprd-tab:";
 const WORKSPACE_PREFIX: &str = "sheprd-ws:";
 
@@ -69,7 +70,7 @@ pub(super) fn owns_params(params: &Value) -> bool {
     })
 }
 
-pub(super) fn is_workspace(id: &str) -> bool {
+pub(crate) fn is_workspace(id: &str) -> bool {
     id == SHEPRD_UNLISTED || id.starts_with(WORKSPACE_PREFIX)
 }
 
@@ -327,8 +328,6 @@ fn active_holds() -> &'static Mutex<HashMap<TerminalId, (usize, Size)>> {
 /// Holds a native Sheprd daemon terminal at a phone's viewport size until
 /// dropped, restoring the previous terminal size when the last phone hold ends.
 pub(crate) struct Hold {
-    id: TerminalId,
-    client: DaemonClient,
     alive: Arc<AtomicBool>,
     sizes: SyncSender<Size>,
     stop: Arc<AtomicBool>,
@@ -377,11 +376,14 @@ impl Hold {
         let alive = Arc::new(AtomicBool::new(true));
         let stop = Arc::new(AtomicBool::new(false));
         let (running, stopping) = (Arc::clone(&alive), Arc::clone(&stop));
+        let hold_client = client.clone();
+        let hold_id = id.clone();
         if thread::Builder::new()
             .name("sheprd-phone-size".into())
             .spawn(move || {
                 drain_hold(terminal, &pending, &stopping);
                 running.store(false, Ordering::Release);
+                release_hold_size(&hold_client, &hold_id);
             })
             .is_err()
         {
@@ -389,8 +391,6 @@ impl Hold {
             return Err(Error::NotConnected);
         }
         Ok(Self {
-            id,
-            client,
             alive,
             sizes,
             stop,
@@ -422,7 +422,6 @@ impl Drop for Hold {
         if let Some(wake) = &self.wake {
             wake();
         }
-        release_hold_size(&self.client, &self.id);
     }
 }
 
@@ -471,6 +470,16 @@ fn parse_terminal_pane(pane: &str) -> Result<TerminalId> {
         .filter(|rest| !rest.starts_with("chat:"))
         .and_then(|id| TerminalId::new(id).ok())
         .ok_or(Error::UnknownChat)
+}
+
+fn parse_chat_pane(pane: &str) -> Option<ThreadId> {
+    pane.strip_prefix(CHAT_PANE_PREFIX)
+        .and_then(|raw| raw.parse::<ThreadId>().ok())
+}
+
+fn parse_chat_tab(tab: &str) -> Option<ThreadId> {
+    tab.strip_prefix(CHAT_TAB_PREFIX)
+        .and_then(|raw| raw.parse::<ThreadId>().ok())
 }
 
 fn raw_workspace_id(workspace: &str) -> Option<String> {
@@ -706,6 +715,10 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
         }
         ApiMethod::PaneClose => {
             let pane = params["pane_id"].as_str().ok_or(Error::UnknownChat)?;
+            if let Some(thread_id) = parse_chat_pane(pane) {
+                client.delete_chat(thread_id)?;
+                return Ok(json!({}));
+            }
             let id = parse_terminal_pane(pane)?;
             screen::evict(&id);
             client.kill_terminal(&id)?;
@@ -713,7 +726,11 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
         }
         ApiMethod::TabClose => {
             let tab = params["tab_id"].as_str().ok_or(Error::UnknownChat)?;
-            let ids: Vec<TerminalId> = layout
+            if let Some(thread_id) = parse_chat_tab(tab) {
+                client.delete_chat(thread_id)?;
+                return Ok(json!({}));
+            }
+            let mut ids: Vec<TerminalId> = layout
                 .workspaces
                 .iter()
                 .flat_map(|ws| ws.terminals.iter())
@@ -721,12 +738,111 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
                 .flat_map(|t| t.panes.iter())
                 .filter_map(|p| parse_terminal_pane(&p.pane).ok())
                 .collect();
-            if ids.is_empty() {
+            let chats: Vec<ThreadId> = layout
+                .workspaces
+                .iter()
+                .flat_map(|ws| ws.chats.iter())
+                .filter(|c| c.tab == tab)
+                .filter_map(|c| parse_chat_pane(&c.pane))
+                .collect();
+            let raw_tab = tab.strip_prefix(TAB_PREFIX);
+            if ids.is_empty()
+                && chats.is_empty()
+                && let Some(tid) = raw_tab
+                    .and_then(|raw| TerminalId::new(raw).ok())
+                    .filter(TerminalId::is_sheprd)
+            {
+                ids.push(tid);
+            }
+            if ids.is_empty() && chats.is_empty() {
                 return Err(Error::UnknownChat);
             }
             for id in ids {
                 screen::evict(&id);
                 client.kill_terminal(&id)?;
+            }
+            for thread_id in chats {
+                client.delete_chat(thread_id)?;
+            }
+            if let Some(raw) = raw_tab
+                && !TerminalId::new(raw).ok().is_some_and(|t| t.is_sheprd())
+            {
+                let _ = client.spaces_edit(&[Edit::CloseTab { id: raw.to_owned() }]);
+            }
+            Ok(json!({}))
+        }
+        ApiMethod::WorkspaceClose => {
+            let ws = params["workspace_id"].as_str().ok_or(Error::UnknownChat)?;
+            if !is_workspace(ws) {
+                return Err(Error::UnknownChat);
+            }
+            let raw_ws = raw_workspace_id(ws);
+            let snapshot = client.list_state()?;
+            let kept_ids: HashSet<&str> = snapshot
+                .spaces
+                .workspaces()
+                .iter()
+                .map(|w| w.id.as_str())
+                .collect();
+            let mut term_ids: Vec<TerminalId> = Vec::new();
+            let mut seen_terms: HashSet<TerminalId> = HashSet::new();
+            if let Some(ws_id) = raw_ws.as_deref() {
+                for tab in snapshot.spaces.tabs() {
+                    if tab.workspace_id == ws_id {
+                        for id in tab.panes.terminals() {
+                            if seen_terms.insert(id.clone()) {
+                                term_ids.push(id.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            let placed_in_kept: HashSet<&TerminalId> = snapshot
+                .spaces
+                .tabs()
+                .iter()
+                .filter(|tab| kept_ids.contains(tab.workspace_id.as_str()))
+                .flat_map(|tab| tab.panes.terminals())
+                .collect();
+            for rec in snapshot.terminals.iter().filter(|t| !t.closed) {
+                let belongs = match raw_ws.as_deref() {
+                    Some(ws_id) => rec.workspace_id.as_deref() == Some(ws_id),
+                    None => {
+                        !placed_in_kept.contains(&rec.id)
+                            && !rec
+                                .workspace_id
+                                .as_deref()
+                                .is_some_and(|id| kept_ids.contains(id))
+                    }
+                };
+                if belongs && seen_terms.insert(rec.id.clone()) {
+                    term_ids.push(rec.id.clone());
+                }
+            }
+            let chat_ids: Vec<ThreadId> = snapshot
+                .chats
+                .iter()
+                .filter(|c| !c.archived)
+                .filter(|c| match raw_ws.as_deref() {
+                    Some(ws_id) => c.workspace_id.as_deref() == Some(ws_id),
+                    None => !c
+                        .workspace_id
+                        .as_deref()
+                        .is_some_and(|id| kept_ids.contains(id)),
+                })
+                .map(|c| c.thread_id)
+                .collect();
+            for id in term_ids {
+                screen::evict(&id);
+                client.kill_terminal(&id)?;
+            }
+            for thread_id in chat_ids {
+                client.delete_chat(thread_id)?;
+            }
+            if let Some(ws_id) = raw_ws
+                && kept_ids.contains(ws_id.as_str())
+            {
+                client.spaces_edit(&[Edit::ForgetWorkspace { id: ws_id }])?;
             }
             Ok(json!({}))
         }
@@ -736,146 +852,4 @@ fn call_sync(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Value
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-    use sheprd_chat_protocol::{EndpointId, thread::ThreadId};
-    use sheprd_daemon::{boot::BootId, protocol::RunState};
-    use sheprd_session::spaces::Spaces;
-
-    #[test]
-    fn projects_daemon_spaces_terminals_and_chats() {
-        let mut spaces = Spaces::default();
-        spaces
-            .apply(Edit::KeepWorkspace(SpaceWorkspace {
-                id: "w1".to_owned(),
-                label: "App".to_owned(),
-                custom: true,
-                cwd: "/repo/app".to_owned(),
-            }))
-            .unwrap();
-        let tid = TerminalId::new("sheprd-111").unwrap();
-        let thread = ThreadId::random();
-        let endpoint = EndpointId::random();
-        let snapshot = StateSnapshot {
-            seq: 3,
-            boot_id: BootId::new("boot-1").unwrap(),
-            spaces_version: 1,
-            spaces,
-            terminals: vec![TerminalRecord {
-                id: tid,
-                workspace_id: Some("w1".to_owned()),
-                label: Some("dev".to_owned()),
-                labels: BTreeMap::new(),
-                cwd: "/repo/app".to_owned(),
-                argv: Vec::new(),
-                env: Vec::new(),
-                cols: 80,
-                rows: 24,
-                title: Some("zsh".to_owned()),
-                foreground: None,
-                reporter: None,
-                osc7577: None,
-                boot_policy: BootPolicy::Shell,
-                run_state: RunState::Running,
-                last_boot_id: None,
-                holder_pid: Some(100),
-                exit_code: None,
-                updated_at: 1,
-                closed: false,
-            }],
-            chats: vec![ChatRecord {
-                thread_id: thread,
-                endpoint_id: endpoint.clone(),
-                workspace_id: Some("w1".to_owned()),
-                cwd: "/repo/app".to_owned(),
-                agent: Agent::Claude,
-                adapter: 0,
-                session_id: None,
-                title: Some("Fix bug".to_owned()),
-                run_state: RunState::Working,
-                blocked_reason: None,
-                last_tool: None,
-                auto_continue: true,
-                auto_resume_turn_id: None,
-                auto_resume_count: 0,
-                queued_prompts: Vec::new(),
-                last_boot_id: None,
-                worker_pid: Some(200),
-                archived: false,
-                updated_at: 2,
-            }],
-        };
-        let layout = project_state_snapshot(&snapshot);
-        assert!(layout.connected);
-        assert_eq!(layout.working, 1);
-        assert_eq!(layout.workspaces.len(), 1);
-        let ws = &layout.workspaces[0];
-        assert_eq!(ws.id, "sheprd-ws:w1");
-        assert_eq!(ws.label, "App");
-        assert_eq!(ws.terminals.len(), 1);
-        assert_eq!(ws.terminals[0].panes[0].pane, "sheprd:sheprd-111");
-        assert_eq!(ws.chats.len(), 1);
-        assert_eq!(ws.chats[0].endpoint, endpoint);
-        assert_eq!(ws.chats[0].title, "Fix bug");
-    }
-
-    #[test]
-    fn encodes_phone_and_legacy_terminal_keys_and_bracketed_paste() {
-        let mut emu = sheprd_terminal::Emulator::new(Size::new(80, 24).unwrap(), 100);
-        assert_eq!(
-            emu.encode(&screen::parse_key_event("enter").unwrap()),
-            b"\r"
-        );
-        assert_eq!(
-            emu.encode(&screen::parse_key_event("Enter").unwrap()),
-            b"\r"
-        );
-        assert_eq!(
-            emu.encode(&screen::parse_key_event("ctrl+c").unwrap()),
-            b"\x03"
-        );
-        assert_eq!(
-            emu.encode(&screen::parse_key_event("C-c").unwrap()),
-            b"\x03"
-        );
-        assert_eq!(
-            emu.encode(&screen::parse_key_event("up").unwrap()),
-            b"\x1b[A"
-        );
-        assert_eq!(
-            emu.encode(&screen::parse_key_event("f5").unwrap()),
-            b"\x1b[15~"
-        );
-        assert!(screen::parse_key_event("unknown-key").is_err());
-
-        // Enable bracketed paste mode (?2004h) via live-sanitized scrollback
-        // (preserving ?2004h while stripping DA1 queries) and verify Paste wraps text.
-        let sanitized =
-            sheprd_daemon::scrollback::sanitize_live_scrollback(b"\x1b[c\x1b[?2004hprompt$ ");
-        emu.feed(&sanitized);
-        assert_eq!(
-            emu.encode(&sheprd_backend::ClientPaneInputEvent::Paste(
-                "echo hi\n".to_owned()
-            )),
-            b"\x1b[200~echo hi\n\x1b[201~"
-        );
-        assert!(owns_params(&json!({ "workspace_id": "sheprd-ws:w1" })));
-        assert!(owns_params(&json!({ "tab_id": "sheprd-tab:t1" })));
-        assert!(owns_params(&json!({ "pane_id": "sheprd:sheprd-1" })));
-    }
-
-    #[test]
-    fn emulator_screen_read_honors_scroll_since_and_recent() {
-        let mut emu = sheprd_terminal::Emulator::new(Size::new(40, 4).unwrap(), 100);
-        let mut lines = core::lines::Lines::default();
-        for i in 1..=10 {
-            let line = format!("line-{i}\r\n");
-            lines.pushed(core::screen::feed(&mut emu, line.as_bytes()));
-        }
-        let scrolled = core::screen::read(&mut emu, &json!({"scroll": 3}), &lines);
-        assert_eq!(scrolled["read"]["scroll"], 3);
-        assert!(scrolled["read"]["history"].as_u64().unwrap() >= 3);
-        let recent = core::screen::read(&mut emu, &json!({"source": "recent", "lines": 5}), &lines);
-        assert!(recent["read"]["text"].as_str().unwrap().contains("line-10"));
-    }
-}
+mod tests;

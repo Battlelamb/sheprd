@@ -472,7 +472,7 @@ pub(crate) fn backend_tabs(workspace: &Workspace) -> Option<Vec<String>> {
         .map(|terminal| &terminal.tab)
         .chain(workspace.chats.iter().map(|chat| &chat.tab));
     for tab in listed {
-        if !owns_id(tab) && !tab.starts_with("tmux:") {
+        if !owns_id(tab) && !tab.starts_with("tmux:") && !tab.starts_with("sheprd-tab:") {
             return None;
         }
         if !tabs.contains(tab) {

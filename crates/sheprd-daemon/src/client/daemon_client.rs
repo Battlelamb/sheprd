@@ -142,7 +142,14 @@ impl DaemonClient {
             options.connect_timeout,
         )?;
         let opener: Arc<dyn StreamOpener> = Arc::new(LocalStreamOpener::new(paths));
-        Self::from_stream(stream, opener, options.client, options.rpc_timeout, None)
+        Self::from_stream(
+            stream,
+            opener,
+            options.client,
+            options.connect_timeout,
+            options.rpc_timeout,
+            None,
+        )
     }
 
     /// Connects to a remote `sheprd-acp daemon` over an active `multiplex` v3
@@ -150,7 +157,14 @@ impl DaemonClient {
     pub fn connect_mux_v3(mux: Arc<MuxV3Client>, client: ClientKind) -> Result<Self> {
         let stream = ByteStream::from_mux_stream(mux.stream_zero());
         let opener: Arc<dyn StreamOpener> = Arc::new(MuxStreamOpener::new(Arc::clone(&mux)));
-        Self::from_stream(stream, opener, client, DEFAULT_RPC_TIMEOUT, Some(mux))
+        Self::from_stream(
+            stream,
+            opener,
+            client,
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_RPC_TIMEOUT,
+            Some(mux),
+        )
     }
 
     /// Connects over a pre-opened Stream 0 [`ByteStream`] and custom [`StreamOpener`].
@@ -159,16 +173,25 @@ impl DaemonClient {
         opener: Arc<dyn StreamOpener>,
         client: ClientKind,
     ) -> Result<Self> {
-        Self::from_stream(stream, opener, client, DEFAULT_RPC_TIMEOUT, None)
+        Self::from_stream(
+            stream,
+            opener,
+            client,
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_RPC_TIMEOUT,
+            None,
+        )
     }
 
     fn from_stream(
         stream: ByteStream,
         opener: Arc<dyn StreamOpener>,
         client: ClientKind,
+        handshake_timeout: Duration,
         rpc_timeout: Duration,
         mux: Option<Arc<MuxV3Client>>,
     ) -> Result<Self> {
+        let closer = stream.closer;
         let mut reader = BufReader::new(stream.reader);
         let mut writer = BufWriter::new(stream.writer);
         let hello = ClientFrame::Hello(Hello {
@@ -177,13 +200,46 @@ impl DaemonClient {
             revision: REVISION,
             after_seq: None,
         });
-        write_frame(&mut writer, &hello)?;
-        let welcome = match read_frame::<_, ServerFrame>(&mut reader)? {
-            Some(ServerFrame::Welcome(welcome)) => welcome,
-            Some(_) => return Err(Error::UnexpectedReply),
-            None => return Err(Error::Disconnected),
+        if let Err(err) = write_frame(&mut writer, &hello) {
+            (closer)();
+            return Err(err);
+        }
+
+        // Bound the initial Welcome read with `handshake_timeout`, closing the
+        // stream immediately on timeout so a stalled daemon cannot hang callers.
+        let (welcome_tx, welcome_rx) = bounded(1);
+        let spawn_res = thread::Builder::new()
+            .name("sheprd-daemon-hello".into())
+            .spawn(move || {
+                let res = match read_frame::<_, ServerFrame>(&mut reader) {
+                    Ok(Some(ServerFrame::Welcome(welcome))) => Ok((welcome, reader)),
+                    Ok(Some(_)) => Err(Error::UnexpectedReply),
+                    Ok(None) => Err(Error::Disconnected),
+                    Err(err) => Err(err),
+                };
+                let _ = welcome_tx.send(res);
+            });
+        if let Err(err) = spawn_res {
+            (closer)();
+            return Err(err.into());
+        }
+        let (welcome, mut reader) = match welcome_rx.recv_timeout(handshake_timeout) {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(err)) => {
+                (closer)();
+                return Err(err);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                (closer)();
+                return Err(Error::Timeout);
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                (closer)();
+                return Err(Error::Disconnected);
+            }
         };
         if welcome.version != VERSION {
+            (closer)();
             return Err(Error::UnsupportedProtocolVersion {
                 found: welcome.version,
                 supported: VERSION,
@@ -194,7 +250,7 @@ impl DaemonClient {
             welcome,
             rpc_timeout,
             writer: Mutex::new(writer),
-            closer: stream.closer,
+            closer,
             opener,
             pending: Mutex::new(HashMap::new()),
             subscribers: Mutex::new(HashMap::new()),

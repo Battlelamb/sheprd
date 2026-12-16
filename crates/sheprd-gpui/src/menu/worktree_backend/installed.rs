@@ -21,7 +21,7 @@ impl Installed {
         if host.is_local() {
             return Some(Self {
                 core: Some(crate::bundled::locate(sheprd_core_client::PROGRAM).is_some()),
-                sheprd: crate::bundled::locate("sheprd-acp").is_some(),
+                sheprd: cfg!(unix) && crate::bundled::locate("sheprd-acp").is_some(),
                 t3: sheprd_client::local_path::home_dir()
                     .is_some_and(|home| home.join(".sheprd-t3-token").is_file()),
                 tmux: cfg!(feature = "tmux") && host.has_local("tmux"),

@@ -675,18 +675,19 @@ impl SheprdWindow {
             }
         }
         let scrollback = self.config.herdr_2_scrollback;
-        let wants_sheprd = self.config.terminal_backend == crate::config::TerminalBackend::Sheprd
-            || self.core_terminals.wanted.iter().any(|w| {
-                w.host == Host::Local && w.backend == crate::config::TerminalBackend::Sheprd
-            })
-            || self.core_terminals.tabs.values().any(|shown| {
-                shown.host == Host::Local
-                    && shown
-                        .panes
-                        .terminals()
-                        .into_iter()
-                        .any(TerminalId::is_sheprd)
-            });
+        let wants_sheprd = cfg!(unix)
+            && (self.config.terminal_backend == crate::config::TerminalBackend::Sheprd
+                || self.core_terminals.wanted.iter().any(|w| {
+                    w.host == Host::Local && w.backend == crate::config::TerminalBackend::Sheprd
+                })
+                || self.core_terminals.tabs.values().any(|shown| {
+                    shown.host == Host::Local
+                        && shown
+                            .panes
+                            .terminals()
+                            .into_iter()
+                            .any(TerminalId::is_sheprd)
+                }));
         self.core_terminals.sheprd_hub.set_scrollback(scrollback);
         if wants_sheprd {
             self.core_terminals.sheprd_hub.ensure_connected(scrollback);

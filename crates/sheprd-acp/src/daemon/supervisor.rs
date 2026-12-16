@@ -162,10 +162,19 @@ fn handle_holder_event(daemon: &SharedDaemon, event: HolderEvent) {
                 && !daemon.is_shutting_down()
                 && let Ok(Some(mut record)) = state.store.get_terminal(&id)
                 && !record.closed
-                && record.run_state == RunState::Running
+                && matches!(
+                    record.run_state,
+                    RunState::Running
+                        | RunState::Working
+                        | RunState::Blocked
+                        | RunState::Idle
+                        | RunState::Resuming
+                )
             {
                 record.run_state = RunState::Crashed;
                 record.holder_pid = None;
+                record.foreground = None;
+                record.reporter = None;
                 record.updated_at = now_unix_ms();
                 let _ = state.store.upsert_terminal(&record);
                 let ev = state

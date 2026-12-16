@@ -28,7 +28,7 @@ class RelayTest {
         assumeNotNull(fixture)
         val key = RelayProof.P256KeyPair.generate()
         val publicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(key.compressedPublicBytes)
-        val process = ProcessBuilder(fixture, publicKey).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val process = ProcessBuilder(fixture, publicKey, "close").redirectError(ProcessBuilder.Redirect.INHERIT).start()
         val client = OkHttpClient()
         try {
             val (endpoint, route) = process.inputStream.bufferedReader().readLine().split(' ')
@@ -41,6 +41,7 @@ class RelayTest {
                         var reply: ByteArray? = null
                         while (reply == null) reply = frames.push(session.receive())
                         assertArrayEquals(message, reply)
+                        org.junit.Assert.assertNull(session.receiveOrNull())
                     }
                 }
             }

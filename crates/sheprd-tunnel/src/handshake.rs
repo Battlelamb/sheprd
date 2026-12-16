@@ -11,7 +11,9 @@
 //! It encapsulates to the listener's ML-KEM-768 key and sends the
 //! ciphertext in the first message, already encrypted under `es` and `ss`;
 //! the shared secret is the PSK, mixed in at the end of the second
-//! message. Either X25519 or ML-KEM-768 holding keeps the session closed.
+//! message. Session traffic confidentiality and listener authentication
+//! are hybrid. Dialer authentication uses X25519 alone: the dialer's
+//! ML-KEM key is unused, and its identity in message one is classical.
 //!
 //! **Pairing.** The dialer knows only the listener's X25519 key and
 //! identity fingerprint, from the QR. The PSK comes from the QR's secret,
@@ -23,16 +25,25 @@
 //! listener's identity fingerprint, so a stream cannot be replayed onto
 //! another route or listener. The listener learns the dialer's static key
 //! from the first message and decides, before answering, whether it is
-//! one it accepts ([`Pending`]).
+//! one it accepts ([`Pending`]). The first message is replayable on that
+//! route. Only an authenticated inbound record confirms a live dialer.
+//! Version is bound before decryption: the payload byte checks consistency,
+//! not negotiation; version and key mismatches can both fail authentication.
 
 use crate::{
     Error, PROTOCOL, Result, VERSION,
-    keys::{Identity, Keys, MLKEM_CIPHERTEXT_LEN, X25519_LEN},
+    keys::{Identity, Keys, MLKEM_CIPHERTEXT_LEN, X25519_LEN, validate_x25519},
     record::Transport,
 };
 use hkdf::Hkdf;
 use sha2::Sha256;
 use snow::{Builder, HandshakeState};
+use zeroize::Zeroizing;
+
+// IK: e, encrypted static, encrypted version and optional KEM ciphertext.
+const PAIRING_LEN: usize = 32 + 48 + 17;
+const SESSION_LEN: usize = PAIRING_LEN + MLKEM_CIPHERTEXT_LEN;
+pub(crate) const ANSWER_LEN: usize = 32 + 17;
 
 /// What every prologue starts with.
 const PROLOGUE: &[u8] = b"sheprd-tunnel/v1\0";
@@ -40,7 +51,7 @@ const PROLOGUE: &[u8] = b"sheprd-tunnel/v1\0";
 const PSK_AT: u8 = 2;
 /// The salt that turns a pairing secret into the handshake's PSK.
 const PAIRING_SALT: &[u8] = b"sheprd-tunnel/pairing/v1";
-/// The salt that turns a pairing handshake into the code both screens show.
+/// Domain separator for the optional transcript code.
 const CODE_SALT: &[u8] = b"sheprd-tunnel/pairing-code/v1";
 /// A relay route's length: the SHA-256 of the listener's relay key.
 pub const ROUTE_LEN: usize = 32;
@@ -71,16 +82,15 @@ pub fn prologue(mode: Mode, route: &[u8; ROUTE_LEN], listener: &[u8; 32]) -> Vec
 
 /// The pairing handshake's PSK, from the QR's secret.
 #[must_use]
-pub fn pairing_psk(secret: &[u8; SECRET_LEN]) -> [u8; 32] {
-    let mut psk = [0; 32];
+pub fn pairing_psk(secret: &[u8; SECRET_LEN]) -> Zeroizing<[u8; 32]> {
+    let mut psk = Zeroizing::new([0; 32]);
     // A 32-byte output is always within HKDF-SHA256's limit.
-    let _ = Hkdf::<Sha256>::new(Some(PAIRING_SALT), secret).expand(b"psk", &mut psk);
+    let _ = Hkdf::<Sha256>::new(Some(PAIRING_SALT), secret).expand(b"psk", &mut *psk);
     psk
 }
 
-/// The six-digit code both screens show when pairing, from the finished
-/// handshake's hash: the same on both sides only if no one sat between
-/// them.
+/// Optional six-digit transcript comparison for the shared vectors.
+/// Desktop claims display the daemon's code instead.
 #[must_use]
 pub fn pairing_code(handshake_hash: &[u8]) -> u32 {
     let mut bytes = [0; 4];
@@ -89,26 +99,28 @@ pub fn pairing_code(handshake_hash: &[u8]) -> u32 {
 }
 
 /// What a test fixes that a real handshake draws at random.
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Fixed {
-    pub ephemeral: Option<[u8; 32]>,
-    pub encapsulation: Option<[u8; 32]>,
+#[derive(Default)]
+pub(crate) struct Fixed {
+    #[cfg(test)]
+    pub(crate) ephemeral: Option<[u8; 32]>,
+    #[cfg(test)]
+    pub(crate) encapsulation: Option<[u8; 32]>,
 }
 
 fn builder<'a>(
     local: &'a [u8; X25519_LEN],
     prologue: &'a [u8],
-    fixed: &'a Fixed,
+    _fixed: &'a Fixed,
 ) -> Result<Builder<'a>> {
     let params = PROTOCOL.parse().map_err(Error::Handshake)?;
-    let mut builder = Builder::new(params)
+    let builder = Builder::new(params)
         .local_private_key(local)
         .map_err(Error::Handshake)?
         .prologue(prologue)
         .map_err(Error::Handshake)?;
-    if let Some(ephemeral) = &fixed.ephemeral {
-        builder = builder.fixed_ephemeral_key_for_testing_only(ephemeral);
+    #[cfg(test)]
+    if let Some(ephemeral) = &_fixed.ephemeral {
+        return Ok(builder.fixed_ephemeral_key_for_testing_only(ephemeral));
     }
     Ok(builder)
 }
@@ -127,35 +139,33 @@ impl Initiator {
         listener: &Identity,
         route: &[u8; ROUTE_LEN],
     ) -> Result<(Self, Vec<u8>)> {
-        let mut randomness = [0; 32];
-        getrandom::fill(&mut randomness).map_err(Error::Random)?;
-        let fixed = Fixed {
-            encapsulation: Some(randomness),
-            ..Fixed::default()
-        };
-        Self::session_fixed(local, listener, route, &fixed)
+        Self::session_fixed(local, listener, route, &Fixed::default())
     }
 
-    #[doc(hidden)]
-    pub fn session_fixed(
+    pub(crate) fn session_fixed(
         local: &Keys,
         listener: &Identity,
         route: &[u8; ROUTE_LEN],
         fixed: &Fixed,
     ) -> Result<(Self, Vec<u8>)> {
-        let randomness = fixed.encapsulation.ok_or(Error::Malformed)?;
+        let mut randomness = Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *randomness).map_err(Error::Random)?;
+        #[cfg(test)]
+        if let Some(value) = fixed.encapsulation {
+            *randomness = value;
+        }
         let (ciphertext, shared) = listener.encapsulate(&randomness)?;
         let prologue = prologue(Mode::Session, route, &listener.fingerprint());
         let secret = local.x25519_secret();
         let remote = listener.x25519();
-        let mut state = builder(&secret, &prologue, fixed)?
+        let mut state = builder(secret, &prologue, fixed)?
             .remote_public_key(&remote)
             .map_err(Error::Handshake)?
             .build_initiator()
             .map_err(Error::Handshake)?;
         // Known before the second message, which mixes it in.
         state
-            .set_psk(usize::from(PSK_AT), &shared)
+            .set_psk(usize::from(PSK_AT), &shared[..])
             .map_err(Error::Handshake)?;
         let payload = [&[VERSION][..], &ciphertext].concat();
         let message = write(&mut state, &payload)?;
@@ -180,18 +190,18 @@ impl Initiator {
         )
     }
 
-    #[doc(hidden)]
-    pub fn pairing_fixed(
+    pub(crate) fn pairing_fixed(
         local: &Keys,
         (listener_x25519, listener_fingerprint): (&[u8; X25519_LEN], &[u8; 32]),
         route: &[u8; ROUTE_LEN],
         secret: &[u8; SECRET_LEN],
         fixed: &Fixed,
     ) -> Result<(Self, Vec<u8>)> {
+        validate_x25519(listener_x25519)?;
         let prologue = prologue(Mode::Pairing, route, listener_fingerprint);
         let psk = pairing_psk(secret);
         let local_secret = local.x25519_secret();
-        let mut state = builder(&local_secret, &prologue, fixed)?
+        let mut state = builder(local_secret, &prologue, fixed)?
             .remote_public_key(listener_x25519)
             .map_err(Error::Handshake)?
             .psk(PSK_AT, &psk)
@@ -205,7 +215,7 @@ impl Initiator {
     /// Reads the listener's answer: the tunnel, and the handshake's hash
     /// (for [`pairing_code`]).
     pub fn finish(mut self, answer: &[u8]) -> Result<(Transport, [u8; 32])> {
-        let payload = read(&mut self.state, answer)?;
+        let payload = read(&mut self.state, answer, ANSWER_LEN)?;
         if payload != [VERSION] {
             return Err(Error::Malformed);
         }
@@ -215,29 +225,29 @@ impl Initiator {
 
 /// The listener's side, before the first message.
 #[derive(Debug)]
-pub struct Responder {
+pub struct Responder<'a> {
+    local: &'a Keys,
     mode: Mode,
     state: HandshakeState,
 }
 
-impl Responder {
+impl<'a> Responder<'a> {
     /// Takes a paired device's session on `route`.
-    pub fn session(local: &Keys, route: &[u8; ROUTE_LEN]) -> Result<Self> {
+    pub fn session(local: &'a Keys, route: &[u8; ROUTE_LEN]) -> Result<Self> {
         Self::new(local, Mode::Session, route, None, &Fixed::default())
     }
 
     /// Takes a pairing dial on `route`, for the QR showing `secret`.
     pub fn pairing(
-        local: &Keys,
+        local: &'a Keys,
         route: &[u8; ROUTE_LEN],
         secret: &[u8; SECRET_LEN],
     ) -> Result<Self> {
         Self::new(local, Mode::Pairing, route, Some(secret), &Fixed::default())
     }
 
-    #[doc(hidden)]
-    pub fn new(
-        local: &Keys,
+    pub(crate) fn new(
+        local: &'a Keys,
         mode: Mode,
         route: &[u8; ROUTE_LEN],
         secret: Option<&[u8; SECRET_LEN]>,
@@ -246,43 +256,45 @@ impl Responder {
         let prologue = prologue(mode, route, &local.identity().fingerprint());
         let local_secret = local.x25519_secret();
         let psk = secret.map(pairing_psk);
-        let mut builder = builder(&local_secret, &prologue, fixed)?;
+        let mut builder = builder(local_secret, &prologue, fixed)?;
         if let Some(psk) = &psk {
             builder = builder.psk(PSK_AT, psk).map_err(Error::Handshake)?;
         }
         let state = builder.build_responder().map_err(Error::Handshake)?;
-        Ok(Self { mode, state })
+        Ok(Self { local, mode, state })
     }
 
-    /// Reads the dialer's first message. `local` must be the keys this
-    /// responder was made with: a session's PSK is in the ML-KEM
-    /// ciphertext only they open.
-    pub fn read(mut self, local: &Keys, first: &[u8]) -> Result<Pending> {
-        let payload = read(&mut self.state, first)?;
+    pub(crate) fn first_len(&self) -> usize {
+        match self.mode {
+            Mode::Session => SESSION_LEN,
+            Mode::Pairing => PAIRING_LEN,
+        }
+    }
+
+    /// Reads the first message. Decapsulation waits until authorization.
+    pub fn read(mut self, first: &[u8]) -> Result<Pending<'a>> {
+        let expected = self.first_len();
+        let payload = read(&mut self.state, first, expected)?;
         let (version, rest) = payload.split_first().ok_or(Error::Malformed)?;
         if *version != VERSION {
             return Err(Error::Malformed);
         }
-        match self.mode {
-            Mode::Session => {
-                if rest.len() != MLKEM_CIPHERTEXT_LEN {
-                    return Err(Error::Malformed);
-                }
-                let shared = local.decapsulate(rest)?;
-                self.state
-                    .set_psk(usize::from(PSK_AT), &shared)
-                    .map_err(Error::Handshake)?;
+        let kem = match self.mode {
+            Mode::Session if rest.len() == MLKEM_CIPHERTEXT_LEN => {
+                Some((self.local, rest.to_vec()))
             }
-            Mode::Pairing if !rest.is_empty() => return Err(Error::Malformed),
-            Mode::Pairing => {}
-        }
+            Mode::Pairing if rest.is_empty() => None,
+            _ => return Err(Error::Malformed),
+        };
         let mut remote = [0; X25519_LEN];
         let given = self.state.get_remote_static().ok_or(Error::Malformed)?;
         if given.len() != X25519_LEN {
             return Err(Error::Malformed);
         }
         remote.copy_from_slice(given);
+        validate_x25519(&remote)?;
         Ok(Pending {
+            kem,
             remote,
             state: self.state,
         })
@@ -293,21 +305,30 @@ impl Responder {
 /// against its paired devices, then [`Pending::accept`]s, or drops it, which
 /// sends nothing and so reveals nothing.
 #[derive(Debug)]
-pub struct Pending {
+pub struct Pending<'a> {
+    kem: Option<(&'a Keys, Vec<u8>)>,
     remote: [u8; X25519_LEN],
     state: HandshakeState,
 }
 
-impl Pending {
-    /// The dialer's static X25519 key, proven by the first message.
+impl Pending<'_> {
+    /// Static X25519 key in the first message, for an allowlist check only.
+    /// This message can be replayed and proves neither liveness nor PSK knowledge.
     #[must_use]
     pub fn remote(&self) -> [u8; X25519_LEN] {
         self.remote
     }
 
-    /// Answers: the second message to send, the tunnel, and the
-    /// handshake's hash (for [`pairing_code`]).
+    /// Answers with message two, an unconfirmed transport and transcript hash.
+    /// Do not act on the peer's identity or complete pairing until you have
+    /// opened application data from it under this transport's fresh keys.
     pub fn accept(mut self) -> Result<(Vec<u8>, Transport, [u8; 32])> {
+        if let Some((local, ciphertext)) = self.kem {
+            let shared = local.decapsulate(&ciphertext)?;
+            self.state
+                .set_psk(usize::from(PSK_AT), &shared[..])
+                .map_err(Error::Handshake)?;
+        }
         let message = write(&mut self.state, &[VERSION])?;
         let (transport, hash) = transport(self.state)?;
         Ok((message, transport, hash))
@@ -315,7 +336,7 @@ impl Pending {
 }
 
 fn write(state: &mut HandshakeState, payload: &[u8]) -> Result<Vec<u8>> {
-    let mut message = vec![0; crate::MAX_MESSAGE];
+    let mut message = vec![0; SESSION_LEN];
     let length = state
         .write_message(payload, &mut message)
         .map_err(Error::Handshake)?;
@@ -323,8 +344,13 @@ fn write(state: &mut HandshakeState, payload: &[u8]) -> Result<Vec<u8>> {
     Ok(message)
 }
 
-fn read(state: &mut HandshakeState, message: &[u8]) -> Result<Vec<u8>> {
-    let mut payload = vec![0; crate::MAX_MESSAGE];
+fn read(state: &mut HandshakeState, message: &[u8], expected: usize) -> Result<Vec<u8>> {
+    if message.len() != expected {
+        return Err(Error::Malformed);
+    }
+    // Both IK messages start with the sender's ephemeral public key.
+    validate_x25519(message.first_chunk().ok_or(Error::Malformed)?)?;
+    let mut payload = vec![0; expected];
     let length = state
         .read_message(message, &mut payload)
         .map_err(Error::Handshake)?;

@@ -125,7 +125,7 @@ async fn page(
             itms_services(&format!("{base}/manifest.plist?{}", app.query())),
             "Install",
             "iOS",
-            "Confirm Install in the alert, then check your Home Screen. Switching from TestFlight? Delete Sheprd first — your pairings stay in Keychain.",
+            "Confirm Install in the alert, then check your Home Screen.",
         ),
         Platform::Android => (
             format!("{base}/app.apk?{}", app.query()),
@@ -197,15 +197,6 @@ main {{
   box-shadow: var(--shadow);
   text-align: center;
 }}
-.icon {{
-  width: 80px;
-  height: 80px;
-  margin: 0 auto 1.15rem;
-  border-radius: 20px;
-  overflow: hidden;
-  box-shadow: 0 8px 20px rgba(214, 95, 42, .28);
-}}
-.icon svg {{ display: block; width: 100%; height: 100%; }}
 h1 {{
   font-size: 1.65rem;
   font-weight: 700;
@@ -273,19 +264,7 @@ a.install:active {{
 </head>
 <body>
 <main>
-<div class="icon" aria-hidden="true">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-<defs><linearGradient id="g" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#f39a5a"/><stop offset="1" stop-color="#d65f2a"/></linearGradient></defs>
-<rect width="100" height="100" fill="url(#g)"/>
-<g fill="#fff8f0">
-<path d="M50 50 C60 50 70 60 72 68 C74 76 68 80 61 79 C56 78 54 76 50 76 C46 76 44 78 39 79 C32 80 26 76 28 68 C30 60 40 50 50 50Z"/>
-<ellipse cx="27" cy="45" rx="7" ry="9" transform="rotate(-25 27 45)"/>
-<ellipse cx="41" cy="31" rx="7" ry="10" transform="rotate(-8 41 31)"/>
-<ellipse cx="59" cy="31" rx="7" ry="10" transform="rotate(8 59 31)"/>
-<ellipse cx="73" cy="45" rx="7" ry="9" transform="rotate(25 73 45)"/>
-</g>
-</svg>
-</div>
+<p>This relay does not verify the app or its publisher. Install only from a source you trust.</p>
 <h1>{title}</h1>
 <p class="meta"><span>Version {version}</span><span class="pill">{platform_label}</span></p>
 <p class="bundle">{bundle}</p>

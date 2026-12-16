@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from relay_dist import IMAGE, ROOT, VERSION, build
-from relay_release import REPO, SIGNER, check_ref, release, tags_to_create, verify_image
+from relay_release import REPO, SIGNER, check_ref, promote_image, release, tags_to_create, verify_image
 
 DIGEST = 'sha256:' + 'a' * 64
 SHA = 'b' * 40
@@ -20,6 +20,18 @@ DEPLOY = ROOT / 'deploy/relay'
 
 
 class Promotion(unittest.TestCase):
+    @patch('relay_release.manifest', return_value={'digest': 'different'})
+    @patch('relay_release.subprocess.run')
+    def test_changed_manifest_never_reaches_a_release_tag(self, run, _manifest):
+        with self.assertRaises(SystemExit):
+            promote_image([VERSION], DIGEST)
+        run.assert_called_once()
+        self.assertTrue(run.call_args.args[0][-2].startswith(IMAGE + ':staging-'))
+
+    def test_image_aliases_follow_signing(self):
+        workflow = (ROOT / '.github/workflows/relay-image.yml').read_text()
+        self.assertLess(workflow.index('cosign sign --yes'), workflow.index('--tag "$IMAGE:latest"'))
+
     def test_lightweight_tag_for_exact_commit(self):
         tag = 'relay-v' + VERSION
         ref = {'type': 'commit', 'sha': SHA}

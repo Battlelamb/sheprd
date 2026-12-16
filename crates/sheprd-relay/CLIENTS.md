@@ -12,6 +12,12 @@ supports both roles over WebSockets and QUIC. Sessions are byte streams:
 frames may be split or coalesced. Handle EOF, refusal, cancellation and
 reconnection in the application. **Run an authenticated encryption protocol
 inside the stream.** Never send sensitive plaintext; TLS ends at the relay.
+Treat WebSocket 4000 as EOF after queued data, not proof of completeness.
+The Rust WebSocket session exposes `close_code()`; `shutdown()` ends both
+directions and discards remaining incoming data. Read first if it matters.
+Check `/v1/info`'s optional `max_frame`; Kotlin and TypeScript receive at
+most 64 KiB per frame even when the relay allows more. Keep peer writes
+below both limits. Use Rust `default-features = false` for client builds.
 Read the [protocol](PROTOCOL.md) and [interoperability vectors](vectors/).
 
 ## Rust: encrypted round trip
@@ -94,11 +100,14 @@ RelaySession.dial(client, endpoint, route, key).use { session ->
 
 Use `org.sheprd.relay.*` and a dedicated OkHttp client without application
 cookies, logging or interceptors. `route` is the paired base64url string.
-The caller owns OkHttp and cancels or closes the session when finished.
+Configure OkHttp's `pingInterval` below the idle timeout, e.g. 25 seconds.
+`receiveOrNull()` returns null at EOF; `receive()` throws `EOFException`.
+The callback waits when its queue fills. Close the session on cancellation
+to release it. The caller owns OkHttp.
 
 ## Interoperability checks
 
-From the monorepo root, build the test-only Rust peer and point both suites
+From the monorepo root, build the test-only Rust peer and point the suites
 at it. The fixture binds only loopback, accepts one named key and echoes a
 single framed test payload, not production traffic.
 
@@ -106,6 +115,8 @@ single framed test payload, not production traffic.
 cargo build --locked -p sheprd-relay --no-default-features --features client-ws,testing --example local_relay
 export RELAY_FIXTURE="$PWD/target/debug/examples/local_relay"
 node --test crates/sheprd-relay/typescript/test.mjs
+# On macOS:
+swift test --package-path crates/sheprd-relay/swift
 # With the clients archive unpacked in target/relay-clients:
 android/gradlew -p target/relay-clients/kotlin test
 ```

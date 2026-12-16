@@ -5,6 +5,7 @@ import java.io.IOException
 import java.net.URI
 import java.util.Base64
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -30,8 +31,13 @@ class RelaySession private constructor(
 
     class Refused(val status: String) : IOException("Relay refused the dial")
 
-    suspend fun receive(): ByteArray {
-        val frame = frames.receive()
+    /** Existing callers get EOFException at end of stream. */
+    suspend fun receive(): ByteArray = receiveOrNull() ?: throw java.io.EOFException()
+
+    suspend fun receiveOrNull(): ByteArray? {
+        val result = frames.receiveCatching()
+        result.exceptionOrNull()?.let { throw it }
+        val frame = result.getOrNull() ?: return null
         if (frame !is Frame.Data) {
             close()
             throw IOException("Expected binary relay data")
@@ -89,10 +95,11 @@ class RelaySession private constructor(
                     if (text.length > 4096 || !frames.trySend(Frame.Control(text)).isSuccess) webSocket.cancel()
                 }
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                    if (bytes.size > 65536 || !frames.trySend(Frame.Data(bytes)).isSuccess) webSocket.cancel()
+                    if (bytes.size > 65536 || !frames.trySendBlocking(Frame.Data(bytes)).isSuccess) webSocket.cancel()
                 }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    frames.close(IOException("Relay closed ($code)"))
+                    if (code == 4000 || code == 1000) frames.close()
+                    else frames.close(IOException("Relay closed ($code)"))
                     webSocket.close(1000, null)
                 }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -112,6 +119,7 @@ class RelaySession private constructor(
                 }
                 return session
             } catch (failure: Throwable) {
+                frames.cancel()
                 socket.cancel()
                 throw failure
             }

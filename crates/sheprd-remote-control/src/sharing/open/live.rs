@@ -60,7 +60,9 @@ impl Connection {
             if read == 0 {
                 return Err(Error::Closed);
             }
-            self.decoder.push(&buffer[..read]);
+            self.decoder
+                .push(&buffer[..read])
+                .map_err(|_| Error::Limit)?;
         }
     }
 

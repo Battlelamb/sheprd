@@ -64,7 +64,7 @@ public actor RelayConnection {
             @unknown default: throw RelayDialError.protocolViolation
             }
         } catch {
-            if closed || socket.closeCode == .normalClosure { return nil }
+            if closed || socket.closeCode == .normalClosure || socket.closeCode.rawValue == RelayCloseCode.peerGone.rawValue { return nil }
             throw Self.mapped(error, socket: socket)
         }
     }

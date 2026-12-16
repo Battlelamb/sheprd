@@ -21,11 +21,12 @@ use tokio::{
 };
 
 /// A stand-in SSH server that greets each connection, then echoes.
-async fn ssh_server() -> SocketAddr {
+async fn ssh_server(connected: Arc<std::sync::atomic::AtomicBool>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
+            connected.store(true, std::sync::atomic::Ordering::Release);
             tokio::spawn(async move {
                 socket.write_all(b"SSH-2.0-test\r\n").await.unwrap();
                 let mut buffer = [0; 1024];
@@ -46,6 +47,7 @@ pub(super) struct Other {
     pub(super) dir: tempfile::TempDir,
     pub(super) pairing: crate::control::PairingId,
     pub(super) state: Shared,
+    connected: Arc<std::sync::atomic::AtomicBool>,
     _stop: watch::Sender<bool>,
 }
 
@@ -63,7 +65,8 @@ pub(super) async fn other() -> Other {
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBERERERERERERERERERERERERERERERERERERERERER root@other\n",
     )
     .unwrap();
-    let server = ssh_server().await;
+    let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server = ssh_server(connected.clone()).await;
     state.auth().set_ssh_access(SshAccess {
         host_key_dir,
         keys: AuthorizedKeys::at(dir.path().join("authorized_keys")),
@@ -86,6 +89,7 @@ pub(super) async fn other() -> Other {
         dir,
         pairing,
         state,
+        connected,
         _stop: stop,
     }
 }
@@ -198,16 +202,33 @@ async fn a_nearby_desktop_off_the_network_pairs_and_reaches_ssh_through_a_relay(
         "{} ssh-ed25519 ",
         sheprd_client::relay_host::host_name(&id)
     )));
+    // Pairing itself probes whether SSH is listening. Count only new connections.
+    other
+        .connected
+        .store(false, std::sync::atomic::Ordering::Release);
+    let last_seen = || other.state.auth().devices().records()[0].last_seen_ms;
+    let before = last_seen();
     let (_connection, mut tunnel) =
         connect::open(here.path(), &sheprd_client::relay_host::host_name(&id))
             .await
             .unwrap();
+    // An unanswered handshake must neither refresh idle expiry nor reach SSH.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(last_seen(), before);
+    assert!(!other.connected.load(std::sync::atomic::Ordering::Acquire));
+    tunnel.io.write_all(b"SSH-2.0-desktop\r\n").await.unwrap();
     let mut greeting = [0; 14];
     tokio::time::timeout(Duration::from_secs(5), tunnel.io.read_exact(&mut greeting))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(&greeting, b"SSH-2.0-test\r\n");
+
+    assert!(other.connected.load(std::sync::atomic::Ordering::Acquire));
+    assert_ne!(last_seen(), before);
+    let mut echo = [0; 17];
+    tunnel.io.read_exact(&mut echo).await.unwrap();
+    assert_eq!(&echo, b"SSH-2.0-desktop\r\n");
 
     // Revoked, its line is gone, and its open session ends here even
     // though the relay was never told to drop its dial key.

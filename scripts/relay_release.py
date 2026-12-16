@@ -63,6 +63,16 @@ def tags_to_create(tags, digest):
         yield minor
 
 
+def promote_image(names, digest):
+    if not names:
+        return
+    source = f'{IMAGE}@{digest}'
+    scratch = f'{IMAGE}:staging-{digest.split(":")[1]}'
+    for dest in [scratch, *(f'{IMAGE}:{name}' for name in names)]:
+        subprocess.run(['docker', 'buildx', 'imagetools', 'create', '--tag', dest, source], check=True)
+        require(manifest(dest)['digest'] == digest, 'Image promotion changed the manifest')
+
+
 def registry_checksum():
     request = urllib.request.Request('https://index.crates.io/sh/ep/sheprd-relay',
                                      headers={'User-Agent': f'Sheprd Relay (https://github.com/{REPO})'})
@@ -136,10 +146,7 @@ cosign verify --certificate-identity {SIGNER} --certificate-oidc-issuer {ISSUER}
                        env={**os.environ, 'CARGO_REGISTRY_TOKEN': token}, check=True)
         recorded = registry_checksum()
     require(recorded == crate_hash, 'Check registry propagation or existing crate checksum before retrying')
-    for name in promote:
-        dest = f'{IMAGE}:{name}'
-        subprocess.run(['docker', 'buildx', 'imagetools', 'create', '--tag', dest, f'{IMAGE}@{digest}'], check=True)
-        require(manifest(dest)['digest'] == digest, 'Image promotion changed the manifest')
+    promote_image(promote, digest)
     if not existing:
         subprocess.run(['gh', 'release', 'create', tag, '--draft', '--verify-tag', '--title', f'Sheprd Relay {VERSION}',
                         '--notes', notes], check=True)

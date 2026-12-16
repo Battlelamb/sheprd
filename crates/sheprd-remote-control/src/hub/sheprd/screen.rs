@@ -22,7 +22,7 @@ use sheprd_backend::{ClientPaneInputEvent, Size, TerminalId};
 use sheprd_daemon::{
     client::DaemonClient,
     holder_protocol::{
-        DaemonToHolder, HolderToDaemon, MAX_FRAME_SIZE, read_from_holder, read_hello,
+        DaemonToHolder, HolderHello, HolderToDaemon, MAX_FRAME_SIZE, read_from_holder, read_hello,
         write_to_holder,
     },
     scrollback::sanitize_live_scrollback,
@@ -70,24 +70,25 @@ impl SheprdScreen {
         let mut writer = BufWriter::new(stream.writer);
         let closer = stream.closer;
 
-        let hello = read_hello(&mut reader)
-            .map_err(Error::from)?
-            .ok_or(Error::NotConnected)?;
-        let size = Size::new(hello.cols, hello.rows)
-            .or_else(|_| Size::new(80, 24))
-            .map_err(|_| Error::Response)?;
-
-        write_to_holder(
-            &mut writer,
-            &DaemonToHolder::ReadScrollback {
-                max_bytes: INITIAL_SCROLLBACK_BYTES,
-            },
-        )?;
-
+        let (hello_tx, hello_rx) = sync_channel::<std::result::Result<HolderHello, Error>>(1);
         let (tx, rx) = sync_channel::<ReaderMsg>(READER_QUEUE);
-        thread::Builder::new()
+        if thread::Builder::new()
             .name(format!("sheprd-rc-screen-{}", id.as_str()))
             .spawn(move || {
+                let hello = match read_hello(&mut reader) {
+                    Ok(Some(hello)) => hello,
+                    Ok(None) => {
+                        let _ = hello_tx.send(Err(Error::NotConnected));
+                        return;
+                    }
+                    Err(err) => {
+                        let _ = hello_tx.send(Err(Error::from(err)));
+                        return;
+                    }
+                };
+                if hello_tx.send(Ok(hello)).is_err() {
+                    return;
+                }
                 loop {
                     match read_from_holder(&mut reader) {
                         Ok(Some(HolderToDaemon::ScrollbackChunk { bytes, eof, .. })) => {
@@ -108,7 +109,46 @@ impl SheprdScreen {
                     }
                 }
             })
-            .map_err(|_| Error::NotConnected)?;
+            .is_err()
+        {
+            (closer)();
+            return Err(Error::NotConnected);
+        }
+
+        // Bound the initial HolderHello read and close the stream on timeout so
+        // a silent holder never stalls a phone screen request indefinitely.
+        let hello = match hello_rx.recv_timeout(client.connect_timeout()) {
+            Ok(Ok(hello)) => hello,
+            Ok(Err(err)) => {
+                (closer)();
+                return Err(err);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                (closer)();
+                return Err(Error::from(sheprd_daemon::Error::Timeout));
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                (closer)();
+                return Err(Error::NotConnected);
+            }
+        };
+        let size = match Size::new(hello.cols, hello.rows).or_else(|_| Size::new(80, 24)) {
+            Ok(size) => size,
+            Err(_) => {
+                (closer)();
+                return Err(Error::Response);
+            }
+        };
+
+        if let Err(err) = write_to_holder(
+            &mut writer,
+            &DaemonToHolder::ReadScrollback {
+                max_bytes: INITIAL_SCROLLBACK_BYTES,
+            },
+        ) {
+            (closer)();
+            return Err(err.into());
+        }
 
         let mut screen = Self {
             emulator: Emulator::new(size, HISTORY),

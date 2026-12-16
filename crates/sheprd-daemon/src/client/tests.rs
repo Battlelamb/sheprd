@@ -803,3 +803,48 @@ fn welcome_handshake_times_out_on_stalled_daemon() {
     );
     let _ = server.join();
 }
+
+#[test]
+fn attach_times_out_on_stalled_holder_hello() {
+    let dir = short_tempdir();
+    let paths = DaemonPaths::from_root(dir.path().join("d"));
+    let _daemon = spawn_fake_daemon(paths.clone(), Vec::new());
+
+    let stalled_id = TerminalId::new("sheprd-stalled").unwrap();
+    let pty_socket = paths.pty_socket_path(&stalled_id).unwrap();
+    let holder_listener = Listener::bind(&pty_socket).unwrap();
+    let holder = thread::spawn(move || {
+        // Accept the attach stream and intentionally never send HolderHello.
+        if let Ok(conn) = holder_listener.accept() {
+            thread::sleep(Duration::from_millis(400));
+            drop(conn);
+        }
+    });
+
+    let client = DaemonClient::connect_local(
+        paths,
+        ConnectOptions {
+            client: ClientKind::Gui,
+            auto_start: false,
+            connect_timeout: Duration::from_millis(80),
+            ..ConnectOptions::default()
+        },
+    )
+    .unwrap();
+    let backend = SheprdBackend::new(client, 100);
+
+    let started = Instant::now();
+    let err = backend
+        .attach(&stalled_id, Size::new(80, 24).unwrap(), Role::Active)
+        .err()
+        .expect("silent holder must time out during HolderHello");
+    assert!(
+        matches!(err, crate::Error::Timeout),
+        "expected Timeout error, got {err:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "attach should fail promptly after connect_timeout"
+    );
+    let _ = holder.join();
+}

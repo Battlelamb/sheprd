@@ -18,7 +18,7 @@ use crate::{
     Error, Result,
     client::daemon_client::DaemonClient,
     holder_protocol::{
-        DaemonToHolder, HolderToDaemon, MAX_FRAME_SIZE, read_from_holder, read_hello,
+        DaemonToHolder, HolderHello, HolderToDaemon, MAX_FRAME_SIZE, read_from_holder, read_hello,
         write_to_holder,
     },
     scrollback::sanitize_live_scrollback,
@@ -78,47 +78,27 @@ impl SheprdTerminal {
         let mut writer = BufWriter::new(stream.writer);
         let closer = stream.closer;
 
-        let hello = read_hello(&mut reader)?.ok_or(Error::Disconnected)?;
-
-        let emulated = match role {
-            Role::Active => size,
-            Role::Observer => Size::new(hello.cols, hello.rows).unwrap_or(size),
-        };
-        let emulator = match role {
-            Role::Active => Emulator::new(emulated, scrollback)
-                .answering_graphics()
-                .answering_status(),
-            Role::Observer => Emulator::new(emulated, scrollback),
-        };
-
-        // Request initial scrollback replay from the holder's rotating ring-log.
-        write_to_holder(
-            &mut writer,
-            &DaemonToHolder::ReadScrollback {
-                max_bytes: INITIAL_SCROLLBACK_BYTES,
-            },
-        )?;
-        if role == Role::Active {
-            // Keep the daemon's recorded terminal dimensions current so
-            // observer mirrors never revert back to the initial spawn size.
-            let _ = client.resize_terminal(id, size.cols(), size.rows());
-            write_to_holder(
-                &mut writer,
-                &DaemonToHolder::Resize {
-                    cols: size.cols(),
-                    rows: size.rows(),
-                    pixel_w: 0,
-                    pixel_h: 0,
-                },
-            )?;
-        }
-
+        let (hello_tx, hello_rx) = bounded::<Result<HolderHello>>(1);
         let (tx, rx) = bounded::<ReaderMsg>(READER_QUEUE);
         let wake = tx.clone();
         let reader_tx = tx.clone();
-        thread::Builder::new()
+        if let Err(err) = thread::Builder::new()
             .name(format!("sheprd-term-{}", id.as_str()))
             .spawn(move || {
+                let hello = match read_hello(&mut reader) {
+                    Ok(Some(hello)) => hello,
+                    Ok(None) => {
+                        let _ = hello_tx.send(Err(Error::Disconnected));
+                        return;
+                    }
+                    Err(err) => {
+                        let _ = hello_tx.send(Err(err));
+                        return;
+                    }
+                };
+                if hello_tx.send(Ok(hello)).is_err() {
+                    return;
+                }
                 loop {
                     match read_from_holder(&mut reader) {
                         Ok(Some(HolderToDaemon::Output { bytes, .. })) => {
@@ -145,7 +125,69 @@ impl SheprdTerminal {
                         }
                     }
                 }
-            })?;
+            })
+        {
+            (closer)();
+            return Err(err.into());
+        }
+
+        // Bound the initial HolderHello read so a silent/wedged holder never
+        // hangs desktop attach workers indefinitely; closing the stream unblocks
+        // the reader thread immediately.
+        let hello = match hello_rx.recv_timeout(client.connect_timeout()) {
+            Ok(Ok(hello)) => hello,
+            Ok(Err(err)) => {
+                (closer)();
+                return Err(err);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                (closer)();
+                return Err(Error::Timeout);
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                (closer)();
+                return Err(Error::Disconnected);
+            }
+        };
+
+        let emulated = match role {
+            Role::Active => size,
+            Role::Observer => Size::new(hello.cols, hello.rows).unwrap_or(size),
+        };
+        let emulator = match role {
+            Role::Active => Emulator::new(emulated, scrollback)
+                .answering_graphics()
+                .answering_status(),
+            Role::Observer => Emulator::new(emulated, scrollback),
+        };
+
+        // Request initial scrollback replay from the holder's rotating ring-log.
+        if let Err(err) = write_to_holder(
+            &mut writer,
+            &DaemonToHolder::ReadScrollback {
+                max_bytes: INITIAL_SCROLLBACK_BYTES,
+            },
+        ) {
+            (closer)();
+            return Err(err);
+        }
+        if role == Role::Active {
+            // Keep the daemon's recorded terminal dimensions current so
+            // observer mirrors never revert back to the initial spawn size.
+            let _ = client.resize_terminal(id, size.cols(), size.rows());
+            if let Err(err) = write_to_holder(
+                &mut writer,
+                &DaemonToHolder::Resize {
+                    cols: size.cols(),
+                    rows: size.rows(),
+                    pixel_w: 0,
+                    pixel_h: 0,
+                },
+            ) {
+                (closer)();
+                return Err(err);
+            }
+        }
 
         Ok(Self {
             writer: Mutex::new(writer),

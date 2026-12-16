@@ -101,6 +101,7 @@ struct SubscriberSlot {
 
 struct Inner {
     welcome: Welcome,
+    connect_timeout: Duration,
     rpc_timeout: Duration,
     writer: Mutex<BufWriter<Box<dyn Write + Send>>>,
     closer: Arc<dyn Fn() + Send + Sync>,
@@ -248,6 +249,7 @@ impl DaemonClient {
 
         let inner = Arc::new(Inner {
             welcome,
+            connect_timeout: handshake_timeout,
             rpc_timeout,
             writer: Mutex::new(writer),
             closer,
@@ -325,6 +327,10 @@ impl DaemonClient {
 
     pub fn welcome(&self) -> &Welcome {
         &self.inner.welcome
+    }
+
+    pub fn connect_timeout(&self) -> Duration {
+        self.inner.connect_timeout
     }
 
     pub fn is_connected(&self) -> bool {

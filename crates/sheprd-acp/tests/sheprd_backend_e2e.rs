@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::{
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -16,12 +16,13 @@ use sheprd_backend::{
     Terminal, TerminalBackend, WatchBackend,
 };
 use sheprd_chat_protocol::ClientKind;
+use sheprd_client::new_command;
 use sheprd_daemon::{
     client::{CHAT_MUX_VERSION_ENV, ConnectOptions, DaemonClient, MuxV3Client, SheprdBackend},
     paths::DaemonPaths,
     protocol::{Edit, Workspace},
 };
-use tempfile::tempdir;
+use tempfile::TempDir;
 
 struct DaemonGuard(Child);
 
@@ -34,7 +35,7 @@ impl Drop for DaemonGuard {
 
 fn spawn_real_daemon(paths: &DaemonPaths) -> DaemonGuard {
     let bin = env!("CARGO_BIN_EXE_sheprd-acp");
-    let child = Command::new(bin)
+    let child = new_command(bin)
         .args(["daemon", "serve", "--state-dir"])
         .arg(paths.root())
         .arg("--no-auto-continue")
@@ -46,9 +47,16 @@ fn spawn_real_daemon(paths: &DaemonPaths) -> DaemonGuard {
     DaemonGuard(child)
 }
 
+fn short_tempdir() -> TempDir {
+    tempfile::Builder::new()
+        .prefix("sd")
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
 #[test]
 fn real_daemon_local_and_multiplex_v3_roundtrip() {
-    let dir = tempdir().unwrap();
+    let dir = short_tempdir();
     let paths = DaemonPaths::from_root(dir.path().join("d"));
     let _daemon = spawn_real_daemon(&paths);
 
@@ -135,7 +143,7 @@ fn real_daemon_local_and_multiplex_v3_roundtrip() {
     drop(term);
 
     // 4. Connect to the SAME daemon via `sheprd-acp multiplex` v3 (`SHEPRD_CHAT_MUX_VERSION=3`).
-    let mut mux_cmd = Command::new(env!("CARGO_BIN_EXE_sheprd-acp"));
+    let mut mux_cmd = new_command(env!("CARGO_BIN_EXE_sheprd-acp"));
     mux_cmd
         .arg("multiplex")
         .env(CHAT_MUX_VERSION_ENV, "3")

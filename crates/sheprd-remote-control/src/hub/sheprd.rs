@@ -186,12 +186,12 @@ pub(super) fn project_state_snapshot(snapshot: &StateSnapshot) -> Layout {
     let mut unlisted_idx: Option<usize> = None;
 
     let mut working = 0usize;
-    let mut listed_chats = 0usize;
-    for chat in snapshot.chats.iter().filter(|c| !c.archived) {
-        if listed_chats >= MAX_CHATS {
-            break;
-        }
-        listed_chats += 1;
+    for chat in snapshot
+        .chats
+        .iter()
+        .filter(|c| !c.archived)
+        .take(MAX_CHATS)
+    {
         let status = chat_run_state_to_agent_status(chat.run_state);
         if status == sheprd_client::protocol::AgentStatus::Working {
             working += 1;

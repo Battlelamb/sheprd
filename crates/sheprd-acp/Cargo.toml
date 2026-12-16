@@ -42,7 +42,8 @@ url.workspace                 = true
 uuid.workspace                = true
 
 [dev-dependencies]
-tungstenite.workspace = true
+sheprd-backend.workspace = true
+tungstenite.workspace    = true
 
 [target.'cfg(unix)'.dependencies]
 nix = { features = ["signal"], workspace = true }

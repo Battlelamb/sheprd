@@ -21,7 +21,7 @@ use sheprd_session::{
     WORKSPACE_LABEL,
     spaces::{Edit, Spaces, Workspace},
 };
-use tempfile::tempdir;
+use tempfile::TempDir;
 
 use super::{
     ConnectOptions, DaemonClient, SheprdBackend, chat_run_state_to_agent_status,
@@ -370,9 +370,23 @@ fn spawn_fake_daemon(paths: DaemonPaths, initial_scrollback: Vec<u8>) -> FakeDae
     }
 }
 
+fn short_tempdir() -> TempDir {
+    #[cfg(unix)]
+    {
+        tempfile::Builder::new()
+            .prefix("sd")
+            .tempdir_in("/tmp")
+            .unwrap()
+    }
+    #[cfg(not(unix))]
+    {
+        tempfile::tempdir().unwrap()
+    }
+}
+
 #[test]
 fn sheprd_backend_lifecycle_watch_terminal_and_spaces() {
-    let dir = tempdir().unwrap();
+    let dir = short_tempdir();
     let paths = DaemonPaths::from_root(dir.path().join("daemon"));
     let daemon = spawn_fake_daemon(paths.clone(), b"restored line\r\n".to_vec());
 

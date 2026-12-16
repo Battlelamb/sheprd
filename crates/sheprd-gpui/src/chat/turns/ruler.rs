@@ -1,19 +1,23 @@
-//! Interactive ticks share the conversation outline and jump path with
-//! Moonframe. Virtualize long conversations and load patches only on demand.
+//! The checkpoint ruler follows the turns mod's geometry. Only visible turns
+//! get elements, and the same expanding slots handle clicks and previews.
 use crate::{
     SheprdWindow,
     chat::{
         chats::ChatPane,
-        turns::{SPACING, history::History, marker},
+        turns::{MARGINS, SPACING, gutter, history::History, marker, reading, stack},
     },
     checkpoint::{Checkout, Checkpoint, direct},
     config::{Theme, corners},
     i18n::fl,
+    motion,
     notifications::safe_text,
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::EntryId;
-use std::{ops::Range, rc::Rc, time::Duration};
+use std::{rc::Rc, time::Duration};
+
+mod lens;
+use lens::Lens;
 
 impl SheprdWindow {
     pub(in crate::chat) fn render_turn_ruler(
@@ -26,97 +30,172 @@ impl SheprdWindow {
             .history
             .clone()
             .filter(|_| self.chat_ruler() && self.has_turn_history(chat))?;
-        let count = history.rows.len();
-        let available = f32::from(history.stamp.area.size.height);
-        let height = available.min(count as f32 * SPACING);
-        let scroll = history.scroll.clone();
-        let pane = history.stamp.pane.clone();
+        // Follow the transcript probe immediately, independently of Git polling.
+        let spot = self.chat_turns.get(&history.stamp.pane)?;
+        let selected = chat.seeking().or_else(|| {
+            reading(&history.rows, spot.top, chat.glide.following()).map(|turn| turn.entry)
+        });
+        let available = f32::from(spot.area.size.height);
+        let (_, stack_height) = stack(history.rows.len(), available);
+        let height = (stack_height - MARGINS).max(SPACING).min(available);
+        let width = gutter(f32::from(spot.area.size.width), self.config.chat.max_width).min(52.);
         Some(
-            uniform_list(
-                SharedString::from(format!("turn-ruler-{pane}")),
-                count,
-                cx.processor(move |this, range: Range<usize>, _, cx| {
-                    range
-                        .filter_map(|index| {
-                            let row = history.rows.get(index)?;
-                            let entry = row.entry;
-                            let selected = Some(entry) == history.selected;
-                            let linked = row.hidden.is_none() && history.links.contains_key(&entry);
-                            let width = if selected {
-                                16.
-                            } else if linked || row.hidden.is_some() {
-                                12.
-                            } else {
-                                6.
-                            };
-                            let ink = if selected {
-                                this.theme.primary()
-                            } else {
-                                this.theme.muted
-                            };
-                            let history = history.clone();
-                            let owner = cx.entity().downgrade();
-                            let pane = pane.clone();
-                            let label = row.label.clone();
-                            Some(
-                                div()
-                                    .id(("turn-tick", entry.0))
-                                    .debug_selector(move || format!("turn-tick-{}", entry.0))
-                                    .role(Role::Button)
-                                    .aria_label(label)
-                                    .group("turn-tick")
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(3.))
-                                    .pl(px(6.))
-                                    .w_full()
-                                    .h(px(SPACING))
-                                    .cursor_pointer()
-                                    .child(
-                                        div()
-                                            .w(px(width))
-                                            .h(px(if selected { 4. } else { 2. }))
-                                            .rounded_full()
-                                            .bg(rgb(ink))
-                                            .group_hover("turn-tick", |mark| {
-                                                mark.w(px(18.)).bg(rgb(this.theme.primary()))
-                                            }),
-                                    )
-                                    .when(linked, |tick| {
-                                        tick.child(
-                                            div()
-                                                .size(px(4.))
-                                                .rounded_full()
-                                                .bg(rgb(this.theme.ink(this.theme.palette[2]))),
-                                        )
-                                    })
-                                    .hoverable_tooltip(move |_, cx| {
-                                        cx.new(|_| Card {
-                                            owner: owner.clone(),
-                                            history: history.clone(),
-                                            index,
-                                            patch: Patch::Closed,
-                                        })
-                                        .into()
-                                    })
-                                    .tooltip_show_delay(Duration::from_millis(40))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.go_to_chat_turn(&pane, entry.0, cx);
-                                    })),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(&scroll)
-            .absolute()
-            .left_0()
-            .top(px((available - height) / 2.))
-            .w(px(32.))
-            .h(px(height))
-            .into_any_element(),
+            div()
+                .absolute()
+                .left_0()
+                .top(px((available - height) / 2.))
+                .w(px(width))
+                .h(px(height))
+                .child(Ruler {
+                    owner: cx.entity().downgrade(),
+                    history,
+                    selected,
+                    width,
+                    height,
+                })
+                .into_any_element(),
         )
+    }
+}
+
+#[derive(IntoElement)]
+struct Ruler {
+    owner: WeakEntity<SheprdWindow>,
+    history: Rc<History>,
+    selected: Option<EntryId>,
+    width: f32,
+    height: f32,
+}
+
+impl RenderOnce for Ruler {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pane = &self.history.stamp.pane;
+        let key = SharedString::from(format!("turn-ruler-{pane}-{}", self.history.target.chat));
+        let lens = window.use_keyed_state(key.clone(), cx, |_, _| Lens::default());
+        let rows = &self.history.rows;
+        let selected = rows.iter().position(|row| Some(row.entry) == self.selected);
+        let (page, frame) = lens.update(cx, |lens, cx| {
+            let page = lens.page(rows.len(), self.height, selected);
+            let frame = lens.frame(motion::now(), cx.reduce_motion() || cfg!(test));
+            (page, frame)
+        });
+        if frame.moving {
+            window.request_animation_frame();
+        }
+        let max = rows.len() - page.len();
+        let mut rail = div()
+            .id(key)
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_hover({
+                let lens = lens.clone();
+                move |over, _, cx| {
+                    if !over {
+                        lens.update(cx, |lens, cx| {
+                            lens.leave(motion::now());
+                            cx.notify();
+                        });
+                    }
+                }
+            })
+            .on_scroll({
+                let lens = lens.clone();
+                move |event: &ScrollEvent, _, cx| {
+                    cx.stop_propagation();
+                    let delta = f32::from(event.delta.pixel_delta(px(SPACING)).y);
+                    lens.update(cx, |lens, cx| {
+                        lens.scroll(delta, max);
+                        cx.notify();
+                    });
+                }
+            });
+        let Some(owner) = self.owner.upgrade() else {
+            return rail;
+        };
+        let theme = &owner.read(cx).theme;
+        // Leave room for the green dot even at maximum magnification.
+        let scale = ((self.width - 16.) / 34.).min(1.);
+        for (slot, index) in page.enumerate() {
+            let influence = frame.influence(slot);
+            let row = &rows[index];
+            let entry = row.entry;
+            let chosen = Some(index) == selected;
+            let linked = row.hidden.is_none() && self.history.links.contains_key(&entry);
+            let base = if chosen {
+                16.
+            } else if row.hidden.is_some() {
+                12.
+            } else {
+                6.
+            };
+            let width = scale * (base + 18. * influence);
+            let ink = if chosen { theme.primary() } else { theme.muted };
+            let lens = lens.clone();
+            let history = self.history.clone();
+            let owner = self.owner.clone();
+            let jump = owner.clone();
+            let pane = pane.clone();
+            rail = rail.child(
+                div()
+                    .id(("turn-tick", entry.0))
+                    .debug_selector(move || format!("turn-tick-{}", entry.0))
+                    .role(Role::Button)
+                    .aria_label(row.label.clone())
+                    .flex_1()
+                    .min_h_0()
+                    // Moonframe scales its default spread by (magnification - 1) / 3.5.
+                    .flex_grow(1. + (1.8 * 3. / 3.5) * influence)
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .pl(px(8.))
+                    .w_full()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .debug_selector(move || format!("turn-mark-{}", entry.0))
+                            .w(px(width))
+                            .h(px((if chosen { 4. } else { 2. }) + 4. * influence))
+                            .rounded_full()
+                            .bg(rgb(ink)),
+                    )
+                    .when(linked && frame.strength > 0., |tick| {
+                        tick.child(
+                            div()
+                                .debug_selector(move || format!("turn-checkpoint-{}", entry.0))
+                                .size(px(4.))
+                                .rounded_full()
+                                .opacity(frame.strength)
+                                .bg(rgb(theme.ink(theme.palette[2]))),
+                        )
+                    })
+                    .on_hover(move |over, _, cx| {
+                        if *over {
+                            lens.update(cx, |lens, cx| {
+                                lens.point(slot, motion::now());
+                                cx.notify();
+                            });
+                        }
+                    })
+                    .hoverable_tooltip(move |_, cx| {
+                        cx.new(|_| Card {
+                            owner: owner.clone(),
+                            history: history.clone(),
+                            index,
+                            patch: Patch::Closed,
+                        })
+                        .into()
+                    })
+                    .tooltip_show_delay(Duration::from_millis(40))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        let _ =
+                            jump.update(cx, |this, cx| this.go_to_chat_turn(&pane, entry.0, cx));
+                    }),
+            );
+        }
+        rail
     }
 }
 

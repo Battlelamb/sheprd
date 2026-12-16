@@ -1,5 +1,21 @@
-use super::{Action, Bridge, Data, Feed, Menu, action};
+use crate::luau_window::{Action, Bridge, Data, Feed, Menu, action};
 use async_channel::bounded;
+
+fn data(value: &serde_json::Value) -> Data {
+    match value {
+        serde_json::Value::Null => Data::Nil,
+        serde_json::Value::Bool(flag) => Data::Bool(*flag),
+        serde_json::Value::Number(number) => number.as_i64().map_or_else(
+            || Data::Number(number.as_f64().unwrap_or(0.)),
+            Data::Integer,
+        ),
+        serde_json::Value::String(text) => Data::String(text.clone()),
+        serde_json::Value::Array(items) => Data::List(items.iter().map(data).collect()),
+        serde_json::Value::Object(map) => {
+            Data::map(map.iter().map(|(key, value)| (key.clone(), data(value))))
+        }
+    }
+}
 
 #[test]
 fn each_message_becomes_its_action() {
@@ -57,6 +73,22 @@ fn a_row_on_another_device_names_it() {
     assert_eq!(
         action(&Data::map([("fold_all", true.into())])),
         Some(Action::FoldAll(true))
+    );
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "by_host".into())])),
+        Some(Action::SetMergeHosts(crate::config::MergeHosts::ByHost))
+    );
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "merged".into())])),
+        Some(Action::SetMergeHosts(crate::config::MergeHosts::Merged))
+    );
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "hide_host".into())])),
+        Some(Action::SetMergeHosts(crate::config::MergeHosts::HideHost))
+    );
+    assert_eq!(
+        action(&Data::map([("set_merge_hosts", "unknown".into())])),
+        None
     );
     // A device's menu needs the device.
     assert_eq!(action(&Data::map([("menu", "device".into())])), None);
@@ -268,6 +300,8 @@ mod focus;
 mod host_scope;
 mod keys;
 mod layouts;
+#[cfg(feature = "moondata")]
+mod moondata;
 mod new_worktree;
 mod pages;
 mod stock_chrome;

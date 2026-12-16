@@ -22,15 +22,7 @@ impl SheprdWindow {
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        let secondary_only = crate::keymap::secondary(&modifiers)
-            && !modifiers.shift
-            && !modifiers.alt
-            && !modifiers.function
-            && if cfg!(target_os = "macos") {
-                !modifiers.control
-            } else {
-                !modifiers.platform
-            };
+        let secondary_only = modifiers == crate::keymap::secondary_key();
         if modifiers.modified() && !secondary_only {
             return;
         }
@@ -48,6 +40,10 @@ impl SheprdWindow {
                 if picked && secondary_only {
                     search.update(cx, |input, cx| input.clear(cx));
                 }
+            }
+            "enter" if !secondary_only && menu == chats::Menu::Drafts => {
+                let query = search.read(cx).text().to_owned();
+                self.pick_first_chat_draft(pane_id, &query, window, cx);
             }
             "enter" if !secondary_only && let chats::Menu::Suggestions(rows) = &menu => {
                 let query = search.read(cx).text().to_owned();

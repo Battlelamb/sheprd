@@ -89,7 +89,9 @@ pub(crate) use crate::control::host_relay::Keys as RelayKeys;
 impl RelayKeys {
     /// The tunnel key, when it is one.
     pub(crate) fn tunnel_key(&self) -> Option<[u8; 32]> {
-        super::decode_fixed::<32>(&self.tunnel).ok()
+        let key = super::decode_fixed::<32>(&self.tunnel).ok()?;
+        sheprd_tunnel::keys::validate_x25519(&key).ok()?;
+        Some(key)
     }
 
     /// The dial key, when it is a P-256 point.

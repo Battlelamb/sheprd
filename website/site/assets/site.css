@@ -380,7 +380,82 @@ tr[data-s="idle"] .s { box-shadow: inset 0 0 0 1.5px var(--idle); }
   .tf-shot { max-width: 17rem; }
 }
 
-/* The relay deploy page at /relay/: creates DigitalOcean droplets from the browser. */
+/* /relay/: the security model, client guides and DigitalOcean deployment. */
+.rd section[id], .rd-design h3[id], .rd-design summary { scroll-margin-top: 5rem; }
+@media (max-width: 40rem) {
+  .rd section[id], .rd-design h3[id], .rd-design summary { scroll-margin-top: 1rem; }
+}
+.rd-design code { overflow-wrap: anywhere; }
+.rd-design { margin: 3rem 0; padding: 2.5rem 0 0; border-top: 1px solid var(--rule); }
+.rd-design h2 { margin: 0 0 1rem; font: 600 clamp(1.8rem, 3.2vw, 2.5rem)/1.15 var(--serif); letter-spacing: -.02em; text-wrap: balance; }
+.rd-design h3 { margin: 2.5rem 0 1rem; font: 600 1.5rem/1.2 var(--serif); }
+.rd-design p:not(.kicker) { max-width: 44rem; color: var(--ink-2); font: 400 1rem/1.6 var(--sans); }
+.rd-design strong { color: var(--ink); }
+.rd-boundary { padding: .8rem 1.1rem; background: var(--paper-2); border-left: 3px solid var(--orange); }
+
+/* The orange bracket spans the peers. Each shorter arrow is a transport hop. */
+.rd-tunnel { margin: 1.6rem 0; padding: 1.6rem; background: #fffdf9; border: 1px solid var(--rule); border-radius: 14px; color: var(--ink-2); font: 400 .9rem/1.5 var(--sans); text-align: center; }
+.rd-tunnel svg { width: 4rem; stroke: var(--ink); stroke-width: 2.2; }
+.rd-tunnel-title { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: .5rem; margin: 0 auto; width: fit-content; padding: .4rem .9rem; background: var(--paper-2); border-radius: 1.2rem; font-weight: 600; color: var(--orange); }
+.rd-tunnel-title svg { width: 1.1rem; flex: none; stroke: currentColor; }
+.rd-path { --peer: clamp(9rem, 17vw, 12rem); position: relative; display: grid; grid-template-columns: var(--peer) 1fr var(--peer) 1fr var(--peer); margin: 1.4rem 0; }
+.rd-path::before { content: ""; position: absolute; inset: -2.5rem calc(var(--peer) / 2) auto; height: 1.9rem; border: 2px solid var(--orange); border-bottom: 0; border-radius: 12px 12px 0 0; }
+.rd-peer svg { margin: 0 auto .6rem; }
+.rd-peer strong { display: block; font: 600 1.3rem/1.3 var(--serif); }
+.rd-hop { position: relative; padding-top: 2.4rem; background: linear-gradient(currentColor, currentColor) center 1.6rem / 100% 1px no-repeat; font-size: .85rem; }
+.rd-hop::before, .rd-hop::after { content: ""; position: absolute; top: calc(1.6rem - .25rem); width: .55rem; height: .55rem; border: solid currentColor; border-width: 0 1px 1px 0; }
+.rd-hop::before { left: 1px; transform: rotate(135deg); }
+.rd-hop::after { right: 1px; transform: rotate(-45deg); }
+.rd-tunnel figcaption { border-top: 1px solid var(--rule); padding-top: 1rem; text-wrap: balance; }
+@media (max-width: 51rem) {
+  .rd-tunnel { max-width: 44rem; padding: 1.2rem .9rem; }
+  .rd-tunnel-title { font-size: .85rem; padding-inline: .7rem; }
+  .rd-path { grid-template-columns: 1fr; margin: 1.2rem auto; max-width: 20rem; padding-left: 1.5rem; text-align: left; }
+  .rd-path::before { inset: 1.6rem auto 1.6rem 0; width: 1.2rem; height: auto; border: 2px solid var(--orange); border-right: 0; border-radius: 12px 0 0 12px; }
+  .rd-peer { display: grid; grid-template-columns: 4rem 1fr; column-gap: .85rem; align-items: center; }
+  .rd-peer svg { grid-row: span 2; margin: 0; }
+  .rd-hop { margin: .6rem 0; padding: .8rem 0 .8rem 4.85rem; background-position: 2rem center; background-size: 1px 100%; }
+  .rd-hop::before, .rd-hop::after { left: calc(2rem - .25rem); }
+  .rd-hop::before { top: 1px; transform: rotate(-135deg); }
+  .rd-hop::after { top: auto; bottom: 1px; transform: rotate(45deg); }
+}
+
+/* A single outline groups the QUIC streams; every WebSocket has its own. */
+.rd-mux-path { display: grid; grid-template-columns: 1fr 2.4fr 1.4fr 2.4fr 1fr; align-items: center; gap: 1rem; margin-bottom: 1.4rem; }
+.rd-links { font-size: .88rem; }
+.rd-links strong { display: block; margin-bottom: .65rem; }
+.rd-links ul { display: grid; gap: .5rem; list-style: none; margin: 0; padding: 0; }
+.rd-links li { display: flex; align-items: center; justify-content: center; gap: .6rem; min-height: 2.5rem; padding: 0 .8rem; }
+.rd-links li::before, .rd-links li::after { content: ""; flex: 1; height: 1px; background: currentColor; }
+.rd-quic ul { background: var(--paper-2); box-shadow: inset 0 0 0 1px var(--orange); border-radius: 12px; }
+.rd-quic li::before, .rd-quic li::after { color: var(--orange); }
+.rd-sockets li { border: 1px solid var(--rule); border-radius: 8px; }
+@media (max-width: 51rem) {
+  .rd-mux-path { grid-template-columns: 1fr; gap: .8rem; max-width: 26rem; margin-inline: auto; }
+  .rd-mux-path .rd-peer { justify-self: center; text-align: left; grid-template-columns: 3rem auto; gap: 0 .6rem; }
+  .rd-mux-path .rd-peer svg { width: 3rem; }
+  .rd-links ul { grid-template-columns: repeat(3, 1fr); }
+  .rd-links li { flex-direction: column; padding: .4rem .25rem; height: 6rem; gap: .3rem; line-height: 1.25; }
+  .rd-links li::before, .rd-links li::after { width: 1px; }
+}
+
+.rd-primitives { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 0; padding: 0; background: var(--rule); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; }
+.rd-primitives li { padding: 1.25rem; background: #fffdf9; }
+.rd-design svg { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.rd-primitives svg { width: 5rem; stroke: currentColor; stroke-width: 2; }
+.rd-primitives .signal, :is(#rd-desktop, #rd-server, #rd-phone) .signal { stroke: var(--orange); }
+.rd-primitives h4 { margin: .85rem 0 .4rem; font: 600 1.35rem/1.2 var(--serif); }
+.rd-design .rd-primitives p:not(.kicker) { margin: 0; font-size: .94rem; }
+.rd-design details { max-width: 44rem; border-bottom: 1px solid var(--rule); }
+.rd-design summary { cursor: pointer; padding: .95rem 0; font: 600 1rem/1.5 var(--sans); }
+.rd-design summary::marker, .rd-design summary:hover { color: var(--orange); }
+.rd-design details p { margin: 0 0 1rem; }
+@media (max-width: 61rem) { .rd-primitives { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 34rem) {
+  .rd-primitives { grid-template-columns: 1fr; }
+  .rd-primitives svg { float: left; width: 3.5rem; margin: -.3rem .8rem 0 0; }
+  .rd-primitives h4 { margin: 0 0 1rem; }
+}
 .rd-form { max-width: 44rem; margin: 3rem 0 2rem; }
 .rd-form fieldset { background: #fffdf9; border: 1px solid var(--rule); border-radius: 14px; padding: 1.2rem 1.4rem 1.3rem; margin: 0 0 1.25rem; min-width: 0; }
 .rd-form legend { display: flex; align-items: center; gap: .7rem; font: 600 1.25rem/1.2 var(--serif); padding: 0 .4rem; }

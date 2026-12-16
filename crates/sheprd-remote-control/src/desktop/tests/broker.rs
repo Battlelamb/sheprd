@@ -48,10 +48,10 @@ async fn broker_reuses_one_warm_quic_connection_across_sessions() {
             let mut status = String::new();
             reader.read_line(&mut status).unwrap();
             assert_eq!(status, "OK\n");
+            stream.write_all(payload).unwrap();
             let mut banner = [0u8; 14];
             reader.read_exact(&mut banner).unwrap();
             assert_eq!(&banner, b"SSH-2.0-test\r\n");
-            stream.write_all(payload).unwrap();
             let mut echoed = vec![0u8; payload.len()];
             reader.read_exact(&mut echoed).unwrap();
             echoed

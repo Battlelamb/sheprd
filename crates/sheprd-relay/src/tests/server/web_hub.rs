@@ -369,7 +369,32 @@ fn acme_challenges_are_capped_per_relay_even_across_listener_churn() {
     let start = Instant::now();
     let host_a = HostLabel::of(&numbered_route(30));
     let host_b = HostLabel::of(&numbered_route(31));
-    assert!(budget.allow(host_a, start, 1));
-    assert!(!budget.allow(host_b, start + Duration::from_secs(60), 1));
-    assert!(budget.allow(host_b, start + ACME_HOST_WINDOW, 1));
+    assert!(budget.allow(host_a, start, 1, LISTENER));
+    assert!(!budget.allow(host_b, start + Duration::from_secs(60), 1, LISTENER));
+    assert!(budget.allow(host_b, start + ACME_HOST_WINDOW, 1, LISTENER));
+}
+
+#[test]
+fn one_source_leaves_web_and_certificate_slots_for_others() {
+    let hub = hub(Limits {
+        max_web_hosts: 8,
+        max_acme_hosts_per_week: 8,
+        ..Limits::default()
+    });
+    let listeners: Vec<_> = (1..=3)
+        .map(|n| hub.register(numbered_route(n), LISTENER).unwrap())
+        .collect();
+    for listener in &listeners[..2] {
+        assert_eq!(listener.set_web(true), Status::Ok);
+        assert_eq!(listener.set_acme(Some(acme())), Status::Ok);
+    }
+    assert_eq!(listeners[2].set_web(true), Status::Busy);
+    listeners[0].set_web(false);
+    assert_eq!(listeners[2].set_web(true), Status::Ok);
+    assert_eq!(listeners[2].set_acme(Some(acme())), Status::Busy);
+    let other = hub
+        .register(numbered_route(4), "203.0.113.12".parse().unwrap())
+        .unwrap();
+    assert_eq!(other.set_web(true), Status::Ok);
+    assert_eq!(other.set_acme(Some(acme())), Status::Ok);
 }

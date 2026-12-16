@@ -185,6 +185,85 @@ async fn a_session_is_a_stream_and_bytes_cross_untouched() {
 }
 
 #[tokio::test]
+async fn card_pressure_leaves_the_control_stream_and_route_usable() {
+    use crate::hub::invitations::MAX_LARGE_READING;
+    let relay = start_both(&Options {
+        share_viewer: true,
+        ..options(Limits::default())
+    })
+    .await;
+    let key = signing_key(29);
+    let route = RouteId::of(key.verifying_key());
+    let (listener, mut send, mut recv) = quic_listen(&relay, &key).await;
+    let card = Message::Card {
+        id: [1; 16],
+        seconds: 30,
+        png: vec![1; 48 * 1024],
+    };
+    assert!(relay.hub.uploads.hold(MAX_LARGE_READING));
+    assert_eq!(
+        quic_message(&mut send, &mut recv, card.clone()).await,
+        Status::Ok
+    );
+    let cards = relay.hub.large_messages();
+    assert!(cards.hold(MAX_LARGE_READING));
+    assert_eq!(quic_message(&mut send, &mut recv, card).await, Status::Busy);
+    cards.release(MAX_LARGE_READING);
+    relay.hub.uploads.release(MAX_LARGE_READING);
+    let dialer = connect(&relay).await;
+    let (dial, _accepted) = tokio::join!(quic_dial(&dialer, route), quic_accept(&listener));
+    assert_eq!(dial.0, Status::Ok);
+}
+
+#[tokio::test]
+async fn windows_charge_only_the_retry_address() {
+    let relay = start_both(&options(Limits::default())).await;
+    let connection = connect(&relay).await;
+    let original = "203.0.113.5".parse().unwrap();
+    let window = crate::quic::Window::new(connection, original);
+    let held = relay
+        .hub
+        .reserve_buffer(original, Limits::default().max_buffer / 16)
+        .unwrap();
+    assert!(window.widen(&relay.hub).is_none());
+    drop(held);
+    assert!(window.widen(&relay.hub).is_some());
+}
+
+#[tokio::test]
+async fn default_buffer_can_carry_two_hundred_quic_sessions() {
+    // Lift independent rate, key and IP caps, not the buffer limit.
+    let relay = start_both(&options(Limits {
+        listens_per_minute: 600,
+        connections_per_minute: 600,
+        dials_per_minute: 6000,
+        max_sessions_per_key: 250,
+        max_sessions_per_ip: 250,
+        ..Limits::default()
+    }))
+    .await;
+    let mut open = Vec::new();
+    let mut controls = Vec::new();
+    for seed in 1..=8 {
+        let key = signing_key(seed);
+        let route = RouteId::of(key.verifying_key());
+        let control = quic_listen(&relay, &key).await;
+        let phone = connect(&relay).await;
+        for _ in 0..25 {
+            let (dial, accepted) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(quic_dial(&phone, route), quic_accept(&control.0))
+            })
+            .await
+            .unwrap();
+            assert_eq!(dial.0, Status::Ok);
+            open.push((dial, accepted));
+        }
+        controls.push(control);
+    }
+    assert_eq!(relay.hub.metrics.read(Gauge::Sessions), 200);
+}
+
+#[tokio::test]
 async fn one_connection_carries_sessions_to_several_computers() {
     let relay = start_both(&options(Limits::default())).await;
     let keys = [signing_key(22), signing_key(23)];
@@ -285,6 +364,36 @@ async fn a_newer_listener_replaces_the_older() {
     assert_eq!(relay.hub.metrics.read(Gauge::Listeners), 1);
 }
 
+#[cfg(feature = "client")]
+#[tokio::test]
+async fn a_plain_control_finish_resolves_closed() {
+    let (endpoint, info) = crate::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
+    let address = endpoint.local_addr().unwrap();
+    let pin = URL_SAFE_NO_PAD
+        .decode(info.pin)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let server = tokio::spawn(async move {
+        let connection = endpoint.accept().await.unwrap().await.unwrap();
+        let (mut send, mut recv) = connection.accept_bi().await.unwrap();
+        let mut request = [0; 99]; // 1 + 33 + 64 + empty token length
+        recv.read_exact(&mut request).await.unwrap();
+        send.write_all(&[Status::Ok as u8]).await.unwrap();
+        send.finish().unwrap();
+        connection.closed().await
+    });
+    let connection = crate::client::connect(address, pin).await.unwrap();
+    let listener = crate::client::Listener::listen(connection, &signing_key(30), b"")
+        .await
+        .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(1), listener.closed())
+        .await
+        .unwrap();
+    assert!(matches!(result, crate::client::Error::ListenEnded));
+    server.abort();
+}
+
 #[tokio::test]
 async fn closing_the_listen_stream_stops_listening() {
     let relay = start_both(&options(Limits::default())).await;
@@ -356,6 +465,45 @@ async fn a_websocket_dialer_reaches_a_quic_listener() {
         next(&mut dialer).await,
         Some(Frame::Binary(b"over quic".to_vec().into()))
     );
+}
+
+#[tokio::test]
+async fn quic_finish_during_websocket_upload_preserves_the_tail() {
+    let relay = start_both(&options(Limits::default())).await;
+    let key = signing_key(29);
+    let route = RouteId::of(key.verifying_key());
+    let (listener, _send, _recv) = quic_listen(&relay, &key).await;
+    let address = relay.http;
+    let dial = tokio::spawn(async move { dial_as(address, &route.to_string(), &phone()).await });
+    let (mut to_phone, from_phone) = quic_accept(&listener).await;
+    let (dialer, status) = dial.await.unwrap();
+    assert_eq!(status, Status::Ok);
+    let (mut output, mut input) = dialer.split();
+    let upload = tokio::spawn(async move {
+        while output
+            .send(Frame::Binary(vec![1; 16384].into()))
+            .await
+            .is_ok()
+        {
+            tokio::task::yield_now().await;
+        }
+    });
+    to_phone.write_all(&vec![2; 204800]).await.unwrap();
+    to_phone.finish().unwrap();
+    drop(from_phone);
+    let mut count = 0;
+    while let Some(Ok(frame)) = tokio::time::timeout(Duration::from_secs(5), input.next())
+        .await
+        .unwrap()
+    {
+        match frame {
+            Frame::Binary(bytes) => count += bytes.len(),
+            Frame::Close(_) => break,
+            _ => (),
+        }
+    }
+    upload.abort();
+    assert_eq!(count, 204800);
 }
 
 #[tokio::test]

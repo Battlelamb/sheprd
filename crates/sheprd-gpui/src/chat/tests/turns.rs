@@ -275,10 +275,23 @@ fn linked_ticks_open_the_correct_baseline_for_confirmation(cx: &mut TestAppConte
     });
     redraw(&view, cx);
     assert_eq!(turns(&view, cx)["interactive"], true);
+    // Changing the reading position must not wait for a checkpoint poll.
+    let first = cx.debug_bounds("turn-mark-1").unwrap().size.width;
+    let last = cx.debug_bounds("turn-mark-41").unwrap().size.width;
+    assert!(last > first);
+    view.update(cx, |view, cx| view.go_to_chat_turn(PANE, 1, cx));
+    redraw(&view, cx);
+    assert_eq!(cx.debug_bounds("turn-mark-1").unwrap().size.width, last);
+    assert_eq!(cx.debug_bounds("turn-mark-41").unwrap().size.width, first);
+    assert!(cx.debug_bounds("turn-checkpoint-21").is_none());
     let tick = cx.debug_bounds("turn-tick-21").unwrap();
     cx.simulate_mouse_move(tick.center(), None, Modifiers::default());
     cx.executor().advance_clock(Duration::from_millis(100));
     cx.run_until_parked();
+    assert!(cx.debug_bounds("turn-tick-21").unwrap().size.height > tick.size.height);
+    assert!(cx.debug_bounds("turn-mark-21").unwrap().size.width > first);
+    assert!(cx.debug_bounds("turn-mark-41").unwrap().size.width > first);
+    assert!(cx.debug_bounds("turn-checkpoint-21").is_some());
     assert!(cx.debug_bounds("turn-diff").is_some());
     let restore = cx.debug_bounds("turn-restore").unwrap();
     cx.simulate_click(restore.center(), Modifiers::default());

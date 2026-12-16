@@ -507,7 +507,12 @@ internal fun SurfacesPage() {
             text = "Fix the widget refresh and open a pull request once the tests pass.\nKeep the timeline when the app is in the background.",
             onReveal = {},
         )
-        PromptTitle("Fix the widget refresh and open a pull request once…", open, onToggle = { open = !open })
+        PromptTitle(
+            "Fix the widget refresh and open a pull request once…",
+            open,
+            onToggle = { open = !open },
+            subtitle = "Claude · Opus 5.5 · Default",
+        )
         if (open) {
             PromptPanel(
                 prompt = "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",

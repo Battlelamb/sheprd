@@ -2,7 +2,6 @@ settings-general-section-interface = 界面
 settings-general-section-features = 功能
 settings-general-section-clipboard = 剪贴板
 settings-general-section-worktrees = 工作树
-settings-general-section-browser-skill = 浏览器技能
 settings-general-section-startup = 启动
 settings-general-section-updates = 更新
 

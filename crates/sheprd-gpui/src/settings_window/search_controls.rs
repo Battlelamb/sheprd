@@ -107,6 +107,7 @@ impl SettingsWindow {
             "status-shortcuts" => c.status_bar.shortcuts != d.status_bar.shortcuts,
             "status-report-issue" => c.status_bar.report_issue != d.status_bar.report_issue,
             "general-language" => c.language != d.language,
+            "browser-open-links" => c.open_links_in != d.open_links_in,
             "general-ports" => c.show_listening_ports != d.show_listening_ports,
             "general-checkpoints" => c.agent_checkpoints != d.agent_checkpoints,
             "general-smooth-scroll" => c.smooth_scroll != d.smooth_scroll,

@@ -27,8 +27,7 @@ fn snapshot(version: u32) -> StaticSnapshot {
 }
 
 fn sealed_static(snapshot: &StaticSnapshot) -> (String, Vec<u8>) {
-    let secret = sealed::secret().unwrap();
-    let bytes = sealed::seal(&secret, &serde_json::to_vec(snapshot).unwrap()).unwrap();
+    let (secret, bytes) = sealed::seal(&serde_json::to_vec(snapshot).unwrap()).unwrap();
     (
         format!("{STATIC_FRAGMENT_PREFIX}{}", B64.encode(secret)),
         bytes,

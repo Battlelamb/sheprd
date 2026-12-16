@@ -356,8 +356,9 @@ fn reattach_same_boot_terminals(
                 }
             }
             Ok(None) | Err(_) => {
-                // Dead holder on same boot: revive once (bounded if already crashed).
-                if terminal.run_state == RunState::Crashed {
+                // Dead holder on same boot: do not relaunch terminals that
+                // exited normally, and bound crash recovery to one attempt.
+                if matches!(terminal.run_state, RunState::Crashed | RunState::Exited) {
                     continue;
                 }
                 if !daemon.update_revived_terminal_if_active(&terminal.id, |rec| {

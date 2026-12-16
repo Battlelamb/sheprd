@@ -192,3 +192,57 @@ fn graceful_shutdown_stamps_store_fast_without_killing_detached_processes() {
     assert_eq!(kind, ShutdownKind::Graceful);
     assert!(at > 0);
 }
+
+#[test]
+fn same_boot_restart_does_not_relaunch_normally_exited_terminal() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    paths.ensure_layout().unwrap();
+
+    // Seed a completed `AutoRestart` terminal from the same boot whose holder
+    // exited normally (`RunState::Exited`, `closed = false`).
+    let store = Store::open(&paths.db_path()).unwrap();
+    store
+        .upsert_terminal(&sheprd_daemon::protocol::TerminalRecord {
+            id: TerminalId::new("term-exited").unwrap(),
+            workspace_id: None,
+            label: Some("done".to_owned()),
+            cwd: "/tmp".to_owned(),
+            argv: vec![
+                "/bin/sh".to_owned(),
+                "-c".to_owned(),
+                "echo done".to_owned(),
+            ],
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+            title: None,
+            osc7577: None,
+            boot_policy: BootPolicy::AutoRestart,
+            run_state: RunState::Exited,
+            last_boot_id: Some(BootId::new("boot-same-exited").unwrap()),
+            holder_pid: None,
+            exit_code: Some(0),
+            updated_at: 1,
+            closed: false,
+        })
+        .unwrap();
+    drop(store);
+
+    let pty = FakePtyLauncher::new();
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-same-exited",
+        Arc::clone(&pty),
+        Arc::clone(&chat),
+        fast_revival_config(),
+    );
+
+    assert_eq!(
+        pty.spawn_count(),
+        0,
+        "normally exited terminal must not be relaunched on same-boot restart"
+    );
+    daemon.shutdown(ShutdownKind::Graceful);
+}

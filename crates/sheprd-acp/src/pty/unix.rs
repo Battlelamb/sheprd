@@ -239,9 +239,22 @@ impl PtyHost for UnixPtyHost {
     }
 }
 
+/// Clears any `SIGINT`/`SIGTERM`/`SIGHUP` signal mask inherited from a parent
+/// daemon's `sigwait` setup so spawned shells and chat workers receive stop
+/// signals normally.
+pub(crate) fn unblock_inherited_signals() {
+    use nix::sys::signal::{SigSet, Signal};
+    let mut signals = SigSet::empty();
+    signals.add(Signal::SIGINT);
+    signals.add(Signal::SIGTERM);
+    signals.add(Signal::SIGHUP);
+    let _ = signals.thread_unblock();
+}
+
 /// Detaches the current `pty-holder` process into its own Unix session so
 /// killing or upgrading the parent daemon never signals or hangs up the holder.
 pub(crate) fn detach_current_process() {
+    unblock_inherited_signals();
     // `EPERM` only means this process is already a process-group/session leader.
     let _ = setsid();
 }
@@ -250,6 +263,7 @@ pub(crate) fn detach_current_process() {
 /// fresh session, claims standard input (the PTY slave) as the controlling
 /// terminal, and `exec`s the target command with zero `unsafe`.
 pub(crate) fn exec_in_session(program: &OsString, args: &[OsString]) -> ExitCode {
+    unblock_inherited_signals();
     if let Err(error) = establish_controlling_tty() {
         eprintln!("sheprd-acp: could not prepare PTY session: {error}");
         return ExitCode::from(NOT_STARTED);

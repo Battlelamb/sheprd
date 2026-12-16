@@ -54,6 +54,12 @@ use std::process::ExitCode;
 pub(crate) use error::{Error, Result};
 
 fn main() -> ExitCode {
+    // Detached holders and chat workers spawned by `sheprd-acp daemon` inherit
+    // the daemon's blocked SIGTERM/SIGINT signal mask across `exec`. Clear it
+    // immediately so shells and chat workers respond normally to Ctrl-C/SIGTERM.
+    #[cfg(unix)]
+    pty::unix::unblock_inherited_signals();
+
     match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli::Parsed::Help) => {
             print!("{}", cli::HELP);

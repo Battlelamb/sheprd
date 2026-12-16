@@ -324,7 +324,10 @@ impl OutQueue {
         };
         let mut kept = VecDeque::with_capacity(from.len());
         while let Some(frame) = from.pop_front() {
-            if matches!(&frame, Frame::Data { stream: id, .. } if *id == stream) {
+            if matches!(
+                &frame,
+                Frame::Data { stream: id, .. } | Frame::Close { stream: id, .. } if *id == stream
+            ) {
                 to.push_back(frame);
             } else {
                 kept.push_back(frame);
@@ -692,10 +695,18 @@ impl V3Stream {
             return;
         };
         if entry.remote.is_none() && state.ended.is_none() {
-            state.out.push_control(Frame::Close {
+            let frame = Frame::Close {
                 stream: self.id,
                 reason,
-            });
+            };
+            // Keep `Close` strictly behind any queued `Data` for this stream so
+            // peers never see `Data` after `Close` (which triggers `Error::Credit`
+            // and tears down the entire multiplexed connection).
+            if self.id == 0 {
+                state.out.push_control(frame);
+            } else {
+                state.out.push_data(entry.priority, frame);
+            }
         }
         drop(state);
         self.shared.changed.notify_all();

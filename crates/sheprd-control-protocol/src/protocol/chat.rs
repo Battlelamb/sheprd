@@ -24,6 +24,8 @@ pub enum ChatOp {
         /// as another agent's, at most [`MAX_BRIEF`] bytes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_push: bool,
     },
     /// Start the chat as the only tab of a new background space.
     NewSpace {
@@ -32,6 +34,8 @@ pub enum ChatOp {
         agent: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_push: bool,
     },
     /// Moves a pane's terminal agent into a chat in the same pane and
     /// conversation: stops its CLI, then continues its session in the chat.

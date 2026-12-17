@@ -475,3 +475,5 @@ chat-file-outside = Open externally
 chat-audio-play = Play
 chat-audio-pause = Pause
 chat-audio-error = Couldn’t play this audio. Try opening it externally.
+chat-settings-mute-push = Mute push notifications
+chat-settings-unmute-push = Unmute push notifications

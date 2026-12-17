@@ -19,6 +19,7 @@ fn brief() -> Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        no_push: false,
         copy: None,
         file: PathBuf::from("/tmp/sheprd-brief-1.md"),
         from: Some(Agent::Claude),

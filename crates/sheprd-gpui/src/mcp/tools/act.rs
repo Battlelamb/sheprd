@@ -78,6 +78,28 @@ pub(super) const TOOLS: &[Spec] = &[
         build: |_| Ok(ControlCommand::Browser(BrowserCommand::Reload)),
     },
     Spec {
+        name: "chat_push",
+        title: "Manage agent push alerts",
+        description: "Read or set push notifications for one live agent chat on all paired devices. Set enabled to false for an orchestrated worker, including questions and errors. Omit enabled to read inbox.push_enabled.",
+        effect: Effect::Changes,
+        properties: || {
+            json!({
+                "pane": string("The target chat pane ID from chat_status.", SHORT_TEXT),
+                "enabled": { "type": "boolean", "description": "True to enable push alerts, false to mute." },
+            })
+        },
+        required: &["pane"],
+        build: |arguments| {
+            Ok(ControlCommand::Chat(ChatCommand::Inbox {
+                pane: Some(arguments.required_text("pane", SHORT_TEXT)?),
+                action: arguments
+                    .optional_flag("enabled")?
+                    .map(sheprd_chat_protocol::inbox::Action::push),
+                until_ms: None,
+            }))
+        },
+    },
+    Spec {
         name: "chat_switch",
         title: "Switch chat provider or model",
         description: "Switch a sheprd-acp chat to another installed ACP provider/agent (such as claude, codex, gemini, antigravity, opencode, pi) and/or select a model. Switching to another agent while a turn is running takes effect when that turn finishes.",

@@ -40,3 +40,10 @@ fn chat_help_explains_the_single_tab_launch() {
     assert!(text.contains("--new-space NAME"));
     assert!(text.contains("only tab"));
 }
+
+#[test]
+fn chat_push_help_covers_launch_and_existing_workers() {
+    let text = help::usage(Some("chat"));
+    assert!(text.contains("chat push [on|off] [--pane ID]"));
+    assert!(text.contains("--no-push"));
+}

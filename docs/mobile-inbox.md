@@ -5,6 +5,16 @@ or use **Select** in a chat's long-press menu. Select visible respects the
 current scope, unread filter and collapsed sections. The selection covers
 chat rows only. Tap a chat waiting for an answer to open it directly.
 
+- Under **More**, choose **Mute push notifications** or **Unmute push notifications**
+  for the selected chats. Each action shows how many chats it will change.
+  For one chat, open **Session** and toggle **Push notifications**, even
+  when the chat is waiting for an answer.
+  The setting applies to every paired device for the life of each chat.
+  It silences completions, errors and questions. Unread markers, desktop
+  alerts and Live Activities continue. On desktop, use the gear in the
+  chat composer. The host needs updated chat and remote control programs.
+  A new chat starts with alerts on unless launched with
+  `sheprd chat new --no-push --prompt "Review the patch"`.
 - **Snooze** a working or idle chat for a duration or until a local date
   and time. Check the displayed end time before confirming. Work continues.
 - **Settle** puts a quiet chat aside indefinitely. The host checks for a

@@ -24,6 +24,7 @@ fn the_program_is_told_the_file_and_who_wrote_it() {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        no_push: false,
         copy: None,
         file: PathBuf::from("/tmp/b.md"),
         from: Some(Agent::Codex),
@@ -63,6 +64,7 @@ fn a_typed_line_reads_the_file_from_the_environment() {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        no_push: false,
         copy: None,
         file: PathBuf::from("/a path/with 'quotes'.md"),
         from: Some(Agent::Claude),
@@ -103,6 +105,7 @@ fn a_brief_is_not_copied_to_this_machine_or_twice() {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
         find: false,
+        no_push: false,
         copy: None,
         file: PathBuf::from("/tmp/b.md"),
         from: None,
@@ -147,4 +150,14 @@ fn a_search_rides_as_a_brief_does_under_its_own_option() {
     assert!(remote::probe_script(brief.option()).contains("grep -q -e --find-file"));
     brief.discard();
     assert!(!brief.file.exists());
+}
+
+#[test]
+fn chat_push_mute_reaches_local_and_remote_programs() {
+    let mut brief = Brief::write("task", None).unwrap();
+    brief.no_push = true;
+    assert_eq!(brief.args()[0], "--muted-brief-file");
+    assert!(brief.remote_words().starts_with("--muted-brief-file "));
+    assert!(brief.line_words().starts_with("--muted-brief-file "));
+    brief.discard();
 }

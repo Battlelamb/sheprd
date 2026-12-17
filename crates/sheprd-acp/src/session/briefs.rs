@@ -25,7 +25,10 @@ pub(super) struct Briefs {
 
 impl<R: FnMut(Update)> Session<R> {
     /// Set before accepting subscribers, only for a launch with a brief.
-    pub(crate) fn link_delegation(&mut self, text: &str) {
+    pub(crate) fn link_delegation(&mut self, text: &str, muted: bool) {
+        if muted && let Some(state) = &mut self.transcript.inbox {
+            state.push_enabled = Some(false);
+        }
         use sheprd_chat_protocol::brief::{DelegatedTask, Delegation};
         self.transcript.delegation = std::env::var(Delegation::ENV)
             .ok()

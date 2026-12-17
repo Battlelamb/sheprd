@@ -54,18 +54,26 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             action,
             until_ms,
         },
-        ChatCommand::New { agent, pane, brief } => ChatOp::New {
+        ChatCommand::New {
+            agent,
+            pane,
+            brief,
+            no_push,
+        } => ChatOp::New {
             agent: agent.map(|agent| agent.name().to_owned()),
             pane,
+            no_push,
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::NewSpace {
             agent,
             label,
             brief,
+            no_push,
         } => ChatOp::NewSpace {
             agent: agent.map(|agent| agent.name().to_owned()),
             label,
+            no_push,
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::Convert { pane } => ChatOp::Convert { pane },
@@ -126,6 +134,11 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             } else if state.limited {
                 text.push_str("  usage limited");
             }
+            text.push_str(match state.push_enabled {
+                Some(true) => "  push on",
+                Some(false) => "  push off",
+                None => "  push setting unavailable",
+            });
             Output::data(text, &serde_json::json!({"pane_id":pane_id,"inbox":state}))
         }
 

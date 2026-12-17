@@ -351,3 +351,5 @@ chat-record-saved = 녹화를 저장했습니다
 chat-record-failed = 녹화 실패
 chat-record-reveal = 파일 보기
 chat-record-retry = 녹화 다시 시도
+chat-settings-mute-push = 푸시 알림 끄기
+chat-settings-unmute-push = 푸시 알림 켜기

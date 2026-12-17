@@ -156,6 +156,9 @@ internal fun InboxList(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 ChatAgentRow(chat, 2, 1, onClick = ::toggle)
+                                if (chat.chat.summary?.inbox?.pushEnabled == false) {
+                                    Text("Push notifications muted", style = MaterialTheme.typography.labelMedium)
+                                }
                                 chat.chat.summary?.inbox?.untilMs?.let { Text(inboxDate(it), style = MaterialTheme.typography.labelMedium) }
                             }
                             if (!chat.needsYou) Checkbox(checked, onCheckedChange = { toggle() })
@@ -173,7 +176,9 @@ internal fun InboxList(
                 }
                 if (chosen.isNotEmpty()) {
                     InboxSelectionBar(chosen.count { it.allowsInbox(InboxAction.SNOOZE) }, chosen.count { it.allowsInbox(InboxAction.SETTLE) },
-                        chosen.count { it.unread }, chosen.count { it.allowsInbox(InboxAction.WAKE) }, request.folder == InboxFolder.SETTLED) {
+                        chosen.count { it.unread }, chosen.count { it.allowsInbox(InboxAction.WAKE) }, request.folder == InboxFolder.SETTLED,
+                        chosen.count { it.allowsInbox(InboxAction.MUTE_PUSH) },
+                        chosen.count { it.allowsInbox(InboxAction.UNMUTE_PUSH) }) {
                         if (it == InboxAction.SNOOZE) picking = true else submit(it)
                     }
                 }

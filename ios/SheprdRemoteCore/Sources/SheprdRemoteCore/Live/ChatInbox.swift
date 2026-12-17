@@ -1,6 +1,7 @@
 import Foundation
 
 public struct ChatInbox: Codable, Hashable, Sendable {
+    public let pushEnabled: Bool?
     public let session: UUID
     public let revision: UInt64
     public let settled, limited, scheduled, changed, attempted, expired: Bool
@@ -8,6 +9,7 @@ public struct ChatInbox: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case session, revision, settled, limited, scheduled, changed, attempted, expired
+        case pushEnabled = "push_enabled"
         case untilMs = "until_ms"
         case resetMs = "reset_ms"
     }
@@ -23,6 +25,8 @@ public struct ChatInbox: Codable, Hashable, Sendable {
 
     public enum Action: String, Sendable, Encodable {
         case snooze, settle, wake, undo, resume, cancel
+        case mutePush = "mute_push"
+        case unmutePush = "unmute_push"
         case resumeNow = "resume_now"
         case untilReset = "until_reset"
     }

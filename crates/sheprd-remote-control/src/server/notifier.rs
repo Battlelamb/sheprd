@@ -98,6 +98,16 @@ pub(super) async fn run(state: Arc<State>) {
                     if base.includes(cursor) {
                         continue;
                     }
+                    if let sheprd_chat_protocol::Change::Inbox { state } = &*change
+                        && state.push_enabled == Some(false)
+                    {
+                        for throttle in throttles.values_mut() {
+                            throttle.discard(&pane);
+                        }
+                        for hold in holds.values_mut() {
+                            hold.discard(&pane);
+                        }
+                    }
                     let pr = base.pull.step(&change);
                     let before = &mut base.transcript;
                     let notification =
@@ -291,6 +301,15 @@ fn task(title: &str) -> &str {
     title.trim_start_matches(|c: char| !c.is_alphanumeric())
 }
 
+// Recheck at delivery too: a queued alert may predate a mute.
+fn muted(state: &State, notification: &Notification) -> bool {
+    !notification.clear
+        && !matches!(notification.kind, Kind::Test | Kind::Signature)
+        && state.hub.chat(&notification.pane).is_some_and(|chat| {
+            chat.read(|t| t.inbox.is_some_and(|s| s.push_enabled == Some(false)))
+        })
+}
+
 /// Offers `notification` to every subscribed device's throttle and sends
 /// what passes now.
 fn offer(
@@ -300,6 +319,9 @@ fn offer(
     outbox: &mut Outbox,
     notification: Notification,
 ) {
+    if muted(state, &notification) {
+        return;
+    }
     let alerted = alert_devices(state);
     let subscribed: Vec<DeviceId> = state
         .auth()
@@ -445,7 +467,8 @@ fn deliver(state: Arc<State>, device: DeviceId) -> mpsc::Sender<Notification> {
     let (queue, mut pending) = mpsc::channel(OUTBOX);
     tokio::spawn(async move {
         while let Some(notification) = pending.recv().await {
-            if send_alert(&state, &device, &notification).await
+            if muted(&state, &notification)
+                || send_alert(&state, &device, &notification).await
                 || notification.kind == Kind::PrReady
             {
                 continue;

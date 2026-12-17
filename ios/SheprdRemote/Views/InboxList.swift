@@ -14,6 +14,8 @@ extension ChatItem {
     func allows(_ action: InboxAction) -> Bool {
         let state = chat.summary?.inbox
         switch action {
+        case .mutePush: return state?.pushEnabled == true
+        case .unmutePush: return state?.pushEnabled == false
         case .favorite: return chat.favorite != true
         case .unfavorite: return chat.favorite == true
         case .read: return unread
@@ -127,7 +129,9 @@ struct InboxList: View {
                     if !chosen.isEmpty {
                         InboxSelectionBar(snooze: chosen.count { $0.allows(.snooze) }, settle: chosen.count { $0.allows(.settle) },
                                           read: chosen.count { $0.unread }, wake: chosen.count { $0.allows(.wake) },
-                                          reopen: request.folder == .settled) { action in
+                                          reopen: request.folder == .settled,
+                                          mute: chosen.count { $0.allows(.mutePush) },
+                                          unmute: chosen.count { $0.allows(.unmutePush) }) { action in
                             if action == .snooze { picking = true } else { submit(action, chosen) }
                         }
                     }
@@ -154,6 +158,9 @@ struct InboxList: View {
             HStack {
                 VStack(alignment: .leading) {
                     ChatRowLabel(item: item)
+                    if item.chat.summary?.inbox?.pushEnabled == false {
+                        Label("Push notifications muted", systemImage: "bell.slash").font(.caption).foregroundStyle(.secondary)
+                    }
                     if let ms = item.chat.summary?.inbox?.untilMs {
                         Text(Date(timeIntervalSince1970: Double(ms) / 1000), style: .date).font(.caption)
                         Text(Date(timeIntervalSince1970: Double(ms) / 1000), style: .time).font(.caption)

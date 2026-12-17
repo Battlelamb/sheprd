@@ -37,7 +37,13 @@ pub(super) fn edit(
 ) {
     if !matches!(
         action,
-        Action::Settle | Action::Snooze | Action::Wake | Action::Undo | Action::Cancel
+        Action::Settle
+            | Action::Snooze
+            | Action::Wake
+            | Action::Undo
+            | Action::Cancel
+            | Action::MutePush
+            | Action::UnmutePush
     ) || (action == Action::Snooze) != until_ms.is_some()
     {
         incoming.respond(Response::error(
@@ -71,6 +77,14 @@ pub(super) fn edit(
                 chat.session.transcript().inbox.ok_or_else(|| {
                     Response::error(ErrorCode::Unsupported, "This chat has no inbox")
                 })?;
+            if matches!(action, Action::MutePush | Action::UnmutePush)
+                && state.push_enabled.is_none()
+            {
+                return Err(Response::error(
+                    ErrorCode::Unsupported,
+                    "This chat does not support push settings",
+                ));
+            }
             let edit = Edit {
                 session: state.session,
                 revision: state.revision,

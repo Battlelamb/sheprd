@@ -24,5 +24,10 @@ class ChatInboxTests {
         val old = item.copy(chat = item.chat.copy(status = Home.AgentStatus.IDLE, summary = null))
         assertTrue(old.allowsInbox(InboxAction.UNREAD))
         assertFalse(old.allowsInbox(InboxAction.SNOOZE))
+        assertFalse(item.allowsInbox(InboxAction.MUTE_PUSH))
+        val muted = old.copy(chat = old.chat.copy(summary = Home.Summary(inbox = state.copy(pushEnabled = false))))
+        assertTrue(muted.allowsInbox(InboxAction.UNMUTE_PUSH))
+        assertFalse(muted.allowsInbox(InboxAction.MUTE_PUSH))
+        assertEquals("unmute_push", state.edit(InboxAction.UNMUTE_PUSH.wire).action)
     }
 }

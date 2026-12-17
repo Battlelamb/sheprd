@@ -158,6 +158,7 @@ impl SheprdWindow {
                 fl!("workspace-dialog-remove").into(),
             ),
         };
+        let inline = action == WorkspaceAction::Rename && self.menu.inline_rename;
         let mut body = div().flex().flex_col().gap(px(10.)).px(px(16.)).py(px(12.));
         body = match action {
             WorkspaceAction::OpenWorktree => body,
@@ -278,7 +279,7 @@ impl SheprdWindow {
                     ),
             );
         }
-        if self.menu.input.is_some() && action != WorkspaceAction::NewWorktree {
+        if self.menu.input.is_some() && action != WorkspaceAction::NewWorktree && !inline {
             body = body.child(self.render_dialog_input(cx));
         }
         if action == WorkspaceAction::Rename {
@@ -331,7 +332,13 @@ impl SheprdWindow {
                 listing || action == WorkspaceAction::NewWorktree,
                 |dialog| dialog.size_full().min_h_0(),
             )
-            .child(
+            .child(if inline {
+                div()
+                    .debug_selector(|| "workspace-rename-header".into())
+                    .px(px(8.))
+                    .pt(px(6.))
+                    .child(self.render_dialog_input(cx))
+            } else {
                 div()
                     .debug_selector(|| "dialog-header".into())
                     .flex()
@@ -398,8 +405,8 @@ impl SheprdWindow {
                                     this.dismiss_menu(window, cx);
                                 })),
                         )
-                    }),
-            )
+                    })
+            })
             .when(action == WorkspaceAction::NewWorktree, |dialog| {
                 dialog.child(self.render_worktree_tabs(cx)).when(
                     listing

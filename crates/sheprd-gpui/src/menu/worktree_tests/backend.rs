@@ -9,11 +9,7 @@ fn worktree_backend_clicks_are_scoped_to_the_dialog(cx: &mut gpui::TestAppContex
     open_dialog(&view, cx, false, Tab::New);
     let selected = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).worktree_backend());
     assert_eq!(selected(cx), Backend::CORE);
-    let mut expected = vec![Backend::CORE];
-    if cfg!(unix) {
-        expected.push(Backend::SHEPRD);
-    }
-    expected.push(Backend::T3);
+    let mut expected = vec![Backend::CORE, Backend::SHEPRD, Backend::T3];
     if cfg!(feature = "tmux") {
         expected.push(Backend::TMUX);
     }
@@ -22,10 +18,7 @@ fn worktree_backend_clicks_are_scoped_to_the_dialog(cx: &mut gpui::TestAppContex
     assert!(cx.debug_bounds("worktree-backend-Herdr 1").is_none());
     assert!(cx.debug_bounds("worktree-backend-Herdr 2").is_none());
     assert!(cx.debug_bounds("worktree-backend-hint").is_none());
-    assert_eq!(
-        cx.debug_bounds("worktree-backend-Sheprd").is_some(),
-        cfg!(unix)
-    );
+    assert!(cx.debug_bounds("worktree-backend-Sheprd").is_some());
     // A build without tmux does not show the choice at all.
     assert_eq!(
         cx.debug_bounds("worktree-backend-tmux").is_some(),
@@ -37,9 +30,6 @@ fn worktree_backend_clicks_are_scoped_to_the_dialog(cx: &mut gpui::TestAppContex
         (Backend::TMUX, "worktree-backend-tmux"),
         (Backend::CORE, "worktree-backend-Herdr"),
     ] {
-        if choice == Backend::SHEPRD && !cfg!(unix) {
-            continue;
-        }
         if choice == Backend::TMUX && !cfg!(feature = "tmux") {
             continue;
         }
@@ -235,10 +225,9 @@ fn sheprd_backend_is_offered_locally_without_starting_the_daemon(cx: &mut gpui::
             assert!(view.core_terminals.sheprd_hub_idle());
             assert!(!view.core_terminals.sheprd_connected(&Host::Local));
             let offered: Vec<_> = view.dialog_backends().collect();
-            assert_eq!(offered.contains(&Backend::SHEPRD), cfg!(unix));
+            assert!(offered.contains(&Backend::SHEPRD));
         });
 
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use crate::menu::worktree_backend::installed::Probe;
 
@@ -273,4 +262,133 @@ fn sheprd_backend_is_offered_locally_without_starting_the_daemon(cx: &mut gpui::
             });
         }
     }
+}
+
+#[gpui::test]
+fn sheprd_backend_serves_supported_remote_hosts_and_probe_parses_sheprd(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::menu::worktree_backend::installed::{
+        Probe, parse_remote_probe, remote_probe_script,
+    };
+    use sheprd_client::ConnectTarget;
+
+    // The remote probe script must stay strictly read-only (never executing
+    // sheprd-acp or starting any daemon) while probing `~/.herdr/bin`, bundle
+    // paths, and `PATH`.
+    let script = remote_probe_script();
+    assert!(script.contains("$HOME/.herdr/bin/sheprd-acp"));
+    assert!(script.contains("command -v sheprd-acp"));
+    assert!(script.contains("echo sheprd"));
+    assert!(!script.contains("multiplex"));
+    assert!(!script.contains("daemon"));
+    assert!(!script.contains("exec "));
+
+    let with_sheprd = parse_remote_probe(b"core\nsheprd\nt3\ntmux\n");
+    assert_eq!(with_sheprd.core, Some(true));
+    assert!(with_sheprd.sheprd);
+    assert!(with_sheprd.t3);
+    assert!(with_sheprd.tmux);
+
+    let without_sheprd = parse_remote_probe(b"core\ntmux\n");
+    assert_eq!(without_sheprd.core, Some(true));
+    assert!(!without_sheprd.sheprd);
+    assert!(!without_sheprd.t3);
+    assert!(without_sheprd.tmux);
+
+    // Verify worktree_backend_serves for SSH, WSL, Socket, and Demo remote hosts.
+    let ssh_target = ConnectTarget::Ssh {
+        target: "devbox".into(),
+        session: "default".into(),
+    };
+    let wsl_target = ConnectTarget::Wsl {
+        distro: "Ubuntu".into(),
+        session: "default".into(),
+    };
+    let paused_ssh = ConnectTarget::Ssh {
+        target: "paused".into(),
+        session: "default".into(),
+    };
+    let demo_target = ConnectTarget::Demo {
+        host: "demo".into(),
+    };
+
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = sidebar::layout_tests::fixture_window(window, cx);
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "ssh:devbox".into(),
+            "Devbox".into(),
+            ssh_target.clone(),
+            true,
+        ));
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "wsl:Ubuntu".into(),
+            "Ubuntu".into(),
+            wsl_target.clone(),
+            true,
+        ));
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "ssh:paused".into(),
+            "Paused".into(),
+            paused_ssh.clone(),
+            false,
+        ));
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "demo:demo".into(),
+            "Demo".into(),
+            demo_target.clone(),
+            true,
+        ));
+        view
+    });
+
+    open_dialog(&view, cx, false, Tab::New);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            // SSH remote: served, and dialog obeys probe without connecting daemon.
+            view.selected_endpoint = 1;
+            assert!(view.worktree_backend_serves(Backend::SHEPRD, None));
+            let form = view.menu.worktree.as_mut().unwrap();
+            form.backend_probe = Some(Probe::fixture_with_sheprd(ssh_target.clone(), true, false));
+            assert!(!view.dialog_backends().any(|b| b == Backend::SHEPRD));
+            let form = view.menu.worktree.as_mut().unwrap();
+            form.backend_probe = Some(Probe::fixture_with_sheprd(ssh_target.clone(), true, true));
+            assert!(view.dialog_backends().any(|b| b == Backend::SHEPRD));
+            assert!(view.core_terminals.sheprd_hub_idle());
+
+            // WSL remote: served.
+            view.selected_endpoint = 2;
+            assert!(view.worktree_backend_serves(Backend::SHEPRD, None));
+
+            // Paused remote and Demo targets cannot run Sheprd: not served.
+            view.selected_endpoint = 3;
+            assert!(!view.worktree_backend_serves(Backend::SHEPRD, None));
+            view.selected_endpoint = 4;
+            assert!(!view.worktree_backend_serves(Backend::SHEPRD, None));
+        });
+    });
+
+    // Locally remembered or globally configured Sheprd must not force automatic
+    // CLI worktree creation onto an unconfirmed SSH host that only has Core;
+    // once that remote host has a confirmed sheprd-* tab, Sheprd is selected.
+    cx.update(|_, cx| {
+        use crate::worktree_landing::Remembered;
+        use sheprd_backend::{TerminalBackend, TerminalId};
+        use sheprd_session::Keeper;
+
+        Remembered::record_space_backend(TerminalBackend::Sheprd, cx);
+        view.update(cx, |view, cx| {
+            view.config.terminal_backend = TerminalBackend::Sheprd;
+            view.selected_endpoint = 1;
+            view.live.missing_installation = true;
+            assert_eq!(view.cli_worktree_backend(Keeper::App, cx), Backend::CORE);
+
+            view.core_terminals.show_on_host_for_test(
+                crate::browser::TabId::test(88),
+                crate::core_terminals::Host::Remote(crate::browser::Scope::endpoint("ssh:devbox")),
+                TerminalId::new("sheprd-devbox-1").unwrap(),
+            );
+            assert_eq!(view.cli_worktree_backend(Keeper::App, cx), Backend::SHEPRD);
+        });
+    });
 }

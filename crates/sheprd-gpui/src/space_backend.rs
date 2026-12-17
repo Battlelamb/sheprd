@@ -51,17 +51,36 @@ impl Counts {
     }
 }
 
+/// Reachability of `sheprd-acp daemon` on a host, keeping transport support
+/// separate from confirmed availability so automatic backend selection never
+/// picks an unconfirmed remote Sheprd daemon over working `herdr-core`, while
+/// explicit requests may dial any supported host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SheprdState {
+    /// Supported remote transport, not yet confirmed to run `sheprd-acp` v3.
+    #[default]
+    Unknown,
+    /// Confirmed available (local desktop host, connected `SheprdHub`, or
+    /// existing `sheprd-*` tabs on the host).
+    Available,
+    /// A recent `SheprdHub` connection failed on this host.
+    Unavailable,
+    /// Structurally unsupported on this host (disabled or no command transport).
+    Unsupported,
+}
+
 /// Which terminal backends a host can create a space on right now.
 ///
-/// Keeps tmux's unknown reachability separate from a confirmed failure so
-/// automatic selection only picks tmux once the target host is known to run it,
-/// while callers can probe unknown hosts off the UI thread.
+/// Keeps tmux's and remote Sheprd's unknown reachability separate from a
+/// confirmed failure so automatic selection only picks them once the target
+/// host is known to run them, while explicit requests may dial any supported
+/// transport.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Availability {
     pub(crate) herdr: bool,
     pub(crate) core: bool,
     pub(crate) tmux: TmuxState,
-    pub(crate) sheprd: bool,
+    pub(crate) sheprd: SheprdState,
 }
 
 impl Availability {
@@ -71,19 +90,20 @@ impl Availability {
             TerminalBackend::Herdr => self.herdr,
             TerminalBackend::Core => self.core,
             TerminalBackend::Tmux => self.tmux == TmuxState::Available,
-            TerminalBackend::Sheprd => self.sheprd,
+            TerminalBackend::Sheprd => self.sheprd == SheprdState::Available,
         }
     }
 
     /// Whether an explicit request for `backend` may proceed on this host.
-    /// Allows retrying tmux after a transient failure once the transport and
-    /// build support it; refuses only structural unavailability (`Unsupported`).
+    /// Allows retrying tmux or remote Sheprd after a transient failure once the
+    /// transport and build support it; refuses only structural unavailability
+    /// (`Unsupported`).
     pub(crate) fn supports_explicit(self, backend: TerminalBackend) -> bool {
         match backend {
             TerminalBackend::Herdr => self.herdr,
             TerminalBackend::Core => self.core,
             TerminalBackend::Tmux => self.tmux != TmuxState::Unsupported,
-            TerminalBackend::Sheprd => self.sheprd,
+            TerminalBackend::Sheprd => self.sheprd != SheprdState::Unsupported,
         }
     }
 
@@ -183,6 +203,19 @@ fn store_has_tmux_tab(scope: &Scope, cx: &App) -> bool {
     })
 }
 
+fn store_has_sheprd_tab(scope: &Scope, cx: &App) -> bool {
+    cx.try_global::<Store>().is_some_and(|store| {
+        store.tabs().any(|tab| {
+            tab.scope == *scope
+                && matches!(
+                    &tab.location,
+                    Some(Location::CoreTerminal { panes, .. })
+                        if panes.terminals().into_iter().any(TerminalId::is_sheprd)
+                )
+        })
+    })
+}
+
 impl SheprdWindow {
     /// Which backends host `index` can create a space on right now.
     pub(crate) fn space_backend_availability(&self, index: usize, cx: &App) -> Availability {
@@ -191,7 +224,7 @@ impl SheprdWindow {
                 herdr: false,
                 core: false,
                 tmux: TmuxState::Unsupported,
-                sheprd: false,
+                sheprd: SheprdState::Unsupported,
             };
         };
         let live = self.live_at(index);
@@ -221,7 +254,20 @@ impl SheprdWindow {
                 TmuxState::Unknown => TmuxState::Unknown,
             }
         };
-        let sheprd = matches!(host, Host::Local);
+        let sheprd = if !self.sheprd_supported_on(&host) {
+            SheprdState::Unsupported
+        } else if self.core_terminals.sheprd_connected_on(&host) {
+            SheprdState::Available
+        } else if self.core_terminals.sheprd_unavailable(&host) {
+            SheprdState::Unavailable
+        } else if matches!(host, Host::Local)
+            || store_has_sheprd_tab(&scope, cx)
+            || self.core_terminals.has_sheprd_tab_on(&host)
+        {
+            SheprdState::Available
+        } else {
+            SheprdState::Unknown
+        };
         Availability {
             herdr,
             core,

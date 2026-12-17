@@ -76,7 +76,7 @@ pub(crate) use checkouts::CachedCheckouts;
 pub(crate) use commands::acts_on_panes;
 pub(crate) use error::Error;
 pub(crate) use fallback::Holder;
-pub(crate) use hosts::{Host, target_supports_tmux};
+pub(crate) use hosts::{Host, target_supports_sheprd, target_supports_tmux};
 pub(crate) use hub::{Hub, Start, State, restart_local};
 pub(crate) use infos::TmuxState;
 pub(crate) use sheprd_session::panes;
@@ -777,20 +777,17 @@ impl SheprdWindow {
             Purpose::Tab { .. } => self.config.terminal_backend,
             Purpose::Split { at, .. } => TerminalBackend::owner(at),
         });
-        if backend == TerminalBackend::Sheprd && (!cfg!(unix) || host != Host::Local) {
+        if backend == TerminalBackend::Sheprd && !self.sheprd_supported_on(&host) {
             if choice.is_some() {
-                tracing::warn!(
-                    "Sheprd daemon terminal starts are only supported locally on Unix hosts"
-                );
+                tracing::warn!(?host, "Sheprd daemon is not supported on this host");
                 return false;
             }
-            // Non-Unix or remote tabs fall back to herdr-core when the default is Sheprd.
             backend = TerminalBackend::Core;
         }
         if backend == TerminalBackend::Sheprd {
-            self.core_terminals
-                .sheprd_hub
-                .ensure_connected(self.config.herdr_2_scrollback);
+            if !self.connect_sheprd_now(&host) {
+                return false;
+            }
         } else if backend != TerminalBackend::Tmux {
             let Some(hub) = self.core_hub(&host) else {
                 return false;

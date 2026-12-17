@@ -112,7 +112,7 @@ impl Hub {
             let installed = |name| search && super::wake::find(name, login.as_deref()).is_some();
             let core = active || installed(sheprd_core_client::PROGRAM);
             let tmux = cfg!(feature = "tmux") && installed("tmux");
-            let sheprd = program || super::sheprd::socket_present();
+            let sheprd = program || (search && super::sheprd::socket_present());
             let mut offered = Vec::new();
             if core {
                 offered.push(Backend::CORE);

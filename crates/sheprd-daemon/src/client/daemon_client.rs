@@ -337,6 +337,17 @@ impl DaemonClient {
         self.inner.connected.load(Ordering::Acquire)
     }
 
+    /// Immediately closes Stream 0 and any underlying `multiplex` v3 streams
+    /// without blocking on child-process reaping, so cloned handles (e.g. open
+    /// terminal panes) stop sending to a superseded host right away.
+    pub fn close(&self) {
+        self.inner.connected.store(false, Ordering::Release);
+        (self.inner.closer)();
+        if let Some(mux) = &self.inner._mux {
+            mux.close_nonblocking();
+        }
+    }
+
     /// Sends one Stream 0 RPC request and waits for its matching [`Reply`].
     pub fn request(&self, op: Op) -> Result<Reply> {
         if !self.is_connected() {

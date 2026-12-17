@@ -71,6 +71,12 @@ pub(super) fn should_retry_kill(error: &super::Error) -> bool {
     if matches!(
         error,
         super::Error::Core(sheprd_core_client::Error::Refused { .. })
+            | super::Error::Daemon(sheprd_daemon::Error::Rpc {
+                code: sheprd_daemon::protocol::RpcErrorCode::NotFound
+                    | sheprd_daemon::protocol::RpcErrorCode::InvalidRequest
+                    | sheprd_daemon::protocol::RpcErrorCode::Unsupported,
+                ..
+            })
     ) {
         return false;
     }
@@ -247,11 +253,7 @@ impl SheprdWindow {
                     .owner(&host, &terminal, self.config.herdr_2_scrollback)
             else {
                 if terminal.is_sheprd() {
-                    if cfg!(unix) && host == Host::Local {
-                        self.core_terminals
-                            .sheprd_hub
-                            .ensure_connected(self.config.herdr_2_scrollback);
-                    }
+                    self.ensure_sheprd_connected(&host);
                 } else if !terminal.is_tmux()
                     && let Some(hub) = self.core_hub(&host)
                 {
@@ -310,11 +312,7 @@ impl SheprdWindow {
                     .owner(&host, &terminal, self.config.herdr_2_scrollback)
             else {
                 if terminal.is_sheprd() {
-                    if cfg!(unix) && host == Host::Local {
-                        self.core_terminals
-                            .sheprd_hub
-                            .ensure_connected(self.config.herdr_2_scrollback);
-                    }
+                    self.ensure_sheprd_connected(&host);
                 } else if !terminal.is_tmux()
                     && let Some(hub) = self.core_hub(&host)
                 {
@@ -709,11 +707,7 @@ impl SheprdWindow {
                 .is_none()
             {
                 if terminal.is_sheprd() {
-                    if cfg!(unix) && host == Host::Local {
-                        self.core_terminals
-                            .sheprd_hub
-                            .ensure_connected(self.config.herdr_2_scrollback);
-                    }
+                    self.ensure_sheprd_connected(&host);
                 } else if !terminal.is_tmux()
                     && let Some(hub) = self.core_hub(&host)
                 {
@@ -722,8 +716,12 @@ impl SheprdWindow {
             }
             // Ends it now, or puts it back to wait for its backend.
             if terminal.is_sheprd() {
-                if cfg!(unix) && host == Host::Local {
+                if self.sheprd_supported_on(&host) {
                     self.end_core_terminal(&host, terminal);
+                } else if let Host::Remote(scope) = &host
+                    && self.saved_target(scope).is_none()
+                {
+                    unreached.push((host, terminal));
                 }
             } else if self.core_terminals.hub_of(&host).is_some() {
                 self.end_core_terminal(&host, terminal);
@@ -771,10 +769,7 @@ impl SheprdWindow {
             {
                 self.end_core_terminal(&host, terminal);
             } else if terminal.is_sheprd() {
-                if cfg!(unix) && host == Host::Local {
-                    self.core_terminals
-                        .sheprd_hub
-                        .ensure_connected(self.config.herdr_2_scrollback);
+                if self.ensure_sheprd_connected(&host) {
                     waiting.push((host, terminal));
                 }
             } else if let Some(hub) = self.core_hub(&host) {
@@ -803,13 +798,7 @@ impl SheprdWindow {
             return true;
         }
         if terminal.is_sheprd() {
-            if cfg!(unix) && *host == Host::Local {
-                self.core_terminals
-                    .sheprd_hub
-                    .ensure_connected(self.config.herdr_2_scrollback);
-                return false;
-            }
-            return true;
+            return !self.ensure_sheprd_connected(host);
         }
         let Some(hub) = self.core_hub(host) else {
             return true;

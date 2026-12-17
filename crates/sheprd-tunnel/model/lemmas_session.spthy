@@ -1,0 +1,517 @@
+/*
+ * Session mode: one lemma per row of spec section 1.1, per adversary.
+ * Included by tunnel_v2.spthy.
+ *
+ *   _pq   the "quantum" adversary: X25519 is broken (Break_X25519 and every
+ *         X25519 reveal are free); ML-KEM is sound (no Break_MLKEM_*).
+ *   _cl   the "classical" adversary: ML-KEM is broken (Break_MLKEM_* and
+ *         every ML-KEM reveal are free); X25519 is sound (no Break_X25519).
+ *
+ * Each lemma lists, as assumptions, the thefts it excludes of secrets of the
+ * sound primitive. Everything not listed is the adversary's: all secrets of
+ * the broken primitive, other sessions' keys, other devices' keys.
+ *
+ * The four key-compromise lemmas are marked [reuse]: the lemmas after them
+ * may use them, and are only as good as they are. They come first for that
+ * reason, after the exists-trace lemmas.
+ */
+
+/* ---- The model is not vacuous ------------------------------------------ */
+
+// A session completes, is confirmed, and carries a record each way, with
+// nothing revealed and nothing broken. The formula names every action the
+// lemmas below take as a premise, in the shape they use, so this trace also
+// shows that those premises can be met.
+lemma session_executable: exists-trace
+  "Ex route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 m1 d1 d2
+      #a #i #j #k #l.
+      Registered(pkI, ekI) @ a
+    & DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ j
+    & ListenerMsg1(hash, m1) @ j
+    & ListenerReceived(hash, kd, d1) @ k
+    & DialerReceived(hash, kl, d2) @ l
+    & X25519Sound() & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// Row 6, the premise of the confirmation record: the listener does answer
+// the same message 1 twice, and is unconfirmed twice. Expected to be found.
+lemma session_replay_reaches_unconfirmed: exists-trace
+  "Ex c h1 h2 kd1 kl1 kd2 kl2 m1 #i #j.
+      ListenerAnswered(c, h1, kd1, kl1) @ i & ListenerAnsweredMsg1(h1, m1) @ i
+    & ListenerAnswered(c, h2, kd2, kl2) @ j & ListenerAnsweredMsg1(h2, m1) @ j
+    & #i < #j
+    & X25519Sound() & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// Row 5, the stated limit: with nothing broken, stealing the listener's two
+// static keys after the session is over reveals who dialed. Expected to be
+// found.
+lemma session_identity_not_forward_secret: exists-trace
+  "Ex route purpose pkI ekI pkR ekR hash kd kl #i #k.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & K(pkI) @ k
+    & X25519Sound() & MLKEMSound()
+    & not (Ex #p. Published(pkI) @ p)
+    & (All x #r. RevealStaticDH(x) @ r ==> x = pkR & #i < #r)
+    & (All x #r. RevealStaticKEM(x) @ r ==> x = ekR & #i < #r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+/* ---- The assumptions are needed ------------------------------------------ */
+
+// Each lemma below drops one assumption of a lemma further down and asks for
+// the attack that then exists. A trace is expected for each: found, it shows
+// that the lemma further down is not true for lack of traces, and that the
+// break rules give the adversary what they say. To keep the search short the
+// honest peer does not run at all, so the adversary plays its whole part.
+// The search is long all the same, and for two of them it does not end
+// (README, "Results").
+
+// Both primitives broken, nothing stolen: the adversary poses as the
+// listener and knows the record keys.
+lemma session_tight_both_broken [heuristic={pq}]: exists-trace
+  "Ex route purpose pkI ekI pkR ekR hash kd kl #i #k.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & K(kd) @ k
+    & not (Ex m a b x #j. ListenerPending(m, a, b, x) @ j)
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// X25519 broken and the listener's static ML-KEM key stolen: the adversary
+// poses as the listener (against session_kci_dialer_keys_stolen_pq).
+lemma session_tight_listener_kem_key_stolen_pq [heuristic={pq}]: exists-trace
+  "Ex route purpose pkI ekI pkR ekR hash kd kl #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & not (Ex m a b x #j. ListenerPending(m, a, b, x) @ j)
+    & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & (All x #r. RevealStaticKEM(x) @ r ==> x = ekR)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// X25519 broken and the dialer's static ML-KEM key stolen: the adversary is
+// established as that dialer (against session_kci_listener_keys_stolen_pq).
+lemma session_tight_dialer_kem_key_stolen_pq [heuristic={pq}]: exists-trace
+  "Ex route purpose pkI ekI pkR ekR hash kd kl #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & not (Ex m a b #j. DialerStart(m, a, b) @ j)
+    & MLKEMSound()
+    & not (Ex x #r. RevealStaticDH(x) @ r)
+    & (All x #r. RevealStaticKEM(x) @ r ==> x = ekI)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// ML-KEM broken and the listener's static X25519 key stolen: the adversary
+// poses as the listener (against session_kci_dialer_keys_stolen_cl).
+lemma session_tight_listener_x25519_key_stolen_cl [heuristic={cl}]: exists-trace
+  "Ex route purpose pkI ekI pkR ekR hash kd kl #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & not (Ex m a b x #j. ListenerPending(m, a, b, x) @ j)
+    & X25519Sound()
+    & (All x #r. RevealStaticDH(x) @ r ==> x = pkR)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+// ML-KEM broken and the dialer's static X25519 key stolen: the adversary is
+// established as that dialer (against session_kci_listener_keys_stolen_cl).
+lemma session_tight_dialer_x25519_key_stolen_cl [heuristic={cl}]: exists-trace
+  "Ex route purpose pkI ekI pkR ekR hash kd kl #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & not (Ex m a b #j. DialerStart(m, a, b) @ j)
+    & X25519Sound()
+    & (All x #r. RevealStaticDH(x) @ r ==> x = pkI)
+    & not (Ex x #r. RevealStaticKEM(x) @ r)
+    & not (Ex x #r. RevealEphDH(x) @ r)
+    & not (Ex x #r. RevealEphKEM(x) @ r)
+    & not (Ex x #r. RevealEncaps(x) @ r)
+    & not (Ex x #r. RevealSessionKeys(x) @ r)"
+
+/* ---- Key-compromise impersonation, both directions ---------------------- */
+
+// These are the authentication lemmas of rows 2 and 3 with the weakest
+// assumptions: only the peer's static key of the sound primitive, and the
+// one ephemeral secret the proof rests on, are the peer's own.
+
+// The adversary holds every static key of the dialer and still cannot pose
+// as the listener to it. X25519 broken: by K1, encapsulated to the
+// listener's static ML-KEM key.
+lemma session_kci_dialer_keys_stolen_pq
+  [ reuse
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekR) @ r & #r < #i)
+    & not (Ex #r. RevealEncaps(K1) @ r & #r < #i)
+    ==> Ex #j. ListenerAnswered(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+           & #j < #i"
+
+// The same with ML-KEM broken: by es.
+lemma session_kci_dialer_keys_stolen_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , reuse
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkR) @ r & #r < #i)
+    & not (Ex #r. RevealEphDH(epkI) @ r & #r < #i)
+    ==> Ex #j. ListenerAnswered(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+           & #j < #i"
+
+// The adversary holds every static key of the listener and still cannot
+// pose as a pinned dialer to it. X25519 broken: by K3, encapsulated to the
+// dialer's pinned ML-KEM key. Injective agreement on the handshake hash.
+lemma session_kci_listener_keys_stolen_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , reuse
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekI) @ r & #r < #i)
+    & not (Ex #r. RevealEncaps(K3) @ r & #r < #i)
+    & not (Ex #r. RevealSessionKeys(hash) @ r & #r < #i)
+    ==> (Ex #j. DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+            & #j < #i)
+      & not (Ex c2 kd2 kl2 #i2. ListenerEstablished(c2, hash, kd2, kl2) @ i2
+                              & not (#i2 = #i))"
+
+// The same with ML-KEM broken: by se.
+lemma session_kci_listener_keys_stolen_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , reuse
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkI) @ r & #r < #i)
+    & not (Ex #r. RevealEphDH(epkR) @ r & #r < #i)
+    & not (Ex #r. RevealSessionKeys(hash) @ r & #r < #i)
+    ==> (Ex #j. DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+            & #j < #i)
+      & not (Ex c2 kd2 kl2 #i2. ListenerEstablished(c2, hash, kd2, kl2) @ i2
+                              & not (#i2 = #i))"
+
+/* ---- Row 2: the listener is authenticated to the dialer (both) --------- */
+
+// Agreement on the whole context, the handshake hash and both keys, when
+// neither side's static key of the sound primitive was stolen beforehand.
+
+lemma session_listener_auth_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekR) @ r & #r < #i)
+    & not (Ex #r. RevealStaticKEM(ekI) @ r & #r < #i)
+    & not (Ex #r. RevealEncaps(K1) @ r & #r < #i)
+    ==> Ex #j. ListenerAnswered(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+           & #j < #i"
+
+lemma session_listener_auth_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkR) @ r & #r < #i)
+    & not (Ex #r. RevealStaticDH(pkI) @ r & #r < #i)
+    & not (Ex #r. RevealEphDH(epkI) @ r & #r < #i)
+    ==> Ex #j. ListenerAnswered(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+           & #j < #i"
+
+/* ---- Row 3: the dialer is authenticated to the listener, once confirmed  */
+
+// Injective agreement on the handshake hash (and context, and keys).
+
+lemma session_dialer_auth_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekI) @ r & #r < #i)
+    & not (Ex #r. RevealStaticKEM(ekR) @ r & #r < #i)
+    & not (Ex #r. RevealEncaps(K3) @ r & #r < #i)
+    & not (Ex #r. RevealSessionKeys(hash) @ r & #r < #i)
+    ==> (Ex #j. DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+            & #j < #i)
+      & not (Ex c2 kd2 kl2 #i2. ListenerEstablished(c2, hash, kd2, kl2) @ i2
+                              & not (#i2 = #i))"
+
+lemma session_dialer_auth_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkI) @ r & #r < #i)
+    & not (Ex #r. RevealStaticDH(pkR) @ r & #r < #i)
+    & not (Ex #r. RevealEphDH(epkR) @ r & #r < #i)
+    & not (Ex #r. RevealSessionKeys(hash) @ r & #r < #i)
+    ==> (Ex #j. DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ j
+            & #j < #i)
+      & not (Ex c2 kd2 kl2 #i2. ListenerEstablished(c2, hash, kd2, kl2) @ i2
+                              & not (#i2 = #i))"
+
+/* ---- Row 1: confidentiality and integrity of records (both) ------------ */
+
+// Integrity is record_integrity_to_* in lemmas_common.spthy plus these.
+
+// The dialer's record keys stay secret with X25519 broken.
+lemma session_key_secrecy_dialer_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekR) @ r)
+    & not (Ex #r. RevealStaticKEM(ekI) @ r)
+    & not (Ex #r. RevealEphKEM(ek1) @ r)
+    & not (Ex #r. RevealEncaps(K1) @ r)
+    & not (Ex #r. RevealEncaps(K2) @ r)
+    & not (Ex #r. RevealEncaps(K3) @ r)
+    & not (Ex #r. RevealSessionKeys(hash) @ r)
+    ==> not (Ex #k. K(kd) @ k) & not (Ex #k. K(kl) @ k)"
+
+// The dialer's record keys stay secret with ML-KEM broken.
+lemma session_key_secrecy_dialer_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkR) @ r)
+    & not (Ex #r. RevealStaticDH(pkI) @ r)
+    & not (Ex #r. RevealEphDH(epkI) @ r)
+    & not (Ex #r. RevealEphDH(epkR) @ r)
+    & not (Ex #r. RevealSessionKeys(hash) @ r)
+    ==> not (Ex #k. K(kd) @ k) & not (Ex #k. K(kl) @ k)"
+
+// The listener's record keys stay secret with X25519 broken.
+lemma session_key_secrecy_listener_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekR) @ r)
+    & not (Ex #r. RevealStaticKEM(ekI) @ r)
+    & not (Ex #r. RevealEphKEM(ek1) @ r)
+    & not (Ex #r. RevealEncaps(K1) @ r)
+    & not (Ex #r. RevealEncaps(K2) @ r)
+    & not (Ex #r. RevealEncaps(K3) @ r)
+    & not (Ex #r. RevealSessionKeys(hash) @ r)
+    ==> not (Ex #k. K(kd) @ k) & not (Ex #k. K(kl) @ k)"
+
+// The listener's record keys stay secret with ML-KEM broken.
+lemma session_key_secrecy_listener_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkR) @ r)
+    & not (Ex #r. RevealStaticDH(pkI) @ r)
+    & not (Ex #r. RevealEphDH(epkI) @ r)
+    & not (Ex #r. RevealEphDH(epkR) @ r)
+    & not (Ex #r. RevealSessionKeys(hash) @ r)
+    ==> not (Ex #k. K(kd) @ k) & not (Ex #k. K(kl) @ k)"
+
+/* ---- Row 4: forward secrecy against later theft of every static key ---- */
+
+// As session_key_secrecy_dialer_pq, but both static ML-KEM keys may be
+// stolen once the handshake is over. The ephemeral secrets are erased.
+lemma session_forward_secrecy_dialer_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekR) @ r & #r < #i)
+    & not (Ex #r. RevealStaticKEM(ekI) @ r & #r < #i)
+    & not (Ex #r. RevealEphKEM(ek1) @ r)
+    & not (Ex #r. RevealEncaps(K1) @ r)
+    & not (Ex #r. RevealEncaps(K2) @ r)
+    & not (Ex #r. RevealEncaps(K3) @ r)
+    & not (Ex #r. RevealSessionKeys(hash) @ r)
+    ==> not (Ex #k. K(kd) @ k) & not (Ex #k. K(kl) @ k)"
+
+// As session_key_secrecy_dialer_cl, but both static X25519 keys may be
+// stolen once the handshake is over.
+lemma session_forward_secrecy_dialer_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      DialerDone(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkR) @ r & #r < #i)
+    & not (Ex #r. RevealStaticDH(pkI) @ r & #r < #i)
+    & not (Ex #r. RevealEphDH(epkI) @ r)
+    & not (Ex #r. RevealEphDH(epkR) @ r)
+    & not (Ex #r. RevealSessionKeys(hash) @ r)
+    ==> not (Ex #k. K(kd) @ k) & not (Ex #k. K(kl) @ k)"
+
+// As session_key_secrecy_listener_pq, but both static ML-KEM keys may be
+// stolen once the handshake is over. The ephemeral secrets are erased.
+lemma session_forward_secrecy_listener_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekR) @ r & #r < #i)
+    & not (Ex #r. RevealStaticKEM(ekI) @ r & #r < #i)
+    & not (Ex #r. RevealEphKEM(ek1) @ r)
+    & not (Ex #r. RevealEncaps(K1) @ r)
+    & not (Ex #r. RevealEncaps(K2) @ r)
+    & not (Ex #r. RevealEncaps(K3) @ r)
+    & not (Ex #r. RevealSessionKeys(hash) @ r)
+    ==> not (Ex #k. K(kd) @ k) & not (Ex #k. K(kl) @ k)"
+
+// As session_key_secrecy_listener_cl, but both static X25519 keys may be
+// stolen once the handshake is over.
+lemma session_forward_secrecy_listener_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR hash kd kl epkI ek1 K1 epkR K2 K3 #i.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, hash, kd, kl) @ i
+    & ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3) @ i
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkR) @ r & #r < #i)
+    & not (Ex #r. RevealStaticDH(pkI) @ r & #r < #i)
+    & not (Ex #r. RevealEphDH(epkI) @ r)
+    & not (Ex #r. RevealEphDH(epkR) @ r)
+    & not (Ex #r. RevealSessionKeys(hash) @ r)
+    ==> not (Ex #k. K(kd) @ k) & not (Ex #k. K(kl) @ k)"
+
+/* ---- Row 5: the dialer's static key is hidden from the network (both) -- */
+
+// Secrecy of the dialer's X25519 public key, for a dialer that never
+// publishes it. This is weaker than indistinguishability of two dialers; see
+// README, "What the model cannot express". "Without forward secrecy against
+// theft of the listener's static keys": a listener it dialed must keep its
+// ML-KEM key (quantum) or its X25519 key (classical), for ever.
+lemma session_identity_hidden_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , heuristic={pq} ]:
+  "All pkI ekI #i #k.
+      Registered(pkI, ekI) @ i & K(pkI) @ k
+    & MLKEMSound()
+    & not (Ex #p. Published(pkI) @ p)
+    & not (Ex #r. RevealStaticDH(pkI) @ r)
+    & (All m pkR #d. DialerStart(m, pkI, pkR) @ d ==> m = 'session')
+    & not (Ex ekR #d #r. DialerStartKEM(pkI, ekR) @ d & RevealStaticKEM(ekR) @ r)
+    & not (Ex e K1 #d #r. DialerStartEph(pkI, e, K1) @ d & RevealEncaps(K1) @ r)
+    ==> F"
+
+lemma session_identity_hidden_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , heuristic={cl} ]:
+  "All pkI ekI #i #k.
+      Registered(pkI, ekI) @ i & K(pkI) @ k
+    & X25519Sound()
+    & not (Ex #p. Published(pkI) @ p)
+    & not (Ex #r. RevealStaticDH(pkI) @ r)
+    & (All m pkR #d. DialerStart(m, pkI, pkR) @ d ==> m = 'session')
+    & not (Ex pkR #d #r. DialerStart('session', pkI, pkR) @ d & RevealStaticDH(pkR) @ r)
+    & not (Ex e K1 #d #r. DialerStartEph(pkI, e, K1) @ d & RevealEphDH(e) @ r)
+    ==> F"
+
+/* ---- Row 6: a replayed first message yields no channel ------------------ */
+
+// One message 1 leads to at most one established listener. X25519 broken.
+lemma session_replay_not_established_pq
+  [ hide_lemma=session_kci_dialer_keys_stolen_cl
+  , hide_lemma=session_kci_listener_keys_stolen_cl
+  , heuristic={pq} ]:
+  "All route purpose pkI ekI pkR ekR c2 h1 h2 kd1 kl1 kd2 kl2 m1
+       e1 x1 a1 r1 b1 c1 e2 x2 a2 r2 b2 d2 #i #j.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, h1, kd1, kl1) @ i
+    & ListenerMsg1(h1, m1) @ i & ListenerEphs(h1, e1, x1, a1, r1, b1, c1) @ i
+    & ListenerEstablished(c2, h2, kd2, kl2) @ j
+    & ListenerMsg1(h2, m1) @ j & ListenerEphs(h2, e2, x2, a2, r2, b2, d2) @ j
+    & MLKEMSound()
+    & not (Ex #r. RevealStaticKEM(ekI) @ r)
+    & not (Ex #r. RevealEncaps(c1) @ r)
+    & not (Ex #r. RevealEncaps(d2) @ r)
+    & not (Ex #r. RevealSessionKeys(h1) @ r)
+    & not (Ex #r. RevealSessionKeys(h2) @ r)
+    ==> #i = #j"
+
+// The same with ML-KEM broken.
+lemma session_replay_not_established_cl
+  [ hide_lemma=session_kci_dialer_keys_stolen_pq
+  , hide_lemma=session_kci_listener_keys_stolen_pq
+  , heuristic={cl} ]:
+  "All route purpose pkI ekI pkR ekR c2 h1 h2 kd1 kl1 kd2 kl2 m1
+       e1 x1 a1 r1 b1 c1 e2 x2 a2 r2 b2 d2 #i #j.
+      ListenerEstablished(<'session', route, purpose, pkI, ekI, pkR, ekR>, h1, kd1, kl1) @ i
+    & ListenerMsg1(h1, m1) @ i & ListenerEphs(h1, e1, x1, a1, r1, b1, c1) @ i
+    & ListenerEstablished(c2, h2, kd2, kl2) @ j
+    & ListenerMsg1(h2, m1) @ j & ListenerEphs(h2, e2, x2, a2, r2, b2, d2) @ j
+    & X25519Sound()
+    & not (Ex #r. RevealStaticDH(pkI) @ r)
+    & not (Ex #r. RevealEphDH(r1) @ r)
+    & not (Ex #r. RevealEphDH(r2) @ r)
+    & not (Ex #r. RevealSessionKeys(h1) @ r)
+    & not (Ex #r. RevealSessionKeys(h2) @ r)
+    ==> #i = #j"

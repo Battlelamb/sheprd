@@ -1,0 +1,160 @@
+/*
+ * Version 1 sessions, as built (crates/sheprd-tunnel/src/handshake.rs), and
+ * the coexistence rules of spec section 9. Included by tunnel_v2.spthy with
+ * -D=V1, which needs -D=SESSION.
+ *
+ *   Noise_IKpsk2_25519_ChaChaPoly_SHA256
+ *   <- s
+ *   -> e, es, s, ss        payload: version ‖ ct      ct = Encaps(ek_r) -> K
+ *   <- e, ee, se, psk      payload: version           psk = K
+ *   Split, with no MixKey(hash)
+ *
+ * The listener treats its first data record as the confirmation
+ * (stream::accept); there is no confirmation record. Version 1 pairing is
+ * not modelled: the downgrade claim is about sessions of a pinned dialer.
+ *
+ * Section 9, as modelled:
+ *   9.1  the dialer never sends v1 to a listener after its first v2 session
+ *        with it (restriction dialer_never_v1_after_v2);
+ *   9.2  the versions differ in protocol name and prologue, so a message of
+ *        one never opens as the other (no rule is needed: the terms differ);
+ *   9.4  a listener that reads a v1 first message whose static key has
+ *        minimum version 2 drops it (restriction v1_refused_once_minimum_is_2,
+ *        checked where the spec puts it: when message 1 is read).
+ *   9.3, 9.5 (how a peer learns of v2, and enrolment of the ML-KEM key in a
+ *        v1 session) are not modelled: every pin here is authentic.
+ */
+
+rule V1_Dial_Session:
+  let
+    pkI  = 'g'^~ltkI
+    h0   = h('Noise_IKpsk2_25519_ChaChaPoly_SHA256')
+    ck0  = h0
+    h1   = MixHash(h0, <'sheprd-tunnel/v1', 'session', $route, Fingerprint(pkR, ekR)>)
+    h2   = MixHash(h1, pkR)
+    // e (a psk pattern mixes the ephemeral into ck as well)
+    epkI = 'g'^~ei
+    h3   = MixHash(h2, epkI)
+    ck1  = MixKeyCk(ck0, epkI)
+    // es
+    ck2  = MixKeyCk(ck1, pkR^~ei)
+    k2   = MixKeyK(ck1, pkR^~ei)
+    // s
+    c3   = Encrypt(k2, '0', h3, pkI)
+    h4   = MixHashCt(h3, c3)
+    // ss
+    ck3  = MixKeyCk(ck2, pkR^~ltkI)
+    k3   = MixKeyK(ck2, pkR^~ltkI)
+    // payload: version ‖ ML-KEM ciphertext
+    ct   = kemenc(~K, ekR)
+    c4   = Encrypt(k3, '0', h4, <'0x01', ct>)
+    h5   = MixHashCt(h4, c4)
+  in
+  [ !Static(~ltkI, ~dkI), !Identity(pkR, ekR), Fr(~ei), Fr(~K) ]
+  --[ DialerStart('v1', pkI, pkR)
+    , DialerStartEph(pkI, epkI, ~K)
+    , V1Dial(pkI, pkR) ]->
+  [ Out(<epkI, c3, c4>)
+  , V1DialerWait(~ltkI, pkR, ~ei, ~K, ck3, h5)
+  , !EphDH(epkI, ~ei), !DHSecret(epkI, ~ei)
+  , !Encaps(ct, ~K) ]
+
+// The dialer reads message 2 and sends its first data record.
+rule V1_Dial_Finish:
+  let
+    pkI  = 'g'^~ltkI
+    // e
+    h6   = MixHash(h5, epkR)
+    ck4  = MixKeyCk(ck3, epkR)
+    // ee, se
+    ck5  = MixKeyCk(ck4, epkR^~ei)
+    ck6  = MixKeyCk(ck5, epkR^~ltkI)
+    // psk
+    ck7  = MixKeyAndHashCk(ck6, K)
+    h7   = MixHash(h6, MixKeyAndHashT(ck6, K))
+    k7   = MixKeyAndHashK(ck6, K)
+    // payload
+    c5   = Encrypt(k7, '0', h7, '0x01')
+    hash = MixHashCt(h7, c5)
+    kd   = SplitD(ck7)
+    kl   = SplitL(ck7)
+  in
+  [ V1DialerWait(~ltkI, pkR, ~ei, K, ck3, h5), In(<epkR, c5>), Fr(~d) ]
+  --[ V1DialerDone(pkI, pkR, hash) ]->
+  [ Out(Record(kd, '0', 'DATA', ~d)), !SessionKeys(hash, kd, kl) ]
+
+// The listener reads a v1 first message and learns the dialer's static key.
+// Spec 9.4: it checks that key's minimum version here.
+rule V1_Listen_Read:
+  let
+    pkR  = 'g'^~ltkR
+    ekR  = kempk(~dkR)
+    h0   = h('Noise_IKpsk2_25519_ChaChaPoly_SHA256')
+    ck0  = h0
+    h1   = MixHash(h0, <'sheprd-tunnel/v1', 'session', $route, Fingerprint(pkR, ekR)>)
+    h2   = MixHash(h1, pkR)
+    h3   = MixHash(h2, epkI)
+    ck1  = MixKeyCk(ck0, epkI)
+    ck2  = MixKeyCk(ck1, epkI^~ltkR)
+    k2   = MixKeyK(ck1, epkI^~ltkR)
+    c3   = Encrypt(k2, '0', h3, pkI)
+    h4   = MixHashCt(h3, c3)
+    ck3  = MixKeyCk(ck2, pkI^~ltkR)
+    k3   = MixKeyK(ck2, pkI^~ltkR)
+    c4   = Encrypt(k3, '0', h4, <'0x01', kemenc(K, ekR)>)
+    h5   = MixHashCt(h4, c4)
+  in
+  [ !Static(~ltkR, ~dkR), In(<epkI, c3, c4>) ]
+  --[ V1Read(pkR, pkI) ]->
+  [ V1ListenerPending(~ltkR, pkI, epkI, K, ck3, h5) ]
+
+// The dialer's key is a paired one: the listener answers. Version 1 hands
+// out a transport at once; the first record that opens establishes it.
+rule V1_Listen_Accept:
+  let
+    pkR  = 'g'^~ltkR
+    epkR = 'g'^~er
+    h6   = MixHash(h5, epkR)
+    ck4  = MixKeyCk(ck3, epkR)
+    ck5  = MixKeyCk(ck4, epkI^~er)
+    ck6  = MixKeyCk(ck5, pkI^~er)
+    ck7  = MixKeyAndHashCk(ck6, K)
+    h7   = MixHash(h6, MixKeyAndHashT(ck6, K))
+    k7   = MixKeyAndHashK(ck6, K)
+    c5   = Encrypt(k7, '0', h7, '0x01')
+    hash = MixHashCt(h7, c5)
+    kd   = SplitD(ck7)
+    kl   = SplitL(ck7)
+  in
+  [ V1ListenerPending(~ltkR, pkI, epkI, K, ck3, h5), !Pin(pkR, pkI, ekI), Fr(~er) ]
+  --[ V1Answered(pkR, pkI, hash) ]->
+  [ Out(<epkR, c5>)
+  , V1ListenerAccepted(pkR, pkI, hash, kd)
+  , !EphDH(epkR, ~er), !DHSecret(epkR, ~er)
+  , !SessionKeys(hash, kd, kl) ]
+
+rule V1_Listen_First_Record:
+  [ V1ListenerAccepted(pkR, pkI, hash, kd), In(Record(kd, '0', 'DATA', d)) ]
+  --[ V1Established(pkR, pkI, hash) ]->
+  [ ]
+
+/* ---- Spec section 9: the minimum version per peer ---------------------- */
+
+// 9.1: after its first established v2 session with a listener, a dialer
+// never sends that listener a v1 first message again.
+restriction dialer_never_v1_after_v2:
+  "All pkI pkR #i #j. DialerMinV2(pkI, pkR) @ i & V1Dial(pkI, pkR) @ j ==> #j < #i"
+
+// 9.4: MinV2(listener, dialer key) marks the first established v2 session
+// with that key. From then on a v1 first message that decrypts to that key is
+// dropped when it is read.
+restriction v1_refused_once_minimum_is_2:
+  "All pkR pkI #i #j. MinV2(pkR, pkI) @ i & V1Read(pkR, pkI) @ j ==> #j < #i"
+
+#ifdef RECHECK
+// Proposed change (README, "Proposed spec changes"): check the minimum again
+// when the v1 session would become established.
+restriction v1_rechecked_when_established:
+  "All pkR pkI hash #i #j.
+      MinV2(pkR, pkI) @ i & V1Established(pkR, pkI, hash) @ j ==> #j < #i"
+#endif

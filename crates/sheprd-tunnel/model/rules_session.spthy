@@ -1,0 +1,205 @@
+/*
+ * Session mode (spec section 4, mode byte 0x01). Included by tunnel_v2.spthy.
+ *
+ * The handshake hash and chaining key are let-bound and numbered in the
+ * order the spec changes them, so the same number is the same value in the
+ * dialer's and the listener's rules:
+ *
+ *   h0..h2    4.1 initialization            ck0
+ *   h3        e                             ck1
+ *             es                            ck2, k2
+ *   h4        skem  (c1 = ct1)              ck3, k3
+ *   h5        e1    (c2 = ek1)
+ *   h6        s     (c3 = s_i)
+ *             ss                            ck4, k4
+ *   h7        payload (c4)
+ *   h8        e (message 2)                 ck5
+ *             ee                            ck6
+ *             se                            ck7, k7
+ *   h9        ekem1 (c5 = ct2)              ck8, k8
+ *   h10       skem  (c6 = ct3)              ck9, k9
+ *   hash      payload (c7)
+ *             MixKey(hash)                  ckf
+ *             Split                         kd, kl
+ */
+
+// 4.1 and 4.2: the dialer writes message 1. It holds its static keys and the
+// listener's full identity, pinned.
+rule Dial_Session:
+  let
+    pkI  = 'g'^~ltkI
+    ekI  = kempk(~dkI)
+    // 4.1
+    h0   = h('SheprdTunnel2_Session_25519_MLKEM768_ChaChaPoly_SHA256')
+    ck0  = h0
+    h1   = MixHash(h0, <'sheprd-tunnel/v2', 'session', $route, Fingerprint(pkR, ekR)>)
+    h2   = MixHash(h1, pkR)
+    // e
+    epkI = 'g'^~ei
+    h3   = MixHash(h2, epkI)
+    ck1  = MixKeyCk(ck0, epkI)
+    // es
+    ck2  = MixKeyCk(ck1, pkR^~ei)
+    k2   = MixKeyK(ck1, pkR^~ei)
+    // skem
+    ct1  = kemenc(~K1, ekR)
+    c1   = Encrypt(k2, '0', h3, ct1)
+    h4   = MixHashCt(h3, c1)
+    ck3  = MixKeyCk(ck2, ~K1)
+    k3   = MixKeyK(ck2, ~K1)
+    // e1
+    ek1  = kempk(~dk1)
+    c2   = Encrypt(k3, '0', h4, ek1)
+    h5   = MixHashCt(h4, c2)
+    // s
+    c3   = Encrypt(k3, '1', h5, pkI)
+    h6   = MixHashCt(h5, c3)
+    // ss
+    ck4  = MixKeyCk(ck3, pkR^~ltkI)
+    k4   = MixKeyK(ck3, pkR^~ltkI)
+    // payload
+    c4   = Encrypt(k4, '0', h6, <'0x02', $purpose>)
+    h7   = MixHashCt(h6, c4)
+  in
+  [ !Static(~ltkI, ~dkI), !Identity(pkR, ekR), Fr(~ei), Fr(~K1), Fr(~dk1) ]
+  --[ DialerStart('session', pkI, pkR)
+    , DialerStartKEM(pkI, ekR)
+    , DialerStartEph(pkI, epkI, ~K1) ]->
+  [ Out(<epkI, c1, c2, c3, c4>)
+  , DialerWaitSession(~ltkI, ~dkI, pkR, ekR, ~ei, ~dk1, ~K1, ck4, h7, $route, $purpose)
+  , !EphDH(epkI, ~ei), !DHSecret(epkI, ~ei)
+  , !EphKEM(ek1, ~dk1), !KEMSecret(ek1, ~dk1)
+  , !Encaps(ct1, ~K1) ]
+
+// 4.3, 4.4, 4.5: the dialer reads message 2, derives the keys and sends the
+// confirmation record. The state is consumed: one handshake, one channel.
+rule Dial_Session_Finish:
+  let
+    pkI  = 'g'^~ltkI
+    ekI  = kempk(~dkI)
+    epkI = 'g'^~ei
+    ek1  = kempk(~dk1)
+    // e
+    h8   = MixHash(h7, epkR)
+    ck5  = MixKeyCk(ck4, epkR)
+    // ee
+    ck6  = MixKeyCk(ck5, epkR^~ei)
+    // se
+    ck7  = MixKeyCk(ck6, epkR^~ltkI)
+    k7   = MixKeyK(ck6, epkR^~ltkI)
+    // ekem1: open, then decapsulate with dk1
+    c5   = Encrypt(k7, '0', h8, kemenc(K2, ek1))
+    h9   = MixHashCt(h8, c5)
+    ck8  = MixKeyCk(ck7, K2)
+    k8   = MixKeyK(ck7, K2)
+    // skem: open, then decapsulate with the static key
+    c6   = Encrypt(k8, '0', h9, kemenc(K3, ekI))
+    h10  = MixHashCt(h9, c6)
+    ck9  = MixKeyCk(ck8, K3)
+    k9   = MixKeyK(ck8, K3)
+    // payload
+    c7   = Encrypt(k9, '0', h10, '0x02')
+    hash = MixHashCt(h10, c7)
+    // 4.4
+    ckf  = MixKeyCk(ck9, hash)
+    kd   = SplitD(ckf)
+    kl   = SplitL(ckf)
+    ctx  = <'session', route, purpose, pkI, ekI, pkR, ekR>
+  in
+  [ DialerWaitSession(~ltkI, ~dkI, pkR, ekR, ~ei, ~dk1, K1, ck4, h7, route, purpose)
+  , In(<epkR, c5, c6, c7>) ]
+  --[ DialerDone(ctx, hash, kd, kl)
+    , DialerEphs(hash, epkI, ek1, K1, epkR, K2, K3)
+    , DialerSecret(hash, 'none')
+    , DialerMinV2(pkI, pkR) ]->
+  [ Out(Record(kd, '0', 'CONFIRM', 'none'))
+  , DialerSendKey(hash, kd), DialerRecvKey(hash, kl)
+  , !SessionKeys(hash, kd, kl) ]
+
+// 4.2, "Listener, on message 1": it opens every field and decapsulates ct1
+// with its static key. Nothing is proven about the dialer: pending.
+rule Listen_Session_Read:
+  let
+    pkR  = 'g'^~ltkR
+    ekR  = kempk(~dkR)
+    // 4.1
+    h0   = h('SheprdTunnel2_Session_25519_MLKEM768_ChaChaPoly_SHA256')
+    ck0  = h0
+    h1   = MixHash(h0, <'sheprd-tunnel/v2', 'session', $route, Fingerprint(pkR, ekR)>)
+    h2   = MixHash(h1, pkR)
+    // e
+    h3   = MixHash(h2, epkI)
+    ck1  = MixKeyCk(ck0, epkI)
+    // es
+    ck2  = MixKeyCk(ck1, epkI^~ltkR)
+    k2   = MixKeyK(ck1, epkI^~ltkR)
+    // skem
+    c1   = Encrypt(k2, '0', h3, kemenc(K1, ekR))
+    h4   = MixHashCt(h3, c1)
+    ck3  = MixKeyCk(ck2, K1)
+    k3   = MixKeyK(ck2, K1)
+    // e1
+    c2   = Encrypt(k3, '0', h4, ek1)
+    h5   = MixHashCt(h4, c2)
+    // s
+    c3   = Encrypt(k3, '1', h5, pkI)
+    h6   = MixHashCt(h5, c3)
+    // ss
+    ck4  = MixKeyCk(ck3, pkI^~ltkR)
+    k4   = MixKeyK(ck3, pkI^~ltkR)
+    // payload
+    c4   = Encrypt(k4, '0', h6, <'0x02', purpose>)
+    h7   = MixHashCt(h6, c4)
+    m1   = <epkI, c1, c2, c3, c4>
+  in
+  [ !Static(~ltkR, ~dkR), In(m1) ]
+  --[ ListenerPending('session', pkR, pkI, m1) ]->
+  [ ListenerPendingSession(~ltkR, ~dkR, $route, purpose, pkI, epkI, ek1, K1, ck4, h7, m1) ]
+
+// 4.2 step 3 and 4.3: the dialer's key is one the listener has pinned, and
+// ek_i comes from that pin. It writes message 2 and is unconfirmed.
+rule Listen_Session_Accept:
+  let
+    pkR  = 'g'^~ltkR
+    ekR  = kempk(~dkR)
+    // e
+    epkR = 'g'^~er
+    h8   = MixHash(h7, epkR)
+    ck5  = MixKeyCk(ck4, epkR)
+    // ee
+    ck6  = MixKeyCk(ck5, epkI^~er)
+    // se
+    ck7  = MixKeyCk(ck6, pkI^~er)
+    k7   = MixKeyK(ck6, pkI^~er)
+    // ekem1
+    ct2  = kemenc(~K2, ek1)
+    c5   = Encrypt(k7, '0', h8, ct2)
+    h9   = MixHashCt(h8, c5)
+    ck8  = MixKeyCk(ck7, ~K2)
+    k8   = MixKeyK(ck7, ~K2)
+    // skem
+    ct3  = kemenc(~K3, ekI)
+    c6   = Encrypt(k8, '0', h9, ct3)
+    h10  = MixHashCt(h9, c6)
+    ck9  = MixKeyCk(ck8, ~K3)
+    k9   = MixKeyK(ck8, ~K3)
+    // payload
+    c7   = Encrypt(k9, '0', h10, '0x02')
+    hash = MixHashCt(h10, c7)
+    // 4.4
+    ckf  = MixKeyCk(ck9, hash)
+    kd   = SplitD(ckf)
+    kl   = SplitL(ckf)
+    ctx  = <'session', route, purpose, pkI, ekI, pkR, ekR>
+  in
+  [ ListenerPendingSession(~ltkR, ~dkR, route, purpose, pkI, epkI, ek1, K1, ck4, h7, m1)
+  , !Pin(pkR, pkI, ekI)
+  , Fr(~er), Fr(~K2), Fr(~K3) ]
+  --[ ListenerAnswered(ctx, hash, kd, kl)
+    , ListenerAnsweredMsg1(hash, m1)
+    , PinUsed(pkR, pkI, ekI) ]->
+  [ Out(<epkR, c5, c6, c7>)
+  , ListenerUnconfirmed(ctx, hash, kd, kl, epkI, ek1, K1, epkR, ~K2, ~K3, 'none', m1)
+  , !EphDH(epkR, ~er), !DHSecret(epkR, ~er)
+  , !Encaps(ct2, ~K2), !Encaps(ct3, ~K3)
+  , !SessionKeys(hash, kd, kl) ]

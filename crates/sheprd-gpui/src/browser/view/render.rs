@@ -354,7 +354,7 @@ impl SheprdWindow {
                     .max_w(px(240.))
                     .truncate()
                     .text_color(rgb(flash.accent(&self.theme)))
-                    .child(flash.text.clone())
+                    .child(flash.inline_text())
             }))
             .children(self.zoom_chip(slot, tab, cx))
             .children(annotate_button)

@@ -118,11 +118,18 @@ struct InboxList: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack {
-                    if let progress { ToastCapsule(lead: .progress, title: progress) { EmptyView() } }
+                    if let progress { ToastCapsule(lead: .progress, title: progress, compact: true) }
                     else if let outcome {
-                        ToastCapsule(lead: .symbol(messages.isEmpty ? "checkmark" : "exclamationmark.triangle", .accentColor),
-                                     title: outcome, action: undo.isEmpty ? nil : SurfaceAction(label: "Undo") { run(undo) },
-                                     tap: { self.outcome = nil }) { EmptyView() }
+                        ToastCapsule(
+                            lead: .symbol(
+                                messages.isEmpty ? "checkmark" : "exclamationmark.triangle",
+                                messages.isEmpty ? Tokens.Status.idle : Tokens.Tone.held
+                            ),
+                            title: outcome,
+                            compact: undo.isEmpty,
+                            action: undo.isEmpty ? nil : SurfaceAction(label: "Undo") { run(undo) },
+                            tap: { self.outcome = nil }
+                        )
                     }
                     if !chosen.isEmpty {
                         InboxSelectionBar(snooze: chosen.count { $0.allows(.snooze) }, settle: chosen.count { $0.allows(.settle) },

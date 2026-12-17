@@ -190,7 +190,7 @@ the same change.
 | `ReviewDestination` | GitHub account, repository, pull number and commit in a write confirmation. |
 | `ReviewThreadLabel` | Hosted file and line with the open, resolved and outdated states. |
 | `BannerCard` | Offers, notices, and tips: tinted card, icon tile, title, body, up to two actions. |
-| `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
+| `Toast` | A capsule above the navigation: state glyph or spinner inside a 15%-tinted circular well (`Tokens.Opacity.tint`), title, optional detail, optional linear progress bar for long work, and at most one action. Brief confirmations use `compact` mode so the capsule hugs its content; in-progress work and alerts span the width. |
 | `TabHeader`, `SearchPill` | Android: the one 48 row heading every tab. The pill (40) holds the search and, inside it, the list's sort, filter, or fold buttons; voice and the account follow. |
 | `CompactSwitch` | Android: picks between a screen's lists (PRs, Issues) ahead of its filter chips, at their height (32). |
 | `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar, with `AskAccessory` above it. |

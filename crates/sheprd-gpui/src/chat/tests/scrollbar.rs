@@ -159,19 +159,30 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
     let (view, _peer, cx) = setup(cx);
     let _chat = opened(&view, 40, cx);
     let pill = |cx: &mut VisualTestContext| cx.debug_bounds("chat-scroll-w1:p1-pill").unwrap();
-    // Tests have no frame loop: deliver only the frames the scrollbar asks
-    // for while it moves. They read the real clock, so allow a loaded runner.
+    // Deliver the frames the scrollbar asks for while it moves. GPUI's own
+    // frame pacing can take them first on a loaded runner, so refresh the
+    // window when none is pending. Frames read the real clock: allow time,
+    // and check the width only moves toward `to`.
     let settle = |to: Pixels, cx: &mut VisualTestContext| {
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut last = pill(cx).size.width;
         loop {
-            let width = pill(cx).size.width;
-            if width == to || Instant::now() > deadline {
-                return width;
+            if last == to || Instant::now() > deadline {
+                return last;
             }
             std::thread::sleep(Duration::from_millis(10));
-            let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
-            assert!(asked > 0, "stopped at {width:?} without a frame");
+            cx.update(|window, cx| {
+                if window.simulate_next_frame(cx) == 0 {
+                    window.refresh();
+                }
+            });
             cx.run_until_parked();
+            let width = pill(cx).size.width;
+            assert!(
+                (to - width).abs() <= (to - last).abs(),
+                "moved away from {to:?}: {last:?} to {width:?}"
+            );
+            last = width;
         }
     };
     assert_eq!(pill(cx).size.width, px(6.));

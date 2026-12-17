@@ -3,6 +3,7 @@ use super::*;
 use crate::teleport::{
     Host, Keeping, Landed, Node, Repository, SourceState, TabPlan, launch::Work,
 };
+use core::prelude::v1::test;
 use sheprd_client::ConnectTarget;
 
 mod arrival;
@@ -89,6 +90,7 @@ fn review(github: GitHubAccess) -> Review {
         ],
         reason: Some(MatchReason::Name),
         github,
+        ignored: Default::default(),
     }
 }
 
@@ -114,7 +116,13 @@ pub(super) fn stages() -> Vec<(&'static str, Teleport)> {
             lands_in: Keeper::Herdr1,
         },
     ];
+    let mut other = candidate();
+    if let job::Destination::Open { repository, .. } = &mut other.destination {
+        repository.key = "other".into();
+    }
     vec![
+        ("projects", at(Stage::Projects(vec![candidate(), other]))),
+        ("ignored files", with_files()),
         ("no hosts", at(Stage::Choosing)),
         ("choosing", choosing),
         ("reviewing", at(Stage::Reviewing(place("buildbox")))),
@@ -138,4 +146,89 @@ pub(super) fn stages() -> Vec<(&'static str, Teleport)> {
 }
 
 /// The host and worktree names the stages show.
-pub(super) const DATA: &[&str] = &["laptop", "buildbox", "nas", "feature", "herdr"];
+pub(super) const DATA: &[&str] = &[
+    "laptop", "buildbox", "nas", "feature", "herdr", "repo", "other", ".env",
+];
+
+fn with_files() -> Teleport {
+    let mut teleport = Teleport::start(source(), "feature".into(), Vec::new());
+    let mut review = review(GitHubAccess::Direct);
+    review.ignored = serde_json::from_str(
+        r#"{"files":[{"path":".env","size":42,"stamp":[1,2,3,4]}],"truncated":false}"#,
+    )
+    .unwrap();
+    teleport.stage = Stage::Ready(candidate(), Box::new(review));
+    teleport.scan = Scan::Ready;
+    teleport
+}
+
+#[gpui::test]
+fn ignored_files_take_an_explicit_choice_and_confirmation(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    cx.simulate_resize(size(px(1200.), px(900.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.menu.page = Some(Page::Teleport);
+            view.teleport = Some(with_files());
+            window.focus(&view.menu.focus, cx);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let file = cx.debug_bounds("teleport-file-0").unwrap();
+    cx.update(|_, cx| assert!(!view.read(cx).teleport.as_ref().unwrap().includes_files()));
+    cx.simulate_click(file.center(), Modifiers::default());
+    cx.simulate_keystrokes("enter");
+    cx.update(|_, cx| {
+        let teleport = view.read(cx).teleport.as_ref().unwrap();
+        assert!(teleport.includes_files());
+        assert!(!teleport.moving());
+    });
+}
+
+#[test]
+fn a_failed_scan_does_not_block_a_normal_move() {
+    let mut teleport = Teleport::start(source(), "feature".into(), Vec::new());
+    teleport.stage = Stage::Ready(candidate(), Box::new(review(GitHubAccess::Direct)));
+    teleport.scan = Scan::Pending;
+    assert!(!teleport.can_confirm());
+    assert!(teleport.poll().0);
+    assert!(matches!(teleport.scan, Scan::Failed(_)));
+    assert!(teleport.can_confirm());
+    assert!(!teleport.includes_files());
+}
+
+#[test]
+fn changing_hosts_discards_file_approval_and_late_results() {
+    let mut teleport = with_files();
+    let Stage::Ready(_, review) = &mut teleport.stage else {
+        unreachable!()
+    };
+    review.ignored.toggle(0);
+    assert!(teleport.needs_focus());
+    let (sender, events) = mpsc::channel();
+    teleport.events = events;
+    teleport.choose_again();
+    assert!(!teleport.includes_files());
+    assert!(matches!(teleport.scan, Scan::Idle));
+    assert!(sender.send(Event::Scanned(Ok(Default::default()))).is_err());
+    assert!(matches!(teleport.stage, Stage::Choosing));
+    assert!(teleport.selected.is_none());
+}
+
+#[test]
+fn multiple_projects_require_a_new_selection() {
+    let mut teleport = Teleport::start(source(), "feature".into(), Vec::new());
+    teleport.selected = Some(1);
+    teleport.stage = Stage::Reviewing(place("buildbox"));
+    let (sender, receiver) = mpsc::channel();
+    teleport.events = receiver;
+    sender
+        .send(Event::Projects(vec![candidate(), candidate()]))
+        .unwrap();
+    assert!(teleport.poll().0);
+    assert!(teleport.selected.is_none());
+    teleport.review();
+    assert!(matches!(teleport.stage, Stage::Projects(_)));
+    assert!(!teleport.can_confirm());
+}

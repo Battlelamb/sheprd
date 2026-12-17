@@ -86,3 +86,4 @@ error-remote-teleport-session-missing = 원본 호스트에서 { $agent }의 세
 error-remote-teleport-local-file = 로컬 임시 파일을 쓸 수 없습니다
 error-remote-teleport-invalid-token = GitHub CLI가 예상과 다른 토큰을 돌려주었습니다
 error-remote-teleport-cancelled = Teleport를 취소했습니다
+error-remote-teleport-ignored-files = 무시된 파일 목록 또는 전송 크기가 올바르지 않습니다.

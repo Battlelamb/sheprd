@@ -4,7 +4,7 @@
 
 teleport-title = Teleport
 # Under the title: $worktree is the worktree moved, $host where it is now.
-teleport-subtitle = { $worktree } from { $host }
+teleport-subtitle = { $project } · { $worktree } from { $host }
 teleport-no-hosts = No other host is saved. Add one from Devices, then try again.
 teleport-host-connected = Connected
 teleport-host-ssh = Not connected; reached over SSH
@@ -49,7 +49,7 @@ teleport-pane-handoff-to = { $program }: handoff note, continued by { $agent }
 teleport-pane-start = Start { $command }
 teleport-pane-run = Run { $command }
 teleport-pane-missing = { $program }: not installed there, skipped
-teleport-left-behind = Ignored files such as .env stay behind. The workspace here then closes; its checkout stays and can be reopened with Open worktree.
+teleport-left-behind = Unselected ignored files stay here. Once the destination is ready, programs here stop and the checkout stays.
 teleport-moving-to = Moving to { $host }...
 # The move's steps, as the progress line names them.
 teleport-step-starting = Starting
@@ -93,3 +93,17 @@ teleport-done-warnings = { $count ->
     [one] Teleported to { $host } with one warning: { $first }
    *[other] Teleported to { $host } with { $count } warnings: { $first }
 }
+
+teleport-add-project = Add project and teleport
+teleport-files-choose = Choose ignored files to copy…
+teleport-files-retry = Retry ignored file scan
+teleport-files-scanning = Checking for ignored files…
+teleport-files-failed = Could not list ignored files. Both hosts need Python 3. You can still teleport without these files. { $error }
+teleport-files-empty = No eligible ignored files. Whole ignored folders and files over 1 MiB are skipped.
+teleport-files-summary = Copy ignored files · { $count } of { $total } selected · { $bytes } B
+teleport-files-hint = Only select secrets you trust this host with. Existing files are never replaced. Ignored folders and files over 1 MiB are skipped.
+teleport-files-bytes = { $bytes } B
+teleport-files-truncated = Showing the first 64 eligible files.
+teleport-files-limit = Select fewer files to stay within 8 MiB.
+teleport-choose-project = Several projects match. Choose where to create the worktree.
+teleport-change-host = Change host

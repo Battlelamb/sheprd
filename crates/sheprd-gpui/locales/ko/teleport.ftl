@@ -1,6 +1,6 @@
 # 텔레포트: 워크트리와 탭, 에이전트를 다른 호스트로 옮깁니다. 호스트, 저장소, 브랜치, 탭, 프로그램 이름과 대상이 실행하는 명령은 데이터입니다.
 teleport-title = 텔레포트
-teleport-subtitle = { $host }의 { $worktree }
+teleport-subtitle = { $project } · { $host }의 { $worktree }
 teleport-no-hosts = 저장한 다른 호스트가 없습니다. 기기에서 하나를 추가한 뒤 다시 시도하세요.
 teleport-host-connected = 연결됨
 teleport-host-ssh = 연결 안 됨. SSH로 닿음
@@ -32,7 +32,7 @@ teleport-pane-handoff-to = { $program }: 인계 메모, { $agent }이(가) 이�
 teleport-pane-start = { $command } 시작
 teleport-pane-run = { $command } 실행
 teleport-pane-missing = { $program }: 그곳에 설치 안 됨, 건너뜀
-teleport-left-behind = .env 같은 무시된 파일은 남습니다. 그다음 여기의 워크스페이스를 닫습니다. 체크아웃은 남아 있어 워크트리 열기로 다시 열 수 있습니다.
+teleport-left-behind = 선택하지 않은 무시된 파일은 여기에 남습니다. 대상이 준비되면 여기의 프로그램은 종료되고 체크아웃은 남습니다.
 teleport-moving-to = { $host }(으)로 옮기는 중…
 teleport-step-starting = 시작하는 중
 teleport-step-discover = 맞는 저장소를 찾는 중
@@ -69,3 +69,17 @@ teleport-done = { $host }(으)로 텔레포트했습니다
 teleport-done-warnings = { $count ->
    *[other] { $host }(으)로 텔레포트했습니다. 경고 { $count }개: { $first }
 }
+
+teleport-add-project = 프로젝트 추가 후 텔레포트
+teleport-files-choose = 복사할 무시된 파일 선택…
+teleport-files-retry = 무시된 파일 다시 검색
+teleport-files-scanning = 무시된 파일을 찾는 중…
+teleport-files-failed = 무시된 파일을 표시할 수 없습니다. 두 호스트에 Python 3이 필요합니다. 이 파일 없이 텔레포트할 수 있습니다. { $error }
+teleport-files-empty = 복사 가능한 무시된 파일이 없습니다. 무시된 폴더와 1 MiB를 넘는 파일은 건너뜁니다.
+teleport-files-summary = 무시된 파일 복사 · { $total }개 중 { $count }개 선택 · { $bytes } B
+teleport-files-hint = 이 호스트에서 신뢰할 수 있는 비밀 정보만 선택하세요. 기존 파일은 덮어쓰지 않습니다. 무시된 폴더와 1 MiB를 넘는 파일은 건너뜁니다.
+teleport-files-bytes = { $bytes } B
+teleport-files-truncated = 복사 가능한 파일 중 처음 64개만 표시합니다.
+teleport-files-limit = 8 MiB를 넘지 않도록 선택한 파일을 줄이세요.
+teleport-choose-project = 일치하는 프로젝트가 여러 개입니다. 워크트리를 만들 위치를 선택하세요.
+teleport-change-host = 호스트 변경

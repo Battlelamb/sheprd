@@ -8,6 +8,7 @@ import org.bouncycastle.crypto.params.X25519PublicKeyParameters
 import org.bouncycastle.pqc.crypto.mlkem.MLKEMGenerator
 import org.bouncycastle.pqc.crypto.mlkem.MLKEMParameters
 import org.bouncycastle.pqc.crypto.mlkem.MLKEMPublicKeyParameters
+import org.bouncycastle.util.Arrays
 import java.security.SecureRandom
 
 /**
@@ -17,6 +18,7 @@ import java.security.SecureRandom
 object Tunnel {
     const val VERSION: Byte = 1
     const val X25519_LENGTH = 32
+    const val ANSWER_LENGTH = X25519_LENGTH + 1 + Noise.TAG_LENGTH
     const val MLKEM_PUBLIC_LENGTH = 1_184
     const val MLKEM_CIPHERTEXT_LENGTH = 1_088
     const val IDENTITY_LENGTH = X25519_LENGTH + MLKEM_PUBLIC_LENGTH
@@ -31,6 +33,7 @@ object Tunnel {
         class Malformed : Failure("Malformed tunnel message")
         class Handshake : Failure("Tunnel handshake failed")
         class Record : Failure("Tunnel record decryption failed")
+        class Closed : Failure("Tunnel direction closed or handshake consumed")
         class FrameTooLong : Failure("Tunnel frame exceeds maximum length")
     }
 
@@ -62,7 +65,8 @@ object Tunnel {
                 val x25519 = bytes.copyOfRange(0, X25519_LENGTH)
                 val mlkem = bytes.copyOfRange(X25519_LENGTH, IDENTITY_LENGTH)
                 try {
-                    X25519PublicKeyParameters(x25519, 0)
+                    // Probe agreement as Rust does; parsing alone accepts low-order points.
+                    X25519KeyPair(ByteArray(X25519_LENGTH)).sharedSecret(x25519)
                     MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, mlkem)
                 } catch (_: Exception) {
                     throw Failure.Identity()
@@ -80,10 +84,15 @@ object Tunnel {
         val publicBytes: ByteArray get() = priv.generatePublicKey().encoded
 
         fun sharedSecret(remotePublicBytes: ByteArray): ByteArray {
-            if (remotePublicBytes.size != X25519_LENGTH) throw Failure.Malformed()
+            if (remotePublicBytes.size != X25519_LENGTH) throw Failure.Identity()
             val remote = X25519PublicKeyParameters(remotePublicBytes, 0)
             val secret = ByteArray(X25519_LENGTH)
-            priv.generateSecret(remote, secret, 0)
+            try {
+                priv.generateSecret(remote, secret, 0)
+            } catch (_: IllegalStateException) {
+                throw Failure.Identity()
+            }
+            if (Arrays.areAllZeroes(secret, 0, secret.size)) throw Failure.Identity()
             return secret
         }
 
@@ -95,7 +104,7 @@ object Tunnel {
         }
     }
 
-    data class Encapsulation(val ciphertext: ByteArray, val shared: ByteArray) {
+    internal data class Encapsulation(val ciphertext: ByteArray, val shared: ByteArray) {
         override fun equals(other: Any?): Boolean =
             other is Encapsulation && ciphertext.contentEquals(other.ciphertext) && shared.contentEquals(other.shared)
 
@@ -129,7 +138,7 @@ object Tunnel {
      * Dialer's side of the handshake between the first message and the listener's answer.
      */
     class Initiator private constructor(
-        private val state: Noise.SymmetricState,
+        private var state: Noise.SymmetricState?,
         private val ephemeral: X25519KeyPair,
         private val local: X25519KeyPair,
         private val psk: ByteArray,
@@ -138,9 +147,11 @@ object Tunnel {
          * Processes the listener's answer (`<- e, ee, se, psk`) and returns
          * `(Transport, handshakeHash)`.
          */
+        @Synchronized
         fun finish(answer: ByteArray): Pair<Transport, ByteArray> {
-            if (answer.size < X25519_LENGTH + Noise.TAG_LENGTH) throw Failure.Malformed()
-            val s = state.copy()
+            val s = state ?: throw Failure.Closed()
+            state = null // Even a malformed answer consumes the handshake.
+            if (answer.size != ANSWER_LENGTH) throw Failure.Malformed()
             val remoteEphemeral = answer.copyOfRange(0, X25519_LENGTH)
             s.mixHash(remoteEphemeral)
             s.mixKey(remoteEphemeral)
@@ -162,7 +173,14 @@ object Tunnel {
                 local: X25519KeyPair,
                 listener: Identity,
                 route: ByteArray,
-                ephemeral: X25519KeyPair = X25519KeyPair.generate(),
+            ): Pair<Initiator, ByteArray> = session(local, listener, route, X25519KeyPair.generate())
+
+            // Fixed randomness is only for vector tests.
+            internal fun session(
+                local: X25519KeyPair,
+                listener: Identity,
+                route: ByteArray,
+                ephemeral: X25519KeyPair,
                 encapsulate: ((ByteArray) -> Encapsulation)? = null,
             ): Pair<Initiator, ByteArray> {
                 val encap = if (encapsulate != null) {
@@ -190,7 +208,17 @@ object Tunnel {
                 listenerFingerprint: ByteArray,
                 route: ByteArray,
                 secret: ByteArray,
-                ephemeral: X25519KeyPair = X25519KeyPair.generate(),
+            ): Pair<Initiator, ByteArray> = pairing(
+                local, listenerX25519, listenerFingerprint, route, secret, X25519KeyPair.generate(),
+            )
+
+            internal fun pairing(
+                local: X25519KeyPair,
+                listenerX25519: ByteArray,
+                listenerFingerprint: ByteArray,
+                route: ByteArray,
+                secret: ByteArray,
+                ephemeral: X25519KeyPair,
             ): Pair<Initiator, ByteArray> {
                 val prologue = prologue(Mode.PAIRING, route, listenerFingerprint)
                 return start(
@@ -237,6 +265,8 @@ object Tunnel {
     ) {
         private var rekeyedAtMs: Long? = null
         private var sentCount: Long = 0
+        private var sending = true
+        private var receiving = true
 
         sealed class Opened {
             data class Data(val bytes: ByteArray) : Opened() {
@@ -247,8 +277,12 @@ object Tunnel {
             data object Closed : Opened()
         }
 
-        fun seal(data: ByteArray, nowMs: Long = System.currentTimeMillis()): ByteArray {
+        fun seal(data: ByteArray): ByteArray = seal(data, System.nanoTime() / 1_000_000L)
+
+        @Synchronized
+        internal fun seal(data: ByteArray, nowMs: Long): ByteArray {
             if (data.size > MAX_DATA) throw Failure.FrameTooLong()
+            if (!sending) throw Failure.Closed()
             val since = rekeyedAtMs ?: nowMs
             rekeyedAtMs = since
             val due = (sentCount + 1 >= REKEY_RECORDS) || (nowMs - since >= REKEY_AFTER_MS)
@@ -263,7 +297,14 @@ object Tunnel {
             return record
         }
 
-        fun sealClose(): ByteArray = sealFlags(CLOSE_FLAG, ByteArray(0))
+        /** The final outgoing record. The peer may still send. */
+        @Synchronized
+        fun sealClose(): ByteArray {
+            if (!sending) throw Failure.Closed()
+            val record = sealFlags(CLOSE_FLAG, ByteArray(0))
+            sending = false
+            return record
+        }
 
         private fun sealFlags(flags: Byte, data: ByteArray): ByteArray {
             val padded = ((HEADER + data.size + PAD - 1) / PAD) * PAD
@@ -275,8 +316,23 @@ object Tunnel {
             return send.encrypt(plain, ByteArray(0))
         }
 
+        /** A failed open (including one past peer close) ends both directions. */
+        @Synchronized
         fun open(record: ByteArray): Opened {
-            if (record.size < Noise.TAG_LENGTH + PAD || record.size > 65_535) throw Failure.Malformed()
+            try {
+                if (!receiving) throw Failure.Closed()
+                val opened = openRecord(record)
+                if (opened === Opened.Closed) receiving = false
+                return opened
+            } catch (e: Exception) {
+                receiving = false
+                sending = false
+                throw e
+            }
+        }
+
+        private fun openRecord(record: ByteArray): Opened {
+            if (record.size !in RECORD_LENGTHS) throw Failure.Malformed()
             val plain = try {
                 receive.decrypt(record, ByteArray(0))
             } catch (_: Noise.Failure) {
@@ -307,6 +363,8 @@ object Tunnel {
             private const val REKEY_FLAG: Byte = 0b01
             private const val CLOSE_FLAG: Byte = 0b10
             private const val HEADER = 3
+            private const val MAX_RECORD = ((HEADER + MAX_DATA + PAD - 1) / PAD) * PAD + Noise.TAG_LENGTH
+            val RECORD_LENGTHS = (Noise.TAG_LENGTH + PAD)..MAX_RECORD
         }
     }
 
@@ -328,9 +386,10 @@ object Tunnel {
                 buffer += bytes
             }
 
-            fun next(): ByteArray? {
+            fun next(lengths: IntRange = 0..65_535): ByteArray? {
                 if (buffer.size < 2) return null
                 val length = ((buffer[0].toInt() and 0xFF) shl 8) or (buffer[1].toInt() and 0xFF)
+                if (length !in lengths) throw Failure.Malformed()
                 if (buffer.size < 2 + length) return null
                 val frame = buffer.copyOfRange(2, 2 + length)
                 buffer = buffer.copyOfRange(2 + length, buffer.size)

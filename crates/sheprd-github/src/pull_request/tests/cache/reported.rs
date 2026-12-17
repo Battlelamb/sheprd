@@ -134,3 +134,44 @@ fn a_report_is_not_a_live_lookup_and_yields_to_one() {
         Some(State::Merged)
     );
 }
+
+/// A lookup no window refreshes any more, such as the signed-in view a
+/// window left for its device's reports, must not freeze a pull request:
+/// once its next read is overdue it is not live, and reports answer again.
+#[test]
+fn a_lookup_that_stopped_refreshing_yields_to_reports() {
+    let now = Instant::now();
+    let mut peer = Peer::new();
+    let url = "https://github.com/acme/api/pull/7";
+    let view = View {
+        origin: Origin::Ssh("studio".into()),
+        login: "@host".into(),
+    };
+    let mut read = reported(7, Tone::Ready);
+    read.title = "Read".into();
+    peer.cache.seed(input("feature"), read, now);
+    assert!(peer.cache.show_reported(view.clone()));
+
+    let later = now + Duration::from_secs(60);
+    peer.cache.report(
+        &view,
+        vec![(input("feature"), Some(reported(7, Tone::Waiting)))],
+        later,
+    );
+    let store = peer.cache.store.borrow();
+    // Still on schedule: the read wins and the rail need not ask GitHub.
+    assert!(store.live_by_url_at(url, later));
+    assert_eq!(
+        store.by_url_at(url, later).map(|pr| pr.title.clone()),
+        Some("Read".into())
+    );
+
+    // Long overdue, even for an idle window: the report answers, and the
+    // rail reads GitHub itself.
+    let stale = now + Duration::from_secs(30 * 60);
+    assert!(!store.live_by_url_at(url, stale));
+    assert_eq!(
+        store.by_url_at(url, stale).map(|pr| pr.title.clone()),
+        Some("Reported".into())
+    );
+}

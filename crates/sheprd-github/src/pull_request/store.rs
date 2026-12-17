@@ -11,6 +11,9 @@ pub(super) const CACHE_LIMIT: usize = 128;
 const RECENT_LIMIT: usize = 32;
 /// How long one of those still answers [`Store::by_url`] after it was read.
 const RECENT_FOR: Duration = Duration::from_secs(30 * 60);
+/// How late a lookup's next read may be before its answer stops counting
+/// as live: a slow request, a busy worker, or a window coming to the front.
+const OVERDUE_GRACE: Duration = Duration::from_secs(120);
 
 /// Whose lookups an entry is: the device the checkout is on and the GitHub
 /// account that read it. A window refreshes only its selected device's view,
@@ -50,6 +53,14 @@ fn freshest<'a>(list: &'a [StoredPullRequest], key: &str) -> Option<&'a StoredPu
     list.iter()
         .filter(|stored| stored.url == key)
         .max_by_key(|stored| stored.checked)
+}
+
+/// When an entry that no lookup moved is overdue: its next read, stretched
+/// as an idle window stretches it, plus the time a read may take.
+fn overdue(entry: &Entry) -> Instant {
+    entry.checked
+        + entry.due.saturating_duration_since(entry.checked) * super::cache::IDLE_STRETCH
+        + OVERDUE_GRACE
 }
 
 fn canonical_url(url: &str) -> Option<String> {
@@ -172,16 +183,20 @@ impl Store {
     }
 
     /// The freshest cached pull request at `url` across views, else the
-    /// last one dropped within [`RECENT_FOR`]. A lookup's own read beats a
-    /// fresher report of an open pull request, whose checks a report leaves
-    /// out, but not one saying it merged or closed.
+    /// last one dropped within [`RECENT_FOR`]. A lookup still refreshing
+    /// here beats a fresher report of an open pull request, whose checks a
+    /// report leaves out, but not one saying it merged or closed.
     pub(super) fn by_url(&self, url: &str) -> Option<&PullRequest> {
+        self.by_url_at(url, Instant::now())
+    }
+
+    pub(super) fn by_url_at(&self, url: &str, now: Instant) -> Option<&PullRequest> {
         let key = canonical_url(url)?;
         let newest = freshest(&self.pull_requests, &key);
         let read = self
             .pull_requests
             .iter()
-            .filter(|stored| stored.url == key && !stored.reported)
+            .filter(|stored| stored.url == key && self.refreshing(stored, now))
             .max_by_key(|stored| stored.checked);
         let chosen = match (newest, read) {
             (Some(newest), Some(read))
@@ -194,20 +209,40 @@ impl Store {
         };
         chosen
             .or_else(|| {
-                freshest(&self.recent, &key).filter(|stored| stored.checked.elapsed() < RECENT_FOR)
+                freshest(&self.recent, &key)
+                    .filter(|stored| now.saturating_duration_since(stored.checked) < RECENT_FOR)
             })
             .map(|stored| &stored.value)
     }
 
-    /// Whether a checkout's lookup here holds the pull request at `url` now,
-    /// read from GitHub with its checks, rather than only [`Self::recent`]
-    /// remembering it or another device reporting how it stands.
+    /// Whether a checkout's lookup here holds the pull request at `url` and
+    /// still refreshes it, read from GitHub with its checks, rather than
+    /// only [`Self::recent`] remembering it, another device reporting how it
+    /// stands, or a lookup no window asks any more remembering it.
     pub(super) fn live_by_url(&self, url: &str) -> bool {
+        self.live_by_url_at(url, Instant::now())
+    }
+
+    pub(super) fn live_by_url_at(&self, url: &str, now: Instant) -> bool {
         canonical_url(url).is_some_and(|key| {
             self.pull_requests
                 .iter()
-                .any(|stored| stored.url == key && !stored.reported)
+                .any(|stored| stored.url == key && self.refreshing(stored, now))
         })
+    }
+
+    /// Whether `stored` is a lookup's own read that some entry still keeps
+    /// on schedule at `now`: one no window asks any more, such as a view a
+    /// window left for its device's reports, stops counting once its next
+    /// read is overdue even for an idle window.
+    fn refreshing(&self, stored: &StoredPullRequest, now: Instant) -> bool {
+        !stored.reported
+            && self.entries.iter().any(|entry| {
+                entry.view == stored.view
+                    && entry.input.branch == stored.branch
+                    && matches!(&entry.value, EntryValue::Url(url) if *url == stored.url)
+                    && now <= overdue(entry)
+            })
     }
 
     /// Marks `view`'s stored pull requests as another device's report.

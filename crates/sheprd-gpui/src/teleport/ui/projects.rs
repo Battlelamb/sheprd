@@ -13,6 +13,8 @@ impl Teleport {
         self.events = mpsc::channel().1;
         self.scan = Scan::Idle;
         self.selected = None;
+        self.scroll = ScrollHandle::new();
+        self.file_scroll = ScrollHandle::new();
         self.stage = Stage::Choosing;
     }
 
@@ -51,6 +53,8 @@ impl Teleport {
             }
             _ => return,
         };
+        self.selected = None;
+        self.scroll = ScrollHandle::new();
         self.stage = Stage::Reviewing(place);
     }
 }
@@ -64,16 +68,13 @@ fn review_project(source: &Source, candidate: Candidate, cancelled: &AtomicBool)
 impl SheprdWindow {
     pub(super) fn render_projects(
         &self,
+        body: Div,
         projects: &[Candidate],
         selected: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(fl!("teleport-choose-project"));
+        let mut body = body.child(div().flex_none().child(fl!("teleport-choose-project")));
         for (index, candidate) in projects.iter().enumerate() {
             let job::Destination::Open { repository, .. } = &candidate.destination else {
                 continue;
@@ -81,6 +82,7 @@ impl SheprdWindow {
             body = body.child(
                 div()
                     .id(("teleport-project", index))
+                    .flex_none()
                     .debug_selector(move || format!("teleport-project-{index}"))
                     .px(px(10.))
                     .py(px(6.))

@@ -60,7 +60,9 @@ From the command line, `sheprd teleport --to HOST` opens the dialog for your lin
 
 In **Review**, click **Choose ignored files to copy…** and tick individual files such as `.env` or `config/master.key`. The list starts unchecked. Check the destination before sharing secrets. **Change host** clears the selection. When the project needs cloning or copying, **Add project and teleport** does both in one move.
 
-The optional picker needs Python 3 on both hosts. It lists up to 64 regular files, up to 1 MiB each and 8 MiB selected in total. Whole ignored directories such as `node_modules/`, symlinks, hard links, and the root `.envrc` are excluded. Use the confirmation button or F6 followed by Enter when sending files.
+With the keyboard, use ↑ or ↓ to highlight **Choose ignored files to copy…** and press Space to scan. Use the arrows to move between files and Space to check or uncheck each one. Press F6 to focus the confirmation button, then Enter to start the move. Backspace returns to the host list and clears your choices.
+
+The optional picker needs Python 3 on both hosts. It lists up to 64 regular files, up to 1 MiB each and 8 MiB selected in total. Whole ignored directories such as `node_modules/`, symlinks, hard links, and the root `.envrc` are excluded.
 
 Selected files are copied privately into the destination worktree before programs restart. They must still be ignored on both hosts. Existing files are never replaced, including when teleporting back. Leave those files unchecked. If a copy fails, the source keeps running, but the destination worktree may already exist.
 

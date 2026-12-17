@@ -43,14 +43,15 @@ impl Teleport {
 impl SheprdWindow {
     pub(super) fn render_ignored_files(
         &self,
-        scan: &Scan,
+        teleport: &Teleport,
         review: &Review,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
         let muted = rgb(theme.subtext());
         let danger = crate::menu::danger(theme);
-        let section = div().flex().flex_col().gap(px(5.)).min_w_0();
+        let scan = &teleport.scan;
+        let section = div().flex_none().flex().flex_col().gap(px(5.)).min_w_0();
         match scan {
             Scan::Idle | Scan::Failed(_) => {
                 let failed = matches!(scan, Scan::Failed(_));
@@ -61,15 +62,19 @@ impl SheprdWindow {
                             .debug_selector(|| "teleport-scan".into())
                             .cursor_pointer()
                             .text_color(crate::menu::accent(theme))
+                            .when(teleport.selected.is_some(), |row| {
+                                row.bg(rgb(theme.active)).underline()
+                            })
                             .hover(|row| row.underline())
                             .child(if failed {
                                 fl!("teleport-files-retry")
                             } else {
                                 fl!("teleport-files-choose")
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 cx.stop_propagation();
                                 if let Some(teleport) = &mut this.teleport {
+                                    window.focus(&this.menu.focus, cx);
                                     teleport.scan();
                                     cx.notify();
                                 }
@@ -103,6 +108,10 @@ impl SheprdWindow {
             rows = rows.child(
                 div()
                     .id(("teleport-file", index))
+                    .flex_none()
+                    .when(teleport.selected == Some(index), |row| {
+                        row.bg(rgb(theme.active))
+                    })
                     .debug_selector(move || format!("teleport-file-{index}"))
                     .flex()
                     .items_center()
@@ -129,13 +138,16 @@ impl SheprdWindow {
                             .text_color(muted)
                             .child(fl!("teleport-files-bytes", bytes = file.size())),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         if let Some(Teleport {
                             stage: Stage::Ready(_, review),
+                            selected,
                             ..
                         }) = &mut this.teleport
                         {
+                            window.focus(&this.menu.focus, cx);
+                            *selected = None;
                             review.ignored.toggle(index);
                             cx.notify();
                         }
@@ -151,11 +163,11 @@ impl SheprdWindow {
             )))
             .child(div().text_color(muted).child(fl!("teleport-files-hint")))
             .child(
-                div()
-                    .id("teleport-files")
+                rows.id("teleport-files")
+                    .debug_selector(|| "teleport-files".into())
                     .max_h(px(145.))
                     .overflow_y_scroll()
-                    .child(rows),
+                    .track_scroll(&teleport.file_scroll),
             )
             .when(files.truncated(), |section| {
                 section.child(

@@ -10,6 +10,7 @@ mod arrival;
 mod closing;
 mod en_xa;
 mod kept;
+mod keyboard;
 mod opening;
 
 fn place(label: &str) -> Place {

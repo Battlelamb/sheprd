@@ -7,19 +7,42 @@ import Testing
 /// A session whose `receive` waits, as a WebSocket's does, until the relay
 /// drops it or it is closed.
 private actor WaitingSession: RelayCarried {
-    private var waiting: CheckedContinuation<Data?, Never>?
+    private var waiting: CheckedContinuation<Void, Never>?
+    private let replyToClose: Bool
+    private var reply: ArraySlice<Data> = []
     private var ended = false
+    private var dropped = false
     private(set) var closed = false
+    private(set) var sentClose = false
+    private(set) var sent = Data()
 
-    func send(_: Data) async throws {}
+    init(replyToClose: Bool = false) {
+        self.replyToClose = replyToClose
+    }
+
+    func send(_ bytes: Data) async throws { sent.append(bytes) }
 
     func receive() async throws -> Data? {
-        if ended { return nil }
-        return await withCheckedContinuation { waiting = $0 }
+        if !ended { await withCheckedContinuation { waiting = $0 } }
+        if dropped { throw RelaySession.Failure.closed }
+        return reply.popFirst()
     }
+
+    func finishSending() {
+        sentClose = true
+        if replyToClose { end() }
+    }
+
+    func peerClose(after chunks: [Data] = []) {
+        reply = chunks[...]
+        end()
+    }
+
+    func abort() async { await close() }
 
     /// The relay went away: the pending `receive` ends.
     func drop() {
+        dropped = true
         end()
     }
 
@@ -30,7 +53,7 @@ private actor WaitingSession: RelayCarried {
 
     private func end() {
         ended = true
-        waiting?.resume(returning: nil)
+        waiting?.resume()
         waiting = nil
     }
 }
@@ -89,6 +112,72 @@ struct RelayProxyTests {
         #expect(await session.closed)
     }
 
+    @Test func peerCloseLeavesTheAppAbleToSend() async throws {
+        let session = WaitingSession()
+        let proxy = try RelayProxy(carrying: { session })
+        let port = try await proxy.start()
+        defer { proxy.stop() }
+        let app = await connect(port: port)
+        await session.peerClose()
+        #expect(await closed(app))
+        app.send(content: Data([7]), contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+        #expect(await eventually { await session.sentClose })
+        #expect(await session.sent == Data([7]))
+        #expect(await eventually { await proxy.sessions() == 0 })
+    }
+
+    @Test func localEOFStillDeliversTheEntireReplyBeforeCleanEOF() async throws {
+        let session = WaitingSession()
+        let proxy = try RelayProxy(carrying: { session })
+        let port = try await proxy.start()
+        defer { proxy.stop() }
+        let app = await connect(port: port)
+        defer { app.cancel() }
+
+        let request = Data("request".utf8)
+        app.send(content: request, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+        try #require(await eventually { await session.sentClose })
+        #expect(await session.sent == request)
+
+        // Only make the reply available after the proxy has forwarded local EOF.
+        let first = Data("first part".utf8)
+        let last = Data(" and last part".utf8)
+        await session.peerClose(after: [first, last])
+
+        // Bound a missing FIN and distinguish it from a clean end of stream.
+        let deadline = Task {
+            try await Task.sleep(for: .seconds(5))
+            app.cancel()
+        }
+        defer { deadline.cancel() }
+        var received = Data()
+        while true {
+            let (bytes, complete): (Data?, Bool) = try await withCheckedThrowingContinuation { continuation in
+                app.receive(minimumIncompleteLength: 1, maximumLength: 8) { data, _, complete, error in
+                    if let error { continuation.resume(throwing: error) }
+                    else { continuation.resume(returning: (data, complete)) }
+                }
+            }
+            if let bytes { received.append(bytes) }
+            if complete { break }
+        }
+        #expect(received == first + last)
+        #expect(await eventually { await proxy.sessions() == 0 })
+        #expect(await session.closed)
+    }
+
+    @Test func stoppingAfterLocalEOFStillWakesTheRelayReader() async throws {
+        let session = WaitingSession()
+        let proxy = try RelayProxy(carrying: { session })
+        let port = try await proxy.start()
+        let app = await connect(port: port)
+        app.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+        #expect(await eventually { await session.sentClose })
+        #expect(await !session.closed)
+        proxy.stop()
+        #expect(await eventually { await proxy.sessions() == 0 })
+    }
+
     @Test func stoppingClosesTheConnectionsCarried() async throws {
         let session = WaitingSession()
         let proxy = try RelayProxy(carrying: { session })
@@ -104,7 +193,7 @@ struct RelayProxyTests {
     }
 
     @Test func noMoreThanTheRelaysLimitAreCarriedAtOnce() async throws {
-        let proxy = try RelayProxy(carrying: { WaitingSession() })
+        let proxy = try RelayProxy(carrying: { WaitingSession(replyToClose: true) })
         let port = try await proxy.start()
         defer { proxy.stop() }
         var apps: [NWConnection] = []

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 /// The end-to-end tunnel inside a relay stream, the dialer's side: the same
 /// protocol as the daemon's `sheprd-tunnel` crate, which writes the vectors
@@ -13,6 +14,7 @@ public enum Tunnel {
     static let pairingSalt = Data("sheprd-tunnel/pairing/v1".utf8)
     static let codeSalt = Data("sheprd-tunnel/pairing-code/v1".utf8)
     public static let x25519Length = 32
+    public static let answerLength = x25519Length + 1 + Noise.tagLength
     public static let mlkemPublicLength = 1_184
     public static let mlkemCiphertextLength = 1_088
     public static let identityLength = x25519Length + mlkemPublicLength
@@ -23,11 +25,24 @@ public enum Tunnel {
         case handshake
         case record
         case frameTooLong
+        case closed
     }
 
     enum Mode: UInt8 {
         case session = 1
         case pairing = 2
+    }
+
+    /// Providers may reject a low-order point or return an all-zero secret.
+    private static func agree(_ key: Curve25519.KeyAgreement.PrivateKey, with bytes: Data) throws -> Data {
+        do {
+            let remote = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: bytes)
+            let secret = try key.sharedSecretFromKeyAgreement(with: remote).data
+            guard secret.reduce(0, |) != 0 else { throw Failure.identity }
+            return secret
+        } catch {
+            throw Failure.identity
+        }
     }
 
     /// A listener's public keys, pinned at pairing: X25519 for Noise, and
@@ -40,9 +55,8 @@ public enum Tunnel {
             guard bytes.count == Tunnel.identityLength else { throw Failure.identity }
             let x25519 = Data(bytes.prefix(Tunnel.x25519Length))
             let mlkem = Data(bytes.suffix(Tunnel.mlkemPublicLength))
-            guard (try? MLKEM768.PublicKey(rawRepresentation: mlkem)) != nil,
-                  (try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: x25519)) != nil
-            else { throw Failure.identity }
+            guard (try? MLKEM768.PublicKey(rawRepresentation: mlkem)) != nil else { throw Failure.identity }
+            _ = try Tunnel.agree(.init(), with: x25519)
             self.x25519 = x25519
             self.mlkem = mlkem
         }
@@ -82,23 +96,40 @@ public enum Tunnel {
     }
 
     /// An ML-KEM-768 ciphertext and the shared secret in it.
-    public typealias Encapsulation = (ciphertext: Data, shared: Data)
+    typealias Encapsulation = (ciphertext: Data, shared: Data)
 
     /// The dialer's side of the handshake, between its first message and
     /// the listener's answer.
-    public struct Initiator {
-        var state: Noise.SymmetricState
-        let ephemeral: Curve25519.KeyAgreement.PrivateKey
-        let local: Curve25519.KeyAgreement.PrivateKey
-        let psk: Data
+    public final class Initiator: Sendable {
+        private let pending: Mutex<Noise.SymmetricState?>
+        private let ephemeral: Curve25519.KeyAgreement.PrivateKey
+        private let local: Curve25519.KeyAgreement.PrivateKey
+        private let psk: Data
+
+        private init(state: Noise.SymmetricState, ephemeral: Curve25519.KeyAgreement.PrivateKey,
+                     local: Curve25519.KeyAgreement.PrivateKey, psk: Data) {
+            pending = Mutex(state)
+            self.ephemeral = ephemeral
+            self.local = local
+            self.psk = psk
+        }
 
         /// Dials a paired listener whose `identity` was pinned at pairing,
         /// on `route`. Returns the first message to send.
         public static func session(
             local: Curve25519.KeyAgreement.PrivateKey,
             listener identity: Identity,
+            route: Data
+        ) throws -> (Initiator, Data) {
+            try session(local: local, listener: identity, route: route, ephemeral: .init())
+        }
+
+        // Only the vector tests supply fixed randomness.
+        static func session(
+            local: Curve25519.KeyAgreement.PrivateKey,
+            listener identity: Identity,
             route: Data,
-            ephemeral: Curve25519.KeyAgreement.PrivateKey = .init(),
+            ephemeral: Curve25519.KeyAgreement.PrivateKey,
             encapsulate: ((MLKEM768.PublicKey) throws -> Encapsulation)? = nil
         ) throws -> (Initiator, Data) {
             let key = try MLKEM768.PublicKey(rawRepresentation: identity.mlkem)
@@ -123,8 +154,19 @@ public enum Tunnel {
             listenerX25519: Data,
             listenerFingerprint: Data,
             route: Data,
+            secret: Data
+        ) throws -> (Initiator, Data) {
+            try pairing(local: local, listenerX25519: listenerX25519, listenerFingerprint: listenerFingerprint,
+                        route: route, secret: secret, ephemeral: .init())
+        }
+
+        static func pairing(
+            local: Curve25519.KeyAgreement.PrivateKey,
+            listenerX25519: Data,
+            listenerFingerprint: Data,
+            route: Data,
             secret: Data,
-            ephemeral: Curve25519.KeyAgreement.PrivateKey = .init()
+            ephemeral: Curve25519.KeyAgreement.PrivateKey
         ) throws -> (Initiator, Data) {
             let prologue = Tunnel.prologue(.pairing, route: route, listener: listenerFingerprint)
             return try start(
@@ -134,7 +176,7 @@ public enum Tunnel {
         }
 
         /// `-> e, es, s, ss` with `payload`, after the pre-message `<- s`.
-        static func start(
+        private static func start(
             local: Curve25519.KeyAgreement.PrivateKey,
             listener: Data,
             prologue: Data,
@@ -142,7 +184,6 @@ public enum Tunnel {
             psk: Data,
             payload: Data
         ) throws -> (Initiator, Data) {
-            let remote = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: listener)
             var state = Noise.SymmetricState()
             state.mixHash(prologue)
             state.mixHash(listener)
@@ -151,9 +192,9 @@ public enum Tunnel {
             state.mixHash(ephemeralPublic)
             // A PSK pattern also mixes `e` into the key.
             state.mixKey(ephemeralPublic)
-            state.mixKey(try ephemeral.sharedSecretFromKeyAgreement(with: remote).data)
+            state.mixKey(try Tunnel.agree(ephemeral, with: listener))
             message += try state.encryptAndHash(local.publicKey.rawRepresentation)
-            state.mixKey(try local.sharedSecretFromKeyAgreement(with: remote).data)
+            state.mixKey(try Tunnel.agree(local, with: listener))
             message += try state.encryptAndHash(payload)
             return (Initiator(state: state, ephemeral: ephemeral, local: local, psk: psk), message)
         }
@@ -161,14 +202,18 @@ public enum Tunnel {
         /// Reads the listener's answer, `<- e, ee, se, psk`: the tunnel,
         /// and the handshake's hash (for `pairingCode`).
         public func finish(answer: Data) throws -> (Transport, Data) {
-            guard answer.count >= Tunnel.x25519Length + Noise.tagLength else { throw Failure.malformed }
-            var state = self.state
+            // Take the state before even checking the length: failure consumes it too.
+            var state = try pending.withLock { pending in
+                guard let state = pending else { throw Failure.closed }
+                pending = nil
+                return state
+            }
+            guard answer.count == Tunnel.answerLength else { throw Failure.malformed }
             let remoteEphemeralBytes = Data(answer.prefix(Tunnel.x25519Length))
-            let remoteEphemeral = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: remoteEphemeralBytes)
             state.mixHash(remoteEphemeralBytes)
             state.mixKey(remoteEphemeralBytes)
-            state.mixKey(try ephemeral.sharedSecretFromKeyAgreement(with: remoteEphemeral).data)
-            state.mixKey(try local.sharedSecretFromKeyAgreement(with: remoteEphemeral).data)
+            state.mixKey(try Tunnel.agree(ephemeral, with: remoteEphemeralBytes))
+            state.mixKey(try Tunnel.agree(local, with: remoteEphemeralBytes))
             state.mixKeyAndHash(psk)
             let payload: Data
             do {

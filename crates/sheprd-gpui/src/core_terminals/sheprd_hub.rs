@@ -52,6 +52,10 @@ struct SheprdHostSlot {
     state: SheprdHubState,
     target: Option<ConnectTarget>,
     ssh_generation: Option<u64>,
+    /// Set when a `Ready` backend was retired outside `poll()` (for example by
+    /// `ensure_connected` after an SSH generation rollover) so the next
+    /// `poll_sheprd_hub` still marks existing panes on this host stale.
+    stale_pending: bool,
 }
 
 /// Whether a connection ask waits out a prior failure's cooldown or retries
@@ -144,6 +148,7 @@ impl SheprdHub {
                 state: SheprdHubState::Ready(backend),
                 target,
                 ssh_generation,
+                stale_pending: false,
             },
         );
     }
@@ -162,7 +167,11 @@ impl SheprdHub {
     }
 
     pub(super) fn forget(&mut self, host: &Host) {
-        self.hosts.remove(host);
+        if let Some(slot) = self.hosts.remove(host)
+            && let SheprdHubState::Ready(backend) = slot.state
+        {
+            retire_backend(backend);
+        }
     }
 
     pub(super) fn set_scrollback(&mut self, scrollback: usize) {
@@ -194,7 +203,11 @@ impl SheprdHub {
         let ssh_generation = self.ssh_generation_for(target.as_ref());
         let slot = self.hosts.entry(host.clone()).or_default();
         if slot.target != target || slot.ssh_generation != ssh_generation {
-            slot.state = SheprdHubState::Idle;
+            let old = std::mem::replace(&mut slot.state, SheprdHubState::Idle);
+            if let SheprdHubState::Ready(backend) = old {
+                retire_backend(backend);
+                slot.stale_pending = true;
+            }
             slot.target.clone_from(&target);
             slot.ssh_generation = ssh_generation;
         }
@@ -208,6 +221,12 @@ impl SheprdHub {
         };
         if !should_connect {
             return;
+        }
+        if let SheprdHubState::Ready(backend) =
+            std::mem::replace(&mut slot.state, SheprdHubState::Idle)
+        {
+            retire_backend(backend);
+            slot.stale_pending = true;
         }
         let (tx, rx) = sync_channel(1);
         let thread_name = match host {
@@ -237,8 +256,9 @@ impl SheprdHub {
     }
 
     /// Drains any finished background connection attempts and notices drops or
-    /// SSH shared-connection generation changes. Returns `(host, was_ready)`
-    /// for every host whose readiness changed.
+    /// SSH shared-connection generation changes. Returns `(host, stale_views)`
+    /// for every host whose readiness changed or whose previous `Ready`
+    /// backend was retired.
     pub(super) fn poll(&mut self) -> Vec<(Host, bool)> {
         let mut transitions = Vec::new();
         let generations: Vec<(Host, Option<u64>)> = self
@@ -250,45 +270,70 @@ impl SheprdHub {
             let Some(slot) = self.hosts.get_mut(&host) else {
                 continue;
             };
-            let was_ready = matches!(slot.state, SheprdHubState::Ready(_));
+            let mut stale_views = std::mem::take(&mut slot.stale_pending);
+            let mut changed = stale_views;
             if slot.ssh_generation != current_gen {
-                let had_state = !matches!(slot.state, SheprdHubState::Idle);
-                slot.state = SheprdHubState::Idle;
+                let old = std::mem::replace(&mut slot.state, SheprdHubState::Idle);
+                if let SheprdHubState::Ready(backend) = old {
+                    retire_backend(backend);
+                    stale_views = true;
+                    changed = true;
+                } else if !matches!(old, SheprdHubState::Idle) {
+                    changed = true;
+                }
                 slot.ssh_generation = current_gen;
-                if had_state {
-                    transitions.push((host, was_ready));
+                if changed {
+                    transitions.push((host, stale_views));
                 }
                 continue;
             }
             match &slot.state {
                 SheprdHubState::Ready(backend) if !backend.client().is_connected() => {
-                    slot.state = SheprdHubState::Idle;
-                    transitions.push((host, was_ready));
+                    if let SheprdHubState::Ready(old) =
+                        std::mem::replace(&mut slot.state, SheprdHubState::Idle)
+                    {
+                        retire_backend(old);
+                    }
+                    stale_views = true;
+                    changed = true;
                 }
                 SheprdHubState::Connecting(rx) => match rx.try_recv() {
                     Ok(Ok(mut backend)) => {
                         backend.set_scrollback(self.scrollback);
                         slot.state = SheprdHubState::Ready(backend);
-                        transitions.push((host, was_ready));
+                        changed = true;
                     }
                     Ok(Err(error)) => {
                         slot.state = SheprdHubState::Unavailable(Arc::new(error), Instant::now());
-                        transitions.push((host, was_ready));
+                        changed = true;
                     }
                     Err(TryRecvError::Disconnected) => {
                         slot.state = SheprdHubState::Unavailable(
                             Arc::new(Error::Daemon(sheprd_daemon::Error::Disconnected)),
                             Instant::now(),
                         );
-                        transitions.push((host, was_ready));
+                        changed = true;
                     }
                     Err(TryRecvError::Empty) => {}
                 },
                 _ => {}
             }
+            if changed {
+                transitions.push((host, stale_views));
+            }
         }
         transitions
     }
+}
+
+/// Immediately closes `backend`'s streams without blocking the UI thread and
+/// drops the handle on a background thread so any owned SSH/WSL/cloud child
+/// process is reaped off the UI thread.
+fn retire_backend(backend: SheprdBackend) {
+    backend.client().close();
+    let _ = std::thread::Builder::new()
+        .name("sheprd-daemon-retire".into())
+        .spawn(move || drop(backend));
 }
 
 /// Remote `/bin/sh` script that launches `sheprd-acp multiplex` in v3 mode
@@ -459,9 +504,9 @@ impl crate::SheprdWindow {
     ) -> bool {
         let mut changed = false;
         self.core_terminals.sheprd_hub.set_scrollback(scrollback);
-        for (host, was_ready) in self.core_terminals.sheprd_hub.poll() {
+        for (host, stale_views) in self.core_terminals.sheprd_hub.poll() {
             changed = true;
-            if was_ready && self.core_terminals.sheprd_backend_of(&host).is_none() {
+            if stale_views {
                 self.stale_sheprd_views(&host, cx);
             }
             if let Some(error) = self.core_terminals.sheprd_hub.unavailable_error(&host) {

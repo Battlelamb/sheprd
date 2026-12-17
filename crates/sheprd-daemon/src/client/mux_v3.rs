@@ -483,13 +483,20 @@ impl MuxV3Client {
         self.shared.lock().ended.is_none()
     }
 
-    /// Closes the multiplexed connection cleanly and terminates any owned child.
-    pub fn shutdown(&self) {
+    /// Marks the multiplexed connection ended without waiting on any child
+    /// process, so callers on a UI thread can immediately stop all stream I/O
+    /// before retiring the child off-thread.
+    pub fn close_nonblocking(&self) {
         let mut state = self.shared.lock();
         state.ended.get_or_insert(End::Clean);
         state.out.clear();
         drop(state);
         self.shared.changed.notify_all();
+    }
+
+    /// Closes the multiplexed connection cleanly and terminates any owned child.
+    pub fn shutdown(&self) {
+        self.close_nonblocking();
         if let Some(child) = &self._child {
             child.terminate();
         }

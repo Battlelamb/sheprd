@@ -71,6 +71,7 @@ pub(in crate::menu) struct Probe {
 
 #[cfg(test)]
 impl Probe {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(in crate::menu) fn fixture(target: ConnectTarget, core: bool) -> Self {
         Self::fixture_with_sheprd(target, core, false)
     }

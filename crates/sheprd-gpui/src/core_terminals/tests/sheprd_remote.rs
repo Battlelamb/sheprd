@@ -517,3 +517,129 @@ fn sheprd_hub_replaces_stale_ssh_backend_when_shared_generation_changes(cx: &mut
     // Polling retires the stale backend and connects cleanly on generation 2.
     assert!(wait_boot(&view, cx, "boot-ssh:alias-box-gen-2"));
 }
+
+#[gpui::test]
+fn start_before_poll_after_ssh_generation_change_still_stales_existing_panes(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::AtomicU64;
+
+    let scope = Scope::endpoint("ssh:alias-box");
+    let remote_host = Host::Remote(scope.clone());
+    let target = ConnectTarget::Ssh {
+        target: "alias-box".into(),
+        session: "default".into(),
+    };
+    let generation = Arc::new(AtomicU64::new(1));
+    let gen_read = Arc::clone(&generation);
+    let gen_connect = Arc::clone(&generation);
+
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "ssh:alias-box".into(),
+            "Alias Box".into(),
+            target.clone(),
+            true,
+        ));
+        view.config.terminal_backend = TerminalBackend::Sheprd;
+        view.selected_endpoint = 1;
+        view.core_terminals
+            .sheprd_hub
+            .set_ssh_generation_for_test(move |_| gen_read.load(Ordering::Acquire));
+        view.core_terminals
+            .sheprd_hub
+            .set_connector_for_test(move |host, _, _| {
+                let g = gen_connect.load(Ordering::Acquire);
+                Ok(fake_sheprd_backend(&format!(
+                    "boot-{}-gen-{g}",
+                    host.endpoint()
+                )))
+            });
+        view
+    });
+
+    // Establish gen-1 backend and attach an existing Sheprd pane view on that host.
+    let gen1_client = {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut found = None;
+        while Instant::now() < deadline {
+            found = view.update_in(cx, |view, window, cx| {
+                view.poll_core_hubs(window, cx);
+                view.core_terminals
+                    .sheprd_backend_of(&remote_host)
+                    .map(|b| b.client().clone())
+            });
+            if found.is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        found.expect("gen-1 backend must connect")
+    };
+
+    let tab = TabId::test(42);
+    let tid = TerminalId::new("sheprd-existing-1").unwrap();
+    let pane_view = view.update_in(cx, |view, _, cx| {
+        view.core_terminals
+            .show_on_host_for_test(tab, remote_host.clone(), tid.clone());
+        let pane = crate::core_terminals::tests::scripted_view(tid.as_str(), cx);
+        view.core_terminals
+            .views
+            .insert((tab, tid.clone()), pane.clone());
+        assert!(!pane.read(cx).is_stale());
+        pane
+    });
+
+    // SSH alias reconnects to a new machine (generation 2).
+    generation.store(2, Ordering::Release);
+
+    // User starts a new terminal BEFORE the next hub poll runs: `ensure_connected`
+    // replaces Ready(gen 1) with Connecting(gen 2) and closes gen-1 immediately.
+    view.update_in(cx, |view, _, cx| {
+        assert!(view.start_on_provider(
+            Purpose::Tab {
+                focus: false,
+                scope: scope.clone(),
+                workspace: "space-1".into(),
+                group: None,
+            },
+            Spawn::default(),
+            None,
+            Some(TerminalBackend::Sheprd),
+            cx,
+        ));
+    });
+    assert!(
+        !gen1_client.is_connected(),
+        "superseded gen-1 client must be closed immediately"
+    );
+
+    // Give gen-2 connector time to finish BEFORE polling so `poll()` sees
+    // `Connecting -> Ready` directly in the same tick.
+    thread::sleep(Duration::from_millis(50));
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut saw_gen2 = false;
+    while Instant::now() < deadline {
+        saw_gen2 = view.update_in(cx, |view, window, cx| {
+            view.poll_core_hubs(window, cx);
+            view.core_terminals
+                .sheprd_backend_of(&remote_host)
+                .is_some_and(|b| {
+                    b.client().welcome().boot_id.as_str() == "boot-ssh:alias-box-gen-2"
+                })
+        });
+        if saw_gen2 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(saw_gen2, "gen-2 backend must connect");
+    cx.update(|_, cx| {
+        assert!(
+            pane_view.read(cx).is_stale(),
+            "existing pane from gen 1 must be marked stale even when start_on_provider ran before poll"
+        );
+    });
+}

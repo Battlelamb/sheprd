@@ -134,6 +134,17 @@ impl GripHold {
         }
     }
 
+    /// A piece that extends the hover area without taking a press.
+    pub(crate) fn listen_hover(&self, piece: u8, band: Stateful<Div>) -> Stateful<Div> {
+        let hovered = self.hold.clone();
+        band.on_hover(move |over, _, cx| {
+            hovered.update(cx, |hold, cx| {
+                hold.hover(piece, *over);
+                cx.notify();
+            });
+        })
+    }
+
     /// Makes `band` the `piece`th piece of the edge (below 8): hovering,
     /// pressing, and releasing it count for the whole edge.
     pub(crate) fn listen(&self, piece: u8, band: Stateful<Div>) -> Stateful<Div> {
@@ -153,16 +164,10 @@ impl GripHold {
             }
         };
         let pressed = hold.clone();
-        let hovered = hold.clone();
-        band.on_hover(move |over, _, cx| {
-            hovered.update(cx, |hold, cx| {
-                hold.hover(piece, *over);
-                cx.notify();
-            });
-        })
+        let band = self.listen_hover(piece, band);
         // The capture phase sees the press however the band's own
         // listeners stop it.
-        .capture_any_mouse_down(move |event, _, cx| {
+        band.capture_any_mouse_down(move |event, _, cx| {
             if event.button == MouseButton::Left {
                 pressed.update(cx, |hold, cx| {
                     hold.pressed = true;
@@ -183,6 +188,10 @@ impl GripHold {
 
     pub(crate) fn pressed(&self, cx: &App) -> bool {
         self.hold.read(cx).pressed
+    }
+
+    pub(crate) fn hovered(&self, cx: &App) -> bool {
+        self.hold.read(cx).hovered != 0
     }
 
     /// The pill as it shows now along `axis`, or `None` while it is hidden;

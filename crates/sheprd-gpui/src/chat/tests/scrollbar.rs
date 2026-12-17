@@ -7,7 +7,7 @@ use super::{
     *,
 };
 use crate::{SheprdWindow, window::MockPeer};
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
+use gpui::{Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px};
 use sheprd_client::ConnectTarget;
 
 fn redraw(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
@@ -116,6 +116,8 @@ fn dragging_the_thumb_up_scrolls_and_stops_following(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
+    // Check settled geometry without waiting for the hover animation.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let (view, _peer, cx) = setup(cx);
     let _chat = opened(&view, 40, cx);
     let pill = |cx: &mut VisualTestContext| cx.debug_bounds("chat-scroll-w1:p1-pill").unwrap();
@@ -151,9 +153,75 @@ fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
     assert_eq!(pill(cx).size.width, px(6.));
 }
 
+#[gpui::test]
+fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let (view, _peer, cx) = setup(cx);
+    let _chat = opened(&view, 40, cx);
+    let pill = |cx: &mut VisualTestContext| cx.debug_bounds("chat-scroll-w1:p1-pill").unwrap();
+    // Tests have no frame loop, and GPUI's frame pacing may hold a frame it
+    // was asked for, so draw each frame directly after delivering what the
+    // scrollbar requested. Frames read the real clock: allow a loaded runner
+    // time, and check the width only moves toward `to`.
+    let settle = |to: Pixels, cx: &mut VisualTestContext| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut seen = vec![pill(cx).size.width];
+        loop {
+            let last = seen[seen.len() - 1];
+            if last == to || Instant::now() > deadline {
+                return (last, seen);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+            let width = pill(cx).size.width;
+            assert!(
+                (to - width).abs() <= (to - last).abs(),
+                "moved away from {to:?}: {seen:?} then {width:?}"
+            );
+            if width != last {
+                seen.push(width);
+            }
+        }
+    };
+    // The configured widths, rather than numbers another change may tune.
+    let width = crate::config::ScrollbarWidth::default();
+    let (rest, hover) = (px(width.rest()), px(width.hover()));
+    assert_eq!(pill(cx).size.width, rest);
+    let track = cx.debug_bounds("chat-scroll-w1:p1-track").unwrap();
+    let thumb = cx.debug_bounds("chat-thumb").unwrap();
+    // Hovering starts the animation from the slim thumb rather than
+    // jumping to the wide one.
+    cx.simulate_mouse_move(
+        point(track.center().x, thumb.top() - px(40.)),
+        None,
+        Modifiers::none(),
+    );
+    redraw(&view, cx);
+    assert!(pill(cx).size.width < hover, "{:?}", pill(cx));
+    // Later frames keep the state and finish wide.
+    let (wide, seen) = settle(hover, cx);
+    assert_eq!(wide, hover, "widths drawn: {seen:?}");
+    // Leaving eases back from the wide thumb.
+    cx.simulate_mouse_move(
+        point(track.left() - px(80.), thumb.top()),
+        None,
+        Modifiers::none(),
+    );
+    redraw(&view, cx);
+    assert!(pill(cx).size.width > rest, "{:?}", pill(cx));
+    let (slim, seen) = settle(rest, cx);
+    assert_eq!(slim, rest, "widths drawn: {seen:?}");
+}
+
 fn configure(view: &Entity<SheprdWindow>, width: i64, grab: i64, cx: &mut VisualTestContext) {
     view.update(cx, |view, cx| {
         let mut config = view.config.clone();
+        config.power.still_motion = crate::config::StillMotion::Always;
         config.scrollbar_width = toml::Value::Integer(width).try_into().unwrap();
         config.scrollbar_grab_width = toml::Value::Integer(grab).try_into().unwrap();
         let theme = view.theme.clone();

@@ -7,6 +7,7 @@ use crate::{
     browser::Thumb,
     config::{ScrollbarGrabWidth, ScrollbarWidth},
     direction::Logical,
+    motion,
     panel_resize::GripHold,
 };
 use gpui::{prelude::*, *};
@@ -38,7 +39,7 @@ const HELD_ALPHA: u32 = 0xe0;
 /// The scrollbar over the end edge of a `relative()` parent: a band
 /// along the whole track that widens the thumb while the pointer is in
 /// it, holding `grip`, the thumb's grabbable box at `thumb`. The caller
-/// gives `grip` its id, selector, and handlers; `name` keys the hover groups
+/// gives `grip` its id, selector, and handlers; `name` keys the hover state
 /// and must be unique in the window. `top` and `height` place the track in
 /// the parent, its whole height when `height` is `None`.
 pub(crate) fn vertical(
@@ -66,10 +67,7 @@ pub(crate) fn vertical(
             Some(height) => track.h(px(height)),
             None => track.bottom_0(),
         })
-        .inset_e(px(end))
-        // A group alone neither blocks nor takes the pointer: clicks and the
-        // wheel reach the content beneath the band.
-        .group(band.clone());
+        .inset_e(px(end));
     Vertical {
         band,
         muted,
@@ -97,25 +95,30 @@ impl RenderOnce for Vertical {
             grip,
         } = self;
         let hold = GripHold::keyed(SharedString::from(format!("{band}-hold")), window, cx);
+        // Only the grip takes presses. The rest of the track lets clicks
+        // and wheel events through to the content.
+        let track = hold.listen_hover(1, track.id(band.clone()));
         let pressed = hold.pressed(cx);
+        let wide = pressed || hold.hovered(cx);
+        let now = motion::now();
+        let expansion = window.use_keyed_state(band.clone(), cx, |_, _| motion::Toggle::default());
+        let expansion = expansion.update(cx, |toggle, cx| {
+            toggle.set(wide, now, cx.reduce_motion());
+            *toggle
+        });
+        if expansion.moving(now) {
+            window.request_animation_frame();
+        }
         let (width, grab) = widths(cx);
         // Keep the full thumb clickable, even when the requested band is
         // narrower. Use the same width at rest so hover cannot move the target.
         let edge = grab.pixels().max(width.hover() + INSET);
-        let wide = |s: StyleRefinement| {
-            s.ps(px(edge - INSET - width.hover()))
-                .opacity(HOVER_ALPHA as f32 / 255.)
-        };
-        let grip = hold.listen(0, grip).pe(px(INSET));
-        let grip = if pressed {
-            grip.ps(px(edge - INSET - width.hover()))
-                .opacity(HELD_ALPHA as f32 / 255.)
-        } else {
-            grip.ps(px(edge - INSET - width.rest()))
-                .opacity(ALPHA as f32 / 255.)
-                .group_hover(band.clone(), wide)
-                .hover(wide)
-        };
+        let (thickness, opacity) = look(width, expansion.shown(now), pressed);
+        let grip = hold
+            .listen(0, grip)
+            .pe(px(INSET))
+            .ps(px(edge - INSET - thickness))
+            .opacity(opacity);
         let pill_band = band.clone();
         let grip = grip.child(
             div()
@@ -130,3 +133,18 @@ impl RenderOnce for Vertical {
             .child(grip)
     }
 }
+
+/// Only the painted thumb changes size. A press gives immediate feedback
+/// even if the pointer caught the thumb while it was widening.
+fn look(width: ScrollbarWidth, expansion: f32, pressed: bool) -> (f32, f32) {
+    let thickness = width.rest() + (width.hover() - width.rest()) * expansion;
+    let alpha = if pressed {
+        HELD_ALPHA as f32
+    } else {
+        ALPHA as f32 + (HOVER_ALPHA - ALPHA) as f32 * expansion
+    };
+    (thickness, alpha / 255.)
+}
+
+#[cfg(test)]
+mod tests;

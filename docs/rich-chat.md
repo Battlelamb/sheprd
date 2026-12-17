@@ -69,8 +69,10 @@ without starting or stopping the agent. See the [CLI guide](cli.md#existing-agen
 ## Chat timeline and worktree history
 
 With Moonframe tools on, click a tick to the left of the conversation to jump
-to its prompt. The accent marks your reading position. A green dot marks a turn
-with a linked worktree change. Hover to preview the prompt and reply, then use
+to its prompt. The accent follows your reading position. Hover over the timeline
+to spread nearby ticks and see green dots on turns with linked worktree changes.
+Scroll over the ticks to browse longer conversations. Hover over a tick to
+preview the prompt and reply, then use
 **View diff** to compare the snapshots or **Restore before turn** to open
 confirmation. The preview shows up to 256 lines. For the full patch, use
 [`sheprd checkpoint diff`](cli.md).
@@ -202,6 +204,12 @@ its forwarding label does not identify a saved authenticated chat route.
 Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
+
+## Copy a prompt on a phone
+
+On iOS and Android, press and hold a sent prompt in the chat or the prompts-only
+view and choose **Copy prompt**. Paste the text into the composer to edit or
+send it again. Attach any pictures separately.
 
 ## Fork from this response on a phone
 
@@ -951,17 +959,27 @@ on. Pinned shortcuts always stay at the top; the rest are ordered automatically
 with the most used first by default, or manually in your own order, across
 desktop and mobile.
 
-On desktop, click **+** to attach files or browse commands, text shortcuts and
-skills. **See All** opens a searchable category. Use the back arrow to return.
-Type `/` at the start of a draft for the same grouped suggestions. Use **↑**
-and **↓** to select, **Tab**, **Enter** or a click to choose, and **Escape**
-to dismiss. In long form, **Enter** still inserts a newline. Commands and
-skills go before the draft, shortcuts go at the end, and a choice from slash
-completion replaces the query. Review the result before sending. Next chips
-still send in one click. Cmd-click (Ctrl-click elsewhere) stages shortcuts
-on separate lines and keeps the **+** menu open. Cmd/Ctrl-Enter does the
-same in its search field. When the agent offers a model picker and no
-`/model` command, that row opens the native picker while idle.
+On desktop, click **+** to attach files, open automations when offered, or open
+the **Commands**, **Text shortcuts**, and **Skills** submenus beside the menu,
+like macOS menus. Above **Attach files**, up to three rows show the commands,
+skills, and text shortcuts you picked most recently from **+** or `/` during
+this desktop session. Your most-used text shortcuts fill any remaining spots.
+Only choices available in the current chat appear there.
+
+Hover or click a category (or use **↑**, **↓**, and **→**) to
+open its searchable submenu, **←** on an empty search to return, and **Escape**
+to dismiss. Type `/` at the start of a draft for a scrollable completion list
+with category filter tabs (**All**, **Commands**, **Text shortcuts**, and
+**Skills**); use **↑** and **↓** to select, **Tab**, **Enter** or a click to
+choose, and **Escape** to dismiss. In long form, **Enter** still inserts a newline. A text shortcut
+sends immediately when nothing else is drafted and no files are attached, and
+otherwise joins the draft. Commands and skills go before the draft for editing,
+and a choice from slash completion replaces the query. Next chips send in one
+click. Cmd-click (Ctrl-click elsewhere) stages shortcuts on separate lines and
+keeps the **+** menu open. Cmd/Ctrl-Enter does the same for a selected shortcut
+above **Attach files** or in the **Text shortcuts** submenu.
+When the agent offers a model picker and no `/model` command, that row
+opens the native picker while idle.
 
 Add, pin, choose **Most used** or **Manual** order, reorder, edit, and
 delete them in Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of
@@ -1244,6 +1262,26 @@ host. Embedded HTML pages use the platform webview; see the
 ChatGPT services such as account history, voice/video chat or hosted tools.
 
 ### Suggested next message
+
+Desktop, iOS and Android also update **Next** when the checkout or chat rail
+changes, even if the last reply had no suggestions. The current branch's
+conflicts, failed CI, failing local checks, open review issues, requested
+changes and updates from the base branch come first. A clean, ready PR can
+offer a merge. A branch without a PR can offer to publish changes, and a
+clean linked worktree after a merge can offer cleanup. A PR mentioned in a
+reply does not become the checkout's PR.
+
+These suggestions use the existing live feeds. The computer computes them
+without an agent call. The phones receive them with chat rows from an
+updated computer. Review-service findings and clean-worktree confirmation
+come from the desktop. A click sends a prompt through the usual composer
+path. Nothing runs on a status change alone.
+
+A matching **Fix CI**, **Merge main** or **Commit** shortcut supplies its
+usual prompt. Up to three suggestions appear, with agent suggestions filling
+the remaining space. Dismissing a failure hides that occurrence. A changed
+job or PR revision can bring it back. The desktop `/suggestions` picker and
+`sheprd chat suggestions` include current rail actions before reply history.
 
 When a reply ends a turn and the person's next message is obvious, such as
 committing finished work, the agent may end it with a hidden line suggesting

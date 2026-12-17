@@ -255,6 +255,7 @@ impl RowLayout for Superset {
         let (status, upstream) = (row.status(), row.upstream());
         let WorkspaceRow {
             label,
+            inline_host,
             tree,
             icon,
             fold,
@@ -286,6 +287,7 @@ impl RowLayout for Superset {
         let dirty = badge.as_ref().is_some_and(|badge| badge.dirty);
         let teleported = badge.as_ref().is_some_and(|badge| badge.teleported);
         let muted = badge.as_ref().is_some_and(|badge| badge.muted);
+        let shared = badge.as_ref().and_then(|badge| badge.shared.as_ref());
         let read_only = badge.as_ref().is_some_and(|badge| badge.read_only);
         let dirty_size = (line_height(cx.font) * 0.75).round();
         let size = m.icon * GLYPH;
@@ -372,6 +374,14 @@ impl RowLayout for Superset {
                     ))),
                 label,
             )
+            .when_some(inline_host, |line, host| {
+                line.label(
+                    div().text_size(px(m.small)).text_color(rgb(theme.muted)),
+                    host,
+                    m.glyph,
+                    0.3,
+                )
+            })
             // Configured rows show the counts only through `git_status`.
             .when_some(upstream, |line, upstream| {
                 let glyph = glyph_at(cx.font, cx.font.size);
@@ -398,6 +408,9 @@ impl RowLayout for Superset {
         let line = line
             .when(read_only, |line| {
                 line.fixed(dirty_size, parts::read_only(label, dirty_size, theme))
+            })
+            .when_some(shared, |line, shared| {
+                line.fixed(dirty_size, shared.element(label, dirty_size, theme))
             })
             .when(muted, |line| {
                 line.fixed(dirty_size, parts::muted(label, dirty_size, theme))

@@ -540,6 +540,26 @@ machines) reaches them through the same relays:
   take it. Pairing a phone with a machine offers them too, right after the
   machine takes the phone (`remote::links::pair`). An empty list is offered once per run, so a relay removed while
   Sheprd was closed is withdrawn too.
+- Every fleet host this computer may reach (the fleet view's `target`,
+  `USER@r-ID.sheprd.invalid`) is offered them too, whether or not a window
+  opened it, with the private relays' listen tokens: a computer added to
+  the fleet, through Nearby or otherwise, listens on the user's private
+  relays as soon as the fleet lets this computer reach it, so it stays
+  reachable through them once the user takes this one elsewhere. A host
+  that leaves the fleet, or is held, is no longer offered. A fleet host a
+  device the user saved already stands for (same SSH user and host keys)
+  is offered once, under that device.
+- Nothing can take a listen token back from a computer that left the fleet:
+  the fleet no longer lets this computer reach it. When one that took a
+  token leaves (or is held, flagged, or was added by a member later
+  suspended), Settings > Remote control > Relays names it until dismissed
+  and asks to change the token on each private relay, which shuts the old
+  one out.
+- Settings > Remote control > Relays has a "Share with your computers"
+  row: how many of those machines took the current list with its tokens,
+  or how many are being offered it now, and Share now, which reads the
+  fleet again and offers every machine the relays at once, even one that
+  already took them.
 - The machine's daemon keeps each source's list in
   `STATE_DIR/relay/shared.json` (0600; 16 sources, 16 relays each), the
   offer replacing what that source shared before, and listens on its own
@@ -680,7 +700,7 @@ fragment so no server logs it:
 | Route | 32 bytes | Where the computer listens |
 | Relays | 1–3 endpoints | Where to dial |
 | Computer static key | 32 bytes (X25519) | Who the phone is talking to |
-| Bundle fingerprint | 32 bytes | SHA-256 of the computer's full identity: X25519 key, ML-KEM-768 key, CA |
+| Bundle fingerprint | 32 bytes | Domain-separated SHA-256 of the computer's X25519 and ML-KEM-768 keys; CA pinned separately |
 
 The ML-KEM key (1,184 bytes) would make the QR too dense to scan off a
 screen, so the QR carries its fingerprint and the key arrives inside the
@@ -705,11 +725,12 @@ pasted rather than scanned.
    symmetric, a recording of it stays closed even to a future quantum
    computer.
 4. **The phone sends its claim**: its device key (Secure Enclave P-256, as
-   today), its own X25519 and ML-KEM-768 keys, a dial key for each relay,
+   today), its X25519 tunnel key, a dial key for each relay,
    and its name. The computer sends its full identity bundle, and the phone
    checks it against the fingerprint in the QR.
 5. **A person approves on both screens**, as today: both show the same
-   6-digit code, derived from the handshake transcript, and Sheprd asks
+   6-digit claim code from the daemon (not the tunnel's optional transcript
+   code), and Sheprd asks
    "*iPhone* wants remote control of your chats. Code 428 913. Allow / Deny".
    Nothing is granted before Allow. Deny or two minutes without an answer
    closes the session.
@@ -766,22 +787,33 @@ delay traffic but cannot read it, change it, or pose as either side.
 
 - `Noise_IKpsk2_25519_ChaChaPoly_SHA256`. IK fits: the dialer already knows
   the computer's static key from pairing, so the first message is encrypted
-  and the computer learns who is calling in one round trip.
+  and the computer can check the offered key before answering. This first
+  message is replayable. The listener waits for authenticated application
+  bytes within the handshake deadline before marking a device seen,
+  connecting to SSH, or processing a pairing claim. Clients speak first.
 - The dialer encapsulates to the computer's static **ML-KEM-768** key, also
   learned at pairing, and sends the ciphertext in the first message's
   payload. The shared secret is the Noise PSK, mixed in at the end of the
-  second message. The session is secure if either X25519 or ML-KEM-768
-  holds, the pattern Rosenpass uses to protect WireGuard and the reason
-  "harvest now, decrypt later" recordings stay closed.
-- The prologue binds the protocol version, the relay route, and both
-  parties' fingerprints, so a stream cannot be replayed onto another route.
+  second message. **Session traffic confidentiality and listener
+  authentication are hybrid**: either X25519 or ML-KEM-768 suffices.
+  **Dialer authentication is X25519 only**. Anyone can encapsulate to a
+  public key; the dialer's own ML-KEM key plays no role. The dialer's
+  identity in message one also has only classical protection.
+- The prologue binds the protocol version, mode, relay route and listener's
+  tunnel fingerprint. The transcript binds the dialer's X25519 key. There
+  is no version negotiation: a version mismatch can fail authentication
+  just like a wrong key before the redundant payload byte is read.
 - Static keys are pinned at pairing, beside the existing CA fingerprint. A
   computer accepts only paired devices' keys, and the phone accepts only the
   key it paired with. An unknown key is closed after the first message,
   before any application byte.
-- After the handshake: ChaCha20-Poly1305 with 64-bit counters, a rekey every
-  2^20 messages or ten minutes, and records padded to buckets of 256 bytes so
-  keystrokes are harder to tell apart from sizes.
+- After the handshake: ChaCha20-Poly1305 with 64-bit counters and 256-byte
+  padding buckets. Each sender signals a rekey on the 2^20th data record
+  or when sending after ten minutes. Rust uses monotonic time (sleep may
+  not count); peers follow the flag, not their own clocks. A close record
+  finishes one direction. Rust reports unauthenticated EOF as a cut; an
+  older peer that drops the stream without replying cannot confirm both
+  directions closed cleanly.
 - Implementations: `snow` for Noise, RustCrypto `ml-kem` for the KEM, both
   maintained and audited. On iOS 26, CryptoKit has X25519, ChaChaPoly, and
   `MLKEM768` (see the open question on one implementation).
@@ -2116,7 +2148,7 @@ all of them. It needs no fleet key, because it only removes access.
 | **A compromised computer member** | Everything that member had: SSH on hosts that allow it. Add hosts, admit and remove members, until it is removed. After removal, counter-remove the members that removed it. Until an agent hears of its removal, suspend other members there, which the next access file lifts. | Survive its removal. Have any other operation accepted once removed, backdated or not. Reach members admitted after it left. Come back with the same key. Read another member's private keys. |
 | **A lost laptop** (locked, disk encrypted) | Nothing, while locked. | Anything after another member removes it. Its grants go from every host as the removal arrives. |
 | **A stolen phone** | With the passcode or Face ID: the API on hosts it is linked to; admitting a member (still needs the code on the other device); removing members. | Get SSH. Add hosts. Sign without user presence. It is removed from any computer like any member. |
-| **A malicious relay** | Drop, delay, or count traffic. Withhold a removal from hosts reached only through it. | Read, change, forge, replay, or reorder an operation or tunnel with any effect. A withheld removal shows as owed, and other relays, direct paths, other daemons, and SSH carry it. |
+| **A malicious relay** | Drop, delay, or count traffic. Repeat an initial handshake message, costing listener work. Withhold a removal from hosts reached only through it. | Read, change, forge, replay, or reorder authenticated application data or operations. A withheld removal shows as owed, and other relays, direct paths, other daemons, and SSH carry it. |
 | **A carrying member or phone** | Delay or withhold what it carries. | Change, forge, or attach anything: operations are signed by their authors, and self-records by the host or by the member that verified it. |
 | **A malicious host lying about its keys** | Lie about itself, which only misdirects connections to itself. | Speak for another host, since self-records must check against the key or session that pinned that host. Change members, other hosts, or access. Spread a host key change that its pinned key did not sign. |
 | **A replayed or reordered operation** | Nothing. | Take effect twice or undo a later change: operations are identified by hash, registers resolve by graph and `rev`, and tombstones are permanent, on agents too. |

@@ -77,7 +77,7 @@ const ASSIGNED: &[&str] = &[
 ];
 
 /// Whether `text` may be kept.
-pub(crate) fn check(text: &str) -> Result<(), Unsafe> {
+pub fn check(text: &str) -> Result<(), Unsafe> {
     if text.chars().any(invisible) {
         return Err(Unsafe::Invisible);
     }

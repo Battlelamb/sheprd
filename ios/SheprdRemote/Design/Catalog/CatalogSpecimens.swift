@@ -61,7 +61,7 @@ struct SpecimenHome: View {
         // Below the list, not over it: a toast never covers a row, so the
         // list ends above it and scrolls its last row clear.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ToastCapsule(lead: .symbol("wifi.slash", .orange), title: "MacBook Air is offline") { Text("Showing chats as of 9:41") }
+            ToastCapsule(lead: .symbol("wifi.slash", Tokens.Tone.held), title: "MacBook Air is offline") { Text("Showing chats as of 9:41") }
                 .padding(.horizontal, Tokens.Space.xl).padding(.vertical, Tokens.Space.m)
                 .background(Color(.systemGroupedBackground))
         }

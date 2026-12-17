@@ -21,6 +21,12 @@ use crate::{
 };
 use sheprd_backend::{TerminalId, TerminalInfo};
 use sheprd_core_client::{Core, Endpoint};
+use sheprd_daemon::{
+    client::{
+        ConnectOptions, DaemonClient, chat_run_state_to_agent_status, record_to_terminal_info,
+    },
+    protocol::{ClientKind, StateSnapshot},
+};
 use sheprd_notify::{
     Heard, News,
     mutes::Mutes,
@@ -101,7 +107,9 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
             .ok()
     };
     let mut core: Option<Core> = None;
+    let mut sheprd_daemon: Option<DaemonClient> = None;
     let mut next_connect = Instant::now();
+    let mut next_daemon_connect = Instant::now();
     let mut heard = Heard::<()>::default();
     let mut seen = String::new();
     loop {
@@ -120,13 +128,15 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
         }
         let Some(config) = settled.clone() else {
             core = None;
+            sheprd_daemon = None;
             heard = Heard::default();
             continue;
         };
         let settings = config.notifications;
         if !settings.background() {
-            // Off: let go of the core and start afresh when turned on.
+            // Off: let go of the core and daemon and start afresh when turned on.
             core = None;
+            sheprd_daemon = None;
             heard = Heard::default();
             continue;
         }
@@ -139,54 +149,86 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
             if core.take().is_some() {
                 report.disconnected();
             }
-            if Instant::now() < next_connect {
-                continue;
-            }
-            next_connect = Instant::now() + RECONNECT;
-            match connect() {
-                Ok(joined) => {
-                    tracing::info!("Listening to herdr-core");
-                    report.connected();
-                    core = Some(joined);
-                }
-                Err(error) => {
-                    tracing::debug!(%error, "No herdr-core to listen to yet");
-                    continue;
+            if Instant::now() >= next_connect {
+                next_connect = Instant::now() + RECONNECT;
+                match connect() {
+                    Ok(joined) => {
+                        tracing::info!("Listening to herdr-core");
+                        report.connected();
+                        core = Some(joined);
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "No herdr-core to listen to yet");
+                    }
                 }
             }
         }
-        let Some(joined) = &core else {
-            continue;
-        };
-        let read = Instant::now();
-        let infos: Vec<TerminalInfo> = match joined.list(false) {
-            Ok(list) => {
-                // A recovered chat runs in a new terminal that the saved tabs
-                // may still name by its old one until the app opens again.
-                let replacements = sheprd_core_client::chat_recovery::mapping(
-                    list.terminals
-                        .iter()
-                        .map(|terminal| (terminal.address.as_str(), &terminal.labels)),
-                );
-                if let (false, Some(scope), Some(saved)) = (
-                    replacements.is_empty(),
-                    scope.as_deref(),
-                    tabs.current_mut(),
-                ) {
-                    saved.remap(scope, &replacements);
+        if sheprd_daemon
+            .as_ref()
+            .is_none_or(|client| !client.is_connected())
+        {
+            sheprd_daemon = None;
+            if Instant::now() >= next_daemon_connect {
+                next_daemon_connect = Instant::now() + RECONNECT;
+                match connect_sheprd_daemon() {
+                    Ok(joined) => {
+                        tracing::info!("Listening to sheprd-acp daemon");
+                        report.connected();
+                        sheprd_daemon = Some(joined);
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "No sheprd-acp daemon to listen to yet");
+                    }
                 }
-                list.terminals
-                    .iter()
-                    .filter_map(|terminal| sheprd_core_client::terminal_info(terminal).ok())
-                    .collect()
             }
-            Err(error) => {
-                tracing::debug!(%error, "Lost herdr-core");
-                core = None;
-                report.disconnected();
-                continue;
+        }
+        if core.is_none() && sheprd_daemon.is_none() {
+            continue;
+        }
+        let read = Instant::now();
+        let mut infos: Vec<TerminalInfo> = Vec::new();
+        if let Some(joined) = &core {
+            match joined.list(false) {
+                Ok(list) => {
+                    // A recovered chat runs in a new terminal that the saved tabs
+                    // may still name by its old one until the app opens again.
+                    let replacements = sheprd_core_client::chat_recovery::mapping(
+                        list.terminals
+                            .iter()
+                            .map(|terminal| (terminal.address.as_str(), &terminal.labels)),
+                    );
+                    if let (false, Some(scope), Some(saved)) = (
+                        replacements.is_empty(),
+                        scope.as_deref(),
+                        tabs.current_mut(),
+                    ) {
+                        saved.remap(scope, &replacements);
+                    }
+                    infos.extend(
+                        list.terminals.iter().filter_map(|terminal| {
+                            sheprd_core_client::terminal_info(terminal).ok()
+                        }),
+                    );
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "Lost herdr-core");
+                    core = None;
+                    report.disconnected();
+                }
             }
-        };
+        }
+        if let Some(daemon) = &sheprd_daemon {
+            match daemon.list_state() {
+                Ok(snapshot) => infos.extend(daemon_infos(&snapshot)),
+                Err(error) => {
+                    tracing::debug!(%error, "Lost sheprd-acp daemon");
+                    sheprd_daemon = None;
+                }
+            }
+        }
+        if core.is_none() && sheprd_daemon.is_none() {
+            continue;
+        }
         let view = View {
             scope: scope.as_deref(),
             tabs: tabs.current().as_ref(),
@@ -276,6 +318,43 @@ fn connect() -> Result<Core, sheprd_core_client::Error> {
     Core::connect(&endpoint)
 }
 
+/// Joins a running local `sheprd-acp daemon` without auto-starting one.
+fn connect_sheprd_daemon() -> Result<DaemonClient, sheprd_daemon::Error> {
+    DaemonClient::connect_default(ConnectOptions {
+        client: ClientKind::Cli,
+        auto_start: false,
+        ..ConnectOptions::default()
+    })
+}
+
+/// Converts a `sheprd-acp daemon` state snapshot (terminals + chats) into
+/// [`TerminalInfo`] entries for notification tracking.
+pub(crate) fn daemon_infos(snapshot: &StateSnapshot) -> Vec<TerminalInfo> {
+    let mut out: Vec<TerminalInfo> = snapshot
+        .terminals
+        .iter()
+        .filter(|rec| !rec.closed)
+        .map(record_to_terminal_info)
+        .collect();
+    for chat in snapshot.chats.iter().filter(|c| !c.archived) {
+        let Ok(id) = TerminalId::new(format!("sheprd-chat-{}", chat.thread_id)) else {
+            continue;
+        };
+        out.push(TerminalInfo {
+            agent: chat_run_state_to_agent_status(chat.run_state),
+            cwd: (!chat.cwd.trim().is_empty()).then(|| PathBuf::from(&chat.cwd)),
+            foreground: None,
+            id,
+            labels: Default::default(),
+            name: chat.title.clone(),
+            reporter: Some(chat.agent.name().to_owned()),
+            state: sheprd_backend::RunState::Running,
+            title: chat.title.clone(),
+        });
+    }
+    out
+}
+
 /// The saved tabs' scope of this computer's daemon, as the app names it.
 fn local_scope() -> Option<String> {
     sheprd_client::ConnectTarget::Local
@@ -356,14 +435,15 @@ fn describe(
         .unwrap_or_else(|| text::unnamed_agent(messages));
     let task = info.and_then(|info| info.title.as_deref());
     let place = view.place(terminal);
-    let body = text::text(task, &agent, place.as_deref());
+    // The daemon has no chat to read a request from: the app shows it.
+    let text = text::compose(news, None, &agent, task, place.as_deref(), messages);
     Notification {
         tag: click_key.map_or_else(
             || text::tag(terminal),
             |key| sheprd_notify::clicks::signed_tag(key, terminal),
         ),
-        title: text::title(news, &agent, messages),
-        body: text::body(None, body.as_deref()),
+        title: text.title,
+        body: text.body.unwrap_or_default(),
     }
 }
 

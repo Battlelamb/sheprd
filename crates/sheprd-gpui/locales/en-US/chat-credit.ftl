@@ -4,6 +4,11 @@
 chat-credit-per-prompt = { $amount }/prompt
 chat-credit-chat = { $amount } this chat
 chat-credit-hour = { $amount } last hour
+# The bars of the last 24 hours beside the credit line: the day's total, and
+# while a bar is hovered, its hour ($time, such as 14:00) and amount.
+chat-credit-day = 24h { $amount }
+chat-credit-day-hour = { $time } · { $amount }
+chat-credit-day-now = now · { $amount }
 # Plan credit pace against the plan's budget window ($window: weekly, monthly,
 # daily, or session). $rate is a multiplier such as 1.5×; $runs_out and
 # $resets_in are countdowns such as 1d 4h and 3d 12h.

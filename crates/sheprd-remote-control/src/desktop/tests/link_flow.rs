@@ -5,7 +5,7 @@ use super::flow::{allow, other, ssh_key};
 use super::*;
 use crate::control::{PairingState, pairing_link::PairingLink};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// What the control socket's `PairLink` does: a link for the open
 /// pairing, and its pairing dial opened on the relays.
@@ -60,6 +60,7 @@ async fn a_desktop_with_only_a_link_pairs_and_reaches_ssh_through_a_relay() {
         connect::open(here.path(), &sheprd_client::relay_host::host_name(&id))
             .await
             .unwrap();
+    tunnel.io.write_u8(b'S').await.unwrap();
     let mut greeting = [0; 14];
     tokio::time::timeout(Duration::from_secs(5), tunnel.io.read_exact(&mut greeting))
         .await
@@ -141,6 +142,7 @@ async fn a_relay_that_never_answers_gives_way_and_the_one_that_did_goes_first() 
         } else {
             assert!(took < Duration::from_millis(1_500), "{took:?}");
         }
+        tunnel.io.write_u8(b'S').await.unwrap();
         let mut greeting = [0; 14];
         tokio::time::timeout(Duration::from_secs(5), tunnel.io.read_exact(&mut greeting))
             .await

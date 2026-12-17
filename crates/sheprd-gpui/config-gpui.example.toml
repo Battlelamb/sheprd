@@ -169,7 +169,7 @@ show_network_quality = false
 # always get whole rows. Also under Settings > General.
 smooth_scroll = true
 # Resting width of vertical scrollbar thumbs in logical pixels (2–12).
-# Hovering or dragging doubles the width up to 12. Config only.
+# On hover or drag, 6 expands to 11. Other widths double up to 12. Config only.
 scrollbar_width = 6
 # Hover and grab area for vertical scrollbars in logical pixels (8–48).
 # Always fits the hover thumb plus its 2 px inset. Excludes terminal panes.
@@ -326,13 +326,14 @@ project_roots = []
 # Play the system alert sound.
 # sound = false
 
-# How and which releases the in-app updater installs. With auto_update = true,
-# Sheprd downloads, installs, and restarts on its own once a new release is
-# published (terminals and agents keep running). "beta" also installs
-# prereleases, which are promoted to stable once they prove out; Homebrew only
-# sees stable.
+# Sheprd checks for updates in the background. Click "Update available" in
+# the status bar to update when you're ready. Set auto_update = true to
+# download, install, and restart Sheprd automatically.
+# auto_update_clis independently keeps installed coding agent CLIs up to date.
+# The "beta" channel also offers prereleases. Homebrew only sees stable.
 # [updates]
-# auto_update = true
+# auto_update = false
+# auto_update_clis = true
 # channel = "stable"
 
 # Where the managed agent skill may go on its own, over the answer saved when

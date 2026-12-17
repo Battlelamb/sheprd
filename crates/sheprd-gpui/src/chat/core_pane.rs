@@ -50,6 +50,22 @@ pub(crate) fn terminal_of(key: &str) -> Option<TerminalId> {
     TerminalId::new(key.strip_prefix("core:")?).ok()
 }
 
+/// Parses a host-scoped key built by [`key_on`] into its host and terminal.
+pub(crate) fn parse_key(key: &str) -> Option<(crate::core_terminals::Host, TerminalId)> {
+    if let Some(terminal) = terminal_of(key) {
+        return Some((crate::core_terminals::Host::Local, terminal));
+    }
+    let rest = key.strip_prefix("core@")?;
+    let (len, rest) = rest.split_once(':')?;
+    let len: usize = len.parse().ok()?;
+    let scope = rest.get(..len)?;
+    let terminal = rest.get(len..)?.strip_prefix(':')?;
+    Some((
+        crate::core_terminals::Host::Remote(crate::browser::Scope::endpoint(scope)),
+        TerminalId::new(terminal).ok()?,
+    ))
+}
+
 /// The chats among `terminals`, in their order, one per terminal. A terminal on another machine this core added
 /// (`box/t7`) runs its program there, out of reach.
 #[cfg(test)]
@@ -554,6 +570,12 @@ impl SheprdWindow {
             resume.insert_into(&mut spawn.argv);
             spawn.cwd = Some(resume.cwd.clone());
         }
+        if route == Route::Local && !self.chats.extra_args.is_empty() {
+            let at = spawn.argv.len().saturating_sub(1);
+            spawn
+                .argv
+                .splice(at..at, self.chats.extra_args.iter().cloned());
+        }
         Ok(spawn)
     }
 
@@ -736,7 +758,7 @@ impl SheprdWindow {
     /// click on its terminal does: Herdr's focused pane once its frame is
     /// ready for input, or the herdr-core tab's active one, which needs no
     /// Herdr connection.
-    pub(super) fn focus_chat_surface(&mut self, pane_id: &str, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn focus_chat_surface(&mut self, pane_id: &str, cx: &mut gpui::Context<Self>) {
         let surface = self
             .chats
             .pane(pane_id)

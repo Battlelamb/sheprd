@@ -3,6 +3,8 @@ use sheprd_chat_protocol::mux::Mux;
 use sheprd_client::private_endpoint::Listener;
 use std::{path::Path, time::Duration};
 
+mod v3;
+
 const ECHO: &str = "0123456789abcdef0123456789abcdef";
 const GREETER: &str = "1123456789abcdef0123456789abcdef";
 const MISSING: &str = "fedcba9876543210fedcba9876543210";

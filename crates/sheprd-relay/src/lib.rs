@@ -14,7 +14,8 @@
 //!   stream, and the two are spliced.
 //! - Every resource is bounded: connections in total and per address,
 //!   listeners, sessions, frame sizes, and bandwidth per session and in
-//!   total ([`Limits`]). Nothing is stored and nothing survives a restart.
+//!   total ([`Limits`]). Sessions and optional encrypted snapshots live only
+//!   in memory. A relay may persist its QUIC identity across restarts.
 //! - Logs carry no addresses, routes, or payloads. The dashboard shows only
 //!   the start of a route.
 //!

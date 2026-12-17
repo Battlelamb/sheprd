@@ -17,6 +17,7 @@ const MAX_PREVIEW_NAMES: usize = 4;
 #[derive(Default, PartialEq, Eq)]
 struct ChatAgentsSnapshot {
     revision: u64,
+    cli_update_revision: u64,
     active_host: Option<String>,
     hosts: Vec<(Option<String>, String, bool)>,
 }
@@ -115,7 +116,7 @@ fn offline_host_label(key: &str) -> String {
 }
 
 impl SettingsWindow {
-    fn chat_agents_snapshot(source: &crate::SheprdWindow) -> ChatAgentsSnapshot {
+    fn chat_agents_snapshot(source: &crate::SheprdWindow, cx: &App) -> ChatAgentsSnapshot {
         let active_host = source
             .endpoints
             .get(source.selected_endpoint)
@@ -131,6 +132,7 @@ impl SettingsWindow {
         }
         ChatAgentsSnapshot {
             revision: source.chats.agents.revision(),
+            cli_update_revision: crate::cli_updater::CliUpdater::revision(cx),
             active_host,
             hosts,
         }
@@ -149,18 +151,18 @@ impl SettingsWindow {
                     window.probe_chat_agents_for(&endpoint_id, false, cx);
                 });
             }
-            self.chat_agents.seen = Some(Self::chat_agents_snapshot(source.read(cx)));
+            self.chat_agents.seen = Some(Self::chat_agents_snapshot(source.read(cx), cx));
         }
     }
 
     /// Redraws Settings > Chat whenever the main window's active host, host
-    /// list, or `sheprd-acp` probe state changes.
+    /// list, `sheprd-acp` probe state, or local CLI updater state changes.
     pub(in crate::settings_window) fn sync_chat_agents(
         &mut self,
         source: &Entity<crate::SheprdWindow>,
         cx: &mut Context<Self>,
     ) {
-        let snapshot = Self::chat_agents_snapshot(source.read(cx));
+        let snapshot = Self::chat_agents_snapshot(source.read(cx), cx);
         if self.chat_agents.seen.as_ref() != Some(&snapshot) {
             self.chat_agents.seen = Some(snapshot);
             cx.notify();
@@ -302,20 +304,43 @@ impl SettingsWindow {
 
         let mut header = ui::row(theme, "chat-agents", fl!("settings-chat-agents"))
             .description(fl!("settings-chat-agents-description"));
-        if let Some(endpoint_id) = selected.endpoint_id.clone() {
-            let can_refresh = enabled && !selected.probing;
-            let label = if selected.probing {
-                fl!("settings-chat-agents-refreshing")
-            } else {
-                fl!("settings-chat-agents-refresh")
-            };
-            let mut button = ui::button(theme, "chat-agents-refresh", label, can_refresh);
-            if can_refresh {
-                button = button.on_click(cx.listener(move |this, _, _, cx| {
-                    this.refresh_chat_agents_host(endpoint_id.clone(), cx);
-                }));
+        let show_local_update_all =
+            selected.key.is_none() && crate::cli_updater::CliUpdater::snapshot(cx).installed;
+        if selected.endpoint_id.is_some() || show_local_update_all {
+            let mut controls = div().flex().items_center().gap(px(8.));
+            if show_local_update_all {
+                let updating_all = crate::cli_updater::CliUpdater::is_running(cx);
+                let can_update = enabled && !updating_all;
+                let update_label = if updating_all {
+                    fl!("settings-chat-agents-updating-all")
+                } else {
+                    fl!("settings-chat-agents-update-all")
+                };
+                let mut update_button =
+                    ui::button(theme, "chat-agents-update-all", update_label, can_update);
+                if can_update {
+                    update_button = update_button.on_click(cx.listener(|this, _, _, cx| {
+                        this.update_all_local_chat_agents(cx);
+                    }));
+                }
+                controls = controls.child(update_button);
             }
-            header = header.control(button);
+            if let Some(endpoint_id) = selected.endpoint_id.clone() {
+                let can_refresh = enabled && !selected.probing;
+                let label = if selected.probing {
+                    fl!("settings-chat-agents-refreshing")
+                } else {
+                    fl!("settings-chat-agents-refresh")
+                };
+                let mut button = ui::button(theme, "chat-agents-refresh", label, can_refresh);
+                if can_refresh {
+                    button = button.on_click(cx.listener(move |this, _, _, cx| {
+                        this.refresh_chat_agents_host(endpoint_id.clone(), cx);
+                    }));
+                }
+                controls = controls.child(button);
+            }
+            header = header.control(controls);
         }
 
         let mut card = ui::card(theme).child(header);
@@ -522,47 +547,78 @@ impl SettingsWindow {
                 cx.listener(move |this, _, _, cx| this.save_preference(preference.clone(), cx)),
             );
         }
+        let (update_note, is_updating, update_failed) =
+            self.chat_agent_update_status(host_key.as_deref(), agent, cx);
+        let full_description = match (description, update_note) {
+            (Some(base), Some(note)) => Some(format!("{base} · {note}")),
+            (Some(base), None) => Some(base),
+            (None, Some(note)) => Some(note),
+            (None, None) => None,
+        };
         let mut row = ui::row(
             theme,
             format!("chat-agents-{}", agent.name()),
             agent.display_name(),
         );
-        if let Some(description) = description {
+        if let Some(description) = full_description {
             row = row.description(description);
         }
         if last {
             row = row.last();
         }
-        if let Some(endpoint_id) = endpoint_id
-            && !sheprd_client::agent_manage::auth::methods_for(agent).is_empty()
-        {
-            let mut sign_in = ui::button(
-                theme,
-                format!("chat-agents-{}-sign-in", agent.name()),
-                fl!("settings-chat-agent-sign-in"),
-                enabled,
-            );
-            if enabled {
-                let hk = host_key;
-                let hl = host_label;
-                sign_in = sign_in.on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_chat_agent_auth(
-                        hk.clone(),
-                        hl.clone(),
-                        endpoint_id.clone(),
-                        agent,
-                        cx,
-                    );
-                }));
+        if let Some(endpoint_id) = endpoint_id {
+            let mut controls = div().flex().items_center().gap(px(8.));
+            let local_updater_available =
+                host_key.is_some() || crate::cli_updater::CliUpdater::snapshot(cx).installed;
+            if local_updater_available {
+                let local_busy =
+                    host_key.is_none() && crate::cli_updater::CliUpdater::is_running(cx);
+                let can_update = enabled && !is_updating && !local_busy;
+                let update_label = if is_updating {
+                    fl!("settings-chat-agent-updating")
+                } else if update_failed {
+                    fl!("settings-chat-agent-retry")
+                } else {
+                    fl!("settings-chat-agent-update")
+                };
+                let mut update_btn = ui::button(
+                    theme,
+                    format!("chat-agents-{}-update", agent.name()),
+                    update_label,
+                    can_update,
+                );
+                if can_update {
+                    let hk = host_key.clone();
+                    let ep = endpoint_id.clone();
+                    update_btn = update_btn.on_click(cx.listener(move |this, _, _, cx| {
+                        this.update_chat_agent(hk.clone(), ep.clone(), agent, cx);
+                    }));
+                }
+                controls = controls.child(update_btn);
             }
-            return row.control(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(sign_in)
-                    .child(switch),
-            );
+            if !sheprd_client::agent_manage::auth::methods_for(agent).is_empty() {
+                let mut sign_in = ui::button(
+                    theme,
+                    format!("chat-agents-{}-sign-in", agent.name()),
+                    fl!("settings-chat-agent-sign-in"),
+                    enabled,
+                );
+                if enabled {
+                    let hk = host_key;
+                    let hl = host_label;
+                    sign_in = sign_in.on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_chat_agent_auth(
+                            hk.clone(),
+                            hl.clone(),
+                            endpoint_id.clone(),
+                            agent,
+                            cx,
+                        );
+                    }));
+                }
+                controls = controls.child(sign_in);
+            }
+            return row.control(controls.child(switch));
         }
         row.switch(switch)
     }

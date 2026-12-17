@@ -8,8 +8,11 @@ use std::{
 
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
+mod client;
+mod daemon;
 mod display;
 mod library;
+mod pty;
 mod session_helpers;
 mod traces;
 
@@ -65,6 +68,8 @@ pub enum Error {
         names = crate::steer_hook::Target::NAMES
     )]
     InvalidSteerTarget(String),
+    #[error("`{0}` is not a valid bot slug")]
+    InvalidBotSlug(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -90,11 +95,19 @@ pub(crate) enum Parsed {
     Observe(ObserveOptions),
     /// Follow and steer a T3 Code thread, without starting any agent.
     T3(T3Options),
+    /// Run or manage the native `sheprd-acp` session daemon.
+    Daemon(crate::daemon::Command),
+    /// Interactive terminal/SSH client or scriptable daemon CLI command.
+    Client(crate::terminal_ux::ClientCommand),
     /// List or stream this host's desktop displays and attached ADB Android devices.
     Display(crate::display::Command),
     /// List the agents installed here, one name per line or as JSON with
     /// cached models, modes, and picks.
     Agents {
+        json: bool,
+    },
+    Pod {
+        request: crate::pod::Request,
         json: bool,
     },
     Session(crate::session_helpers::Command),
@@ -106,11 +119,22 @@ pub(crate) enum Parsed {
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
     /// Serve right-sidebar panel tools for a chat endpoint over MCP on stdio.
     RailMcp(sheprd_chat_protocol::EndpointId),
+    /// Serve coordinator-bot tools over MCP on stdio.
+    BotMcp(crate::bot_mcp::Options),
+    /// Print a coordinator bot's system preamble to stdout.
+    BotPreamble(crate::bot_mcp::PreambleOptions),
     Gateway(String),
     /// Pop any pending hook-steered prompts from the active chat endpoint.
     SteerPop(crate::steer_hook::PopOptions),
     /// Install or remove this host's hook-based steering integration.
     SteerInstall(crate::steer_hook::InstallOptions),
+    /// Detached native PTY holder serving one shell over `private_endpoint`.
+    PtyHolder(crate::pty::HolderOptions),
+    /// Internal Unix session-leader exec shim for `pty-holder`.
+    PtyExec {
+        program: OsString,
+        args: Vec<OsString>,
+    },
     Help,
     Version,
 }
@@ -239,6 +263,26 @@ Usage:
                          (Sheprd runs this over SSH for remote chats)
   sheprd-acp multiplex    Carry many chats' connections over stdin and stdout
                          at once (Sheprd runs this over one SSH channel)
+  sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service | shell-init powershell|bash|zsh|fish]
+                        Run or manage the native Sheprd session daemon.
+  sheprd-acp [a|attach [TARGET]]
+                        Open the interactive fuzzy switcher (or attach directly).
+  sheprd-acp ls [--json]
+                        List daemon workspaces, shells, and chats.
+  sheprd-acp new [sh|AGENT] [--cwd DIR] [--label NAME] [--no-attach] [--json]
+                        Create a daemon shell or chat and attach.
+  sheprd-acp capture ID [--lines N] [--max-bytes N] [--json]
+                        Capture recent scrollback or transcript lines.
+  sheprd-acp send ID TEXT [--no-newline] [--json]
+                        Send input bytes to a shell or a prompt to a chat.
+  sheprd-acp wait ID --until idle|blocked|exit [--timeout SECS] [--json]
+                        Wait until a shell or chat reaches the requested state.
+  sheprd-acp kill ID [--delete] [--json]
+                        Kill a shell or archive/delete a chat.
+  sheprd-acp pin ID --policy auto|confirm|shell [--json]
+                        Set a shell's post-reboot revival policy.
+  sheprd-acp ssh HOST [TARGET]
+                        Connect to a remote host's daemon over multiplex v3.
   sheprd-acp display list [--json]
                         List this host's desktop displays and ADB Android devices.
   sheprd-acp display stream --target host[:ID]|android:SERIAL [--width W] [--quality Q] [--fps F]
@@ -261,6 +305,17 @@ Usage:
   sheprd-acp observe codex|claude SESSION_ID PID START_TICKS [--pane ID]
                         Render the existing Linux agent over stdin/stdout.
                         Starts no agent; input stays in its original terminal.
+  sheprd-acp pty-holder --id ID [--state-dir DIR] [--socket PATH]
+                        [--scrollback-dir DIR] [--cwd DIR] [--cols N] [--rows N]
+                        [--boot-id ID] [--env KEY=VAL]... [-- COMMAND [ARGS...]]
+                        Run a detached PTY holder owning one shell and its
+                        rotating disk scrollback ring-log.
+  sheprd-acp pod [status | groups | plan PATH [SYMBOL] | staged] [--json]
+                        Enable Virtual pods in Settings → Labs first.
+                        List automatic pods or recent activity across hosts,
+                        announce an edit or check staged paths for overlap.
+  sheprd-acp pod exchange
+                        Desktop discovery protocol on stdin/stdout.
   sheprd-acp traces index [--json]
                         Index this host's Claude Code, Codex, Pi and omp sessions,
                         reading only what changed; secrets are redacted.
@@ -306,6 +361,11 @@ Usage:
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
+  sheprd-acp bot-mcp --bot SLUG [--root DIR]
+                        Serve coordinator bot SLUG's home and work store over
+                        MCP on stdin/stdout (uses SHEPRD_BOTS_ROOT if set).
+  sheprd-acp bot-preamble --bot SLUG [--root DIR] [--first-run]
+                        Print coordinator bot SLUG's system preamble to stdout.
   sheprd-acp steer-pop [--format antigravity|claude|copilot|gemini|plain] [--endpoint ID] [--session-id ID]
                         Pop pending steered prompts from SHEPRD_CHAT_ENDPOINT
                         for the active agent session and print hook output.
@@ -419,6 +479,46 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 }
             });
         }
+        Some("daemon") => {
+            args.next();
+            return daemon::parse(args);
+        }
+        Some("a" | "attach") => {
+            args.next();
+            return client::parse_attach(args);
+        }
+        Some("ls") => {
+            args.next();
+            return client::parse_ls(args);
+        }
+        Some("new") => {
+            args.next();
+            return client::parse_new(args);
+        }
+        Some("capture") => {
+            args.next();
+            return client::parse_capture(args);
+        }
+        Some("send") => {
+            args.next();
+            return client::parse_send(args);
+        }
+        Some("wait") => {
+            args.next();
+            return client::parse_wait(args);
+        }
+        Some("kill") => {
+            args.next();
+            return client::parse_kill(args);
+        }
+        Some("pin") => {
+            args.next();
+            return client::parse_pin(args);
+        }
+        Some("ssh") => {
+            args.next();
+            return client::parse_ssh(args);
+        }
         Some("display") => {
             args.next();
             return display::parse(args);
@@ -471,6 +571,37 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
             args.next();
             return library::parse(args);
         }
+        Some("pod") => {
+            args.next();
+            let Some(args) = unless_help(args) else {
+                return Ok(Parsed::Help);
+            };
+            let mut words = Vec::new();
+            let mut json = false;
+            for word in args {
+                if word == "--json" {
+                    json = true;
+                } else {
+                    words.push(utf8(Some(word), "pod")?);
+                }
+            }
+            let request = match words.as_slice() {
+                [] => crate::pod::Request::Status,
+                [word] if word == "status" => crate::pod::Request::Status,
+                [word] if word == "groups" => crate::pod::Request::Groups,
+                [word] if word == "exchange" && !json => crate::pod::Request::Exchange,
+                [word] if word == "staged" => crate::pod::Request::Staged,
+                [plan] if plan == "plan" => return Err(Error::MissingValue("pod plan PATH")),
+                [plan, path, ..] if plan == "plan" && words.len() <= 3 => {
+                    crate::pod::Request::Plan {
+                        path: path.clone(),
+                        symbol: words.get(2).cloned(),
+                    }
+                }
+                _ => return Err(Error::UnknownOption(words.join(" ").into())),
+            };
+            return Ok(Parsed::Pod { request, json });
+        }
         Some("traces") => {
             args.next();
             return traces::parse(args);
@@ -498,6 +629,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
             args.next();
             return crate::rail_mcp::parse(args).map(Parsed::RailMcp);
         }
+        Some(crate::bot_mcp::COMMAND) => {
+            args.next();
+            return crate::bot_mcp::parse(args);
+        }
+        Some(crate::bot_mcp::PREAMBLE_COMMAND) => {
+            args.next();
+            return crate::bot_mcp::parse_preamble(args);
+        }
         Some(crate::steer_hook::POP_COMMAND) => {
             args.next();
             return crate::steer_hook::parse_pop(args);
@@ -509,6 +648,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("observe") => {
             args.next();
             return observe(args);
+        }
+        Some(crate::pty::HOLDER_SUBCOMMAND) => {
+            args.next();
+            return pty::parse_holder(args);
+        }
+        Some(crate::pty::EXEC_SUBCOMMAND) => {
+            args.next();
+            return pty::parse_exec(args);
         }
         _ => {}
     }
@@ -624,7 +771,7 @@ fn choosable(mut options: Options) -> Result<Parsed, Error> {
             })
         };
         if matches!(options.agent, AgentChoice::Command { .. })
-            || (options.load.is_none() && !incoming())
+            || (options.load.is_none() && !options.headless && !incoming())
         {
             return Err(Error::ThreadWithoutLoad);
         }

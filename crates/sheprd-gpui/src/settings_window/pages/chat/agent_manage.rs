@@ -17,7 +17,7 @@ use sheprd_client::{
     ConnectTarget, ScriptLimits,
     agent_manage::{
         auth::{self, AuthEvent, AuthRunner},
-        install, search_path,
+        install, search_path, update,
     },
 };
 
@@ -62,6 +62,7 @@ impl Drop for ActiveDesktopAuth {
 #[derive(Default)]
 pub(super) struct AgentManageState {
     installs: HashMap<(Option<String>, Agent), AgentInstallStatus>,
+    remote_updates: HashMap<(String, Agent), AgentInstallStatus>,
     auth: Option<ActiveDesktopAuth>,
     next_auth_id: u64,
 }
@@ -166,6 +167,147 @@ impl SettingsWindow {
             });
         })
         .detach();
+    }
+
+    /// Triggers an immediate update pass for all installed local agent CLIs.
+    pub(super) fn update_all_local_chat_agents(&mut self, cx: &mut Context<Self>) {
+        if crate::cli_updater::CliUpdater::check_now(cx) {
+            cx.notify();
+        }
+    }
+
+    /// Updates a single installed agent CLI on Local (through [`crate::cli_updater::CliUpdater`])
+    /// or on a connected remote host off the UI thread.
+    pub(super) fn update_chat_agent(
+        &mut self,
+        host_key: Option<String>,
+        endpoint_id: String,
+        agent: Agent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = host_key else {
+            if crate::cli_updater::CliUpdater::update_agent(agent, cx) {
+                cx.notify();
+            }
+            return;
+        };
+        let Some(target) = self.endpoint_target(&endpoint_id, cx) else {
+            return;
+        };
+        let key = (host, agent);
+        if self
+            .chat_agents
+            .manage
+            .remote_updates
+            .get(&key)
+            .is_some_and(|st| st.stage == AgentInstallStage::Installing)
+        {
+            return;
+        }
+        // Immediate synchronous feedback before spawning background work.
+        self.chat_agents.manage.remote_updates.insert(
+            key.clone(),
+            AgentInstallStatus::installing(fl!("settings-chat-agent-updating")),
+        );
+        cx.notify();
+
+        let unsupported_msg = fl!("settings-chat-agent-update-unsupported");
+        let job = cx.background_executor().spawn(async move {
+            let script =
+                update::unix_update_script(agent).ok_or_else(|| unsupported_msg.clone())?;
+            let cancelled = AtomicBool::new(false);
+            crate::chat::remote_route::with_command(&target, &script, &cancelled, |command| {
+                let mut out = Vec::new();
+                sheprd_client::run_script_command(
+                    command,
+                    std::io::empty(),
+                    &mut out,
+                    REMOTE_INSTALL_LIMITS,
+                    &cancelled,
+                )
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+            })
+            .map_err(|e| e.to_string())?
+        });
+
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.chat_agents.manage.remote_updates.remove(&key);
+                        if let Some(source) = this.source.upgrade() {
+                            source.update(cx, |window, cx| {
+                                window.probe_chat_agents_for(&endpoint_id, true, cx);
+                            });
+                        }
+                    }
+                    Err(message) => {
+                        this.chat_agents
+                            .manage
+                            .remote_updates
+                            .insert(key, AgentInstallStatus::failed(message));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Returns `(status_note, is_updating, is_failed)` for `agent` on `host_key`.
+    pub(super) fn chat_agent_update_status(
+        &self,
+        host_key: Option<&str>,
+        agent: Agent,
+        cx: &App,
+    ) -> (Option<String>, bool, bool) {
+        if let Some(host) = host_key {
+            let status = self
+                .chat_agents
+                .manage
+                .remote_updates
+                .get(&(host.to_owned(), agent));
+            let updating = status.is_some_and(|st| st.stage == AgentInstallStage::Installing);
+            let failed = status.is_some_and(|st| st.stage == AgentInstallStage::Failed);
+            let note = status.and_then(|st| st.detail.clone());
+            return (note, updating, failed);
+        }
+        let Some(entry) = crate::cli_updater::CliUpdater::entry(agent, cx) else {
+            return (None, false, false);
+        };
+        use crate::cli_updater::CliUpdateStage;
+        match entry.stage {
+            CliUpdateStage::Idle => (None, false, false),
+            CliUpdateStage::Updating { step } => (Some(step), true, false),
+            CliUpdateStage::Updated {
+                current: Some(version),
+                ..
+            } => (
+                Some(fl!("settings-chat-agent-updated", version = version)),
+                false,
+                false,
+            ),
+            CliUpdateStage::Updated { current: None, .. } => {
+                (Some(fl!("settings-chat-agent-updated-plain")), false, false)
+            }
+            CliUpdateStage::UpToDate {
+                version: Some(version),
+                ..
+            } => (
+                Some(fl!("settings-chat-agent-up-to-date", version = version)),
+                false,
+                false,
+            ),
+            CliUpdateStage::UpToDate { version: None, .. } => (
+                Some(fl!("settings-chat-agent-up-to-date-plain")),
+                false,
+                false,
+            ),
+            CliUpdateStage::Skipped { reason } => (Some(reason), false, false),
+            CliUpdateStage::Failed { message } => (Some(message), false, true),
+        }
     }
 
     /// Opens the inline sign-in panel for an installed agent on `host_key`.

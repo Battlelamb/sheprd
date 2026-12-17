@@ -1,7 +1,7 @@
 //! Offering relays to another machine's daemon over SSH, as `device_tags`
 //! offers tags. Everything here blocks: run it on the background executor.
 
-use super::Error;
+use crate::relay_sharing::Error;
 use crate::teleport::Host;
 use serde::Deserialize;
 use sheprd_client::{ConnectTarget, ScriptLimits};
@@ -18,7 +18,7 @@ const IDLE: Duration = Duration::from_secs(20);
 /// machine without the program does. Standard input is drained so the
 /// sender is never left writing to no one.
 pub(crate) const SCRIPT: &str = concat!(
-    crate::remote::program::find_program!(),
+    crate::remote::program::find_program!("relays --offer"),
     "\
 if [ -x \"$program\" ]; then \"$program\" relays --offer 2>/dev/null || true; fi
 cat >/dev/null

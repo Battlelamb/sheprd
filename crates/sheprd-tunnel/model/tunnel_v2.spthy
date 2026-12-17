@@ -1,0 +1,333 @@
+/*
+ * Sheprd tunnel, version 2 (draft 0): symbolic model for the Tamarin prover.
+ *
+ * Models sections 4 (handshake), 4.5 / 5 (confirmation, first records) and 9
+ * (coexistence with version 1) of sheprd-tunnel-v2-spec.md. See README.md in
+ * this folder for how to run it, the mapping from spec steps to rules, the
+ * abstractions made, and the results.
+ *
+ * This file holds what both modes share: primitives, the Noise symmetric
+ * state as macros, key setup, the adversary's reveal and break rules, and the
+ * rules after the handshake. The modes are included below, each behind a flag:
+ *
+ *   -D=SESSION   rules_session.spthy, lemmas_session.spthy
+ *   -D=PAIRING   rules_pairing.spthy, lemmas_pairing.spthy
+ *   -D=V1        rules_v1.spthy, lemmas_v1.spthy   (section 9; needs SESSION)
+ *   -D=RECHECK   with V1: the proposed fix, a second minimum-version check
+ *                when a v1 session is established
+ *   -D=STOREPIN  with SESSION and PAIRING: a pairing that reaches established
+ *                leaves a pin that later sessions use; lemmas_storepin.spthy
+ *   -D=UNIQUEPIN with STOREPIN: the proposed fix, one pin per X25519 key
+ *   -D=EXACTHASH the handshake hash exactly as specified (slow; see MixHashCt)
+ */
+
+theory SheprdTunnelV2
+begin
+
+builtins: diffie-hellman, hashing
+
+/*
+ * Primitives (spec section 2).
+ *
+ *   hkdf1..3(ck, ikm)   the three outputs of HKDF(ck, ikm, i). The first two
+ *                       are the same for i = 2 and i = 3, as in HKDF itself.
+ *   aead(k, n, ad, m)   ChaCha20-Poly1305. Honest parties open by pattern
+ *                       matching, so a wrong key, nonce, or associated data
+ *                       aborts; the adversary opens with adec and the key.
+ *   kempk(dk)           ML-KEM encapsulation key of a decapsulation key.
+ *   kemenc(K, ek)       a ciphertext carrying the shared secret K for ek.
+ *                       K is the encapsulator's fresh value: this is a KEM
+ *                       with no binding at all (see README, "Abstractions").
+ *   pskof(S)            the pairing PSK, HKDF(S, info = ".../pairing/psk").
+ */
+functions: hkdf1/2, hkdf2/2, hkdf3/2, aead/4, adec/4, kempk/1, kemenc/2, kemdec/2, pskof/1
+
+equations:
+    adec(k, n, ad, aead(k, n, ad, m)) = m
+  , kemdec(kemenc(k, kempk(dk)), dk) = k
+
+/*
+ * The symmetric state (Noise revision 34 section 5.2, spec section 2).
+ * A rule keeps h, ck and k as let-bound terms and names each step by token.
+ *
+ *   MixHash(d)         h  = MixHash(h, d)
+ *   MixKey(d)          ck = MixKeyCk(ck, d);  k = MixKeyK(ck, d);  n = 0
+ *   MixKeyAndHash(d)   ck = MixKeyAndHashCk(ck, d); t = MixKeyAndHashT(ck, d);
+ *                      k  = MixKeyAndHashK(ck, d);  h = MixHash(h, t);  n = 0
+ *   EncryptAndHash(p)  c  = Encrypt(k, n, h, p);  h = MixHashCt(h, c);  n = n + 1
+ *   Split              k_d = SplitD(ck);  k_l = SplitL(ck)
+ *   record             Record(k, n, flag, data), associated data empty
+ */
+macros:
+    MixHash(hh, d)          = h(<hh, d>)
+  , MixKeyCk(ck, d)         = hkdf1(ck, d)
+  , MixKeyK(ck, d)          = hkdf2(ck, d)
+  , MixKeyAndHashCk(ck, d)  = hkdf1(ck, d)
+  , MixKeyAndHashT(ck, d)   = hkdf2(ck, d)
+  , MixKeyAndHashK(ck, d)   = hkdf3(ck, d)
+  , Encrypt(k, n, hh, p)    = aead(k, n, hh, p)
+  , SplitD(ck)              = hkdf1(ck, 'empty')
+  , SplitL(ck)              = hkdf2(ck, 'empty')
+  , Record(k, n, flag, d)   = aead(k, n, 'empty', <flag, d>)
+  , Fingerprint(pk, ek)     = h(<'sheprd-tunnel/identity/v1', pk, ek>)
+
+/*
+ * MixHashCt is the MixHash inside EncryptAndHash and DecryptAndHash, where
+ * the data is a ciphertext c = aead(k, n, h, p) whose associated data is the
+ * very h being extended.
+ *
+ * With -D=EXACTHASH it is the spec's H(h ‖ c). Each such step then holds h
+ * twice, so the term for the handshake hash doubles with every ciphertext
+ * (seven in a session), and a proof takes about twenty times as long.
+ *
+ * By default it is H(c). Nothing is lost for honest parties: they only ever
+ * hash a ciphertext they sealed or opened with their own h as associated
+ * data, so two of them get the same H(c) exactly when they would get the
+ * same H(h ‖ c). The adversary gains a little: it can extend a hash from the
+ * ciphertext alone, without knowing h. See README, "Abstractions".
+ */
+#ifdef EXACTHASH
+macros: MixHashCt(hh, c) = h(<hh, c>)
+#else
+macros: MixHashCt(hh, c) = h(c)
+#endif
+
+/*
+ * The two adversaries of spec section 1.1. A lemma that must hold against the
+ * "quantum" adversary assumes only MLKEMSound(): every X25519 secret may be
+ * taken. One that must hold against the "classical" adversary assumes only
+ * X25519Sound().
+ */
+predicates:
+    X25519Sound() <=> not (Ex x #b. BreakDH(x) @ b)
+  , MLKEMSound()  <=> not (Ex x #b. BreakKEM(x) @ b)
+
+/*
+ * Proof search. Every key the lemmas talk about is the end of a chain of
+ * HKDF calls, so the fastest way to a contradiction is to ask, in this
+ * order: where the protocol state came from, and which case of the lemma's
+ * conclusion fails; how the adversary could seal the confirmation record;
+ * how it knows a fresh secret; how it knows a link of the chain. Tamarin's
+ * default ranking instead first splits on every shape an adversary-chosen
+ * X25519 value can take, and does not finish.
+ *
+ * The two tactics differ in which secrets they ask for. With X25519 broken
+ * (pq) an X25519 secret or DH value is no obstacle to the adversary, so
+ * asking for one only multiplies cases: ML-KEM secrets first, DH last. With
+ * ML-KEM broken (cl) it is the reverse: X25519 secrets and DH outputs
+ * first, ML-KEM secrets last.
+ *
+ * A tactic only orders the search. It cannot make a false lemma verify.
+ */
+tactic: pq
+presort: s
+prio:
+  regex "^(Dialer|Listener|V1)[A-Za-z]*\("
+  regex "∥"
+prio:
+  regex "CONFIRM"
+prio:
+  regex "^!KU\( *~(K|dk|s)"
+  regex "^!KU\( *pskof"
+prio:
+  regex "^!KU\( *hkdf"
+prio:
+  regex "^!KU\( *aead"
+deprio:
+  regex "^!KU\( *~"
+deprio:
+  regex "^!KU\( *'g'"
+deprio:
+  regex "^splitEqs"
+deprio:
+  regex "^!KU\( *h\("
+
+tactic: cl
+presort: s
+prio:
+  regex "^(Dialer|Listener|V1)[A-Za-z]*\("
+  regex "∥"
+prio:
+  regex "CONFIRM"
+prio:
+  regex "^!KU\( *~(e|l|s)"
+  regex "^!KU\( *pskof"
+prio:
+  regex "^!KU\( *hkdf"
+prio:
+  regex "^!KU\( *'g'\^\("
+prio:
+  regex "^!KU\( *aead"
+deprio:
+  regex "^!KU\( *~"
+deprio:
+  regex "^splitEqs"
+deprio:
+  regex "^!KU\( *h\("
+
+/* ------------------------------------------------------------------------ */
+/* Key setup                                                                 */
+/* ------------------------------------------------------------------------ */
+
+// A device: a static X25519 key and a static ML-KEM key (spec section 3).
+// The identity is not sent to the network here, so that a dialer's key can
+// stay hidden; Publish_Identity hands it out.
+rule Register_Identity:
+  let pk = 'g'^~ltk
+      ek = kempk(~dk)
+  in
+  [ Fr(~ltk), Fr(~dk) ]
+  --[ Registered(pk, ek) ]->
+  [ !Static(~ltk, ~dk), !Identity(pk, ek), !DHSecret(pk, ~ltk), !KEMSecret(ek, ~dk)
+  , !StaticDH(pk, ~ltk), !StaticKEM(ek, ~dk) ]
+
+rule Publish_Identity:
+  [ !Identity(pk, ek) ] --[ Published(pk) ]-> [ Out(<pk, ek>) ]
+
+// A listener's pin of a dialer it accepts in sessions: the full identity,
+// authentic (the result of an earlier pairing).
+rule Pin_Dialer:
+  [ !Identity(pkR, ekR), !Identity(pkI, ekI) ]
+  --[ Pinned(pkR, pkI, ekI), PinAdded(pkR, pkI, ekI) ]->
+  [ !Pin(pkR, pkI, ekI) ]
+
+#ifdef STOREPIN
+// A pairing that reached established leaves a pin (spec section 7: "a
+// listener stores a dialer's identity only after confirmation and its own
+// approval step"). The spec does not say what happens when the X25519 key
+// is already pinned with another ML-KEM key; here the new pin is added.
+rule Store_Pin:
+  [ !PairedBy('pairing', pkR, pkI, ekI) ]
+  --[ PinAdded(pkR, pkI, ekI) ]->
+  [ !Pin(pkR, pkI, ekI) ]
+#endif
+
+#ifdef UNIQUEPIN
+// Proposed change (README, "Proposed spec changes"): a listener holds at
+// most one identity per X25519 key.
+restriction one_pin_per_x25519_key:
+  "All pkR pkI e1 e2 #i #j.
+      PinAdded(pkR, pkI, e1) @ i & PinAdded(pkR, pkI, e2) @ j ==> e1 = e2"
+#endif
+
+/* ------------------------------------------------------------------------ */
+/* Adversary: reveals (theft of one secret) and breaks (a primitive is gone) */
+/* ------------------------------------------------------------------------ */
+
+rule Reveal_Static_DH:
+  [ !StaticDH(pk, ~x) ] --[ RevealStaticDH(pk) ]-> [ Out(~x) ]
+
+rule Reveal_Static_KEM:
+  [ !StaticKEM(ek, ~dk) ] --[ RevealStaticKEM(ek) ]-> [ Out(~dk) ]
+
+rule Reveal_Ephemeral_DH:
+  [ !EphDH(epk, ~x) ] --[ RevealEphDH(epk) ]-> [ Out(~x) ]
+
+rule Reveal_Ephemeral_KEM:
+  [ !EphKEM(ek, ~dk) ] --[ RevealEphKEM(ek) ]-> [ Out(~dk) ]
+
+// The randomness of one encapsulation, which here is its shared secret.
+rule Reveal_Encapsulation:
+  [ !Encaps(ct, ~k) ] --[ RevealEncaps(~k) ]-> [ Out(~k) ]
+
+rule Reveal_Session_Keys:
+  [ !SessionKeys(hash, kd, kl) ] --[ RevealSessionKeys(hash) ]-> [ Out(<kd, kl>) ]
+
+// "X25519 is broken": the secret of any public key the adversary can show,
+// static or ephemeral. With both secrets of a pair it has every DH output.
+// The public key is required as input so that a hidden key stays hidden.
+rule Break_X25519:
+  [ !DHSecret(pk, ~x), In(pk) ] --[ BreakDH(pk) ]-> [ Out(~x) ]
+
+// "ML-KEM is broken": the decapsulation key of any encapsulation key the
+// adversary can show, and the shared secret of any ciphertext it can show.
+rule Break_MLKEM_Key:
+  [ !KEMSecret(ek, ~dk), In(ek) ] --[ BreakKEM(ek) ]-> [ Out(~dk) ]
+
+rule Break_MLKEM_Ciphertext:
+  [ !Encaps(ct, ~k), In(ct) ] --[ BreakKEM(ct) ]-> [ Out(~k) ]
+
+/* ------------------------------------------------------------------------ */
+/* After message 2: confirmation and the first records (spec 4.5 and 5)      */
+/* ------------------------------------------------------------------------ */
+
+// Unconfirmed -> established: the first record opens as a confirmation
+// record, counter zero of k_d. Only here does the listener get a channel,
+// the handshake hash and the dialer's identity (spec 4.5, 4.6).
+rule Listen_Confirm:
+  let ctx = <mode, route, purpose, pkI, ekI, pkR, ekR>
+  in
+  [ ListenerUnconfirmed(ctx, hash, kd, kl, epkI, ek1, K1, epkR, K2, K3, secret, m1)
+  , In(Record(kd, '0', 'CONFIRM', 'none')) ]
+  --[ ListenerEstablished(ctx, hash, kd, kl)
+    , ListenerEphs(hash, epkI, ek1, K1, epkR, K2, K3)
+    , ListenerSecret(hash, secret)
+    , ListenerMsg1(hash, m1)
+    , MinV2(pkR, pkI) ]->
+  [ ListenerSendKey(hash, kl), ListenerRecvKey(hash, kd)
+  , !PairedBy(mode, pkR, pkI, ekI) ]
+
+// Unconfirmed -> nothing: any other first record, a failed open, a close,
+// the end of the stream, or the deadline. The state is used once either way.
+rule Listen_Abort:
+  [ ListenerUnconfirmed(ctx, hash, kd, kl, epkI, ek1, K1, epkR, K2, K3, secret, m1) ]
+  --[ ListenerAborted(hash) ]->
+  [ ]
+
+// One data record in each direction. The dialer's follows its confirmation
+// record, so it uses counter one; the listener's first record uses zero.
+rule Dialer_Send:
+  [ DialerSendKey(hash, kd), Fr(~d) ]
+  --[ DialerSent(hash, kd, ~d) ]->
+  [ Out(Record(kd, '1', 'DATA', ~d)) ]
+
+rule Listener_Receive:
+  [ ListenerRecvKey(hash, kd), In(Record(kd, '1', 'DATA', d)) ]
+  --[ ListenerReceived(hash, kd, d) ]->
+  [ ]
+
+rule Listener_Send:
+  [ ListenerSendKey(hash, kl), Fr(~d) ]
+  --[ ListenerSent(hash, kl, ~d) ]->
+  [ Out(Record(kl, '0', 'DATA', ~d)) ]
+
+rule Dialer_Receive:
+  [ DialerRecvKey(hash, kl), In(Record(kl, '0', 'DATA', d)) ]
+  --[ DialerReceived(hash, kl, d) ]->
+  [ ]
+
+/* ------------------------------------------------------------------------ */
+/* The modes                                                                 */
+/* ------------------------------------------------------------------------ */
+
+#ifdef SESSION
+#include "rules_session.spthy"
+#endif
+
+#ifdef PAIRING
+#include "rules_pairing.spthy"
+#endif
+
+#ifdef V1
+#include "rules_v1.spthy"
+#endif
+
+#include "lemmas_common.spthy"
+
+#ifdef SESSION
+#include "lemmas_session.spthy"
+#endif
+
+#ifdef PAIRING
+#include "lemmas_pairing.spthy"
+#endif
+
+#ifdef V1
+#include "lemmas_v1.spthy"
+#endif
+
+#ifdef STOREPIN
+#include "lemmas_storepin.spthy"
+#endif
+
+end

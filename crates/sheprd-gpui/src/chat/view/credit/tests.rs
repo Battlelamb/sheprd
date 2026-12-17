@@ -173,3 +173,19 @@ fn the_line_shows_weekly_pace_and_tones_overuse_and_exhaustion() {
     assert_eq!(tone, PaceTone::Critical);
     assert!(pace.contains("3d 12h"), "{pace}");
 }
+
+#[test]
+fn the_day_label_gives_the_total_the_running_hour_and_a_hovered_hour() {
+    let now = 500 * HOUR;
+    let day = credit(&chat(), &learned(now), "").unwrap().day.unwrap();
+    let label = |hovered| super::day::label(&day, hovered).replace(['\u{2068}', '\u{2069}'], "");
+    assert_eq!(label(None), format!("24h {}", day.total));
+    assert_eq!(label(Some(23)), format!("now · {}", day.hours[23].amount));
+    let hovered = label(Some(22));
+    assert!(
+        hovered.ends_with(&format!(" · {}", day.hours[22].amount)),
+        "{hovered}"
+    );
+    assert!(hovered.contains(':'), "a clock time: {hovered}");
+    assert_eq!(label(Some(99)), format!("24h {}", day.total));
+}

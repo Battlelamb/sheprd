@@ -92,6 +92,7 @@ pub(super) struct Snapshots {
     /// quotas.
     reserved_ids: HashSet<InvitationId>,
     reserved_cards: HashSet<InvitationId>,
+    uploads: Counts<IpAddr>,
     counts_ip: Counts<IpAddr>,
     counts_block: Counts<IpAddr>,
     bytes_ip: Counts<IpAddr>,
@@ -270,6 +271,7 @@ impl Snapshots {
         self.counts_block.add(block);
         self.bytes_ip.add_by(source, size);
         self.bytes_block.add_by(block, size);
+        self.uploads.add(source);
         self.reserved_ids.insert(id);
         if let Some(cid) = card_id {
             self.reserved_cards.insert(cid);
@@ -286,6 +288,7 @@ impl Snapshots {
         if !self.reserved_ids.remove(id) {
             return;
         }
+        self.uploads.remove(&source_key(address));
         if let Some(cid) = card_id {
             self.reserved_cards.remove(cid);
         }
@@ -308,6 +311,7 @@ impl Snapshots {
         expires: Instant,
     ) {
         self.reserved_ids.remove(&id);
+        self.uploads.remove(&source_key(address));
         let (card_id, card_bytes) = match card {
             Some((cid, png)) => {
                 self.reserved_cards.remove(&cid);
@@ -421,6 +425,11 @@ impl Hub {
             .snapshots
             .can_fit(address, &id, card_id.as_ref(), total_bytes, quota)
         {
+            return None;
+        }
+        // Even on token relays a single source cannot fill the 16 MiB
+        // upload budget: at most four 1 MiB bodies plus their cards.
+        if state.snapshots.uploads.get(&source_key(address)) >= 4 {
             return None;
         }
         state.snapshots.reserve(address, id, card_id, total_bytes);

@@ -171,6 +171,10 @@ fn workspace_open(drive: &Drive, task: &ChatTask) -> Result<bool, Error> {
             .terminals()?
             .iter()
             .any(|t| crate::tmux::live(t) && t.cwd.as_deref() == Some(cwd)),
+        Drive::Sheprd(sheprd) => sheprd
+            .terminals()?
+            .iter()
+            .any(|t| crate::sheprd::live(t) && t.cwd.as_deref() == Some(cwd)),
     })
 }
 

@@ -60,6 +60,7 @@ pub(crate) mod rail_run;
 pub(crate) mod rail_state;
 pub(crate) mod rail_target;
 mod reader;
+mod recommendations;
 pub(crate) mod remote_route;
 mod restore;
 mod results;
@@ -382,6 +383,27 @@ fn remote_program_script_with(args: &str, missing: &str) -> String {
 /// subshells.
 pub(crate) fn remote_program_script(args: &str) -> String {
     remote_program_script_with(args, "exit 127")
+}
+
+/// Read-only `/bin/sh` snippet that sets `sheprd_acp` to the first executable
+/// `sheprd-acp` found in the managed install path, standard user/bundle paths,
+/// or `PATH`, without executing it or starting any daemon.
+pub(crate) fn remote_sheprd_acp_locate_script() -> String {
+    let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
+    let sheprd_dirs: String = REMOTE_PROGRAM_DIRS
+        .iter()
+        .map(|dir| format!("\"{dir}/sheprd-acp\" "))
+        .collect();
+    format!(
+        // i18n: data
+        "sheprd_acp=\"\"; \
+         for p in {installed} {sheprd_dirs}; do \
+           if [ -x \"$p\" ]; then sheprd_acp=\"$p\"; break; fi; \
+         done; \
+         if [ -z \"$sheprd_acp\" ]; then \
+           p=\"$(command -v sheprd-acp 2>/dev/null)\" && [ -x \"$p\" ] && sheprd_acp=\"$p\"; \
+         fi"
+    )
 }
 
 /// [`remote_program_script`] for an interactive terminal tab (Herdr 2 or tmux)

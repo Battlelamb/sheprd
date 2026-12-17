@@ -5,8 +5,11 @@
 // i18n: migrated
 
 mod deploy;
+mod share;
 mod token;
 
+#[cfg(test)]
+pub(in crate::settings_window) use share::share_line;
 pub(in crate::settings_window) use token::TokenPrompt;
 
 use super::{Edit, SettingsWindow, ui};
@@ -433,6 +436,8 @@ impl SettingsWindow {
                 .children(linked)
                 .children(rows)
                 .children(token_row)
+                .child(self.relay_share_row(cx))
+                .children(self.relay_departed_row(cx))
                 .child(
                     ui::row(theme, "remote-relay-add", fl!("settings-remote-relay-add"))
                         .description(if self.remote.relay_invalid {

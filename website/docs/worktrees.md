@@ -10,7 +10,11 @@ This page covers how Sheprd shows your workspaces and Git worktrees, how to crea
 
 ## The sidebar
 
-Each Herdr workspace is a row in the sidebar's Spaces list. Linked Git worktrees nest under their repository's main checkout, whichever backend runs each (Herdr, Herdr 2, tmux, or T3 Code), and a repository groups its worktrees only while one of them is open. Dragging reorders rows among those of the same backend; a worktree nested under another backend's checkout moves with that checkout. Each row shows:
+Each Herdr workspace is a row in the sidebar's Spaces list. Linked Git worktrees nest under their repository's main checkout, whichever backend runs each (Herdr, Herdr 2, tmux, or T3 Code), and a repository groups its worktrees only while one of them is open. Dragging reorders rows among those of the same backend; a worktree nested under another backend's checkout moves with that checkout.
+
+When two spaces on the same device use the same linked worktree folder, the sidebar puts them together and marks both with a link. Hover over the link to see the other space’s name. If agents are working in both spaces, the link turns amber. **Close** ends a space and keeps the files. **Delete worktree checkout** warns when other spaces use that folder because deleting it removes their files too. Automatic cleanup and bulk removal of merged worktrees skip shared folders.
+
+Each row shows:
 
 - the branch, and a dot for each agent's status (idle, working, waiting on you, done), taken from the daemon, so the terminal client and Sheprd always show the same dot
 - the pull request number for the branch, colored by its checks, reviews and merge state (needs a GitHub sign-in; see [Review and Git](review.md))
@@ -69,7 +73,7 @@ Herdr 2 (herdr-core) and tmux keep no worktrees, so in a workspace Sheprd keeps 
 
 In **New worktree**, choose a shell or a terminal agent under **Terminal**, or pick an agent under **Chat** to open an ACP chat. With **Herdr**, you can enter a **First prompt**. **Create and send** starts the selected agent in the new checkout and sends that prompt, even if you close the dialog while the checkout is being created.
 
-**Where** shows **Local** first and selects it by default when this computer is available. Otherwise the current host stays selected. Choosing another host keeps it visible, even if you picked it from **More hosts**.
+**Where** shows **Local** first and starts on the selected workspace's host. Choosing another host keeps it visible, even if you picked it from **More hosts**.
 
 Changing **Where** refreshes the agents for that host and keeps your selection if it’s available there. If the host lacks the agent, the dialog falls back to Terminal and keeps the prompt in the form so you can pick another agent. Sheprd remembers your last choice across windows and restarts.
 

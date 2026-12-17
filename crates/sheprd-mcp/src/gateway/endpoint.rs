@@ -3,7 +3,7 @@
 #[cfg(any(windows, test))]
 mod frames;
 use super::{Config, Error, Host, Result, valid_name};
-use crate::{ServerInfo, line, serve};
+use crate::{MAX_GATEWAY_MESSAGE, ServerInfo, line, server::serve_with_limit};
 use sheprd_client::private_endpoint::{self, Connection, Listener};
 use std::{
     io::{self, BufReader, Write},
@@ -75,7 +75,7 @@ pub(super) fn review(
 }
 fn request<T: serde::de::DeserializeOwned>(config: &Config, context: Context) -> Result<T> {
     let timeout = if matches!(context, Context::Reconnect(..)) {
-        35
+        75
     } else {
         2
     };
@@ -112,7 +112,7 @@ pub fn probe(config: &Config, r: &super::Record) -> Result<usize> {
         Err(e) => return Err(e.into()),
     };
     let (mut reader, mut writer, _closer) = connection.split()?;
-    reader.set_timeout(Some(Duration::from_secs(35)))?;
+    reader.set_timeout(Some(Duration::from_secs(75)))?;
     serde_json::to_writer(&mut writer, &Context::Probe(name.clone(), key))?;
     writer.write_all(b"\n")?;
     writer.flush()?;
@@ -135,11 +135,12 @@ pub fn forward(agent: String) -> Result<()> {
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) =>
         {
-            return Ok(serve(
+            return Ok(serve_with_limit(
                 info(),
                 input,
                 io::stdout(),
                 Host::new(config).handler(agent, cwd),
+                MAX_GATEWAY_MESSAGE,
             )?);
         }
         Err(e) => return Err(e.into()),
@@ -219,14 +220,15 @@ fn session(host: Host, c: Connection) -> Result<()> {
     let handler = host.handler(agent, cwd);
     #[cfg(any(windows, test))]
     if _framed {
-        return Ok(serve(
+        return Ok(serve_with_limit(
             info(),
             BufReader::new(frames::Input::new(input)),
             writer,
             handler,
+            MAX_GATEWAY_MESSAGE,
         )?);
     }
-    serve(info(), input, writer, handler)?;
+    serve_with_limit(info(), input, writer, handler, MAX_GATEWAY_MESSAGE)?;
     Ok(())
 }
 /// Start in the daemon's background. Lock ownership protects stale socket cleanup.

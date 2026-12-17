@@ -16,6 +16,7 @@ pub mod error;
 mod fresh;
 mod git;
 mod host;
+pub mod ignored;
 pub mod job;
 pub mod launch;
 mod layout;

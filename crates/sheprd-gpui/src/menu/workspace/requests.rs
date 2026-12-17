@@ -33,13 +33,12 @@ impl SheprdWindow {
             self.removal = None;
             return;
         }
-        let Some((id, Some(result))) = &self.live.dialog_response else {
+        let Some(pending) = removal.pending.clone() else {
             return;
         };
-        if removal.pending.as_deref() != Some(id.as_str()) {
+        let Some(result) = self.take_answer(crate::state::Answer::Removal, &pending) else {
             return;
-        }
-        let result = result.clone();
+        };
         let Some(removal) = self.removal.take() else {
             return;
         };
@@ -110,7 +109,7 @@ impl SheprdWindow {
         if self.menu.draft.is_some() {
             self.with_worktree(|this| this.update_checkout_dialog(window, cx));
         }
-        if self.dismiss_stale_suggestion(window, cx) {
+        if self.dismiss_stale_suggestion(window, cx) || self.refresh_removal_folders(cx) {
             return;
         }
         if let Some(check) = &mut self.menu.close_check
@@ -297,7 +296,9 @@ impl SheprdWindow {
         let Some(Page::Dialog(action)) = self.workspace_dialog_page() else {
             return;
         };
-        if action == WorkspaceAction::DeleteWorktree && self.dismiss_stale_suggestion(window, cx) {
+        if action == WorkspaceAction::DeleteWorktree
+            && (self.dismiss_stale_suggestion(window, cx) || self.refresh_removal_folders(cx))
+        {
             return;
         }
         if action == WorkspaceAction::Note {
@@ -498,7 +499,7 @@ impl SheprdWindow {
                 }
                 self.queue_worktree_removal(&boot, &workspace, force, cx)?;
                 self.menu.error = None;
-                return Ok(Submission::Awaiting {
+                return Ok(Submission::Queued {
                     focus_changed: true,
                 });
             }

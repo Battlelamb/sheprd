@@ -1,9 +1,37 @@
 # Session model
 
 Sheprd supports backends that disagree about what a session is. Herdr 1 owns
-workspaces, tabs, panes, and agents. herdr-core and the tmux adapter each own terminals. The goal
+workspaces, tabs, panes, and agents. herdr-core and the tmux adapter each own
+terminals. The native `sheprd-acp` session daemon (`sheprd-daemon`) owns
+workspaces, shared tab/split layouts, detached PTY shells, and durable agent
+chats under one Sheprd-owned host daemon. The goal
 is one model the app reads whichever backend runs, so a feature stops depending
 on Herdr 1's snapshot and a new backend costs an adapter rather than a rewrite.
+
+## Sheprd daemon (`sheprd`)
+
+`TerminalBackend::Sheprd` (`"sheprd"`) and `WorktreeBackend::SHEPRD` (`"Sheprd"`)
+run terminals and chats on this host's native `sheprd-acp daemon` (see
+[docs/sheprd-daemon-plan.md](sheprd-daemon-plan.md)). Each terminal receives a
+`sheprd-<id>` `TerminalId` (`TerminalId::is_sheprd()`), so
+`TerminalBackend::owner(&id)` routes `Sheprd`, `Tmux`, and `Core` cleanly beside
+one another without breaking existing sessions.
+
+`sheprd_daemon::client::DaemonClient` connects locally over `private_endpoint`
+(auto-starting `sheprd-acp daemon serve` when configured) or remotely over
+`sheprd-acp multiplex` v3 (`SHEPRD_CHAT_MUX_VERSION=3`). `SheprdBackend`
+implements `sheprd_backend::{Backend, WatchBackend, Terminal}` using
+`sheprd-terminal` (`Emulator` + `Surface`) for client-side emulation, initial
+sanitized scrollback replay, semantic input encoding, pixel-aware resizing,
+history queries, and gapless `watch()` event delivery. Shared workspaces and tab
+layouts synchronize atomically via Stream 0 `Op::EditSpaces` (`spaces_get()` /
+`spaces_edit()`).
+
+Paired phones and web clients (`sheprd-remote-control`) project the daemon's
+shared `Spaces`, live terminals (`sheprd:<id>`), and durable chats
+(`sheprd:chat:<thread_id>`), supporting terminal hold/resize, capture, input,
+and workspace/chat creation. `sheprd-notify` also joins a running local
+`sheprd-acp daemon` alongside `herdr-core` without auto-starting it.
 
 ## tmux
 
@@ -57,14 +85,14 @@ turn and approvals can be implemented against the T3 server. The existing
 
 ## Where it stands
 
-| Layer | Herdr 1 | herdr-core | tmux |
-| --- | --- | --- | --- |
-| Terminals (`sheprd-backend`) | Not implemented; `sheprd-client` talks to the daemon | `CoreBackend` | `sheprd_tmux::Tmux` implements the same lifecycle and attached-view traits as `CoreBackend` |
-| Tab and pane layout | The daemon's snapshot | `sheprd_session::panes`, saved with the tab | The same saved pane tree, scoped to the desktop |
-| Workspaces | The daemon's snapshot | Kept by the app beside its tabs (`browser-tabs.json`'s `workspaces`, read by `SavedTabs::workspaces`), under the scope of the host whose core runs them (this computer, or a saved SSH, cloud, or WSL host), listed after Herdr 1's, except that the sidebar lays out both as one list, so a kept worktree nests under its repository's Herdr 1 checkout and the reverse (`Sessions::merged`), and on this computer a repository's linked worktrees from both list in the order they were made, by their `.git` file's time, each keeper's own order kept (`session_model::Births`). Dragging a row reorders both keepers' rows as one list: each keeper gets the move its own rows make, and the list's order is saved on this computer (`browser-tabs.json`'s `mixed`, by scope) to interleave the two by (`session_model::Order`); with no Herdr 1 installed, the first is `core_terminals::WORKSPACE`. A terminal started outside the app for a workspace, as by a phone, carries `sheprd_session::WORKSPACE_LABEL` and gets a tab there (`core_terminals::adopt`) | Kept by the desktop, including a local Home workspace when Herdr is absent |
-| Agents | The daemon's snapshot | `TerminalInfo::agent`, per terminal; which agent by `sheprd_core_client::agent_kind` | Sheprd chats publish agent status, title and endpoint in their tmux session. Other programs expose their foreground command |
-| Commands | 43 `sheprd_client::Method` variants | Handled per feature in `core_terminals` | The terminal worker handles input, history and resizing. The adapter handles listing, spawning and closing |
-| `Session` | `session_model::of_snapshot`, cached per snapshot in `LiveState::session` | `Session::core`, rebuilt on the window tick from the app's tabs and the core's terminals | The app builds the same kept-workspace session from saved tabs and its tmux inventory |
+| Layer | Herdr 1 | herdr-core | tmux | Sheprd daemon (`sheprd`) |
+| --- | --- | --- | --- | --- |
+| Terminals (`sheprd-backend`) | Not implemented; `sheprd-client` talks to the daemon | `CoreBackend` | `sheprd_tmux::Tmux` implements the same lifecycle and attached-view traits as `CoreBackend` | `sheprd_daemon::client::SheprdBackend` implements `Backend`, `WatchBackend`, and `Terminal` |
+| Tab and pane layout | The daemon's snapshot | `sheprd_session::panes`, saved with the tab | The same saved pane tree, scoped to the desktop | Shared `sheprd_session::spaces` persisted in SQLite WAL and synced via `EditSpaces` |
+| Workspaces | The daemon's snapshot | Kept by the app beside its tabs (`browser-tabs.json`'s `workspaces`, read by `SavedTabs::workspaces`), under the scope of the host whose core runs them (this computer, or a saved SSH, cloud, or WSL host), listed after Herdr 1's, except that the sidebar lays out both as one list, so a kept worktree nests under its repository's Herdr 1 checkout and the reverse (`Sessions::merged`), and on this computer a repository's linked worktrees from both list in the order they were made, by their `.git` file's time, each keeper's own order kept (`session_model::Births`). Dragging a row reorders both keepers' rows as one list: each keeper gets the move its own rows make, and the list's order is saved on this computer (`browser-tabs.json`'s `mixed`, by scope) to interleave the two by (`session_model::Order`); with no Herdr 1 installed, the first is `core_terminals::WORKSPACE`. A terminal started outside the app for a workspace, as by a phone, carries `sheprd_session::WORKSPACE_LABEL` and gets a tab there (`core_terminals::adopt`) | Kept by the desktop, including a local Home workspace when Herdr is absent | Persisted in `sheprd-acp daemon` SQLite `spaces` document and mirrored into desktop & mobile clients |
+| Agents | The daemon's snapshot | `TerminalInfo::agent`, per terminal; which agent by `sheprd_core_client::agent_kind` | Sheprd chats publish agent status, title and endpoint in their tmux session. Other programs expose their foreground command | Durable daemon-supervised chat workers (`ChatRecord`) + OSC-scanned PTY holders (`TerminalRecord`) |
+| Commands | 43 `sheprd_client::Method` variants | Handled per feature in `core_terminals` | The terminal worker handles input, history and resizing. The adapter handles listing, spawning and closing | Same `core_terminals` worker and `sheprd` CLI (`--backend sheprd`) backed by `SheprdBackend` |
+| `Session` | `session_model::of_snapshot`, cached per snapshot in `LiveState::session` | `Session::core`, rebuilt on the window tick from the app's tabs and the core's terminals | The app builds the same kept-workspace session from saved tabs and its tmux inventory | Same kept-workspace session synced against the daemon's `Spaces` and live terminal inventory |
 
 `sheprd-session` holds what is already shared: the pane tree, the reader of the
 app's saved tabs, which the remote control daemon used to parse as untyped JSON,

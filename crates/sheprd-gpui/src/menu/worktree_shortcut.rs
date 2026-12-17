@@ -194,6 +194,11 @@ impl SheprdWindow {
             return false;
         };
         if self.removal.as_ref().is_some_and(super::Removal::waiting)
+            || self
+                .menu
+                .target
+                .as_ref()
+                .is_some_and(|target| self.removal_elapsed(target).is_some())
             || (deletion.pending.is_some()
                 && self
                     .menu

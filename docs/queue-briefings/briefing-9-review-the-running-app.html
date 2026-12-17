@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Briefing 9 · Review the running app first · Codex</title>
+<style>
+:root{--paper:#f5f4ed;--card:white;--ink:#152c29;--body:#415653;--tone:#007464;--wash:#e3f1ea;--line:#d7e0da;--accent:#f3ba6b}
+@media(prefers-color-scheme:dark){
+  :root{--paper:#0f211e;--card:#1a302d;--ink:#edf7ef;--body:#c4d9d2;--tone:#94e6c8;--wash:#234640;--line:#3c5650}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:32px 26px 52px}
+header,.flex,.buttons{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+header{border-bottom:1px solid;padding-bottom:14px}
+header,.eyebrow,.signature,output{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em}
+.eyebrow,header{text-transform:uppercase}.eyebrow,output{color:var(--tone)}
+.signature{display:inline-flex;align-items:center;gap:9px;text-transform:none}
+.mark{border-radius:8px;padding:4px 7px;background:#103731;color:#a9ecd5;font-size:15px;letter-spacing:0}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(39px,6.2vw,70px);line-height:1.04;max-width:850px;letter-spacing:-.055em;margin:23px 0 16px}
+h2{font-size:clamp(24px,3.5vw,33px);line-height:1.14;letter-spacing:-.04em;margin:6px 0 12px}
+h3{font-size:19px;line-height:1.25;letter-spacing:-.02em;margin:6px 0}
+p,small,summary{max-width:76ch;color:var(--body)}.lead{font-size:19px;max-width:69ch}
+section{margin-top:24px;padding:26px;background:var(--card);border-radius:16px}
+.buttons{justify-content:start;margin:15px 0 18px;gap:7px}
+button{cursor:pointer;font:550 14px system-ui;color:inherit;background:transparent;border:1px solid var(--line);border-radius:32px;padding:9px 13px}
+button:hover{border-color:var(--tone)}button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.grid,.metrics,.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}
+.metrics,.steps{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.metrics{padding:20px;border-radius:12px;background:#103731;color:white;margin:16px 0}
+.metrics span{font-size:13px;color:#c7e4db}.metrics b{display:block;font-size:clamp(24px,4vw,40px);letter-spacing:-.045em;line-height:1.2;color:#a9ecd5}
+label,summary{font-size:14px;font-weight:600}output{float:right;font-size:14px}
+input{accent-color:var(--tone);width:100%;display:block;cursor:pointer;margin:10px 0 1px}
+details,.steps,footer,.note{margin-top:18px}summary{cursor:pointer}
+details p,footer,article p{font-size:15px}details p,details .grid,p+p{margin-top:12px}
+.note,.steps div{background:var(--wash);padding:15px;border-radius:10px;font-size:15px}
+.note p{max-width:100%}.steps div b{display:block;margin-bottom:4px}
+article{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+table{width:100%;font-size:14px;border-collapse:collapse;margin:14px 0;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:8px 5px;border-bottom:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left}tbody tr:last-child{font-weight:680;color:var(--tone)}
+pre{overflow:auto;font-size:12px;background:var(--paper);padding:14px;border-radius:8px}
+code,footer{overflow-wrap:anywhere}
+.bar{display:flex;overflow:hidden;border-radius:5px;background:var(--line);height:14px;margin:6px 0 13px}
+.bar i{display:block;background:#168569}.bar i.old{background:#92a5a0}
+.flex{font-size:13px;font-weight:600}.flex b{font-variant-numeric:tabular-nums}
+footer{border-top:1px solid var(--line);padding-top:18px}footer p{margin-top:12px;font-size:14px}
+@media(max-width:620px){
+  main{padding:18px 12px 32px}section{padding:16px;margin-top:18px}.grid,.steps{grid-template-columns:1fr}
+  .metrics{padding:14px;grid-template-columns:1fr;gap:7px}
+  .metrics div{display:flex;align-items:center;justify-content:space-between;gap:9px}
+  .metrics b{font-size:23px}.metrics span{text-align:right}
+  th,td{font-size:12px;padding:7px 2px}.lead{font-size:17px}button{font-size:13px}
+}
+.vision{border-left:4px solid #168569;padding:3px 0 3px 16px;margin:22px 0;max-width:78ch}
+.vision div{font:650 12px/1.5 ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase}
+.vision p{color:inherit;margin:7px 0 0;font-size:16px;line-height:1.5}
+.roadmap table{width:100%;border-collapse:collapse}
+.roadmap th,.roadmap td{vertical-align:top;text-align:left;padding:10px 6px;font-size:14px;font-weight:400;color:inherit}
+.roadmap th,.roadmap td:first-child{font-weight:650}
+.roadmap td:first-child{width:30%}
+.roadmap small{display:block;margin:10px 0;line-height:1.5}
+.roadmap h3{margin:22px 0 8px}
+@media(max-width:620px){
+  .vision p{font-size:15px}
+  .roadmap table,.roadmap tbody,.roadmap tr,.roadmap td{display:block}
+  .roadmap thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .roadmap td,.roadmap td:first-child{width:100%;padding:3px 0;border:0}
+  .roadmap tr{padding:10px 0;border-bottom:1px solid #809c9544}
+  .roadmap td[data-field]::before{content:attr(data-field) " · ";font-weight:600}
+}
+.verdict{background:#103731;color:#fff;border-radius:16px;padding:clamp(18px,3vw,30px);margin:0 0 22px}
+.verdict .label{font:650 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:#a9ecd5}
+.verdict h1{font-size:clamp(26px,4vw,40px);line-height:1.09;letter-spacing:-.04em;margin:10px 0 16px;max-width:32ch;text-wrap:balance}
+.verdict p{font-size:15px;line-height:1.5;color:#e1f1eb;margin:0;max-width:78ch}
+.verdict b,.verdict a{color:#a9ecd5}
+.verdict .measure{max-width:none;margin-top:16px;padding-top:14px;border-top:1px solid #487168;font-size:14px}
+.verdict{margin-top:22px}
+</style>
+</head>
+<body>
+<main>
+<header><span>Sheprd &nbsp; / &nbsp; Briefing 9 &nbsp; / &nbsp; Proposal</span><span class="signature" data-credits="codex"><span class="mark" aria-hidden="true">&gt;_</span> Codex · OpenAI</span></header>
+<section class="verdict" id="recommendation" data-credits="codex">
+<div class="label">Review recommendation &nbsp; / &nbsp; Codex · OpenAI</div>
+<h1>Decide the behaviour in a preview. Save the decision as a test.</h1>
+<p>Ask agents to demonstrate the hardest case before polishing the code. Pick the behaviour you want, replay it against the combined build and attach the result to the PR. Keep required reviews and checks.</p>
+<p class="measure"><b>Measure delivery.</b> The replay projects a drop from 151 to 87 minutes to merge if we cut earlier revision gaps by 35% and the wait beyond the final 15-minute allowance by 70%. Count a win only when more tested features reach users without more regressions.</p>
+</section>
+<div class="vision" data-credits="codex">
+<div>North star &nbsp; / &nbsp; Codex · OpenAI</div>
+<p>The bigger vision is that Sheprd understands all the work happening across your machines and continuously assembles, validates and previews the application those agents are collectively creating.</p>
+<p>GitHub becomes the durable review and publication record. Sheprd becomes the place where integration actually happens.</p>
+</div>
+
+<section>
+<div class="eyebrow">01 &nbsp; / &nbsp; One decision in a day of 30 agents</div>
+<h2>“Keep recording when my phone reconnects.”</h2>
+<p>Imagine the next review starts with two clips and one choice. Both builds pass the existing tests. Only one matches what you meant. Choose a behaviour below to see how the work would change.</p>
+<div class="steps"><div><b>00:00 · Start</b>The phone begins recording a streamed device.</div><div><b>00:12 · Disconnect</b>The viewer loses contact for four seconds.</div><div><b>00:16 · Reconnect</b>Should the gap appear in one clip or separate two files?</div></div>
+<div class="buttons"><button data-choice="0" aria-pressed="true">One clip with a gap</button><button data-choice="1">Two separate clips</button><button data-choice="2">Keep both for review</button></div>
+<div class="note" aria-live="polite"><b id="decision"></b><p id="contract"></p><p id="assignment"></p></div>
+<small>Illustrative review. The buttons change this local example only. No recordings, agents or branches are created.</small>
+</section>
+<section>
+<div class="eyebrow">02 &nbsp; / &nbsp; Replace the task list with decisions</div>
+<h2>What changes from the first prompt to release?</h2>
+<article><h3>1. Start with a failing demonstration</h3>
+<p>Capture a minimal sequence with synthetic inputs. Ask one agent to make it fail on the base build and another to implement the fix. The reproducer travels with the request across agents and platforms. If the current build already passes, show the result before spending a second implementation budget.</p></article>
+<article><h3>2. Spend parallelism on uncertainty</h3>
+<p>Give two agents a short, explicit budget to explore a genuinely open choice, such as file continuity. Have a third design the example that separates their approaches. Stop additional exploration once the choice is settled. Record extra agent and CPU time even for discarded alternatives.</p></article>
+<article><h3>3. Let the reviewer subtract a feature</h3>
+<p>In a separate preview, select “without recording” to compare the same interaction on two pinned builds. Remove the feature and its dependents in a disposable checkout, then rebuild only on demand. Show which other features disappeared with it. If removal fails, expose the dependency before landing.</p></article>
+<article><h3>4. Remember exactly what was accepted</h3>
+<p>Record the scenario, expected outcome, evidence and reviewed revisions. A later change that affects the scenario reopens that decision with the old and new results side by side. Keep the whole diff accessible. A changed head still needs fresh required checks and any required review.</p></article>
+<article><h3>5. Finish the work in the background</h3>
+<p>When the requested behaviour, code review and platform evidence are complete, assemble the approved PRs for the train. Ask the person again only if the evidence changes, the scope expands or a decision is unresolved. One decision can guide several agents without giving any of them new merge permissions.</p></article>
+</section>
+<section>
+<div class="eyebrow">03 &nbsp; / &nbsp; Replay 86 merged PRs</div>
+<h2>How much earlier could work land?</h2>
+<p>The median was 151.1 minutes from opening to merge. In 44 PRs, an earlier successful CI run was followed by a different revision. The median total gap for those 44 was 45.3 minutes. Earlier decisions might shorten some of it. Background landing might shorten the wait after the last revision.</p>
+<div class="buttons"><button data-case="0,0">Observed</button><button data-case="20,40">Cautious</button><button data-case="35,70">Working estimate</button><button data-case="50,100">Stretch</button></div>
+<div class="grid">
+<label>Earlier gaps saved <output for="early"></output><input id="early" type="range" min="0" max="100" step="5" value="35"></label>
+<label>Excess final time saved <output for="late"></output><input id="late" type="range" min="0" max="100" step="5" value="70"></label>
+</div>
+<div class="metrics" aria-live="polite">
+<div><b id="median"></b><span>median to merge</span></div>
+<div><b id="gain"></b><span>shorter median</span></div>
+<div><b id="fast"></b><span>under an hour</span></div>
+</div>
+<div id="chart"></div>
+<table><thead><tr><th>Intervention</th><th>Median</th><th>p90</th><th>&lt; 60 min</th></tr></thead><tbody id="results"></tbody></table>
+<small>Minutes from PR open to merge. Each row recalculates all 86 timelines. Median improvements cannot be added together.</small>
+<div class="note"><b id="verdict"></b><p id="hours"></p></div>
+<details><summary>Where the estimates come from</summary>
+<p><b>Earlier gaps.</b> Count time from a successful run’s last update to the next CI creation on a different head, only for adjacent runs before or at the first appearance of the final revision. Ignore overlaps. The 44 affected PRs sum to 101.6 PR-hours. The working estimate removes 35%, leaving most time for implementation, discussion or work unrelated to CI.</p>
+<p><b>Final interval.</b> Keep the first 15 minutes after the last observed revision, or the entire interval if shorter. Apply the second slider to the rest. The working estimate removes 70% of that excess, assuming early verification and prompt decisions carry into the final review. Fifteen minutes is a trial budget. Slower checks or scarce reviewers may rule it out.</p>
+<p><b>Calculation.</b> For each PR, subtract the chosen share of earlier gaps and the chosen share of final minutes over 15. Sort the new durations. Report the middle pair’s mean, nearest-rank p90 and count below 60 minutes. The snapshot does not identify idle time, reviewer availability or why the author changed the code. No causal savings have been measured.</p>
+</details>
+</section>
+<section>
+<div class="eyebrow">04 &nbsp; / &nbsp; The bet and the test</div>
+<h2>A faster merge can hide a slower product cycle</h2>
+<p>The working estimate takes the median to 86.6 minutes. The stretch case reaches 59.3 only by removing half the earlier gaps and all final time above 15 minutes. Even then the slowest tenth starts around six hours. Investigate those outliers separately.</p>
+<p>Moving work before PR creation can improve this chart without delivering anything sooner. Time the original prompt, first useful preview, first decision, merge and first usable release on the requested platform. Count a rejected approach in the total spend.</p>
+<div class="note">
+<b>When does a preview pay for itself?</b>
+<p>Suppose a task normally takes three hours. A preview adds 12 minutes on the critical path. Each avoided review and rebuild round saves 24 minutes of elapsed time. These are hypothetical costs for one task, independent of the PR replay.</p>
+<table><thead><tr><th>Rounds avoided</th><th>Prompt to usable build</th><th>Net change</th></tr></thead>
+<tbody><tr><td>0</td><td>192 min</td><td>12 min slower</td></tr>
+<tr><td>1</td><td>168 min</td><td>12 min faster</td></tr>
+<tr><td>2</td><td>144 min</td><td>36 min faster</td></tr></tbody></table>
+<p>To break even across similar tasks, the preview must prevent one round per two tasks on average. Start with ambiguous behaviour where a late correction is expensive. Skip the preview for routine edits.</p>
+</div>
+<div class="steps">
+<div><b>Trial · 20 pairs</b>Pair similar tasks by area and size. Randomly offer one in each pair the preview workflow. Keep the same review and release rules.</div>
+<div><b>Win · 20% sooner</b>Target a 20% shorter median prompt-to-usable-build cycle. For a three-hour baseline that would save 36 minutes. Measure reviewer minutes too.</div>
+<div><b>Stop · hidden costs</b>Pause expansion if CPU or agent cost per completed task rises, or regressions or reverts increase. Twenty pairs are a pilot, not a safety guarantee.</div>
+</div>
+<p style="margin-top:15px">Briefing 8 measures exploratory build demand. This replay measures elapsed PR time. Do not compound their percentages. Measure the combination directly in the trial.</p>
+<details><summary>Reproduce the sample and gap calculation</summary>
+<p>Run this Python snippet from <code>docs/queue-briefings/data/</code> against the Dec 11–12 snapshot. As in briefing 7, only 86 of 112 merged PRs opened in the window with a unique branch name and a matching PR CI run. CI creation approximates each revision’s arrival. The rows give PR number and seconds before the final revision, after it and in earlier gaps.</p>
+<pre>from analyze import load, ts, WINDOW
+from collections import Counter
+runs, _, prs = load()
+unique = Counter(p['headRefName'] for p in prs)
+ci = sorted((r for r in runs if r['name'] == 'CI' and
+             r['event'] == 'pull_request'), key=lambda r: r['created_at'])
+def seconds(a, b):
+    return max(0, int((ts(b) - ts(a)).total_seconds()))
+rows = []
+for p in prs:
+    name, start, end = p['headRefName'], p['createdAt'], p['mergedAt']
+    if not end or start &lt; WINDOW[0] or end &gt; WINDOW[1] or unique[name] != 1:
+        continue
+    events = [r for r in ci if r['head_branch'] == name
+              and start &lt;= r['created_at'] &lt;= end]
+    if not events:
+        continue
+    sha = events[-1]['head_sha']
+    last = next(r['created_at'] for r in events if r['head_sha'] == sha)
+    gap = sum(seconds(r['updated_at'], n['created_at'])
+              for r, n in zip(events, events[1:])
+              if r['conclusion'] == 'success' and r['head_sha'] != n['head_sha']
+              and n['created_at'] &lt;= last)
+    rows.append([p['number'], seconds(start, last), seconds(last, end), gap])
+print(len(rows), sum(g &gt; 0 for _, a, b, g in rows))
+</pre></details>
+</section>
+<section class="roadmap">
+<div class="eyebrow">05 &nbsp; / &nbsp; Delivery to users</div>
+<h2>Which tested features actually shipped?</h2>
+<p>Give each requested behaviour a stable identifier. Follow it through every PR and signed build to the first version available to the intended audience. A desktop beta, a stable desktop release and a mobile rollout are different destinations. A feature available on only one of two requested platforms is still in progress.</p>
+<table><thead><tr><th>Milestone</th><th>Record the evidence</th><th>What to do when it stalls</th></tr></thead>
+<tbody>
+<tr><td>Behaviour accepted</td><td data-field="Record the evidence">Scenario, reviewed result, responsible chat and required platforms.</td><td data-field="What to do when it stalls">Resolve the visible product choice before paying for another build.</td></tr>
+<tr><td>Candidate verified</td><td data-field="Record the evidence">Exact tree and revision, platform checks, regressions replayed and required approvals.</td><td data-field="What to do when it stalls">Route the failing check to its author. Retry an independent subset if it can ship sooner.</td></tr>
+<tr><td>Build published</td><td data-field="Record the evidence">Map the verified revision to the signed artifact, release channel and distribution result.</td><td data-field="What to do when it stalls">Separate failures in product code, signing, packaging and distribution. Show the delayed platform explicitly.</td></tr>
+<tr><td>Available to users</td><td data-field="Record the evidence">Confirm availability through the intended channel. Record the time and track rollback or regression reports for seven days.</td><td data-field="What to do when it stalls">Flag a reverted feature and reopen its scenario. Count it once after recovery. Availability alone cannot establish adoption.</td></tr>
+</tbody></table>
+<h3>How many more features reach users each week?</h3>
+<p>Consider a team with enough demand and similarly sized features. Give each stage a weekly capacity in <b>features</b>, including the work of retries and fixes. In a steady week, the lowest capacity limits delivery. The example assumes every released feature stays available. Track rollbacks separately and remove them from the delivered count.</p>
+<table><thead><tr><th>Illustrative week</th><th>Weekly capacities · implementation / checks / review / publication</th><th>Features delivered</th></tr></thead>
+<tbody>
+<tr><td>Starting point</td><td data-field="Build / check / review / publish">60 / 40 / 45 / 50</td><td data-field="Delivered">40 · checks limit delivery</td></tr>
+<tr><td>Faster checks</td><td data-field="Build / check / review / publish">60 / 55 / 45 / 50</td><td data-field="Delivered">45 · up 12.5%. Review now limits delivery.</td></tr>
+<tr><td>Earlier decisions too</td><td data-field="Build / check / review / publish">60 / 55 / 54 / 50</td><td data-field="Delivered">50 · up 25%. Publication now limits delivery.</td></tr>
+<tr><td>Double check capacity again</td><td data-field="Build / check / review / publish">60 / 110 / 54 / 50</td><td data-field="Delivered">50 · no additional features shipped</td></tr>
+<tr><td>Improve publication instead</td><td data-field="Build / check / review / publish">60 / 55 / 54 / 55</td><td data-field="Delivered">54 · up 35% from the starting point</td></tr>
+</tbody></table>
+<p>The weekly capacities are hypothetical. The PR snapshot cannot establish them. Each week, compare the age and size of the queues in front of these stages. If tested features are waiting for distribution, investigate packaging failures and release cadence before adding a compiler slot. Measure capacity separately for each channel. One release can carry many features.</p>
+<h3>A cost the PR model leaves untouched</h3>
+<p>In the snapshot, 68 desktop beta workflow runs started or queued on pushes to main. Of 16 failed runs, 14 had a failed CI gate. Linux, macOS, Windows and Nix jobs on those 14 consumed <b>4,918 runner-minutes</b>. Other failures overlapped. This is an opportunity to investigate, not a measure of recoverable waste.</p>
+<table><thead><tr><th>Scenario</th><th>Assumption</th><th>Gross savings in this window</th></tr></thead>
+<tbody>
+<tr><td>Limited</td><td data-field="Assumption">Prevent 10% of those platform minutes</td><td data-field="Gross savings in this window">492 runner-min</td></tr>
+<tr><td>Working case</td><td data-field="Assumption">Prevent 25%</td><td data-field="Gross savings in this window">1,229 runner-min</td></tr>
+<tr><td>Optimistic</td><td data-field="Assumption">Prevent 50%</td><td data-field="Gross savings in this window">2,459 runner-min</td></tr>
+</tbody></table>
+<p>Before scheduling expensive packaging, check whether this exact revision has already failed a required gate. If evidence is pending, keep useful parallel work moving. Test the rule in observation mode first. Record when a failure was knowable, how much work remained and whether a retry later succeeded. Deduct the cost of extra checks and reruns. Never skip signing, required CI or publication approvals.</p>
+<p>Track median and p90 time from prompt to availability, tested features delivered per week and total CPU-hours per delivered feature. Report outstanding work by age alongside the completed set so slow changes cannot disappear. Compare release delays and regressions before calling a faster queue a win.</p>
+<details><summary>Reproduce the desktop beta figures</summary>
+<p>Use Python in <code>docs/queue-briefings/data/</code> with the Dec 11–12 snapshot. Count every non-skipped matching platform job on the selected runs. Manual releases are excluded. The 68 outcomes include 48 cancellations, one success, one skipped run and two unresolved runs alongside the 16 failures.</p>
+<pre>from analyze import load, minutes
+runs, jobs, _ = load()
+beta = [r for r in runs if r['name'].startswith('Release beta ')
+        and r['event'] == 'push' and r['head_branch'] == 'main']
+failed = [r for r in beta if r['conclusion'] == 'failure']
+blocked = [r for r in failed if any(j['name'] == 'ci-gate' and
+           j['conclusion'] == 'failure' for j in jobs[r['id']])]
+platforms = ('Linux (', 'macos-build (', 'Windows (', 'nix /')
+cost = sum(minutes(j['started_at'], j['completed_at'])
+           for r in blocked for j in jobs[r['id']]
+           if j['conclusion'] != 'skipped' and j['name'].startswith(platforms))
+print(len(beta), len(failed), len(blocked), round(cost))
+print([round(cost * f) for f in (0.1, 0.25, 0.5)])</pre>
+</details>
+</section>
+<footer data-credits="codex"><span class="signature" data-credits="codex"><span class="mark" aria-hidden="true">&gt;_</span> Codex · OpenAI</span><p><b>Proposed and written by Codex</b> in Fabien’s Sheprd chat, worktree <code>clear-harbor-e9a2</code>. Fabien asked for a broader rethink of the development cycle. Codex proposed the preview workflow, decision example and timing model. The underlying queue plan and snapshot in briefings 0–6 are credited to Fabien and Claude (Opus 5.5). Fabien endorsed the direction. The designs and estimated gains still need a trial.</p></footer>
+</main>
+<script>
+const rows = [
+  [2325,813,2168,774],[2324,3,718,0],[2311,692,611,418],[2306,3935,5056,0],[2304,384,822,182],[2302,711,10903,0],[2301,3988,6174,0],[2300,2249,4357,0],
+  [2299,4,3782,0],[2297,1053,1268,992],[2296,2693,1448,0],[2295,7034,3583,1081],[2294,4441,3904,3022],[2293,3,975,0],[2292,3,2822,0],[2289,5886,6943,3744],
+  [2288,124,1870,0],[2287,3,1190,0],[2286,77,4519,0],[2285,3,2906,0],[2284,3,1147,0],[2283,3,843,0],[2282,46452,3083,32321],[2281,29943,5570,425],
+  [2280,1730,570,0],[2279,1893,586,0],[2278,3012,6125,772],[2277,952,3452,0],[2276,40395,4037,18447],[2275,6975,7098,100],[2273,5538,31555,0],[2272,9976,6102,0],
+  [2271,1279,1501,1224],[2270,6818,2808,1306],[2268,10117,629,1782],[2267,5673,4940,1714],[2266,23224,3160,1664],[2265,3304,2959,2416],[2264,4010,3814,854],[2263,11448,967,0],
+  [2262,8861,4999,2173],[2261,11370,3291,2049],[2260,12125,3428,0],[2259,2647,2425,1961],[2258,15256,4045,14294],[2257,5154,3047,0],[2256,9045,2160,0],[2255,31719,33745,6147],
+  [2254,32559,7960,7980],[2251,19196,3124,13912],[2250,265,3479,0],[2249,29859,5634,22146],[2248,24655,6139,24391],[2247,4,2822,0],[2245,2195,4030,0],[2244,2315,3948,0],
+  [2243,1614,7602,0],[2242,1423,2492,0],[2241,6159,15874,0],[2240,8949,13866,5602],[2239,41507,2383,40972],[2238,9403,16103,8308],[2237,4201,32789,3999],[2236,4062,5835,3367],
+  [2235,42241,42,42140],[2234,4,525,0],[2233,5064,8721,4020],[2231,359,5206,0],[2230,35957,1601,30371],[2229,39688,1534,39420],[2228,49969,4430,6406],[2227,4,9600,0],
+  [2226,76086,4181,0],[2225,1148,548,1011],[2224,1163,344,809],[2223,4,669,0],[2222,3,7069,0],[2220,1891,1943,325],[2219,8448,6164,419],[2218,14790,15,5674],
+  [2216,2942,4512,0],[2215,2360,6362,0],[2214,1040,3174,0],[2213,4,4840,0],[2212,4501,892,4452],[2211,13492,940,0]
+];
+const $ = id => document.getElementById(id);
+function settings(units) {
+  const values = {};
+  for (const input of document.querySelectorAll('input')) {
+    values[input.id] = Number(input.value);
+    document.querySelector('output[for="' + input.id + '"]').textContent = input.value + (units[input.id] || '');
+  }
+  return values;
+}
+function bars(items, unit) {
+  const max = Math.max(...items.map(([,n]) => n));
+  $('chart').replaceChildren();
+  for (const [index,[name,n]] of items.entries()) {
+    const heading = document.createElement('div');
+    heading.className = 'flex';
+    heading.textContent = name;
+    const value = document.createElement('b');
+    value.textContent = n.toFixed(1) + ' ' + unit;
+    heading.append(value);
+    const bar = document.createElement('div'), fill = document.createElement('i');
+    bar.className = 'bar';
+    if (index === 0) fill.className = 'old';
+    fill.style.width = n/max*100 + '%';
+    bar.append(fill);
+    $('chart').append(heading, bar);
+  }
+}
+function table(items, cells) {
+  $('results').replaceChildren();
+  for (const [name, data] of items) {
+    const tr = $('results').insertRow();
+    for (const value of [name, ...cells(data)]) tr.insertCell().textContent = value;
+  }
+}
+function replay(rows, early, late) {
+  const times = rows.map(([id, before, tail, gap]) => {
+    const saved = gap * early/100 + Math.max(0, tail - 900) * late/100;
+    return {id, time: (before + tail - saved)/60, saved: saved/60};
+  }).sort((a,b) => a.time - b.time);
+  const mid = (times.length - 1)/2;
+  return {median: (times[Math.floor(mid)].time + times[Math.ceil(mid)].time)/2,
+    p90: times[Math.ceil(times.length*.9)-1].time,
+    fast: times.filter(r => r.time < 60).length,
+    hours: times.reduce((sum, r) => sum + r.saved, 0)/60};
+}
+const options = [
+  ['One file preserves elapsed time', 'Acceptance example · After the four-second outage, the same file continues. The timeline identifies the gap without inventing frames.', 'The recording agent owns continuity. A second agent tests duration and playback across the gap. Reopen the choice if the target format cannot preserve it.'],
+  ['Two files preserve only captured footage', 'Acceptance example · The first clip ends at disconnect. A second, distinct clip begins after reconnect. Both play independently.', 'The recording agent owns file boundaries. The mobile agent shows both clips in order. A third agent checks that a reconnect never overwrites the first clip.'],
+  ['The choice stays open', 'Keep both candidates isolated. Compare total duration, recovery after a second drop and what an editor sees when importing the result.', 'Spend a limited comparison budget. Keep unrelated features moving and hold this decision until the reviewer chooses.']
+];
+function choose(index) {
+  const [decision, contract, assignment] = options[index];
+  $('decision').textContent = decision;
+  $('contract').textContent = contract;
+  $('assignment').textContent = assignment;
+  for (const b of document.querySelectorAll('[data-choice]')) b.setAttribute('aria-pressed', +b.dataset.choice === index);
+}
+for (const b of document.querySelectorAll('[data-choice]')) b.onclick = () => choose(+b.dataset.choice);
+choose(0);
+function draw() {
+  const {early, late} = settings({early:'%', late:'%'});
+  const a = replay(rows, 0, 0), b = replay(rows, early, late);
+  $('median').textContent = b.median.toFixed(1) + ' min';
+  $('gain').textContent = ((1-b.median/a.median)*100).toFixed(1) + '%';
+  $('fast').textContent = b.fast + ' / ' + rows.length;
+  bars([['Observed', a.median], ['Selected scenario', b.median]], 'min');
+  table([['Observed',a], ['Earlier only',replay(rows,early,0)],
+    ['Final only',replay(rows,0,late)], ['Both',b]], r => [r.median.toFixed(1),r.p90.toFixed(1),r.fast]);
+  $('verdict').textContent = 'The median is ' + Math.abs(60-b.median).toFixed(1) +
+    ' min ' + (b.median < 60 ? 'below' : 'above') + ' the one-hour target.';
+  $('hours').textContent = 'Across all PRs the scenario removes ' + b.hours.toFixed(1) +
+    ' PR-hours. Many PRs overlap, so this total cannot be treated as human hours or CPU savings.';
+  for (const btn of document.querySelectorAll('[data-case]')) btn.setAttribute('aria-pressed', btn.dataset.case === [early,late].join(','));
+}
+for (const b of document.querySelectorAll('[data-case]')) b.onclick = () => {
+  const [early, late] = b.dataset.case.split(',');
+  $('early').value = early;
+  $('late').value = late;
+  draw();
+};
+
+for (const input of document.querySelectorAll('input')) input.oninput = draw;
+draw();
+</script>
+</body>
+</html>

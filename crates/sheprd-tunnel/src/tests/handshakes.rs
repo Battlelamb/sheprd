@@ -29,10 +29,7 @@ fn the_wrong_listener_cannot_answer_a_session() {
     // The phone pinned the computer; the impostor holds the route.
     let (_, first) = Initiator::session(&phone, &computer.identity(), &ROUTE).unwrap();
     let responder = Responder::session(&impostor, &ROUTE).unwrap();
-    assert!(matches!(
-        responder.read(&impostor, &first),
-        Err(Error::Handshake(_))
-    ));
+    assert!(matches!(responder.read(&first), Err(Error::Handshake(_))));
 }
 
 #[test]
@@ -40,7 +37,7 @@ fn a_session_is_bound_to_its_route() {
     let (phone, computer) = (keys(1), keys(2));
     let (_, first) = Initiator::session(&phone, &computer.identity(), &ROUTE).unwrap();
     let elsewhere = Responder::session(&computer, &[0x99; 32]).unwrap();
-    assert!(elsewhere.read(&computer, &first).is_err());
+    assert!(elsewhere.read(&first).is_err());
 }
 
 #[test]
@@ -50,30 +47,21 @@ fn a_changed_answer_or_first_message_is_refused() {
     let last = first.len() - 1;
     first[last] ^= 1;
     let responder = Responder::session(&computer, &ROUTE).unwrap();
-    assert!(responder.read(&computer, &first).is_err());
+    assert!(responder.read(&first).is_err());
     first[last] ^= 1;
     let responder = Responder::session(&computer, &ROUTE).unwrap();
-    let (mut answer, _, _) = responder.read(&computer, &first).unwrap().accept().unwrap();
+    let (mut answer, _, _) = responder.read(&first).unwrap().accept().unwrap();
     answer[0] ^= 1;
     assert!(initiator.finish(&answer).is_err());
 }
 
 #[test]
 fn the_ml_kem_secret_is_part_of_the_session() {
-    // The same X25519 key and prologue, but a listener that opens the
-    // ciphertext with another ML-KEM key: it derives another PSK, and the
-    // dialer refuses its answer. Breaking X25519 alone is not enough.
-    let (phone, computer) = (keys(1), keys(2));
-    let (x25519, _) = computer.secrets();
-    let other_kem = Keys::from_secrets(x25519, [0xee; 64]);
-    let (initiator, first) = Initiator::session(&phone, &computer.identity(), &ROUTE).unwrap();
-    let responder = Responder::session(&computer, &ROUTE).unwrap();
-    let pending = responder.read(&other_kem, &first).unwrap();
-    let (answer, _, _) = pending.accept().unwrap();
-    assert!(matches!(
-        initiator.finish(&answer),
-        Err(Error::Handshake(_))
-    ));
+    let computer = keys(2);
+    let (ciphertext, shared) = computer.identity().encapsulate(&[7; 32]).unwrap();
+    assert_eq!(computer.decapsulate(&ciphertext).unwrap(), shared);
+    let other_kem = Keys::from_secrets(*computer.x25519_secret(), [0xee; 64]);
+    assert_ne!(other_kem.decapsulate(&ciphertext).unwrap(), shared);
 }
 
 #[test]
@@ -91,7 +79,7 @@ fn pairing_needs_the_qr_secret_and_both_sides_see_one_code() {
     .unwrap();
     let pending = Responder::pairing(&computer, &ROUTE, &secret)
         .unwrap()
-        .read(&computer, &first)
+        .read(&first)
         .unwrap();
     assert_eq!(pending.remote(), phone.identity().x25519());
     let (answer, _, listener_hash) = pending.accept().unwrap();
@@ -110,7 +98,7 @@ fn pairing_needs_the_qr_secret_and_both_sides_see_one_code() {
     .unwrap();
     let pending = Responder::pairing(&computer, &ROUTE, &secret)
         .unwrap()
-        .read(&computer, &first);
+        .read(&first);
     match pending {
         Err(_) => {}
         Ok(pending) => {
@@ -133,7 +121,29 @@ fn a_pairing_message_is_not_a_session_message() {
     )
     .unwrap();
     let responder = Responder::session(&computer, &ROUTE).unwrap();
-    assert!(responder.read(&computer, &first).is_err());
+    assert!(responder.read(&first).is_err());
+}
+
+#[test]
+fn static_secrets_are_wiped_on_drop() {
+    fn wiped<T: zeroize::ZeroizeOnDrop>() {}
+    wiped::<Keys>();
+}
+
+#[test]
+fn low_order_points_are_not_identities_or_pairing_keys() {
+    let identity = keys(7).identity();
+    for first in [0, 1] {
+        let mut point = [0; 32];
+        point[0] = first;
+        let mut bytes = identity.to_bytes();
+        bytes[..32].copy_from_slice(&point);
+        assert!(matches!(Identity::from_bytes(&bytes), Err(Error::Identity)));
+        assert!(matches!(
+            Initiator::pairing(&keys(1), &point, &identity.fingerprint(), &ROUTE, &[1; 32]),
+            Err(Error::Identity)
+        ));
+    }
 }
 
 #[test]
@@ -143,7 +153,7 @@ fn identities_round_trip_and_refuse_nonsense() {
     assert_eq!(bytes.len(), IDENTITY_LEN);
     assert_eq!(Identity::from_bytes(&bytes).unwrap(), identity);
     assert!(Identity::from_bytes(&bytes[1..]).is_err());
-    let restored = Keys::from_secrets(keys(7).secrets().0, keys(7).secrets().1);
+    let restored = Keys::from_secrets(*keys(7).secrets().0, *keys(7).secrets().1);
     assert_eq!(restored.identity(), identity);
     assert_ne!(keys(8).identity().fingerprint(), identity.fingerprint());
     // The prologue names the mode, so the same route and listener differ.

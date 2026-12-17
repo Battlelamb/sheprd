@@ -3,10 +3,11 @@
 The updater authenticates a small JSON manifest using an Ed25519 public key
 embedded in the executable. macOS updates replace the installed app with the
 `Sheprd.app` payload, moving a standalone legacy `Herdr.app` to that name; the Linux archive
-contract replaces a standalone executable. By default (`[updates] auto_update = true`,
-Settings > General > Automatically install updates), new releases download, install,
-and restart Sheprd on their own with the same signature and digest checks; turning
-that setting off restores explicit approval in the App Updates window. Updating the GUI
+contract replaces a standalone executable. By default (`[updates] auto_update = false`),
+background checks highlight **Update available** in the status bar and wait
+for approval in the App Updates window. Enabling **Settings > General >
+Automatically install updates** lets Sheprd download, install, and restart
+automatically with the same signature and digest checks. Updating the GUI
 must not stop or upgrade the daemon or its terminals.
 
 The protected release pipeline builds macOS on Apple Silicon and Intel, combining
@@ -727,6 +728,11 @@ For an executable under `/usr` (excluding `/usr/local`), the worker queries
 `herdr-gpui` as the owner of that executable. The installed format, not the distro
 name or the presence of a tool, selects the signed package for this architecture.
 Unknown or ambiguous ownership is reported with manual-install guidance.
+
+When pacman reports `sheprd` or `sheprd-bin`, App Updates leaves upgrades to
+the distribution or AUR helper. On Omarchy, run `omarchy update`. These packages
+can share the system's `herdr-core`, while the direct Arch download owns its
+own copy. The updater stops before querying GitHub for a replacement.
 
 **Download** stages and verifies the matching package in a private temporary
 directory. **Install Update** rechecks ownership, signature, size, and SHA-256,

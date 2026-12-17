@@ -85,3 +85,78 @@ fn host_label_leads_the_place_line_only_when_given() {
         "Fix login\nbuild box · herdr · tests"
     );
 }
+
+#[test]
+fn a_finished_turn_leads_with_its_task() {
+    let text = compose(
+        News::Finished,
+        None,
+        "Claude",
+        Some("Fix login"),
+        Some("api · tests"),
+        &Ids,
+    );
+    assert_eq!(text.title, "Fix login");
+    assert_eq!(
+        text.body.as_deref(),
+        Some("core-notifications-finished(agent=Claude) · api · tests")
+    );
+    // Without a task, the agent leads over its place.
+    let text = compose(
+        News::Finished,
+        None,
+        "Claude",
+        Some("Claude"),
+        Some("api"),
+        &Ids,
+    );
+    assert_eq!(text.title, "core-notifications-finished(agent=Claude)");
+    assert_eq!(text.body.as_deref(), Some("api"));
+}
+
+#[test]
+fn a_request_shows_what_the_agent_waits_for() {
+    let text = compose(
+        News::NeedsYou,
+        Some(Ask::Approval("Run\n  git push\u{1b}[31m")),
+        "Claude",
+        Some("Fix login"),
+        Some("api"),
+        &Ids,
+    );
+    assert_eq!(text.title, "core-notifications-approval(agent=Claude)");
+    // Untrusted request text is cleaned and kept to one line over the place.
+    assert_eq!(text.body.as_deref(), Some("Run git push[31m\napi"));
+    let text = compose(
+        News::NeedsYou,
+        Some(Ask::Question("Which branch?")),
+        "Codex",
+        None,
+        None,
+        &Ids,
+    );
+    assert_eq!(text.title, "core-notifications-question(agent=Codex)");
+    assert_eq!(text.body.as_deref(), Some("Which branch?"));
+    // Without a request, it reads as before.
+    let text = compose(
+        News::NeedsYou,
+        None,
+        "Codex",
+        Some("Fix login"),
+        Some("api"),
+        &Ids,
+    );
+    assert_eq!(text.title, "core-notifications-needs-you(agent=Codex)");
+    assert_eq!(text.body.as_deref(), Some("Fix login\napi"));
+}
+
+#[test]
+fn the_host_leads_the_place() {
+    assert_eq!(
+        hosted(Some("mac"), Some("api")).as_deref(),
+        Some("mac · api")
+    );
+    assert_eq!(hosted(None, Some("api")).as_deref(), Some("api"));
+    assert_eq!(hosted(Some("mac"), None).as_deref(), Some("mac"));
+    assert_eq!(hosted(None, None), None);
+}

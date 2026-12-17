@@ -8,6 +8,10 @@ pub enum Error {
     Client(#[from] sheprd_relay::client::Error),
     #[error("could not send a shared app to an install link's fetch")]
     Install(#[source] std::io::Error),
+    #[error("could not lock the relay keys")]
+    KeyLock(#[source] super::shared::Error),
+    #[error("could not read a relay key")]
+    KeyRead(#[source] std::io::Error),
     #[error("a desktop's SSH session failed")]
     Ssh(#[source] std::io::Error),
     /// Nothing answered on the SSH port here: Remote Login is off, or a

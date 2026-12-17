@@ -21,6 +21,7 @@ sha2.workspace               = true
 sheprd-backend.workspace     = true
 sheprd-client.workspace      = true
 sheprd-core-client.workspace = true
+sheprd-daemon.workspace      = true
 sheprd-i18n.workspace        = true
 sheprd-session.workspace     = true
 thiserror.workspace          = true

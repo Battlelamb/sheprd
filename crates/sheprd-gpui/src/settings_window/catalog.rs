@@ -6,6 +6,7 @@
 use super::{Section, ui};
 use crate::{config::Feature, i18n};
 
+#[derive(Clone, Copy)]
 pub(super) struct Entry {
     pub section: Section,
     pub id: &'static str,

@@ -57,6 +57,22 @@ fn ownership_selects_the_installed_format_not_available_tools() -> Result<()> {
 }
 
 #[test]
+fn pacman_manages_distribution_builds_under_both_executable_names() {
+    for executable in ["/usr/bin/sheprd", "/usr/bin/herdr-gpui"] {
+        for owner in ["sheprd\n", "sheprd-bin\n"] {
+            let result = locate(Path::new(executable), |command| {
+                if command.get_program() == "/usr/bin/pacman" {
+                    Ok(owner.into())
+                } else {
+                    Ok(String::new())
+                }
+            });
+            assert!(matches!(result, Err(Error::PacmanManaged)));
+        }
+    }
+}
+
+#[test]
 fn package_commands_pass_a_literal_absolute_path_and_fixed_manager() {
     let path = Path::new("/tmp/private dir/Herdr-20261010.1-x86_64-unknown-linux-gnu.deb");
     // Which RPM manager this host has is pinned in tests/rpm_manager.rs.

@@ -144,3 +144,42 @@ fn searching_for_the_icons_opens_the_cards(cx: &mut TestAppContext) {
     });
     assert!(tracked, "the cards record no bounds for search");
 }
+
+/// While motion is held still to save power, the page says why its marks do
+/// not move, and the note goes once they may move again.
+#[gpui::test]
+fn the_page_says_when_power_saving_stills_the_marks(cx: &mut TestAppContext) {
+    let (_, cx, _) = indicators_page(cx);
+    let redraw = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    };
+    assert!(cx.debug_bounds("indicators-still").is_none(), "moving");
+    cx.update(|_, cx| crate::motion::set_power_policy(crate::config::StillMotion::Always, cx));
+    redraw(cx);
+    assert!(cx.debug_bounds("indicators-still").is_some(), "held still");
+    cx.update(|_, cx| crate::motion::set_power_policy(crate::config::StillMotion::Never, cx));
+    redraw(cx);
+    assert!(
+        cx.debug_bounds("indicators-still").is_none(),
+        "moving again"
+    );
+}
+
+/// A new reason while motion stays still redraws the page on its own, so the
+/// note never names a cause that no longer holds.
+#[gpui::test]
+fn the_note_follows_a_new_reason_while_motion_stays_still(cx: &mut TestAppContext) {
+    let (_, cx, _) = indicators_page(cx);
+    cx.update(|_, cx| crate::motion::set_power_policy(crate::config::StillMotion::Always, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("indicators-still-always").is_some());
+    // Motion was already still: only the reason changes, with no draw asked.
+    cx.update(|_, cx| crate::motion::set_system(true, cx));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("indicators-still-always").is_none(),
+        "stale"
+    );
+    assert!(cx.debug_bounds("indicators-still-system").is_some());
+}

@@ -25,10 +25,12 @@ pub(crate) fn chat_cwd(chat: &ChatPane) -> Option<&str> {
 }
 
 impl SheprdWindow {
-    /// The popover over the composer while [`Menu::Automations`] is open.
+    /// The popover anchored to the composer while [`Menu::Automations`] is open.
     pub(super) fn render_chat_automations(
         &self,
         chat: &ChatPane,
+        below: bool,
+        height: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if chat.menu != Some(Menu::Automations) {
@@ -168,11 +170,15 @@ impl SheprdWindow {
                     .truncate()
                     .child(fl!("chat-automations-footer")),
             );
+        let max = super::composer::popover_max_height(chat, below, height, px(380.), cx);
         Some(
             div()
                 .absolute()
-                .when(chat.long_form.open, |frame| frame.bottom(px(66.)))
-                .when(!chat.long_form.open, |frame| frame.bottom(relative(1.)))
+                .when(below, |frame| frame.top_0().max_h_full().flex().flex_col())
+                .when(!below && chat.long_form.open, |frame| frame.bottom(px(66.)))
+                .when(!below && !chat.long_form.open, |frame| {
+                    frame.bottom(relative(1.))
+                })
                 .left(px(12.))
                 .right(px(12.))
                 .max_w(px(WIDTH))
@@ -182,26 +188,29 @@ impl SheprdWindow {
                         .debug_selector(|| "chat-automations-popover".into())
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .min_h_0()
                         .flex()
                         .flex_col()
                         .p(px(4.))
+                        .max_h(max)
+                        .overflow_hidden()
                         .rounded(px(corners::CONTROL))
                         .border_1()
                         .border_color(rgb(theme.active))
                         .bg(rgb(theme.surface))
                         .shadow_md()
-                        .child(header)
-                        .children(switch)
+                        .child(header.flex_none())
+                        .children(switch.map(|switch| switch.flex_none()))
                         .child(
                             div()
                                 .id("chat-automations-rows")
+                                .min_h_0()
                                 .flex()
                                 .flex_col()
-                                .max_h(px(300.))
                                 .overflow_y_scroll()
                                 .children(rows),
                         )
-                        .child(footer),
+                        .child(footer.flex_none()),
                 )
                 .into_any_element(),
         )
@@ -265,6 +274,7 @@ impl SheprdWindow {
             .child(label);
         div()
             .debug_selector(move || format!("chat-automation-{index}"))
+            .flex_none()
             .px(px(8.))
             .py(px(4.))
             .flex()

@@ -163,6 +163,45 @@ pub(super) fn discover_in(
                 });
             }
         }
+        Drive::Sheprd(sheprd) => {
+            for terminal in sheprd.terminals()? {
+                if !crate::sheprd::live(&terminal) {
+                    continue;
+                }
+                let Some(endpoint) = crate::sheprd::endpoint(&terminal) else {
+                    continue;
+                };
+                let cwd = terminal.cwd.clone();
+                if checkout.is_some() && cwd.as_deref() != checkout {
+                    continue;
+                }
+                let branch = cwd.as_deref().and_then(git_branch);
+                let (idle, pull_requests) = if checkout.is_some() {
+                    (false, Vec::new())
+                } else {
+                    match chat::inspect(&endpoint, until) {
+                        Ok(state) => (state.is_idle(), state.pull_requests),
+                        Err(_) => (crate::sheprd::quiet(&terminal), Vec::new()),
+                    }
+                };
+                let space_id = terminal
+                    .labels
+                    .get(crate::herdr_core::SPACE_LABEL)
+                    .cloned()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| cwd.as_ref().map(|p| p.to_string_lossy().into_owned()));
+                found.push(OpenAgent {
+                    pane: terminal.id.to_string(),
+                    space_id,
+                    cwd,
+                    branch,
+                    agent: crate::sheprd::agent(&terminal),
+                    idle,
+                    chat_endpoint: Some(endpoint),
+                    pull_requests,
+                });
+            }
+        }
     }
     Ok(found)
 }
@@ -192,6 +231,7 @@ pub(super) fn prompt_open_agent(
             core.prompt_existing(&agent.pane, prompt, idle_only, wait.is_some(), until)?;
         }
         Drive::Tmux(_) => return Err(crate::tmux::Error::NotChat(agent.pane.clone()).into()),
+        Drive::Sheprd(_) => return Err(crate::sheprd::Error::NotChat(agent.pane.clone()).into()),
     }
     Ok(())
 }

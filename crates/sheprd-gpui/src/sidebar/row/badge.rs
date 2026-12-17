@@ -27,20 +27,15 @@ pub(in crate::sidebar) struct RowBadge {
     pub(in crate::sidebar) muted: bool,
     /// The workspace comes from the Herdr desktop app and is read-only here.
     pub(in crate::sidebar) read_only: bool,
-    /// The workspace shares its main checkout with another one.
+    /// The workspace shares its checkout with another one.
     pub(in crate::sidebar) shared: Option<super::shared_mark::SharedMark>,
 }
 
 impl RowBadge {
     /// Whether it says anything about the checkout, beyond the workspace's
-    /// mute and read-only marks, which card layouts put on the name's line instead.
+    /// mute, sharing and read-only marks, which card layouts put on the name's line instead.
     pub(in crate::sidebar) fn checkout_marks(&self) -> bool {
-        self.pr.is_some()
-            || self.counts.is_some()
-            || self.dirty
-            || self.teleported
-            || self.noted
-            || self.shared.is_some()
+        self.pr.is_some() || self.counts.is_some() || self.dirty || self.teleported || self.noted
     }
 
     /// `badge` with the read-only mark, made for it when the row had nothing

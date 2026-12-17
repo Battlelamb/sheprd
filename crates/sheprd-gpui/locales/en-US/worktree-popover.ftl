@@ -1,5 +1,5 @@
-# The popover a workspace row in the sidebar opens: a grid of action tiles,
-# plain rows for rarer actions, and the destructive action last. Rows ending
+# The popover a workspace row in the sidebar opens: four action tiles,
+# the pull request card and plain rows for rarer actions. Rows ending
 # in "..." open a dialog.
 
 worktree-popover-new-worktree = New worktree
@@ -35,14 +35,11 @@ worktree-popover-collapse-group = Collapse group
 worktree-popover-delete-worktree = Delete worktree checkout
 
 # Tile captions, shorter where the tile's icon says the rest.
-worktree-popover-tile-new-worktree = New worktree
-worktree-popover-tile-fan-out = Fan out
-worktree-popover-tile-comparison = Comparison
+worktree-popover-tile-new-worktree = New
+worktree-popover-tile-delete-worktree = Delete
+worktree-popover-copy-branch = Copy branch name
+worktree-popover-copied = Branch name copied
 worktree-popover-tile-rename = Rename
-worktree-popover-tile-go-to-teleported = Go to copy
-worktree-popover-tile-clear-teleported = Clear mark
-worktree-popover-tile-teleport = Teleport
-worktree-popover-tile-teleport-back = Teleport back
 worktree-popover-tile-close = Close
 worktree-popover-tile-close-group = Close group
 
@@ -71,10 +68,8 @@ worktree-popover-images-building = Building { $repository }'s images for { $prov
 worktree-popover-and = { $first } and { $second }
 worktree-popover-backend = Backend · { $backend }
 worktree-popover-mixed = Mixed
-# A notice in the popover of a workspace whose folder is a repository's main
-# checkout that an earlier workspace already works in; $workspace is that
-# workspace's name.
-worktree-popover-shared-checkout-title = Not a linked worktree
+# $workspace names another space using this checkout.
+worktree-popover-shared-checkout-title = Shared checkout
 worktree-popover-shared-checkout = This workspace works in the same folder as { $workspace }: both see the same files, index, and branch.
 # The same notice while agents work in both at once.
 worktree-popover-shared-checkout-contended = Agents work here and in { $workspace } at once, in the same folder: their changes and commits can overwrite each other's.

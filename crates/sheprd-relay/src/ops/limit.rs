@@ -127,11 +127,27 @@ impl<K: Eq + Hash> Limiter<K> {
 /// `bucket`'s level at `now_ms`. A clock that went back adds nothing.
 fn refilled(bucket: Bucket, rate: Rate, now_ms: u64) -> u64 {
     let elapsed = now_ms.saturating_sub(bucket.updated_ms);
-    let gained = elapsed.saturating_mul(u64::from(rate.per_minute)) * 1000 / MINUTE_MS;
+    let gained = elapsed
+        .saturating_mul(u64::from(rate.per_minute))
+        .saturating_mul(1000)
+        / MINUTE_MS;
     bucket
         .milli
         .saturating_add(gained)
         .min(u64::from(rate.burst) * 1000)
+}
+
+#[test]
+fn extreme_rate_refills_to_the_burst_without_overflow() {
+    let rate = Rate::per_minute(u32::MAX);
+    let empty = Bucket {
+        milli: 0,
+        updated_ms: 0,
+    };
+    assert_eq!(
+        refilled(empty, rate, u64::MAX),
+        u64::from(rate.burst) * 1000
+    );
 }
 
 /// What a source is limited by: its IPv4 address, or its IPv6 /64, since one

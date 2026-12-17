@@ -71,10 +71,10 @@ sidebar-word-under-minute = <1m
 sidebar-spoken-separator = {", "}
 sidebar-spoken-linked-worktree = linked worktree
 sidebar-spoken-closed-folder = closed folder
-# What a screen reader adds for a workspace on a main checkout another one
+# What a screen reader adds for a workspace on a checkout another one
 # shares, and while agents work in both at once.
-sidebar-spoken-shared-checkout = shares a main checkout
-sidebar-spoken-shared-checkout-contended = shares a main checkout with a working agent
+sidebar-spoken-shared-checkout = shares a checkout
+sidebar-spoken-shared-checkout-contended = shares a checkout with a working agent
 sidebar-spoken-connected = connected
 sidebar-spoken-disconnected = disconnected
 # How many of a device's agents work; $count reads like "2/5".
@@ -139,10 +139,8 @@ sidebar-coordinator-row = Coordinator: { $row }
 sidebar-origin-created-from = Created from { $identifier }: { $title }
 sidebar-origin-created-from-id = Created from { $identifier }
 
-# Hovering the link mark on a workspace row whose folder is a repository's
-# main checkout that an earlier workspace already works in: not a linked
-# worktree of its own. $workspace is the other workspace's name.
-sidebar-shared-checkout-hint = Not a linked worktree: this works in the same folder as { $workspace }, so both see the same files and branch. Right-click it for a worktree of its own.
+# Hovering the link mark. $workspace is the other space's name.
+sidebar-shared-checkout-hint = This space shares files and a branch with { $workspace }. Right-click to create a separate worktree.
 # The same, while agents work in this workspace and in the other one at once,
 # so their changes can overwrite each other's.
 sidebar-shared-checkout-contended-hint = Agents work here and in { $workspace } at once, in the same folder: their changes can overwrite each other's. Right-click it for a worktree of its own.
@@ -154,10 +152,12 @@ sidebar-agent-watching = { $count ->
 # Hovering the lock mark on a workspace row that comes from the Herdr desktop
 # app's read-only document.
 sidebar-herdr-app-read-only-hint = Owned by the Herdr app (read-only). Open new tabs and splits there.
-# The Spaces header toggle switching between merged projects across hosts and grouped by host.
+# The Spaces header toggle cycling between by-host, merged with host sub-groups, and merged with hosts hidden.
 sidebar-merge-hosts-merged = Merged
+sidebar-merge-hosts-hide-host = Hide host
 sidebar-merge-hosts-by-host = By host
-sidebar-merge-hosts-merged-hint = Showing unique projects across all hosts (click to group by host)
+sidebar-merge-hosts-merged-hint = Showing unique projects grouped by host (click to hide host headings)
+sidebar-merge-hosts-hide-host-hint = Showing all worktrees directly under each project without host headings (click to group by host)
 sidebar-merge-hosts-by-host-hint = Grouping by host (click to merge all hosts by project)
 
 # The pulse in a workspace row's status slot while a chat in it runs a
@@ -173,3 +173,22 @@ sidebar-older-worktrees = { $count ->
     [one] 1 older worktree
    *[other] { $count } older worktrees
 }
+
+# The Workspaces/Groups header popover and its controls in Moonframe layouts.
+sidebar-view-section = SIDEBAR VIEW
+sidebar-view-workspaces-desc = All hosts, repositories & worktrees
+sidebar-view-project-groups = Project Groups
+sidebar-view-project-groups-desc = Custom folders & multi-repo agents
+sidebar-view-switch-tooltip = Switch sidebar view or host grouping
+sidebar-host-grouping-section = HOST GROUPING
+sidebar-host-grouping-by-host-desc = Grouped under each device
+sidebar-host-grouping-merged = Merged by project
+sidebar-host-grouping-merged-desc = Same repo combined across hosts
+sidebar-host-grouping-hide-host = Hide host headings
+sidebar-host-grouping-hide-host-desc = Flat worktrees directly under repos
+sidebar-project-group-new = New project group
+sidebar-project-group-placeholder = Group name
+sidebar-project-group-remove = Remove group
+sidebar-project-group-cancel = Cancel
+sidebar-project-group-ungrouped = Ungrouped
+sidebar-project-group-empty = No project groups yet. Click + to group repos together.

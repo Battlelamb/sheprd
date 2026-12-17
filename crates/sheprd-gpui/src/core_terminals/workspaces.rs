@@ -309,8 +309,10 @@ impl SheprdWindow {
         } else {
             &self.endpoints[index].live
         };
-        self.config.terminal_backend == crate::config::TerminalBackend::Tmux
-            || self.config.herdr_2_terminals
+        matches!(
+            self.config.terminal_backend,
+            crate::config::TerminalBackend::Tmux | crate::config::TerminalBackend::Sheprd
+        ) || self.config.herdr_2_terminals
             || live.missing_installation
     }
 
@@ -390,6 +392,7 @@ impl SheprdWindow {
             fallback_shell: wanted.fallback_shell(),
             purpose: wanted.purpose,
             host: wanted.host,
+            backend: wanted.backend,
             outcome: receive,
             notify: wanted.notify,
         });
@@ -629,6 +632,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.forget_kept_removal(scope, id);
         let host = Host::of(scope);
         let tabs = Store::update(cx, |store| store.forget_kept(scope, id));
         let closed: Vec<String> = tabs.iter().map(|tab| tab.id.to_string()).collect();

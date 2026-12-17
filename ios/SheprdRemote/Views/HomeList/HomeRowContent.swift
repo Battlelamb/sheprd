@@ -11,11 +11,14 @@ import UIKit
 /// both read `RowText`, so the two lists cannot drift apart.
 @MainActor
 final class HomeRowContent {
+    nonisolated static let terminalSymbol = "apple.terminal"
+
     /// What the row looks like. Two rows with equal faces draw the same,
     /// so an update that leaves a face as it was touches no cell.
     struct Face: Equatable {
         var title: String
         var unread: Bool
+        var boldTitle: Bool? = nil
         /// The leading status rail's status, none while idle or unknown.
         var rail: Home.AgentStatus?
         /// The rail is dashed: only background work goes on.
@@ -28,7 +31,7 @@ final class HomeRowContent {
         var symbol: String?
         /// The preview text shown below the title.
         var detail: String
-        /// The footer's place parts (`worktree · host`), empty when grouped.
+        /// The footer's visible worktree and/or host, empty when grouped.
         var place: [Part]
         /// A separate label so truncating the workspace keeps the host intact.
         var host: String? { place.count == 2 ? " · " + place[1].text : nil }
@@ -37,7 +40,7 @@ final class HomeRowContent {
         var pill: Pill?
         var tags: [String] = []
         /// What VoiceOver reads for the whole row.
-        var accessibility: String
+        var accessibility = ""
         /// The title and preview are an agent's Markdown (`RowMarkdown`),
         /// not a terminal's screen.
         var markdown = false
@@ -134,13 +137,13 @@ final class HomeRowContent {
     /// `row` as Home lists it: `grouped` under its workspace's section,
     /// which names it, with `pullRequest` the badge GitHub gave its
     /// workspace, at `now`.
-    static func make(_ row: HomeRow, grouped: Bool, showsComputer: Bool, pullRequest: Home.PullRequest?, now: Date) -> HomeRowContent {
+    static func make(_ row: HomeRow, grouped: Bool, showsComputer: Bool, pullRequest: Home.PullRequest?, now: Date, luau: LuauAgents? = nil) -> HomeRowContent {
         let pill: Pill? = pullRequest.map { .pullRequest($0.number, $0.tone) } ?? unopened(row.workspace)
         switch row {
         case let .chat(item):
-            return chat(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now)
+            return chat(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now, luau: luau)
         case let .agent(item):
-            return agent(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now)
+            return agent(item, id: row.id, grouped: grouped, showsComputer: showsComputer, pill: pill, row: row, now: now, luau: luau)
         }
     }
 
@@ -148,7 +151,7 @@ final class HomeRowContent {
         workspace.unopenedCommits != nil ? .unopened : nil
     }
 
-    private static func chat(_ item: ChatItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date) -> HomeRowContent {
+    private static func chat(_ item: ChatItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
         let title = RowText.title(of: item)
         let (symbol, said) = RowText.detail(of: item)
         let detail = said ?? RowText.emptyLine(item)
@@ -159,17 +162,13 @@ final class HomeRowContent {
             trailing = .time(LastAnswer.label(date, now: now), unread: item.unread)
         }
         let tags = item.workspace.rowLabels(agent: item.chat.labels)
-        let face = Face(
+        var face = Face(
             title: title, unread: item.unread, rail: line.rail, dashedRail: line.dashedRail, line: line,
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
-            detailPrimary: item.unread, pill: pill, tags: tags,
-            accessibility: spoken(
-                unread: item.unread, title: RowMarkdown.plain(title), status: line.spoken, drafted: item.drafted,
-                lastAnswer: trailing == .none ? nil : item.lastAnswer,
-                detail: RowMarkdown.plain(detail), place: place, pill: pill, tags: tags
-            ),
-            markdown: true
+            detailPrimary: item.unread, pill: pill, tags: tags, markdown: true
         )
+        luau?.bind(&face, terminal: false)
+        face.accessibility = spoken(face, status: line.spoken, lastAnswer: item.lastAnswer)
         let close = CloseTarget.chat(item.key, title: item.chat.title)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: .chat(item.key, title: item.chat.title), read: row.readTarget,
@@ -177,7 +176,7 @@ final class HomeRowContent {
         )
     }
 
-    private static func agent(_ item: TerminalItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date) -> HomeRowContent {
+    private static func agent(_ item: TerminalItem, id: String, grouped: Bool, showsComputer: Bool, pill: Pill?, row: HomeRow, now: Date, luau: LuauAgents?) -> HomeRowContent {
         let detail = RowText.terminalPreview(of: item, showsWorkspace: !grouped)
         let place = Self.place(item.computer, item.workspace, shows: !grouped, showsComputer: showsComputer)
         let rail = Self.rail(item.agent?.status ?? .unknown)
@@ -186,16 +185,13 @@ final class HomeRowContent {
             trailing = .time(LastAnswer.label(date, now: now), unread: item.unread)
         }
         let tags = item.workspace.rowLabels(agent: item.agent?.labels)
-        let face = Face(
+        var face = Face(
             title: item.title, unread: item.unread, rail: rail,
-            trailing: trailing, symbol: "apple.terminal", detail: detail, place: place,
-            detailPrimary: item.unread, pill: pill, tags: tags,
-            accessibility: spoken(
-                unread: item.unread, title: item.title, status: rail?.label, drafted: false,
-                lastAnswer: trailing == .none ? nil : item.changed,
-                detail: String(localized: "Terminal: \(detail)"), place: place, pill: pill, tags: tags
-            )
+            trailing: trailing, symbol: terminalSymbol, detail: detail, place: place,
+            detailPrimary: item.unread, pill: pill, tags: tags
         )
+        luau?.bind(&face, terminal: true)
+        face.accessibility = spoken(face, status: rail?.label, lastAnswer: item.changed)
         return HomeRowContent(
             id: id, face: face, status: row.status, route: item.route, read: row.readTarget, favorite: row.favoriteTarget,
             close: item.closeTarget, summarize: nil, card: nil
@@ -217,26 +213,24 @@ final class HomeRowContent {
         }
     }
 
-    private static func spoken(
-        unread: Bool, title: String, status: String?, drafted: Bool, lastAnswer: Date?,
-        detail: String, place: [Part], pill: Pill?, tags: [String]
-    ) -> String {
+    /// Use the final layout so VoiceOver follows edited text and omitted footer slots.
+    private static func spoken(_ face: Face, status: String?, lastAnswer: Date?) -> String {
         var words: [String] = []
-        if unread { words.append(String(localized: "Unread")) }
-        words.append(title)
+        if face.unread { words.append(String(localized: "Unread")) }
+        words.append(face.markdown ? RowMarkdown.plain(face.title) : face.title)
         if let status { words.append(status) }
-        if drafted { words.append(String(localized: "Draft not sent")) }
-        if let lastAnswer {
+        if face.drafted { words.append(String(localized: "Draft not sent")) }
+        if face.trailing != .none, let lastAnswer {
             words.append(String(localized: "Last answered \(lastAnswer.formatted(.relative(presentation: .named)))"))
         }
-        words.append(detail)
-        if !place.isEmpty { words.append(place.map(\.text).joined(separator: ", ")) }
-        switch pill {
+        words.append(face.markdown ? RowMarkdown.plain(face.detail) : String(localized: "Terminal: \(face.detail)"))
+        if !face.place.isEmpty { words.append(face.place.map(\.text).joined(separator: ", ")) }
+        switch face.pill {
         case let .pullRequest(number, tone)?: words.append(String(localized: "Pull request \(number), \(tone.label)"))
         case .unopened?: words.append(String(localized: "No pull request"))
         case nil: break
         }
-        words += tags
+        words += face.tags
         return words.joined(separator: ", ")
     }
 
@@ -245,7 +239,7 @@ final class HomeRowContent {
     /// The title, preview, and footer place as the row's labels draw them in `style`.
     func text(_ style: HomeRowStyle) -> (title: NSAttributedString, detail: NSAttributedString, place: NSAttributedString) {
         if let strings, strings.style == ObjectIdentifier(style) { return (strings.title, strings.detail, strings.place) }
-        let titleFont = face.unread ? style.titleBold : style.title
+        let titleFont = (face.boldTitle ?? face.unread) ? style.titleBold : style.title
         let title = face.markdown
             ? RowMarkdownText.attributed(face.title, font: titleFont, color: .label)
             : NSAttributedString(string: face.title, attributes: [.font: titleFont, .foregroundColor: UIColor.label])

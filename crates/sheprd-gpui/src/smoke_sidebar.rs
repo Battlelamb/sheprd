@@ -3,6 +3,8 @@ use crate::smoke::*;
 
 #[path = "smoke_sidebar/host_routes.rs"]
 mod host_routes;
+#[path = "smoke_sidebar/merged_hosts.rs"]
+mod merged_hosts;
 #[path = "smoke_sidebar/quota.rs"]
 mod quota;
 
@@ -152,6 +154,20 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
             }
             Err(error) => {
                 eprintln!("HOST ROUTES native FAIL: {error:#}");
+                std::process::exit(1);
+            }
+        })
+        .detach();
+        return;
+    }
+    if std::env::var_os("HERDR_TEST_MERGED_HOSTS_ONLY").is_some() {
+        cx.spawn(async move |cx| match merged_hosts::run(handle, cx).await {
+            Ok(()) => {
+                eprintln!("MERGED HOSTS native PASS");
+                std::process::exit(0);
+            }
+            Err(error) => {
+                eprintln!("MERGED HOSTS native FAIL: {error:#}");
                 std::process::exit(1);
             }
         })

@@ -521,6 +521,10 @@ impl SheprdWindow {
     }
 
     fn use_library_file(&mut self, file: PathBuf, act: Act, cx: &mut Context<Self>) {
+        if act == Act::Open {
+            self.open_library_file(file, cx);
+            return;
+        }
         let Some(path) = file.to_str() else {
             return;
         };
@@ -532,7 +536,7 @@ impl SheprdWindow {
             explicit: true,
         };
         match act {
-            Act::Open => self.open_file_link(link, false, cx),
+            Act::Open => unreachable!(),
             Act::Save => self.download_file_link(link, cx),
             Act::Copy => self.copy_file_link(link, cx),
         }

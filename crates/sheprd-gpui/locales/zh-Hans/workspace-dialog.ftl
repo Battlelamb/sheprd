@@ -41,11 +41,14 @@ workspace-dialog-its-daemon-chooses = 其守护进程会选择检出目录。
 
 workspace-dialog-merged = 拉取请求 #{ $number } 已合并。
 workspace-dialog-force-removes = 将强制移除以下检出目录：
+workspace-dialog-shared-worktree = “{ $workspace }” 也在使用此工作树。删除后，两个空间都将失去这些文件。
+workspace-dialog-shared-worktrees = 另有 { $count } 个空间正在使用此工作树。删除后，所有这些空间都将失去这些文件。
 workspace-dialog-removes = 将移除以下检出目录：
 workspace-dialog-path-pending = 正在等待守护进程确定检出目录…
 workspace-dialog-force-note = 已修改和未跟踪的文件（包括子模块中的内容）将被丢弃。分支会保留，对应的 Herdr 工作区会关闭。
 workspace-dialog-delete-note = 分支会保留，对应的 Herdr 工作区会关闭。
 workspace-dialog-archive-checking = 正在查找归档脚本…
+workspace-dialog-archive-none = 已检查：未找到归档脚本。
 workspace-dialog-archive-failed = 归档脚本无法运行：{ $error }
 workspace-dialog-archive-trusted = 将先在新标签页中运行仓库的归档脚本。脚本成功后才会移除检出目录。
 workspace-dialog-archive-untrusted = 此仓库包含归档脚本。你可以在运行前查看脚本。

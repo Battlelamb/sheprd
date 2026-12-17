@@ -32,9 +32,18 @@ pub(crate) struct Wanted {
 }
 
 pub(crate) fn wanted(cx: &gpui::App) -> BTreeMap<String, Wanted> {
+    wanted_for(cx, |_| true)
+}
+
+pub(crate) fn wanted_for(
+    cx: &gpui::App,
+    include: impl Fn(&SheprdWindow) -> bool,
+) -> BTreeMap<String, Wanted> {
     let mut wanted = BTreeMap::new();
     for window in MainWindow::all(cx) {
-        if let Ok(view) = window.read(cx) {
+        if let Ok(view) = window.read(cx)
+            && include(view)
+        {
             for (key, host) in hosts(view) {
                 wanted.entry(key).or_insert(host);
             }

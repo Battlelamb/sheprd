@@ -612,7 +612,7 @@ impl SettingsWindow {
             self.open_text_shortcuts_page(cx);
         }
         #[cfg(feature = "mcp")]
-        if section == Section::Mcp {
+        if matches!(section, Section::Mcp | Section::Browser) {
             self.open_gateway(cx);
         }
         if section == Section::Providers {

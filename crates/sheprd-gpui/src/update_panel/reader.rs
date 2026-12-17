@@ -467,9 +467,10 @@ impl SheprdWindow {
                             .children(rows),
                     )
                     .child(scroll_bar(
+                        "changelog-versions-thumb",
                         &self.update_window.reader.versions,
                         theme,
-                        width,
+                        &self.config,
                     )),
             )
             .child(
@@ -582,7 +583,12 @@ impl SheprdWindow {
                                 )
                             }),
                     )
-                    .child(scroll_bar(&self.update_window.reader.changes, theme, width)),
+                    .child(scroll_bar(
+                        "changelog-changes-thumb",
+                        &self.update_window.reader.changes,
+                        theme,
+                        &self.config,
+                    )),
             )
             .child(div().flex().flex_none().px(px(16.)).py(px(10.)).child(link(
                 "app-update-notes-page",

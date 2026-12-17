@@ -80,11 +80,9 @@ def bans_mode(text: str) -> tuple[int, int]:
         return os.stat(bans).st_mode & 0o777, os.stat(os.path.join(bans, "list")).st_mode & 0o777
 
 
-# The workflows that may sign the relay image: this repository's, and the
-# one in sheprd-labs/relay, where the relay is moving.
+# The monorepo alone signs the image.
 IDENTITY = "https://github.com/sheprd-labs/sheprd/.github/workflows/relay-image.yml@refs/heads/main"
-NEW_IDENTITY = "https://github.com/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/main"
-PATTERN = r"^https://github\.com/sheprd-labs/(sheprd|relay)/\.github/workflows/relay-image\.yml@refs/heads/main$"
+PATTERN = r"^https://github\.com/sheprd-labs/sheprd/\.github/workflows/relay-image\.yml@refs/heads/main$"
 README = os.path.join(ROOT, "deploy", "relay", "README.md")
 ISSUER = "https://token.actions.githubusercontent.com"
 DIGEST = "sha256:" + "ab" * 32
@@ -152,13 +150,17 @@ class SignerTest(unittest.TestCase):
     """cosign matches the pattern as Go's regexp.MatchString does: a search,
     so only the anchors keep it to whole identities."""
 
-    def test_both_workflows_on_main_may_sign(self) -> None:
-        for identity in (IDENTITY, NEW_IDENTITY):
-            self.assertIsNotNone(re.search(PATTERN, identity), identity)
+    def test_monorepo_on_main_may_sign(self) -> None:
+        self.assertIsNotNone(re.search(PATTERN, IDENTITY))
 
     def test_nothing_else_may_sign(self) -> None:
         for identity in (
-            "https://github.com/sheprd-labs/relayx/.github/workflows/relay-image.yml@refs/heads/main",
+            IDENTITY.replace("/sheprd/", "/relay/"),
+            IDENTITY.replace("heads/main", "heads/dev"),
+            IDENTITY.replace("relay-image.yml", "other.yml"),
+            IDENTITY + "2",
+            "https://evil.example/" + IDENTITY,
+            IDENTITY.replace("github.com", "githubXcom"),
             "https://github.com/sheprd-labs/relay/.github/workflows/relay-image.yml@refs/heads/dev",
             "https://github.com/sheprd-labs/relay/.github/workflows/other.yml@refs/heads/main",
             "https://github.com/other/relay/.github/workflows/relay-image.yml@refs/heads/main",
@@ -174,22 +176,9 @@ class SignerTest(unittest.TestCase):
         with open(README, encoding="utf-8") as file:
             self.assertIn(flag, file.read())
 
-    @unittest.skipUnless(shutil.which("sed"), "sed is not installed")
-    def test_the_readmes_rewrite_brings_an_old_start_sh_up_to_date(self) -> None:
-        with open(README, encoding="utf-8") as file:
-            script = re.search(r"<<'EOF'\n(s#.*)\nEOF\n", file.read())
-        assert script, "the README's sed script is missing"
-        new = next(line for line in rendered("").splitlines() if "--certificate-identity" in line)
-        old = new.replace(f"--certificate-identity-regexp '{PATTERN}'", f"--certificate-identity {IDENTITY}")
-        self.assertNotEqual(old, new)
-        with tempfile.NamedTemporaryFile("w", suffix=".sed", delete=False) as file:
-            file.write(script.group(1) + "\n")
-        try:
-            result = subprocess.run(["sed", "-f", file.name], input=old + "\n", capture_output=True, text=True)
-        finally:
-            os.unlink(file.name)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, new + "\n")
+    def test_existing_droplets_accept_the_same_signer(self) -> None:
+        previous = PATTERN.replace("/sheprd/", "/(sheprd|relay)/")
+        self.assertIsNotNone(re.search(previous, IDENTITY))
 
 
 class StartTest(unittest.TestCase):
@@ -286,21 +275,22 @@ class DomainTest(unittest.TestCase):
 PAGE_SCRIPT = os.path.join(ROOT, "website", "site", "relay", "deploy.js")
 
 
-def page_rendered(domain: str, listen_token: str) -> str:
+def page_rendered(domain: str, listen_token: str, prefix: str = 'sheprd-relay', generic: bool = False) -> str:
     """The user data sheprd.org/relay sends, from deploy.js's render."""
     sources = [os.path.join(ROOT, "deploy", "relay", name) for name in ("cloud-init.yml", "compose.yml", "Caddyfile")]
     script = (
         "const fs = require('fs');"
         f"const page = require({json.dumps(PAGE_SCRIPT)});"
-        "const [a, b, c, d, e] = process.argv.slice(1);"
-        "process.stdout.write(page.render(...[a, b, c].map(p => fs.readFileSync(p, 'utf8')), d, e));"
+        "const [a, b, c, d, e, prefix, mode] = process.argv.slice(1);"
+        "process.stdout.write(page.render(...[a, b, c].map(p => fs.readFileSync(p, 'utf8')), d, e, prefix, mode === 'text'));"
     )
     return subprocess.run(
-        ["node", "-e", script, *sources, domain, listen_token], check=True, capture_output=True, text=True
+        ["node", "-e", script, *sources, domain, listen_token, prefix, 'text' if generic else 'sheprd'],
+        check=True, capture_output=True, text=True
     ).stdout
 
 
-def script_rendered(domain: str, listen_token: str) -> str:
+def script_rendered(domain: str, listen_token: str, prefix: str = 'sheprd-relay', generic: bool = False) -> str:
     """The user data create-droplet.sh sends, from its own commands."""
     here = os.path.join(ROOT, "deploy", "relay")
     with open(CREATE_DROPLET, encoding="utf-8") as file:
@@ -308,18 +298,25 @@ def script_rendered(domain: str, listen_token: str) -> str:
     start = source.index("  rendered=$(sed ")
     end = source.index('> "$data"\n', start)
     shell = (
-        'here=$1 domain=$2 token=$3\n'
+        'here=$1 domain=$2 token=$3 login=$4 output=$5\n'
         'compose=$(base64 < "$here/compose.yml" | tr -d \'\\n\')\n'
         'caddyfile=$(base64 < "$here/Caddyfile" | tr -d \'\\n\')\n'
         + source[start:end]
     )
     return subprocess.run(
-        ["bash", "-c", shell, "render", here, domain, listen_token], check=True, capture_output=True, text=True
+        ["bash", "-c", shell, "render", here, domain, listen_token, prefix, 'text' if generic else 'sheprd'],
+        check=True, capture_output=True, text=True
     ).stdout
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class DeployPageTest(unittest.TestCase):
+    def test_generic_deploy_matches_the_cli_without_app_links(self) -> None:
+        rendered = page_rendered('', LISTEN_TOKEN, 'acme', True)
+        self.assertEqual(rendered, script_rendered('', LISTEN_TOKEN, 'acme', True))
+        self.assertNotIn('sheprd://', rendered)
+        self.assertIn('/root/acme-login.txt', rendered)
+
     def test_the_page_sends_what_create_droplet_sends(self) -> None:
         for domain in ("", "nyc3.relay.example.org"):
             for listen_token in ("open", LISTEN_TOKEN):
@@ -375,7 +372,7 @@ class DeployPageSourceTest(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(ROOT, "deploy", "relay", name)))
         with open(os.path.join(ROOT, "deploy", "relay", "create-droplet.sh"), encoding="utf-8") as file:
             script = file.read()
-        for setting in ("--image ubuntu-24-04-x64", "--tag-name sheprd-relay", "s-1vcpu-1gb"):
+        for setting in ("--image ubuntu-24-04-x64", 'tag=${RELAY_TAG:-sheprd-relay}', '--tag-name "$tag"', "s-1vcpu-1gb"):
             with self.subTest(setting=setting):
                 self.assertIn(setting, script)
         self.assertIn("const IMAGE = 'ubuntu-24-04-x64';", page)

@@ -2,31 +2,45 @@ import SheprdRemoteCore
 import SwiftUI
 import UIKit
 
-/// The latest prompt, three lines at most, over the top of the chat while
-/// its heading is scrolled away; a tap scrolls back to it.
+/// Compact one-line sticky prompt bar pinned at the top of the chat once the
+/// active response's prompt scrolls out of view; a tap jumps back to it.
 struct PinnedPrompt: View {
     static let anchor = "latest-prompt"
     let text: String
     let reveal: () -> Void
 
+    /// Collapses line breaks and repeated spaces so a prompt reads cleanly on one line.
+    nonisolated static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     var body: some View {
+        let line = Self.oneLine(text)
         Button(action: reveal) {
-            HStack(alignment: .top, spacing: 10) {
-                Rectangle().fill(.tint).frame(width: 3)
-                Text(text).font(.subheadline.weight(.semibold)).lineLimit(3)
+            HStack(alignment: .center, spacing: Tokens.Space.m) {
+                Capsule().fill(.tint).frame(width: 3, height: 18)
+                Text(line)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "arrow.up")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .chatBarGlass(.rect(cornerRadius: 16))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .frame(minHeight: Tokens.Size.tapTargetIOS)
+            .contentShape(.rect)
+            .chatBarGlass(.rect(cornerRadius: Tokens.Radius.md))
         }
         .buttonStyle(.plain)
         .frame(maxWidth: ChatDocument.readableWidth + 40)
         .padding(.horizontal, 14)
         .padding(.bottom, 2)
         .accessibilityIdentifier("chat-pinned-prompt")
-        .accessibilityLabel("Your prompt: \(text)")
-        .accessibilityHint("Scrolls to it")
+        .accessibilityLabel("Your prompt: \(line)")
+        .accessibilityHint("Scrolls to the start of this response")
     }
 }
 

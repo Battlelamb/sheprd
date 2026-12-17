@@ -53,6 +53,7 @@ impl Render for Row {
         let row = WorkspaceRow {
             workspace: &session.workspaces[0],
             label: "herdr",
+            inline_host: None,
             tree: RowTree::None,
             icon: RowIcon::None,
             repository: None,

@@ -149,6 +149,7 @@ impl ChatLayout for IA {
             .child(parts.draft)
             .child(super::composer_foot(
                 parts.attach,
+                parts.drafts,
                 parts.settings,
                 parts.usage,
                 parts.send,

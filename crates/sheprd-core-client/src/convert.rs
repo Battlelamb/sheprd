@@ -39,11 +39,18 @@ const PANE_ENV: &str = "HERDR_PANE_ID";
 /// keeps the label once its chat ends and its shell is back in front.
 pub fn chat_endpoint(info: &TerminalInfo) -> Option<EndpointId> {
     let endpoint = info.labels.get(TOKEN)?.parse().ok()?;
-    let chat = info.foreground.as_ref().is_some_and(|process| {
-        let name = process.name.strip_suffix(".exe").unwrap_or(&process.name);
-        CHAT_PROGRAMS.contains(&name)
-    });
+    let chat = info
+        .foreground
+        .as_ref()
+        .is_some_and(|process| chat_program(&process.name));
     chat.then_some(endpoint)
+}
+
+/// Whether `name` is a chat program's, as the OS or its status reports
+/// name it: never an agent's own.
+pub(crate) fn chat_program(name: &str) -> bool {
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    CHAT_PROGRAMS.contains(&name)
 }
 
 /// Whether the terminal's agent is one that can move at all, however busy

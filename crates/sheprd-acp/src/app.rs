@@ -762,6 +762,9 @@ pub(crate) fn run_owned(
             if let Some(dir) = sheprd_chat_protocol::worktree_rail::worktree_rail_dir() {
                 session.keep_worktree_rail(dir);
             }
+            if let Some(chat) = chat.as_ref() {
+                session.prepare_pod(chat);
+            }
             for (level, text) in notices {
                 session.notice(level, text);
             }

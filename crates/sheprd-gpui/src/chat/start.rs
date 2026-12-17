@@ -286,6 +286,11 @@ pub(crate) struct Starting {
     request: String,
 }
 
+enum TabLocation<'a> {
+    Beside(Option<&'a str>),
+    Checkout { workspace: &'a str, cwd: &'a str },
+}
+
 impl SheprdWindow {
     /// Looks for the program once, off the UI thread, and checks whether it
     /// accepts `--choose` and a brief before publishing it so no early start
@@ -504,6 +509,29 @@ impl SheprdWindow {
         carry: Option<&Settings>,
         focus: bool,
     ) -> Result<(), Error> {
+        self.start_chat_at(agent, TabLocation::Beside(beside), carry, focus)
+    }
+
+    /// A workspace menu targets the checkout, not a shell's current directory.
+    pub(crate) fn start_checkout_chat(
+        &mut self,
+        agent: Agent,
+        workspace: &str,
+        cwd: &str,
+    ) -> Result<(), Error> {
+        if cwd.trim().is_empty() {
+            return Err(Error::NoWorkspace);
+        }
+        self.start_chat_at(agent, TabLocation::Checkout { workspace, cwd }, None, true)
+    }
+
+    fn start_chat_at(
+        &mut self,
+        agent: Agent,
+        location: TabLocation<'_>,
+        carry: Option<&Settings>,
+        focus: bool,
+    ) -> Result<(), Error> {
         if !self.config.features.acp_chats {
             return Err(Error::Disabled);
         }
@@ -540,21 +568,29 @@ impl SheprdWindow {
             .as_deref()
             .filter(|_| self.live.status.is_connected())
             .ok_or(Error::NotConnected)?;
-        let pane = beside
-            .or(snapshot.focused_pane_id.as_deref())
-            .and_then(|id| snapshot.panes.iter().find(|pane| pane.pane_id == id));
-        let workspace = pane
-            .map(|pane| pane.workspace_id.clone())
-            .or_else(|| snapshot.focused_workspace_id.clone())
-            .ok_or(Error::NoWorkspace)?;
-        // A resumed session runs in its own folder, whatever the pane's.
-        let cwd = match &self.chats.resume {
-            Some(resume) => Some(resume.cwd.to_string_lossy().into_owned()),
-            None => pane.and_then(|pane| pane.foreground_cwd.clone().or_else(|| pane.cwd.clone())),
+        let (workspace, cwd) = match location {
+            TabLocation::Checkout { workspace, cwd } => (workspace, Some(Cow::Borrowed(cwd))),
+            TabLocation::Beside(beside) => {
+                let pane = beside
+                    .or(snapshot.focused_pane_id.as_deref())
+                    .and_then(|id| snapshot.panes.iter().find(|pane| pane.pane_id == id));
+                let workspace = pane
+                    .map(|pane| pane.workspace_id.as_str())
+                    .or(snapshot.focused_workspace_id.as_deref())
+                    .ok_or(Error::NoWorkspace)?;
+                // A resumed session runs in its own folder, whatever the pane's.
+                let cwd = match &self.chats.resume {
+                    Some(resume) => Some(resume.cwd.to_string_lossy()),
+                    None => pane
+                        .and_then(|pane| pane.foreground_cwd.as_deref().or(pane.cwd.as_deref()))
+                        .map(Cow::Borrowed),
+                };
+                (workspace, cwd)
+            }
         };
         let boot = snapshot.boot_id.clone();
         let params = tab_params(
-            &workspace,
+            workspace,
             cwd.as_deref(),
             agent,
             program.as_deref(),

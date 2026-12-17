@@ -8026,6 +8026,7 @@ dependencies = [
  "rand_core 0.10.1",
  "sha3 0.12.0",
  "shake",
+ "zeroize",
 ]
 
 [[package]]
@@ -8066,15 +8067,17 @@ dependencies = [
  "ctutils",
  "hybrid-array",
  "num-traits",
+ "zeroize",
 ]
 
 [[package]]
 name = "moonframe"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "anstream",
  "anstyle",
+ "base64 0.23.1",
  "block2 0.6.2",
  "futures",
  "gpui",
@@ -8083,7 +8086,9 @@ dependencies = [
  "gpui_platform_apple",
  "image",
  "imagesize 0.15.0",
+ "libc",
  "moonframe-acp",
+ "moonframe-activity",
  "moonframe-core",
  "moonframe-history",
  "moonframe-packages",
@@ -8108,16 +8113,18 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "unicode-properties",
  "url",
 ]
 
 [[package]]
 name = "moonframe-acp"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "agent-client-protocol-schema",
  "libc",
+ "moonframe-activity",
  "moonframe-core",
  "moonframe-providers",
  "serde",
@@ -8126,9 +8133,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "moonframe-activity"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
+dependencies = [
+ "chrono",
+ "moonframe-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "moonframe-core"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "chrono",
  "fluent-bundle",
@@ -8139,6 +8160,7 @@ dependencies = [
  "icu_locale_core",
  "intl-memoizer",
  "mlua",
+ "roxmltree 0.21.2",
  "sys-locale",
  "thiserror 2.0.21",
  "tracing",
@@ -8149,7 +8171,7 @@ dependencies = [
 [[package]]
 name = "moonframe-diagram"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "gpui-kit",
 ]
@@ -8157,7 +8179,7 @@ dependencies = [
 [[package]]
 name = "moonframe-history"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "tracing",
 ]
@@ -8165,7 +8187,7 @@ dependencies = [
 [[package]]
 name = "moonframe-packages"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -8179,7 +8201,7 @@ dependencies = [
 [[package]]
 name = "moonframe-provider"
 version = "0.4.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "serde",
  "serde_json",
@@ -8189,7 +8211,7 @@ dependencies = [
 [[package]]
 name = "moonframe-providers"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "libc",
  "moonframe-core",
@@ -8205,7 +8227,7 @@ dependencies = [
 [[package]]
 name = "moonframe-store"
 version = "1.10.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=9cc175191a11b0b2d3af6bed52945f2843f8d4c1#9cc175191a11b0b2d3af6bed52945f2843f8d4c1"
+source = "git+https://github.com/moonframehq/moonframe?rev=1cffc75e4d58252e5759de72e1b67ff15a71eeca#1cffc75e4d58252e5759de72e1b67ff15a71eeca"
 dependencies = [
  "moonframe-core",
  "rusqlite",
@@ -12182,20 +12204,26 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "image",
+ "nix 0.32.0",
+ "nucleo-matcher",
+ "percent-encoding",
  "ratatui",
  "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-daemon",
  "sheprd-library",
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-mods",
  "sheprd-t3",
+ "sheprd-terminal",
  "sheprd-tmux",
  "sheprd-traces",
  "sysinfo 0.39.6",
@@ -12205,6 +12233,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12254,11 +12283,15 @@ dependencies = [
  "sha2 0.11.3",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-daemon",
+ "sheprd-memory",
  "sheprd-remote-control",
  "sheprd-tmux",
+ "sheprd-traces",
  "sheprd-usage",
  "sysinfo 0.39.6",
  "tempfile",
@@ -12291,6 +12324,22 @@ dependencies = [
  "serde_json",
  "sheprd-protocol",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sheprd-bots"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.38",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sheprd-memory",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.3+spec-1.1.0",
+ "uuid",
 ]
 
 [[package]]
@@ -12398,6 +12447,28 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "sheprd-daemon"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sheprd-backend",
+ "sheprd-chat-protocol",
+ "sheprd-client",
+ "sheprd-session",
+ "sheprd-terminal",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+ "windows-registry 0.100.0",
+ "windows-result 0.100.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12536,12 +12607,14 @@ dependencies = [
  "sheprd-announcements",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-commands",
  "sheprd-control-protocol",
  "sheprd-core-client",
  "sheprd-credentials",
+ "sheprd-daemon",
  "sheprd-demo",
  "sheprd-diagnostics",
  "sheprd-github",
@@ -12693,6 +12766,7 @@ version = "0.1.0"
 dependencies = [
  "rusqlite",
  "serde",
+ "serde_json",
  "sheprd-client",
  "tempfile",
  "thiserror 2.0.21",
@@ -12739,6 +12813,7 @@ dependencies = [
  "sheprd-backend",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-daemon",
  "sheprd-i18n",
  "sheprd-session",
  "tempfile",
@@ -12843,6 +12918,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "snow",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -12874,6 +12950,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
@@ -12968,10 +13045,12 @@ dependencies = [
  "sheprd-apns",
  "sheprd-automation",
  "sheprd-backend",
+ "sheprd-bots",
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
  "sheprd-credentials",
+ "sheprd-daemon",
  "sheprd-github",
  "sheprd-library",
  "sheprd-mcp",
@@ -13156,6 +13235,7 @@ dependencies = [
  "tokio",
  "web-time",
  "x25519-dalek 3.0.0",
+ "zeroize",
 ]
 
 [[package]]

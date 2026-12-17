@@ -123,6 +123,81 @@ impl ChangeCounts {
     }
 }
 
+/// How workspaces from multiple hosts are grouped in the sidebar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MergeHosts {
+    /// Separate top-level section per host (`false` or `"by-host"`).
+    ByHost,
+    /// Unified projects with foldable host/backend sub-groups (`true` or `"merged"`).
+    #[default]
+    Merged,
+    /// Unified projects listing every worktree directly with host headings hidden (`"hide-host"`).
+    HideHost,
+}
+
+impl MergeHosts {
+    pub(crate) const fn is_merged(self) -> bool {
+        !matches!(self, Self::ByHost)
+    }
+
+    pub(crate) const fn hides_host(self) -> bool {
+        matches!(self, Self::HideHost)
+    }
+
+    pub(crate) const fn cycle(self) -> Self {
+        match self {
+            Self::ByHost => Self::Merged,
+            Self::Merged => Self::HideHost,
+            Self::HideHost => Self::ByHost,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MergeHosts {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = MergeHosts;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                // i18n: data
+                formatter.write_str("a boolean or \"by-host\", \"merged\", or \"hide-host\"")
+            }
+
+            fn visit_bool<E: serde::de::Error>(
+                self,
+                value: bool,
+            ) -> std::result::Result<MergeHosts, E> {
+                Ok(if value {
+                    MergeHosts::Merged
+                } else {
+                    MergeHosts::ByHost
+                })
+            }
+
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<MergeHosts, E> {
+                match value {
+                    "by-host" => Ok(MergeHosts::ByHost),
+                    "merged" => Ok(MergeHosts::Merged),
+                    "hide-host" => Ok(MergeHosts::HideHost),
+                    other => Err(E::unknown_variant(
+                        other,
+                        &["by-host", "merged", "hide-host"],
+                    )),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 /// Which open folders head a foldable group of the projects opened directly
 /// beneath them on disk.
 #[derive(Clone, Debug, PartialEq)]
@@ -172,9 +247,9 @@ pub struct SidebarStyle {
     pub show_agent_tab_names: bool,
     /// A colour per host, keyed by the host's display name, as `0xRRGGBB`.
     pub hosts: BTreeMap<String, u32>,
-    /// `merge_hosts`: group workspaces by unique project across all visible
-    /// hosts and backends (Herdr 1, Herdr 2, tmux). On unless turned off.
-    pub merge_hosts: bool,
+    /// `merge_hosts`: how workspaces from multiple hosts are grouped (`by-host` /
+    /// `false`, `merged` / `true`, or `hide-host`). Defaults to `Merged`.
+    pub merge_hosts: MergeHosts,
     pub workspace_groups: WorkspaceGroups,
     pub overrides: SidebarOverrides,
     /// `ports_count`: the number of the user's servers on the bar's Ports
@@ -195,7 +270,7 @@ impl Default for SidebarStyle {
             device_footer: DeviceFooter::default(),
             show_agent_tab_names: false,
             hosts: BTreeMap::new(),
-            merge_hosts: true,
+            merge_hosts: MergeHosts::default(),
             workspace_groups: WorkspaceGroups::default(),
             overrides: SidebarOverrides::default(),
             select: SelectMode::default(),
@@ -230,7 +305,7 @@ pub(super) struct SidebarSettings {
     pub(super) change_counts: ChangeCounts,
     pub(super) coordinator_suffix: Option<String>,
     pub(super) hosts: BTreeMap<String, String>,
-    pub(super) merge_hosts: Option<bool>,
+    pub(super) merge_hosts: Option<MergeHosts>,
     pub(super) workspace_groups: Vec<String>,
     pub(super) auto_workspace_groups: Option<bool>,
     pub(super) activity_bar: Option<bool>,
@@ -268,7 +343,7 @@ impl SidebarSettings {
             device_footer: self.device_footer,
             show_agent_tab_names: self.show_agent_tab_names,
             hosts,
-            merge_hosts: self.merge_hosts.unwrap_or(true),
+            merge_hosts: self.merge_hosts.unwrap_or_default(),
             workspace_groups: WorkspaceGroups {
                 roots: self
                     .workspace_groups

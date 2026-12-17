@@ -150,9 +150,12 @@ impl SheprdWindow {
             .filter_map(|(index, live)| live.snapshot.as_deref().map(|snapshot| (index, snapshot)))
     }
 
-    /// The workspace rows the sidebar shows: a folded group or host hides
-    /// its rows here too.
+    /// The workspace rows the sidebar shows: a folded group, sub-group, or host
+    /// hides its rows here too.
     pub(crate) fn sidebar_workspaces(&self, cx: &App) -> Vec<WorkspaceRow> {
+        if self.uses_merged_sidebar() {
+            return self.merged_sidebar_workspaces(cx);
+        }
         let multi = self.endpoints.len() > 1;
         self.listed_lives()
             .map(|(index, _)| index)
@@ -207,14 +210,22 @@ impl SheprdWindow {
             .collect()
     }
 
+    /// Whether the drawn Spaces list renders the unified merged-hosts tree
+    /// instead of per-host sections.
+    pub(super) fn uses_merged_sidebar(&self) -> bool {
+        self.sidebar_mode() != super::rail::SidebarMode::Rail
+            && self.config.layout.mode.lists_workspaces()
+            && self.endpoints.len() > 1
+            && self.merge_hosts_active()
+    }
+
     /// Whether the drawn Spaces list folds dormant worktrees behind an
     /// "N older" row: the expanded per-host list does; the compact rail, the
     /// merged-hosts list, and the Devices layout do not.
     pub(super) fn folds_older_rows(&self) -> bool {
-        let merged = self.endpoints.len() > 1 && self.merge_hosts_active();
         self.sidebar_mode() != super::rail::SidebarMode::Rail
             && self.config.layout.mode.lists_workspaces()
-            && !merged
+            && !self.uses_merged_sidebar()
     }
 
     /// The agents the panel paints, by host index, in its order: every

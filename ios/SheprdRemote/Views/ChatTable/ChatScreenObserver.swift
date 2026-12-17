@@ -23,6 +23,7 @@ final class ChatScreenObserver {
         let commands: [SlashCommand]
         let hasModel: Bool
         let nextStep: NextStep.Offer?
+        let railEntry: EntryId?
     }
 
     private(set) var hasTranscript = false
@@ -39,6 +40,7 @@ final class ChatScreenObserver {
     private(set) var activeQuestion: Permission?
     private(set) var auth: AuthPrompt?
     private(set) var workspacePill: WorkspacePill?
+    private(set) var recommendations: NextStep.Recommendations?
     /// The pull request of the branch the workspace has out, with the
     /// state the computer's badge gives it.
     private(set) var branchPullRequest: Home.PullRequest?
@@ -105,6 +107,7 @@ final class ChatScreenObserver {
 
     private struct Snapshot {
         var workspacePill: WorkspacePill?
+        var recommendations: NextStep.Recommendations?
         var branchPullRequest: Home.PullRequest?
         var computer: Computer?
         var terminal: TerminalItem?
@@ -163,6 +166,7 @@ final class ChatScreenObserver {
             }
             return Snapshot(
                 workspacePill: (item?.workspace ?? term?.workspace).map { WorkspacePill(id: $0.id, label: $0.label) },
+                recommendations: item?.chat.recommendations,
                 branchPullRequest: (item?.workspace ?? term?.workspace)?.pullRequest,
                 computer: item?.computer ?? term?.computer,
                 terminal: term,
@@ -191,6 +195,7 @@ final class ChatScreenObserver {
         }
 
         if workspacePill != snap.workspacePill { workspacePill = snap.workspacePill }
+        if recommendations != snap.recommendations { recommendations = snap.recommendations }
         if branchPullRequest != snap.branchPullRequest { branchPullRequest = snap.branchPullRequest }
         if computer?.device != snap.computer?.device || computer?.name != snap.computer?.name {
             computer = snap.computer
@@ -269,7 +274,8 @@ final class ChatScreenObserver {
             isWorking: live.status == .working,
             commands: live.commands,
             hasModel: live.options.contains { $0.category == .model },
-            nextStep: NextStep.offer(in: live)
+            nextStep: NextStep.offer(in: live),
+            railEntry: snap.recommendations.flatMap { NextStep.offer(in: live, live: $0)?.entry }
         )
         // A terminal agent's composer types into its terminal: no credit.
         if snap.terminal == nil { credit.update(ChatCreditTrigger(live)) }

@@ -38,21 +38,8 @@ impl SettingsWindow {
         let merged = self.config.remove_merged_worktrees;
         let auto_pull = self.config.auto_pull;
         let auto_update = self.config.updates.auto_update;
+        let auto_update_clis = self.config.updates.auto_update_clis;
         let beta = self.config.updates.channel == UpdateChannel::Beta;
-        let installed = AgentSkill::choice(cx) == Some(Choice::Installed);
-        let (skill_id, skill_label, choice) = if installed {
-            (
-                "general-browser-skill-remove",
-                fl!("settings-general-browser-skill-remove"),
-                Choice::Declined,
-            )
-        } else {
-            (
-                "general-browser-skill-install",
-                fl!("settings-general-browser-skill-install"),
-                Choice::Installed,
-            )
-        };
         let has_extra_window_rows = crate::menus::IN_WINDOW || cfg!(target_os = "linux");
         let interface_card = ui::card(theme)
             .child(self.language_row(cx))
@@ -221,24 +208,6 @@ impl SettingsWindow {
                 )),
             );
 
-        let skill_card = ui::card(theme).child(
-            ui::row(
-                theme,
-                "general-browser-skill",
-                fl!("settings-general-browser-skill"),
-            )
-            .description(if installed {
-                fl!("settings-general-browser-skill-description")
-            } else {
-                fl!("settings-general-browser-skill-missing")
-            })
-            .last()
-            .control(
-                ui::button(theme, skill_id, skill_label, true)
-                    .on_click(cx.listener(move |this, _, _, cx| this.save_skill(choice, cx))),
-            ),
-        );
-
         let updates_card = ui::card(theme)
             .child(
                 ui::row(
@@ -251,6 +220,20 @@ impl SettingsWindow {
                     "general-auto-update-toggle",
                     auto_update,
                     Preference::AutoUpdate(!auto_update),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "general-auto-update-clis",
+                    fl!("settings-general-auto-update-clis"),
+                )
+                .description(fl!("settings-general-auto-update-clis-description"))
+                .switch(self.preference_toggle(
+                    "general-auto-update-clis-toggle",
+                    auto_update_clis,
+                    Preference::AutoUpdateClis(!auto_update_clis),
                     cx,
                 )),
             )
@@ -295,12 +278,6 @@ impl SettingsWindow {
                 None,
             ))
             .child(worktrees_card)
-            .child(ui::section(
-                theme,
-                &fl!("settings-general-section-browser-skill"),
-                None,
-            ))
-            .child(skill_card)
             .children(self.startup_rows(cx))
             .child(ui::section(
                 theme,

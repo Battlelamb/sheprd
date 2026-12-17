@@ -94,7 +94,8 @@ struct NewChatSheet: View {
         let request = NewChatRequest(
             agent: agent,
             prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-            start: model.startChoice(for: title).start
+            start: model.startChoice(for: title).start,
+            origin: .phoneApp(shortcuts: model.shortcuts.hints)
         )
         let (device, workspace) = (device, workspace)
         creating = true

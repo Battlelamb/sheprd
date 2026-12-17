@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/embed-resource", "crates/sheprd-*"]
 # Plain workspace builds omit opt-in adapters (tmux, rex).
-default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-announcements", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-review", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-machine-protocol", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
+default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-announcements", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-bots", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-daemon", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-review", "crates/sheprd-launcher", "crates/sheprd-library", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-machine-protocol", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
 resolver = "2"
 
 [workspace.package]
@@ -11,7 +11,7 @@ rust-version = "1.100"
 # Cargo metadata only. Releases carry a derived calendar version YYYYMMDD.COUNTER
 # that CI embeds as HERDR_RELEASE_VERSION; this value never reaches the UI.
 version = "0.1.0"
-# Workspace crates are not published to crates.io; they build this application.
+# Application crates stay private. Independently versioned sheprd-relay opts in.
 publish = false
 
 [workspace.lints.rust]
@@ -110,6 +110,7 @@ webkit2gtk           = "=2.0.1"
 # Reports only by default; the daemon turns on the Luau engine.
 sheprd-automation     = { default-features = false, path = "crates/sheprd-automation" }
 sheprd-backend        = { path = "crates/sheprd-backend" }
+sheprd-bots           = { path = "crates/sheprd-bots" }
 sheprd-announcements  = { path = "crates/sheprd-announcements" }
 sheprd-apns           = { path = "crates/sheprd-apns" }
 sheprd-chat-protocol  = { path = "crates/sheprd-chat-protocol" }
@@ -118,6 +119,7 @@ sheprd-commands       = { path = "crates/sheprd-commands" }
 sheprd-control-protocol = { path = "crates/sheprd-control-protocol" }
 sheprd-core-client    = { path = "crates/sheprd-core-client" }
 sheprd-credentials    = { path = "crates/sheprd-credentials" }
+sheprd-daemon         = { path = "crates/sheprd-daemon" }
 sheprd-demo           = { path = "crates/sheprd-demo" }
 sheprd-diagnostics    = { path = "crates/sheprd-diagnostics" }
 sheprd-github         = { path = "crates/sheprd-github" }
@@ -166,8 +168,8 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # GPUI `view` on the desktop, its SVG export on phones through
 # `sheprd-fleet-ffi`); both are pinned to the same Moonframe revision (includes `split-tree` & Cmd-drag
 # pane rearrangement from PR #362).
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "9cc175191a11b0b2d3af6bed52945f2843f8d4c1" }
-moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "9cc175191a11b0b2d3af6bed52945f2843f8d4c1" }
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "1cffc75e4d58252e5759de72e1b67ff15a71eeca" }
+moonframe-diagram    = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "1cffc75e4d58252e5759de72e1b67ff15a71eeca" }
 # Helix's fzf-style scorer behind the command palette.
 nucleo-matcher       = "0.3.1"
 # Bonjour browsing for SSH hosts in the Add Device dialog; it runs its own

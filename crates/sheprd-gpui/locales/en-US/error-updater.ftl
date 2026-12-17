@@ -65,6 +65,7 @@ error-updater-current-version = Current build has no valid release version
 error-updater-release-version = Invalid release version
 error-updater-missing-signed-metadata = Release is missing signed update metadata
 error-updater-missing-package-metadata = This release has no signed Linux package metadata. Install it from Manual Releases, or check for a newer release
+error-updater-pacman-managed = Update Sheprd through your package manager. On Omarchy, run omarchy update.
 error-updater-unknown-package = No supported package manager owns this executable. Install a release .deb, .rpm, or Arch package, or use a standalone copy under HOME
 error-updater-package-changed = The installed package changed while the update was being prepared. Check for updates again
 error-updater-missing-policy-kit = Installing packages requires /usr/bin/pkexec and a running desktop PolicyKit authentication agent

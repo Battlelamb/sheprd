@@ -111,6 +111,26 @@ fn a_chat_gets_its_prompt_spend_hour_and_factors() {
 }
 
 #[test]
+fn a_chat_gets_the_last_day_by_clock_hour() {
+    let now = 500 * HOUR;
+    let credit = credit(&chat("opus", "high"), &learned(now), "").unwrap();
+    let day = credit.day.unwrap();
+    assert_eq!(day.hours.len(), 24);
+    let running = day.hours[23].start;
+    assert!(
+        running <= now && now - running < HOUR,
+        "the running hour is last"
+    );
+    let previous = &day.hours[22];
+    assert!(
+        previous.used > 0. && previous.amount.ends_with('%'),
+        "{day:?}"
+    );
+    assert_eq!(day.hours[0].amount, "0%");
+    assert!(day.total.ends_with('%'));
+}
+
+#[test]
 fn a_light_draft_suggests_a_lighter_model_and_deep_work_a_stronger_one() {
     let estimate = learned(500 * HOUR);
     let light = suggestion(

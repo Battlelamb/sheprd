@@ -1,0 +1,46 @@
+/*
+ * Lemmas that hold in every mode. Included by tunnel_v2.spthy.
+ */
+
+// The listener's three states come in order, and it sends nothing before it
+// is established: "unconfirmed grants nothing" as a property of the rules.
+lemma listener_states_in_order:
+  "(All ctx hash kd kl #i. ListenerEstablished(ctx, hash, kd, kl) @ i
+      ==> Ex #j. ListenerAnswered(ctx, hash, kd, kl) @ j & #j < #i)
+ & (All hash kl d #i. ListenerSent(hash, kl, d) @ i
+      ==> Ex ctx kd #j. ListenerEstablished(ctx, hash, kd, kl) @ j & #j < #i)
+ & (All hash kd d #i. ListenerReceived(hash, kd, d) @ i
+      ==> Ex ctx kl #j. ListenerEstablished(ctx, hash, kd, kl) @ j & #j < #i)"
+
+// A handshake state yields one channel (spec section 5, "use once"), and no
+// two handshakes share a hash. Marked [reuse]: it is the injective half of
+// the dialer authentication lemmas.
+lemma listener_established_once [reuse]:
+  "All c1 c2 hash kd1 kl1 kd2 kl2 #i #j.
+      ListenerEstablished(c1, hash, kd1, kl1) @ i
+    & ListenerEstablished(c2, hash, kd2, kl2) @ j
+    ==> #i = #j"
+
+// Binding (spec 1.1, last row), with no assumption on any key: a dialer and
+// a listener that derive the same k_d agree on the mode, the route, the
+// purpose, both identities, the handshake hash and k_l. It holds whatever
+// the adversary has revealed or broken.
+lemma binding_same_key_same_context:
+  "All c1 c2 h1 h2 kd kl1 kl2 #i #j.
+      DialerDone(c1, h1, kd, kl1) @ i
+    & ListenerAnswered(c2, h2, kd, kl2) @ j
+    ==> c1 = c2 & h1 = h2 & kl1 = kl2"
+
+// Record integrity, relative to the key: a data record the listener opens
+// was sealed by the dialer that holds the same k_d, unless the adversary
+// knows k_d. With a key secrecy lemma this gives integrity of records.
+// (KU, not K: the adversary may know the key without ever sending it.)
+lemma record_integrity_to_listener:
+  "All hash kd d #i. ListenerReceived(hash, kd, d) @ i
+    ==> (Ex #j. DialerSent(hash, kd, d) @ j & #j < #i)
+      | (Ex #k. KU(kd) @ k & #k < #i)"
+
+lemma record_integrity_to_dialer:
+  "All hash kl d #i. DialerReceived(hash, kl, d) @ i
+    ==> (Ex #j. ListenerSent(hash, kl, d) @ j & #j < #i)
+      | (Ex #k. KU(kl) @ k & #k < #i)"

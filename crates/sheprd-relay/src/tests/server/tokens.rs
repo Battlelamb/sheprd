@@ -16,6 +16,30 @@ fn file(tokens: &[&str]) -> String {
 }
 
 #[test]
+fn stale_listen_credentials_do_not_ban_neighbours() {
+    let hub = Arc::new(Hub::new(
+        Limits {
+            listens_per_minute: 120,
+            ..Limits::default()
+        },
+        Access::tokens(ALICE).unwrap(),
+    ));
+    let address = "203.0.113.12".parse().unwrap();
+    for _ in 0..10 {
+        let result = crate::broker::listen(
+            &hub,
+            address,
+            BOB.as_bytes(),
+            &public(&phone()),
+            &[0; 64],
+            b"test",
+        );
+        assert!(matches!(result, Err(Status::Forbidden)));
+    }
+    assert!(!hub.is_banned(address));
+}
+
+#[test]
 fn each_token_in_the_file_admits_and_others_do_not() {
     let access = Access::tokens(&file(&[ALICE, BOB])).unwrap();
     assert!(access.requires_token());
@@ -48,6 +72,18 @@ fn a_short_token_or_an_empty_file_refuses_the_whole_file() {
     // A bad reload keeps the tokens already loaded.
     assert!(access.replace("short").is_err());
     assert!(access.admit(Some(ALICE.as_bytes())).is_some());
+}
+
+#[tokio::test]
+async fn revoked_websocket_listener_gets_refused_not_replaced() {
+    let (address, hub) = start(&Options {
+        listen_token: Some(ALICE.into()),
+        ..options(Limits::default())
+    })
+    .await;
+    let (mut listener, _) = listen(address, &signing_key(166), Some(ALICE)).await;
+    hub.keep_tokens(&hub.access.replace(BOB).unwrap());
+    assert_eq!(close_code(&mut listener).await, Some(socket::code::REFUSED));
 }
 
 #[tokio::test]
@@ -129,7 +165,7 @@ async fn emptying_the_file_closes_every_token_listener() {
 }
 
 #[tokio::test]
-async fn deleting_the_token_file_revokes_everyone_until_it_returns() {
+async fn transient_token_file_errors_keep_listeners() {
     use crate::serve::reload_token_file;
     let directory =
         std::env::temp_dir().join(format!("sheprd-relay-tokens-{}", std::process::id()));
@@ -147,16 +183,21 @@ async fn deleting_the_token_file_revokes_everyone_until_it_returns() {
     let route = RouteId::of(signing_key(166).verifying_key());
     let mut listener = hub.register_with(route, address, alice).unwrap();
 
-    // Deleted: the listener closes and the token is refused.
     std::fs::remove_file(&path).unwrap();
     reload_token_file(&hub, &path, &mut last);
-    let closed = tokio::time::timeout(Duration::from_secs(1), listener.incoming.recv()).await;
-    assert!(matches!(closed, Ok(None)));
-    assert!(hub.access.admit(Some(ALICE.as_bytes())).is_none());
+    std::fs::write(&path, "").unwrap();
+    reload_token_file(&hub, &path, &mut last);
+    assert!(!listener.incoming.is_closed());
+    assert!(hub.access.admit(Some(ALICE.as_bytes())).is_some());
 
     // Back: its tokens work again.
     std::fs::write(&path, file(&[BOB])).unwrap();
     reload_token_file(&hub, &path, &mut last);
+    assert!(listener.incoming.recv().await.is_none());
+    assert!(matches!(
+        listener.removed.try_recv(),
+        Ok(crate::hub::Removal::Revoked)
+    ));
     let bob = hub.access.admit(Some(BOB.as_bytes())).unwrap();
     assert!(hub.register_with(route, address, bob).is_ok());
     assert!(hub.access.admit(Some(ALICE.as_bytes())).is_none());

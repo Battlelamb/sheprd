@@ -285,6 +285,10 @@ impl SheprdWindow {
                 return;
             }
             WorkspaceAction::DeleteWorktree => {
+                let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+                if self.kept_removal_pending(&scope, &id) {
+                    return;
+                }
                 let Some(deletion) = self
                     .menu
                     .deletion
@@ -306,13 +310,13 @@ impl SheprdWindow {
                     }
                     Some((launch, config))
                 });
-                let Some((launch, config)) = archive else {
-                    self.remove_kept_worktree(cx);
-                    return;
-                };
-                if let Err(error) = self.start_archive_script(launch, config, cx) {
-                    self.menu.error = Some(error.localize());
-                    cx.notify();
+                if let Some((launch, config)) = archive {
+                    if let Err(error) = self.start_archive_script(launch, config, cx) {
+                        self.menu.error = Some(error.localize());
+                        cx.notify();
+                        return;
+                    }
+                } else if !self.remove_kept_worktree(cx) {
                     return;
                 }
             }

@@ -29,7 +29,7 @@ final class Fleet {
     @ObservationIgnored var favoriteWaiters: [PaneKey: [(UInt64, CheckedContinuation<Void, Error>)]] = [:]
     private var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
-    private var chats: [PaneKey: ChatStore] = [:]
+    var chats: [PaneKey: ChatStore] = [:]
     @ObservationIgnored private var seededQuestions: [PaneKey: Permission] = [:]
     private var terms: [PaneKey: TermStore] = [:]
     /// How many views show each chat or terminal: iPad windows can show

@@ -10,9 +10,10 @@ use std::sync::{
 
 #[derive(Clone, Copy)]
 pub(in crate::menu) struct Installed {
-    pub(super) core: Option<bool>,
-    pub(super) t3: bool,
-    pub(super) tmux: bool,
+    pub(in crate::menu) core: Option<bool>,
+    pub(in crate::menu) sheprd: bool,
+    pub(in crate::menu) t3: bool,
+    pub(in crate::menu) tmux: bool,
 }
 
 impl Installed {
@@ -20,32 +21,45 @@ impl Installed {
         if host.is_local() {
             return Some(Self {
                 core: Some(crate::bundled::locate(sheprd_core_client::PROGRAM).is_some()),
+                sheprd: crate::bundled::locate(crate::bundled::SHEPRD_ACP).is_some(),
                 t3: sheprd_client::local_path::home_dir()
                     .is_some_and(|home| home.join(".sheprd-t3-token").is_file()),
                 tmux: cfg!(feature = "tmux") && host.has_local("tmux"),
             });
         }
-        // Use the bridge's search paths, including the remote app bundle.
-        // Only the existence of the pairing file crosses the connection.
-        let script = format!(
-            r#"set +u
-{}
-if [ -n "$herdr_core" ]; then echo core; fi
-if [ -f "$HOME/.sheprd-t3-token" ]; then echo t3; fi
-if command -v tmux >/dev/null 2>&1; then echo tmux; fi
-"#,
-            sheprd_client::core_bridge::locate_script()
-        );
+        // Use the bridge's and chat program's search paths, including the
+        // remote app bundle. Strictly read-only: never starts a daemon.
+        let script = remote_probe_script();
         let output = host
             .capture_within(&script, std::time::Duration::from_secs(5), cancelled)
             .ok()?;
-        let lines = String::from_utf8_lossy(&output);
-        let has = |name: &str| lines.lines().any(|line| line == name);
-        Some(Self {
-            core: Some(has("core")),
-            t3: has("t3"),
-            tmux: has("tmux"),
-        })
+        Some(parse_remote_probe(&output))
+    }
+}
+
+pub(in crate::menu) fn remote_probe_script() -> String {
+    format!(
+        r#"set +u
+{}
+{}
+if [ -n "$herdr_core" ]; then echo core; fi
+if [ -n "$sheprd_acp" ]; then echo sheprd; fi
+if [ -f "$HOME/.sheprd-t3-token" ]; then echo t3; fi
+if command -v tmux >/dev/null 2>&1; then echo tmux; fi
+"#,
+        sheprd_client::core_bridge::locate_script(),
+        crate::chat::remote_sheprd_acp_locate_script(),
+    )
+}
+
+pub(in crate::menu) fn parse_remote_probe(output: &[u8]) -> Installed {
+    let lines = String::from_utf8_lossy(output);
+    let has = |name: &str| lines.lines().any(|line| line == name);
+    Installed {
+        core: Some(has("core")),
+        sheprd: has("sheprd"),
+        t3: has("t3"),
+        tmux: has("tmux"),
     }
 }
 
@@ -55,14 +69,24 @@ pub(in crate::menu) struct Probe {
     found: Option<Installed>,
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(test)]
 impl Probe {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(in crate::menu) fn fixture(target: ConnectTarget, core: bool) -> Self {
+        Self::fixture_with_sheprd(target, core, false)
+    }
+
+    pub(in crate::menu) fn fixture_with_sheprd(
+        target: ConnectTarget,
+        core: bool,
+        sheprd: bool,
+    ) -> Self {
         Self {
             target,
             cancelled: Arc::default(),
             found: Some(Installed {
                 core: Some(core),
+                sheprd,
                 t3: false,
                 tmux: false,
             }),
@@ -150,6 +174,7 @@ impl SheprdWindow {
                         // A failed check leaves Herdr to the connection state.
                         probe.found = Some(found.unwrap_or(Installed {
                             core: None,
+                            sheprd: false,
                             t3: false,
                             tmux: false,
                         }));

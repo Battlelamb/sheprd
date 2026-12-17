@@ -303,7 +303,8 @@ struct PullRequestCheckOutForm: View {
             session: checkout.session,
             title: name,
             source: source,
-            opens: opens == .shell ? .shell : nil
+            opens: opens == .shell ? .shell : nil,
+            origin: .phoneApp(shortcuts: model.shortcuts.hints)
         )
         creating = true
         problem = nil

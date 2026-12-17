@@ -144,6 +144,8 @@ pub(crate) struct MenuState {
     pub(crate) opened_without_user_gesture: bool,
     pub(super) selected: Option<usize>,
     pub(super) workspace_selected: Option<WorkspaceMenuAction>,
+    /// A rename started from the tile stays at the popover's anchor.
+    pub(super) inline_rename: bool,
     pub(super) git_selected: Option<git::Row>,
     pub(super) git_create_target: Option<git::CreateTarget>,
     /// The merge dialog's method, and the pull request (with its head) it
@@ -240,6 +242,7 @@ pub(crate) struct MenuState {
 }
 
 pub(super) struct Deletion {
+    pub(super) local_folders: Option<crate::shared_checkout::LocalFolders>,
     pub(super) pending: Option<String>,
     pub(super) path: Option<String>,
     /// The repository's main checkout, for the archive script's environment.
@@ -255,6 +258,7 @@ impl Deletion {
     pub(super) fn new(pending: Option<String>, force: bool) -> Self {
         Self {
             pending,
+            local_folders: None,
             path: None,
             root: None,
             force,
@@ -305,6 +309,35 @@ impl Removal {
             && self.endpoint == endpoint
             && self.boot_id == boot_id
             && self.workspace == workspace
+    }
+}
+
+/// A kept linked checkout's removal, retained after the delete dialog closes.
+/// It drives sidebar progress, prevents duplicate submissions if the dialog
+/// reopens, and remembers a dirty refusal so reopening offers force removal.
+pub(crate) struct KeptRemoval {
+    pub(super) scope: crate::browser::Scope,
+    pub(super) workspace: String,
+    /// The request id while Git runs, or `None` once a dirty refusal is kept
+    /// for a force confirmation.
+    pub(super) pending: Option<String>,
+    /// Set once Git refused the checkout as dirty.
+    pub(super) force: bool,
+    /// When the removal started, for the dialog's elapsed time if reopened.
+    pub(super) started: std::time::Instant,
+}
+
+impl KeptRemoval {
+    pub(crate) fn matches(&self, scope: &crate::browser::Scope, workspace: &str) -> bool {
+        self.scope == *scope && self.workspace == workspace
+    }
+
+    pub(crate) fn pending_for(&self, scope: &crate::browser::Scope, workspace: &str) -> bool {
+        self.pending.is_some() && self.matches(scope, workspace)
+    }
+
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
+        self.started.elapsed()
     }
 }
 
@@ -450,6 +483,7 @@ impl MenuState {
             opened_without_user_gesture: false,
             selected: None,
             workspace_selected: None,
+            inline_rename: false,
             git_selected: None,
             git_create_target: None,
             merge_method: None,
@@ -588,6 +622,7 @@ impl MenuState {
         self.shortcut_editor = None;
         self.selected = None;
         self.workspace_selected = None;
+        self.inline_rename = false;
         self.git_selected = None;
         self.git_create_target = None;
         self.opened_without_user_gesture = false;

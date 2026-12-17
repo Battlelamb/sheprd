@@ -46,7 +46,7 @@ struct Place<'a> {
     /// The status its dot shows: a folded group's most urgent, when the
     /// config shows statuses inline, as the window's own row does.
     status: sheprd_client::protocol::AgentStatus,
-    /// The main checkout it shares with another workspace, if it does.
+    /// The checkout it shares with another workspace, if it does.
     shared: Option<SharedMark>,
 }
 
@@ -257,7 +257,13 @@ impl SheprdWindow {
                 });
             }
         }
-        let resolved = resolve_merged_projects(&flat_entries);
+        let mut resolved = resolve_merged_projects(&flat_entries);
+        if self.merge_hosts_hides_host() {
+            for meta in &mut resolved {
+                meta.show_host = false;
+                meta.show_backend = false;
+            }
+        }
 
         let none = HashSet::new();
         let mut rows = Vec::with_capacity(resolved.len());
@@ -500,7 +506,7 @@ impl SheprdWindow {
             "repo_tile": tile,
             "repo_key": tree.map(|tree| tree.key.clone()),
             "teleported": badge.as_ref().is_some_and(|badge| badge.teleported),
-            // On a main checkout another workspace shares: `checkout`, or
+            // On a checkout another workspace shares: `checkout`, or
             // `contended` while agents work in both, with the other's name.
             "shared_checkout": place.shared.as_ref().map(|shared| shared.sharing.name()),
             "shared_with": place.shared.as_ref().map(|shared| shared.partner.as_str()),
@@ -511,12 +517,8 @@ impl SheprdWindow {
             map.insert("backend_label".into(), json!(meta.backend.short_label()));
             map.insert("project_id".into(), json!(meta.project_id));
             map.insert("project_name".into(), json!(meta.project_name));
-            if meta.show_host {
-                map.insert("show_host".into(), json!(true));
-            }
-            if meta.show_backend {
-                map.insert("show_backend".into(), json!(true));
-            }
+            map.insert("show_host".into(), json!(meta.show_host));
+            map.insert("show_backend".into(), json!(meta.show_backend));
             if meta.host_count > 1 {
                 map.insert("host_count".into(), json!(meta.host_count));
             }

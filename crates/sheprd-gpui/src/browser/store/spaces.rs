@@ -176,14 +176,18 @@ impl Store {
             .filter(|workspace| !super::is_herdr_app(&workspace.id))
     }
 
-    /// What `scope`'s document held when last read; empty when the app
+    /// What `key`'s document held when last read; empty when the app
     /// never read it.
-    pub(crate) fn synced(&self, scope: &Scope) -> Option<&Synced> {
-        self.synced.get(scope.as_str())
+    pub(crate) fn synced_key(&self, key: &str) -> Option<&Synced> {
+        self.synced.get(key)
     }
 
+    #[cfg(test)]
     pub(crate) fn set_synced(&mut self, scope: &Scope, synced: Option<Synced>) {
-        let key = scope.as_str();
+        self.set_synced_key(scope.as_str(), synced);
+    }
+
+    pub(crate) fn set_synced_key(&mut self, key: &str, synced: Option<Synced>) {
         if self.synced.get(key) == synced.as_ref() {
             return;
         }

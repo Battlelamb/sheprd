@@ -17,9 +17,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Home
@@ -74,6 +76,7 @@ import org.sheprd.remote.ui.chat.CreditFactorPill
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.chat.NextStepSuggestions
 import org.sheprd.model.NextSuggestion
+import org.sheprd.remote.ui.chat.PinnedPromptCard
 import org.sheprd.remote.ui.chat.PromptPanel
 import org.sheprd.remote.ui.chat.PromptTitle
 import org.sheprd.remote.ui.design.AccountButton
@@ -499,10 +502,19 @@ internal fun SurfacesPage() {
             iconLabel = "Critical",
         )
     }
-    CatalogSection("Prompt title · a chat named after its latest prompt") {
+    CatalogSection("Prompt title · sticky bar and prompt panel") {
         var open by remember { mutableStateOf(true) }
         var favorite by remember { mutableStateOf(false) }
-        PromptTitle("Fix the widget refresh and open a pull request once…", open, onToggle = { open = !open })
+        PinnedPromptCard(
+            text = "Fix the widget refresh and open a pull request once the tests pass.\nKeep the timeline when the app is in the background.",
+            onReveal = {},
+        )
+        PromptTitle(
+            "Fix the widget refresh and open a pull request once…",
+            open,
+            onToggle = { open = !open },
+            subtitle = "Claude · Opus 5.5 · Default",
+        )
         if (open) {
             PromptPanel(
                 prompt = "Fix the widget refresh and open a pull request once the tests pass. Keep the timeline when the app is in the background.",
@@ -515,6 +527,8 @@ internal fun SurfacesPage() {
         }
     }
     CatalogSection("Toasts") {
+        Toast("Pulled main", ToastLead.Glyph(Icons.Rounded.AccountTree, Tokens.Status.idle.current), detail = "herdr-gpui", compact = true)
+        Toast("Copied to clipboard", ToastLead.Glyph(Icons.Rounded.Check, Tokens.Status.done.current), compact = true)
         Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")
         Toast("Creating relay-fix", ToastLead.Progress, detail = "Git is checking out files · 3 s", progress = 0.4f)
         Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})

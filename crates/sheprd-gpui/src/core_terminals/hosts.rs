@@ -118,6 +118,47 @@ impl CoreTerminals {
         self.hub_of(host)?.backend()
     }
 
+    pub(super) fn sheprd_backend_of(
+        &self,
+        host: &Host,
+    ) -> Option<&sheprd_daemon::client::SheprdBackend> {
+        self.sheprd_hub.backend(host)
+    }
+
+    pub(crate) fn sheprd_connected_on(&self, host: &Host) -> bool {
+        self.sheprd_backend_of(host).is_some()
+    }
+
+    pub(crate) fn sheprd_unavailable(&self, host: &Host) -> bool {
+        self.sheprd_hub.unavailable_error(host).is_some()
+    }
+
+    pub(crate) fn has_sheprd_tab_on(&self, host: &Host) -> bool {
+        self.tabs.values().any(|shown| {
+            shown.host == *host
+                && shown
+                    .panes
+                    .terminals()
+                    .into_iter()
+                    .any(TerminalId::is_sheprd)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sheprd_connected(&self, host: &Host) -> bool {
+        self.sheprd_backend_of(host).is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sheprd_hub_idle(&self) -> bool {
+        self.sheprd_hub.is_all_idle()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sheprd_hub_idle_on(&self, host: &Host) -> bool {
+        self.sheprd_hub.is_idle(host)
+    }
+
     /// Whether `host`'s core is connected now.
     pub(crate) fn answers(&self, host: &Host) -> bool {
         #[cfg(feature = "rex")]
@@ -125,6 +166,7 @@ impl CoreTerminals {
         #[cfg(not(feature = "rex"))]
         let rex = false;
         self.backend_of(host).is_some()
+            || self.sheprd_backend_of(host).is_some()
             || self.infos_of(host).is_some_and(Infos::tmux_available)
             || rex
     }
@@ -133,7 +175,9 @@ impl CoreTerminals {
     /// lost backend's last list may name agents that have since stopped, so
     /// none is reported until it answers again.
     pub(crate) fn reported(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
-        if terminal.is_tmux() {
+        if terminal.is_sheprd() {
+            self.sheprd_backend_of(host)?;
+        } else if terminal.is_tmux() {
             self.infos_of(host)?.tmux_available().then_some(())?;
         } else if terminal.is_rex() {
             #[cfg(feature = "rex")]
@@ -290,9 +334,17 @@ impl CoreTerminals {
 
     /// Every host whose core the window knows of, this computer first.
     pub(super) fn hosts(&self) -> Vec<Host> {
-        std::iter::once(Host::Local)
-            .chain(self.remote.keys().cloned().map(Host::Remote))
-            .collect()
+        let mut out = Vec::with_capacity(1 + self.remote.len());
+        out.push(Host::Local);
+        for scope in self.remote.keys() {
+            out.push(Host::Remote(scope.clone()));
+        }
+        for host in self.sheprd_hub.remote_hosts() {
+            if !out.contains(host) {
+                out.push(host.clone());
+            }
+        }
+        out
     }
 
     /// Uses `hub` for the core of the host `scope` names, as the first ask
@@ -411,9 +463,13 @@ impl CoreTerminals {
         let _ = send.send(super::start::Outcome::unwatched(
             outcome.map_err(Into::into),
         ));
+        let backend = fallback_shell
+            .as_ref()
+            .map_or(crate::config::TerminalBackend::Core, |(b, _)| *b);
         self.starting = Some(super::start::Starting {
             purpose,
             host,
+            backend,
             fallback_shell,
             outcome: receive,
             notify: None,
@@ -465,10 +521,14 @@ impl CoreTerminals {
                 .then(|| self.backend_of(&host).cloned())
                 .flatten()
                 .map(super::provider::Provider::Core);
+            let sheprd = listed
+                .then(|| self.sheprd_backend_of(&host).cloned())
+                .flatten()
+                .map(super::provider::Provider::Sheprd);
             let tmux = poll_tmux.then(|| self.tmux_on(&host, 0)).flatten();
             let has_tmux = tmux.is_some();
             if let Some(infos) = self.infos_of_mut(&host) {
-                changed |= infos.poll(core, tmux, now);
+                changed |= infos.poll(core, tmux, sheprd, now);
                 if !has_tmux {
                     changed |= infos.clear_tmux_available();
                 }
@@ -487,6 +547,7 @@ impl CoreTerminals {
             return;
         };
         self.remote.remove(scope);
+        self.sheprd_hub.forget(host);
         let tabs = &self.tabs;
         self.views
             .retain(|(tab, _), _| tabs.get(tab).is_none_or(|shown| shown.host != *host));
@@ -503,7 +564,11 @@ impl CoreTerminals {
     /// Whether a terminal waits for `host`'s core to connect.
     pub(super) fn waits_on(&self, host: &Host) -> bool {
         self.wanted.iter().any(|wanted| {
-            &wanted.host == host && wanted.backend != crate::config::TerminalBackend::Tmux
+            &wanted.host == host
+                && !matches!(
+                    wanted.backend,
+                    crate::config::TerminalBackend::Tmux | crate::config::TerminalBackend::Sheprd
+                )
         })
     }
 
@@ -571,6 +636,17 @@ impl CoreTerminals {
         if let Some(infos) = self.infos_of_mut(host) {
             infos.expire_tmux_failure_for_test();
         }
+    }
+}
+
+/// Whether a remote connection target has a command transport that can run
+/// `sheprd-acp multiplex` v3.
+pub(crate) fn target_supports_sheprd(target: &ConnectTarget) -> bool {
+    match target {
+        ConnectTarget::Ssh { .. } | ConnectTarget::Wsl { .. } => true,
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud { .. } => true,
+        _ => false,
     }
 }
 
@@ -649,7 +725,18 @@ impl SheprdWindow {
                 hub.connect(super::Start::Join);
             }
         }
+        // A host whose spaces hold Herdr 2 tabs is joined from the start, as
+        // a Herdr 1 host connects, so it shows online with its load before
+        // one of its tabs is opened. A failed join waits its retry.
+        for host in self.saved_core_hosts(cx) {
+            if let Some(hub) = self.core_hub(&host) {
+                hub.connect(super::Start::Join);
+            }
+        }
         let scrollback = self.config.herdr_2_scrollback;
+        if self.poll_sheprd_hub(scrollback, window, cx) {
+            changed = true;
+        }
         for host in self.core_terminals.hosts() {
             let Some(hub) = self.core_terminals.hub_of_mut(&host) else {
                 continue;
@@ -673,7 +760,12 @@ impl SheprdWindow {
                 let (here, others) = std::mem::take(&mut self.core_terminals.wanted)
                     .into_iter()
                     .partition::<VecDeque<_>, _>(|wanted| {
-                    wanted.host == host && wanted.backend != crate::config::TerminalBackend::Tmux
+                    wanted.host == host
+                        && !matches!(
+                            wanted.backend,
+                            crate::config::TerminalBackend::Tmux
+                                | crate::config::TerminalBackend::Sheprd
+                        )
                 });
                 self.core_terminals.wanted = others;
                 for wanted in &here {
@@ -692,6 +784,39 @@ impl SheprdWindow {
         }
     }
 
+    /// The enabled remote hosts with a saved tab of herdr-core terminals,
+    /// whose core the window joins without waiting for that tab to show.
+    pub(super) fn saved_core_hosts(&self, cx: &gpui::App) -> Vec<Host> {
+        let Some(store) = cx.try_global::<crate::browser::Store>() else {
+            return Vec::new();
+        };
+        self.endpoints
+            .iter()
+            .filter(|endpoint| {
+                endpoint.enabled
+                    && !endpoint.suspended()
+                    && endpoint.connection.target.is_remote()
+                    && !matches!(
+                        endpoint.connection.target,
+                        ConnectTarget::Socket(_) | ConnectTarget::Demo { .. }
+                    )
+            })
+            .map(crate::browser::scope)
+            .filter(|scope| {
+                store.in_scope(scope).any(|tab| {
+                    matches!(
+                        &tab.location,
+                        Some(crate::browser::Location::CoreTerminal { panes, .. })
+                            if panes.terminals().iter().any(|terminal| {
+                                !terminal.is_tmux() && !terminal.is_rex() && !terminal.is_sheprd()
+                            })
+                    )
+                })
+            })
+            .map(Host::Remote)
+            .collect()
+    }
+
     /// Marks every Herdr 2 view of `host`, the stand-in shell's included, as
     /// on a link that ended, so each attaches again once the hub has a core.
     fn stale_core_views(&mut self, host: &Host, cx: &mut Context<Self>) {
@@ -699,7 +824,8 @@ impl SheprdWindow {
         let fallback = (*host == Host::Local)
             .then(|| match &terminals.fallback {
                 super::fallback::Fallback::Shown(_, view)
-                    if !view.read(cx).terminal().is_tmux() =>
+                    if !view.read(cx).terminal().is_tmux()
+                        && !view.read(cx).terminal().is_sheprd() =>
                 {
                     Some(view.clone())
                 }
@@ -709,7 +835,9 @@ impl SheprdWindow {
         let views: Vec<_> = terminals
             .views
             .iter()
-            .filter(|((tab, id), _)| terminals.host_of(*tab) == *host && !id.is_tmux())
+            .filter(|((tab, id), _)| {
+                terminals.host_of(*tab) == *host && !id.is_tmux() && !id.is_sheprd()
+            })
             .map(|(_, view)| view.clone())
             .chain(fallback)
             .collect();
@@ -730,7 +858,7 @@ impl SheprdWindow {
     /// Tells the user why a terminal wanted for `purpose` did not start. A
     /// new tab on a host without herdr-core is made by the host's Herdr
     /// instead, as it was before Herdr 2.
-    fn core_unavailable(
+    pub(super) fn core_unavailable(
         &mut self,
         purpose: Purpose,
         error: &Error,
@@ -786,6 +914,26 @@ impl SheprdWindow {
             Flash::warning(fl!("core-terminals-unavailable", reason = reason)),
             cx,
         );
+    }
+
+    /// Seeds a newly created or opened checkout's Git identity on `scope`'s
+    /// host so the first frame groups it under its repository before the
+    /// background checkout probe answers.
+    pub(crate) fn remember_checkout(
+        &mut self,
+        scope: &Scope,
+        cwd: String,
+        identity: sheprd_vcs::git::Identity,
+    ) {
+        let now = Instant::now();
+        if scope.is_local() {
+            self.core_terminals.checkouts.remember(cwd, identity, now);
+            return;
+        }
+        self.core_hub(&Host::Remote(scope.clone()));
+        if let Some(remote) = self.core_terminals.remote.get_mut(scope) {
+            remote.checkouts.remember(cwd, identity, now);
+        }
     }
 
     /// The hub of `host`'s core, made the first time a remote host is asked

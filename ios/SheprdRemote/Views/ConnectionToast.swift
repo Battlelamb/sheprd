@@ -63,7 +63,7 @@ struct ConnectionToast: View {
         case .connecting:
             ToastCapsule(lead: .progress, title: "Connecting to \(Self.list(names))", tap: close)
         case .relayBanned:
-            ToastCapsule(lead: .symbol("nosign", .red), title: "Relay banned your network address", tap: close) {
+            ToastCapsule(lead: .symbol("nosign", Tokens.Tone.attention), title: "Relay banned your network address", tap: close) {
                 Text(Self.list(names))
             }
         case .offline:
@@ -71,7 +71,7 @@ struct ConnectionToast: View {
             let since = named.compactMap(\.offlineSince).min()
             let reason = named.lazy.compactMap { if case let .offline(reason) = $0.presentedStatus { reason } else { nil } }.first ?? ""
             ToastCapsule(
-                lead: .symbol("wifi.slash", .orange),
+                lead: .symbol("wifi.slash", Tokens.Tone.held),
                 title: names.count == 1 ? "\(names[0]) is offline" : "\(names.count) computers are offline",
                 tap: close
             ) {
@@ -79,7 +79,7 @@ struct ConnectionToast: View {
             }
         case .outdated:
             ToastCapsule(
-                lead: .symbol("arrow.up.circle", .orange),
+                lead: .symbol("arrow.up.circle", Tokens.Tone.held),
                 title: names.count == 1 ? "\(names[0]) needs a newer Sheprd" : "\(names.count) computers need a newer Sheprd",
                 tap: close
             ) {
@@ -87,7 +87,7 @@ struct ConnectionToast: View {
             }
         case .revoked:
             ToastCapsule(
-                lead: .symbol("laptopcomputer.slash", .red),
+                lead: .symbol("laptopcomputer.slash", Tokens.Tone.attention),
                 title: "\(Self.list(names)) unpaired this phone",
                 action: SurfaceAction(label: "Pair") { pairing = true },
                 tap: close

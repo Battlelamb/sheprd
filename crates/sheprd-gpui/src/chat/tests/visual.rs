@@ -108,6 +108,7 @@ fn image_entries_and_tool_images_ask_for_visuals() {
 fn an_image_decodes_at_its_pixel_size() {
     let drawn = visual::decode(&png(3, 2)).unwrap();
     assert_eq!((drawn.width, drawn.height), (3., 2.));
+    assert_eq!(drawn.texture.frame_count(), 1);
     let pixels = drawn.texture.as_bytes(0).unwrap();
     // GPUI takes BGRA.
     assert_eq!(&pixels[..4], &[30, 30, 200, 255]);
@@ -115,6 +116,53 @@ fn an_image_decodes_at_its_pixel_size() {
     assert!(matches!(visual::decode(&bad), Err(Error::Decode(_))));
     let odd = Image::new("image/png", "A".to_owned()).unwrap();
     assert!(matches!(visual::decode(&odd), Err(Error::Base64(_))));
+}
+
+#[test]
+fn gif_keeps_composited_frames_delays_and_original_bytes() {
+    use image::Delay;
+
+    // The image crate's GIF encoder always disposes to background and
+    // ignores offsets. This 3x1 GIF89a fixture has no repeat extension.
+    #[rustfmt::skip]
+    const GIF: &[u8] = &[
+        // Screen and global palette (transparent, red, blue, green).
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 3, 0, 1, 0, 0x81, 0, 0,
+        0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 255, 0,
+        // Keep all three red pixels.
+        0x21, 0xf9, 4, 0x04, 4, 0, 0, 0,
+        0x2c, 0, 0, 0, 0, 3, 0, 1, 0, 0, 2, 3, 0x0c, 0xc3, 0x14, 0,
+        // At x=1 draw blue and transparent, then restore the previous canvas.
+        0x21, 0xf9, 4, 0x0d, 12, 0, 0, 0,
+        0x2c, 1, 0, 0, 0, 2, 0, 1, 0, 0, 2, 2, 0x14, 0x51, 0,
+        // Only change the left pixel to green. The center must be red again.
+        0x21, 0xf9, 4, 0x04, 0, 0, 0, 0,
+        0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x5c, 0x01, 0, 0x3b,
+    ];
+    let data = base64::engine::general_purpose::STANDARD.encode(GIF);
+    let drawn = visual::decode(&Image::new("image/gif", data).unwrap()).unwrap();
+    assert_eq!((drawn.width, drawn.height), (3., 1.));
+    assert_eq!(drawn.texture.frame_count(), 3);
+    // GPUI stores BGRA pixels.
+    let red = [0, 0, 255, 255];
+    let blue = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let expected = [[red, red, red], [red, blue, red], [green, red, red]];
+    for (index, pixels) in expected.iter().enumerate() {
+        assert_eq!(
+            drawn.texture.as_bytes(index).unwrap(),
+            pixels.as_flattened()
+        );
+    }
+    for (index, ms) in [40, 120, 100].into_iter().enumerate() {
+        assert_eq!(
+            drawn.texture.delay(index),
+            Delay::from_numer_denom_ms(ms, 1)
+        );
+    }
+    let encoded = drawn.encoded.unwrap();
+    assert_eq!(encoded.extension(), "gif");
+    assert_eq!(encoded.bytes, GIF);
 }
 
 #[test]

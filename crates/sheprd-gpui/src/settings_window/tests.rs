@@ -9,6 +9,7 @@ use std::sync::{
 mod activity_bar_windows;
 mod appearance_messages;
 mod auto_pull;
+mod browser_settings;
 mod chat_agents;
 #[cfg(feature = "cloud")]
 mod cloud_switches;
@@ -49,6 +50,7 @@ mod remote_push_hosts;
 mod remote_push_relay;
 mod remote_relay_deploy;
 mod remote_relay_labels;
+mod remote_relay_share;
 mod remote_relay_tokens;
 mod remote_relays;
 mod remote_test_push;

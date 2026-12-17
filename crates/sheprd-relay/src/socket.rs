@@ -96,7 +96,7 @@ impl Id {
 }
 
 /// A peer's proof: the first thing it sends.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Hello {
     /// The SEC1 compressed public key, base64url.
     pub key: String,
@@ -105,6 +105,14 @@ pub struct Hello {
     /// The listen token, when the relay asks for one. Dialers send none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+}
+
+impl std::fmt::Debug for Hello {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hello")
+            .field("has_token", &self.token.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Hello {

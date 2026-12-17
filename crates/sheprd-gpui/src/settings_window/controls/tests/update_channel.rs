@@ -69,3 +69,35 @@ fn auto_update_switch_is_in_general_and_saves_the_other_value(cx: &mut TestAppCo
         );
     }
 }
+
+#[gpui::test]
+fn auto_update_clis_switch_is_in_general_and_saves_the_other_value(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    let edits = Arc::new(Mutex::new(Vec::new()));
+    let captured = edits.clone();
+    view.update(cx, |view, _| {
+        view.controls.preference_io = Some(PreferenceIo {
+            write: Arc::new(move |edit| {
+                captured.lock().unwrap().push(edit);
+                Ok(())
+            }),
+            load: Arc::new(skill_load),
+        });
+    });
+    cx.simulate_resize(size(px(960.), px(3200.)));
+    for (current, saved) in [(true, false), (false, true)] {
+        view.update(cx, |view, cx| {
+            view.section = Section::General;
+            view.config.updates.auto_update_clis = current;
+            cx.notify();
+        });
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+        let switch = cx.debug_bounds("general-auto-update-clis-toggle").unwrap();
+        cx.simulate_click(switch.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(
+            edits.lock().unwrap().pop(),
+            Some(Preference::AutoUpdateClis(saved))
+        );
+    }
+}

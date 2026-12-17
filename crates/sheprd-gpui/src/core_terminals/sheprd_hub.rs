@@ -15,10 +15,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(test))]
 use sheprd_chat_protocol::ClientKind;
 use sheprd_client::ConnectTarget;
+#[cfg(not(test))]
+use sheprd_daemon::client::{ConnectOptions, DaemonClient, MuxV3Client};
 use sheprd_daemon::{
-    client::{CHAT_MUX_VERSION_ENV, ConnectOptions, DaemonClient, MuxV3Client, SheprdBackend},
+    client::{CHAT_MUX_VERSION_ENV, SheprdBackend},
     protocol::MULTIPLEX_V3,
 };
 
@@ -28,6 +31,7 @@ const LOCAL_RETRY_COOLDOWN: Duration = Duration::from_secs(3);
 const REMOTE_RETRY_COOLDOWN: Duration = Duration::from_secs(15);
 /// How long a remote `sheprd-acp multiplex` v3 launch may take to start the
 /// remote daemon and send its v3 `Hello`.
+#[cfg(not(test))]
 const REMOTE_HELLO_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[cfg(test)]
@@ -237,10 +241,11 @@ impl SheprdHub {
             .name(thread_name.into())
             .spawn(move || {
                 #[cfg(test)]
-                let result = if let Some(connector) = connector {
-                    connector(&host, target.as_ref(), scrollback)
-                } else {
-                    connect_host(&host, target.as_ref(), scrollback)
+                let result = match connector {
+                    Some(connector) => connector(&host, target.as_ref(), scrollback),
+                    // Unit tests must never auto-start a real host daemon or dial
+                    // a real remote machine unless they install a test connector.
+                    None => Err(Error::Daemon(sheprd_daemon::Error::Disconnected)),
                 };
                 #[cfg(not(test))]
                 let result = connect_host(&host, target.as_ref(), scrollback);
@@ -363,6 +368,7 @@ pub(super) fn map_remote_mux_error(err: sheprd_daemon::Error) -> Error {
     }
 }
 
+#[cfg(not(test))]
 fn connect_host(
     host: &Host,
     target: Option<&ConnectTarget>,
@@ -374,6 +380,7 @@ fn connect_host(
     }
 }
 
+#[cfg(not(test))]
 fn connect_local(scrollback: usize) -> Result<SheprdBackend, Error> {
     DaemonClient::connect_default(ConnectOptions {
         client: ClientKind::Gui,
@@ -385,6 +392,7 @@ fn connect_local(scrollback: usize) -> Result<SheprdBackend, Error> {
     .map_err(Error::from)
 }
 
+#[cfg(not(test))]
 fn connect_remote(
     target: Option<&ConnectTarget>,
     scrollback: usize,

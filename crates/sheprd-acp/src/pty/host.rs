@@ -1,11 +1,9 @@
 //! Cross-platform `PtyHost` abstraction for native PTY shells.
 //!
-//! PR 3 provides the safe Unix (`openpty` + `setsid` + `TIOCSWINSZ`) backend;
-//! Windows keeps an explicit unsupported stub that PR 5 replaces with ConPTY
-//! without changing the detached `pty-holder` or wire framing.
+//! Unix uses safe `openpty` + `setsid` + `TIOCSWINSZ` (`pty/unix.rs`);
+//! Windows uses ConPTY (`pty/windows.rs` + `pty/windows/conpty.rs`), sharing
+//! the detached `pty-holder` and `holder_protocol` wire framing unchanged.
 
-#[cfg(any(unix, test))]
-use std::path::Path;
 use std::{
     ffi::OsString,
     io::{Read, Write},
@@ -15,7 +13,7 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use sheprd_daemon::holder_protocol::Process;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 use super::Error;
 use super::Result;
 
@@ -24,7 +22,6 @@ pub(crate) const DEFAULT_COLS: u16 = 80;
 /// Default terminal height used when no row count is given.
 pub(crate) const DEFAULT_ROWS: u16 = 24;
 /// Default `TERM` value injected when neither config nor environment provides one.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const DEFAULT_TERM: &str = "xterm-256color";
 
 /// Process exit outcome observed from a [`PtyHost`].
@@ -122,7 +119,7 @@ pub(crate) fn spawn(config: PtySpawnConfig) -> Result<Box<dyn PtyHost>> {
     }
     #[cfg(windows)]
     {
-        windows_stub::spawn(config)
+        Ok(Box::new(super::windows::WindowsPtyHost::spawn(config)?))
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -151,7 +148,7 @@ pub(crate) fn osc7577_token_is_valid(token: &str) -> bool {
 
 /// Resolves the effective `OSC7577_TOKEN` for a spawn configuration, keeping a
 /// caller-provided valid token or generating a fresh random one.
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg_attr(not(any(unix, windows, test)), allow(dead_code))]
 pub(crate) fn resolve_osc7577_token(requested: Option<String>) -> String {
     requested
         .filter(|token| osc7577_token_is_valid(token))
@@ -188,7 +185,7 @@ pub(crate) fn default_unix_login_shell(shell_env: Option<OsString>) -> Vec<Strin
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "/bin/sh".to_owned());
-    let name = Path::new(&shell)
+    let name = std::path::Path::new(&shell)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("");
@@ -199,8 +196,7 @@ pub(crate) fn default_unix_login_shell(shell_env: Option<OsString>) -> Vec<Strin
     }
 }
 
-#[cfg(any(windows, test))]
-#[allow(dead_code)]
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub(crate) fn default_windows_shell(comspec: Option<OsString>) -> Vec<String> {
     let shell = comspec
         .and_then(|value| value.into_string().ok())
@@ -208,14 +204,4 @@ pub(crate) fn default_windows_shell(comspec: Option<OsString>) -> Vec<String> {
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "cmd.exe".to_owned());
     vec![shell]
-}
-
-#[cfg(windows)]
-mod windows_stub {
-    use super::{Error, PtyHost, PtySpawnConfig, Result};
-
-    /// Windows ConPTY backend lands in PR 5 (`feat/sheprd-daemon-pr5-windows`).
-    pub(super) fn spawn(_config: PtySpawnConfig) -> Result<Box<dyn PtyHost>> {
-        Err(Error::UnsupportedPlatform)
-    }
 }

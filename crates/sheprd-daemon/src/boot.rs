@@ -180,16 +180,44 @@ fn detect_boot_id() -> Result<BootId> {
     )
 }
 
-#[cfg(windows)]
-fn detect_boot_id() -> Result<BootId> {
-    let lock_path = windows_boot_lock_path();
-    boot_id_in(windows_registry::CURRENT_USER, &lock_path)
+/// Windows registry subkey under `HKCU` cleared automatically by the OS on
+/// user logoff or reboot.
+pub const WINDOWS_VOLATILE_ENV_KEY: &str = "Volatile Environment";
+/// Registry value name under [`WINDOWS_VOLATILE_ENV_KEY`] holding the current
+/// Windows logon/boot session [`BootId`].
+pub const WINDOWS_BOOT_ID_VALUE: &str = "SHEPRD_BOOT_ID";
+
+/// Pure state machine behind Windows `HKCU\Volatile Environment\SHEPRD_BOOT_ID`
+/// resolution, serialized across processes with [`BootIdLock`] so concurrent
+/// logon-time callers always agree on a single boot ID.
+#[cfg(any(windows, test))]
+pub(crate) fn resolve_volatile_boot_id_locked(
+    lock_path: &std::path::Path,
+    read: impl FnMut() -> Result<Option<String>>,
+    write: impl FnMut(&str) -> Result<()>,
+) -> Result<BootId> {
+    let _lock = BootIdLock::acquire(lock_path)?;
+    resolve_volatile_boot_id(read, write)
 }
 
-#[cfg(windows)]
-const VOLATILE_ENV_KEY: &str = "Volatile Environment";
-#[cfg(windows)]
-const BOOT_ID_VALUE: &str = "SHEPRD_BOOT_ID";
+/// Pure state machine behind Windows `HKCU\Volatile Environment\SHEPRD_BOOT_ID`
+/// resolution (compiled on every platform so Linux/macOS CI exercises all
+/// missing, corrupt, error, and persistence paths).
+#[cfg(any(windows, test))]
+pub(crate) fn resolve_volatile_boot_id(
+    mut read: impl FnMut() -> Result<Option<String>>,
+    mut write: impl FnMut(&str) -> Result<()>,
+) -> Result<BootId> {
+    if let Some(existing) = read()?
+        && let Ok(boot_id) = BootId::new(existing)
+    {
+        return Ok(boot_id);
+    }
+
+    let generated = BootId::random();
+    write(generated.as_str())?;
+    Ok(generated)
+}
 
 #[cfg(windows)]
 fn windows_boot_lock_path() -> std::path::PathBuf {
@@ -204,48 +232,63 @@ fn windows_boot_lock_path() -> std::path::PathBuf {
 }
 
 #[cfg(windows)]
-fn boot_id_in(root: &windows_registry::Key, lock_path: &std::path::Path) -> Result<BootId> {
-    // Hold an exclusive OS file lock across read-and-create so simultaneous
-    // first callers on a fresh Windows boot never mint disagreeing IDs.
-    let _lock = BootIdLock::acquire(lock_path)?;
-    match root
-        .open(VOLATILE_ENV_KEY)
-        .and_then(|key| key.get_string(BOOT_ID_VALUE))
-    {
-        Ok(existing) => {
-            if let Ok(boot_id) = BootId::new(existing) {
-                return Ok(boot_id);
-            }
-        }
-        Err(error) if is_registry_missing(&error) => {}
-        Err(source) => {
-            return Err(Error::Registry {
-                operation: "read",
-                source,
-            });
-        }
-    }
-
-    let generated = BootId::random();
-    let key = root
-        .create(VOLATILE_ENV_KEY)
-        .map_err(|source| Error::Registry {
-            operation: "create",
-            source,
-        })?;
-    key.set_string(BOOT_ID_VALUE, generated.as_str())
-        .map_err(|source| Error::Registry {
-            operation: "write",
-            source,
-        })?;
-    Ok(generated)
+fn detect_boot_id() -> Result<BootId> {
+    let lock_path = windows_boot_lock_path();
+    boot_id_in(windows_registry::CURRENT_USER, &lock_path)
 }
 
 #[cfg(windows)]
-fn is_registry_missing(error: &windows_result::Error) -> bool {
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
-    windows_result::WIN32_ERROR::from_error(error)
-        .is_some_and(|code| [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].contains(&code.0))
+fn boot_id_in(root: &windows_registry::Key, lock_path: &std::path::Path) -> Result<BootId> {
+    resolve_volatile_boot_id_locked(
+        lock_path,
+        || match root
+            .open(WINDOWS_VOLATILE_ENV_KEY)
+            .and_then(|key| key.get_string(WINDOWS_BOOT_ID_VALUE))
+        {
+            Ok(existing) => Ok(Some(existing)),
+            Err(error) if is_registry_missing_or_corrupt(&error) => Ok(None),
+            Err(source) => Err(Error::Registry {
+                operation: "read",
+                source,
+            }),
+        },
+        |value| {
+            // Request `REG_OPTION_VOLATILE` when creating so the key is never
+            // persisted across OS reboots if `Volatile Environment` is absent.
+            let key = root
+                .options()
+                .read()
+                .write()
+                .create()
+                .volatile()
+                .open(WINDOWS_VOLATILE_ENV_KEY)
+                .map_err(|source| Error::Registry {
+                    operation: "create",
+                    source,
+                })?;
+            key.set_string(WINDOWS_BOOT_ID_VALUE, value)
+                .map_err(|source| Error::Registry {
+                    operation: "write",
+                    source,
+                })
+        },
+    )
+}
+
+#[cfg(windows)]
+fn is_registry_missing_or_corrupt(error: &windows_result::Error) -> bool {
+    use windows_sys::Win32::Foundation::{
+        ERROR_FILE_NOT_FOUND, ERROR_INVALID_DATA, ERROR_PATH_NOT_FOUND, ERROR_UNSUPPORTED_TYPE,
+    };
+    windows_result::WIN32_ERROR::from_error(error).is_some_and(|code| {
+        [
+            ERROR_FILE_NOT_FOUND,
+            ERROR_PATH_NOT_FOUND,
+            ERROR_INVALID_DATA,
+            ERROR_UNSUPPORTED_TYPE,
+        ]
+        .contains(&code.0)
+    })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

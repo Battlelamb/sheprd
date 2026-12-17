@@ -13,8 +13,6 @@ fn parses_pty_holder_with_options_and_command() {
         "/tmp/state/ptys/term-42.sock",
         "--scrollback",
         "/tmp/state/scrollback/term-42",
-        "--restore-banner",
-        "── restored after reboot · /work/repo ──",
         "--boot-id",
         "boot-1",
         "--cwd",
@@ -25,6 +23,8 @@ fn parses_pty_holder_with_options_and_command() {
         "40",
         "--env",
         "FOO=bar=baz",
+        "--restore-banner",
+        "restored after reboot",
         "--announce-ready",
         "--no-detach",
         "--",
@@ -48,16 +48,16 @@ fn parses_pty_holder_with_options_and_command() {
         opts.scrollback_dir,
         Some(PathBuf::from("/tmp/state/scrollback/term-42"))
     );
-    assert_eq!(
-        opts.restore_banner.as_deref(),
-        Some("── restored after reboot · /work/repo ──")
-    );
     assert_eq!(opts.boot_id, Some(BootId::new("boot-1").unwrap()));
     assert_eq!(opts.cwd, Some(PathBuf::from("/work/repo")));
     assert_eq!(opts.cols, 120);
     assert_eq!(opts.rows, 40);
     assert!(!opts.detach);
     assert_eq!(opts.env, vec![("FOO".to_owned(), "bar=baz".to_owned())]);
+    assert_eq!(
+        opts.restore_banner.as_deref(),
+        Some("restored after reboot")
+    );
     assert_eq!(opts.argv, vec!["/bin/sh", "-c", "echo hi"]);
 }
 

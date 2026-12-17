@@ -1,5 +1,8 @@
 //! Stream 0 blocking client, daemon auto-start, `status`/`stop`, and
-//! OS user service management (`systemd --user` on Linux, `launchd` on macOS).
+//! OS user service management (`systemd --user` on Linux, `launchd` on macOS,
+//! Windows Task Scheduler on Windows).
+
+pub(crate) mod windows;
 
 use std::{
     collections::VecDeque,
@@ -21,7 +24,10 @@ use sheprd_daemon::{
     },
 };
 
-use super::{Error, Result, pty::detach_process_group};
+use super::{
+    Error, Result,
+    pty::{is_endpoint_unavailable, spawn_detached},
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const AUTO_START_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,10 +46,7 @@ impl DaemonClient {
     /// Connects to `socket_path`, sends `Hello`, and returns `(Welcome, DaemonClient)`.
     pub(crate) fn connect(socket_path: &Path, after_seq: Option<u64>) -> Result<(Welcome, Self)> {
         let connection = Connection::connect(socket_path, CONNECT_TIMEOUT).map_err(|error| {
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            ) {
+            if is_endpoint_unavailable(&error) {
                 Error::NotRunning
             } else {
                 Error::Io(error)
@@ -65,7 +68,7 @@ impl DaemonClient {
             after_seq,
         });
         write_frame(&mut writer, &hello).map_err(Error::Core)?;
-        reader.set_timeout(Some(Duration::from_secs(5)))?;
+        super::pty::set_read_timeout(&mut reader, Some(Duration::from_secs(5)))?;
         let mut reader = BufReader::new(reader);
         let welcome = match read_frame::<_, ServerFrame>(&mut reader).map_err(Error::Core)? {
             Some(ServerFrame::Welcome(welcome)) => welcome,
@@ -75,7 +78,7 @@ impl DaemonClient {
                 ));
             }
         };
-        reader.get_mut().set_timeout(None)?;
+        super::pty::set_read_timeout(reader.get_mut(), None)?;
         Ok((
             welcome,
             Self {
@@ -159,8 +162,7 @@ pub(crate) fn ensure_running(paths: &DaemonPaths) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    detach_process_group(&mut command);
-    let _child = command.spawn()?;
+    let _child = spawn_detached(&mut command)?;
 
     let deadline = Instant::now() + AUTO_START_TIMEOUT;
     while Instant::now() < deadline {
@@ -248,6 +250,13 @@ fn print_human_status(paths: &DaemonPaths, info: &DaemonInfoSnapshot) {
             revival.completed, revival.total, revival.failed
         );
     }
+    #[cfg(windows)]
+    if windows::windows_service_installed(paths.root()) {
+        println!(
+            "  service:   Windows logon task \"{}\" (installed)",
+            windows::WINDOWS_TASK_NAME
+        );
+    }
 }
 
 /// Implements `sheprd-acp daemon stop`, gracefully shutting down the daemon
@@ -311,7 +320,6 @@ pub(crate) fn render_systemd_unit(exe: &Path) -> String {
     format!(
         "[Unit]\n\
          Description=Sheprd native session daemon\n\
-         After=default.target\n\
          \n\
          [Service]\n\
          Type=simple\n\
@@ -364,8 +372,7 @@ pub(crate) fn render_launchd_plist(exe: &Path) -> String {
     )
 }
 
-#[cfg_attr(not(any(target_os = "macos", all(test, unix))), allow(dead_code))]
-fn xml_escape(input: &str) -> String {
+pub(super) fn xml_escape(input: &str) -> String {
     input
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -429,7 +436,11 @@ pub(crate) fn install_service() -> Result<()> {
         println!("Installed and started {}", plist_path.display());
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        windows::install_windows_service()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         Err(Error::ServiceUnsupportedPlatform)
     }
@@ -474,14 +485,18 @@ pub(crate) fn uninstall_service() -> Result<()> {
         println!("Removed {}", plist_path.display());
         Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        windows::uninstall_windows_service()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         Err(Error::ServiceUnsupportedPlatform)
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn run_service_cmd(command: &'static str, args: &[&str]) -> Result<()> {
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(super) fn run_service_cmd(command: &'static str, args: &[&str]) -> Result<()> {
     let output = sheprd_client::new_command(command).args(args).output()?;
     if output.status.success() {
         return Ok(());

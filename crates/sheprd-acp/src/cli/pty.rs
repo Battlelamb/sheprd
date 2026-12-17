@@ -11,7 +11,6 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
     let mut state_dir: Option<PathBuf> = None;
     let mut socket_path: Option<PathBuf> = None;
     let mut scrollback_dir: Option<PathBuf> = None;
-    let mut restore_banner: Option<String> = None;
     let mut boot_id: Option<BootId> = None;
     let mut cwd: Option<PathBuf> = None;
     let mut cols = DEFAULT_COLS;
@@ -19,6 +18,7 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
     let mut announce_ready = false;
     let mut detach = true;
     let mut env = Vec::new();
+    let mut restore_banner: Option<String> = None;
     let mut argv = Vec::new();
 
     while let Some(arg) = args.next() {
@@ -47,9 +47,6 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
                         .into(),
                 );
             }
-            Some("--restore-banner") => {
-                restore_banner = Some(utf8(args.next(), "--restore-banner")?);
-            }
             Some("--boot-id") => {
                 let raw = utf8(args.next(), "--boot-id")?;
                 let parsed = BootId::new(raw).map_err(|_| Error::MissingValue("--boot-id"))?;
@@ -77,6 +74,9 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
                     return Err(Error::MissingValue("--env"));
                 }
                 env.push((key.to_owned(), value.to_owned()));
+            }
+            Some("--restore-banner") => {
+                restore_banner = Some(utf8(args.next(), "--restore-banner")?);
             }
             Some("--announce-ready") => announce_ready = true,
             Some("--no-detach") => detach = false,

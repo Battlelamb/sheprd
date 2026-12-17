@@ -56,6 +56,12 @@ use std::{io::IsTerminal, process::ExitCode};
 pub(crate) use error::{Error, Result};
 
 fn main() -> ExitCode {
+    // Detached holders and chat workers spawned by `sheprd-acp daemon` inherit
+    // the daemon's blocked SIGTERM/SIGINT signal mask across `exec`. Clear it
+    // immediately so shells and chat workers respond normally to Ctrl-C/SIGTERM.
+    #[cfg(unix)]
+    pty::unix::unblock_inherited_signals();
+
     let raw_args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if raw_args.is_empty() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         return match terminal_ux::run(terminal_ux::ClientCommand::Attach {

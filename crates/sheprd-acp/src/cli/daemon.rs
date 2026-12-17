@@ -19,6 +19,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
         Some("stop") => parse_stop(args),
         Some("install-service") => parse_no_args(args, Command::InstallService),
         Some("uninstall-service") => parse_no_args(args, Command::UninstallService),
+        Some("shell-init") => parse_shell_init(args),
         Some(flag) if flag.starts_with('-') => parse_serve(std::iter::once(first).chain(args)),
         _ => Err(Error::UnknownOption(first)),
     }
@@ -94,4 +95,25 @@ fn parse_no_args(
         Some(arg) if matches!(arg.to_str(), Some("-h" | "--help")) => Ok(Parsed::Help),
         Some(extra) => Err(Error::UnknownOption(extra)),
     }
+}
+
+fn parse_shell_init(mut args: impl Iterator<Item = OsString>) -> Result<Parsed, Error> {
+    let shell_arg = args.next().ok_or(Error::MissingValue(
+        crate::daemon::shell_init::ShellKind::NAMES,
+    ))?;
+    if matches!(shell_arg.to_str(), Some("-h" | "--help")) {
+        return Ok(Parsed::Help);
+    }
+    let shell_name = shell_arg
+        .to_str()
+        .ok_or_else(|| Error::UnknownOption(shell_arg.clone()))?;
+    let shell = crate::daemon::shell_init::ShellKind::parse(shell_name)
+        .ok_or(Error::UnknownOption(shell_arg))?;
+    if let Some(extra) = args.next() {
+        if matches!(extra.to_str(), Some("-h" | "--help")) {
+            return Ok(Parsed::Help);
+        }
+        return Err(Error::UnknownOption(extra));
+    }
+    Ok(Parsed::Daemon(Command::ShellInit(shell)))
 }

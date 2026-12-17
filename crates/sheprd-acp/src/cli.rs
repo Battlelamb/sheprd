@@ -263,7 +263,7 @@ Usage:
                          (Sheprd runs this over SSH for remote chats)
   sheprd-acp multiplex    Carry many chats' connections over stdin and stdout
                          at once (Sheprd runs this over one SSH channel)
-  sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service]
+  sheprd-acp daemon [serve [--state-dir DIR] [--no-auto-continue] | status [--json] | stop | install-service | uninstall-service | shell-init powershell|bash|zsh|fish]
                         Run or manage the native Sheprd session daemon.
   sheprd-acp [a|attach [TARGET]]
                         Open the interactive fuzzy switcher (or attach directly).

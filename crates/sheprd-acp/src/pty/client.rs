@@ -152,8 +152,9 @@ pub(crate) fn spawn_detached_holder(spec: DetachedHolderSpec) -> Result<Detached
         command.arg("--").args(&spec.argv);
     }
 
-    // Do NOT set `process_group(0)` here: leaving the child out of its own
-    // process group guarantees `setsid()` succeeds inside `pty-holder`.
+    // On Unix do NOT set `process_group(0)` here: leaving the child out of its
+    // own process group guarantees `setsid()` succeeds inside `pty-holder`.
+    // On Windows detachment happens via `CreateProcessW` creation flags.
     // Pipe stdout briefly to receive this exact child's `READY <pty_pid>` line
     // so a duplicate/failing launch can never be mistaken for an existing holder.
     command
@@ -161,7 +162,12 @@ pub(crate) fn spawn_detached_holder(spec: DetachedHolderSpec) -> Result<Detached
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
-    let mut child = command.spawn().map_err(|source| Error::Spawn {
+    #[cfg(windows)]
+    let spawn_result = crate::daemon::pty::spawn_detached(&mut command);
+    #[cfg(not(windows))]
+    let spawn_result = command.spawn();
+
+    let mut child = spawn_result.map_err(|source| Error::Spawn {
         program: binary.to_string_lossy().into_owned(),
         source,
     })?;

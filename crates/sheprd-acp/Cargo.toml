@@ -58,6 +58,15 @@ sheprd-mods.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 sysinfo.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+], workspace = true }
+
 [features]
 default = ["tmux"]
 integration-test = []

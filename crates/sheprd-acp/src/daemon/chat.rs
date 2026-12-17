@@ -9,6 +9,7 @@
 //! SQLite and Stream 0 events.
 
 use std::{
+    collections::HashMap,
     io::{self, BufReader, BufWriter},
     path::{Path, PathBuf},
     process::Stdio,
@@ -20,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Sender, bounded};
 use sheprd_chat_protocol::{
     Agent, Change, ClientKind, ClientMessage, Command, CommandId, ENDPOINT_ENV, EndpointId,
     EntryKind, REVISION as CHAT_REVISION, Rejection, ServerMessage, Status, ToolStatus, Transcript,
@@ -29,7 +30,11 @@ use sheprd_chat_protocol::{
 use sheprd_client::private_endpoint::{Closer, Connection, Reader, Writer};
 use sheprd_daemon::protocol::{ChatRecord, RunState, ThreadId};
 
-use super::{Error, Result, pty::detach_process_group, server::ShutdownSignal};
+use super::{
+    Error, Result,
+    pty::{is_endpoint_unavailable, is_pipe_busy, set_read_timeout, spawn_detached},
+    server::ShutdownSignal,
+};
 
 const CHAT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const CHAT_WELCOME_TIMEOUT: Duration = Duration::from_secs(5);
@@ -159,11 +164,8 @@ impl ChatLauncher for ProcessChatLauncher {
             command.arg("--resume").arg(session_id);
         }
         command.arg(spec.agent.name());
-        detach_process_group(&mut command);
 
-        let child = command
-            .spawn()
-            .map_err(|source| Error::ChatLaunch { source })?;
+        let child = spawn_detached(&mut command).map_err(|source| Error::ChatLaunch { source })?;
         let pid = child.id();
 
         let Some(address) = self.socket_path(&spec.endpoint_id) else {
@@ -198,26 +200,73 @@ impl ChatLauncher for ProcessChatLauncher {
                 pid: peer_pid,
                 connection,
             })),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) =>
-            {
-                Ok(None)
-            }
+            Err(error) if is_endpoint_unavailable(&error) => Ok(None),
             Err(error) => Err(Error::Io(error)),
         }
     }
 
-    fn stop_worker(&self, pid: Option<u32>, _endpoint_id: &EndpointId) {
-        #[cfg(any(unix, windows))]
-        if let Some(pid) = pid {
+    fn stop_worker(&self, pid: Option<u32>, endpoint_id: &EndpointId) {
+        let Some(pid) = pid else {
+            return;
+        };
+        // Never kill a potentially reused PID unless the worker's own private
+        // endpoint is still live AND the process image still matches our binary.
+        let Some(address) = self.socket_path(endpoint_id) else {
+            return;
+        };
+        if Connection::connect(&address, Duration::from_millis(200)).is_err() {
+            return;
+        }
+        let Ok(expected_exe) = std::env::current_exe() else {
+            return;
+        };
+        #[cfg(unix)]
+        if unix_pid_matches_exe(pid, &expected_exe) {
             super::lock::stop_process_and_wait(pid, Duration::from_secs(2));
         }
+        #[cfg(windows)]
+        crate::pty::windows::terminate_pid_matching_exe(pid, &expected_exe);
         #[cfg(not(any(unix, windows)))]
-        let _ = pid;
+        let _ = (pid, expected_exe);
     }
+}
+
+#[cfg(target_os = "linux")]
+fn unix_pid_matches_exe(pid: u32, expected_exe: &Path) -> bool {
+    let Ok(actual) = std::fs::canonicalize(format!("/proc/{pid}/exe")) else {
+        return false;
+    };
+    let Ok(expected) = std::fs::canonicalize(expected_exe) else {
+        return false;
+    };
+    actual == expected
+}
+
+#[cfg(target_os = "macos")]
+fn unix_pid_matches_exe(pid: u32, expected_exe: &Path) -> bool {
+    use sysinfo::{Pid as SysPid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let sys_pid = SysPid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[sys_pid]),
+        false,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    let Some(actual) = system.process(sys_pid).and_then(|p| p.exe()) else {
+        return false;
+    };
+    let Ok(actual) = std::fs::canonicalize(actual) else {
+        return false;
+    };
+    let Ok(expected) = std::fs::canonicalize(expected_exe) else {
+        return false;
+    };
+    actual == expected
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn unix_pid_matches_exe(_pid: u32, _expected_exe: &Path) -> bool {
+    false
 }
 
 fn wait_for_chat_socket(address: &Path, timeout: Duration) -> Result<Connection> {
@@ -226,10 +275,8 @@ fn wait_for_chat_socket(address: &Path, timeout: Duration) -> Result<Connection>
         match Connection::connect(address, Duration::from_millis(300)) {
             Ok(connection) => return Ok(connection),
             Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) && Instant::now() < deadline =>
+                if (is_endpoint_unavailable(&error) || is_pipe_busy(&error))
+                    && Instant::now() < deadline =>
             {
                 thread::sleep(Duration::from_millis(20));
             }
@@ -237,6 +284,8 @@ fn wait_for_chat_socket(address: &Path, timeout: Duration) -> Result<Connection>
         }
     }
 }
+
+type PendingAcks = Arc<Mutex<HashMap<CommandId, Sender<Result<Option<Rejection>>>>>>;
 
 /// Live observer + command handle attached to one detached chat worker.
 pub(crate) struct ChatWorkerHandle {
@@ -247,6 +296,7 @@ pub(crate) struct ChatWorkerHandle {
     detached_cleanly: Arc<AtomicBool>,
     confirmed_session_id: Arc<Mutex<Option<String>>>,
     state_watch: Arc<(Mutex<RunState>, Condvar)>,
+    pending_acks: PendingAcks,
 }
 
 /// Staged observer returned by [`ChatWorkerHandle::connect_and_snapshot`].
@@ -262,6 +312,7 @@ pub(crate) struct ChatObserver {
     detached_cleanly: Arc<AtomicBool>,
     confirmed_session_id: Arc<Mutex<Option<String>>>,
     state_watch: Arc<(Mutex<RunState>, Condvar)>,
+    pending_acks: PendingAcks,
 }
 
 impl ChatObserver {
@@ -273,6 +324,15 @@ impl ChatObserver {
             .name(format!("daemon-chat-{thread_id}"))
             .spawn(move || {
                 while let Ok(Some(message)) = read_frame::<_, ServerMessage>(&mut self.reader) {
+                    if let ServerMessage::Ack { id, rejected } = &message
+                        && let Some(tx) = self
+                            .pending_acks
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .remove(id)
+                    {
+                        let _ = tx.send(Ok(*rejected));
+                    }
                     if let Some(update) = self.tracker.apply(message) {
                         if let Some(sid) = &update.session_id {
                             let mut guard = self
@@ -294,6 +354,16 @@ impl ChatObserver {
                             update: Box::new(update),
                         });
                     }
+                }
+                for (_, tx) in self
+                    .pending_acks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .drain()
+                {
+                    let _ = tx.send(Err(Error::Handshake(
+                        "chat worker disconnected before Ack".to_owned(),
+                    )));
                 }
                 let clean_detach = self.detached_cleanly.load(Ordering::Acquire);
                 {
@@ -339,10 +409,10 @@ impl HandshakenChat {
                     "timed out waiting for chat worker Ack".to_owned(),
                 ));
             }
-            self.observer.reader.get_mut().set_timeout(Some(left))?;
+            set_read_timeout(self.observer.reader.get_mut(), Some(left))?;
             match read_frame::<_, ServerMessage>(&mut self.observer.reader) {
                 Ok(Some(ServerMessage::Ack { id, rejected })) if id == cmd_id => {
-                    self.observer.reader.get_mut().set_timeout(None)?;
+                    set_read_timeout(self.observer.reader.get_mut(), None)?;
                     return Ok(rejected);
                 }
                 Ok(Some(message)) => {
@@ -412,7 +482,7 @@ impl ChatWorkerHandle {
         };
         write_frame(&mut writer, &hello)?;
 
-        reader.set_timeout(Some(CHAT_WELCOME_TIMEOUT))?;
+        set_read_timeout(&mut reader, Some(CHAT_WELCOME_TIMEOUT))?;
         let mut reader = BufReader::new(reader);
         match read_frame::<_, ServerMessage>(&mut reader)? {
             Some(ServerMessage::Welcome { .. }) => {}
@@ -492,13 +562,14 @@ impl ChatWorkerHandle {
             open_outcome = SessionOpenOutcome::Failed;
         }
 
-        reader.get_mut().set_timeout(None)?;
+        set_read_timeout(reader.get_mut(), None)?;
         let initial_state = tracker.snapshot_update(None);
 
         let connection_id = NEXT_CHAT_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
         let detached_cleanly = Arc::new(AtomicBool::new(false));
         let confirmed_session_id = Arc::new(Mutex::new(initial_state.session_id.clone()));
         let state_watch = Arc::new((Mutex::new(initial_state.run_state), Condvar::new()));
+        let pending_acks: PendingAcks = Arc::new(Mutex::new(HashMap::new()));
         let handle = Arc::new(Self {
             connection_id,
             pid: attached.pid,
@@ -507,6 +578,7 @@ impl ChatWorkerHandle {
             detached_cleanly: Arc::clone(&detached_cleanly),
             confirmed_session_id: Arc::clone(&confirmed_session_id),
             state_watch: Arc::clone(&state_watch),
+            pending_acks: Arc::clone(&pending_acks),
         });
         let observer = ChatObserver {
             thread_id,
@@ -516,6 +588,7 @@ impl ChatWorkerHandle {
             detached_cleanly,
             confirmed_session_id,
             state_watch,
+            pending_acks,
         };
 
         Ok(HandshakenChat {
@@ -575,8 +648,44 @@ impl ChatWorkerHandle {
         Ok(id)
     }
 
-    pub(crate) fn send_prompt(&self, text: String) -> Result<CommandId> {
-        self.send_command(Command::Prompt {
+    pub(crate) fn send_command_await_ack(&self, command: Command) -> Result<Option<Rejection>> {
+        let id = CommandId::random();
+        let (tx, rx) = bounded(1);
+        self.pending_acks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id, tx);
+        let frame = ClientMessage::Command { command, id };
+        let write_result = {
+            let mut writer = self
+                .writer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            write_frame(&mut *writer, &frame)
+        };
+        if let Err(err) = write_result {
+            self.pending_acks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&id);
+            return Err(err.into());
+        }
+        match rx.recv_timeout(CHAT_WELCOME_TIMEOUT) {
+            Ok(result) => result,
+            Err(_) => {
+                self.pending_acks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&id);
+                Err(Error::Handshake(
+                    "timed out waiting for chat worker Ack".to_owned(),
+                ))
+            }
+        }
+    }
+
+    pub(crate) fn send_prompt_await_ack(&self, text: String) -> Result<Option<Rejection>> {
+        self.send_command_await_ack(Command::Prompt {
             text,
             attachments: Vec::new(),
             origin: None,

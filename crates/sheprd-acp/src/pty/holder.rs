@@ -106,7 +106,7 @@ enum HolderEvent {
     ClientDisconnected(u64),
     PtyEof,
     PtyOutput(Vec<u8>),
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg(unix)]
     Terminate,
 }
 
@@ -140,9 +140,17 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
     // command so a bind race or invalid socket path never runs the command.
     // The accept loop starts only after scrollback and PTY startup succeed, so
     // no client receives HolderHello from a failed launch.
-    let listener = Listener::bind(&config.socket_path).map_err(|source| Error::Bind {
-        path: config.socket_path.clone(),
-        source,
+    let listener = Listener::bind(&config.socket_path).map_err(|source| {
+        if source.kind() == std::io::ErrorKind::AddrInUse {
+            Error::AlreadyListening {
+                path: config.socket_path.clone(),
+            }
+        } else {
+            Error::Bind {
+                path: config.socket_path.clone(),
+                source,
+            }
+        }
     })?;
     let _socket_guard = SocketGuard(config.socket_path.clone());
 
@@ -334,6 +342,7 @@ impl HolderState {
                 }
                 keep_running
             }
+            #[cfg(unix)]
             HolderEvent::Terminate => {
                 self.flush_ring_log();
                 self.pty_input.close();
@@ -651,6 +660,7 @@ impl HolderState {
         }
     }
 
+    #[cfg(unix)]
     fn disconnect_all_clients(&mut self) {
         for slot in std::mem::take(&mut self.clients).into_values() {
             drop(slot.tx);
@@ -732,14 +742,35 @@ fn spawn_accept_loop(
     thread::Builder::new()
         .name("pty-holder-accept".to_owned())
         .spawn(move || {
-            while let Ok(connection) = listener.accept() {
-                if spawn_client_io(connection, &tx, pty_input.clone(), shutdown_rx.clone()).is_err()
-                {
-                    continue;
+            loop {
+                match listener.accept() {
+                    Ok(connection) => {
+                        let _ = spawn_client_io(
+                            connection,
+                            &tx,
+                            pty_input.clone(),
+                            shutdown_rx.clone(),
+                        );
+                    }
+                    Err(error) if is_transient_accept_error(&error) => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
                 }
             }
         })?;
     Ok(())
+}
+
+fn is_transient_accept_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::WouldBlock
+    )
 }
 
 fn spawn_client_io(

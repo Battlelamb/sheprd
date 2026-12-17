@@ -462,6 +462,65 @@ fn wake_chat_probes_live_archived_worker_instead_of_spawning_duplicate() {
 }
 
 #[test]
+fn short_lived_terminal_exit_immediately_after_hello_is_not_lost() {
+    let temp = short_tempdir();
+    let paths = DaemonPaths::from_root(temp.path().join("d"));
+    let pty = FakePtyLauncher::new();
+    *pty.immediate_exit_code.lock().unwrap() = Some(42);
+    let chat = FakeChatLauncher::new(temp.path().join("c"));
+    let daemon = start_test_daemon(
+        paths.clone(),
+        "boot-exit-race",
+        pty,
+        chat,
+        fast_revival_config(),
+    );
+
+    let mut client = connect_client(&paths, None);
+    let ReplyBody::Terminal(term) = client
+        .call(Op::SpawnTerminal {
+            workspace_id: None,
+            label: Some("short-lived".to_owned()),
+            cwd: "/tmp".to_owned(),
+            argv: vec!["false".to_owned()],
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+            boot_policy: BootPolicy::Shell,
+        })
+        .unwrap()
+        .result
+        .unwrap()
+    else {
+        panic!("expected Terminal");
+    };
+
+    // Wait briefly for the staged observer thread to forward the immediate
+    // `Exited` frame to the supervisor loop.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let mut observed = None;
+    while std::time::Instant::now() < deadline {
+        let ReplyBody::State(state) = client.call(Op::ListState).unwrap().result.unwrap() else {
+            panic!("expected State");
+        };
+        if let Some(rec) = state.terminals.into_iter().find(|t| t.id == term.id)
+            && rec.run_state == RunState::Exited
+        {
+            observed = Some(rec);
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    let exited = observed.expect("short-lived terminal must transition to RunState::Exited");
+    assert_eq!(exited.exit_code, Some(42));
+    assert!(exited.holder_pid.is_none());
+
+    client.close();
+    daemon.shutdown(ShutdownKind::Graceful);
+}
+
+#[test]
 fn expired_after_seq_cursor_is_rejected_after_restart_and_history_eviction() {
     use crate::daemon::events::{CursorExpired, EventBus, MAX_EVENT_HISTORY};
     use sheprd_daemon::protocol::{

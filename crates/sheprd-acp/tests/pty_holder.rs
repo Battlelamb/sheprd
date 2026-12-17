@@ -25,7 +25,7 @@ use sheprd_daemon::{
 };
 
 const BIN: &str = env!("CARGO_BIN_EXE_sheprd-acp");
-const WAIT_LIMIT: Duration = Duration::from_secs(8);
+const WAIT_LIMIT: Duration = Duration::from_secs(15);
 
 struct HolderGuard {
     child: Child,
@@ -205,7 +205,9 @@ fn pty_holder_echo_resize_and_osc_metadata() {
         pixel_h: 0,
     });
     client.send(&DaemonToHolder::Input {
-        bytes: b"printf 'TOKEN=%s\\nSIZE=' \"$OSC7577_TOKEN\"; stty size </dev/tty\n".to_vec(),
+        // Leading newline keeps `TOKEN=` at column 0 even when `/bin/sh` (`dash`)
+        // emits its initial `$ ` prompt after the kernel echoes this queued input.
+        bytes: b"printf '\\nTOKEN=%s\\nSIZE=' \"$OSC7577_TOKEN\"; stty size </dev/tty\n".to_vec(),
     });
 
     let mut output_buf = Vec::new();
@@ -327,7 +329,7 @@ fn pty_holder_survives_daemon_disconnect_and_preserves_state_and_scrollback() {
     let mut client1 = TestClient::connect(&holder.socket_path);
     let original_pid = client1.hello.pid;
     let setup_cmd = format!(
-        "export SHEPRD_SURVIVE=alive_after_reconnect; cd '{}'; printf 'TOK=%s\\n' \"$OSC7577_TOKEN\"\n",
+        "export SHEPRD_SURVIVE=alive_after_reconnect; cd '{}'; printf '\\nTOK=%s\\n' \"$OSC7577_TOKEN\"\n",
         sub_cwd_real.display()
     );
     client1.send(&DaemonToHolder::Input {

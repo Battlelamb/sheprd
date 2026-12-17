@@ -39,7 +39,7 @@ struct SpecimenHome: View {
                     Section {
                         if !folded.contains(status) {
                             ForEach(rows) { item in
-                                WorkspaceRowLabel(unread: item.unread) { ChatRowLabel(item: item) }
+                                WorkspaceRowLabel { ChatRowLabel(item: item) }
                             }
                         }
                     } header: {

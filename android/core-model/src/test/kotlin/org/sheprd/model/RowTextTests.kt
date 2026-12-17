@@ -89,6 +89,18 @@ class RowTextTests {
     }
 
     @Test
+    fun unreadRailFollowsReadStateAcrossStatuses() {
+        for (status in Home.AgentStatus.entries) {
+            assertNull(RowText.unreadRail(status, unread = false))
+            val expected = when (status) {
+                Home.AgentStatus.IDLE, Home.AgentStatus.UNKNOWN -> Home.AgentStatus.DONE
+                else -> status
+            }
+            assertEquals(expected, RowText.unreadRail(status, unread = true))
+        }
+    }
+
+    @Test
     fun chatTitleFallsBackFromExplicitToFirstPromptToAgent() {
         assertEquals("Ship the widget fix", RowText.title(chatItem(title = "  Ship the widget fix  ")))
 

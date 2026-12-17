@@ -158,7 +158,7 @@ struct ChatRowLabel: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // In the row's leading margin, so active and idle rows share one text edge.
-        .leadingStatusRail(status: line.rail ?? .idle, dashed: line.dashedRail, spoken: false)
+        .leadingStatusRail(status: line.rail ?? .idle, unread: item.unread, dashed: line.dashedRail)
     }
 
     private var title: String { RowText.title(of: item) }
@@ -318,7 +318,9 @@ struct AgentTerminalRowLabel: View {
                 Text(item.title).lineLimit(RowLines.clamped(titleLines))
                     .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if !item.needsYou, !item.working, let date = item.changed {
+                if let status = item.agent?.status, item.needsYou || item.working {
+                    Text(status.label).font(.footnote).foregroundStyle(status.ink)
+                } else if let date = item.changed {
                     LastAnswer(date: date, unread: item.unread)
                 }
             }
@@ -338,7 +340,7 @@ struct AgentTerminalRowLabel: View {
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .leadingStatusRail(status: item.agent?.status ?? .unknown)
+        .leadingStatusRail(status: item.agent?.status ?? .unknown, unread: item.unread)
     }
 
     private var preview: String { RowText.terminalPreview(of: item, showsWorkspace: showsWorkspace) }

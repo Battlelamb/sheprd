@@ -81,6 +81,5 @@ final class DesignTokensTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Tokens.Icon.xs, 13)
         XCTAssertGreaterThanOrEqual(Tokens.Size.iconCircle + 8, Tokens.Size.tapTargetIOS)
         XCTAssertGreaterThanOrEqual(HomeRowStyle.railSymbolSide, Tokens.Icon.xs)
-        XCTAssertGreaterThanOrEqual(HomeRowStyle.dotSide, Tokens.Size.unreadDot)
     }
 }

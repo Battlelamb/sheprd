@@ -270,6 +270,7 @@ mod keys;
 mod layouts;
 mod new_worktree;
 mod pages;
+mod settled_rows;
 mod stock_chrome;
 mod three_pane;
 mod turns;

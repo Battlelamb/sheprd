@@ -8,9 +8,9 @@
 --   • Default sort: Most Recent first, with iOS-style Recent / Priority / Workspace sort options
 
 local SHEPRD = "provider:sheprd"
-local meta_row = use "sheprd-meta-row"
 local agent_card = use "sheprd-agent-card"
 local host_filter = use "sheprd-host-filter"
+local agent_row = use "sheprd-agent-row"
 
 local ACTIVE_MENU_ITEMS = {
 	{ id = "settle", label = "Settle", icon = "check" },
@@ -147,16 +147,6 @@ local function harness_name(agent)
 	return raw
 end
 
-local function status_label(agent)
-	local st = agent.status or "unknown"
-	if st == "blocked" then return "● Needs you"
-	elseif st == "done" then return "✓ Done"
-	elseif st == "working" then return if agent.state and agent.state ~= "" then `◌ {agent.state}` else "◌ Working"
-	elseif st == "idle" then return if agent.unread then "✓ Done" else "Ready"
-	end
-	return ""
-end
-
 local function shown_status(agent): string
 	local st = agent.status or "idle"
 	if st == "unknown" then return "idle" end
@@ -187,6 +177,22 @@ local function agent_look(layout): string
 		return "grouped"
 	end
 	return "flat"
+end
+
+-- An Android-style row's footer place (worktree · host, the host only
+-- where it tells something), its line counts, and its height; the counts cap
+-- the text, so a long title never spills past the row it was given.
+local function android_entry(item, multi: boolean, compact: boolean)
+	local ws = item.ws
+	local where = if ws and ws.linked == true then (ws.label or item.branch)
+		elseif ws and ws.branch and ws.branch ~= "" and ws.branch ~= "main" and ws.branch ~= "master" and not is_random_slug(ws.branch) then ws.branch
+		else item.proj
+	local place = if multi or item.host ~= "Local" then `{where} · {item.host}` else where
+	local has_preview = item.preview ~= nil and item.preview ~= ""
+	local title_lines = if compact or #item.title <= 30 then 1 else 2
+	local preview_lines = if not has_preview then 0 elseif compact or #item.preview <= 40 then 1 else 2
+	local height = (if compact then 32 else 40) + title_lines * 19 + preview_lines * 16
+	return { place = place, title_lines = title_lines, preview_lines = math.max(preview_lines, 1), height = height }
 end
 
 local function agent_key(agent)
@@ -570,7 +576,9 @@ return mod {
 				return a.title < b.title
 			end)
 			for _, item in ipairs(active_items) do
-				table.insert(entries, { kind = "card_2p", item = item, height = 82 })
+				local entry = android_entry(item, sheprd.multi == true, look == "compact")
+				entry.kind, entry.item = "card_2p", item
+				table.insert(entries, entry)
 			end
 		end
 
@@ -677,59 +685,46 @@ return mod {
 					),
 				}
 			elseif entry.kind == "card_2p" then
+				-- Drawn as the Android app draws its agent rows; Settle lives in
+				-- the right-click menu, as in 3-Pane.
 				local item = entry.item
 				local a = item.agent
 				local ws = item.ws
-				local st = a.status or "unknown"
-				local st_col = status_color(st, theme, a.unread)
+				local st = shown_status(a)
+				local card = agent_card {
+					look = look,
+					selected = a.focused == true,
+					unread = a.unread == true,
+					rail = if st == "idle" then nil else status_color(st, theme, a.unread),
+					theme = theme,
+					msg = { select_agent = { pane = a.pane, endpoint = item.ep, key = item.key } },
+					agent_row {
+						title = item.title,
+						preview = item.preview,
+						place = entry.place,
+						pr = ws and ws.pr,
+						pr_color = ws and ws.pr_color,
+						status = st,
+						state = a.state,
+						time_label = item.time_label,
+						unread = a.unread == true,
+						drafted = a.drafted == true,
+						title_lines = entry.title_lines,
+						preview_lines = entry.preview_lines,
+						theme = theme,
+					},
+				}
 				return ui.column {
 					key = plain_key("ag2", item.key),
 					grow = true,
 					gap = "none",
-					agent_card {
-						look = look,
-						selected = a.focused == true,
-						unread = a.unread == true,
-						rail = if st == "idle" and not a.unread then nil else st_col,
-						theme = theme,
-						msg = { focus_pane = a.pane, endpoint = a.endpoint },
-						to = SHEPRD,
-						context = { menu = "agent", pane = a.pane, endpoint = a.endpoint },
-						ui.column {
-							grow = true,
-							gap = "none",
-							ui.row {
-								align = "center",
-								gap = "small",
-								if ws and ws.repo_tile then ui.row { width = 7, height = 7, shrink = false, style = { radius = 2, background = ws.repo_tile.background } } else false,
-								ui.text { item.proj, size = "small", tone = "muted", weight = "semibold", truncate = true },
-								if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } elseif ws and ws.origin and ws.origin.identifier then ui.text { ws.origin.identifier, size = "small", weight = "semibold", style = { color = theme.accent } } else false,
-								ui.spacer(),
-								if st == "done" or st == "idle" then ui.row {
-									class = "mf-settle-btn",
-									msg = { settle = item.key },
-									tooltip = "Collapse into Settled",
-									style = { padding = { x = 5, y = 1 }, radius = 5, border = "all", border_color = theme.active, background = theme.sidebar },
-									ui.text { "Settle ✓", size = "small", tone = "muted" },
-								} else false,
-								ui.text { status_label(a), size = "small", weight = "semibold", style = { color = st_col } },
-							},
-							ui.row {
-								align = "center",
-								gap = "small",
-								style = { padding = { top = 2, bottom = 3 } },
-								ui.text { item.title, weight = "bold", truncate = true },
-							},
-							meta_row {
-								ws = ws,
-								agent = a,
-								multi = sheprd.multi == true,
-								theme = theme,
-								show_pr = false,
-								skip_note = item.used_note,
-							},
-						},
-					},
+					card_context_menu(
+						state.menu_key == item.key,
+						theme,
+						{ open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = false } },
+						ACTIVE_MENU_ITEMS,
+						card
+					),
 				}
 			elseif entry.kind == "empty_ws" then
 				return ui.column {

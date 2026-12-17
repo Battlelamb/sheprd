@@ -32,8 +32,32 @@ pub fn agent_name(info: &TerminalInfo) -> Option<String> {
     if let Some(kind) = agent_kind(info) {
         return Some(kind.name().to_owned());
     }
+    if let Some(agent) = chat_agent(info) {
+        return Some(agent.display_name().to_owned());
+    }
     let reported = info.reporter.as_deref()?;
+    // A chat reports under its program's name, which names no agent.
+    if crate::convert::chat_program(reported) {
+        return None;
+    }
     let name = sheprd_client::text::safe_text(reported, MAX_NAME);
     let name = name.trim();
     (!name.is_empty() && info.agent != AgentStatus::Unknown).then(|| name.to_owned())
+}
+
+/// The agent a chat program in front was started with: the last argument
+/// naming one, as `sheprd-acp --choose claude` does. A chat switched to
+/// another agent since keeps its first name here; a client attached to it
+/// reads the current one from the chat itself.
+fn chat_agent(info: &TerminalInfo) -> Option<sheprd_chat_protocol::Agent> {
+    let process = info.foreground.as_ref()?;
+    if !crate::convert::chat_program(&process.name) {
+        return None;
+    }
+    process
+        .argv
+        .iter()
+        .skip(1)
+        .rev()
+        .find_map(|arg| arg.parse().ok())
 }

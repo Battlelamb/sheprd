@@ -126,7 +126,9 @@ fn a_notification_reads_as_the_apps() {
         News::Finished,
         None,
     );
-    assert_eq!(posted.body, "Fix login\napi · build");
+    // A finished turn leads with its task, and says who finished it where.
+    assert_eq!(posted.title, "Fix login");
+    assert_eq!(posted.body, "Agent finished · api · build");
 }
 
 #[test]

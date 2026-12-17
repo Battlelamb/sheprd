@@ -65,13 +65,103 @@ pub fn unnamed_agent(localize: &impl Localize) -> String {
     localize.message("core-notifications-agent", &[])
 }
 
+/// What an agent that needs the user waits for, when its chat says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask<'a> {
+    /// Leave to do something, which the text names.
+    Approval(&'a str),
+    /// An answer to the question in the text.
+    Question(&'a str),
+}
+
+/// A notification's title and body, before the host leads its place line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Text {
+    pub title: String,
+    pub body: Option<String>,
+}
+
+/// What a notification about `news` says. A finished turn leads with the
+/// task and says who finished it where below, so the banner reads as the
+/// work it is about. An agent that needs the user says what it waits for,
+/// with the request itself in the body when its chat told it (`ask`), so
+/// it can be answered from the banner. Without either, the agent leads,
+/// over its task and place.
+pub fn compose(
+    news: News,
+    ask: Option<Ask<'_>>,
+    agent: &str,
+    task: Option<&str>,
+    place: Option<&str>,
+    localize: &impl Localize,
+) -> Text {
+    let request = |id: &str, text: &str| {
+        let text = one_line(text);
+        Text {
+            title: localize.message(id, &[("agent", agent)]),
+            body: lines([(!text.is_empty()).then_some(text.as_str()), place]),
+        }
+    };
+    match (news, ask) {
+        (News::NeedsYou, Some(Ask::Approval(text))) => request("core-notifications-approval", text),
+        (News::NeedsYou, Some(Ask::Question(text))) => request("core-notifications-question", text),
+        (News::Finished, _) => match task_of(task, agent) {
+            Some(task) => {
+                let who = title(news, agent, localize);
+                let line = match place {
+                    Some(place) => format!("{who} · {place}"),
+                    None => who,
+                };
+                Text {
+                    title: task,
+                    body: Some(line),
+                }
+            }
+            None => Text {
+                title: title(news, agent, localize),
+                body: place.map(str::to_owned),
+            },
+        },
+        (News::NeedsYou, None) => Text {
+            title: title(news, agent, localize),
+            body: text(task, agent, place),
+        },
+    }
+}
+
+/// The host before the place, so the banner says which computer it is.
+pub fn hosted(host: Option<&str>, place: Option<&str>) -> Option<String> {
+    match (host, place) {
+        (Some(host), Some(place)) => Some(format!("{host} · {place}")),
+        (Some(text), None) | (None, Some(text)) => Some(text.to_owned()),
+        (None, None) => None,
+    }
+}
+
+/// The task as a notification shows it: safe, trimmed, and only when it
+/// says more than the agent's name.
+fn task_of(task: Option<&str>, agent: &str) -> Option<String> {
+    task.map(|task| safe_text(task, TEXT_LIMIT))
+        .map(|task| task.trim().to_owned())
+        .filter(|task| !task.is_empty() && task != agent)
+}
+
+/// Untrusted request text on one line: banners show two or three lines, and
+/// the request's must not push the place out of view.
+fn one_line(text: &str) -> String {
+    let text = safe_text(text, TEXT_LIMIT);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn lines<const N: usize>(parts: [Option<&str>; N]) -> Option<String> {
+    let parts: Vec<&str> = parts.into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
+}
+
 /// The body's lines: the terminal's own title, when it says more than the
 /// agent's name, over the agent's place.
 pub fn text(task: Option<&str>, agent: &str, place: Option<&str>) -> Option<String> {
-    let task = task
-        .map(|task| safe_text(task, TEXT_LIMIT))
-        .map(|task| task.trim().to_owned())
-        .filter(|task| !task.is_empty() && task != agent);
+    let task = task_of(task, agent);
     match (task, place) {
         (Some(task), Some(place)) => Some(format!("{task}\n{place}")),
         (Some(text), None) => Some(text),

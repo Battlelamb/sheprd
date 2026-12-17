@@ -13,6 +13,7 @@
 //! reconnected inbox or a restarted daemon instead of guessing.
 // i18n: migrated
 
+mod answers;
 mod background;
 mod core;
 #[cfg(target_os = "linux")]
@@ -55,6 +56,8 @@ struct Posted {
     tag: SharedString,
     window: MainWindow,
     target: Target,
+    /// The request its buttons answer, until one of them is pressed.
+    request: Option<answers::Request>,
     at: Instant,
     /// The notification daemon's id, once its reply arrives.
     #[cfg(target_os = "linux")]
@@ -200,9 +203,58 @@ pub(crate) fn install_registry(cx: &mut App) {
         .detach();
     }
     cx.on_system_notification_response(|response, cx| {
-        // No actions are offered: any activation opens the target.
-        open(&response.tag, cx);
+        respond(&response.tag, response.action_id.as_deref(), cx);
     });
+}
+
+/// Acts on a press of the notification `tag`: an answer button answers its
+/// request where it waits, and leaves the user where they are; the body,
+/// Open, and an answer that can no longer be sent open the target.
+pub(super) fn respond(tag: &str, action: Option<&str>, cx: &mut App) -> bool {
+    if let Some((nonce, index)) = action.and_then(answers::parse)
+        && answer(tag, nonce, index, cx)
+    {
+        return true;
+    }
+    open(tag, cx)
+}
+
+/// Sends answer `index` of the request `tag` offered, when that request is
+/// still the one with `nonce`: a press on a banner a newer one replaced
+/// opens it. Each banner answers once: a second press, or one after the
+/// request went away, opens it. The answer goes through whichever window
+/// holds the chat, the posting window first.
+fn answer(tag: &str, nonce: u64, index: usize, cx: &mut App) -> bool {
+    if !cx.has_global::<Registry>() {
+        return false;
+    }
+    let posted = cx
+        .global_mut::<Registry>()
+        .posted
+        .iter_mut()
+        .rev()
+        .find(|posted| posted.tag == tag);
+    let Some((posted, request)) = posted.and_then(|posted| {
+        if posted.request.as_ref()?.nonce != nonce {
+            return None;
+        }
+        Some((posted.window.clone(), posted.request.take()?))
+    }) else {
+        return false;
+    };
+    let holds =
+        |handle: &MainWindow, cx: &App| handle.read(cx).is_ok_and(|view| view.holds_chat(&request));
+    let Some(window) = std::iter::once(posted)
+        .chain(MainWindow::all(cx))
+        .find(|handle| holds(handle, cx))
+    else {
+        return false;
+    };
+    window
+        .update(cx, |view, _, cx| {
+            view.answer_from_notification(&request, index, cx)
+        })
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -415,6 +467,7 @@ impl SheprdWindow {
                 inbox: std::sync::Arc::downgrade(&source.connection.inbox),
                 id,
             },
+            request: None,
             at: now,
             #[cfg(target_os = "linux")]
             bus_id: None,

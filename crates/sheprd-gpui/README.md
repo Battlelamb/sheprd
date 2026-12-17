@@ -4386,6 +4386,24 @@ only focuses the window when that connection has since reconnected, the daemon
 restarted, the target is gone, or a menu page is open. Clicks are handled only
 while the GUI runs: a click cannot reopen a closed window.
 
+Notifications about Herdr 2 agents name the agent a chat runs (Claude, Codex,
+and so on), never the chat program. A finished turn leads with the task, with
+"Claude finished · workspace · tab" below it. When a chat waits on a
+permission or a single-choice question, the notification says so ("Claude
+needs your approval", "Claude has a question"), shows the request, and offers up
+to two answer buttons (allow and deny, or the question's first two choices)
+beside **Open**. An answer button sends the answer through the window that
+holds the chat and leaves the window and focus where they are. It answers only
+while that chat on the same host, in the same run of its agent, still waits on
+the very request the banner showed, and only once. Otherwise, for example after
+the request was answered in the chat, the agent restarted, or a newer
+notification replaced the banner, it opens the chat instead. Guest prompts, questions that take several answers, and read-only
+chats show only **Open**. Notifications that `sheprd-notify` posts while the
+app is closed have no answer buttons: it cannot read the chat's request. On
+Linux the app hears button presses only from the notification server itself.
+On Windows, toasts opened through `herdr-gpui://` links show no answer buttons,
+because any program can open a link.
+
 **Clear All Notifications** withdraws the last 256 notifications the app posted
 in this run, Herdr 1 and Herdr 2 alike, including older ones a click no longer
 opens, and drops those still waiting out the delay or in a connection's queue. macOS removes them from Notification Center and Linux asks the

@@ -45,6 +45,7 @@ fn create_accepts_the_four_worktree_backends() {
         ("herdr", Backend::HERDR),
         ("herdr-core", Backend::CORE),
         ("tmux", Backend::TMUX),
+        ("sheprd", Backend::SHEPRD),
         ("t3code", Backend::T3),
     ] {
         let options =

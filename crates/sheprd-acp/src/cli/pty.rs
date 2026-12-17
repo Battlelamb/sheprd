@@ -75,11 +75,11 @@ pub(super) fn parse_holder(args: impl Iterator<Item = OsString>) -> Result<Parse
                 }
                 env.push((key.to_owned(), value.to_owned()));
             }
+            Some("--announce-ready") => announce_ready = true,
+            Some("--no-detach") => detach = false,
             Some("--restore-banner") => {
                 restore_banner = Some(utf8(args.next(), "--restore-banner")?);
             }
-            Some("--announce-ready") => announce_ready = true,
-            Some("--no-detach") => detach = false,
             Some("--") => {
                 for item in args.by_ref() {
                     argv.push(utf8(Some(item), "pty-holder COMMAND")?);

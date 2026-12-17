@@ -11,6 +11,7 @@ use std::sync::{
 #[derive(Clone, Copy)]
 pub(in crate::menu) struct Installed {
     pub(super) core: Option<bool>,
+    pub(super) sheprd: bool,
     pub(super) t3: bool,
     pub(super) tmux: bool,
 }
@@ -20,6 +21,7 @@ impl Installed {
         if host.is_local() {
             return Some(Self {
                 core: Some(crate::bundled::locate(sheprd_core_client::PROGRAM).is_some()),
+                sheprd: cfg!(unix) && crate::bundled::locate("sheprd-acp").is_some(),
                 t3: sheprd_client::local_path::home_dir()
                     .is_some_and(|home| home.join(".sheprd-t3-token").is_file()),
                 tmux: cfg!(feature = "tmux") && host.has_local("tmux"),
@@ -43,6 +45,7 @@ if command -v tmux >/dev/null 2>&1; then echo tmux; fi
         let has = |name: &str| lines.lines().any(|line| line == name);
         Some(Self {
             core: Some(has("core")),
+            sheprd: false,
             t3: has("t3"),
             tmux: has("tmux"),
         })
@@ -58,11 +61,20 @@ pub(in crate::menu) struct Probe {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 impl Probe {
     pub(in crate::menu) fn fixture(target: ConnectTarget, core: bool) -> Self {
+        Self::fixture_with_sheprd(target, core, false)
+    }
+
+    pub(in crate::menu) fn fixture_with_sheprd(
+        target: ConnectTarget,
+        core: bool,
+        sheprd: bool,
+    ) -> Self {
         Self {
             target,
             cancelled: Arc::default(),
             found: Some(Installed {
                 core: Some(core),
+                sheprd,
                 t3: false,
                 tmux: false,
             }),
@@ -150,6 +162,7 @@ impl SheprdWindow {
                         // A failed check leaves Herdr to the connection state.
                         probe.found = Some(found.unwrap_or(Installed {
                             core: None,
+                            sheprd: false,
                             t3: false,
                             tmux: false,
                         }));

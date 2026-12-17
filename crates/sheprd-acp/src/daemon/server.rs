@@ -16,6 +16,7 @@ use crossbeam_channel::{Sender, bounded};
 use sheprd_client::private_endpoint::{Connection, Listener, release};
 use sheprd_daemon::{
     boot::BootId,
+    holder_protocol::Process,
     paths::{DaemonInfo, DaemonPaths},
     protocol::{
         ChatRecord, ClientFrame, CommandId, EndpointId, Event, EventKind,
@@ -169,6 +170,7 @@ pub(crate) struct DaemonState {
     pub store: Store,
     pub events: EventBus,
     pub holders: HashMap<TerminalId, Arc<HolderHandle>>,
+    pub live_meta: HashMap<TerminalId, (Option<Process>, Option<String>)>,
     pub chats: HashMap<ThreadId, Arc<ChatWorkerHandle>>,
     pub in_flight: HashMap<CommandId, Arc<InFlightReply>>,
     pub in_flight_chat_launches: HashMap<ThreadId, Arc<InFlightChatLaunch>>,
@@ -531,6 +533,7 @@ impl DaemonHandle {
                 store,
                 events: EventBus::new(initial_seq),
                 holders: HashMap::new(),
+                live_meta: HashMap::new(),
                 chats: HashMap::new(),
                 in_flight: HashMap::new(),
                 in_flight_chat_launches: HashMap::new(),

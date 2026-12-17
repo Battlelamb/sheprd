@@ -63,7 +63,7 @@ pub enum WorkOp {
         /// folder.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
-        /// Explicit backend (`herdr`, `herdr-core`, or `tmux`); absent, pick
+        /// Explicit backend (`herdr`, `herdr-core`, `tmux`, or `sheprd`); absent, pick
         /// the backend the user used last or most.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<sheprd_backend::TerminalBackend>,

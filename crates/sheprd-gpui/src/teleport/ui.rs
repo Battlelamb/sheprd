@@ -723,7 +723,7 @@ impl SheprdWindow {
                         }
                     };
                     match tab.into {
-                        TerminalBackend::Herdr => {}
+                        TerminalBackend::Herdr | TerminalBackend::Sheprd => {}
                         TerminalBackend::Core => title = fl!("teleport-tab-herdr-2", tab = title),
                         TerminalBackend::Tmux => title = fl!("teleport-tab-tmux", tab = title),
                     }

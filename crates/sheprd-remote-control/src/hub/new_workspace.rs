@@ -112,12 +112,16 @@ impl Hub {
             let installed = |name| search && super::wake::find(name, login.as_deref()).is_some();
             let core = active || installed(sheprd_core_client::PROGRAM);
             let tmux = cfg!(feature = "tmux") && installed("tmux");
+            let sheprd = program || super::sheprd::socket_present();
             let mut offered = Vec::new();
             if core {
                 offered.push(Backend::CORE);
             }
             if herdr {
                 offered.push(Backend::HERDR);
+            }
+            if sheprd {
+                offered.push(Backend::SHEPRD);
             }
             if tmux {
                 offered.push(Backend::TMUX);
@@ -191,6 +195,9 @@ impl Hub {
         // host preference. Never start a different daemon on a failed choice.
         if let Some(chosen) = backend.filter(|choice| *choice != Backend::HERDR) {
             let new = new.in_checkout();
+            if chosen == Backend::SHEPRD || (chosen == Backend::T3 && self.wants_sheprd().await) {
+                return self.sheprd_workspace(new, &landing).await;
+            }
             #[cfg(feature = "tmux")]
             if chosen == Backend::TMUX || (chosen == Backend::T3 && self.wants_tmux(None).await) {
                 return self.tmux_workspace(new, &landing).await;
@@ -203,7 +210,11 @@ impl Hub {
                 .core_workspace(self.selected_core().await?, new, &landing)
                 .await;
         }
-        let core = if backend.is_none() {
+        let named_session = new
+            .session
+            .is_some_and(|name| self.sessions.get(name).is_some());
+        let wants_sheprd = backend.is_none() && !named_session && self.wants_sheprd().await;
+        let core = if backend.is_none() && !wants_sheprd {
             self.core_for_work().await?
         } else {
             None
@@ -251,20 +262,61 @@ impl Hub {
         if backend == Some(Backend::HERDR) {
             return self.herdr_1_workspace(new, &landing).await;
         }
+        // Sheprd daemon keeps no Herdr 1 session: work asked for in a named
+        // one stays there.
+        if wants_sheprd {
+            return self.sheprd_workspace(new, &landing).await;
+        }
         // tmux keeps no Herdr 1 session: work asked for in a named one stays
         // there.
         #[cfg(feature = "tmux")]
-        if !new
-            .session
-            .is_some_and(|name| self.sessions.get(name).is_some())
-            && self.wants_tmux(None).await
-        {
+        if !named_session && self.wants_tmux(None).await {
             return self.tmux_workspace(new, &landing).await;
         }
         if let Some(core) = core {
             return self.core_workspace(core, new, &landing).await;
         }
         self.herdr_1_workspace(new, &landing).await
+    }
+
+    async fn wants_sheprd(&self) -> bool {
+        // Tests' hubs read no settings and start nothing.
+        self.search_program
+            && tokio::task::spawn_blocking(super::sheprd::preferred)
+                .await
+                .unwrap_or(false)
+    }
+
+    async fn sheprd_workspace(
+        &self,
+        new: NewWorkspace<'_>,
+        landing: &Landing,
+    ) -> Result<CreatedWorkspace> {
+        let cwd = new.cwd.to_owned();
+        let title = new.title.map(str::to_owned);
+        let branch = new.branch.map(str::to_owned);
+        let base = new.base.map(str::to_owned);
+        let root = self.worktrees.clone();
+        let agent = new.agent;
+        let shell = new.shell;
+        let separate = new.separate;
+        let landing = landing.clone();
+        tokio::task::spawn_blocking(move || {
+            let req = NewWorkspace {
+                agent,
+                base: base.as_deref(),
+                branch: branch.as_deref(),
+                checkout: None,
+                cwd: &cwd,
+                separate,
+                session: None,
+                shell,
+                title: title.as_deref(),
+            };
+            super::sheprd::create_workspace_sync(&req, &landing, root.as_deref())
+        })
+        .await
+        .map_err(|_| Error::NotConnected)?
     }
 
     /// `new` on the core, in its unlisted group until Sheprd keeps a

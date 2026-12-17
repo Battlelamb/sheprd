@@ -96,6 +96,7 @@ pub(crate) fn run_new(
                 rows: rows.max(5),
                 boot_policy: BootPolicy::Shell,
                 label: options.label.clone(),
+                labels: std::collections::BTreeMap::new(),
             })?;
             let ReplyBody::Terminal(record) = reply else {
                 bail!("unexpected reply to SpawnTerminal: {reply:?}");
@@ -119,6 +120,9 @@ pub(crate) fn run_new(
                 auto_accept: false,
                 prompt: None,
                 title: options.label.clone(),
+                resume_session_id: None,
+                continue_from: None,
+                find_file: None,
             })?;
             let ReplyBody::Chat(record) = reply else {
                 bail!("unexpected reply to CreateChat: {reply:?}");

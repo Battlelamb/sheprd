@@ -346,7 +346,7 @@ impl Screen {
 /// lines into history, so its offset moves by exactly that many; a burst
 /// past the whole history counts one short of it, which still takes any
 /// scrolled view to the top. The emulator is left live.
-pub(super) fn feed(emulator: &mut Emulator, bytes: &[u8]) -> u64 {
+pub(in crate::hub) fn feed(emulator: &mut Emulator, bytes: &[u8]) -> u64 {
     // Without history (a new screen, or a full-screen program's) no view
     // is scrolled, so nothing needs counting: and leaving a full-screen
     // program brings back history that is not new.
@@ -368,7 +368,7 @@ pub(super) fn feed(emulator: &mut Emulator, bytes: &[u8]) -> u64 {
 /// token each read answers) stays on the lines it showed as output pushes
 /// them up and resizes rewrap them, and the answer's `scroll` is where it
 /// is now.
-pub(super) fn read(emulator: &mut Emulator, params: &Value, lines: &Lines) -> Value {
+pub(in crate::hub) fn read(emulator: &mut Emulator, params: &Value, lines: &Lines) -> Value {
     let cols = emulator.size().cols();
     let history = emulator.scroll_metrics().history;
     let count = |key: &str| {
@@ -451,7 +451,7 @@ pub(super) fn wheel(emulator: &Emulator, lines: i32) -> Vec<u8> {
     })
 }
 
-fn key_event(key: &str) -> Result<ClientPaneInputEvent> {
+pub(in crate::hub) fn key_event(key: &str) -> Result<ClientPaneInputEvent> {
     let mut parts: Vec<&str> = key.split('+').collect();
     let name = parts.pop().ok_or(Error::Response)?;
     let mut modifiers = 0;

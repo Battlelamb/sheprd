@@ -10,6 +10,7 @@ pub(crate) mod pty;
 pub(crate) mod recovery_queue;
 pub(crate) mod revival;
 pub(crate) mod rpc;
+mod rpc_chat;
 pub(crate) mod server;
 pub(crate) mod service;
 pub(crate) mod shell_init;

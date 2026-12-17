@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use percent_encoding::percent_decode_str;
 use sha2::{Digest as _, Sha256};
-use sheprd_daemon::holder_protocol::TerminalMetaUpdate;
+use sheprd_daemon::holder_protocol::{ProgramStatusUpdate, TerminalMetaUpdate};
 use sheprd_terminal::{
     BlockedKind, MAX_OSC_BYTES, ProgramState, ProgramStatus, PromptMark, ResumeCommand,
     ResumeReport, WorkingDirectory,
@@ -81,7 +81,13 @@ impl OscScanOutput {
                     osc7577: Some(report.clone()),
                     ..TerminalMetaUpdate::default()
                 }),
-                OscEvent::ProgramStatus(_) => {}
+                OscEvent::ProgramStatus(status) => updates.push(TerminalMetaUpdate {
+                    program_status: Some(ProgramStatusUpdate {
+                        state: status.state.to_agent_status(),
+                        reporter: status.app.clone(),
+                    }),
+                    ..TerminalMetaUpdate::default()
+                }),
             }
         }
         updates

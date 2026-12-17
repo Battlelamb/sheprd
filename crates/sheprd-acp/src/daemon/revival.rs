@@ -674,6 +674,8 @@ fn attempt_chat_auto_continue(
                 agent: claimed_record.agent,
                 adapter: claimed_record.adapter,
                 resume_session_id: Some(expected_sid.to_owned()),
+                continue_from: None,
+                find_file: None,
                 title: claimed_record.title.clone(),
             };
             match daemon.chat_launcher.spawn(&spec) {
@@ -747,6 +749,8 @@ fn attempt_chat_auto_continue(
                 agent: claimed_record.agent,
                 adapter: claimed_record.adapter,
                 resume_session_id: None,
+                continue_from: None,
+                find_file: None,
                 title: claimed_record.title.clone(),
             };
             let Ok(attached) = daemon.chat_launcher.spawn(&fallback_spec) else {

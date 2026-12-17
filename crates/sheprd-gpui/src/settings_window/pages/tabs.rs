@@ -81,6 +81,8 @@ impl SettingsWindow {
                         (TerminalBackend::Core, fl!("settings-tabs-backend-core")),
                         #[cfg(feature = "tmux")]
                         (TerminalBackend::Tmux, fl!("settings-tabs-backend-tmux")),
+                        #[cfg(unix)]
+                        (TerminalBackend::Sheprd, fl!("settings-tabs-backend-sheprd")),
                     ],
                     Some(self.config.terminal_backend),
                     open,

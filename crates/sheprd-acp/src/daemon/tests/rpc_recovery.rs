@@ -32,6 +32,8 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
             agent: Agent::Claude,
             adapter: 0,
             resume_session_id: None,
+            continue_from: None,
+            find_file: None,
             title: Some("Durable".to_owned()),
         })
         .unwrap();
@@ -97,6 +99,9 @@ fn crash_retry_of_create_chat_before_receipt_reuses_durable_claim_without_duplic
                 auto_accept: false,
                 prompt: Some("initial prompt".to_owned()),
                 title: Some("Durable".to_owned()),
+                resume_session_id: None,
+                continue_from: None,
+                find_file: None,
             },
         )
         .unwrap()
@@ -139,6 +144,8 @@ fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pi
             agent: Agent::Claude,
             adapter: 0,
             resume_session_id: None,
+            continue_from: None,
+            find_file: None,
             title: Some("Mid-launch".to_owned()),
         })
         .unwrap();
@@ -187,6 +194,9 @@ fn crash_retry_after_spawn_before_settings_and_prompt_delivers_task_and_keeps_pi
                 auto_accept: true,
                 prompt: Some("finish the migration".to_owned()),
                 title: Some("Mid-launch".to_owned()),
+                resume_session_id: None,
+                continue_from: None,
+                find_file: None,
             },
         )
         .unwrap()
@@ -251,6 +261,8 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             agent: Agent::Claude,
             adapter: 0,
             resume_session_id: None,
+            continue_from: None,
+            find_file: None,
             title: None,
         })
         .unwrap();
@@ -307,6 +319,9 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
                 auto_accept: false,
                 prompt: Some("already done".to_owned()),
                 title: None,
+                resume_session_id: None,
+                continue_from: None,
+                find_file: None,
             },
         )
         .unwrap()
@@ -337,6 +352,9 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             auto_accept: false,
             prompt: Some("   ".to_owned()),
             title: None,
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
         })
         .unwrap()
         .result
@@ -355,6 +373,9 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             auto_accept: false,
             prompt: Some("x".repeat(sheprd_chat_protocol::MAX_PROMPT_SIZE + 1)),
             title: None,
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
         })
         .unwrap()
         .result
@@ -375,6 +396,9 @@ fn recovered_finished_chat_stays_idle_and_failed_create_stops_worker() {
             auto_accept: false,
             prompt: Some("rejected task".to_owned()),
             title: None,
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
         })
         .unwrap()
         .result

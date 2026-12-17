@@ -691,3 +691,80 @@ fn large_paste_into_non_reading_process_does_not_block_control_shutdown() {
     );
     client.close();
 }
+
+#[test]
+fn revived_holder_resets_stale_pre_reboot_modes_before_banner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = DaemonPaths::from_root(tmp.path().join("state"));
+    let cwd = tmp.path().to_path_buf();
+    let id = TerminalId::new("term-revive-modes").unwrap();
+    let boot = BootId::new("boot-revive-modes").unwrap();
+
+    // Seed pre-reboot scrollback left inside alternate screen + mouse tracking + bracketed paste.
+    let scrollback_dir = paths.scrollback_dir(&id).unwrap();
+    let mut ring = RingLog::open(&scrollback_dir).unwrap();
+    ring.append(b"\x1b[?1049h\x1b[?1000h\x1b[?2004hfullscreen app")
+        .unwrap();
+    ring.flush().unwrap();
+    drop(ring);
+
+    // Launch pty-holder directly (as daemon reboot recovery does) with --restore-banner.
+    let socket_path = paths.pty_socket_path(&id).unwrap();
+    let mut cmd = sheprd_client::new_command(env!("CARGO_BIN_EXE_sheprd-acp"));
+    cmd.args([
+        "pty-holder",
+        "--id",
+        id.as_str(),
+        "--socket",
+        socket_path.to_str().unwrap(),
+        "--scrollback-dir",
+        scrollback_dir.to_str().unwrap(),
+        "--boot-id",
+        boot.as_str(),
+        "--cwd",
+        cwd.to_str().unwrap(),
+        "--cols",
+        "80",
+        "--rows",
+        "24",
+        "--announce-ready",
+        "--restore-banner",
+        "restored after reboot",
+        "--",
+        "/bin/sh",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    let mut child = cmd.spawn().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut ready_line = String::new();
+    std::io::BufRead::read_line(&mut stdout_reader, &mut ready_line).unwrap();
+    assert!(
+        ready_line.starts_with("READY "),
+        "unexpected ready line: {ready_line:?}"
+    );
+
+    let mut client = TestClient::connect(&socket_path);
+    let replay = client.read_scrollback(256 * 1024);
+    let reset_pos = replay
+        .windows(REPLAY_RESET_SUFFIX.len())
+        .position(|w| w == REPLAY_RESET_SUFFIX)
+        .expect("revived holder scrollback must contain REPLAY_RESET_SUFFIX");
+    let banner_pos = replay
+        .windows(b"restored after reboot".len())
+        .position(|w| w == b"restored after reboot")
+        .expect("revived holder scrollback must contain restore banner");
+    assert!(
+        reset_pos < banner_pos,
+        "REPLAY_RESET_SUFFIX must precede the restore banner"
+    );
+
+    client.send(&DaemonToHolder::Shutdown {
+        preserve_shell: false,
+    });
+    let status = child.wait().unwrap();
+    assert!(status.success());
+    client.close();
+}

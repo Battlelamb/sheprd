@@ -531,6 +531,8 @@ pub enum Terminals {
     HerdrCore,
     /// Sheprd's tmux server, whose agents run as Sheprd chats.
     Tmux,
+    /// Sheprd's native session daemon (`sheprd-acp daemon`).
+    Sheprd,
 }
 
 impl Terminals {
@@ -540,11 +542,12 @@ impl Terminals {
             Self::Herdr => "herdr",
             Self::HerdrCore => "herdr-core",
             Self::Tmux => "tmux",
+            Self::Sheprd => "sheprd",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Herdr, Self::HerdrCore, Self::Tmux]
+        [Self::Herdr, Self::HerdrCore, Self::Tmux, Self::Sheprd]
             .into_iter()
             .find(|terminals| terminals.name() == name)
     }

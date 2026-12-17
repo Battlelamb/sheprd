@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use sanitize::{REPLAY_RESET_SUFFIX, sanitize_replay};
+pub use sanitize::{REPLAY_RESET_SUFFIX, sanitize_live_scrollback, sanitize_replay};
 
 use crate::{Error, Result, paths::ensure_private_dir};
 
@@ -254,10 +254,19 @@ impl RingLog {
         self.read_tail(cap)
     }
 
-    /// Reads up to `max_bytes` raw tail bytes and applies [`sanitize_replay`].
+    /// Reads up to `max_bytes` raw tail bytes and applies [`sanitize_replay`]
+    /// (for post-reboot revival, appending the reset suffix).
     pub fn read_tail_sanitized(&self, max_bytes: usize) -> Result<Vec<u8>> {
         let raw = self.read_tail(max_bytes)?;
         Ok(sanitize_replay(&raw))
+    }
+
+    /// Reads up to `max_bytes` raw tail bytes and applies
+    /// [`sanitize_live_scrollback`] (preserving live terminal modes like
+    /// bracketed paste `?2004h`).
+    pub fn read_tail_live(&self, max_bytes: usize) -> Result<Vec<u8>> {
+        let raw = self.read_tail(max_bytes)?;
+        Ok(sanitize_live_scrollback(&raw))
     }
 
     fn rotate(&mut self) -> Result<()> {

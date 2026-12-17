@@ -30,6 +30,7 @@ mod sampler;
 mod scan;
 mod service;
 mod settings;
+mod sheprd;
 mod spaces;
 mod steps;
 mod store;

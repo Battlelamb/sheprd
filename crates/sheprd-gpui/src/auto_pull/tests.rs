@@ -14,16 +14,44 @@ fn checkout(repo_key: &str, branch: &str, path: &str, busy: bool) -> AutoPullChe
 }
 
 #[test]
-fn pulled_notice_formats_single_and_multiple_branches() {
-    assert_eq!(pulled_notice(&[]), None);
+fn pulled_flash_formats_single_and_multiple_branches_with_repo_context() {
+    assert_eq!(pulled_flash(&[]), None);
 
     let one = vec![Pulled {
-        repo_key: "/repo/.git".into(),
+        repo_key: "/Users/dev/herdr-gpui/.git".into(),
         branches: vec!["main".into()],
     }];
-    let text = pulled_notice(&one).unwrap();
-    assert!(text.contains("main"), "{text}");
+    let flash = pulled_flash(&one).unwrap();
+    assert_eq!(
+        flash.text,
+        fl!("window-notices-auto-pulled-branch", branch = "main")
+    );
+    assert!(flash.text.contains("main"), "{}", flash.text);
+    assert_eq!(flash.detail.as_deref(), Some("herdr-gpui"));
+    assert_eq!(flash.icon, Some("icons/git-branch.svg"));
 
+    // Single branch with no resolvable repository name does not duplicate the branch.
+    let no_repo = vec![Pulled {
+        repo_key: String::new(),
+        branches: vec!["main".into()],
+    }];
+    let flash = pulled_flash(&no_repo).unwrap();
+    assert_eq!(
+        flash.text,
+        fl!("window-notices-auto-pulled-branch", branch = "main")
+    );
+    assert_eq!(flash.detail, None);
+
+    // Multiple branches in one repository name the repo and summarize branches.
+    let same_repo = vec![Pulled {
+        repo_key: "/Users/dev/herdr-gpui/.git".into(),
+        branches: vec!["main".into(), "feat".into(), "fix".into()],
+    }];
+    let flash = pulled_flash(&same_repo).unwrap();
+    assert!(flash.text.contains('3'), "{}", flash.text);
+    assert_eq!(flash.detail.as_deref(), Some("herdr-gpui · main, feat +1"));
+
+    // Branches across multiple repositories summarize the repositories.
     let many = vec![
         Pulled {
             repo_key: "/repo-a/.git".into(),
@@ -34,8 +62,9 @@ fn pulled_notice_formats_single_and_multiple_branches() {
             branches: vec!["develop".into()],
         },
     ];
-    let text = pulled_notice(&many).unwrap();
-    assert!(text.contains('3'), "{text}");
+    let flash = pulled_flash(&many).unwrap();
+    assert!(flash.text.contains('3'), "{}", flash.text);
+    assert_eq!(flash.detail.as_deref(), Some("repo-a, repo-b"));
 }
 
 #[test]

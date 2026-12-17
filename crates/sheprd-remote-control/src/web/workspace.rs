@@ -231,6 +231,16 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
         crate::native::changes::arrange(state, keeper, action.op(workspace)).await?;
         return Ok(Json(json!({})));
     }
+    if action == Action::Close && crate::hub::is_sheprd_workspace(&workspace) {
+        state
+            .hub
+            .call(
+                ApiMethod::WorkspaceClose,
+                json!({ "workspace_id": workspace, "close_group": false }),
+            )
+            .await?;
+        return Ok(Json(json!({})));
+    }
     // Only Herdr 2 or tmux terminals keep it listed, and Herdr 1, which
     // may not even run, has nothing to close: closing it ends them.
     if action == Action::Close

@@ -109,13 +109,21 @@ impl SheprdWindow {
             }
             return;
         }
-        if self.config.terminal_backend != crate::config::TerminalBackend::Tmux
+        if !matches!(
+            self.config.terminal_backend,
+            crate::config::TerminalBackend::Tmux | crate::config::TerminalBackend::Sheprd
+        ) && matches!(
+            self.core_terminals.fallback,
+            Fallback::Off | Fallback::Retry(_)
+        ) {
+            self.core_terminals.hub.connect(Start::IfMissing);
+        } else if self.config.terminal_backend == crate::config::TerminalBackend::Sheprd
             && matches!(
                 self.core_terminals.fallback,
                 Fallback::Off | Fallback::Retry(_)
             )
         {
-            self.core_terminals.hub.connect(Start::IfMissing);
+            self.ensure_sheprd_connected(&Host::Local);
         }
         // The shell belongs to the default workspace: once the user closes
         // it, the shell ends with it and none starts again until the app
@@ -259,7 +267,9 @@ impl SheprdWindow {
     /// Whether the window should still ask the user to install Herdr: only
     /// once herdr-core is known to be unavailable as well.
     pub(crate) fn needs_herdr_install(&self) -> bool {
-        self.config.terminal_backend != crate::config::TerminalBackend::Tmux
-            && matches!(self.core_terminals.hub.state(), State::Unavailable(_))
+        !matches!(
+            self.config.terminal_backend,
+            crate::config::TerminalBackend::Tmux | crate::config::TerminalBackend::Sheprd
+        ) && matches!(self.core_terminals.hub.state(), State::Unavailable(_))
     }
 }

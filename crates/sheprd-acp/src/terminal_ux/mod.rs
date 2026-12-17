@@ -347,6 +347,7 @@ fn spawn_shell_for_attach(
         rows: rows.max(5),
         boot_policy: BootPolicy::Shell,
         label: None,
+        labels: std::collections::BTreeMap::new(),
     })?;
     let ReplyBody::Terminal(record) = reply else {
         bail!("unexpected reply to SpawnTerminal: {reply:?}");
@@ -369,6 +370,9 @@ fn create_chat_for_attach(
         auto_accept: false,
         prompt: None,
         title: None,
+        resume_session_id: None,
+        continue_from: None,
+        find_file: None,
     })?;
     let ReplyBody::Chat(record) = reply else {
         bail!("unexpected reply to CreateChat: {reply:?}");

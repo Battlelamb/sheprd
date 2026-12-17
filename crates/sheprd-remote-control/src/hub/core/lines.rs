@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 const KEPT: usize = 16;
 
 #[derive(Debug, Default)]
-pub(super) struct Lines {
+pub(in crate::hub) struct Lines {
     /// Lines pushed into history since the screen opened, plus one per
     /// rewrap, so a view that read just before a rewrap and one that read
     /// just after it hold different tokens.
@@ -31,16 +31,16 @@ struct Rewrap {
 }
 
 impl Lines {
-    pub(super) fn token(&self) -> u64 {
+    pub(in crate::hub) fn token(&self) -> u64 {
         self.token
     }
 
-    pub(super) fn pushed(&mut self, lines: u64) {
+    pub(in crate::hub) fn pushed(&mut self, lines: u64) {
         self.token = self.token.saturating_add(lines);
     }
 
     /// Resizes `emulator`, keeping how its lines rewrapped.
-    pub(super) fn resize(&mut self, emulator: &mut Emulator, size: Size, kept: usize) {
+    pub(in crate::hub) fn resize(&mut self, emulator: &mut Emulator, size: Size, kept: usize) {
         if size == emulator.size() {
             return;
         }

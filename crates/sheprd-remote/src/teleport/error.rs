@@ -202,6 +202,8 @@ pub enum Error {
     LocalFile(#[source] std::io::Error),
     #[error("The GitHub CLI returned an unexpected token")]
     InvalidToken,
+    #[error("Invalid ignored file list or transfer size")]
+    IgnoredFiles,
     #[error("Teleport cancelled")]
     Cancelled,
     /// A worktree made through `work`, as smart dispatch makes them.

@@ -1,0 +1,135 @@
+/* Draft 1, sections 3, 4.5, 7 and 9. Local policy only, not cryptography.
+ * One fresh x represents one (local store, X25519 lookup key) slot over
+ * its lifetime. The pair x,k is the full identity. Role and route are
+ * per-operation labels, never separate copies of the version floor.
+ *
+ * A linear Empty slot permits one binding. Model the durable minimum
+ * separately as an atomic last-write-wins register. A persistent Pin
+ * is the immutable binding, not permission to admit v1.
+ * No restriction asserts pin uniqueness or the ordering of admissions.
+ */
+theory TunnelAdmission
+begin
+
+// The only store axiom: a read returns the most recent preceding write
+// for that slot, regardless of value. Admission and its read are atomic.
+restriction latest_write:
+  "All x v #i. Read(x,v) @ i ==>
+     (Ex #j. Write(x,v) @ j & #j < #i
+       & not (Ex w #a. Write(x,w) @ a & #j < #a & #a < #i))"
+
+rule Lookup_Slot:
+  [ Fr(~x) ] --> [ !Slot(~x), Empty(~x) ]
+
+// A previously authenticated, full v1 record, before raising its floor.
+rule Import_Legacy:
+  [ Empty(x) ]
+  --[ Bound(x,$k), Write(x,'1') ]->
+  [ !Pin(x,$k) ]
+
+// Multiple candidates can be in flight for the same offer. The proof of
+// possession and human approval are inputs, not conclusions of this model.
+rule Issue_Offer:
+  [ Fr(~o) ] --> [ !Issued(~o), Unused(~o) ]
+
+rule Confirm_And_Approve:
+  [ !Issued(o), !Slot(x), Fr(~c) ]
+  --[ Approved(o,x,$k,~c) ]->
+  [ Candidate(o,x,$k,~c) ]
+
+// Only the first commit can consume Empty. Every repeat must match BOTH
+// fields, even if approval predates another transaction on this slot.
+rule Commit_New:
+  [ Candidate(o,x,k,c), Unused(o), Empty(x) ]
+  --[ Committed(o,x,k,c), Bound(x,k), Write(x,'2') ]->
+  [ !Pin(x,k) ]
+
+rule Commit_Repeat:
+  [ Candidate(o,x,k,c), Unused(o), !Pin(x,k) ]
+  --[ Committed(o,x,k,c), Write(x,'2') ]->
+  [ ]
+
+// Both roles use the same local policy. Pending does not reserve the
+// right to finish. Other connections can use the slot in the meantime.
+rule Begin_V1:
+  [ !Pin(x,k), Fr(~h) ]
+  --[ Read(x,'1'), Started(x,k,$role,$route,~h) ]->
+  [ Pending(x,k,$role,$route,~h) ]
+
+// On the dialer: verified answer. On the listener: first nonempty data.
+// Re-read the live record and admit in the SAME transaction.
+rule Admit_V1:
+  [ Pending(x,k,role,route,h), !Pin(x,k) ]
+  --[ Read(x,'1'), Admitted(x,k,role,route,h) ]->
+  [ OpenV1(x,k,h) ]
+
+rule Abandon_V1:
+  [ Pending(x,k,role,route,h) ]
+  --[ Read(x,'2'), Abandoned(x,k,role,route,h) ]->
+  [ ]
+
+rule Finish_Existing_V1:
+  [ OpenV1(x,k,h) ] --[ Finished(x,k,h) ]-> [ ]
+
+// A local v2 completion is an authenticated input. The floor change and
+// admission are one event; no state from the remote peer is consulted.
+rule Admit_V2:
+  [ !Pin(x,k) ]
+  --[ V2(x,k,$role,$route), Write(x,'2') ]->
+  [ ]
+
+lemma unique_identity:
+  "All x k l #i #j. Bound(x,k) @ i & Bound(x,l) @ j ==> k = l & #i = #j"
+
+lemma commit_matches_pin_and_approval:
+  "All o x k c #i. Committed(o,x,k,c) @ i ==>
+     (Ex #a. Approved(o,x,k,c) @ a & #a < #i)
+   & (Ex #b. Bound(x,k) @ b & (#b < #i | #b = #i))"
+
+lemma offer_spent_once:
+  "All o x k c y l d #i #j.
+     Committed(o,x,k,c) @ i & Committed(o,y,l,d) @ j ==> #i = #j"
+
+lemma no_new_v1_after_upgrade:
+  "All x k role route h #i #j.
+      Write(x,'2') @ i & Admitted(x,k,role,route,h) @ j ==> #j < #i"
+
+lemma no_start_after_upgrade:
+  "All x k role route h #i #j.
+      Write(x,'2') @ i & Started(x,k,role,route,h) @ j ==> #j < #i"
+
+lemma v2_commits_floor:
+  "(All x k role route #i. V2(x,k,role,route) @ i ==> Write(x,'2') @ i)
+   & (All o x k c #i. Committed(o,x,k,c) @ i ==> Write(x,'2') @ i)"
+
+// Positive witnesses ensure that the relevant states are reachable.
+lemma both_roles_can_abandon_pending: exists-trace
+  "Ex x k h d #i #j #u #m #n.
+      Started(x,k,'listener','first',h) @ i & Started(x,k,'dialer','second',d) @ j
+    & V2(x,k,'dialer','third') @ u & #i < #u & #j < #u
+    & Abandoned(x,k,'listener','first',h) @ m & #u < #m
+    & Abandoned(x,k,'dialer','second',d) @ n & #u < #n"
+
+lemma open_v1_can_finish: exists-trace
+  "Ex x k h #i #u #j.
+      Admitted(x,k,'dialer','first',h) @ i & V2(x,k,'listener','second') @ u
+    & Finished(x,k,h) @ j & #i < #u & #u < #j"
+
+lemma concurrent_approvals_can_commit_one: exists-trace
+  "Ex x o p c d #i #j #m #n.
+      Approved(o,x,'one',c) @ i & Approved(p,x,'two',d) @ j & not (o = p)
+    & Committed(o,x,'one',c) @ m & Bound(x,'one') @ m & #i < #m & #j < #m
+    & V2(x,'one','listener','first') @ n & #m < #n"
+
+lemma repeat_pin_can_complete: exists-trace
+  "Ex x k o p c d #i #j #u.
+      Committed(o,x,k,c) @ i & Committed(p,x,k,d) @ j & #i < #j
+    & V2(x,k,'dialer','first') @ u & #j < #u"
+
+lemma pairing_upgrades_pending_peer_only: exists-trace
+  "Ex x y k l o c h d #i #j #m #n.
+      Started(x,k,'listener','first',h) @ i & Committed(o,x,k,c) @ j
+    & Abandoned(x,k,'listener','first',h) @ m & #i < #j & #j < #m
+    & Admitted(y,l,'listener','first',d) @ n & not (x = y) & #j < #n"
+
+end

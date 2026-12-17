@@ -85,6 +85,7 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
         rows: 40,
         boot_policy: BootPolicy::AutoRestart,
         label: Some("dev".to_owned()),
+        labels: Default::default(),
     };
     let spawn_r1 = client.call_with_id(spawn_cmd, spawn_op.clone()).unwrap();
     let spawn_r2 = client.call_with_id(spawn_cmd, spawn_op).unwrap();
@@ -163,6 +164,9 @@ fn stream0_rpc_roundtrip_idempotency_and_gapless_events() {
         auto_accept: true,
         prompt: Some("hello agent".to_owned()),
         title: Some("First chat".to_owned()),
+        resume_session_id: None,
+        continue_from: None,
+        find_file: None,
     };
     let chat_r1 = client.call_with_id(chat_cmd, create_chat.clone()).unwrap();
     let chat_r2 = client.call_with_id(chat_cmd, create_chat).unwrap();
@@ -307,12 +311,15 @@ fn single_instance_lock_rejects_second_daemon_and_capture_falls_back_to_ring_log
                 id: term_id.clone(),
                 workspace_id: None,
                 label: None,
+                labels: Default::default(),
                 cwd: "/tmp".to_owned(),
                 argv: Vec::new(),
                 env: Vec::new(),
                 cols: 80,
                 rows: 24,
                 title: None,
+                foreground: None,
+                reporter: None,
                 osc7577: None,
                 boot_policy: BootPolicy::Shell,
                 run_state: RunState::Exited,
@@ -364,6 +371,7 @@ fn concurrent_retries_of_same_command_id_deduplicate_in_flight() {
         rows: 24,
         boot_policy: BootPolicy::Shell,
         label: Some("once".to_owned()),
+        labels: Default::default(),
     };
 
     let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -418,6 +426,9 @@ fn wake_chat_probes_live_archived_worker_instead_of_spawning_duplicate() {
             auto_accept: false,
             prompt: None,
             title: Some("Archived chat".to_owned()),
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
         })
         .unwrap()
         .result
@@ -481,6 +492,7 @@ fn short_lived_terminal_exit_immediately_after_hello_is_not_lost() {
         .call(Op::SpawnTerminal {
             workspace_id: None,
             label: Some("short-lived".to_owned()),
+            labels: std::collections::BTreeMap::new(),
             cwd: "/tmp".to_owned(),
             argv: vec!["false".to_owned()],
             env: Vec::new(),
@@ -643,6 +655,9 @@ fn stale_chat_disconnect_after_archive_and_wake_does_not_remove_new_connection()
             auto_accept: false,
             prompt: None,
             title: Some("Cycle".to_owned()),
+            resume_session_id: None,
+            continue_from: None,
+            find_file: None,
         })
         .unwrap()
         .result
@@ -725,6 +740,7 @@ fn live_holder_disconnect_reattaches_and_remains_killable() {
             rows: 24,
             boot_policy: BootPolicy::Shell,
             label: Some("overflow-test".to_owned()),
+            labels: std::collections::BTreeMap::new(),
         })
         .unwrap()
         .result

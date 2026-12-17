@@ -35,6 +35,7 @@ fn space_create_requests_have_a_stable_wire_form() {
         TerminalBackend::Herdr,
         TerminalBackend::Core,
         TerminalBackend::Tmux,
+        TerminalBackend::Sheprd,
     ] {
         round_trip(WorkOp::SpaceCreate {
             cwd: None,
@@ -43,6 +44,15 @@ fn space_create_requests_have_a_stable_wire_form() {
             focus: false,
         });
     }
+    let sheprd_text = round_trip(WorkOp::SpaceCreate {
+        cwd: Some("/work/app".into()),
+        label: Some("daemon".into()),
+        backend: Some(TerminalBackend::Sheprd),
+        focus: false,
+    });
+    assert!(sheprd_text.ends_with(
+        r#""op":{"op":"space_create","cwd":"/work/app","label":"daemon","backend":"sheprd"}}"#
+    ));
 }
 
 #[test]

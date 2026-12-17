@@ -19,6 +19,7 @@ pub(crate) type StartReply = Result<String, String>;
 pub(super) struct Starting {
     pub(super) purpose: Purpose,
     pub(super) host: Host,
+    pub(super) backend: TerminalBackend,
     /// When a non-shell program (such as an ACP chat) fails to start as a
     /// kept workspace's only tab, a fallback shell starts in its folder.
     pub(super) fallback_shell: Option<(TerminalBackend, Option<PathBuf>)>,
@@ -143,10 +144,10 @@ impl crate::SheprdWindow {
         let Wanted {
             purpose,
             host,
+            backend: wanted_backend,
             spawn,
             file,
             notify,
-            ..
         } = wanted;
         let (send, receive) = mpsc::sync_channel(1);
         let on = host.clone();
@@ -174,6 +175,7 @@ impl crate::SheprdWindow {
                 terminals.starting = Some(Starting {
                     purpose,
                     host,
+                    backend: wanted_backend,
                     fallback_shell,
                     outcome: receive,
                     notify,

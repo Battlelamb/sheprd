@@ -19,7 +19,7 @@ mod job;
 mod kept;
 #[cfg(feature = "tmux")]
 pub(super) use kept::tmux_tabs;
-mod lines;
+pub(in crate::hub) mod lines;
 mod new_workspace;
 mod own;
 mod poller;
@@ -27,7 +27,7 @@ mod projection;
 #[cfg(feature = "tmux")]
 pub(super) use projection::read as read_tabs;
 mod saved;
-mod screen;
+pub(in crate::hub) mod screen;
 mod spaces;
 pub(crate) use spaces::herdr_app_space;
 mod wake;
@@ -472,7 +472,7 @@ pub(crate) fn backend_tabs(workspace: &Workspace) -> Option<Vec<String>> {
         .map(|terminal| &terminal.tab)
         .chain(workspace.chats.iter().map(|chat| &chat.tab));
     for tab in listed {
-        if !owns_id(tab) && !tab.starts_with("tmux:") {
+        if !owns_id(tab) && !tab.starts_with("tmux:") && !tab.starts_with("sheprd-tab:") {
             return None;
         }
         if !tabs.contains(tab) {

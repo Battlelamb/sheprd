@@ -52,9 +52,13 @@ fn a_host_with_saved_herdr_2_tabs_joins_its_core_while_another_is_shown(cx: &mut
         // This computer is shown; the host's spaces are only listed.
         assert_eq!(view.selected_endpoint, 0);
         assert!(view.saved_core_hosts(cx).is_empty(), "no saved tab yet");
-        // A tmux tab there is not herdr-core's.
+        // A tmux or sheprd tab there is not herdr-core's.
         saved_tab("tmux-0123abcd-0123-4567-89ab-0123456789ab", cx);
-        assert!(view.saved_core_hosts(cx).is_empty(), "tmux needs no core");
+        saved_tab("sheprd-0123abcd-0123-4567-89ab-0123456789ab", cx);
+        assert!(
+            view.saved_core_hosts(cx).is_empty(),
+            "tmux and sheprd tabs need no herdr-core"
+        );
 
         saved_tab("t1", cx);
         assert_eq!(view.saved_core_hosts(cx), vec![Host::Remote(scope())]);

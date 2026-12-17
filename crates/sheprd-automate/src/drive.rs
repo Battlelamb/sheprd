@@ -5,7 +5,9 @@
 //! own do; without that either, Herdr 1 when it is installed, as Sheprd
 //! leaves a user's Herdr 1 sessions where they are, else herdr-core.
 
-use crate::{herdr::Herdr, herdr_core::HerdrCore, settings::Settings, tmux::TmuxDrive};
+use crate::{
+    herdr::Herdr, herdr_core::HerdrCore, settings::Settings, sheprd::SheprdDrive, tmux::TmuxDrive,
+};
 use sheprd_automation::report::Terminals;
 use sheprd_backend::TerminalBackend;
 use std::{
@@ -19,6 +21,7 @@ pub enum Drive {
     Herdr(Herdr),
     HerdrCore(HerdrCore),
     Tmux(TmuxDrive),
+    Sheprd(SheprdDrive),
 }
 
 impl Drive {
@@ -41,11 +44,13 @@ impl Drive {
             TerminalBackend::Herdr => Terminals::Herdr,
             TerminalBackend::Core => Terminals::HerdrCore,
             TerminalBackend::Tmux => Terminals::Tmux,
+            TerminalBackend::Sheprd => Terminals::Sheprd,
         }));
         match chosen {
             Some(Terminals::Herdr) => Self::Herdr(herdr()),
             Some(Terminals::HerdrCore) => Self::HerdrCore(core()),
             Some(Terminals::Tmux) => Self::Tmux(TmuxDrive::new()),
+            Some(Terminals::Sheprd) => Self::Sheprd(SheprdDrive::new()),
             None if settings.herdr.is_some() || herdr_installed => Self::Herdr(herdr()),
             None => Self::HerdrCore(core()),
         }
@@ -68,17 +73,19 @@ impl Drive {
             Self::Herdr(_) => Terminals::Herdr,
             Self::HerdrCore(_) => Terminals::HerdrCore,
             Self::Tmux(_) => Terminals::Tmux,
+            Self::Sheprd(_) => Terminals::Sheprd,
         }
     }
 
     /// This drive for one step: each Herdr 1 call ends when `stop` is set or
-    /// `deadline` passes. herdr-core's and tmux's steps take the same limits
-    /// as an `Until` with every call that can wait (see `steps::execute`).
+    /// `deadline` passes. herdr-core's, tmux's, and sheprd's steps take the
+    /// same limits as an `Until` with every call that can wait (see `steps::execute`).
     pub fn bounded(&self, stop: Arc<AtomicBool>, deadline: Instant) -> Self {
         match self {
             Self::Herdr(herdr) => Self::Herdr(herdr.bounded(stop, deadline)),
             Self::HerdrCore(core) => Self::HerdrCore(core.clone()),
             Self::Tmux(tmux) => Self::Tmux(tmux.clone()),
+            Self::Sheprd(sheprd) => Self::Sheprd(sheprd.clone()),
         }
     }
 }

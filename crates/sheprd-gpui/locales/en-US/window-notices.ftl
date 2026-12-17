@@ -69,11 +69,11 @@ window-notices-checkpoint-not-restored = Checkpoint not restored: { $error }
 window-notices-checkpoint-not-restored-cause = Checkpoint not restored: { $error }: { $cause }
 
 # Background auto-pull fast-forwarded one or more local branches from their remote.
-window-notices-auto-pulled-branch = Pulled { $branch } from remote
+window-notices-auto-pulled-branch = Pulled { $branch }
 window-notices-auto-pulled-branches =
     { $count ->
-        [one] Pulled { $count } branch from remote
-       *[other] Pulled { $count } branches from remote
+        [one] Pulled { $count } branch
+       *[other] Pulled { $count } branches
     }
 
 # Background or manual CLI auto-updater upgraded one or more coding agent CLIs.

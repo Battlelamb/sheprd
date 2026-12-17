@@ -273,8 +273,12 @@ height, Settings and Sessions keep their shortcuts and palette entries, and
 
 The current session has an accent highlight; status dots and delete icons stay
 aligned across rows. The **Add session…** row has no status dot.
-Session and worktree context-menu actions share right-aligned 14-pixel icons
-in 24-pixel slots. Trash buttons have a separate high-contrast hover background,
+Right-click a worktree to copy its branch name or choose **New**, **Delete**,
+**Rename**, or **Close** in one fixed row. Delete opens the checkout removal
+confirmation and is disabled on main checkouts. Close keeps the checkout.
+Rename edits the name at the menu anchor. The pull request card follows the
+shortcuts, above secondary actions including chat, fan-out, folder reveal,
+scripts and Teleport when available. Trash buttons have a separate high-contrast hover background,
 including on highlighted session rows.
 
 Each section offers **Add session…**, opening a centered modal. Enter a name and choose **Create and connect**
@@ -2591,6 +2595,8 @@ only after a host is chosen, on the background worker.
    worktree goes there: the checkout it once left (see below), else the
    repository if it is open, matched by normalized Git remote (`origin` first,
    then any remote) or, only when this repository has no remotes, by name.
+   Multiple matching projects prompt for a choice by Git directory. Changing
+   hosts discards the previous review and its file selections.
    Otherwise Teleport sets it up: a checkout of the same repository at the same
    place under the home directory (`~/code/app`) is opened as a space; failing
    that, the repository is cloned there from `origin` without prompting, or,
@@ -2610,8 +2616,18 @@ index so the source checkout, index and branch are not modified. The branch is
 set to the source's commit, fast-forwarding a branch already there but never
 overwriting one that diverged. The destination's `herdr worktree create` checks
 it out under the same name, then the staged index and working tree are restored exactly, binary files
-included. Ignored files such as `.env` and build output stay behind, and so do
-submodule contents.
+included. Submodule contents and ignored files stay behind by default.
+
+**Choose ignored files to copy…** runs an optional Python 3 helper on the
+hosts. The review lists paths and sizes only, all unchecked. It skips whole
+ignored folders, linked files, nested repositories, the root `.envrc` managed
+by Teleport, and files over 1 MiB. Up to 64 entries are offered, with 8 MiB
+allowed per move. File identity and ignore rules are checked again at capture.
+Selected bytes travel outside Git through the script pipes. After restore,
+before programs launch, the helper checks destination ignore rules and creates
+private files exclusively (0600). A conflict stops the move before source
+retirement. The destination checkout may remain. Moves opened by command or
+including ignored files need a click or F6 then Enter to confirm.
 
 When `origin` is on GitHub and the destination cannot reach it by itself (no
 SSH key there, or an unknown host key), the review says so and the move lends
@@ -4385,6 +4401,24 @@ target pane, tab, or workspace through the same validation as a toast click. It
 only focuses the window when that connection has since reconnected, the daemon
 restarted, the target is gone, or a menu page is open. Clicks are handled only
 while the GUI runs: a click cannot reopen a closed window.
+
+Notifications about Herdr 2 agents name the agent a chat runs (Claude, Codex,
+and so on), never the chat program. A finished turn leads with the task, with
+"Claude finished · workspace · tab" below it. When a chat waits on a
+permission or a single-choice question, the notification says so ("Claude
+needs your approval", "Claude has a question"), shows the request, and offers up
+to two answer buttons (allow and deny, or the question's first two choices)
+beside **Open**. An answer button sends the answer through the window that
+holds the chat and leaves the window and focus where they are. It answers only
+while that chat on the same host, in the same run of its agent, still waits on
+the very request the banner showed, and only once. Otherwise, for example after
+the request was answered in the chat, the agent restarted, or a newer
+notification replaced the banner, it opens the chat instead. Guest prompts, questions that take several answers, and read-only
+chats show only **Open**. Notifications that `sheprd-notify` posts while the
+app is closed have no answer buttons: it cannot read the chat's request. On
+Linux the app hears button presses only from the notification server itself.
+On Windows, toasts opened through `herdr-gpui://` links show no answer buttons,
+because any program can open a link.
 
 **Clear All Notifications** withdraws the last 256 notifications the app posted
 in this run, Herdr 1 and Herdr 2 alike, including older ones a click no longer

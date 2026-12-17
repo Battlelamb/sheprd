@@ -288,12 +288,14 @@ struct CatalogSurfaces: View {
                            message: "", primary: SurfaceAction(label: "Read More") {}, dismiss: {})
             }
             CatalogPromptTitle()
-            CatalogSection(title: "Toasts", note: "Shown at once; anything over a second says its step and how long it has run.") {
-                ToastCapsule(lead: .symbol("wifi.slash", .orange), title: "studio is offline") { Text("Showing chats as of 9:41") }
-                ToastCapsule(lead: .progress, title: "Creating relay-fix") { Text("Git is checking out files · 3 s").monospacedDigit() }
-                ToastCapsule(lead: .symbol("checkmark.circle.fill", Home.AgentStatus.idle.color), title: "relay-fix",
+            CatalogSection(title: "Toasts", note: "Shown at once; brief confirmations hug their content, while long work and alerts span the width with a step and elapsed time.") {
+                ToastCapsule(lead: .symbol("arrow.triangle.branch", Tokens.Status.idle), title: "Pulled main", compact: true) { Text("herdr-gpui") }
+                ToastCapsule(lead: .symbol("checkmark", Tokens.Status.done), title: "Copied to clipboard", compact: true)
+                ToastCapsule(lead: .symbol("wifi.slash", Tokens.Tone.held), title: "studio is offline") { Text("Showing chats as of 9:41") }
+                ToastCapsule(lead: .progress, title: "Creating relay-fix", progress: 0.4) { Text("Git is checking out files · 3 s").monospacedDigit() }
+                ToastCapsule(lead: .symbol("checkmark.circle.fill", Tokens.Status.idle), title: "relay-fix",
                              action: SurfaceAction(label: "Open") {}) { Text("Ready") }
-                ToastCapsule(lead: .symbol("exclamationmark.triangle.fill", Home.PullRequest.Tone.held.color), title: "relay-fix",
+                ToastCapsule(lead: .symbol("exclamationmark.triangle.fill", Tokens.Tone.held), title: "relay-fix",
                              action: SurfaceAction(label: "Retry") {}) { Text("Not created: the branch exists") }
                 ToastCapsule(lead: .progress, title: "Connecting to studio")
             }

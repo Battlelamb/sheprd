@@ -122,6 +122,7 @@ fn stream0_frames_roundtrip_over_length_prefixed_wire() {
                 rows: 40,
                 boot_policy: BootPolicy::AutoRestart,
                 label: Some("watcher".into()),
+                labels: BTreeMap::from([("sheprd.archive".into(), "/repo/wt".into())]),
             },
         }),
         ClientFrame::Request(Request {
@@ -135,6 +136,9 @@ fn stream0_frames_roundtrip_over_length_prefixed_wire() {
                 auto_accept: true,
                 prompt: Some("fix build".into()),
                 title: Some("Build fix".into()),
+                resume_session_id: Some("sess-1".into()),
+                continue_from: None,
+                find_file: Some("/tmp/find.json".into()),
             },
         }),
         ClientFrame::Request(Request {
@@ -163,12 +167,15 @@ fn server_frames_and_state_snapshot_roundtrip() {
         id: TerminalId::new("term-42").unwrap(),
         workspace_id: Some("space-1".into()),
         label: Some("server".into()),
+        labels: BTreeMap::new(),
         cwd: "/work".into(),
         argv: vec!["npm".into(), "run".into(), "dev".into()],
         env: vec![],
         cols: 100,
         rows: 30,
         title: Some("vite".into()),
+        foreground: None,
+        reporter: None,
         osc7577: Some(ResumeCommand {
             argv: vec!["vim".into(), "src/lib.rs".into()],
             cwd: Some("/work".into()),

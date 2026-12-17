@@ -100,6 +100,74 @@ fn a_muted_tab_or_device_keeps_its_agents_quiet() {
 }
 
 #[test]
+fn daemon_snapshot_projects_terminals_and_chats_for_notifications() {
+    use sheprd_daemon::{
+        boot::BootId,
+        protocol::{
+            Agent, BootPolicy, ChatRecord, EndpointId, RunState as DaemonRunState, Spaces,
+            StateSnapshot, TerminalRecord, ThreadId,
+        },
+    };
+    let thread_id = ThreadId::random();
+    let snapshot = StateSnapshot {
+        seq: 1,
+        boot_id: BootId::new("boot-notify").unwrap(),
+        spaces_version: 0,
+        spaces: Spaces::default(),
+        terminals: vec![TerminalRecord {
+            id: TerminalId::new("sheprd-t1").unwrap(),
+            workspace_id: None,
+            label: Some("build".to_owned()),
+            labels: Default::default(),
+            cwd: "/code/api".to_owned(),
+            argv: Vec::new(),
+            env: Vec::new(),
+            cols: 80,
+            rows: 24,
+            title: Some("cargo test".to_owned()),
+            foreground: None,
+            reporter: None,
+            osc7577: None,
+            boot_policy: BootPolicy::Shell,
+            run_state: DaemonRunState::Blocked,
+            last_boot_id: None,
+            holder_pid: Some(12),
+            exit_code: None,
+            updated_at: 0,
+            closed: false,
+        }],
+        chats: vec![ChatRecord {
+            thread_id,
+            endpoint_id: EndpointId::random(),
+            workspace_id: None,
+            cwd: "/code/api".to_owned(),
+            agent: Agent::Claude,
+            adapter: 0,
+            session_id: None,
+            title: Some("Review PR".to_owned()),
+            run_state: DaemonRunState::Working,
+            blocked_reason: None,
+            last_tool: None,
+            auto_continue: true,
+            auto_resume_turn_id: None,
+            auto_resume_count: 0,
+            queued_prompts: Vec::new(),
+            last_boot_id: None,
+            worker_pid: Some(34),
+            archived: false,
+            updated_at: 0,
+        }],
+    };
+    let infos = daemon_infos(&snapshot);
+    assert_eq!(infos.len(), 2);
+    assert_eq!(infos[0].id.as_str(), "sheprd-t1");
+    assert_eq!(infos[0].agent, AgentStatus::Blocked);
+    assert_eq!(infos[1].id.as_str(), format!("sheprd-chat-{thread_id}"));
+    assert_eq!(infos[1].agent, AgentStatus::Working);
+    assert_eq!(infos[1].reporter.as_deref(), Some("claude"));
+}
+
+#[test]
 fn a_notification_reads_as_the_apps() {
     let tabs = tabs();
     let mutes = Mutes::default();
@@ -126,7 +194,9 @@ fn a_notification_reads_as_the_apps() {
         News::Finished,
         None,
     );
-    assert_eq!(posted.body, "Fix login\napi · build");
+    // A finished turn leads with its task, and says who finished it where.
+    assert_eq!(posted.title, "Fix login");
+    assert_eq!(posted.body, "Agent finished · api · build");
 }
 
 #[test]

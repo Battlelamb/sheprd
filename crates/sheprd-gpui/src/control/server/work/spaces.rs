@@ -538,6 +538,10 @@ fn unavailable_error(
             ErrorCode::Unsupported,
             "Herdr 2 (herdr-core) is not available on this host",
         ),
+        Some(TerminalBackend::Sheprd) => Response::error(
+            ErrorCode::Unsupported,
+            "Sheprd daemon is not available on this host",
+        ),
         Some(TerminalBackend::Herdr) => {
             if view.live_at(index).herdr_1_unavailable() {
                 Response::error(
@@ -550,7 +554,7 @@ fn unavailable_error(
         }
         None => Response::error(
             ErrorCode::Failed,
-            "No terminal backend (Herdr 1, Herdr 2, or tmux) is available on this host",
+            "No terminal backend (Herdr 1, Herdr 2, tmux, or Sheprd) is available on this host",
         ),
     }
 }

@@ -116,8 +116,8 @@ pub(super) fn claim_pending_terminal(
     {
         pending.remove(&oldest);
     }
-    let terminal_id =
-        TerminalId::new(format!("t-{}", uuid::Uuid::new_v4().simple())).map_err(internal_err)?;
+    let terminal_id = TerminalId::new(format!("sheprd-{}", uuid::Uuid::new_v4().simple()))
+        .map_err(internal_err)?;
     pending.insert(
         key,
         PendingCreate::Terminal {

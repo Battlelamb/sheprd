@@ -77,8 +77,8 @@ struct TunnelVectorTests {
 
     /// Seals the dialer's records and opens the listener's, as the vectors
     /// list them, ten minutes passing where the rekey falls.
-    static func replay(_ records: [Record], on transport: inout Tunnel.Transport) throws {
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
+    static func replay(_ records: [Record], on transport: Tunnel.Transport) throws {
+        let start = ContinuousClock.now
         var sealed = 0
         for record in records {
             let expected = try hex(record.record)
@@ -89,7 +89,7 @@ struct TunnelVectorTests {
             let data = try hex(try #require(record.data))
             if record.from == "dialer" {
                 // The fourth and fifth records were sealed ten minutes on.
-                let at = sealed >= 2 ? start.addingTimeInterval(Tunnel.Transport.rekeyAfter) : start
+                let at = sealed >= 2 ? start + Tunnel.Transport.rekeyAfter : start
                 #expect(try transport.seal(data, now: at) == expected)
                 sealed += 1
             } else {
@@ -116,9 +116,10 @@ struct TunnelVectorTests {
             encapsulate: { _ in (ciphertext, shared) }
         )
         #expect(first == (try Self.hex(vector.first)))
-        var (transport, hash) = try initiator.finish(answer: Self.hex(vector.answer))
+        let (transport, hash) = try initiator.finish(answer: Self.hex(vector.answer))
         #expect(hash == (try Self.hex(vector.handshake_hash)))
-        try Self.replay(vector.records, on: &transport)
+        #expect(throws: Tunnel.Failure.closed) { try initiator.finish(answer: Self.hex(vector.answer)) }
+        try Self.replay(vector.records, on: transport)
     }
 
     @Test func cryptoKitsMLKEMMatchesTheDaemons() throws {
@@ -144,10 +145,37 @@ struct TunnelVectorTests {
             ephemeral: Self.key(vector.dialer_ephemeral)
         )
         #expect(first == (try Self.hex(vector.first)))
-        var (transport, hash) = try initiator.finish(answer: Self.hex(vector.answer))
+        let (transport, hash) = try initiator.finish(answer: Self.hex(vector.answer))
         #expect(hash == (try Self.hex(vector.handshake_hash)))
         #expect(Tunnel.pairingCode(handshakeHash: hash) == vector.code)
-        try Self.replay(vector.records, on: &transport)
+        try Self.replay(vector.records, on: transport)
+    }
+
+    @Test func answerLengthAndLowOrderPoints() throws {
+        let v = try Self.load("pairing", as: Pairing.self)
+        let answer = try Self.hex(v.answer)
+        let listener = try Self.hex(v.listener_public)
+        func start(_ key: Data) throws -> Tunnel.Initiator {
+            try Tunnel.Initiator.pairing(
+                local: Self.key(v.dialer_static), listenerX25519: key,
+                listenerFingerprint: Self.hex(v.listener_fingerprint), route: Self.hex(v.route),
+                secret: Self.hex(v.secret), ephemeral: Self.key(v.dialer_ephemeral)
+            ).0
+        }
+        for bad in [answer.dropLast(), answer + Data([0])] {
+            let initiator = try start(listener)
+            #expect(throws: Tunnel.Failure.malformed) { try initiator.finish(answer: bad) }
+            #expect(throws: Tunnel.Failure.closed) { try initiator.finish(answer: answer) }
+        }
+        let session = try Self.load("session", as: Session.self)
+        let mlkem = try Self.hex(session.listener_identity).dropFirst(32)
+        for point in [Data(count: 32), Data([1]) + Data(count: 31)] {
+            #expect(throws: Tunnel.Failure.identity) { try Tunnel.Identity(bytes: point + mlkem) }
+            #expect(throws: Tunnel.Failure.identity) { try start(point) }
+            let initiator = try start(listener)
+            #expect(throws: Tunnel.Failure.identity) { try initiator.finish(answer: point + answer.dropFirst(32)) }
+            #expect(throws: Tunnel.Failure.closed) { try initiator.finish(answer: answer) }
+        }
     }
 
     @Test func aChangedAnswerOrWrongSecretIsRefused() throws {
@@ -163,6 +191,7 @@ struct TunnelVectorTests {
             ephemeral: Self.key(vector.dialer_ephemeral)
         )
         #expect(throws: Tunnel.Failure.handshake) { try initiator.finish(answer: answer) }
+        #expect(throws: Tunnel.Failure.closed) { try initiator.finish(answer: Self.hex(vector.answer)) }
         let (stranger, _) = try Tunnel.Initiator.pairing(
             local: Self.key(vector.dialer_static),
             listenerX25519: Self.hex(vector.listener_public),

@@ -52,6 +52,7 @@ mod rex;
 mod screen;
 mod selection;
 mod session;
+mod sheprd_hub;
 mod sidebar;
 mod spaces;
 mod split;
@@ -75,7 +76,7 @@ pub(crate) use checkouts::CachedCheckouts;
 pub(crate) use commands::acts_on_panes;
 pub(crate) use error::Error;
 pub(crate) use fallback::Holder;
-pub(crate) use hosts::{Host, target_supports_tmux};
+pub(crate) use hosts::{Host, target_supports_sheprd, target_supports_tmux};
 pub(crate) use hub::{Hub, Start, State, restart_local};
 pub(crate) use infos::TmuxState;
 pub(crate) use sheprd_session::panes;
@@ -437,6 +438,8 @@ pub(crate) struct CoreTerminals {
     /// exists.
     focus_wanted: Option<TabId>,
     pub(crate) hub: Hub,
+    /// Local `sheprd-acp daemon` backend connection (`TerminalBackend::Sheprd`).
+    sheprd_hub: sheprd_hub::SheprdHub,
     /// A tab or split for one of the Herdr desktop app's spaces was
     /// refused since the last tick, to say once (`herdr_app.rs`).
     herdr_app_refused: Option<herdr_app::Owner>,
@@ -655,7 +658,10 @@ impl SheprdWindow {
     /// host that is one whose core answers while its Herdr 1 does not, and
     /// never one found to have no herdr-core.
     pub(crate) fn new_workspaces_use_core(&self) -> bool {
-        if self.config.terminal_backend == TerminalBackend::Tmux {
+        if matches!(
+            self.config.terminal_backend,
+            TerminalBackend::Tmux | TerminalBackend::Sheprd
+        ) {
             return true;
         }
         if !self.selected_is_remote() {
@@ -767,15 +773,28 @@ impl SheprdWindow {
             *group = self.active_group();
         }
         let host = self.purpose_host(&purpose);
-        let backend = choice.unwrap_or_else(|| match &purpose {
+        let mut backend = choice.unwrap_or_else(|| match &purpose {
             Purpose::Tab { .. } => self.config.terminal_backend,
             Purpose::Split { at, .. } => TerminalBackend::owner(at),
         });
-        let Some(hub) = self.core_hub(&host) else {
-            return false;
-        };
-        if backend != TerminalBackend::Tmux {
+        if backend == TerminalBackend::Sheprd && !self.sheprd_supported_on(&host) {
+            if choice.is_some() {
+                tracing::warn!(?host, "Sheprd daemon is not supported on this host");
+                return false;
+            }
+            backend = TerminalBackend::Core;
+        }
+        if backend == TerminalBackend::Sheprd {
+            if !self.connect_sheprd_now(&host) {
+                return false;
+            }
+        } else if backend != TerminalBackend::Tmux {
+            let Some(hub) = self.core_hub(&host) else {
+                return false;
+            };
             hub.connect(Start::IfMissing);
+        } else if self.core_hub(&host).is_none() {
+            return false;
         }
         self.give_core_context(&purpose, &host, &mut spawn, cx);
         // The chat this start runs reads the window's brief; once queued, the

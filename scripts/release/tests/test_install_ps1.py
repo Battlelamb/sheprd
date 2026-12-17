@@ -44,6 +44,14 @@ def app_id():
     return re.search(r'^pub const APP_ID: &str = "([^"]+)";$', identity, re.M).group(1)
 
 
+def arch_steps():
+    """The script's host OS architecture detection and mapping to Rust target arches."""
+    source = INSTALL.read_text(encoding="utf-8")
+    start = source.index("  $os = try { [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')")
+    end = source.index("\n  }\n", source.index("  $arch = switch", start))
+    return source[start:end + len("\n  }")]
+
+
 def snippet():
     """The script's Add-Type block and the call that sets the shortcut's ID."""
     source = INSTALL.read_text(encoding="utf-8")
@@ -92,6 +100,67 @@ def installer_scheme_values(app, scheme="sheprd"):
 
 
 class InstallScriptTests(unittest.TestCase):
+    def test_arch_detection_avoids_unqualified_runtime_information(self):
+        install = INSTALL.read_text(encoding="utf-8")
+        # Windows PowerShell 5.1 resolves unqualified RuntimeInformation::OSArchitecture
+        # to $null in interactive sessions, causing install.ps1 to fail before download.
+        self.assertNotIn("[Runtime.InteropServices.RuntimeInformation]::OSArchitecture", install)
+        steps = arch_steps()
+        self.assertIn("[Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')", steps)
+        self.assertIn("[System.Runtime.InteropServices.RuntimeInformation, mscorlib]::OSArchitecture", steps)
+        self.assertIn("$env:PROCESSOR_ARCHITEW6432", steps)
+        self.assertIn("'AMD64' { 'x86_64' }", steps)
+        self.assertIn("'X64' { 'x86_64' }", steps)
+        self.assertIn("'ARM64' { 'aarch64' }", steps)
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell.exe"), "needs Windows PowerShell")
+    def test_arch_detection_runs_in_windows_powershell(self):
+        steps = arch_steps()
+        switch_block = steps[steps.index("  $arch = switch"):]
+        with tempfile.TemporaryDirectory(prefix="herdr-install-ps1-") as temp:
+            script = Path(temp) / "check.ps1"
+            script.write_text("\n".join([
+                "$ErrorActionPreference = 'Stop'",
+                "Import-Module PSReadLine -ErrorAction SilentlyContinue",
+                steps,
+                "$detected = $arch",
+                "$mapped = @()",
+                "foreach ($sample in @('AMD64', 'amd64', 'X64', 'Arm64', 'ARM64')) {",
+                "  $os = $sample",
+                switch_block,
+                "  $mapped += [ordered]@{ input = $sample; arch = $arch }",
+                "}",
+                "$errors = [ordered]@{}",
+                "foreach ($bad in @('x86', '')) {",
+                "  $key = if ($bad) { $bad } else { 'empty' }",
+                "  $os = $bad",
+                "  try {",
+                switch_block,
+                "    $errors[$key] = 'unexpected success'",
+                "  } catch {",
+                "    $errors[$key] = $_.Exception.Message",
+                "  }",
+                "}",
+                "[ordered]@{ detected = $detected; mapped = $mapped; errors = $errors } | ConvertTo-Json -Depth 4",
+                "",
+            ]), encoding="utf-8")
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(script)],
+                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertIn(data["detected"], ("x86_64", "aarch64"))
+        self.assertEqual(data["mapped"], [
+            {"input": "AMD64", "arch": "x86_64"},
+            {"input": "amd64", "arch": "x86_64"},
+            {"input": "X64", "arch": "x86_64"},
+            {"input": "Arm64", "arch": "aarch64"},
+            {"input": "ARM64", "arch": "aarch64"},
+        ])
+        self.assertEqual(data["errors"]["x86"], "Sheprd has no Windows build for x86")
+        self.assertEqual(data["errors"]["empty"], "Sheprd has no Windows build for unknown architecture")
+
     def test_shortcut_gets_the_apps_and_installers_user_model_id(self):
         install = INSTALL.read_text(encoding="utf-8")
         self.assertIn(f"[HerdrShortcut]::SetAppUserModelId($shortcut, '{app_id()}')", install)

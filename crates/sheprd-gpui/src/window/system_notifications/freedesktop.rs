@@ -5,7 +5,9 @@
 //! one bus peer until the bus refused new ones (#387).
 //!
 //! The click rule is registered before the first `Notify`, so a click on even
-//! the first notification is seen. Closes are not tracked: the bounded
+//! the first notification is seen. It hears only the notification server:
+//! a button can answer an agent's request, so another program on the bus
+//! must not be able to press one. Closes are not tracked: the bounded
 //! registry and coalesced outbox are the only per-notification state, besides
 //! the bounded ids Clear All Notifications closes.
 
@@ -70,7 +72,7 @@ pub(super) fn connect(cx: &mut App) {
             }
         };
         while let Some(message) = clicks.next().await {
-            let Some(id) = message.ok().as_ref().and_then(clicked) else {
+            let Some((id, action)) = message.ok().as_ref().and_then(clicked) else {
                 continue;
             };
             cx.update(|cx| {
@@ -79,7 +81,7 @@ pub(super) fn connect(cx: &mut App) {
                     .find_bus_id(id)
                     .map(|p| p.tag.clone());
                 if let Some(tag) = tag {
-                    super::open(&tag, cx);
+                    super::respond(&tag, action.as_deref(), cx);
                 }
             });
         }
@@ -91,6 +93,8 @@ async fn listen() -> Result<(Session, MessageStream), Error> {
     let connection = zbus::Connection::session().await?;
     let rule = MatchRule::builder()
         .msg_type(Type::Signal)
+        // The bus resolves the name to its owner: the server's own signals.
+        .sender(NAME)?
         .path(PATH)?
         .interface(NAME)?
         .member("ActionInvoked")? // i18n: data
@@ -128,10 +132,22 @@ fn plain(body: &str, markup: bool) -> Cow<'_, str> {
     )
 }
 
-/// The daemon's id of the notification whose body was clicked.
-fn clicked(message: &Message) -> Option<u32> {
+/// The daemon's id of the notification pressed, and the button's action
+/// id; none for a click on its body.
+fn clicked(message: &Message) -> Option<(u32, Option<String>)> {
     let (id, action) = message.body().deserialize::<(u32, String)>().ok()?;
-    (action == DEFAULT_ACTION).then_some(id)
+    Some((id, (action != DEFAULT_ACTION).then_some(action)))
+}
+
+/// The spec's flat action list: a click on the body, then each button as
+/// its key and label.
+fn action_list(actions: &[gpui::SystemNotificationAction]) -> Vec<&str> {
+    let mut list = vec![DEFAULT_ACTION, DEFAULT_ACTION];
+    for action in actions {
+        list.push(action.id.as_ref());
+        list.push(action.label.as_ref());
+    }
+    list
 }
 
 /// Closes the notification the server numbered `id`.
@@ -167,7 +183,7 @@ pub(super) async fn show(
                 // The spec keeps the summary plain text.
                 notification.title.as_ref(),
                 body.as_ref(),
-                [DEFAULT_ACTION, DEFAULT_ACTION].as_slice(),
+                action_list(&notification.actions),
                 hints,
                 -1_i32,
             ),

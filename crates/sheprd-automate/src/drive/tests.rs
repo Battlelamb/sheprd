@@ -62,6 +62,7 @@ fn the_daemon_setting_wins_over_the_desktop_then_herdr_1_is_the_fallback() {
 
     let open = Settings::default();
     for (desktop, installed, expected) in [
+        (Some(TerminalBackend::Sheprd), true, Terminals::Sheprd),
         (Some(TerminalBackend::Tmux), true, Terminals::Tmux),
         (Some(TerminalBackend::Core), true, Terminals::HerdrCore),
         (Some(TerminalBackend::Herdr), false, Terminals::Herdr),

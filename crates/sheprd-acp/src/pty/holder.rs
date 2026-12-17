@@ -21,10 +21,11 @@ use sheprd_client::private_endpoint::{Closer, Connection, Listener, release};
 use sheprd_daemon::{
     boot::BootId,
     holder_protocol::{
-        DaemonToHolder, HolderHello, HolderToDaemon, Process, ResumeReport, TerminalId,
-        TerminalMetaUpdate, read_from_daemon, write_hello, write_to_daemon_unflushed,
+        DaemonToHolder, HolderHello, HolderToDaemon, Process, ProgramStatusUpdate, PromptMark,
+        ResumeReport, TerminalId, TerminalMetaUpdate, read_from_daemon, write_hello,
+        write_to_daemon_unflushed,
     },
-    scrollback::{DEFAULT_SEGMENT_BYTES, MAX_SEGMENTS, RingLog},
+    scrollback::{DEFAULT_SEGMENT_BYTES, MAX_SEGMENTS, REPLAY_RESET_SUFFIX, RingLog},
 };
 
 use super::{
@@ -158,7 +159,18 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         super::revive::prepare_revived_scrollback_with_banner(&config.scrollback_dir, banner)?;
     }
 
-    let ring_log = RingLog::open(&config.scrollback_dir)?;
+    let mut ring_log = RingLog::open(&config.scrollback_dir)?;
+    if config.restore_banner.is_none() && !ring_log.is_empty() {
+        // Banner-less revival over pre-existing scrollback (e.g. AutoRestart):
+        // clear stale modes left by the dead process before fresh shell output.
+        let tail = ring_log
+            .read_tail(REPLAY_RESET_SUFFIX.len())
+            .unwrap_or_default();
+        if tail.as_slice() != REPLAY_RESET_SUFFIX {
+            let _ = ring_log.append(REPLAY_RESET_SUFFIX);
+            let _ = ring_log.flush();
+        }
+    }
     let osc_token = generate_osc7577_token();
 
     // Spawn the PTY child BEFORE blocking SIGTERM/SIGHUP so the child shell
@@ -212,6 +224,7 @@ pub(crate) fn run(config: HolderConfig) -> Result<()> {
         last_meta_poll: Instant::now(),
         last_os_cwd: initial_os_cwd,
         latest_osc7577: None,
+        latest_program_status: None,
         latest_title: None,
         osc: OscScanner::new(Some(osc_token)),
         pending_replies: VecDeque::new(),
@@ -238,6 +251,7 @@ struct HolderState {
     last_meta_poll: Instant,
     last_os_cwd: Option<String>,
     latest_osc7577: Option<ResumeReport>,
+    latest_program_status: Option<ProgramStatusUpdate>,
     latest_title: Option<String>,
     osc: OscScanner,
     pending_replies: VecDeque<Vec<u8>>,
@@ -389,8 +403,25 @@ impl HolderState {
                 OscEvent::Resume(report) => {
                     self.latest_osc7577 = Some(report.clone());
                 }
-                OscEvent::Prompt(_) => should_poll_os = true,
-                OscEvent::ProgramStatus(_) => {}
+                OscEvent::Prompt(mark) => {
+                    if matches!(mark, PromptMark::PromptStart) {
+                        self.latest_program_status = None;
+                    }
+                    should_poll_os = true;
+                }
+                OscEvent::ProgramStatus(status) => {
+                    let state = status.state.to_agent_status();
+                    if state == sheprd_client::protocol::AgentStatus::Unknown {
+                        self.latest_program_status = None;
+                    } else {
+                        let reporter = status.app.clone().or_else(|| {
+                            self.latest_program_status
+                                .as_ref()
+                                .and_then(|prev| prev.reporter.clone())
+                        });
+                        self.latest_program_status = Some(ProgramStatusUpdate { state, reporter });
+                    }
+                }
             }
         }
 
@@ -459,10 +490,10 @@ impl HolderState {
             self.flush_ring_log();
         }
         let capped = max_bytes.min(MAX_SCROLLBACK_READ);
-        let data = self
-            .ring_log
-            .read_tail_sanitized(capped)
-            .unwrap_or_default();
+        // Live attach replay strips device queries and side-effecting OSCs
+        // without appending the post-reboot reset suffix so live terminal
+        // modes (e.g. bracketed paste `?2004h`) remain intact.
+        let data = self.ring_log.read_tail_live(capped).unwrap_or_default();
         let ring_seq = self.ring_log.ring_seq();
 
         if data.is_empty() {
@@ -562,12 +593,18 @@ impl HolderState {
     }
 
     fn retained_meta_snapshot(&self) -> Option<TerminalMetaUpdate> {
-        if self.latest_title.is_none() && self.latest_osc7577.is_none() {
+        if self.latest_title.is_none()
+            && self.latest_osc7577.is_none()
+            && self.latest_program_status.is_none()
+            && self.last_fg_process.is_none()
+        {
             return None;
         }
         Some(TerminalMetaUpdate {
             title: self.latest_title.clone(),
+            fg_process: self.last_fg_process.clone(),
             osc7577: self.latest_osc7577.clone(),
+            program_status: self.latest_program_status.clone(),
             ..TerminalMetaUpdate::default()
         })
     }

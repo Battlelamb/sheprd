@@ -1,5 +1,5 @@
-# The popover a workspace row in the sidebar opens: a grid of action tiles,
-# plain rows for rarer actions, and the destructive action last. Rows ending
+# The popover a workspace row in the sidebar opens: four action tiles,
+# the pull request card and plain rows for rarer actions. Rows ending
 # in "..." open a dialog.
 
 worktree-popover-new-worktree = New worktree
@@ -35,14 +35,11 @@ worktree-popover-collapse-group = Collapse group
 worktree-popover-delete-worktree = Delete worktree checkout
 
 # Tile captions, shorter where the tile's icon says the rest.
-worktree-popover-tile-new-worktree = New worktree
-worktree-popover-tile-fan-out = Fan out
-worktree-popover-tile-comparison = Comparison
+worktree-popover-tile-new-worktree = New
+worktree-popover-tile-delete-worktree = Delete
+worktree-popover-copy-branch = Copy branch name
+worktree-popover-copied = Branch name copied
 worktree-popover-tile-rename = Rename
-worktree-popover-tile-go-to-teleported = Go to copy
-worktree-popover-tile-clear-teleported = Clear mark
-worktree-popover-tile-teleport = Teleport
-worktree-popover-tile-teleport-back = Teleport back
 worktree-popover-tile-close = Close
 worktree-popover-tile-close-group = Close group
 

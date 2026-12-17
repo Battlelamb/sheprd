@@ -31,16 +31,17 @@ const MAX_PASSTHROUGH_CSI_BYTES: usize = 512;
 pub const REPLAY_RESET_SUFFIX: &[u8] =
     b"\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[0m";
 
-/// Sanitizes raw terminal bytes before replaying them into a restored or
-/// newly attached terminal emulator.
-///
-/// Returns an empty `Vec` when `input` is empty.
-pub fn sanitize_replay(input: &[u8]) -> Vec<u8> {
+/// Sanitizes raw terminal scrollback bytes for attaching to a **live** running
+/// terminal: strips device queries and side-effecting OSC escapes without
+/// appending [`REPLAY_RESET_SUFFIX`], so active terminal modes such as
+/// bracketed paste (`?2004h`), alternate screen (`?1049h`), or mouse tracking
+/// remain intact for the newly attached client.
+pub fn sanitize_live_scrollback(input: &[u8]) -> Vec<u8> {
     if input.is_empty() {
         return Vec::new();
     }
 
-    let mut out = Vec::with_capacity(input.len() + REPLAY_RESET_SUFFIX.len());
+    let mut out = Vec::with_capacity(input.len());
     let mut i = 0;
 
     while i < input.len() {
@@ -71,7 +72,19 @@ pub fn sanitize_replay(input: &[u8]) -> Vec<u8> {
         i += 1;
     }
 
-    out.extend_from_slice(REPLAY_RESET_SUFFIX);
+    out
+}
+
+/// Sanitizes raw terminal bytes before replaying them into a restored
+/// (post-reboot) terminal emulator, appending [`REPLAY_RESET_SUFFIX`] so
+/// crashed fullscreen programs never corrupt the fresh shell.
+///
+/// Returns an empty `Vec` when `input` is empty.
+pub fn sanitize_replay(input: &[u8]) -> Vec<u8> {
+    let mut out = sanitize_live_scrollback(input);
+    if !out.is_empty() {
+        out.extend_from_slice(REPLAY_RESET_SUFFIX);
+    }
     out
 }
 

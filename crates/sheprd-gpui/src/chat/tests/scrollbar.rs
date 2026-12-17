@@ -179,15 +179,6 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
             });
             cx.run_until_parked();
             let width = pill(cx).size.width;
-            let thumb = cx
-                .debug_bounds("chat-thumb")
-                .map(|b| (b.top(), b.size.height));
-            let renders =
-                crate::scrollbar::LAST.with(|last| std::mem::take(&mut *last.borrow_mut()));
-            eprintln!(
-                "DIAG {width:?} thumb={thumb:?} renders={renders:?} at {:?}",
-                Instant::now()
-            );
             assert!(
                 (to - width).abs() <= (to - last).abs(),
                 "moved away from {to:?}: {seen:?} then {width:?}"
@@ -197,7 +188,10 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
             }
         }
     };
-    assert_eq!(pill(cx).size.width, px(6.));
+    // The configured widths, rather than numbers another change may tune.
+    let width = crate::config::ScrollbarWidth::default();
+    let (rest, hover) = (px(width.rest()), px(width.hover()));
+    assert_eq!(pill(cx).size.width, rest);
     let track = cx.debug_bounds("chat-scroll-w1:p1-track").unwrap();
     let thumb = cx.debug_bounds("chat-thumb").unwrap();
     // Hovering starts the animation from the slim thumb rather than
@@ -208,10 +202,10 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
     redraw(&view, cx);
-    assert!(pill(cx).size.width < px(12.), "{:?}", pill(cx));
+    assert!(pill(cx).size.width < hover, "{:?}", pill(cx));
     // Later frames keep the state and finish wide.
-    let (wide, seen) = settle(px(12.), cx);
-    assert_eq!(wide, px(12.), "widths drawn: {seen:?}");
+    let (wide, seen) = settle(hover, cx);
+    assert_eq!(wide, hover, "widths drawn: {seen:?}");
     // Leaving eases back from the wide thumb.
     cx.simulate_mouse_move(
         point(track.left() - px(80.), thumb.top()),
@@ -219,9 +213,9 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
         Modifiers::none(),
     );
     redraw(&view, cx);
-    assert!(pill(cx).size.width > px(6.), "{:?}", pill(cx));
-    let (slim, seen) = settle(px(6.), cx);
-    assert_eq!(slim, px(6.), "widths drawn: {seen:?}");
+    assert!(pill(cx).size.width > rest, "{:?}", pill(cx));
+    let (slim, seen) = settle(rest, cx);
+    assert_eq!(slim, rest, "widths drawn: {seen:?}");
 }
 
 fn configure(view: &Entity<SheprdWindow>, width: i64, grab: i64, cx: &mut VisualTestContext) {

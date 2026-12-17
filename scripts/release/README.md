@@ -368,6 +368,41 @@ Without `WINGET_TOKEN` the job also prints a warning and submits nothing, so a
 release does not fail while winget is not set up. Once winget is live, that
 warning is the only sign a lost token leaves.
 
+## Microsoft Store
+
+After a stable signed release publishes, the `msstore` job (and the same job in
+`promote.yml` when a beta is promoted) updates the Microsoft Store Win32
+(MSI/EXE) app listing through the official Store submission REST API
+(`https://api.store.microsoft.com/submission/v1`) via `scripts/release/msstore.py`.
+It reads `SHA256SUMS` from the published GitHub release, replaces the draft's
+Win32 EXE packages with the signed `x86_64` (and `aarch64`, when present)
+`-setup.exe` release URLs using Inno Setup's silent switches
+(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`), commits the packages, waits for
+Store ingestion to report ready, and submits for certification. Betas and
+unsigned releases never reach the Store.
+
+The maintainer has to perform this one-time setup:
+
+1. Enroll in Microsoft Partner Center, reserve **Sheprd** as a Win32 (MSI/EXE)
+   app, and complete the initial submission manually (Store metadata, icons,
+   screenshots, age rating, and first signed `-setup.exe` URLs).
+2. Associate a Microsoft Entra ID tenant in Partner Center (**Account settings
+   → User management**), register an Entra ID app with the **Manager** role in
+   Partner Center, and create a client secret.
+3. Create the protected **`msstore`** environment in GitHub Actions, with
+   deployments limited to `main` and `release/*`, like `winget`, and configure:
+
+   | Kind | Name | Value |
+   | --- | --- | --- |
+   | Variable | `MSSTORE_TENANT_ID` | Microsoft Entra ID tenant UUID |
+   | Variable | `MSSTORE_CLIENT_ID` | Entra ID application (client) UUID |
+   | Variable | `MSSTORE_SELLER_ID` | Partner Center Seller ID (numeric) |
+   | Variable | `MSSTORE_PRODUCT_ID` | Partner Center Store Product ID (e.g. `9N...`) |
+   | Secret | `MSSTORE_CLIENT_SECRET` | Entra ID application client secret |
+
+While any of these values are unset, `msstore.py` prints a `::warning::` and
+exits cleanly so releases continue uninterrupted until the Store listing is live.
+
 ## Updater Signing
 
 These scripts publish the exact Sheprd names accepted by the deployed

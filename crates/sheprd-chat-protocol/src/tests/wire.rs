@@ -208,3 +208,36 @@ fn a_snapshot_keeps_the_restored_entries_of_a_resumed_session() {
         Some(message)
     );
 }
+
+#[test]
+fn restored_entry_keys_must_be_the_digits_of_an_id() {
+    let snapshot = |keys: &str| {
+        let mut transcript = serde_json::to_value(Transcript::new("Claude")).unwrap();
+        transcript["session"] =
+            serde_json::from_str(&format!(r#"{{"id":"s","restored_entries":{{{keys}}}}}"#))
+                .unwrap();
+        let message = json!({
+            "type": "snapshot",
+            "cursor": {"epoch": uuid::Uuid::nil(), "seq": 1},
+            "transcript": transcript,
+        });
+        serde_json::from_value::<ServerMessage>(message)
+    };
+    let restored = |message: ServerMessage| match message {
+        ServerMessage::Snapshot { transcript, .. } => transcript.session.unwrap().restored_entries,
+        other => panic!("not a snapshot: {other:?}"),
+    };
+    let map = restored(snapshot(r#""0":1,"18446744073709551615":2"#).unwrap());
+    assert_eq!(map.get(&EntryId(0)), Some(&EntryId(1)));
+    assert_eq!(map.get(&EntryId(u64::MAX)), Some(&EntryId(2)));
+    for keys in [
+        r#""1":7,"01":9"#,
+        r#""+1":9"#,
+        r#""-1":9"#,
+        r#""":9"#,
+        r#"" 1":9"#,
+        r#""18446744073709551616":9"#,
+    ] {
+        assert!(snapshot(keys).is_err(), "accepted {keys}");
+    }
+}

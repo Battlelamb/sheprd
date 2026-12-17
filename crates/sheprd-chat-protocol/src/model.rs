@@ -649,7 +649,7 @@ where
                 type Value = Key;
 
                 fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                    f.write_str("an entry ID as a number or as text")
+                    f.write_str("an entry ID as a number or as its decimal digits")
                 }
 
                 fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Key, E> {
@@ -657,10 +657,15 @@ where
                 }
 
                 fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Key, E> {
-                    value
-                        .parse()
+                    // Only the digits a number serializes to: "01" or "+1"
+                    // would otherwise replace the mapping of key 1.
+                    let canonical = value.bytes().all(|byte| byte.is_ascii_digit())
+                        && (value == "0" || !value.starts_with('0'));
+                    canonical
+                        .then(|| value.parse().ok())
+                        .flatten()
                         .map(|id| Key(EntryId(id)))
-                        .map_err(|_| E::invalid_value(serde::de::Unexpected::Str(value), &self))
+                        .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Str(value), &self))
                 }
             }
 

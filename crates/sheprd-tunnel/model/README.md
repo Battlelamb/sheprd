@@ -6,9 +6,10 @@ A symbolic model of the **draft 0** specification of sheprd-tunnel version 2, fo
 `sheprd-tunnel-v2-spec.md`, and states one lemma for each row of that spec's section 1.1 in each
 variant the table claims.
 
-The spec is a draft kept outside this repository (`target/reviews/sheprd-tunnel-v2-spec.md` in the
-review worktree). This folder does not change it; changes it suggests are listed under
-[Proposed spec changes](#proposed-spec-changes).
+The current [specification (draft 1)](../SPEC.md) incorporates the
+[proposed changes](#proposed-spec-changes). References to “the draft” below mean draft 0.
+`RECHECK` models the listener's second version check and `UNIQUEPIN` models pin uniqueness.
+These are separate configurations, not a verification of draft 1 as a whole.
 
 **What a result here means.** "Verified" means Tamarin 1.12.0 printed `verified` for that lemma in
 this model, under the [abstractions](#abstractions-and-what-they-could-hide) below. It is a

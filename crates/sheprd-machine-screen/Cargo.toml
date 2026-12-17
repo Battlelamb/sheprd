@@ -1,0 +1,14 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name              = "sheprd-machine-screen"
+publish.workspace = true
+rust-version      = "1.91"
+version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace     = true
+thiserror.workspace = true

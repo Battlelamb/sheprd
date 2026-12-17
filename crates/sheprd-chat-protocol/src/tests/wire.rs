@@ -175,3 +175,36 @@ fn load_history_command_and_history_page_round_trip() {
         Some(reply)
     );
 }
+
+#[test]
+fn a_snapshot_keeps_the_restored_entries_of_a_resumed_session() {
+    // JSON writes the map's keys as text. Inside the tagged message serde
+    // buffers the frame, and before the fix it rejected the key "1".
+    let mut transcript = Transcript::new("Claude");
+    transcript.session = Some(SessionInfo {
+        restored_entries: [(EntryId(1), EntryId(7)), (EntryId(195), EntryId(9))]
+            .into_iter()
+            .collect(),
+        can_steer: false,
+        continued: None,
+        cwd: None,
+        id: "s".to_owned(),
+        title: None,
+    });
+    let message = ServerMessage::Snapshot {
+        cursor: Cursor {
+            epoch: uuid::Uuid::new_v4(),
+            seq: 1,
+        },
+        transcript: Box::new(transcript),
+    };
+    let bytes = encode_frame(&message).unwrap();
+    assert!(
+        String::from_utf8_lossy(&bytes).contains(r#""restored_entries":{"1":7,"195":9}"#),
+        "the wire format stays the same"
+    );
+    assert_eq!(
+        read_frame::<_, ServerMessage>(&mut bytes.as_slice()).unwrap(),
+        Some(message)
+    );
+}

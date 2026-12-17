@@ -627,6 +627,54 @@ pub struct Queued {
 /// the prompt carried.
 pub const ATTACHED: &str = "\u{1f4ce} ";
 
+/// Reads [`SessionInfo::restored_entries`]. JSON writes the map's keys as
+/// text, and serde reads text keys as numbers only when it reads the map
+/// straight from JSON. Inside an internally tagged message, such as
+/// `ServerMessage::Snapshot`, serde first buffers the frame and then rejects
+/// the key `"1"` as a number, so this reads each key from a number or text.
+fn restored_entries<'de, D>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<EntryId, EntryId>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(PartialEq, Eq, PartialOrd, Ord)]
+    struct Key(EntryId);
+
+    impl<'de> Deserialize<'de> for Key {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct Visitor;
+
+            impl serde::de::Visitor<'_> for Visitor {
+                type Value = Key;
+
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("an entry ID as a number or as text")
+                }
+
+                fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Key, E> {
+                    Ok(Key(EntryId(value)))
+                }
+
+                fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Key, E> {
+                    value
+                        .parse()
+                        .map(|id| Key(EntryId(id)))
+                        .map_err(|_| E::invalid_value(serde::de::Unexpected::Str(value), &self))
+                }
+            }
+
+            deserializer.deserialize_any(Visitor)
+        }
+    }
+
+    let map: std::collections::BTreeMap<Key, EntryId> = Deserialize::deserialize(deserializer)?;
+    Ok(map
+        .into_iter()
+        .map(|(Key(saved), live)| (saved, live))
+        .collect())
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -659,7 +707,11 @@ impl Attachment {
 pub struct SessionInfo {
     /// Saved thread IDs to live transcript IDs for entries replayed at startup.
     /// Entries created in this session keep their own IDs.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "restored_entries",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
     pub restored_entries: std::collections::BTreeMap<EntryId, EntryId>,
     /// The agent accepts a queued message inside its running turn.
     #[serde(default, skip_serializing_if = "is_false")]

@@ -321,7 +321,8 @@ impl SettingsWindow {
 /// Says why the marks stand still, while motion is held: a moving set looks
 /// broken otherwise. GPUI redraws the window when that changes.
 fn still_note(theme: &crate::config::Theme, cx: &App) -> Option<Div> {
-    let description = match crate::motion::still_reason(cx)? {
+    let reason = crate::motion::still_reason(cx)?;
+    let description = match reason {
         Still::System => fl!("settings-indicators-still-system"),
         Still::Always => fl!("settings-indicators-still-always"),
         Still::LowPower => fl!("settings-indicators-still-low-power"),
@@ -330,6 +331,10 @@ fn still_note(theme: &crate::config::Theme, cx: &App) -> Option<Div> {
     Some(
         ui::card(theme)
             .debug_selector(|| "indicators-still".into())
+            // Names the reason shown, so a check can tell a stale note.
+            .child(
+                div().debug_selector(move || format!("indicators-still-{reason:?}").to_lowercase()),
+            )
             .child(
                 ui::row(theme, "indicators-still", fl!("settings-indicators-still"))
                     .dot(theme.ink(theme.palette[3]))

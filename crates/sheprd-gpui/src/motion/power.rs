@@ -80,7 +80,7 @@ pub(crate) fn still_reason(cx: &App) -> Option<Still> {
 
 /// Sets the system's Reduce Motion, as `system` reads it.
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
-pub(super) fn set_system(reduced: bool, cx: &mut App) {
+pub(crate) fn set_system(reduced: bool, cx: &mut App) {
     update(cx, |motion| motion.system = reduced);
 }
 
@@ -94,12 +94,18 @@ fn set_power(power: Power, cx: &mut App) {
     update(cx, |motion| motion.power = power);
 }
 
+/// Applies `change`. GPUI redraws every window when motion starts or stops;
+/// a new reason while it stays still redraws them too, so a note naming the
+/// reason never goes stale.
 fn update(cx: &mut App, change: impl FnOnce(&mut Motion)) {
     let motion = cx.default_global::<Motion>();
+    let before = motion.reason();
     change(motion);
-    let still = motion.still();
+    let (still, reason) = (motion.still(), motion.reason());
     if cx.reduce_motion() != still {
         cx.set_reduce_motion(still);
+    } else if before != reason {
+        cx.refresh_windows();
     }
 }
 

@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+pub(crate) use power::set_system;
 pub(crate) use power::{Still, set_policy as set_power_policy, still_reason};
 pub(crate) use slow::{duration, is_slow, now, set_slow};
 pub(crate) use system::follow as follow_system;

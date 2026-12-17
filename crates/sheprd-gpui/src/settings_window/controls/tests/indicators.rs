@@ -165,3 +165,21 @@ fn the_page_says_when_power_saving_stills_the_marks(cx: &mut TestAppContext) {
         "moving again"
     );
 }
+
+/// A new reason while motion stays still redraws the page on its own, so the
+/// note never names a cause that no longer holds.
+#[gpui::test]
+fn the_note_follows_a_new_reason_while_motion_stays_still(cx: &mut TestAppContext) {
+    let (_, cx, _) = indicators_page(cx);
+    cx.update(|_, cx| crate::motion::set_power_policy(crate::config::StillMotion::Always, cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("indicators-still-always").is_some());
+    // Motion was already still: only the reason changes, with no draw asked.
+    cx.update(|_, cx| crate::motion::set_system(true, cx));
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("indicators-still-always").is_none(),
+        "stale"
+    );
+    assert!(cx.debug_bounds("indicators-still-system").is_some());
+}

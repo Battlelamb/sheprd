@@ -66,7 +66,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -707,19 +706,7 @@ fun ChatScreen(
                             }
                             items(flatItems, key = { it.key }, contentType = { it.contentType }) { row ->
                                 when (row) {
-                                    is ChatListItem.Prompt -> {
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                            shape = MaterialTheme.shapes.large,
-                                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                        ) {
-                                            Text(
-                                                text = row.text,
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                modifier = Modifier.padding(14.dp),
-                                            )
-                                        }
-                                    }
+                                    is ChatListItem.Prompt -> ChatPrompt(row.text)
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 

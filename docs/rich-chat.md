@@ -205,6 +205,12 @@ Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
 
+## Copy a prompt on a phone
+
+On iOS and Android, press and hold a sent prompt in the chat or the prompts-only
+view and choose **Copy prompt**. Paste the text into the composer to edit or
+send it again. Attach any pictures separately.
+
 ## Fork from this response on a phone
 
 Hold a completed answer or use its ••• menu on iOS or Android. **Fork from

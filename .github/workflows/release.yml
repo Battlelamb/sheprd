@@ -1239,4 +1239,10 @@ jobs:
           MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
           MSSTORE_SELLER_ID: ${{ vars.MSSTORE_SELLER_ID }}
           MSSTORE_PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
-        run: python3 scripts/release/msstore.py submit "$VERSION" final/SHA256SUMS
+        run: |
+          set -euo pipefail
+          if [[ ! -f scripts/release/msstore.py ]]; then
+            echo "::warning::Release v$VERSION predates scripts/release/msstore.py; skipping Store submission"
+            exit 0
+          fi
+          python3 scripts/release/msstore.py submit "$VERSION" final/SHA256SUMS

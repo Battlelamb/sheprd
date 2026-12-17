@@ -568,6 +568,7 @@ class WindowsTrust(unittest.TestCase):
         self.assertIn("needs.validate.outputs.windows_signed == 'true'", msstore)
         self.assertIn(".isDraft == false and .isPrerelease == false", msstore)
         self.assertIn('gh release download "v$VERSION" --dir final --pattern SHA256SUMS', msstore)
+        self.assertIn('if [[ ! -f scripts/release/msstore.py ]]; then', msstore)
         self.assertIn('msstore.py submit "$VERSION" final/SHA256SUMS', msstore)
         for name, job in self.jobs.items():
             self.assertEqual(job.count("secrets.MSSTORE_CLIENT_SECRET"), int(name == "msstore"), name)

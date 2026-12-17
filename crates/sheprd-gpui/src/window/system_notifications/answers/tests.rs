@@ -1,5 +1,6 @@
 use super::*;
 use sheprd_chat_protocol::{PermissionOption, Question, QuestionOption};
+use uuid::Uuid;
 
 fn option(id: &str, kind: PermissionKind, name: &str) -> PermissionOption {
     PermissionOption {
@@ -45,6 +46,8 @@ fn target() -> ChatTarget {
         surface: crate::chat::Surface::Herdr,
     }
 }
+
+const EPOCH: Option<Uuid> = Some(Uuid::nil());
 
 fn labels(answers: &[Answer]) -> Vec<&str> {
     answers.iter().map(|answer| answer.label.as_str()).collect()
@@ -99,8 +102,10 @@ fn a_question_offers_its_first_choices_unless_it_takes_several() {
 #[test]
 fn buttons_name_their_answers_then_open() {
     let request = Request {
+        nonce: 7,
         chat: "core:t-1".into(),
         target: target(),
+        epoch: Uuid::nil(),
         permission: PermissionId(4),
         answers: answers_of(vec![
             option("once", PermissionKind::AllowOnce, "Allow"),
@@ -109,10 +114,12 @@ fn buttons_name_their_answers_then_open() {
     };
     let actions = actions(&request);
     let ids: Vec<&str> = actions.iter().map(|action| action.id.as_ref()).collect();
-    assert_eq!(ids, ["answer:0", "answer:1", OPEN]);
-    assert_eq!(index("answer:1"), Some(1));
-    assert_eq!(index(OPEN), None);
-    assert_eq!(index("answer:x"), None);
+    // Each button names its request, so a replaced banner answers nothing.
+    assert_eq!(ids, ["answer:7:0", "answer:7:1", OPEN]);
+    assert_eq!(parse("answer:7:1"), Some((7, 1)));
+    assert_eq!(parse("answer:1"), None);
+    assert_eq!(parse(OPEN), None);
+    assert_eq!(parse("answer:7:x"), None);
 }
 
 #[test]
@@ -123,12 +130,25 @@ fn guests_and_read_only_chats_are_answered_in_the_chat() {
         None,
     );
     transcript.permissions.push(request.clone());
-    let pending = Pending::of("core:t-1", &target(), &transcript).unwrap();
+    let pending = Pending::of("core:t-1", &target(), EPOCH, &transcript).unwrap();
     assert_eq!(pending.ask(), Ask::Approval("Run git push"));
-    assert_eq!(pending.request.unwrap().answers.len(), 1);
+    let offered = pending.request.unwrap();
+    assert_eq!(offered.answers.len(), 1);
+    assert_eq!(Some(offered.epoch), EPOCH);
+    // Every request offered gets its own nonce.
+    let again = Pending::of("core:t-1", &target(), EPOCH, &transcript)
+        .unwrap()
+        .request
+        .unwrap();
+    assert_ne!(again.nonce, offered.nonce);
+    // A session run not known yet: no buttons, as a press could not tell
+    // this run's request from a later one's.
+    let unknown = Pending::of("core:t-1", &target(), None, &transcript).unwrap();
+    assert_eq!(unknown.ask(), Ask::Approval("Run git push"));
+    assert!(unknown.request.is_none());
     transcript.read_only = true;
     assert!(
-        Pending::of("core:t-1", &target(), &transcript)
+        Pending::of("core:t-1", &target(), EPOCH, &transcript)
             .unwrap()
             .request
             .is_none()
@@ -140,16 +160,16 @@ fn guests_and_read_only_chats_are_answered_in_the_chat() {
     }));
     transcript.permissions = vec![request];
     assert!(
-        Pending::of("core:t-1", &target(), &transcript)
+        Pending::of("core:t-1", &target(), EPOCH, &transcript)
             .unwrap()
             .request
             .is_none()
     );
     // A question shows its own text.
     transcript.permissions = vec![permission(Vec::new(), Some(question(false, &["a"])))];
-    let pending = Pending::of("core:t-1", &target(), &transcript).unwrap();
+    let pending = Pending::of("core:t-1", &target(), EPOCH, &transcript).unwrap();
     assert_eq!(pending.ask(), Ask::Question("Which branch?"));
     // Nothing waits: nothing to show.
     transcript.permissions.clear();
-    assert!(Pending::of("core:t-1", &target(), &transcript).is_none());
+    assert!(Pending::of("core:t-1", &target(), EPOCH, &transcript).is_none());
 }

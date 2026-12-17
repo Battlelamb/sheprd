@@ -4392,11 +4392,12 @@ and so on), never the chat program. A finished turn leads with the task, with
 permission or a single-choice question, the notification says so ("Claude
 needs your approval", "Claude has a question"), shows the request, and offers up
 to two answer buttons (allow and deny, or the question's first two choices)
-beside **Open**. An answer button sends the answer through the window's chat
-and leaves the window and focus where they are. It answers only while that chat
-on the same host still waits on that same request, and only once. Otherwise,
-for example after the request was answered in the chat, it opens the chat
-instead. Guest prompts, questions that take several answers, and read-only
+beside **Open**. An answer button sends the answer through the window that
+holds the chat and leaves the window and focus where they are. It answers only
+while that chat on the same host, in the same run of its agent, still waits on
+the very request the banner showed, and only once. Otherwise, for example after
+the request was answered in the chat, the agent restarted, or a newer
+notification replaced the banner, it opens the chat instead. Guest prompts, questions that take several answers, and read-only
 chats show only **Open**. Notifications that `sheprd-notify` posts while the
 app is closed have no answer buttons: it cannot read the chat's request. On
 Linux the app hears button presses only from the notification server itself.

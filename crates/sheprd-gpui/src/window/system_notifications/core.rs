@@ -139,6 +139,7 @@ impl SheprdWindow {
             Pending::of(
                 &pane.target.pane_id,
                 &pane.target,
+                pane.session.since().map(|cursor| cursor.epoch),
                 pane.session.transcript(),
             )
         });

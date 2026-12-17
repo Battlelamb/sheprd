@@ -6,6 +6,10 @@
 //! sent through the chat the window holds, and only while that chat, on the
 //! same host, still waits on that same request; otherwise the press opens
 //! the chat instead, so a stale banner never answers a newer request.
+//! Each banner's buttons carry its request's own nonce, so a press on a
+//! banner another replaced never answers the replacement, and the request
+//! keeps the session epoch it was seen in, as permission ids restart with
+//! the chat program.
 //! Guest prompts and read-only chats get no answer buttons: those are
 //! decided in the chat itself.
 
@@ -13,10 +17,13 @@ use crate::{SheprdWindow, chat::Target as ChatTarget};
 use gpui::{Context, SharedString, SystemNotificationAction};
 use sheprd_chat_protocol::{Command, Permission, PermissionId, PermissionKind, Transcript};
 use sheprd_notify::text::Ask;
+use std::sync::atomic::{AtomicU64, Ordering};
+use uuid::Uuid;
 
 /// The action id of the button that opens the chat.
 pub(super) const OPEN: &str = "open"; // i18n: data
-/// What starts the action id of an answer button; its index follows.
+/// What starts the action id of an answer button; its request's nonce and
+/// its index follow.
 const ANSWER: &str = "answer:"; // i18n: data
 /// The longest button label: agents name their options themselves.
 const LABEL_LIMIT: usize = 24;
@@ -34,10 +41,20 @@ pub(super) struct Answer {
 /// The request a notification offers to answer, and the chat it waits in.
 #[derive(Clone, Debug)]
 pub(super) struct Request {
+    /// Unique among the requests this run of the app offered.
+    pub nonce: u64,
     pub chat: String,
     pub target: ChatTarget,
+    /// The session run the request was seen in.
+    pub epoch: Uuid,
     pub permission: PermissionId,
     pub answers: Vec<Answer>,
+}
+
+/// A nonce no other request of this run carries.
+pub(super) fn next_nonce() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What a waiting chat asks of the user, for the notification's text and
@@ -51,14 +68,21 @@ pub(super) struct Pending {
 impl Pending {
     /// The oldest request `transcript` waits on, with the buttons that
     /// answer it when the chat may be answered from outside.
-    pub(super) fn of(chat: &str, target: &ChatTarget, transcript: &Transcript) -> Option<Self> {
+    /// Without the session's `epoch`, a press could not tell this run's
+    /// request from a later run's, so it offers no buttons.
+    pub(super) fn of(
+        chat: &str,
+        target: &ChatTarget,
+        epoch: Option<Uuid>,
+        transcript: &Transcript,
+    ) -> Option<Self> {
         let permission = transcript.permissions.first()?;
         let question = permission
             .question
             .as_ref()
             .map(|question| question.text.trim())
             .filter(|text| !text.is_empty());
-        let answers = if transcript.read_only || permission.guest.is_some() {
+        let answers = if transcript.read_only || permission.guest.is_some() || epoch.is_none() {
             Vec::new()
         } else {
             answers(permission)
@@ -66,9 +90,11 @@ impl Pending {
         Some(Self {
             question: question.is_some(),
             text: question.unwrap_or(&permission.title).to_owned(),
-            request: (!answers.is_empty()).then(|| Request {
+            request: epoch.filter(|_| !answers.is_empty()).map(|epoch| Request {
+                nonce: next_nonce(),
                 chat: chat.to_owned(),
                 target: target.clone(),
+                epoch,
                 permission: permission.id,
                 answers,
             }),
@@ -128,7 +154,7 @@ pub(super) fn actions(request: &Request) -> Vec<SystemNotificationAction> {
         .iter()
         .enumerate()
         .map(|(index, answer)| SystemNotificationAction {
-            id: format!("{ANSWER}{index}").into(),
+            id: format!("{ANSWER}{}:{index}", request.nonce).into(),
             label: answer.label.clone().into(),
         })
         .chain(std::iter::once(SystemNotificationAction {
@@ -138,9 +164,11 @@ pub(super) fn actions(request: &Request) -> Vec<SystemNotificationAction> {
         .collect()
 }
 
-/// The answer an action id names, by its index in [`Request::answers`].
-pub(super) fn index(action: &str) -> Option<usize> {
-    action.strip_prefix(ANSWER)?.parse().ok()
+/// The request nonce and the index in [`Request::answers`] an action id
+/// names.
+pub(super) fn parse(action: &str) -> Option<(u64, usize)> {
+    let (nonce, index) = action.strip_prefix(ANSWER)?.split_once(':')?;
+    Some((nonce.parse().ok()?, index.parse().ok()?))
 }
 
 /// An option's name as a button shows it: one line, cut short.
@@ -150,6 +178,13 @@ fn label(name: &str) -> String {
 }
 
 impl SheprdWindow {
+    /// Whether this window holds the chat `request` waits in.
+    pub(super) fn holds_chat(&self, request: &Request) -> bool {
+        self.chats
+            .pane(&request.chat)
+            .is_some_and(|pane| pane.target == request.target)
+    }
+
     /// Sends answer `index` of `request` when its chat still waits on that
     /// very request. False when it does not, or the send fails: the caller
     /// opens the chat instead.
@@ -164,6 +199,7 @@ impl SheprdWindow {
         };
         let waiting = self.chats.pane(&request.chat).is_some_and(|pane| {
             pane.target == request.target
+                && pane.session.since().map(|cursor| cursor.epoch) == Some(request.epoch)
                 && pane
                     .session
                     .transcript()

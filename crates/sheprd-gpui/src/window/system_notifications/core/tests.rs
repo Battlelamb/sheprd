@@ -179,6 +179,7 @@ fn a_button_whose_request_is_gone_opens_the_chat_and_answers_once() {
             .find(|posted| posted.tag == "herdr-core:t-4")
             .unwrap();
         posted.request = Some(answers::Request {
+            nonce: 9,
             chat: "core:t-4".into(),
             target: crate::chat::Target {
                 endpoint: sheprd_chat_protocol::EndpointId::random(),
@@ -187,6 +188,7 @@ fn a_button_whose_request_is_gone_opens_the_chat_and_answers_once() {
                 route: crate::chat::Route::Local,
                 surface: crate::chat::Surface::Herdr,
             },
+            epoch: uuid::Uuid::nil(),
             permission: sheprd_chat_protocol::PermissionId(1),
             answers: vec![answers::Answer {
                 label: "Allow".into(),
@@ -194,10 +196,21 @@ fn a_button_whose_request_is_gone_opens_the_chat_and_answers_once() {
             }],
         });
     });
+    // A press on a banner this one replaced names another request: it
+    // opens the agent and leaves this request's buttons working.
+    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+        tag: "herdr-core:t-4".into(),
+        action_id: Some("answer:8:0".into()),
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let posted = cx.global::<Registry>().find("herdr-core:t-4").unwrap();
+        assert!(posted.request.is_some(), "a stale press answers nothing");
+    });
     // Nothing is sent: the press falls back to opening the agent.
     cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
         tag: "herdr-core:t-4".into(),
-        action_id: Some("answer:0".into()),
+        action_id: Some("answer:9:0".into()),
     });
     cx.run_until_parked();
     cx.update(|_, cx| {

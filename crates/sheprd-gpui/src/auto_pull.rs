@@ -119,22 +119,67 @@ impl AutoPullService {
     }
 }
 
-/// Format the success flash after one or more branches were fast-forwarded.
-fn pulled_notice(pulled: &[Pulled]) -> Option<String> {
+/// Extract a short repository label from a Git common-dir or worktree key
+/// (for example `"/Users/me/herdr-gpui/.git"` -> `"herdr-gpui"`).
+fn repo_name(repo_key: &str) -> Option<&str> {
+    let path = Path::new(repo_key);
+    let name = match path.file_name().and_then(|s| s.to_str()) {
+        Some(".git") => path.parent()?.file_name()?.to_str()?,
+        Some(other) => other.strip_suffix(".git").unwrap_or(other),
+        None => return None,
+    };
+    (!name.is_empty()).then_some(name)
+}
+
+/// Format a bounded comma-separated summary of items (at most `limit` shown,
+/// with `+N` for the remainder).
+fn summarize_list(items: &[&str], limit: usize) -> String {
+    if items.len() <= limit {
+        return items.join(", ");
+    }
+    let shown = items[..limit].join(", ");
+    let rest = items.len() - limit;
+    format!("{shown} +{rest}")
+}
+
+/// Build the success flash after one or more branches were fast-forwarded,
+/// pairing the branch summary with repository/branch detail and a Git icon.
+fn pulled_flash(pulled: &[Pulled]) -> Option<Flash> {
     let mut branches: Vec<&str> = Vec::new();
+    let mut repos: Vec<&str> = Vec::new();
     for repo in pulled {
+        if repo.branches.is_empty() {
+            continue;
+        }
+        if let Some(name) = repo_name(&repo.repo_key)
+            && !repos.contains(&name)
+        {
+            repos.push(name);
+        }
         for branch in &repo.branches {
             branches.push(branch.as_str());
         }
     }
-    match branches.as_slice() {
-        [] => None,
-        [branch] => Some(fl!("window-notices-auto-pulled-branch", branch = *branch)),
-        many => Some(fl!(
+    let title = match branches.as_slice() {
+        [] => return None,
+        [branch] => fl!("window-notices-auto-pulled-branch", branch = *branch),
+        many => fl!(
             "window-notices-auto-pulled-branches",
             count = many.len() as u64
-        )),
+        ),
+    };
+    let detail = match (branches.as_slice(), repos.as_slice()) {
+        ([_], [repo]) => Some((*repo).to_owned()),
+        ([_], []) => None,
+        ([_, ..], [repo]) => Some(format!("{repo} · {}", summarize_list(&branches, 2))),
+        ([_, ..], []) => Some(summarize_list(&branches, 3)),
+        (_, many_repos) => Some(summarize_list(many_repos, 2)),
+    };
+    let mut flash = Flash::success(title).with_icon("icons/git-branch.svg");
+    if let Some(detail) = detail {
+        flash = flash.with_detail(detail);
     }
+    Some(flash)
 }
 
 impl SheprdWindow {
@@ -155,8 +200,8 @@ impl SheprdWindow {
             return;
         }
         self.git.expire_all(Instant::now());
-        if let Some(message) = pulled_notice(&pulled) {
-            self.show_flash(Flash::success(message), cx);
+        if let Some(flash) = pulled_flash(&pulled) {
+            self.show_flash(flash, cx);
         }
         cx.notify();
     }

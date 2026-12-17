@@ -77,10 +77,12 @@ fn session_only_move_between_two_daemons() {
             &AtomicBool::new(false),
         )
         .unwrap();
+    // The session ID can appear before Herdr identifies the foreground
+    // agent. Review needs both to classify the pane as resumable.
     wait_for("the fake agent's session", || {
-        a.snapshot()
-            .pane(&pane)
-            .is_some_and(|pane| pane.agent_session.is_some())
+        a.snapshot().pane(&pane).is_some_and(|pane| {
+            pane.agent.as_deref() == Some("claude") && pane.agent_session.is_some()
+        })
     });
     // The transcript Claude would have written, naming the source cwd.
     let project = a

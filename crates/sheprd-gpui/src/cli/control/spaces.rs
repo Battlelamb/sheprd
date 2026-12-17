@@ -85,7 +85,7 @@ fn create(args: &mut Args) -> Result<SpaceCommand, CliError> {
         .text_option("--backend")?
         .map(|name| {
             TerminalBackend::parse(&name).ok_or(CliError::InvalidValue(
-                "--backend (herdr, herdr-core, tmux)",
+                "--backend (herdr, herdr-core, tmux, sheprd)",
             ))
         })
         .transpose()?;

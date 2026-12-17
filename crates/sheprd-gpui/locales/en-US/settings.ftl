@@ -191,6 +191,11 @@ settings-sidebar-host-colours = Host colours
 settings-sidebar-host-colours-description = Tint a host's header, workspaces, worktrees and agents.
 settings-indicators-edge-rail = Edge rail
 settings-indicators-edge-rail-description = A bar on the leading edge of each working, blocked, or done row, whichever icons you pick.
+settings-indicators-still = Indicators are not moving
+settings-indicators-still-system = Your system asks to reduce motion, so working spinners and the edge light stand still.
+settings-indicators-still-always = Power saving is set to always: working spinners and the edge light stand still. Set still_motion to "auto" or "never" in the [power] section of the config to keep them moving.
+settings-indicators-still-low-power = Power saving is on, so working spinners and the edge light stand still. Leave Power Saver or Low Power Mode, or set still_motion = "never" in the [power] section of the config, to keep them moving.
+settings-indicators-still-battery = On battery power, working spinners and the edge light stand still to save power. Plug in, or set still_motion = "never" in the [power] section of the config, to keep them moving.
 settings-indicators-sets = Icons
 settings-indicators-sets-description = Dots, Solid, Outline, Tiles, Wave, Braille or Orca status icons. Working always moves.
 settings-fonts-terminal = Terminal
@@ -448,6 +453,7 @@ settings-tabs-terminal-backend = Terminal backend
 settings-tabs-backend-herdr = Herdr 1
 settings-tabs-backend-core = Herdr 2
 settings-tabs-backend-tmux = tmux
+settings-tabs-backend-sheprd = Sheprd
 
 settings-section-voice = Voice
 

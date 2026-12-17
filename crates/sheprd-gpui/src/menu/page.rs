@@ -198,6 +198,9 @@ pub(crate) enum WorkspaceMenuAction {
     /// Forget a retained project: its row leaves Spaces until its folder is
     /// opened again.
     RemoveProject,
+    CopyBranch,
+    NewChat,
+    RevealFolder,
     Checkpoints,
     /// Send one prompt to several agents, or reopen their comparison.
     FanOut,
@@ -333,6 +336,9 @@ impl WorkspaceMenuAction {
             Self::TeleportBack => "icons/teleport-back.svg",
             Self::ClearTeleported => "icons/close.svg",
             Self::RemoveProject => "icons/close.svg",
+            Self::CopyBranch => "icons/copy.svg",
+            Self::NewChat => "icons/chat.svg",
+            Self::RevealFolder => "icons/external.svg",
             Self::Checkpoints => "icons/refresh.svg",
             Self::FanOut => "icons/fan-out.svg",
             Self::Orchestrator => "icons/github.svg",

@@ -65,6 +65,15 @@ fn space_create_parses_defaults_and_all_options() {
             focus: false,
         })
     );
+    assert_eq!(
+        space(&["create", "--backend", "sheprd"]),
+        Ok(control::SpaceCommand::Create {
+            cwd: None,
+            label: None,
+            backend: Some(TerminalBackend::Sheprd),
+            focus: false,
+        })
+    );
     let options = LaunchOptions::parse(["space", "create", "--json", "--window", "4"]).unwrap();
     let LaunchMode::Control(invocation) = options.mode else {
         panic!("control command")

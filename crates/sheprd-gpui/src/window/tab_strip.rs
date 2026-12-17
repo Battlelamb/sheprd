@@ -731,7 +731,7 @@ impl SheprdWindow {
                     .max_w_full()
                     .truncate()
                     .text_color(rgb(flash.accent(&self.theme)))
-                    .child(flash.text.clone())
+                    .child(flash.inline_text())
             }))
             .children(self.render_sticky_flash(slot, cx))
             .when(elsewhere, |stand_in| {

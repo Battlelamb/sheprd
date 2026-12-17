@@ -131,5 +131,22 @@ pub(super) fn launch_in_space(
                 chat_endpoint: Some(endpoint),
             })
         }
+        Drive::Sheprd(sheprd) => {
+            let acp = acp.ok_or(crate::sheprd::Error::TerminalAgent)?;
+            let dir = cwd
+                .map(PathBuf::from)
+                .or_else(|| space.map(PathBuf::from).filter(|p| p.is_dir()))
+                .ok_or(Error::SpacesNeedHerdr)?;
+            let endpoint = EndpointId::random();
+            let pane = sheprd
+                .start_chat_in_dir(&dir, harness, agent_args, &label, space, &acp, &endpoint)?;
+            let cwd_text = dir.to_string_lossy().into_owned();
+            record_tracked_agent(context, agent_position, harness, &pane, &cwd_text)?;
+            Ok(Launched {
+                pane,
+                cwd: cwd_text,
+                chat_endpoint: Some(endpoint),
+            })
+        }
     }
 }

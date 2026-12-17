@@ -65,9 +65,10 @@ struct BannerCard: View {
 }
 
 /// A capsule that says what is happening, floating above the tab bar: a
-/// spinner or a state glyph, a title, a detail line, and at most one
-/// action. Every action that takes a while shows one at once, then its
-/// step and how long it has run.
+/// spinner or a state glyph in a soft tinted well, a title, an optional
+/// detail line, an optional progress bar for long work, and at most one
+/// action. Set `compact` for brief confirmations (such as "Pulled main" or
+/// "Copied") so the capsule hugs its content instead of spanning the screen.
 struct ToastCapsule<Detail: View>: View {
     enum Lead {
         case progress
@@ -76,6 +77,11 @@ struct ToastCapsule<Detail: View>: View {
 
     let lead: Lead?
     let title: String
+    /// Compact mode hugs the content width for brief confirmations instead of
+    /// filling the horizontal margin.
+    var compact: Bool = false
+    /// Progress from 0 to 1 for measurable in-flight work.
+    var progress: Double? = nil
     var action: SurfaceAction?
     /// What a tap on the capsule does, such as putting it away.
     var tap: (() -> Void)?
@@ -83,15 +89,19 @@ struct ToastCapsule<Detail: View>: View {
     var close: (() -> Void)?
     let detail: Detail
 
-    @ScaledMetric(relativeTo: .subheadline) private var glyph = Tokens.Icon.md
+    @ScaledMetric(relativeTo: .subheadline) private var wellSize = Tokens.Size.agentIconMedium
+    @ScaledMetric(relativeTo: .subheadline) private var glyph = Tokens.Icon.sm
 
     init(
-        lead: Lead?, title: String, action: SurfaceAction? = nil,
+        lead: Lead?, title: String, compact: Bool = false, progress: Double? = nil,
+        action: SurfaceAction? = nil,
         tap: (() -> Void)? = nil, close: (() -> Void)? = nil,
         @ViewBuilder detail: () -> Detail
     ) {
         self.lead = lead
         self.title = title
+        self.compact = compact
+        self.progress = progress
         self.action = action
         self.tap = tap
         self.close = close
@@ -99,27 +109,43 @@ struct ToastCapsule<Detail: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: Tokens.Space.l) {
+        HStack(spacing: compact ? Tokens.Space.m : Tokens.Space.l) {
             switch lead {
             case .progress:
-                ProgressView().controlSize(.small).frame(width: glyph)
+                ZStack {
+                    Circle().fill(Color.accentColor.opacity(Tokens.Opacity.tint))
+                    ProgressView().controlSize(.small)
+                }
+                .frame(width: wellSize, height: wellSize)
             case let .symbol(name, color):
-                Image(systemName: name).font(.system(size: glyph, weight: .semibold)).foregroundStyle(color)
-                    .frame(width: glyph)
+                ZStack {
+                    Circle().fill(color.opacity(Tokens.Opacity.tint))
+                    Image(systemName: name)
+                        .font(.system(size: glyph, weight: .semibold))
+                        .foregroundStyle(color)
+                }
+                .frame(width: wellSize, height: wellSize)
             case nil:
                 EmptyView()
             }
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Tokens.Space.xxs) {
                 Text(title).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                detail.font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                detail.font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 1 : 2)
+                if let progress {
+                    ProgressView(value: min(max(progress, 0), 1))
+                        .progressViewStyle(.linear)
+                        .padding(.top, Tokens.Space.xxs)
+                }
             }
             if let action {
-                Spacer(minLength: Tokens.Space.m)
+                if !compact { Spacer(minLength: Tokens.Space.m) }
                 Button(action.label, action: action.perform).buttonKind(.secondary).controlSize(.small)
             }
         }
-        .padding(.horizontal, Tokens.Space.xl).padding(.vertical, Tokens.Space.m)
-        .frame(maxWidth: .infinity, minHeight: Tokens.Size.tapTargetIOS, alignment: .leading)
+        .padding(.leading, lead == nil ? Tokens.Space.xl : Tokens.Space.m)
+        .padding(.trailing, action != nil ? Tokens.Space.m : Tokens.Space.xl)
+        .padding(.vertical, Tokens.Space.s)
+        .frame(maxWidth: compact ? nil : .infinity, minHeight: Tokens.Size.tapTargetIOS, alignment: .leading)
         .glassEffect(.regular, in: .capsule)
         // The whole capsule takes the tap; a button inside keeps its own.
         .contentShape(.capsule)
@@ -130,8 +156,14 @@ struct ToastCapsule<Detail: View>: View {
 }
 
 extension ToastCapsule where Detail == EmptyView {
-    init(lead: Lead?, title: String, action: SurfaceAction? = nil, tap: (() -> Void)? = nil, close: (() -> Void)? = nil) {
-        self.init(lead: lead, title: title, action: action, tap: tap, close: close) { EmptyView() }
+    init(
+        lead: Lead?, title: String, compact: Bool = false, progress: Double? = nil,
+        action: SurfaceAction? = nil, tap: (() -> Void)? = nil, close: (() -> Void)? = nil
+    ) {
+        self.init(
+            lead: lead, title: title, compact: compact, progress: progress,
+            action: action, tap: tap, close: close
+        ) { EmptyView() }
     }
 }
 

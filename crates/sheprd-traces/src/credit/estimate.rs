@@ -15,10 +15,12 @@
 //! measured from the ledger's prompt settings, with defaults until enough
 //! were sent. Factors compare the same work priced for each model and level.
 
+mod day;
 mod pace;
 
 use super::{PlanRead, TurnSetting};
 use crate::usage::{Speed, Tokens, price};
+pub use day::{DayUse, HourUse};
 pub use pace::{PaceWindow, WindowPace};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -132,6 +134,9 @@ pub struct ProviderFit {
     /// used compared to an even pace across it.
     #[serde(default)]
     pub pace: Option<WindowPace>,
+    /// Use in each of the last 24 clock hours, for the credit line's bars.
+    #[serde(default)]
+    pub day: DayUse,
 }
 
 /// What a chat session has spent.
@@ -273,7 +278,7 @@ fn fit(
         families
     };
     let (per_dollar, idle, weights) = solve(&spans, &families);
-    let models = families
+    let models: Vec<ModelFit> = families
         .iter()
         .enumerate()
         .map(|(column, family)| {
@@ -297,6 +302,13 @@ fn fit(
             }
         })
         .collect();
+    let day = day::day(
+        &window,
+        replies,
+        &mine,
+        per_dollar.map(|_| &models[..]),
+        (now, day::local_offset(now)),
+    );
     let (reply, effort_fits) = replies_of(replies, efforts, &mine);
     let hour = now - HOUR_MS;
     let pace = pace::window_pace(name, account.as_ref(), reads, now);
@@ -319,6 +331,7 @@ fn fit(
             .sum(),
         used: window.last().map(|read| read.used),
         pace,
+        day,
     }
 }
 
@@ -569,27 +582,37 @@ fn replies_per_turn(name: &str, turns: &[TurnSetting], replies: &[Reply], mine: 
 /// The window's use over the hour before `now`: every rise between reads,
 /// and after a reset what the new window already shows.
 fn last_hour(window: &[&PlanRead], now: i64) -> Option<f64> {
-    let start = window.partition_point(|read| read.at < now - HOUR_MS);
-    // A read from before the hour anchors it; without one the hour is not
+    window_use(window, now - HOUR_MS, now)
+}
+
+/// The window's use between `start` and `end`, when a read shortly before
+/// `start` anchors it and one shortly before `end` closes it.
+fn window_use(window: &[&PlanRead], start: i64, end: i64) -> Option<f64> {
+    let from = window.partition_point(|read| read.at < start);
+    // A read from before the stretch anchors it; without one it is not
     // covered.
-    let first = start.checked_sub(1)?;
-    let last = window.last()?;
-    if now - last.at > 20 * 60 * 1000 || now - window[first].at > 2 * HOUR_MS {
+    let first = from.checked_sub(1)?;
+    let to = window.partition_point(|read| read.at <= end);
+    let last = window.get(to.checked_sub(1)?)?;
+    if end - last.at > 20 * 60 * 1000 || start - window[first].at > HOUR_MS {
         return None;
     }
-    let mut used = 0.;
-    for pair in window[first..].windows(2) {
-        let reset = match (pair[0].resets_at, pair[1].resets_at) {
-            (Some(a), Some(b)) => (a - b).abs() > RESET_SLACK_MS,
-            _ => false,
-        } || pair[1].used < pair[0].used;
-        used += if reset {
-            pair[1].used
-        } else {
-            pair[1].used - pair[0].used
-        };
-    }
-    Some(used)
+    Some(
+        window[first..to]
+            .windows(2)
+            .map(|pair| rise(pair[0], pair[1]))
+            .sum(),
+    )
+}
+
+/// The window's use between two reads: the rise, or after a reset what the
+/// new window already shows.
+fn rise(from: &PlanRead, to: &PlanRead) -> f64 {
+    let reset = match (from.resets_at, to.resets_at) {
+        (Some(a), Some(b)) => (a - b).abs() > RESET_SLACK_MS,
+        _ => false,
+    } || to.used < from.used;
+    if reset { to.used } else { to.used - from.used }
 }
 
 /// Spend of each chat session with a reply in the last day, newest first.

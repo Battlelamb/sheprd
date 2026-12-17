@@ -570,6 +570,12 @@ impl SheprdWindow {
             resume.insert_into(&mut spawn.argv);
             spawn.cwd = Some(resume.cwd.clone());
         }
+        if route == Route::Local && !self.chats.extra_args.is_empty() {
+            let at = spawn.argv.len().saturating_sub(1);
+            spawn
+                .argv
+                .splice(at..at, self.chats.extra_args.iter().cloned());
+        }
         Ok(spawn)
     }
 
@@ -752,7 +758,7 @@ impl SheprdWindow {
     /// click on its terminal does: Herdr's focused pane once its frame is
     /// ready for input, or the herdr-core tab's active one, which needs no
     /// Herdr connection.
-    pub(super) fn focus_chat_surface(&mut self, pane_id: &str, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn focus_chat_surface(&mut self, pane_id: &str, cx: &mut gpui::Context<Self>) {
         let surface = self
             .chats
             .pane(pane_id)

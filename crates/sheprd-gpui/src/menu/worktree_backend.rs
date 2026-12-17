@@ -76,16 +76,21 @@ impl SheprdWindow {
                     TmuxState::Unknown => installed.is_none_or(|found| found.tmux),
                     TmuxState::Unavailable | TmuxState::Unsupported => false,
                 });
+        let sheprd =
+            !checking && serves(Backend::SHEPRD) && installed.is_none_or(|found| found.sheprd);
         let t3 = !checking
             && self.config.features.acp_chats
             && installed.is_none_or(|found| found.t3)
             && if self.config.terminal_backend == TerminalBackend::Tmux {
                 tmux
+            } else if self.config.terminal_backend == TerminalBackend::Sheprd {
+                sheprd
             } else {
                 core
             };
         [
             herdr,
+            sheprd.then_some(Backend::SHEPRD),
             t3.then_some(Backend::T3),
             tmux.then_some(Backend::TMUX),
         ]
@@ -179,9 +184,15 @@ impl SheprdWindow {
             },
             Backend::CORE => core(),
             Backend::TMUX => tmux_host_ok(),
+            Backend::SHEPRD => host
+                .as_ref()
+                .is_none_or(|host| self.sheprd_supported_on(host)),
             Backend::T3 => {
                 self.config.features.acp_chats
-                    && (self.config.terminal_backend == TerminalBackend::Tmux || core())
+                    && (matches!(
+                        self.config.terminal_backend,
+                        TerminalBackend::Tmux | TerminalBackend::Sheprd
+                    ) || core())
             }
         }
     }
@@ -232,10 +243,17 @@ impl SheprdWindow {
         {
             return Backend::T3;
         }
+        let sheprd_state = self
+            .space_backend_availability(self.selected_endpoint, cx)
+            .sheprd;
         let auto_serves = |backend: Backend| match backend {
             Backend::TMUX => {
                 tmux_state == crate::core_terminals::TmuxState::Available
                     && self.worktree_backend_serves(Backend::TMUX, None)
+            }
+            Backend::SHEPRD => {
+                sheprd_state == crate::space_backend::SheprdState::Available
+                    && self.worktree_backend_serves(Backend::SHEPRD, None)
             }
             other => self.worktree_backend_serves(other, None),
         };
@@ -258,6 +276,11 @@ impl SheprdWindow {
             } else {
                 crate::core_terminals::TmuxState::Unsupported
             },
+            sheprd: if self.worktree_backend_serves(Backend::SHEPRD, None) {
+                sheprd_state
+            } else {
+                crate::space_backend::SheprdState::Unsupported
+            },
         };
         let caller = match keeper {
             Keeper::App => Some(match self.kept_worktree_backend() {
@@ -272,7 +295,16 @@ impl SheprdWindow {
             return Backend::Terminal(most);
         }
         match keeper {
-            Keeper::App => self.kept_worktree_backend(),
+            Keeper::App => {
+                let kept = self.kept_worktree_backend();
+                if auto_serves(kept) {
+                    kept
+                } else if self.worktree_backend_serves(Backend::CORE, None) {
+                    Backend::CORE
+                } else {
+                    kept
+                }
+            }
             Keeper::Herdr1 => Backend::HERDR,
         }
     }
@@ -280,10 +312,10 @@ impl SheprdWindow {
     /// The backend a new checkout of a workspace the app keeps gets when
     /// none is chosen: the terminal backend the settings name.
     pub(in crate::menu) fn kept_worktree_backend(&self) -> Backend {
-        if self.config.terminal_backend == TerminalBackend::Tmux {
-            Backend::TMUX
-        } else {
-            Backend::CORE
+        match self.config.terminal_backend {
+            TerminalBackend::Tmux => Backend::TMUX,
+            TerminalBackend::Sheprd => Backend::SHEPRD,
+            TerminalBackend::Core | TerminalBackend::Herdr => Backend::CORE,
         }
     }
 
@@ -294,6 +326,7 @@ impl SheprdWindow {
             let label = match choice {
                 Backend::HERDR | Backend::CORE => fl!("workspace-dialog-backend-herdr"),
                 Backend::TMUX => fl!("settings-tabs-backend-tmux"),
+                Backend::SHEPRD => fl!("settings-tabs-backend-sheprd"),
                 Backend::T3 => fl!("workspace-dialog-backend-t3"),
             };
             (choice, label)

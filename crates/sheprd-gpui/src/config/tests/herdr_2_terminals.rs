@@ -53,3 +53,19 @@ fn saved_tmux_panes_keep_their_owner_in_both_builds() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn sheprd_daemon_backend_parses_and_saves() -> anyhow::Result<()> {
+    let config = Config::parse("terminal_backend = 'sheprd'")?;
+    assert_eq!(config.terminal_backend, TerminalBackend::Sheprd);
+    let temp = TempDirectory::new()?;
+    let path = temp.0.join("local.toml");
+    fs::write(&path, "# personal\n")?;
+    Config::save_preference_path(Preference::TerminalBackend(TerminalBackend::Sheprd), &path)?;
+    let text = fs::read_to_string(&path)?;
+    assert_eq!(
+        Config::parse(&text)?.terminal_backend,
+        TerminalBackend::Sheprd
+    );
+    Ok(())
+}

@@ -277,3 +277,56 @@ fn acknowledged_arrival_is_persisted_before_retirement_and_is_not_cancelled_afte
         1
     );
 }
+
+#[test]
+fn only_selected_ignored_files_arrive_outside_git() {
+    let mut fixture = Fixture::new();
+    let root = Path::new(&fixture.review.checkout);
+    write(
+        &root.join(".gitignore"),
+        ".env\nconfig/master.key\nbuild/\n*.tmp\n",
+    );
+    write(&root.join(".env"), "stays here");
+    write(&root.join("config/master.key"), b"\0test\xff");
+    write(&root.join("build/output"), "ignored directory");
+    write(&root.join("large.tmp"), vec![0; 1024 * 1024 + 1]);
+    std::os::unix::fs::symlink(".env", root.join("link.tmp")).unwrap();
+    let cancelled = AtomicBool::new(false);
+    let mut files = crate::teleport::ignored::Files::scan(
+        &fixture.source.place.host,
+        &fixture.review.checkout,
+        &fixture.destination.place.host,
+        &cancelled,
+    )
+    .unwrap();
+    assert_eq!(
+        files.entries().iter().map(|f| f.path()).collect::<Vec<_>>(),
+        [".env", "config/master.key"]
+    );
+    assert!(files.entries().iter().all(|f| !f.selected()));
+    files.toggle(1);
+    assert_eq!(files.selected_bytes(), 6);
+    fixture.review.ignored = files;
+    let outcome = run(
+        &fixture.source,
+        &fixture.destination,
+        &fixture.review,
+        |_| {},
+        |_| Ok(()),
+        &cancelled,
+    )
+    .unwrap();
+    let Landed::New { checkout, .. } = outcome.workspace else {
+        panic!("expected a new worktree");
+    };
+    let destination = Path::new(&checkout);
+    assert!(!destination.join(".env").exists());
+    let key = destination.join("config/master.key");
+    assert_eq!(fs::read(&key).unwrap(), b"\0test\xff");
+    assert_eq!(
+        fs::metadata(key).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    git(destination, &["check-ignore", "-q", "config/master.key"]);
+    assert_eq!(fs::read(root.join(".env")).unwrap(), b"stays here");
+}

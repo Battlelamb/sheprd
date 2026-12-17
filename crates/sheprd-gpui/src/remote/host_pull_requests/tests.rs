@@ -69,6 +69,7 @@ fn a_window_with_fewer_devices_keeps_anothers_asks() {
 mod window {
     use super::*;
     use crate::pull_request::{Input, Origin, Tone, View};
+    use crate::sidebar::layout_tests::{CHILD_CWD, LONG_BRANCH_CWD};
     use gpui::TestAppContext;
     use sheprd_remote_control::control::pull_requests::{
         AbsentPullRequest, Details, WorkspacePullRequest,
@@ -82,7 +83,7 @@ mod window {
             boot_id: boot.into(),
             entries: vec![WorkspacePullRequest {
                 workspace_id: "w4".into(),
-                cwd: "/tmp".into(),
+                cwd: CHILD_CWD.into(),
                 branch: "worktree/sidebar-child".into(),
                 number: 42,
                 url: "https://github.com/acme/agent-launcher/pull/42".into(),
@@ -238,7 +239,7 @@ mod window {
                 ));
                 shown.absent.push(AbsentPullRequest {
                     workspace_id: "w5".into(),
-                    cwd: "/tmp".into(),
+                    cwd: LONG_BRANCH_CWD.into(),
                     branch: long.into(),
                 });
                 HostPullRequests::seed(cx, STUDIO, shown.clone());

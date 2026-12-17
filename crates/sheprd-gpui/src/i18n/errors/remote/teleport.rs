@@ -167,6 +167,7 @@ impl Localize for Error {
                 fl!("error-remote-teleport-session-missing", agent = *agent)
             }
             Self::LocalFile(_) => fl!("error-remote-teleport-local-file"),
+            Self::IgnoredFiles => fl!("error-remote-teleport-ignored-files"),
             Self::InvalidToken => fl!("error-remote-teleport-invalid-token"),
             Self::Work(error) => error.localize(),
             Self::Cancelled => fl!("error-remote-teleport-cancelled"),

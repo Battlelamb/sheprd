@@ -32,6 +32,7 @@ mod agent_order;
 mod change_counts;
 mod hierarchy;
 mod host_mark;
+mod linked_spaces;
 mod mark_sizes;
 mod pane_names;
 mod pause_remote_hosts;

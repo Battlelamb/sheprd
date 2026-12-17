@@ -354,7 +354,10 @@ impl SheprdWindow {
         terminals: Terminals,
         pane: &str,
     ) -> Option<AgentPane> {
-        if matches!(terminals, Terminals::HerdrCore | Terminals::Tmux) {
+        if matches!(
+            terminals,
+            Terminals::HerdrCore | Terminals::Tmux | Terminals::Sheprd
+        ) {
             return automation_terminal(&host.machine, terminals, pane).map(AgentPane::Core);
         }
         self.endpoints
@@ -467,6 +470,7 @@ fn automation_terminal(
     let id = TerminalId::new(pane).ok()?;
     let owner = match terminals {
         Terminals::HerdrCore => sheprd_backend::TerminalBackend::Core,
+        Terminals::Sheprd => sheprd_backend::TerminalBackend::Sheprd,
         // A build without tmux cannot show its terminals.
         Terminals::Tmux if cfg!(feature = "tmux") => sheprd_backend::TerminalBackend::Tmux,
         Terminals::Tmux | Terminals::Herdr => return None,

@@ -27,7 +27,7 @@ fn answer(infos: &mut Infos, list: Vec<TerminalInfo>) -> bool {
     let asked = Instant::now();
     infos.pending = Some((asked, receive));
     infos.last = Some(asked);
-    infos.poll(None, None, Instant::now())
+    infos.poll(None, None, None, Instant::now())
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn a_list_is_dated_by_when_it_was_asked_for() {
     let asked = Instant::now() - Duration::from_secs(3);
     infos.pending = Some((asked, receive));
     infos.last = Some(Instant::now());
-    infos.poll(None, None, Instant::now());
+    infos.poll(None, None, None, Instant::now());
     assert_eq!(infos.read_at(), Some(asked));
 }
 
@@ -76,11 +76,12 @@ fn a_failed_core_list_does_not_hide_tmux_changes() {
     let (send, receive) = sync_channel(1);
     send.send(Listed {
         core: Some(Err(sheprd_tmux::Error::Invalid.into())),
+        sheprd: None,
         tmux: Some(Ok(vec![info(tmux.as_str())])),
     })
     .unwrap();
     infos.pending = Some((Instant::now(), receive));
-    assert!(infos.poll(None, None, Instant::now()));
+    assert!(infos.poll(None, None, None, Instant::now()));
     assert!(infos.get(&tmux).is_some());
     assert_eq!(
         infos

@@ -279,9 +279,9 @@ impl SheprdWindow {
             0.
         };
         let watching = self.watching_mark(index, &agent, marks, cx);
-        // The text ends before the pencil and the count rather than running
-        // under them.
-        let reserve = if draft.is_some() { marks } else { 0. }
+        // The text ends before the pencil, the unread dot, and the count
+        // rather than running under them.
+        let reserve = marks
             + if watching.is_some() {
                 crate::sidebar::agents::watching::WATCHING_SLOT
             } else {

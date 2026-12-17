@@ -216,3 +216,49 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: python3 scripts/release/winget.py submit "$VERSION" final/SHA256SUMS "$(cat "$RUNNER_TEMP/komac-path")" "$RUNNER_TEMP/winget"
+
+  # Keep these steps identical in release.yml and promote.yml. Betas never
+  # reach the Microsoft Store: promote.yml submits one when it is promoted.
+  # Neither do unsigned releases.
+  msstore:
+    needs: [validate, promote]
+    if: >-
+      github.repository == 'sheprd-labs/sheprd' && github.ref == 'refs/heads/main' &&
+      github.actor == 'penso' && github.triggering_actor == 'penso' &&
+      needs.validate.outputs.windows_signed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: msstore
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      GH_REPO: sheprd-labs/sheprd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - name: Download the published checksums of the final installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh release view "v$VERSION" --json isDraft,isPrerelease | jq -e '.isDraft == false and .isPrerelease == false'
+          [[ "$(gh api "repos/sheprd-labs/sheprd/git/ref/tags/v$VERSION" --jq .object.sha)" == "$RELEASE_SHA" ]]
+          gh release download "v$VERSION" --dir final --pattern SHA256SUMS
+      - name: Submit the published Windows installers to the Microsoft Store
+        env:
+          MSSTORE_TENANT_ID: ${{ vars.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ vars.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          MSSTORE_SELLER_ID: ${{ vars.MSSTORE_SELLER_ID }}
+          MSSTORE_PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f scripts/release/msstore.py ]]; then
+            echo "::warning::Release v$VERSION predates scripts/release/msstore.py; skipping Store submission"
+            exit 0
+          fi
+          python3 scripts/release/msstore.py submit "$VERSION" final/SHA256SUMS

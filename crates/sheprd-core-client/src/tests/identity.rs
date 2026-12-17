@@ -138,3 +138,20 @@ fn an_agent_that_quit_to_its_shell_is_no_agent() {
     let shell = info(&record(value)).unwrap();
     assert_eq!(shell.agent, sheprd_backend::AgentStatus::Done);
 }
+
+#[test]
+fn a_chat_is_named_by_the_agent_it_runs_never_by_its_program() {
+    let mut value = terminal("t1");
+    value["status"] = json!({"state": "blocked", "app": "herdr-acp"});
+    value["foreground"] = json!({"pid": 7, "name": "sheprd-acp",
+        "argv": ["/usr/bin/sheprd-acp", "--choose", "--brief-file", "/tmp/b.md", "claude"],
+        "cwd": ""});
+    let chat = info(&record(value.clone())).unwrap();
+    assert_eq!(crate::agent_name(&chat).as_deref(), Some("Claude"));
+    // A chat whose command line names no agent stays unnamed rather than
+    // taking its program's name.
+    value["foreground"] =
+        json!({"pid": 7, "name": "sheprd-acp", "argv": ["sheprd-acp", "multiplex"], "cwd": ""});
+    let unnamed = info(&record(value)).unwrap();
+    assert_eq!(crate::agent_name(&unnamed), None);
+}

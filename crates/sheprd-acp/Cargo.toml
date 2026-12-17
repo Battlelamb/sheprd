@@ -18,14 +18,19 @@ chrono.workspace              = true
 crossbeam-channel.workspace   = true
 crossterm.workspace           = true
 image.workspace               = true
+nucleo-matcher.workspace      = true
+percent-encoding.workspace    = true
 sheprd-backend = { optional = true, workspace = true }
+sheprd-bots.workspace          = true
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace        = true
+sheprd-core-client.workspace   = true
+sheprd-daemon.workspace        = true
 sheprd-library.workspace       = true
 sheprd-mcp = { features = ["gateway"], workspace = true }
 sheprd-memory.workspace        = true
-sheprd-core-client.workspace   = true
 sheprd-t3.workspace            = true
+sheprd-terminal.workspace      = true
 sheprd-tmux = { optional = true, workspace = true }
 sheprd-traces                  = { features = ["card"], workspace = true }
 ratatui.workspace             = true
@@ -39,9 +44,11 @@ url.workspace                 = true
 uuid.workspace                = true
 
 [dev-dependencies]
-tungstenite.workspace = true
+sheprd-backend.workspace = true
+tungstenite.workspace    = true
 
 [target.'cfg(unix)'.dependencies]
+nix = { features = ["signal"], workspace = true }
 rustix.workspace = true
 
 # Luau is C++, which the static builds for other machines cannot compile or
@@ -51,6 +58,15 @@ sheprd-mods.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 sysinfo.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+], workspace = true }
 
 [features]
 default = ["tmux"]

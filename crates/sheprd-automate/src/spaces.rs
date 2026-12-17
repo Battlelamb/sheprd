@@ -197,6 +197,19 @@ fn all(drive: &Drive, repo: Option<&Path>, wanted: Option<&[ItemRef]>) -> Result
                 Ok(choose_core_open(paths, repo))
             }
         },
+        Drive::Sheprd(sheprd) => match wanted {
+            Some(wanted) => Ok(choose_core_refs(wanted)),
+            None => {
+                let paths = sheprd
+                    .terminals()?
+                    .into_iter()
+                    .filter(crate::sheprd::live)
+                    .filter_map(|terminal| terminal.cwd)
+                    .map(|cwd| cwd.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>();
+                Ok(choose_core_open(paths, repo))
+            }
+        },
     }
 }
 

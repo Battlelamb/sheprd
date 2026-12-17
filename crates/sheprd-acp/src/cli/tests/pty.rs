@@ -23,8 +23,6 @@ fn parses_pty_holder_with_options_and_command() {
         "40",
         "--env",
         "FOO=bar=baz",
-        "--restore-banner",
-        "restored after reboot",
         "--announce-ready",
         "--no-detach",
         "--restore-banner",
@@ -60,10 +58,6 @@ fn parses_pty_holder_with_options_and_command() {
         Some("── restored after reboot ──")
     );
     assert_eq!(opts.env, vec![("FOO".to_owned(), "bar=baz".to_owned())]);
-    assert_eq!(
-        opts.restore_banner.as_deref(),
-        Some("restored after reboot")
-    );
     assert_eq!(opts.argv, vec!["/bin/sh", "-c", "echo hi"]);
 }
 

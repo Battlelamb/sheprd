@@ -10,7 +10,7 @@
 mod need;
 
 pub use super::estimate::PaceWindow;
-use super::estimate::{Estimate, Factor, WindowPace, provider};
+use super::estimate::{DayUse, Estimate, Factor, WindowPace, provider};
 pub use need::{Need, need};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -174,6 +174,53 @@ pub struct ChatCredit {
     /// read covers enough of the window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<Pace>,
+    /// The provider's use in each of the last 24 clock hours, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<Day>,
+}
+
+/// The last 24 clock hours of use, oldest first, ready to show as bars.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Day {
+    /// The whole day, such as `$12.40` or `38%`.
+    pub total: String,
+    pub hours: Vec<Hour>,
+}
+
+/// One clock hour's use.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Hour {
+    /// Unix milliseconds when the hour began.
+    pub start: i64,
+    /// The bar's height in the day's unit, percent or API dollars.
+    pub used: f64,
+    /// `used` ready to show, such as `$2.20` or `4.5%`.
+    pub amount: String,
+}
+
+fn day_of(day: &DayUse) -> Option<Day> {
+    let show = |used: f64| {
+        if used <= 0. {
+            if day.percent { "0%" } else { "$0.00" }.to_owned()
+        } else if day.percent {
+            amount(Some(used), 0.)
+        } else {
+            amount(None, used)
+        }
+    };
+    let total: f64 = day.hours.iter().map(|hour| hour.used).sum();
+    (total > 0.).then(|| Day {
+        total: show(total),
+        hours: day
+            .hours
+            .iter()
+            .map(|hour| Hour {
+                start: hour.start,
+                used: hour.used,
+                amount: show(hour.used),
+            })
+            .collect(),
+    })
 }
 
 /// The family and thinking level `chat` runs now.
@@ -254,6 +301,7 @@ pub fn credit(chat: &Chat, estimate: &Estimate, draft: &str) -> Option<ChatCredi
         factors,
         family,
         pace: fit.pace.map(pace_of),
+        day: day_of(&fit.day),
     })
 }
 

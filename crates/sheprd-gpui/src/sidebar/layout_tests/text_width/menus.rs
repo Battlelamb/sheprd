@@ -149,6 +149,9 @@ pub(super) fn check_pr_menu(view: &Entity<SheprdWindow>, cx: &mut gpui::VisualTe
 }
 
 pub(super) fn check_menu_anchor(view: &Entity<SheprdWindow>, cx: &mut gpui::VisualTestContext) {
+    // The longest localized tile (often Close group) can widen the panel.
+    // Moving the anchor or editing the name must not change that width.
+    let mut initial_width = None;
     for dialog in [false, true] {
         if dialog {
             // Rename edits the header at the same anchor; hovering selects it.
@@ -169,7 +172,11 @@ pub(super) fn check_menu_anchor(view: &Entity<SheprdWindow>, cx: &mut gpui::Visu
                 full_draw(window, cx).clear(cx);
             });
             let panel = cx.debug_bounds("menu-panel").unwrap();
-            assert_eq!(panel.size.width, px(340.));
+            assert!(panel.size.width >= px(340.));
+            assert_eq!(
+                panel.size.width,
+                *initial_width.get_or_insert(panel.size.width)
+            );
             if dialog {
                 assert!(cx.debug_bounds("workspace-rename-header").is_some());
             }

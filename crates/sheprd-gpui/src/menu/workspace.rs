@@ -882,14 +882,22 @@ impl SheprdWindow {
         let pr = (self.pr_signed_in() || retained.is_some_and(|t| t.retained_pr.is_some()))
             && self.menu.pr.value.is_some();
         let card = pr.then_some(WorkspaceMenuAction::PullRequest);
+        let copy = self
+            .workspace_branch()
+            .map(|_| WorkspaceMenuAction::CopyBranch);
         if retained.is_some() {
-            return items.into_iter().map(|item| item.0).chain(card).collect();
+            return copy
+                .into_iter()
+                .chain(items.into_iter().map(|item| item.0))
+                .chain(card)
+                .collect();
         }
         let (tiles, rows) = popover::layout(&items);
         items
             .into_iter()
             .map(|item| item.0)
             .filter(|a| a.in_header())
+            .chain(copy)
             .chain(
                 tiles
                     .into_iter()
@@ -967,6 +975,7 @@ impl SheprdWindow {
                 }
                 self.dismiss_menu(window, cx);
             }
+            WorkspaceMenuAction::CopyBranch => self.copy_workspace_branch(cx),
             WorkspaceMenuAction::NewChat => self.launch_workspace_chat(window, cx),
             WorkspaceMenuAction::RevealFolder => self.reveal_workspace_folder(window, cx),
             WorkspaceMenuAction::PullRequest => self.open_workspace_pr(cx),

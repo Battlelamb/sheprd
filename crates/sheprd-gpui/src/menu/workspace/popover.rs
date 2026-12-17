@@ -226,6 +226,28 @@ impl SheprdWindow {
         needed.max(px(WIDTH)).min(room)
     }
 
+    pub(super) fn workspace_branch(&self) -> Option<&str> {
+        self.menu
+            .target
+            .as_ref()?
+            .branch
+            .as_deref()
+            .filter(|b| !b.trim().is_empty())
+    }
+
+    pub(super) fn copy_workspace_branch(&mut self, cx: &mut Context<Self>) {
+        if let Some(branch) = self.workspace_branch() {
+            crate::window::clipboard::write::write_item(
+                ClipboardItem::new_string(branch.to_owned()),
+                cx,
+            );
+            self.show_flash(
+                crate::window::Flash::success(fl!("worktree-popover-copied")),
+                cx,
+            );
+        }
+    }
+
     pub(in crate::menu) fn render_workspace_popover(
         &self,
         pr_width: Pixels,
@@ -255,46 +277,39 @@ impl SheprdWindow {
                 .when(!compact_details, |column| column.flex_col())
                 .text_color(rgb(theme.muted))
                 .text_size(px(font.size * 0.9))
-                .when_some(
-                    target.branch.as_deref().filter(|b| !b.trim().is_empty()),
-                    |row, branch| {
-                        let copied = branch.to_owned();
-                        row.child(
-                            div()
-                                .id("workspace-copy-branch")
-                                .role(Role::Button)
-                                .aria_label(fl!("worktree-popover-copy-branch"))
-                                .debug_selector(|| "workspace-menu-branch".into())
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .cursor_pointer()
-                                .hover(|row| row.text_color(accent(theme)))
-                                .child(svg().path("icons/git-branch.svg").size(px(12.)).flex_none())
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .child(crate::sidebar::label_text(branch)),
-                                )
-                                .child(svg().path("icons/copy.svg").size(px(12.)).flex_none())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    crate::window::clipboard::write::write_item(
-                                        ClipboardItem::new_string(copied.clone()),
-                                        cx,
-                                    );
-                                    this.show_flash(
-                                        crate::window::Flash::success(fl!(
-                                            "worktree-popover-copied"
-                                        )),
-                                        cx,
-                                    );
-                                })),
-                        )
-                    },
-                )
+                .when_some(self.workspace_branch(), |row, branch| {
+                    let action = WorkspaceMenuAction::CopyBranch;
+                    row.child(
+                        div()
+                            .id("workspace-copy-branch")
+                            .role(Role::Button)
+                            .aria_label(fl!("worktree-popover-copy-branch"))
+                            .debug_selector(|| "workspace-menu-branch".into())
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .cursor_pointer()
+                            .on_hover(Self::workspace_hover(action, cx))
+                            .when(self.menu.workspace_selected == Some(action), |row| {
+                                row.aria_active_descendant()
+                                    .bg(rgb(theme.active))
+                                    .text_color(accent(theme))
+                            })
+                            .child(svg().path("icons/git-branch.svg").size(px(12.)).flex_none())
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(crate::sidebar::label_text(branch)),
+                            )
+                            .child(svg().path("icons/copy.svg").size(px(12.)).flex_none())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.activate_workspace_menu(action, window, cx);
+                            })),
+                    )
+                })
                 .when_some(
                     self.workspace_backend(self.selected_endpoint, target.keeper, &target.id, cx),
                     |row, backend| {

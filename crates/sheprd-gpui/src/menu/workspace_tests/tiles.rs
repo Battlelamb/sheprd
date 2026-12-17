@@ -95,7 +95,7 @@ fn the_keyboard_walks_actions_in_the_order_they_are_drawn(cx: &mut gpui::TestApp
     let items = cx.update(|_, cx| view.read(cx).workspace_items());
     let (tiles, rest) = layout(&items);
     // The header's toggle, then the grid and the rows under it.
-    let drawn: Vec<_> = items
+    let mut drawn: Vec<_> = items
         .iter()
         .copied()
         .filter(|(action, _)| action.in_header())
@@ -106,12 +106,11 @@ fn the_keyboard_walks_actions_in_the_order_they_are_drawn(cx: &mut gpui::TestApp
                 .map(|tile| (tile.action, tile.label)),
         )
         .chain(rest)
+        .map(|item| item.0)
         .collect();
+    drawn.insert(1, WorkspaceMenuAction::CopyBranch);
     let items = cx.update(|_, cx| view.read(cx).workspace_menu_actions());
-    assert_eq!(
-        drawn.into_iter().map(|item| item.0).collect::<Vec<_>>(),
-        items
-    );
+    assert_eq!(drawn, items);
     // Right walks forward and left walks back, like down and up.
     for (key, expected) in [
         ("right", 0),
@@ -191,6 +190,20 @@ fn branch_copy_and_delete_target_the_linked_checkout(cx: &mut gpui::TestAppConte
             view.open_workspace_menu("w4", Default::default(), window, cx);
         });
         window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("down down enter");
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).menu.workspace_selected,
+            Some(WorkspaceMenuAction::CopyBranch)
+        );
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("worktree/sidebar-child")
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
     });
     let branch = cx.debug_bounds("workspace-menu-branch").unwrap();
     cx.simulate_click(branch.center(), Default::default());

@@ -87,17 +87,10 @@ impl SheprdWindow {
                 .map(|opened| opened.is_some())
             }),
             Some(Keeper::Herdr1) => {
-                let pane = self.menu_target_workspace().and_then(|workspace| {
-                    self.live
-                        .snapshot
-                        .as_ref()?
-                        .panes
-                        .iter()
-                        .filter(|pane| pane.workspace_id == workspace.workspace_id)
-                        .max_by_key(|pane| pane.focused)
-                        .map(|pane| pane.pane_id.clone())
-                });
-                pane.map(|pane| self.start_chat(agent, Some(&pane), None).map(|()| true))
+                let workspace = self
+                    .menu_target_workspace()
+                    .map(|row| (row.workspace_id.clone(), row.new_workspace_cwd.clone()));
+                workspace.map(|(id, cwd)| self.start_checkout_chat(agent, &id, &cwd).map(|()| true))
             }
             None => None,
         };

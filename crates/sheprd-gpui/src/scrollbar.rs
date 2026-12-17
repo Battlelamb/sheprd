@@ -114,6 +114,11 @@ impl RenderOnce for Vertical {
         // narrower. Use the same width at rest so hover cannot move the target.
         let edge = grab.pixels().max(width.hover() + INSET);
         let (thickness, opacity) = look(width, expansion.shown(now), pressed);
+        #[cfg(test)]
+        LAST.with(|last| {
+            last.borrow_mut()
+                .push((wide, expansion.is_open(), expansion.shown(now), thickness))
+        });
         let grip = hold
             .listen(0, grip)
             .pe(px(INSET))
@@ -144,6 +149,13 @@ fn look(width: ScrollbarWidth, expansion: f32, pressed: bool) -> (f32, f32) {
         ALPHA as f32 + (HOVER_ALPHA - ALPHA) as f32 * expansion
     };
     (thickness, alpha / 255.)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Temporary CI diagnostic: each render's hover, open, shown, thickness.
+    pub(crate) static LAST: std::cell::RefCell<Vec<(bool, bool, f32, f32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]

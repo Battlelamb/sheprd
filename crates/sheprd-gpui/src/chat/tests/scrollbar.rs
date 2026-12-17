@@ -182,7 +182,12 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
             let thumb = cx
                 .debug_bounds("chat-thumb")
                 .map(|b| (b.top(), b.size.height));
-            eprintln!("DIAG {width:?} thumb={thumb:?} at {:?}", Instant::now());
+            let renders =
+                crate::scrollbar::LAST.with(|last| std::mem::take(&mut *last.borrow_mut()));
+            eprintln!(
+                "DIAG {width:?} thumb={thumb:?} renders={renders:?} at {:?}",
+                Instant::now()
+            );
             assert!(
                 (to - width).abs() <= (to - last).abs(),
                 "moved away from {to:?}: {seen:?} then {width:?}"

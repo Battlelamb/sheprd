@@ -159,17 +159,19 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
     let (view, _peer, cx) = setup(cx);
     let _chat = opened(&view, 40, cx);
     let pill = |cx: &mut VisualTestContext| cx.debug_bounds("chat-scroll-w1:p1-pill").unwrap();
-    // Frames read the real clock, so redraw until the thumb settles rather
-    // than trusting one sleep on a loaded machine.
-    let settle = |to: Pixels, view: &Entity<SheprdWindow>, cx: &mut VisualTestContext| {
+    // Tests have no frame loop: deliver only the frames the scrollbar asks
+    // for while it moves. They read the real clock, so allow a loaded runner.
+    let settle = |to: Pixels, cx: &mut VisualTestContext| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            std::thread::sleep(Duration::from_millis(20));
-            redraw(view, cx);
             let width = pill(cx).size.width;
             if width == to || Instant::now() > deadline {
                 return width;
             }
+            std::thread::sleep(Duration::from_millis(10));
+            let asked = cx.update(|window, cx| window.simulate_next_frame(cx));
+            assert!(asked > 0, "stopped at {width:?} without a frame");
+            cx.run_until_parked();
         }
     };
     assert_eq!(pill(cx).size.width, px(6.));
@@ -185,7 +187,7 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
     redraw(&view, cx);
     assert!(pill(cx).size.width < px(12.), "{:?}", pill(cx));
     // Later frames keep the state and finish wide.
-    assert_eq!(settle(px(12.), &view, cx), px(12.));
+    assert_eq!(settle(px(12.), cx), px(12.));
     // Leaving eases back from the wide thumb.
     cx.simulate_mouse_move(
         point(track.left() - px(80.), thumb.top()),
@@ -194,7 +196,7 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
     );
     redraw(&view, cx);
     assert!(pill(cx).size.width > px(6.), "{:?}", pill(cx));
-    assert_eq!(settle(px(6.), &view, cx), px(6.));
+    assert_eq!(settle(px(6.), cx), px(6.));
 }
 
 fn configure(view: &Entity<SheprdWindow>, width: i64, grab: i64, cx: &mut VisualTestContext) {

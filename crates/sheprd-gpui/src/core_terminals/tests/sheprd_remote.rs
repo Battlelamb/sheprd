@@ -439,3 +439,81 @@ fn remote_sheprd_old_multiplex_version_fails_cleanly_and_notifies_waiter(cx: &mu
         assert!(view.core_terminals.wanted.is_empty());
     });
 }
+
+#[gpui::test]
+fn sheprd_hub_replaces_stale_ssh_backend_when_shared_generation_changes(cx: &mut TestAppContext) {
+    use std::sync::atomic::AtomicU64;
+
+    let scope = Scope::endpoint("ssh:alias-box");
+    let remote_host = Host::Remote(scope.clone());
+    let target = ConnectTarget::Ssh {
+        target: "alias-box".into(),
+        session: "default".into(),
+    };
+    let generation = Arc::new(AtomicU64::new(1));
+    let gen_read = Arc::clone(&generation);
+    let gen_connect = Arc::clone(&generation);
+
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "ssh:alias-box".into(),
+            "Alias Box".into(),
+            target.clone(),
+            true,
+        ));
+        view.config.terminal_backend = TerminalBackend::Sheprd;
+        view.selected_endpoint = 1;
+        view.core_terminals
+            .sheprd_hub
+            .set_ssh_generation_for_test(move |_| gen_read.load(Ordering::Acquire));
+        view.core_terminals
+            .sheprd_hub
+            .set_connector_for_test(move |host, _, _| {
+                let g = gen_connect.load(Ordering::Acquire);
+                Ok(fake_sheprd_backend(&format!(
+                    "boot-{}-gen-{g}",
+                    host.endpoint()
+                )))
+            });
+        view
+    });
+
+    let wait_boot = |view: &gpui::Entity<crate::SheprdWindow>,
+                     cx: &mut gpui::VisualTestContext,
+                     expected_boot: &str| {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            let boot = view.update_in(cx, |view, window, cx| {
+                view.poll_core_hubs(window, cx);
+                view.core_terminals
+                    .sheprd_backend_of(&remote_host)
+                    .map(|b| b.client().welcome().boot_id.as_str().to_owned())
+            });
+            if boot.as_deref() == Some(expected_boot) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+
+    // Initial connection binds to generation 1.
+    assert!(wait_boot(&view, cx, "boot-ssh:alias-box-gen-1"));
+
+    // Simulate SSH master reconnect pointing the alias at a new machine (gen 2).
+    generation.store(2, Ordering::Release);
+
+    // Even before the next poll, `sheprd_backend_of` refuses to hand out the
+    // stale generation-1 backend so no new work reaches the old machine.
+    view.update_in(cx, |view, _, _| {
+        assert!(
+            view.core_terminals
+                .sheprd_backend_of(&remote_host)
+                .is_none()
+        );
+    });
+
+    // Polling retires the stale backend and connects cleanly on generation 2.
+    assert!(wait_boot(&view, cx, "boot-ssh:alias-box-gen-2"));
+}

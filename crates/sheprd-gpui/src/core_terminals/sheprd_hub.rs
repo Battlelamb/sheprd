@@ -34,6 +34,9 @@ const REMOTE_HELLO_TIMEOUT: Duration = Duration::from_secs(20);
 type TestConnector =
     Arc<dyn Fn(&Host, Option<&ConnectTarget>, usize) -> Result<SheprdBackend, Error> + Send + Sync>;
 
+#[cfg(test)]
+type TestSshGeneration = Arc<dyn Fn(&str) -> u64 + Send + Sync>;
+
 /// Lifecycle of one host's connection to `sheprd-acp daemon`.
 #[derive(Default)]
 pub(super) enum SheprdHubState {
@@ -48,6 +51,7 @@ pub(super) enum SheprdHubState {
 struct SheprdHostSlot {
     state: SheprdHubState,
     target: Option<ConnectTarget>,
+    ssh_generation: Option<u64>,
 }
 
 /// Whether a connection ask waits out a prior failure's cooldown or retries
@@ -66,11 +70,28 @@ pub(super) struct SheprdHub {
     scrollback: usize,
     #[cfg(test)]
     connector: Option<TestConnector>,
+    #[cfg(test)]
+    ssh_generation: Option<TestSshGeneration>,
 }
 
 impl SheprdHub {
+    fn ssh_generation_for(&self, target: Option<&ConnectTarget>) -> Option<u64> {
+        let Some(ConnectTarget::Ssh { target, .. }) = target else {
+            return None;
+        };
+        #[cfg(test)]
+        if let Some(lookup) = &self.ssh_generation {
+            return Some(lookup(target));
+        }
+        Some(sheprd_client::shared_generation(target))
+    }
+
     pub(super) fn backend(&self, host: &Host) -> Option<&SheprdBackend> {
-        match &self.hosts.get(host)?.state {
+        let slot = self.hosts.get(host)?;
+        if slot.ssh_generation != self.ssh_generation_for(slot.target.as_ref()) {
+            return None;
+        }
+        match &slot.state {
             SheprdHubState::Ready(backend) if backend.client().is_connected() => Some(backend),
             _ => None,
         }
@@ -102,17 +123,27 @@ impl SheprdHub {
     }
 
     #[cfg(test)]
+    pub(super) fn set_ssh_generation_for_test(
+        &mut self,
+        lookup: impl Fn(&str) -> u64 + Send + Sync + 'static,
+    ) {
+        self.ssh_generation = Some(Arc::new(lookup));
+    }
+
+    #[cfg(test)]
     pub(super) fn insert_ready_for_test(
         &mut self,
         host: Host,
         target: Option<ConnectTarget>,
         backend: SheprdBackend,
     ) {
+        let ssh_generation = self.ssh_generation_for(target.as_ref());
         self.hosts.insert(
             host,
             SheprdHostSlot {
                 state: SheprdHubState::Ready(backend),
                 target,
+                ssh_generation,
             },
         );
     }
@@ -160,10 +191,12 @@ impl SheprdHub {
         };
         #[cfg(test)]
         let connector = self.connector.clone();
+        let ssh_generation = self.ssh_generation_for(target.as_ref());
         let slot = self.hosts.entry(host.clone()).or_default();
-        if slot.target != target {
+        if slot.target != target || slot.ssh_generation != ssh_generation {
             slot.state = SheprdHubState::Idle;
             slot.target.clone_from(&target);
+            slot.ssh_generation = ssh_generation;
         }
         let should_connect = match &slot.state {
             SheprdHubState::Idle => true,
@@ -203,33 +236,51 @@ impl SheprdHub {
         }
     }
 
-    /// Drains any finished background connection attempts and notices drops.
-    /// Returns `(host, was_ready)` for every host whose readiness changed.
+    /// Drains any finished background connection attempts and notices drops or
+    /// SSH shared-connection generation changes. Returns `(host, was_ready)`
+    /// for every host whose readiness changed.
     pub(super) fn poll(&mut self) -> Vec<(Host, bool)> {
         let mut transitions = Vec::new();
-        for (host, slot) in &mut self.hosts {
+        let generations: Vec<(Host, Option<u64>)> = self
+            .hosts
+            .iter()
+            .map(|(host, slot)| (host.clone(), self.ssh_generation_for(slot.target.as_ref())))
+            .collect();
+        for (host, current_gen) in generations {
+            let Some(slot) = self.hosts.get_mut(&host) else {
+                continue;
+            };
             let was_ready = matches!(slot.state, SheprdHubState::Ready(_));
+            if slot.ssh_generation != current_gen {
+                let had_state = !matches!(slot.state, SheprdHubState::Idle);
+                slot.state = SheprdHubState::Idle;
+                slot.ssh_generation = current_gen;
+                if had_state {
+                    transitions.push((host, was_ready));
+                }
+                continue;
+            }
             match &slot.state {
                 SheprdHubState::Ready(backend) if !backend.client().is_connected() => {
                     slot.state = SheprdHubState::Idle;
-                    transitions.push((host.clone(), was_ready));
+                    transitions.push((host, was_ready));
                 }
                 SheprdHubState::Connecting(rx) => match rx.try_recv() {
                     Ok(Ok(mut backend)) => {
                         backend.set_scrollback(self.scrollback);
                         slot.state = SheprdHubState::Ready(backend);
-                        transitions.push((host.clone(), was_ready));
+                        transitions.push((host, was_ready));
                     }
                     Ok(Err(error)) => {
                         slot.state = SheprdHubState::Unavailable(Arc::new(error), Instant::now());
-                        transitions.push((host.clone(), was_ready));
+                        transitions.push((host, was_ready));
                     }
                     Err(TryRecvError::Disconnected) => {
                         slot.state = SheprdHubState::Unavailable(
                             Arc::new(Error::Daemon(sheprd_daemon::Error::Disconnected)),
                             Instant::now(),
                         );
-                        transitions.push((host.clone(), was_ready));
+                        transitions.push((host, was_ready));
                     }
                     Err(TryRecvError::Empty) => {}
                 },

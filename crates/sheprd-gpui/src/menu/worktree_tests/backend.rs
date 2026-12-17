@@ -367,4 +367,28 @@ fn sheprd_backend_serves_supported_remote_hosts_and_probe_parses_sheprd(
             assert!(!view.worktree_backend_serves(Backend::SHEPRD, None));
         });
     });
+
+    // Locally remembered or globally configured Sheprd must not force automatic
+    // CLI worktree creation onto an unconfirmed SSH host that only has Core;
+    // once that remote host has a confirmed sheprd-* tab, Sheprd is selected.
+    cx.update(|_, cx| {
+        use crate::worktree_landing::Remembered;
+        use sheprd_backend::{TerminalBackend, TerminalId};
+        use sheprd_session::Keeper;
+
+        Remembered::record_space_backend(TerminalBackend::Sheprd, cx);
+        view.update(cx, |view, cx| {
+            view.config.terminal_backend = TerminalBackend::Sheprd;
+            view.selected_endpoint = 1;
+            view.live.missing_installation = true;
+            assert_eq!(view.cli_worktree_backend(Keeper::App, cx), Backend::CORE);
+
+            view.core_terminals.show_on_host_for_test(
+                crate::browser::TabId::test(88),
+                crate::core_terminals::Host::Remote(crate::browser::Scope::endpoint("ssh:devbox")),
+                TerminalId::new("sheprd-devbox-1").unwrap(),
+            );
+            assert_eq!(view.cli_worktree_backend(Keeper::App, cx), Backend::SHEPRD);
+        });
+    });
 }

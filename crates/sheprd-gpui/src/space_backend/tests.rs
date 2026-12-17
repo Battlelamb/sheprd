@@ -9,7 +9,7 @@ const ALL: Availability = Availability {
     herdr: true,
     core: true,
     tmux: TmuxState::Available,
-    sheprd: true,
+    sheprd: SheprdState::Available,
 };
 
 #[test]
@@ -41,7 +41,7 @@ fn explicit_backend_wins_when_available_and_fails_when_not() {
                 herdr: true,
                 core: true,
                 tmux: TmuxState::Unsupported,
-                sheprd: true,
+                sheprd: SheprdState::Available,
             },
         ),
         None
@@ -60,7 +60,7 @@ fn explicit_backend_wins_when_available_and_fails_when_not() {
                     herdr: true,
                     core: true,
                     tmux: state,
-                    sheprd: true,
+                    sheprd: SheprdState::Available,
                 },
             ),
             Some(TerminalBackend::Tmux)
@@ -104,7 +104,7 @@ fn last_used_wins_over_most_used_when_available() {
                 herdr: false,
                 core: true,
                 tmux: TmuxState::Available,
-                sheprd: true,
+                sheprd: SheprdState::Available,
             },
         ),
         Some(TerminalBackend::Tmux)
@@ -115,7 +115,7 @@ fn last_used_wins_over_most_used_when_available() {
         herdr: true,
         core: true,
         tmux: TmuxState::Unknown,
-        sheprd: true,
+        sheprd: SheprdState::Available,
     };
     assert_eq!(
         pick(
@@ -148,7 +148,7 @@ fn last_used_wins_over_most_used_when_available() {
         herdr: true,
         core: false,
         tmux: TmuxState::Unavailable,
-        sheprd: false,
+        sheprd: SheprdState::Unavailable,
     };
     assert!(!no_tmux.needs_tmux_probe(
         None,
@@ -264,7 +264,7 @@ fn empty_counts_fall_back_to_configured_then_available() {
                 herdr: false,
                 core: true,
                 tmux: TmuxState::Unavailable,
-                sheprd: false,
+                sheprd: SheprdState::Unavailable,
             },
         ),
         Some(TerminalBackend::Core)
@@ -280,7 +280,7 @@ fn empty_counts_fall_back_to_configured_then_available() {
                 herdr: false,
                 core: false,
                 tmux: TmuxState::Unavailable,
-                sheprd: false,
+                sheprd: SheprdState::Unavailable,
             },
         ),
         None
@@ -487,32 +487,87 @@ fn sheprd_availability_works_locally_and_on_supported_remote_hosts(cx: &mut gpui
     });
 
     cx.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(view.space_backend_availability(0, cx).sheprd);
-        assert!(view.space_backend_availability(1, cx).sheprd);
-        assert!(view.space_backend_availability(2, cx).sheprd);
-        assert!(!view.space_backend_availability(3, cx).sheprd);
-        assert!(!view.space_backend_availability(4, cx).sheprd);
+        {
+            let win = view.read(cx);
+            assert_eq!(
+                win.space_backend_availability(0, cx).sheprd,
+                SheprdState::Available
+            );
+            // Unprobed remote SSH/WSL hosts start as Unknown (not Available) so
+            // automatic space creation never picks missing remote Sheprd over Core,
+            // while explicit --backend sheprd is still allowed.
+            assert_eq!(
+                win.space_backend_availability(1, cx).sheprd,
+                SheprdState::Unknown
+            );
+            assert_eq!(
+                win.space_backend_availability(2, cx).sheprd,
+                SheprdState::Unknown
+            );
+            assert_eq!(
+                win.space_backend_availability(3, cx).sheprd,
+                SheprdState::Unsupported
+            );
+            assert_eq!(
+                win.space_backend_availability(4, cx).sheprd,
+                SheprdState::Unsupported
+            );
 
+            // Explicit --backend sheprd works locally and on supported remote hosts,
+            // and is refused on paused or Demo hosts.
+            assert_eq!(
+                win.space_backend_for(0, Some(TerminalBackend::Sheprd), None, cx),
+                Some(TerminalBackend::Sheprd)
+            );
+            assert_eq!(
+                win.space_backend_for(1, Some(TerminalBackend::Sheprd), None, cx),
+                Some(TerminalBackend::Sheprd)
+            );
+            assert_eq!(
+                win.space_backend_for(2, Some(TerminalBackend::Sheprd), None, cx),
+                Some(TerminalBackend::Sheprd)
+            );
+            assert_eq!(
+                win.space_backend_for(3, Some(TerminalBackend::Sheprd), None, cx),
+                None
+            );
+            assert_eq!(
+                win.space_backend_for(4, Some(TerminalBackend::Sheprd), None, cx),
+                None
+            );
+        }
+
+        // Remembering Sheprd locally must NOT cause automatic remote creation
+        // on an unconfirmed SSH host to pick Sheprd over working Core.
+        Remembered::record_space_backend(TerminalBackend::Sheprd, cx);
+        let win = view.read(cx);
         assert_eq!(
-            view.space_backend_for(0, Some(TerminalBackend::Sheprd), None, cx),
+            win.space_backend_for(0, None, None, cx),
             Some(TerminalBackend::Sheprd)
         );
         assert_eq!(
-            view.space_backend_for(1, Some(TerminalBackend::Sheprd), None, cx),
-            Some(TerminalBackend::Sheprd)
+            win.space_backend_for(1, None, None, cx),
+            Some(TerminalBackend::Core)
         );
-        assert_eq!(
-            view.space_backend_for(2, Some(TerminalBackend::Sheprd), None, cx),
-            Some(TerminalBackend::Sheprd)
-        );
-        assert_eq!(
-            view.space_backend_for(3, Some(TerminalBackend::Sheprd), None, cx),
-            None
-        );
-        assert_eq!(
-            view.space_backend_for(4, Some(TerminalBackend::Sheprd), None, cx),
-            None
-        );
+    });
+
+    // Once the remote host is known to run Sheprd (e.g. an open sheprd-* tab),
+    // automatic selection uses Sheprd there too.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.show_on_host_for_test(
+                crate::browser::TabId::test(77),
+                Host::Remote(Scope::endpoint("ssh:box")),
+                TerminalId::new("sheprd-remote-confirmed").unwrap(),
+            );
+            assert_eq!(
+                view.space_backend_availability(1, cx).sheprd,
+                SheprdState::Available
+            );
+            assert_eq!(
+                view.space_backend_for(1, None, None, cx),
+                Some(TerminalBackend::Sheprd)
+            );
+        });
     });
 }

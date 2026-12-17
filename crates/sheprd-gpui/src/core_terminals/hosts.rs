@@ -125,6 +125,25 @@ impl CoreTerminals {
         self.sheprd_hub.backend(host)
     }
 
+    pub(crate) fn sheprd_connected_on(&self, host: &Host) -> bool {
+        self.sheprd_backend_of(host).is_some()
+    }
+
+    pub(crate) fn sheprd_unavailable(&self, host: &Host) -> bool {
+        self.sheprd_hub.unavailable_error(host).is_some()
+    }
+
+    pub(crate) fn has_sheprd_tab_on(&self, host: &Host) -> bool {
+        self.tabs.values().any(|shown| {
+            shown.host == *host
+                && shown
+                    .panes
+                    .terminals()
+                    .into_iter()
+                    .any(TerminalId::is_sheprd)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn sheprd_connected(&self, host: &Host) -> bool {
         self.sheprd_backend_of(host).is_some()

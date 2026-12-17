@@ -153,6 +153,44 @@ fn the_thumb_widens_as_the_pointer_nears_the_edge(cx: &mut TestAppContext) {
     assert_eq!(pill(cx).size.width, px(6.));
 }
 
+#[gpui::test]
+fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let (view, _peer, cx) = setup(cx);
+    let _chat = opened(&view, 40, cx);
+    let pill = |cx: &mut VisualTestContext| cx.debug_bounds("chat-scroll-w1:p1-pill").unwrap();
+    let settle = |length: Duration| {
+        std::thread::sleep(length + Duration::from_millis(40));
+    };
+    assert_eq!(pill(cx).size.width, px(6.));
+    let track = cx.debug_bounds("chat-scroll-w1:p1-track").unwrap();
+    let thumb = cx.debug_bounds("chat-thumb").unwrap();
+    // Hovering starts the animation from the slim thumb rather than
+    // jumping to the wide one.
+    cx.simulate_mouse_move(
+        point(track.center().x, thumb.top() - px(40.)),
+        None,
+        Modifiers::none(),
+    );
+    redraw(&view, cx);
+    assert!(pill(cx).size.width < px(12.), "{:?}", pill(cx));
+    // Later frames keep the state and finish wide.
+    settle(crate::motion::ENTER);
+    redraw(&view, cx);
+    assert_eq!(pill(cx).size.width, px(12.));
+    // Leaving eases back from the wide thumb.
+    cx.simulate_mouse_move(
+        point(track.left() - px(80.), thumb.top()),
+        None,
+        Modifiers::none(),
+    );
+    redraw(&view, cx);
+    assert!(pill(cx).size.width > px(6.), "{:?}", pill(cx));
+    settle(crate::motion::LEAVE);
+    redraw(&view, cx);
+    assert_eq!(pill(cx).size.width, px(6.));
+}
+
 fn configure(view: &Entity<SheprdWindow>, width: i64, grab: i64, cx: &mut VisualTestContext) {
     view.update(cx, |view, cx| {
         let mut config = view.config.clone();

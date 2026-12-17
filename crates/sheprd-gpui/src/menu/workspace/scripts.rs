@@ -133,6 +133,12 @@ impl SheprdWindow {
                 .child(text)
         };
         Some(match &deletion.archive {
+            // Keep the status line present from the first frame while the
+            // checkout lookup is still in flight, so the dialog never resizes
+            // when the archive check starts or finishes.
+            ArchiveCheck::Unread if deletion.pending.is_some() => {
+                note(fl!("workspace-dialog-archive-checking"))
+            }
             // Every deletion there would say so; asking is where it is reported.
             ArchiveCheck::Unread
             | ArchiveCheck::Failed(crate::Error::WorktreeScripts(
@@ -147,7 +153,9 @@ impl SheprdWindow {
             ))
             .text_color(danger(theme)),
             ArchiveCheck::Read(_) => {
-                let config = deletion.archive.script()?;
+                let Some(config) = deletion.archive.script() else {
+                    return Some(note(fl!("workspace-dialog-archive-none")));
+                };
                 let trusted = cx.default_global::<Trust>().trusts(&Grant {
                     endpoint: self.endpoints[self.selected_endpoint].id.clone(),
                     repo_key: target

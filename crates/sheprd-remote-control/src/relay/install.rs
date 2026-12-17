@@ -252,7 +252,8 @@ impl Relays {
     }
 
     /// The relay to give links on: of those listened on that serve them,
-    /// the nearest.
+    /// a private one (this computer presents a listen token there) before
+    /// any open one, then the nearest.
     #[cfg(test)]
     pub(crate) fn install_relay(&self) -> Option<Endpoint> {
         self.pick_install_relay(None)
@@ -268,14 +269,27 @@ impl Relays {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let rtt = self.rtt.lock().unwrap_or_else(PoisonError::into_inner);
-        serving
-            .iter()
+        // An install page carries the app in the clear under the relay's
+        // name, so prefer a relay whose listeners its operator admits.
+        let candidates: Vec<(String, Endpoint, bool)> = serving
+            .into_iter()
             .filter(|(_, keys)| {
                 dial.is_none_or(|dial| keys.as_ref().is_none_or(|keys| keys.contains(dial)))
             })
-            .min_by_key(|(endpoint, _)| rtt.get(*endpoint).copied().unwrap_or(Duration::MAX))
-            .and_then(|(endpoint, _)| Endpoint::parse(endpoint).ok())
+            .filter_map(|(name, _)| {
+                let endpoint = Endpoint::parse(&name).ok()?;
+                let private = self.token(&endpoint).is_some();
+                Some((name, endpoint, private))
+            })
+            .collect();
+        let rtt = self.rtt.lock().unwrap_or_else(PoisonError::into_inner);
+        candidates
+            .into_iter()
+            .min_by_key(|(name, _, private)| {
+                let near = rtt.get(name).copied().unwrap_or(Duration::MAX);
+                (!private, near)
+            })
+            .map(|(_, endpoint, _)| endpoint)
     }
 
     /// Opens the link of the shared file `key`, holding `app`, on the

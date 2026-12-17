@@ -178,6 +178,24 @@ fn a_name_is_an_app_only_by_its_ascii_suffix() {
 }
 
 #[test]
+fn links_prefer_a_private_relay_over_a_nearer_open_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let private = Endpoint::parse("https://private.example").unwrap();
+    let token = crate::control::relays::ListenToken::parse("private-listen-token").unwrap();
+    crate::app::relay_tokens::set(dir.path(), &private, Some(token)).unwrap();
+    let relays = Relays::load(dir.path(), Vec::new()).unwrap();
+    let open = Endpoint::parse("https://open.example").unwrap();
+    relays.set_install_links(&open, Some(true));
+    relays.set_install_links(&private, Some(true));
+    relays.set_rtt(&open, Some(Duration::from_millis(5)));
+    relays.set_rtt(&private, Some(Duration::from_millis(50)));
+    assert_eq!(relays.install_relay(), Some(private.clone()));
+    // With the private relay gone, the open one still serves links.
+    relays.set_install_links(&private, None);
+    assert_eq!(relays.install_relay(), Some(open));
+}
+
+#[test]
 fn android_install_link_points_at_app_apk_and_marks_platform() {
     let (_dir, relays) = relays();
     let app = App {

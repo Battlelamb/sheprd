@@ -1,4 +1,4 @@
-//! Agent lists narrowed to one host: the Settled Stream's host filter, and a
+//! Agent lists narrowed to one host: the Settled Stream's filter menu, and a
 //! 3-Pane project picked under one host in the native sidebar, which shows
 //! that host's agents and not the same project's on another host.
 
@@ -128,8 +128,26 @@ fn settled_stream_filters_agents_by_host() {
     let mut workspace = open("settled_stream", None);
     let all = slot_texts(&workspace, "settled_agents");
     assert!(
-        shows(&all, "All hosts") && shows(&all, "Local agent") && shows(&all, "M4max agent"),
-        "every host by default: {all:?}"
+        shows(&all, "Local agent") && shows(&all, "M4max agent") && !shows(&all, "Hosts"),
+        "every host by default, the filter menu closed: {all:?}"
+    );
+
+    // The filter menu, as on the phones: hosts and projects, the project
+    // once though both hosts have it.
+    workspace.send(
+        "settled_agents",
+        "settled_agents",
+        Data::map([("toggle_filter_menu", true.into())]),
+    );
+    workspace.flush();
+    let menu = slot_texts(&workspace, "settled_agents");
+    for expected in ["Show All Agents", "Unread Only", "Hosts", "m4max", "Projects"] {
+        assert!(shows(&menu, expected), "missing `{expected}` in {menu:?}");
+    }
+    assert_eq!(
+        menu.iter().filter(|text| *text == "sheprd").count(),
+        1,
+        "one sheprd project across hosts: {menu:?}"
     );
 
     let pick = |workspace: &mut Workspace, host: &str| {
@@ -146,10 +164,18 @@ fn settled_stream_filters_agents_by_host() {
         shows(&m4max, "M4max agent") && !shows(&m4max, "Local agent"),
         "only m4max's agents: {m4max:?}"
     );
-    let again = pick(&mut workspace, "all");
+    let again = {
+        workspace.send(
+            "settled_agents",
+            "settled_agents",
+            Data::map([("clear_filters", true.into())]),
+        );
+        workspace.flush();
+        slot_texts(&workspace, "settled_agents")
+    };
     assert!(
         shows(&again, "Local agent") && shows(&again, "M4max agent"),
-        "All hosts shows every agent again: {again:?}"
+        "Show All Agents shows every agent again: {again:?}"
     );
 }
 
@@ -157,7 +183,7 @@ fn settled_stream_filters_agents_by_host() {
 fn three_pane_has_no_host_filter() {
     let texts = slot_texts(&open("three_pane", None), "settled_agents");
     assert!(
-        !shows(&texts, "All hosts"),
+        !shows(&texts, "Show All Agents") && !shows(&texts, "Hosts"),
         "3-Pane narrows by host from its sidebar: {texts:?}"
     );
 }

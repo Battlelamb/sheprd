@@ -9,7 +9,7 @@
 
 local SHEPRD = "provider:sheprd"
 local agent_card = use "sheprd-agent-card"
-local host_filter = use "sheprd-host-filter"
+local agent_filter = use "sheprd-agent-filter"
 local agent_row = use "sheprd-agent-row"
 
 local ACTIVE_MENU_ITEMS = {
@@ -285,7 +285,7 @@ return mod {
 			active = if previous and previous.active ~= nil then previous.active else true,
 			project = previous and previous.project or "all",
 			host = previous and previous.host or "all",
-			host_menu = false,
+			filter_menu = false,
 			query = "",
 			settled = previous and previous.settled or {},
 			settled_folded = previous and previous.settled_folded or false,
@@ -327,19 +327,23 @@ return mod {
 			state.sort = clamp_sort(msg.set_sort)
 		elseif msg.project then
 			state.project = msg.project
-		elseif msg.toggle_host_menu then
-			state.host_menu = not state.host_menu
-		elseif msg.close_host_menu then
-			state.host_menu = false
+			state.filter_menu = false
+		elseif msg.toggle_filter_menu then
+			state.filter_menu = not state.filter_menu
+		elseif msg.close_filter_menu then
+			state.filter_menu = false
 		elseif msg.set_host then
 			state.host = msg.set_host
-			state.host_menu = false
+			state.filter_menu = false
+		elseif msg.clear_filters then
+			state.host, state.project, state.unread_only, state.filter_menu = "all", "all", false, false
 		elseif msg.query ~= nil then
 			state.query = msg.value or ""
 		elseif msg.clear_query then
 			state.query = ""
 		elseif msg.toggle_unread then
 			state.unread_only = not state.unread_only
+			state.filter_menu = false
 		elseif msg.toggle_settled_fold then
 			state.settled_folded = not state.settled_folded
 		elseif msg.settle then
@@ -398,7 +402,7 @@ return mod {
 		if not state.active then return ui.column {} end
 		local sheprd = app.sheprd or { agents = {}, workspaces = {}, devices = {} }
 		local theme = app.sheprd_theme or {}
-		local ws_index, projects, ws_order = build_workspace_index(sheprd)
+		local ws_index, _, ws_order = build_workspace_index(sheprd)
 		local q = string.lower(state.query or "")
 		local is_3p = state.three_pane == true
 		local sidebar_pick = sheprd.sidebar_pick
@@ -417,44 +421,8 @@ return mod {
 		end
 		local host_pick = if not is_3p and host_index[state.host] then state.host else "all"
 
-		-- Horizontal Project Filter Chips (standalone Settled Stream only)
-		local chips = {}
-		if not is_3p then
-			table.insert(chips, ui.row {
-				class = "mf-chip",
-				shrink = false,
-				msg = { project = "all" },
-				style = {
-					padding = { x = 8, y = 3 },
-					radius = 7,
-					border = "all",
-					border_color = if state.project == "all" then theme.accent else theme.active,
-					background = if state.project == "all" then theme.accent else theme.surface,
-				},
-				ui.text { "All", size = "small", weight = "semibold", style = { color = if state.project == "all" then theme.on_accent else theme.foreground } },
-			})
-			for i, proj in ipairs(projects) do
-				if i <= 6 then
-					local active = state.project == proj.id
-					table.insert(chips, ui.row {
-						class = "mf-chip",
-						align = "center",
-						gap = "small",
-						shrink = false,
-						msg = { project = proj.id },
-						style = {
-							padding = { x = 7, y = 3 },
-							radius = 7,
-							border = "all",
-							border_color = if active then theme.accent else theme.active,
-							background = if active then theme.accent else theme.surface,
-						},
-						if proj.color then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = proj.color } } else false,
-						ui.text { proj.name, size = "small", weight = "semibold", truncate = true, style = { color = if active then theme.on_accent else theme.foreground } },
-					})
-				end
-			end
-		end
+		-- The filter menu's projects, one per name across hosts, busiest first.
+		local projects_by_name, project_choices, unread_count = {}, {}, 0
 
 		-- Partition agents into Active vs Settled
 		local active_items = {}
@@ -500,9 +468,17 @@ return mod {
 					matches_scope = ep == scope.endpoint and (agent.workspace or "") == scope.workspace
 				end
 			elseif not is_3p then
-				matches_scope = (state.project == "all" or proj_id == state.project or proj == state.project)
+				matches_scope = (state.project == "all" or proj == state.project)
 					and (host_pick == "all" or ep == host_pick)
 				if host_index[ep] then host_index[ep].count += 1 end
+				local choice = projects_by_name[proj]
+				if not choice then
+					choice = { id = proj, label = proj, count = 0 }
+					projects_by_name[proj] = choice
+					table.insert(project_choices, choice)
+				end
+				choice.count += 1
+				if agent.unread == true or agent.status == "blocked" then unread_count += 1 end
 			end
 			local hay = string.lower(`{proj} {title} {preview_text or ""} {branch} {host} {agent.name or ""} {(ws and ws.pr) or ""} {(ws and ws.note) or ""}`)
 			local matches_q = q == "" or string.find(hay, q, 1, true) ~= nil
@@ -538,6 +514,11 @@ return mod {
 				end
 			end
 		end
+
+		table.sort(project_choices, function(a, b)
+			if a.count ~= b.count then return a.count > b.count end
+			return a.label < b.label
+		end)
 
 		local entries = {}
 
@@ -860,13 +841,7 @@ return mod {
 				align = "center",
 				gap = "small",
 				padding = "small",
-				if not is_3p and #hosts > 1 then host_filter {
-					hosts = hosts,
-					selected = host_pick,
-					open = state.host_menu,
-					total = #(sheprd.agents or {}),
-					theme = theme,
-				} else false,
+				style = if is_3p then nil else { border = "bottom", border_color = theme.active },
 				ui.row {
 					grow = true,
 					ui.input {
@@ -877,7 +852,7 @@ return mod {
 						keys = { escape = { clear_query = true } },
 					},
 				},
-				ui.row {
+				if is_3p then ui.row {
 					class = "mf-chip",
 					shrink = false,
 					msg = { toggle_unread = true },
@@ -890,6 +865,15 @@ return mod {
 						background = if state.unread_only then theme.accent else theme.surface,
 					},
 					ui.text { "●", size = "small", style = { color = if state.unread_only then theme.on_accent else (theme.unread or theme.accent) } },
+				} else agent_filter {
+					hosts = hosts,
+					host = host_pick,
+					projects = project_choices,
+					project = state.project,
+					unread_only = state.unread_only,
+					unread = unread_count,
+					open = state.filter_menu,
+					theme = theme,
 				},
 				ui.row {
 					class = "mf-chip",
@@ -902,7 +886,7 @@ return mod {
 				},
 			},
 			-- 3-Pane: iOS-style sort bar (Recent / Priority / Workspace) + optional scope pill
-			-- Standalone Settled Stream: horizontal project filter chips
+			-- Standalone Settled Stream: filtered from the menu beside the search field
 			if is_3p then ui.column {
 				gap = "none",
 				shrink = false,
@@ -952,13 +936,7 @@ return mod {
 						ui.text { "× All", size = "small", tone = "muted" },
 					},
 				} else false,
-			} else ui.row {
-				gap = "small",
-				scroll = "x",
-				shrink = false,
-				style = { padding = { x = 8, bottom = 8 }, border = "bottom", border_color = theme.active },
-				table.unpack(chips),
-			},
+			} else false,
 			-- Virtualized scrollable cards + Settled history
 			ui.list {
 				id = if is_3p then "settled-3p" else "settled-2p",

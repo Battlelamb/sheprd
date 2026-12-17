@@ -450,6 +450,12 @@ impl SheprdWindow {
             .tabs
             .iter()
             .filter_map(|(tab, shown)| {
+                // A copy another window saved over since this one read it
+                // holds old names: it must not title the tab with them.
+                let stored = cx.try_global::<Store>()?.get(*tab)?.location.as_ref();
+                if shown.saved.is_some() && shown.saved.as_ref() != stored {
+                    return None;
+                }
                 let title = self.core_tab_title(*tab, shown, cx);
                 // A pane's name left over from when it was in use goes, even
                 // before the pane now in use has a title of its own.

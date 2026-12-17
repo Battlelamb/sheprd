@@ -45,3 +45,39 @@ fn a_rename_saved_by_another_window_is_taken_and_kept(cx: &mut TestAppContext) {
     assert_eq!(name.as_deref(), Some("deploy"));
     assert_eq!(names.get(&id("t2")).map(String::as_str), Some("logs"));
 }
+
+#[gpui::test]
+fn a_window_that_no_longer_shows_a_tab_keeps_its_old_title_to_itself(cx: &mut TestAppContext) {
+    let (view, cx, tab) = window_with_split(cx, &["t1"]);
+    let pane = Target::Pane {
+        tab,
+        terminal: id("t1"),
+    };
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_core_name(&pane, clean_name("shell"), cx);
+            view.save_core_panes(cx);
+        })
+    });
+    // The tab goes to a workspace this window does not show, so its copy
+    // here is not read again, and another window renames it.
+    cx.update(|_, cx| {
+        let mut location = cx.global::<Store>().get(tab).unwrap().location.clone();
+        let Some(Location::CoreTerminal { name, .. }) = &mut location else {
+            panic!("a Herdr 2 tab");
+        };
+        *name = Some("deploy".into());
+        Store::update(cx, |store| {
+            assert!(store.move_to_workspace(tab, "elsewhere"));
+            store.visited(tab, location, Some("deploy"))
+        });
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.sync_core_views(cx);
+            view.poll_core_panes(window, cx);
+        })
+    });
+    let title = cx.update(|_, cx| cx.global::<Store>().get(tab).unwrap().title.clone());
+    assert_eq!(title, "deploy");
+}

@@ -61,14 +61,18 @@ pub(super) fn check_workspace_menu_rows(
             "{label}"
         );
     }
-    // Same row: the three tiles share one top edge, in grid order.
+    // The disabled Delete slot stays between New and Rename on a main checkout.
     let new = cx.debug_bounds("workspace-menu-New worktree").unwrap();
     let rename = cx.debug_bounds("workspace-menu-Rename").unwrap();
     let close = cx.debug_bounds("workspace-menu-Close group").unwrap();
-    assert_eq!(new.top(), rename.top());
-    assert!(new.right() <= rename.left());
-    assert!(rename.bottom() <= close.top());
-    // Rarer actions lead with a 16px icon, in the delete strip's column.
+    let delete = cx
+        .debug_bounds("workspace-menu-Delete worktree checkout")
+        .unwrap();
+    for pair in [new, delete, rename, close].windows(2) {
+        assert_eq!(pair[0].top(), pair[1].top());
+        assert!(pair[0].right() <= pair[1].left());
+    }
+    // Rarer actions lead with a 16px icon.
     let label = "workspace-menu-Open worktree...";
     let row = cx.debug_bounds(label).unwrap();
     let icon = cx
@@ -147,7 +151,7 @@ pub(super) fn check_pr_menu(view: &Entity<SheprdWindow>, cx: &mut gpui::VisualTe
 pub(super) fn check_menu_anchor(view: &Entity<SheprdWindow>, cx: &mut gpui::VisualTestContext) {
     for dialog in [false, true] {
         if dialog {
-            // Rename opens a plain, form-sized dialog; hovering selects it.
+            // Rename edits the header at the same anchor; hovering selects it.
             let rename = cx.debug_bounds("workspace-menu-Rename").unwrap().center();
             cx.simulate_mouse_move(rename, None, Default::default());
             cx.simulate_keystrokes("enter");
@@ -165,28 +169,21 @@ pub(super) fn check_menu_anchor(view: &Entity<SheprdWindow>, cx: &mut gpui::Visu
                 full_draw(window, cx).clear(cx);
             });
             let panel = cx.debug_bounds("menu-panel").unwrap();
-            assert_eq!(panel.size.width, px(if dialog { 420. } else { 340. }));
+            assert_eq!(panel.size.width, px(340.));
             if dialog {
-                // A dialog is a modal decision, so it centres on the window and
-                // ignores the anchor the row menu was opened from.
-                let offset = panel.center() - point(px(400.), px(300.));
-                assert!(
-                    offset.x.abs() <= px(1.) && offset.y.abs() <= px(1.),
-                    "{anchor:?}: {panel:?}"
-                );
-            } else {
-                let expected = |position: Pixels, extent: Pixels, viewport: Pixels| {
-                    if position + extent > viewport {
-                        (viewport - extent - px(12.)).round()
-                    } else if position < px(0.) {
-                        px(12.)
-                    } else {
-                        position.round()
-                    }
-                };
-                assert_eq!(panel.left(), expected(anchor.x, panel.size.width, px(800.)));
-                assert_eq!(panel.top(), expected(anchor.y, panel.size.height, px(600.)));
+                assert!(cx.debug_bounds("workspace-rename-header").is_some());
             }
+            let expected = |position: Pixels, extent: Pixels, viewport: Pixels| {
+                if position + extent > viewport {
+                    (viewport - extent - px(12.)).round()
+                } else if position < px(0.) {
+                    px(12.)
+                } else {
+                    position.round()
+                }
+            };
+            assert_eq!(panel.left(), expected(anchor.x, panel.size.width, px(800.)));
+            assert_eq!(panel.top(), expected(anchor.y, panel.size.height, px(600.)));
             assert!(panel.right() <= px(800.) && panel.bottom() <= px(600.));
         }
     }

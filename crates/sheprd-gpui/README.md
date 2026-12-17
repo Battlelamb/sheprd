@@ -273,8 +273,12 @@ height, Settings and Sessions keep their shortcuts and palette entries, and
 
 The current session has an accent highlight; status dots and delete icons stay
 aligned across rows. The **Add session…** row has no status dot.
-Session and worktree context-menu actions share right-aligned 14-pixel icons
-in 24-pixel slots. Trash buttons have a separate high-contrast hover background,
+Right-click a worktree to copy its branch name or choose **New**, **Delete**,
+**Rename**, or **Close** in one fixed row. Delete opens the checkout removal
+confirmation and is disabled on main checkouts. Close keeps the checkout.
+Rename edits the name at the menu anchor. The pull request card follows the
+shortcuts, above secondary actions including chat, fan-out, folder reveal,
+scripts and Teleport when available. Trash buttons have a separate high-contrast hover background,
 including on highlighted session rows.
 
 Each section offers **Add session…**, opening a centered modal. Enter a name and choose **Create and connect**

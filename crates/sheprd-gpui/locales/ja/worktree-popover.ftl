@@ -1,2 +1,9 @@
 worktree-popover-backend = バックエンド · { $backend }
+worktree-popover-tile-new-worktree = 新規
+worktree-popover-tile-delete-worktree = 削除
+worktree-popover-tile-rename = 名前変更
+worktree-popover-tile-close = 閉じる
+worktree-popover-tile-close-group = グループを閉じる
+worktree-popover-copy-branch = ブランチ名をコピー
+worktree-popover-copied = ブランチ名をコピーしました
 worktree-popover-mixed = 混在

@@ -122,10 +122,7 @@ impl CoreTerminals {
         &self,
         host: &Host,
     ) -> Option<&sheprd_daemon::client::SheprdBackend> {
-        match host {
-            Host::Local => self.sheprd_hub.backend(),
-            Host::Remote(_) => None,
-        }
+        self.sheprd_hub.backend(host)
     }
 
     #[cfg(test)]
@@ -135,7 +132,12 @@ impl CoreTerminals {
 
     #[cfg(test)]
     pub(crate) fn sheprd_hub_idle(&self) -> bool {
-        self.sheprd_hub.is_idle()
+        self.sheprd_hub.is_all_idle()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sheprd_hub_idle_on(&self, host: &Host) -> bool {
+        self.sheprd_hub.is_idle(host)
     }
 
     /// Whether `host`'s core is connected now.
@@ -313,9 +315,17 @@ impl CoreTerminals {
 
     /// Every host whose core the window knows of, this computer first.
     pub(super) fn hosts(&self) -> Vec<Host> {
-        std::iter::once(Host::Local)
-            .chain(self.remote.keys().cloned().map(Host::Remote))
-            .collect()
+        let mut out = Vec::with_capacity(1 + self.remote.len());
+        out.push(Host::Local);
+        for scope in self.remote.keys() {
+            out.push(Host::Remote(scope.clone()));
+        }
+        for host in self.sheprd_hub.remote_hosts() {
+            if !out.contains(host) {
+                out.push(host.clone());
+            }
+        }
+        out
     }
 
     /// Uses `hub` for the core of the host `scope` names, as the first ask
@@ -518,6 +528,7 @@ impl CoreTerminals {
             return;
         };
         self.remote.remove(scope);
+        self.sheprd_hub.forget(host);
         let tabs = &self.tabs;
         self.views
             .retain(|(tab, _), _| tabs.get(tab).is_none_or(|shown| shown.host != *host));
@@ -606,6 +617,17 @@ impl CoreTerminals {
         if let Some(infos) = self.infos_of_mut(host) {
             infos.expire_tmux_failure_for_test();
         }
+    }
+}
+
+/// Whether a remote connection target has a command transport that can run
+/// `sheprd-acp multiplex` v3.
+pub(crate) fn target_supports_sheprd(target: &ConnectTarget) -> bool {
+    match target {
+        ConnectTarget::Ssh { .. } | ConnectTarget::Wsl { .. } => true,
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud { .. } => true,
+        _ => false,
     }
 }
 
@@ -767,7 +789,7 @@ impl SheprdWindow {
                         &tab.location,
                         Some(crate::browser::Location::CoreTerminal { panes, .. })
                             if panes.terminals().iter().any(|terminal| {
-                                !terminal.is_tmux() && !terminal.is_rex()
+                                !terminal.is_tmux() && !terminal.is_rex() && !terminal.is_sheprd()
                             })
                     )
                 })

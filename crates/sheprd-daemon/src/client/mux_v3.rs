@@ -263,6 +263,7 @@ struct State {
     last_id: StreamId,
     max_streams: usize,
     hello: Option<Hello>,
+    hello_error: Option<MuxError>,
     ended: Option<End>,
 }
 
@@ -294,12 +295,14 @@ impl Shared {
 /// keep running.
 pub struct MuxV3Child {
     child: Mutex<Option<Child>>,
+    lease: Mutex<Option<Box<dyn std::any::Any + Send + Sync>>>,
 }
 
 impl MuxV3Child {
-    fn new(child: Child) -> Self {
+    fn new(child: Child, lease: Option<Box<dyn std::any::Any + Send + Sync>>) -> Self {
         Self {
             child: Mutex::new(Some(child)),
+            lease: Mutex::new(lease),
         }
     }
 
@@ -313,6 +316,12 @@ impl MuxV3Child {
             let _ = child.kill();
             let _ = child.wait();
         }
+        drop(
+            self.lease
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
     }
 }
 
@@ -355,7 +364,17 @@ impl MuxV3Client {
 
     /// Spawns `command` (configured to run `sheprd-acp multiplex` with
     /// `SHEPRD_CHAT_MUX_VERSION=3`) and connects over its stdin/stdout.
-    pub fn spawn_command(mut command: Command, hello_timeout: Duration) -> Result<Self> {
+    pub fn spawn_command(command: Command, hello_timeout: Duration) -> Result<Self> {
+        Self::spawn_command_with_lease(command, hello_timeout, None)
+    }
+
+    /// Like [`Self::spawn_command`], keeping an opaque transport `lease` (such
+    /// as a shared SSH channel guard) alive until the child is reaped.
+    pub fn spawn_command_with_lease(
+        mut command: Command,
+        hello_timeout: Duration,
+        lease: Option<Box<dyn std::any::Any + Send + Sync>>,
+    ) -> Result<Self> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -363,7 +382,7 @@ impl MuxV3Client {
             .spawn()?;
         let stdin = child.stdin.take().ok_or(Error::Disconnected)?;
         let stdout = child.stdout.take().ok_or(Error::Disconnected)?;
-        let guard = Arc::new(MuxV3Child::new(child));
+        let guard = Arc::new(MuxV3Child::new(child, lease));
         Self::start(stdout, stdin, Some(guard), hello_timeout)
     }
 
@@ -382,6 +401,7 @@ impl MuxV3Client {
                 last_id: 0,
                 max_streams: MAX_STREAMS,
                 hello: None,
+                hello_error: None,
                 ended: None,
             }),
             changed: Condvar::new(),
@@ -411,7 +431,7 @@ impl MuxV3Client {
         if let Err(err) = thread::Builder::new()
             .name("sheprd-daemon-mux3-in".into())
             .spawn(move || {
-                let _ = receiver.receive_loop(reader);
+                receiver.receive_loop(reader);
             })
         {
             client.shutdown();
@@ -483,7 +503,8 @@ impl MuxV3Client {
                 return Ok(hello);
             }
             if state.ended.is_some() {
-                return Err(MuxError::NotMultiplexer.into());
+                let err = state.hello_error.take().unwrap_or(MuxError::NotMultiplexer);
+                return Err(err.into());
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -524,7 +545,7 @@ impl MuxV3Worker {
         }
     }
 
-    fn receive_loop(&self, reader: impl Read) -> std::result::Result<(), MuxError> {
+    fn receive_loop(&self, reader: impl Read) {
         let mut reader = BufReader::with_capacity(READ_BUFFER, reader);
         let result = loop {
             match Frame::read_from(&mut reader) {
@@ -537,12 +558,19 @@ impl MuxV3Worker {
                 Err(error) => break Err(error),
             }
         };
-        self.end(if result.is_ok() {
-            End::Clean
-        } else {
-            End::Failed
-        });
-        result
+        match result {
+            Ok(()) => self.end(End::Clean),
+            Err(error) => {
+                let mut state = self.shared.lock();
+                if state.hello.is_none() && state.hello_error.is_none() {
+                    state.hello_error = Some(error);
+                }
+                state.ended.get_or_insert(End::Failed);
+                state.out.clear();
+                drop(state);
+                self.shared.changed.notify_all();
+            }
+        }
     }
 
     fn apply(&self, frame: Frame) -> std::result::Result<(), MuxError> {

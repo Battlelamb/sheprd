@@ -184,12 +184,9 @@ impl SheprdWindow {
             },
             Backend::CORE => core(),
             Backend::TMUX => tmux_host_ok(),
-            Backend::SHEPRD => {
-                cfg!(unix)
-                    && host
-                        .as_ref()
-                        .is_none_or(|host| *host == crate::core_terminals::Host::Local)
-            }
+            Backend::SHEPRD => host
+                .as_ref()
+                .is_none_or(|host| self.sheprd_supported_on(host)),
             Backend::T3 => {
                 self.config.features.acp_chats
                     && (matches!(

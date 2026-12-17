@@ -26,3 +26,27 @@ fn upstream_program_names_are_not_rebranded() {
         assert_eq!(locate_in(name, Some(&exe), None), Some(upstream));
     }
 }
+
+#[test]
+fn sheprd_acp_resolves_with_windows_exe_suffix() {
+    let bundle = tempfile::tempdir().unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let exe = bundle.path().join("sheprd.exe");
+    let path = std::env::join_paths([external.path()]).unwrap();
+
+    // Found on PATH when absent from the app directory.
+    let path_bin = external.path().join("sheprd-acp.exe");
+    helper(&path_bin);
+    assert_eq!(
+        locate_in("sheprd-acp.exe", Some(&exe), Some(&path)),
+        Some(path_bin)
+    );
+
+    // Bundled sibling takes precedence over PATH.
+    let bundled_bin = bundle.path().join("sheprd-acp.exe");
+    helper(&bundled_bin);
+    assert_eq!(
+        locate_in("sheprd-acp.exe", Some(&exe), Some(&path)),
+        Some(bundled_bin)
+    );
+}

@@ -441,3 +441,78 @@ fn unprobed_and_unavailable_tmux_fall_back_to_working_backend(cx: &mut gpui::Tes
         });
     });
 }
+
+#[gpui::test]
+fn sheprd_availability_works_locally_and_on_supported_remote_hosts(cx: &mut gpui::TestAppContext) {
+    use sheprd_client::ConnectTarget;
+
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "ssh:box".into(),
+            "Box".into(),
+            ConnectTarget::Ssh {
+                target: "box".into(),
+                session: "default".into(),
+            },
+            true,
+        ));
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "wsl:Ubuntu".into(),
+            "Ubuntu".into(),
+            ConnectTarget::Wsl {
+                distro: "Ubuntu".into(),
+                session: "default".into(),
+            },
+            true,
+        ));
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "ssh:paused".into(),
+            "Paused".into(),
+            ConnectTarget::Ssh {
+                target: "paused".into(),
+                session: "default".into(),
+            },
+            false,
+        ));
+        view.endpoints.push(crate::endpoint::Endpoint::new(
+            "demo:demo".into(),
+            "Demo".into(),
+            ConnectTarget::Demo {
+                host: "demo".into(),
+            },
+            true,
+        ));
+        view
+    });
+
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.space_backend_availability(0, cx).sheprd);
+        assert!(view.space_backend_availability(1, cx).sheprd);
+        assert!(view.space_backend_availability(2, cx).sheprd);
+        assert!(!view.space_backend_availability(3, cx).sheprd);
+        assert!(!view.space_backend_availability(4, cx).sheprd);
+
+        assert_eq!(
+            view.space_backend_for(0, Some(TerminalBackend::Sheprd), None, cx),
+            Some(TerminalBackend::Sheprd)
+        );
+        assert_eq!(
+            view.space_backend_for(1, Some(TerminalBackend::Sheprd), None, cx),
+            Some(TerminalBackend::Sheprd)
+        );
+        assert_eq!(
+            view.space_backend_for(2, Some(TerminalBackend::Sheprd), None, cx),
+            Some(TerminalBackend::Sheprd)
+        );
+        assert_eq!(
+            view.space_backend_for(3, Some(TerminalBackend::Sheprd), None, cx),
+            None
+        );
+        assert_eq!(
+            view.space_backend_for(4, Some(TerminalBackend::Sheprd), None, cx),
+            None
+        );
+    });
+}

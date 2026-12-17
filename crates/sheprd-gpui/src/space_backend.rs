@@ -221,7 +221,7 @@ impl SheprdWindow {
                 TmuxState::Unknown => TmuxState::Unknown,
             }
         };
-        let sheprd = matches!(host, Host::Local);
+        let sheprd = self.sheprd_supported_on(&host);
         Availability {
             herdr,
             core,

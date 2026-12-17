@@ -645,7 +645,7 @@ impl Shared {
 }
 
 impl SheprdWindow {
-    fn pending_sheprd_workspaces(&self) -> HashSet<String> {
+    fn pending_sheprd_workspaces(&self, host: &Host) -> HashSet<String> {
         let from_purpose = |purpose: &super::Purpose| match purpose {
             super::Purpose::Tab { workspace, .. } => Some(workspace.clone()),
             super::Purpose::Split { .. } => None,
@@ -654,13 +654,11 @@ impl SheprdWindow {
             .core_terminals
             .wanted
             .iter()
-            .filter(|w| {
-                w.host == Host::Local && w.backend == crate::config::TerminalBackend::Sheprd
-            })
+            .filter(|w| &w.host == host && w.backend == crate::config::TerminalBackend::Sheprd)
             .filter_map(|w| from_purpose(&w.purpose))
             .collect();
         if let Some(starting) = &self.core_terminals.starting
-            && starting.host == Host::Local
+            && &starting.host == host
             && starting.backend == crate::config::TerminalBackend::Sheprd
             && let Some(ws) = from_purpose(&starting.purpose)
         {
@@ -678,8 +676,7 @@ impl SheprdWindow {
             .core_host()
             .map(|index| crate::browser::scope(&self.endpoints[index]));
         let prefer_sheprd = self.config.terminal_backend == crate::config::TerminalBackend::Sheprd;
-        let pending_sheprd = self.pending_sheprd_workspaces();
-        let mut targets: Vec<(Host, Scope, SpacesTarget, bool)> = Vec::new();
+        let mut targets: Vec<(Host, Scope, SpacesTarget, bool, HashSet<String>)> = Vec::new();
         for host in self.core_terminals.hosts() {
             let Some(scope) = (match &host {
                 Host::Local => local.clone(),
@@ -689,13 +686,18 @@ impl SheprdWindow {
             };
             let core = self.core_terminals.backend_of(&host).cloned();
             let sheprd = self.core_terminals.sheprd_backend_of(&host).cloned();
+            if core.is_none() && sheprd.is_none() {
+                continue;
+            }
             let both = core.is_some() && sheprd.is_some();
+            let pending_sheprd = self.pending_sheprd_workspaces(&host);
             if let Some(backend) = core {
                 targets.push((
                     host.clone(),
                     scope.clone(),
                     SpacesTarget::Core(backend),
                     !both || !prefer_sheprd,
+                    pending_sheprd.clone(),
                 ));
             }
             if let Some(backend) = sheprd {
@@ -704,6 +706,7 @@ impl SheprdWindow {
                     scope,
                     SpacesTarget::Sheprd(backend),
                     !both || prefer_sheprd,
+                    pending_sheprd,
                 ));
             }
         }
@@ -715,7 +718,7 @@ impl SheprdWindow {
         }
         let now = Instant::now();
         let mut changed = false;
-        for (host, scope, backend, primary) in targets {
+        for (host, scope, backend, primary, pending_sheprd) in targets {
             let kind = backend.kind();
             let key = (host, kind);
             let (mut sync, mut pending) = cx

@@ -179,6 +179,10 @@ fn the_thumb_eases_wider_and_back_across_frames(cx: &mut TestAppContext) {
             });
             cx.run_until_parked();
             let width = pill(cx).size.width;
+            let thumb = cx
+                .debug_bounds("chat-thumb")
+                .map(|b| (b.top(), b.size.height));
+            eprintln!("DIAG {width:?} thumb={thumb:?} at {:?}", Instant::now());
             assert!(
                 (to - width).abs() <= (to - last).abs(),
                 "moved away from {to:?}: {seen:?} then {width:?}"
